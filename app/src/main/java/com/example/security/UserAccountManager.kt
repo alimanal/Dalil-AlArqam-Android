@@ -29,6 +29,13 @@ sealed class StandardPinResult {
     data class LockedOut(val remainingSeconds: Long) : StandardPinResult()
 }
 
+sealed class FirstLaunchLoginResult {
+    data class Success(val role: AppUserRole) : FirstLaunchLoginResult()
+    data class AlreadySelected(val role: AppUserRole) : FirstLaunchLoginResult()
+    data object WrongPassword : FirstLaunchLoginResult()
+    data object StoredRoleCorrupt : FirstLaunchLoginResult()
+}
+
 private data class StandardAccountVault(
     val salt: String,
     val verifier: String,
@@ -47,9 +54,58 @@ class UserAccountManager(
     private val sealer: MasterKeySealer = AndroidKeystoreSealer()
 ) {
     private val vaultFile = File(context.filesDir, VAULT_FILE_NAME)
+    private val selectedRoleFile = File(context.filesDir, SELECTED_ROLE_FILE_NAME)
     private val random = SecureRandom()
-    private val _session = MutableStateFlow<UserSession?>(null)
+    // The selected role survives process death and device restarts. It is sealed by Android Keystore.
+    private val _session = MutableStateFlow(loadPersistedSession())
     val session: StateFlow<UserSession?> = _session.asStateFlow()
+
+    /**
+     * First-launch role selection. The role is written once and retained across process/device
+     * restarts. This is intentionally separate from the owner PIN used for backup cryptography.
+     */
+    @Synchronized
+    fun authenticateFirstLaunchPassword(password: String): FirstLaunchLoginResult {
+        val savedRole = readPersistedRole()
+        if (selectedRoleFile.exists()) {
+            if (savedRole == null) return FirstLaunchLoginResult.StoredRoleCorrupt
+            _session.value = UserSession(savedRole, SystemClock.elapsedRealtime())
+            return FirstLaunchLoginResult.AlreadySelected(savedRole)
+        }
+
+        val role = when (password) {
+            MANAGER_LOGIN_CODE -> AppUserRole.OWNER
+            STANDARD_LOGIN_CODE -> AppUserRole.STANDARD
+            else -> return FirstLaunchLoginResult.WrongPassword
+        }
+        persistSelectedRole(role)
+        _session.value = UserSession(role, SystemClock.elapsedRealtime())
+        return FirstLaunchLoginResult.Success(role)
+    }
+
+    private fun loadPersistedSession(): UserSession? =
+        readPersistedRole()?.let { UserSession(it, SystemClock.elapsedRealtime()) }
+
+    private fun readPersistedRole(): AppUserRole? {
+        if (!selectedRoleFile.isFile) return null
+        return runCatching {
+            val roleText = String(sealer.unseal(selectedRoleFile.readBytes()), Charsets.UTF_8)
+            AppUserRole.valueOf(roleText)
+        }.getOrNull()
+    }
+
+    private fun persistSelectedRole(role: AppUserRole) {
+        val sealed = sealer.seal(role.name.toByteArray(Charsets.UTF_8))
+        val temp = File(selectedRoleFile.parentFile, "$SELECTED_ROLE_FILE_NAME.tmp")
+        FileOutputStream(temp).use { stream ->
+            stream.write(sealed)
+            stream.fd.sync()
+        }
+        if (!temp.renameTo(selectedRoleFile)) {
+            temp.delete()
+            throw IllegalStateException("تعذر حفظ نوع الحساب بأمان")
+        }
+    }
 
     @Synchronized
     fun configureStandardPin(pin: String) {
@@ -107,36 +163,30 @@ class UserAccountManager(
         return StandardPinResult.WrongPin
     }
 
-    /** Call only after SecurityManager has returned PinVerificationResult.Success. */
+    /** Used by the legacy owner-PIN flow only when no role has been selected yet. */
     @Synchronized
     fun activateOwnerSession(nowElapsedRealtime: Long = SystemClock.elapsedRealtime()) {
-        _session.value = UserSession(AppUserRole.OWNER, nowElapsedRealtime)
+        val selected = readPersistedRole()
+        if (selected == AppUserRole.STANDARD) return
+        _session.value = UserSession(selected ?: AppUserRole.OWNER, nowElapsedRealtime)
     }
 
     @Synchronized
     fun recordActivity(nowElapsedRealtime: Long = SystemClock.elapsedRealtime()): Boolean {
         val current = _session.value ?: return false
-        if (nowElapsedRealtime - current.lastActivityElapsedRealtime >= SESSION_TIMEOUT_MS) {
-            _session.value = null
-            return false
-        }
+        // Role selection is a one-time first-launch decision; inactivity does not log the user out.
         _session.value = current.copy(lastActivityElapsedRealtime = nowElapsedRealtime)
         return true
     }
 
     @Synchronized
-    fun currentRole(nowElapsedRealtime: Long = SystemClock.elapsedRealtime()): AppUserRole? {
-        val current = _session.value ?: return null
-        if (nowElapsedRealtime - current.lastActivityElapsedRealtime >= SESSION_TIMEOUT_MS) {
-            _session.value = null
-            return null
-        }
-        return current.role
-    }
+    fun currentRole(nowElapsedRealtime: Long = SystemClock.elapsedRealtime()): AppUserRole? =
+        _session.value?.role
 
+    /** Do not erase the persisted role on ordinary app close/logout actions. */
     @Synchronized
     fun logout() {
-        _session.value = null
+        _session.value = loadPersistedSession()
     }
 
     fun isAllowed(
@@ -196,5 +246,8 @@ class UserAccountManager(
         private const val MAX_LOCKOUT_TIER = 4
         private const val SALT_BYTES = 16
         private const val VAULT_FILE_NAME = "daleel_standard_user_vault.bin"
+        private const val SELECTED_ROLE_FILE_NAME = "daleel_selected_role.bin"
+        const val MANAGER_LOGIN_CODE = "0937"
+        const val STANDARD_LOGIN_CODE = "0281"
     }
 }
