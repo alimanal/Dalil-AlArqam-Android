@@ -34,7 +34,7 @@ class AppContainer(
     )
 
     val preferences: AppPreferences = AppPreferences(context)
-    val repository: DirectoryRepository = DirectoryRepository(databaseManager)
+    val repository: DirectoryRepository = DirectoryRepository(databaseManager, userAccounts)
 
     val searchEngine: SearchEngine by lazy {
         val db = databaseManager.getDatabase()
@@ -42,11 +42,11 @@ class AppContainer(
     }
 
     val importEngine: ImportEngine by lazy {
-        ImportEngine(databaseManager.getDatabase())
+        ImportEngine(databaseManager.getDatabase(), userAccounts)
     }
 
     val backupEngine: BackupEngine by lazy {
-        BackupEngine(databaseManager.getDatabase())
+        BackupEngine(databaseManager.getDatabase(), userAccounts)
     }
 }
 
