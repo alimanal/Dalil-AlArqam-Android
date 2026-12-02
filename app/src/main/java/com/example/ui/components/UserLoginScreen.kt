@@ -62,6 +62,7 @@ fun UserLoginScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Button(
+                    enabled = ownerPin.length >= 6,
                     onClick = {
                         error = when (val result = onOwnerLogin(ownerPin)) {
                             is PinVerificationResult.Success -> null
@@ -90,6 +91,7 @@ fun UserLoginScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     Button(
+                        enabled = standardPin.length == 4,
                         onClick = {
                             error = when (val result = onStandardLogin(standardPin)) {
                                 is StandardPinResult.Success -> null
