@@ -12,7 +12,6 @@ on:
       - 'build.gradle.kts'
       - 'settings.gradle.kts'
       - 'gradle.properties'
-      - 'gradlew'
       - '.github/workflows/android-build.yml'
 
 permissions:
@@ -50,13 +49,13 @@ jobs:
           test -f gradle/wrapper/gradle-wrapper.properties
           echo "Building repository source at $GITHUB_SHA"
           grep -E '^distributionUrl=' gradle/wrapper/gradle-wrapper.properties
+          gradle --version
 
       - name: Run unit tests and build debug APK
         shell: bash
         run: |
           set -euo pipefail
-          chmod +x ./gradlew
-          ./gradlew --no-daemon --stacktrace testDebugUnitTest assembleDebug
+          gradle --no-daemon --stacktrace testDebugUnitTest assembleDebug
 
       - name: Upload debug APK
         if: success()
