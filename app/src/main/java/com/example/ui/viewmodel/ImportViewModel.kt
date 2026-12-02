@@ -74,6 +74,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     private val app = application as DaleelApplication
     private val importEngine = app.container.importEngine
     private val prefs = app.container.preferences
+    private val userAccounts = app.container.userAccounts
 
     private val _sheetState = MutableStateFlow(SpreadsheetImportUiState())
     val sheetState: StateFlow<SpreadsheetImportUiState> = _sheetState.asStateFlow()
@@ -196,6 +197,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun executeSpreadsheetImport() {
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_DATA)) return
         val s = _sheetState.value
         val sourceType = s.sourceType ?: return
         val fileName = s.fileName ?: return
@@ -249,6 +251,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         applyModifications: Boolean,
         applyDeletions: Boolean
     ) {
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_DATA)) return
         val s = _sheetState.value
         val diff = s.reimportDiff ?: return
         viewModelScope.launch(Dispatchers.IO) {
@@ -406,6 +409,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun executeDatabaseImport() {
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_DATA)) return
         val d = _dbState.value
         val fileName = d.fileName ?: return
         if (d.preparedEntries.isEmpty()) return
@@ -459,6 +463,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         applyModifications: Boolean,
         applyDeletions: Boolean
     ) {
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_DATA)) return
         val d = _dbState.value
         val diff = d.reimportDiff ?: return
         viewModelScope.launch(Dispatchers.IO) {

@@ -26,11 +26,13 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
     private val app = application as DaleelApplication
     private val backupEngine = app.container.backupEngine
     private val securityManager = app.container.securityManager
+    private val userAccounts = app.container.userAccounts
 
     private val _uiState = MutableStateFlow(BackupUiState())
     val uiState: StateFlow<BackupUiState> = _uiState.asStateFlow()
 
     fun exportEncryptedBackup(uri: Uri, ownerPin: String, recoveryKey: String) {
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.BACKUP_RESTORE)) return
         viewModelScope.launch(Dispatchers.IO) {
             _uiState.value = BackupUiState(isWorking = true)
             try {
@@ -55,6 +57,7 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun inspectBackupForRestore(uri: Uri, ownerPin: String, recoveryKey: String) {
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.BACKUP_RESTORE)) return
         viewModelScope.launch(Dispatchers.IO) {
             _uiState.value = BackupUiState(isWorking = true)
             try {
@@ -73,6 +76,7 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun confirmRestoreBackup() {
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.BACKUP_RESTORE)) return
         val preview = _uiState.value.restorePreview ?: return
         viewModelScope.launch(Dispatchers.IO) {
             _uiState.value = _uiState.value.copy(isWorking = true, error = null)
