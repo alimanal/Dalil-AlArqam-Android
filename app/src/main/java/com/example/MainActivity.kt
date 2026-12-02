@@ -63,6 +63,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -94,10 +95,12 @@ import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SecuritySettingsScreen
 import com.example.ui.theme.DaleelTheme
 import com.example.security.AppUserRole
+import com.example.security.UserAccountManager
 import com.example.ui.viewmodel.BackupViewModel
 import com.example.ui.viewmodel.DaleelViewModel
 import com.example.ui.viewmodel.ImportViewModel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -135,6 +138,13 @@ fun DaleelRootApp(
     val securityState by mainVm.securityState.collectAsStateWithLifecycle()
     val accountManager = (context.applicationContext as DaleelApplication).container.userAccounts
     val session by accountManager.session.collectAsStateWithLifecycle()
+
+    LaunchedEffect(session) {
+        if (session != null) {
+            delay(UserAccountManager.SESSION_TIMEOUT_MS)
+            accountManager.currentRole()
+        }
+    }
     val prefs by mainVm.userPreferences.collectAsStateWithLifecycle()
 
     var setupAcknowledged by remember(securityState.isOwnerConfigured) {
@@ -288,7 +298,16 @@ fun DaleelRootApp(
                 }
             }
         ) {
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            BoxWithConstraints(
+                modifier = Modifier.fillMaxSize().pointerInput(accountManager) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent()
+                            accountManager.recordActivity()
+                        }
+                    }
+                }
+            ) {
                 val isWideScreen = maxWidth >= 840.dp
 
                 Scaffold(
