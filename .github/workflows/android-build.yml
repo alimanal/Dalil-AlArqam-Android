@@ -74,6 +74,18 @@ jobs:
           set -euo pipefail
           gradle --no-daemon --stacktrace testDebugUnitTest assembleDebug
 
+      - name: Verify merged manifest permissions and CallScreening registration
+        shell: bash
+        run: |
+          set -euo pipefail
+          manifest="$(find app/build/intermediates -type f -name AndroidManifest.xml | grep '/merged_manifest/' | head -n 1)"
+          test -n "$manifest"
+          grep -q 'android.permission.BIND_SCREENING_SERVICE' "$manifest"
+          grep -q 'android.telecom.CallScreeningService' "$manifest"
+          ! grep -q 'android.permission.INTERNET' "$manifest"
+          ! grep -q 'android.permission.BIND_CALL_SCREENING_SERVICE' "$manifest"
+          echo "Merged manifest caller-screening registration and offline permissions verified."
+
       - name: Upload debug APK
         if: success()
         uses: actions/upload-artifact@v4
