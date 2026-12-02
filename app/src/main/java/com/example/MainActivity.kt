@@ -138,6 +138,7 @@ fun DaleelRootApp(
     val securityState by mainVm.securityState.collectAsStateWithLifecycle()
     val accountManager = (context.applicationContext as DaleelApplication).container.userAccounts
     val session by accountManager.session.collectAsStateWithLifecycle()
+    var standardUserConfigured by remember { mutableStateOf(accountManager.isStandardUserConfigured()) }
 
     LaunchedEffect(session) {
         if (session != null) {
@@ -627,8 +628,12 @@ fun DaleelRootApp(
                                     onLockScreenToggle = { mainVm.setShowOnLockScreen(it) },
                                     onSuppressExemptToggle = { mainVm.setSuppressExempted(it) },
                                     onTestCallerLookup = { mainVm.runCallerTestLookup(it) },
-                                    standardUserConfigured = accountManager.isStandardUserConfigured(),
-                                    onConfigureStandardUserPin = { pin, confirmation -> mainVm.configureStandardUserPin(pin, confirmation) }
+                                    standardUserConfigured = standardUserConfigured,
+                                    onConfigureStandardUserPin = { pin, confirmation ->
+                                        val saved = mainVm.configureStandardUserPin(pin, confirmation)
+                                        if (saved) standardUserConfigured = accountManager.isStandardUserConfigured()
+                                        saved
+                                    }
                                 )
                             }
 
