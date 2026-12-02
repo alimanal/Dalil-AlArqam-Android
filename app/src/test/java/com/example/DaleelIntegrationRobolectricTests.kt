@@ -302,8 +302,7 @@ class DaleelIntegrationRobolectricTests {
         }
 
         val tables = SqliteDbImporter.inspectDatabase(sourceFile)
-        val mapping = SqliteDbImporter.autoSuggestMapping(tables)
-        assertNotNull(mapping)
+        val mapping = requireNotNull(SqliteDbImporter.autoSuggestMapping(tables))
 
         var streamedCount = 0
         var largestBatch = 0
@@ -311,7 +310,7 @@ class DaleelIntegrationRobolectricTests {
         val readerCount = SqliteDbImporter.forEachCandidateBatch(
             file = sourceFile,
             tables = tables,
-            config = mapping!!,
+            config = mapping,
             batchSize = 73
         ) { batch ->
             streamedCount += batch.size
