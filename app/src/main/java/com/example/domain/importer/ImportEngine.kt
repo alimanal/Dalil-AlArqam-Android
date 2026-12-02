@@ -237,6 +237,7 @@ class ImportEngine(
                 processed += boundChunk.size
                 onProgress(processed, total)
             }
+            requireImportPermission()
         }
 
         return ImportExecutionResult(
@@ -353,6 +354,7 @@ class ImportEngine(
                 }
             }
 
+            requireImportPermission()
             val finalEntries = database.directoryDao().getEntriesForSourceSync(report.sourceId)
             val source = database.importSourceDao().getById(report.sourceId)
             if (source != null) {
@@ -368,6 +370,7 @@ class ImportEngine(
                     )
                 )
             }
+            requireImportPermission()
         }
     }
 
