@@ -67,7 +67,6 @@ class UserAccountManager(
                 verifier = Base64.encodeToString(verifier, Base64.NO_WRAP)
             )
         )
-        _session.value = null
     }
 
     @Synchronized
