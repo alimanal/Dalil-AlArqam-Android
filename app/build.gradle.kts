@@ -78,11 +78,6 @@ android {
         // Use Google's Maven Central mirror to avoid Maven Central 429 responses in CI.
         it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2/")
         it.systemProperty("robolectric.dependency.repo.id", "google-maven-central-mirror")
-        val sdk36JarDir = file("/home/appuser/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7")
-        if (sdk36JarDir.exists()) {
-          it.systemProperty("robolectric.offline", "true")
-          it.systemProperty("robolectric.dependency.dir", sdk36JarDir.absolutePath)
-        }
       }
     }
   }
