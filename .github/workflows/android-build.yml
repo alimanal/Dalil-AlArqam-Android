@@ -65,12 +65,28 @@ jobs:
           fi
 
           echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-
           echo "Detected project: $PROJECT_DIR"
-          find "$PROJECT_DIR" -maxdepth 4 -type f \
-            \( -name '*.gradle' -o -name '*.gradle.kts' \
-            -o -name 'gradle-wrapper.properties' \
-            -o -name 'AndroidManifest.xml' \)
+
+      - name: Generate debug keystore
+        env:
+          PROJECT_DIR: ${{ steps.inspect.outputs.project_dir }}
+        run: |
+          set -euo pipefail
+
+          if [ ! -f "$PROJECT_DIR/debug.keystore" ]; then
+            keytool -genkeypair -v \
+              -keystore "$PROJECT_DIR/debug.keystore" \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+          test -f "$PROJECT_DIR/debug.keystore"
+          echo "Debug keystore is ready."
 
       - name: Build APK
         env:
@@ -83,7 +99,6 @@ jobs:
             chmod +x gradlew
             ./gradlew --no-daemon assembleDebug
           else
-            echo "Gradle wrapper missing; using installed Gradle 9.3.1."
             gradle --no-daemon assembleDebug
           fi
 
