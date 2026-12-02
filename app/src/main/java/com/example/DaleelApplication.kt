@@ -1,0 +1,57 @@
+package com.example
+
+import android.app.Application
+import android.content.Context
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import com.example.data.db.DatabaseManager
+import com.example.data.preferences.AppPreferences
+import com.example.data.repository.DirectoryRepository
+import com.example.domain.importer.ImportEngine
+import com.example.domain.search.SearchEngine
+import com.example.security.BackupEngine
+import com.example.security.MasterKeySealer
+import com.example.security.SecurityManager
+
+class AppContainer(
+    context: Context,
+    customSealer: MasterKeySealer? = null,
+    customDbFactory: SupportSQLiteOpenHelper.Factory? = null
+) {
+    val securityManager: SecurityManager = if (customSealer != null) {
+        SecurityManager(context, customSealer)
+    } else {
+        SecurityManager(context)
+    }
+
+    val databaseManager: DatabaseManager = DatabaseManager(
+        context = context,
+        securityManager = securityManager,
+        customFactory = customDbFactory
+    )
+
+    val preferences: AppPreferences = AppPreferences(context)
+    val repository: DirectoryRepository = DirectoryRepository(databaseManager)
+
+    val searchEngine: SearchEngine by lazy {
+        val db = databaseManager.getDatabase()
+        SearchEngine(db.directoryDao(), db.exceptionDao())
+    }
+
+    val importEngine: ImportEngine by lazy {
+        ImportEngine(databaseManager.getDatabase())
+    }
+
+    val backupEngine: BackupEngine by lazy {
+        BackupEngine(databaseManager.getDatabase())
+    }
+}
+
+class DaleelApplication : Application() {
+    lateinit var container: AppContainer
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        container = AppContainer(this)
+    }
+}

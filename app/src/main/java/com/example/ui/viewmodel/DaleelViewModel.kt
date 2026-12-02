@@ -1,0 +1,264 @@
+package com.example.ui.viewmodel
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.DaleelApplication
+import com.example.data.db.entity.CategoryEntity
+import com.example.data.db.entity.DirectoryEntryEntity
+import com.example.data.db.entity.ExceptionNumberEntity
+import com.example.data.db.entity.ImportSourceEntity
+import com.example.data.db.model.CallerLookupResult
+import com.example.data.db.model.CategoryWithCount
+import com.example.data.db.model.DatabaseStats
+import com.example.data.db.model.DirectoryEntryWithDetails
+import com.example.data.db.model.DuplicateRecordSummary
+import com.example.data.db.model.MultiNamePhoneSummary
+import com.example.data.db.model.MultiPhoneNameSummary
+import com.example.data.db.model.NameFrequency
+import com.example.data.preferences.UserPreferencesState
+import com.example.domain.search.SearchResponse
+import com.example.security.PinVerificationResult
+import com.example.security.SecurityUiState
+import com.example.ui.theme.ThemeMode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+class DaleelViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val container = (application as DaleelApplication).container
+    private val repo = container.repository
+    private val searchEngine = container.searchEngine
+    val securityManager = container.securityManager
+    private val prefs = container.preferences
+
+    val securityState: StateFlow<SecurityUiState> = securityManager.securityState
+
+    val userPreferences: StateFlow<UserPreferencesState> = prefs.preferencesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPreferencesState())
+
+    val stats: StateFlow<DatabaseStats> = repo.observeStats()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DatabaseStats())
+
+    val allEntries: StateFlow<List<DirectoryEntryWithDetails>> = repo.observeAllEntries(500, 0)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val nameOnlyEntries: StateFlow<List<DirectoryEntryWithDetails>> = repo.observeNameOnlyEntries()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val invalidPhoneEntries: StateFlow<List<DirectoryEntryWithDetails>> = repo.observeInvalidPhoneEntries()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val duplicateRecords: StateFlow<List<DuplicateRecordSummary>> = repo.observeDuplicates()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val phonesWithMultipleNames: StateFlow<List<MultiNamePhoneSummary>> = repo.observePhonesWithMultipleNames()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val namesWithMultiplePhones: StateFlow<List<MultiPhoneNameSummary>> = repo.observeNamesWithMultiplePhones()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val importSources: StateFlow<List<ImportSourceEntity>> = repo.observeImportSources()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val categories: StateFlow<List<CategoryWithCount>> = repo.observeCategoriesWithCounts()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val exceptions: StateFlow<List<ExceptionNumberEntity>> = repo.observeExceptions()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _searchResponse = MutableStateFlow<SearchResponse?>(null)
+    val searchResponse: StateFlow<SearchResponse?> = _searchResponse.asStateFlow()
+
+    private val _isSearching = MutableStateFlow(false)
+    val isSearching: StateFlow<Boolean> = _isSearching.asStateFlow()
+
+    private val _selectedSourceEntries = MutableStateFlow<List<DirectoryEntryWithDetails>>(emptyList())
+    val selectedSourceEntries: StateFlow<List<DirectoryEntryWithDetails>> = _selectedSourceEntries.asStateFlow()
+
+    private val _phoneDetailSheet = MutableStateFlow<Pair<List<NameFrequency>, List<DirectoryEntryWithDetails>>?>(null)
+    val phoneDetailSheet: StateFlow<Pair<List<NameFrequency>, List<DirectoryEntryWithDetails>>?> = _phoneDetailSheet.asStateFlow()
+
+    private val _testLookupResult = MutableStateFlow<CallerLookupResult?>(null)
+    val testLookupResult: StateFlow<CallerLookupResult?> = _testLookupResult.asStateFlow()
+
+    private val _statusMessage = MutableStateFlow<String?>(null)
+    val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
+
+    private var searchJob: Job? = null
+    private var sourceJob: Job? = null
+
+    fun onSearchQueryChanged(query: String) {
+        _searchQuery.value = query
+        searchJob?.cancel()
+        if (query.isBlank()) {
+            _searchResponse.value = null
+            _isSearching.value = false
+            return
+        }
+        searchJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(120)
+            _isSearching.value = true
+            val region = userPreferences.value.defaultRegionCode
+            val result = searchEngine.search(query, defaultRegion = region)
+            _searchResponse.value = result
+            _isSearching.value = false
+        }
+    }
+
+    fun loadEntriesForSource(sourceId: Long) {
+        sourceJob?.cancel()
+        sourceJob = viewModelScope.launch {
+            repo.observeEntriesBySource(sourceId).collect { list ->
+                _selectedSourceEntries.value = list
+            }
+        }
+    }
+
+    fun openPhoneDetails(normalizedPhone: String, nationalDigits: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val details = searchEngine.getAllNamesAndEntriesForPhone(normalizedPhone, nationalDigits)
+            _phoneDetailSheet.value = details
+        }
+    }
+
+    fun closePhoneDetails() {
+        _phoneDetailSheet.value = null
+    }
+
+    fun runCallerTestLookup(rawNumber: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = searchEngine.lookupForCaller(
+                rawNumber = rawNumber,
+                defaultRegion = userPreferences.value.defaultRegionCode,
+                simLabel = "تجربة محلية",
+                respectExceptions = userPreferences.value.suppressExemptedNumbers
+            )
+            _testLookupResult.value = res
+        }
+    }
+
+    fun addManualEntry(rawName: String, rawPhone: String, categoryId: Long?) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.addManualEntry(rawName, rawPhone, categoryId, userPreferences.value.defaultRegionCode)
+            _statusMessage.value = "تمت إضافة السجل بنجاح"
+        }
+    }
+
+    fun updateEntry(entry: DirectoryEntryEntity, newName: String, newPhone: String, categoryId: Long?) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.updateEntry(entry, newName, newPhone, categoryId, userPreferences.value.defaultRegionCode)
+            _statusMessage.value = "تم تحديث السجل بنجاح"
+        }
+    }
+
+    fun deleteEntry(id: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.deleteEntry(id)
+            _statusMessage.value = "تم حذف السجل"
+        }
+    }
+
+    fun assignCategory(entryId: Long, categoryId: Long?) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.assignCategory(entryId, categoryId)
+            _statusMessage.value = "تم تحديث التصنيف"
+        }
+    }
+
+    fun deleteSource(sourceId: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.deleteSource(sourceId)
+            _statusMessage.value = "تم حذف المصدر وجميع سجلاته"
+        }
+    }
+
+    fun createCategory(name: String, colorHex: String, iconName: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repo.createCategory(name, colorHex, iconName) }
+                .onSuccess { _statusMessage.value = "تم إنشاء التصنيف" }
+                .onFailure { _statusMessage.value = "تعذر إنشاء التصنيف: قد يكون الاسم موجوداً مسبقاً" }
+        }
+    }
+
+    fun updateCategory(category: CategoryEntity) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repo.updateCategory(category) }
+                .onSuccess { _statusMessage.value = "تم تعديل التصنيف" }
+                .onFailure { _statusMessage.value = "تعذر تعديل التصنيف" }
+        }
+    }
+
+    fun deleteCategory(id: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.deleteCategory(id)
+            _statusMessage.value = "تم حذف التصنيف"
+        }
+    }
+
+    fun addException(rawPhone: String, label: String, suppressPopup: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.addException(rawPhone, label, suppressPopup, userPreferences.value.defaultRegionCode)
+            _statusMessage.value = "تمت إضافة الرقم إلى قائمة الاستثناءات"
+        }
+    }
+
+    fun deleteException(id: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.deleteException(id)
+            _statusMessage.value = "تمت إزالة الرقم من الاستثناءات"
+        }
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        viewModelScope.launch { prefs.setThemeMode(mode) }
+    }
+
+    fun setDefaultRegion(region: String) {
+        viewModelScope.launch { prefs.setDefaultRegionCode(region) }
+    }
+
+    fun setCallerIdEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefs.setCallerIdEnabled(enabled) }
+    }
+
+    fun setFloatingOverlayEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefs.setFloatingOverlayEnabled(enabled) }
+    }
+
+    fun setShowOnLockScreen(enabled: Boolean) {
+        viewModelScope.launch { prefs.setShowOnLockScreen(enabled) }
+    }
+
+    fun setSuppressExempted(enabled: Boolean) {
+        viewModelScope.launch { prefs.setSuppressExemptedNumbers(enabled) }
+    }
+
+    fun verifyPin(pin: String): PinVerificationResult = securityManager.verifyOwnerPin(pin)
+
+    fun setupOwnerPin(pin: String): String = securityManager.setupOwnerPinAndGenerateRecoveryKey(pin)
+
+    fun changeOwnerPin(currentPin: String, newPin: String): PinVerificationResult =
+        securityManager.changeOwnerPin(currentPin, newPin)
+
+    fun resetPinWithRecoveryKey(recoveryKey: String, newPin: String): Boolean =
+        securityManager.verifyRecoveryKeyAndResetPin(recoveryKey, newPin)
+
+    fun lockAppManually() {
+        securityManager.lockUiManually()
+    }
+
+    fun clearStatusMessage() {
+        _statusMessage.value = null
+    }
+}

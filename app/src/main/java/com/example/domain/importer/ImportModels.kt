@@ -1,0 +1,121 @@
+package com.example.domain.importer
+
+import com.example.data.db.entity.DirectoryEntryEntity
+
+enum class ImportSourceType(val arabicLabel: String) {
+    XLSX("ملف Excel (XLSX)"),
+    XLS("ملف Excel (XLS)"),
+    CSV("ملف نصي (CSV)"),
+    SQLITE_DB("قاعدة بيانات SQLite"),
+    VCF("ملف جهات اتصال (VCF)")
+}
+
+data class ParsedSheetTable(
+    val name: String,
+    val headers: List<String>,
+    val rows: List<List<String>>,
+    val hasHeaderRow: Boolean,
+    val detectedNameColumn: Int?,
+    val detectedPhoneColumns: List<Int>
+)
+
+data class SheetColumnMapping(
+    val sheetOrTableName: String,
+    val include: Boolean = true,
+    val hasHeaderRow: Boolean = true,
+    val nameColumnIndex: Int?,
+    val phoneColumnIndices: List<Int>
+)
+
+data class ParsedContactCandidate(
+    val rawName: String,
+    val rawPhone: String,
+    val sheetOrTableName: String,
+    val rowNumber: Int,
+    val sourceColumnName: String
+)
+
+data class PreparedImportEntry(
+    val entity: DirectoryEntryEntity,
+    val isDuplicateInBatch: Boolean,
+    val matchesExistingInDb: Boolean
+)
+
+data class ImportPreviewSummary(
+    val fileName: String,
+    val sourceType: ImportSourceType,
+    val sheetOrTableCount: Int,
+    val totalDetectedRecords: Int,
+    val namesCount: Int,
+    val phoneNumbersCount: Int,
+    val validNumbersCount: Int,
+    val invalidNumbersCount: Int,
+    val nameOnlyRecordsCount: Int,
+    val duplicateRecordsCount: Int,
+    val sampleRows: List<ParsedContactCandidate>,
+    val existingSourceIdForReimport: Long? = null
+)
+
+data class SqliteColumnInfo(
+    val name: String,
+    val type: String,
+    val isPrimaryKey: Boolean
+)
+
+data class SqliteForeignKeyInfo(
+    val fromColumn: String,
+    val targetTable: String,
+    val toColumn: String
+)
+
+data class SqliteTableInfo(
+    val name: String,
+    val columns: List<SqliteColumnInfo>,
+    val foreignKeys: List<SqliteForeignKeyInfo>,
+    val rowCount: Int,
+    val sampleRows: List<List<String>>,
+    val suggestedNameCol: String? = null,
+    val suggestedPhoneCols: List<String> = emptyList()
+)
+
+enum class SqliteJoinMode(val arabicLabel: String) {
+    SINGLE_TABLE("جدول واحد (الأسماء والأرقام معاً)"),
+    ONE_TO_MANY("جدولان مرتبطان (جدول أسماء + جدول أرقام)"),
+    MANY_TO_MANY("ثلاثة جداول (علاقة متعدد لمتعدد)")
+}
+
+data class SqliteMappingConfig(
+    val joinMode: SqliteJoinMode,
+    val namesTable: String,
+    val nameColumn: String,
+    val namesJoinKeyColumn: String? = null,
+    val phonesTable: String? = null,
+    val phoneColumns: List<String> = emptyList(),
+    val phonesJoinKeyColumn: String? = null,
+    val bridgeTable: String? = null,
+    val bridgeToNamesColumn: String? = null,
+    val bridgeToPhonesColumn: String? = null
+)
+
+data class ModifiedEntryDiff(
+    val existing: DirectoryEntryEntity,
+    val incoming: DirectoryEntryEntity
+)
+
+data class ReimportDiffReport(
+    val sourceId: Long,
+    val fileName: String,
+    val addedEntries: List<DirectoryEntryEntity>,
+    val modifiedEntries: List<ModifiedEntryDiff>,
+    val deletedEntries: List<DirectoryEntryEntity>,
+    val unchangedCount: Int
+)
+
+data class ImportExecutionResult(
+    val sourceId: Long,
+    val fileName: String,
+    val insertedCount: Int,
+    val validPhonesCount: Int,
+    val invalidPhonesCount: Int,
+    val nameOnlyCount: Int
+)

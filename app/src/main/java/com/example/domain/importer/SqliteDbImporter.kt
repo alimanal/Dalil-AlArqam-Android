@@ -1,0 +1,512 @@
+package com.example.domain.importer
+
+import android.database.sqlite.SQLiteDatabase
+import net.zetetic.database.sqlcipher.SQLiteDatabase as CipherSQLiteDatabase
+import java.io.File
+
+class SqliteDbInspectionException(message: String, val isPossiblyEncrypted: Boolean = false) :
+    Exception(message)
+
+object SqliteDbImporter {
+
+    private val SQLITE_MAGIC = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
+
+    fun isPlaintextSqliteFile(file: File): Boolean {
+        if (!file.exists() || file.length() < 100) return false
+        val header = ByteArray(16)
+        file.inputStream().use { input ->
+            if (input.read(header) < 16) return false
+        }
+        return header.contentEquals(SQLITE_MAGIC)
+    }
+
+    fun inspectDatabase(file: File, passphrase: String? = null): List<SqliteTableInfo> {
+        if (!file.exists() || file.length() < 16) {
+            throw SqliteDbInspectionException("الملف المختار ليس قاعدة بيانات صالحة أو أنه فارغ.")
+        }
+
+        val isPlaintext = isPlaintextSqliteFile(file)
+        if (!isPlaintext && passphrase.isNullOrEmpty()) {
+            throw SqliteDbInspectionException(
+                "قاعدة البيانات مشفرة أو لا تطابق ترويسة SQLite القياسية. أدخل مفتاح فك التشفير إن وجد.",
+                isPossiblyEncrypted = true
+            )
+        }
+
+        return if (isPlaintext && passphrase.isNullOrEmpty()) {
+            inspectWithFrameworkSqlite(file)
+        } else {
+            inspectWithSqlCipher(file, passphrase.orEmpty())
+        }
+    }
+
+    private fun inspectWithFrameworkSqlite(file: File): List<SqliteTableInfo> {
+        val db = try {
+            SQLiteDatabase.openDatabase(
+                file.absolutePath,
+                null,
+                SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
+            )
+        } catch (e: Exception) {
+            throw SqliteDbInspectionException("تعذر فتح قاعدة البيانات للقراءة فقط: ${e.message}")
+        }
+
+        return db.use { database ->
+            val tableNames = mutableListOf<String>()
+            database.rawQuery(
+                """
+                SELECT name FROM sqlite_master
+                WHERE type IN ('table', 'view')
+                  AND name NOT LIKE 'sqlite_%'
+                  AND name NOT LIKE 'android_%'
+                  AND name NOT LIKE 'room_%'
+                ORDER BY name
+                """.trimIndent(),
+                null
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    tableNames.add(cursor.getString(0))
+                }
+            }
+
+            tableNames.map { tableName ->
+                val quotedTable = quoteIdentifier(tableName)
+                val cols = mutableListOf<SqliteColumnInfo>()
+                database.rawQuery("PRAGMA table_info($quotedTable)", null).use { c ->
+                    val nameIdx = c.getColumnIndex("name")
+                    val typeIdx = c.getColumnIndex("type")
+                    val pkIdx = c.getColumnIndex("pk")
+                    while (c.moveToNext()) {
+                        cols.add(
+                            SqliteColumnInfo(
+                                name = c.getString(nameIdx),
+                                type = c.getString(typeIdx).orEmpty(),
+                                isPrimaryKey = c.getInt(pkIdx) > 0
+                            )
+                        )
+                    }
+                }
+
+                val fks = mutableListOf<SqliteForeignKeyInfo>()
+                database.rawQuery("PRAGMA foreign_key_list($quotedTable)", null).use { c ->
+                    val tableIdx = c.getColumnIndex("table")
+                    val fromIdx = c.getColumnIndex("from")
+                    val toIdx = c.getColumnIndex("to")
+                    while (c.moveToNext()) {
+                        fks.add(
+                            SqliteForeignKeyInfo(
+                                fromColumn = c.getString(fromIdx).orEmpty(),
+                                targetTable = c.getString(tableIdx).orEmpty(),
+                                toColumn = c.getString(toIdx).orEmpty()
+                            )
+                        )
+                    }
+                }
+
+                val rowCount = database.rawQuery("SELECT COUNT(*) FROM $quotedTable", null).use { c ->
+                    if (c.moveToFirst()) c.getInt(0) else 0
+                }
+
+                val samples = mutableListOf<List<String>>()
+                if (cols.isNotEmpty()) {
+                    database.rawQuery("SELECT * FROM $quotedTable LIMIT 15", null).use { c ->
+                        while (c.moveToNext()) {
+                            samples.add((0 until cols.size).map { idx -> safeCursorString(c, idx) })
+                        }
+                    }
+                }
+
+                val (suggestedName, suggestedPhones) = detectTableColumns(cols, fks, samples)
+                SqliteTableInfo(
+                    name = tableName,
+                    columns = cols,
+                    foreignKeys = fks,
+                    rowCount = rowCount,
+                    sampleRows = samples,
+                    suggestedNameCol = suggestedName,
+                    suggestedPhoneCols = suggestedPhones
+                )
+            }
+        }
+    }
+
+    private fun inspectWithSqlCipher(file: File, passphrase: String): List<SqliteTableInfo> {
+        System.loadLibrary("sqlcipher")
+        val db = try {
+            CipherSQLiteDatabase.openDatabase(
+                file.absolutePath,
+                passphrase,
+                null,
+                CipherSQLiteDatabase.OPEN_READONLY,
+                null
+            )
+        } catch (e: Exception) {
+            throw SqliteDbInspectionException(
+                "فشل فك تشفير قاعدة البيانات بالمفتاح المدخل: ${e.message}",
+                isPossiblyEncrypted = true
+            )
+        }
+
+        return db.use { database ->
+            val tableNames = mutableListOf<String>()
+            database.rawQuery(
+                """
+                SELECT name FROM sqlite_master
+                WHERE type IN ('table', 'view')
+                  AND name NOT LIKE 'sqlite_%'
+                  AND name NOT LIKE 'android_%'
+                  AND name NOT LIKE 'room_%'
+                ORDER BY name
+                """.trimIndent(),
+                null
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    tableNames.add(cursor.getString(0))
+                }
+            }
+
+            tableNames.map { tableName ->
+                val quotedTable = quoteIdentifier(tableName)
+                val cols = mutableListOf<SqliteColumnInfo>()
+                database.rawQuery("PRAGMA table_info($quotedTable)", null).use { c ->
+                    val nameIdx = c.getColumnIndex("name")
+                    val typeIdx = c.getColumnIndex("type")
+                    val pkIdx = c.getColumnIndex("pk")
+                    while (c.moveToNext()) {
+                        cols.add(
+                            SqliteColumnInfo(
+                                name = c.getString(nameIdx),
+                                type = c.getString(typeIdx).orEmpty(),
+                                isPrimaryKey = c.getInt(pkIdx) > 0
+                            )
+                        )
+                    }
+                }
+
+                val fks = mutableListOf<SqliteForeignKeyInfo>()
+                database.rawQuery("PRAGMA foreign_key_list($quotedTable)", null).use { c ->
+                    val tableIdx = c.getColumnIndex("table")
+                    val fromIdx = c.getColumnIndex("from")
+                    val toIdx = c.getColumnIndex("to")
+                    while (c.moveToNext()) {
+                        fks.add(
+                            SqliteForeignKeyInfo(
+                                fromColumn = c.getString(fromIdx).orEmpty(),
+                                targetTable = c.getString(tableIdx).orEmpty(),
+                                toColumn = c.getString(toIdx).orEmpty()
+                            )
+                        )
+                    }
+                }
+
+                val rowCount = database.rawQuery("SELECT COUNT(*) FROM $quotedTable", null).use { c ->
+                    if (c.moveToFirst()) c.getInt(0) else 0
+                }
+
+                val samples = mutableListOf<List<String>>()
+                if (cols.isNotEmpty()) {
+                    database.rawQuery("SELECT * FROM $quotedTable LIMIT 15", null).use { c ->
+                        while (c.moveToNext()) {
+                            samples.add((0 until cols.size).map { idx -> safeCursorString(c, idx) })
+                        }
+                    }
+                }
+
+                val (suggestedName, suggestedPhones) = detectTableColumns(cols, fks, samples)
+                SqliteTableInfo(
+                    name = tableName,
+                    columns = cols,
+                    foreignKeys = fks,
+                    rowCount = rowCount,
+                    sampleRows = samples,
+                    suggestedNameCol = suggestedName,
+                    suggestedPhoneCols = suggestedPhones
+                )
+            }
+        }
+    }
+
+    fun autoSuggestMapping(tables: List<SqliteTableInfo>): SqliteMappingConfig? {
+        if (tables.isEmpty()) return null
+
+        val nameTable = tables.firstOrNull { it.suggestedNameCol != null }
+        val phoneTable = tables.firstOrNull { it.suggestedPhoneCols.isNotEmpty() && it.name != nameTable?.name }
+
+        // 1. Check Many-to-Many bridge table (has >= 2 FKs pointing to a name table and a phone table)
+        if (nameTable != null && phoneTable != null) {
+            val bridge = tables.firstOrNull { t ->
+                t.foreignKeys.any { it.targetTable == nameTable.name } &&
+                    t.foreignKeys.any { it.targetTable == phoneTable.name }
+            }
+            if (bridge != null) {
+                val fkToName = bridge.foreignKeys.first { it.targetTable == nameTable.name }
+                val fkToPhone = bridge.foreignKeys.first { it.targetTable == phoneTable.name }
+                return SqliteMappingConfig(
+                    joinMode = SqliteJoinMode.MANY_TO_MANY,
+                    namesTable = nameTable.name,
+                    nameColumn = nameTable.suggestedNameCol!!,
+                    namesJoinKeyColumn = fkToName.toColumn,
+                    phonesTable = phoneTable.name,
+                    phoneColumns = phoneTable.suggestedPhoneCols,
+                    phonesJoinKeyColumn = fkToPhone.toColumn,
+                    bridgeTable = bridge.name,
+                    bridgeToNamesColumn = fkToName.fromColumn,
+                    bridgeToPhonesColumn = fkToPhone.fromColumn
+                )
+            }
+
+            // 2. Check 1-to-Many FK from phoneTable -> nameTable
+            val fkPhoneToName = phoneTable.foreignKeys.firstOrNull { it.targetTable == nameTable.name }
+            if (fkPhoneToName != null) {
+                return SqliteMappingConfig(
+                    joinMode = SqliteJoinMode.ONE_TO_MANY,
+                    namesTable = nameTable.name,
+                    nameColumn = nameTable.suggestedNameCol!!,
+                    namesJoinKeyColumn = fkPhoneToName.toColumn,
+                    phonesTable = phoneTable.name,
+                    phoneColumns = phoneTable.suggestedPhoneCols,
+                    phonesJoinKeyColumn = fkPhoneToName.fromColumn
+                )
+            }
+        }
+
+        // 3. Check single table containing both name & phone columns (excluding pure bridge tables)
+        val combinedTable = tables.firstOrNull {
+            it.suggestedNameCol != null && it.suggestedPhoneCols.isNotEmpty() && it.foreignKeys.size < 2
+        }
+        if (combinedTable != null) {
+            return SqliteMappingConfig(
+                joinMode = SqliteJoinMode.SINGLE_TABLE,
+                namesTable = combinedTable.name,
+                nameColumn = combinedTable.suggestedNameCol!!,
+                phonesTable = combinedTable.name,
+                phoneColumns = combinedTable.suggestedPhoneCols
+            )
+        }
+
+        return null
+    }
+
+    fun extractCandidates(
+        file: File,
+        tables: List<SqliteTableInfo>,
+        config: SqliteMappingConfig,
+        passphrase: String? = null
+    ): List<ParsedContactCandidate> {
+        val validTables = tables.associateBy { it.name }
+        val namesTableInfo = validTables[config.namesTable]
+            ?: throw IllegalArgumentException("جدول الأسماء غير موجود في قاعدة المصدر")
+        require(namesTableInfo.columns.any { it.name == config.nameColumn }) {
+            "عمود الاسم غير صالح"
+        }
+
+        val selectQuery = buildValidatedSelectQuery(validTables, config)
+        val phoneCount = config.phoneColumns.size
+        val results = ArrayList<ParsedContactCandidate>()
+
+        val isPlaintext = isPlaintextSqliteFile(file)
+        if (isPlaintext && passphrase.isNullOrEmpty()) {
+            SQLiteDatabase.openDatabase(
+                file.absolutePath,
+                null,
+                SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
+            ).use { db ->
+                db.rawQuery(selectQuery, null).use { cursor ->
+                    collectCursorRows(cursor, config, phoneCount, results)
+                }
+            }
+        } else {
+            System.loadLibrary("sqlcipher")
+            CipherSQLiteDatabase.openDatabase(
+                file.absolutePath,
+                passphrase.orEmpty(),
+                null,
+                CipherSQLiteDatabase.OPEN_READONLY,
+                null
+            ).use { db ->
+                db.rawQuery(selectQuery, null).use { cursor ->
+                    collectCursorRows(cursor, config, phoneCount, results)
+                }
+            }
+        }
+        return results
+    }
+
+    private fun collectCursorRows(
+        cursor: android.database.Cursor,
+        config: SqliteMappingConfig,
+        phoneCount: Int,
+        out: MutableList<ParsedContactCandidate>
+    ) {
+        var rowIndex = 1
+        while (cursor.moveToNext()) {
+            val rawName = safeCursorString(cursor, 0).trim()
+            val phones = (0 until phoneCount).map { idx ->
+                val raw = safeCursorString(cursor, 1 + idx).trim()
+                config.phoneColumns[idx] to raw
+            }
+            val nonBlankPhones = phones.filter { it.second.isNotBlank() }
+            if (nonBlankPhones.isEmpty()) {
+                if (rawName.isNotBlank()) {
+                    out.add(
+                        ParsedContactCandidate(
+                            rawName = rawName,
+                            rawPhone = "",
+                            sheetOrTableName = config.namesTable,
+                            rowNumber = rowIndex,
+                            sourceColumnName = config.nameColumn
+                        )
+                    )
+                }
+            } else {
+                for ((colName, phone) in nonBlankPhones) {
+                    out.add(
+                        ParsedContactCandidate(
+                            rawName = rawName,
+                            rawPhone = phone,
+                            sheetOrTableName = config.phonesTable ?: config.namesTable,
+                            rowNumber = rowIndex,
+                            sourceColumnName = colName
+                        )
+                    )
+                }
+            }
+            rowIndex++
+        }
+    }
+
+    private fun buildValidatedSelectQuery(
+        validTables: Map<String, SqliteTableInfo>,
+        config: SqliteMappingConfig
+    ): String {
+        val namesTable = validTables[config.namesTable]!!
+        requireColumn(namesTable, config.nameColumn)
+
+        return when (config.joinMode) {
+            SqliteJoinMode.SINGLE_TABLE -> {
+                config.phoneColumns.forEach { requireColumn(namesTable, it) }
+                val phoneColsSql = config.phoneColumns.joinToString(", ") {
+                    "n.${quoteIdentifier(it)}"
+                }
+                val selectList = if (phoneColsSql.isEmpty()) {
+                    "n.${quoteIdentifier(config.nameColumn)}"
+                } else {
+                    "n.${quoteIdentifier(config.nameColumn)}, $phoneColsSql"
+                }
+                "SELECT $selectList FROM ${quoteIdentifier(namesTable.name)} n"
+            }
+
+            SqliteJoinMode.ONE_TO_MANY -> {
+                val phonesTable = validTables[config.phonesTable]
+                    ?: throw IllegalArgumentException("جدول الأرقام غير محدد")
+                val nKey = config.namesJoinKeyColumn ?: throw IllegalArgumentException("مفتاح الربط للأسماء مطلوب")
+                val pKey = config.phonesJoinKeyColumn ?: throw IllegalArgumentException("مفتاح الربط للأرقام مطلوب")
+                requireColumn(namesTable, nKey)
+                requireColumn(phonesTable, pKey)
+                config.phoneColumns.forEach { requireColumn(phonesTable, it) }
+                val phoneColsSql = config.phoneColumns.joinToString(", ") {
+                    "p.${quoteIdentifier(it)}"
+                }
+                """
+                SELECT n.${quoteIdentifier(config.nameColumn)}, $phoneColsSql
+                FROM ${quoteIdentifier(namesTable.name)} n
+                LEFT JOIN ${quoteIdentifier(phonesTable.name)} p
+                  ON n.${quoteIdentifier(nKey)} = p.${quoteIdentifier(pKey)}
+                """.trimIndent()
+            }
+
+            SqliteJoinMode.MANY_TO_MANY -> {
+                val phonesTable = validTables[config.phonesTable]
+                    ?: throw IllegalArgumentException("جدول الأرقام غير محدد")
+                val bridgeTable = validTables[config.bridgeTable]
+                    ?: throw IllegalArgumentException("الجدول الوسيط غير محدد")
+                val nKey = config.namesJoinKeyColumn ?: throw IllegalArgumentException("مفتاح الربط للأسماء مطلوب")
+                val pKey = config.phonesJoinKeyColumn ?: throw IllegalArgumentException("مفتاح الربط للأرقام مطلوب")
+                val bName = config.bridgeToNamesColumn ?: throw IllegalArgumentException("عمود الربط مع الأسماء مطلوب")
+                val bPhone = config.bridgeToPhonesColumn ?: throw IllegalArgumentException("عمود الربط مع الأرقام مطلوب")
+
+                requireColumn(namesTable, nKey)
+                requireColumn(phonesTable, pKey)
+                requireColumn(bridgeTable, bName)
+                requireColumn(bridgeTable, bPhone)
+                config.phoneColumns.forEach { requireColumn(phonesTable, it) }
+
+                val phoneColsSql = config.phoneColumns.joinToString(", ") {
+                    "p.${quoteIdentifier(it)}"
+                }
+                """
+                SELECT n.${quoteIdentifier(config.nameColumn)}, $phoneColsSql
+                FROM ${quoteIdentifier(namesTable.name)} n
+                LEFT JOIN ${quoteIdentifier(bridgeTable.name)} b
+                  ON n.${quoteIdentifier(nKey)} = b.${quoteIdentifier(bName)}
+                LEFT JOIN ${quoteIdentifier(phonesTable.name)} p
+                  ON b.${quoteIdentifier(bPhone)} = p.${quoteIdentifier(pKey)}
+                """.trimIndent()
+            }
+        }
+    }
+
+    private fun requireColumn(table: SqliteTableInfo, column: String) {
+        require(table.columns.any { it.name == column }) {
+            "العمود '$column' غير موجود في الجدول '${table.name}'"
+        }
+    }
+
+    private fun detectTableColumns(
+        cols: List<SqliteColumnInfo>,
+        fks: List<SqliteForeignKeyInfo>,
+        samples: List<List<String>>
+    ): Pair<String?, List<String>> {
+        val fkColumns = fks.map { it.fromColumn }.toSet()
+        val phoneCols = mutableListOf<String>()
+        var bestNameCol: String? = null
+        var bestNameScore = -1.0
+
+        cols.forEachIndexed { idx, col ->
+            val lowerCol = col.name.lowercase()
+            val isJoinIdCol = col.isPrimaryKey ||
+                col.name in fkColumns ||
+                lowerCol == "id" ||
+                lowerCol.endsWith("_id")
+            if (isJoinIdCol) return@forEachIndexed
+
+            val values = samples.mapNotNull { it.getOrNull(idx)?.takeIf { v -> v.isNotBlank() } }
+            val phoneRatio = if (values.isNotEmpty()) {
+                values.count { ColumnDetector.looksLikePhoneValue(it) }.toDouble() / values.size
+            } else 0.0
+
+            val isPhoneByName = ColumnDetector.isPhoneColumnName(col.name)
+            if (isPhoneByName || phoneRatio >= 0.5) {
+                phoneCols.add(col.name)
+            } else {
+                var score = if (ColumnDetector.isNameColumnName(col.name)) 5.0 else 0.0
+                if (values.isNotEmpty()) {
+                    val textRatio = values.count { v -> v.any { it.isLetter() } }.toDouble() / values.size
+                    score += textRatio * 3.0
+                }
+                if (score > bestNameScore && score >= 2.0) {
+                    bestNameScore = score
+                    bestNameCol = col.name
+                }
+            }
+        }
+        return bestNameCol to phoneCols
+    }
+
+    private fun quoteIdentifier(identifier: String): String {
+        return "\"" + identifier.replace("\"", "\"\"") + "\""
+    }
+
+    private fun safeCursorString(cursor: android.database.Cursor, index: Int): String {
+        return when (cursor.getType(index)) {
+            android.database.Cursor.FIELD_TYPE_NULL -> ""
+            android.database.Cursor.FIELD_TYPE_INTEGER -> cursor.getLong(index).toString()
+            android.database.Cursor.FIELD_TYPE_FLOAT -> {
+                val d = cursor.getDouble(index)
+                if (d == d.toLong().toDouble()) d.toLong().toString() else d.toString()
+            }
+            android.database.Cursor.FIELD_TYPE_BLOB -> ""
+            else -> cursor.getString(index).orEmpty()
+        }
+    }
+}

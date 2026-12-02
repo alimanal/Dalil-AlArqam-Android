@@ -1,0 +1,834 @@
+package com.example.ui.components
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.example.data.db.entity.DirectoryEntryEntity
+import com.example.data.db.model.CategoryWithCount
+import com.example.data.db.model.DirectoryEntryWithDetails
+import com.example.data.db.model.NameFrequency
+import com.example.security.PinVerificationResult
+import com.example.security.SecurityManager
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+object ArabicFormatters {
+    fun formatBytes(bytes: Long): String {
+        if (bytes <= 0L) return "0 بايت"
+        val kb = bytes / 1024.0
+        val mb = kb / 1024.0
+        return when {
+            mb >= 1.0 -> String.format(Locale.US, "%.2f ميجابايت", mb)
+            kb >= 1.0 -> String.format(Locale.US, "%.1f كيلوبايت", kb)
+            else -> "$bytes بايت"
+        }
+    }
+
+    fun formatTimestamp(epochMs: Long?): String {
+        if (epochMs == null || epochMs <= 0L) return "لا توجد عمليات استيراد بعد"
+        val fmt = SimpleDateFormat("yyyy/MM/dd - hh:mm a", Locale("ar"))
+        return fmt.format(Date(epochMs))
+    }
+}
+
+@Composable
+fun FirstRunSecuritySetupScreen(
+    onSetupPin: (String) -> String,
+    onCompleted: () -> Unit
+) {
+    val context = LocalContext.current
+    var pin by remember { mutableStateOf("") }
+    var confirmPin by remember { mutableStateOf("") }
+    var showPin by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var generatedRecoveryKey by remember { mutableStateOf<String?>(null) }
+    var acknowledgedSavedOutside by remember { mutableStateOf(false) }
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier.widthIn(max = 520.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    MaterialTheme.colorScheme.primary,
+                                    MaterialTheme.colorScheme.tertiary
+                                )
+                            ),
+                            shape = MaterialTheme.shapes.large
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Shield,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(38.dp)
+                    )
+                }
+
+                Text(
+                    text = "تأمين دليل الأرقام",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "تُشفَّر قاعدة البيانات محلياً عبر SQLCipher و Android Keystore دون اتصال بالإنترنت. أنشئ رمز المالك (6 أرقام على الأقل) لحماية الإعدادات والاستيراد والنسخ الاحتياطي.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (generatedRecoveryKey == null) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = pin,
+                                onValueChange = { if (it.all(Char::isDigit)) pin = it },
+                                label = { Text("رمز المالك (6 أرقام على الأقل)") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                visualTransformation = if (showPin) VisualTransformation.None else PasswordVisualTransformation(),
+                                trailingIcon = {
+                                    IconButton(onClick = { showPin = !showPin }) {
+                                        Icon(
+                                            imageVector = if (showPin) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                            contentDescription = "إظهار أو إخفاء الرمز"
+                                        )
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("setup_pin_input")
+                            )
+
+                            OutlinedTextField(
+                                value = confirmPin,
+                                onValueChange = { if (it.all(Char::isDigit)) confirmPin = it },
+                                label = { Text("تأكيد رمز المالك") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                visualTransformation = if (showPin) VisualTransformation.None else PasswordVisualTransformation(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("setup_confirm_pin_input")
+                            )
+
+                            errorMsg?.let {
+                                Text(
+                                    text = it,
+                                    color = MaterialTheme.colorScheme.error,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+
+                            Button(
+                                onClick = {
+                                    when {
+                                        pin.length < SecurityManager.MIN_PIN_LENGTH ->
+                                            errorMsg = "يجب أن لا يقل رمز المالك عن ${SecurityManager.MIN_PIN_LENGTH} أرقام"
+                                        pin != confirmPin ->
+                                            errorMsg = "الرمزان غير متطابقين"
+                                        else -> {
+                                            errorMsg = null
+                                            generatedRecoveryKey = onSetupPin(pin)
+                                        }
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("setup_create_pin_button")
+                            ) {
+                                Text("إنشاء رمز المالك وتوليد مفتاح الاسترداد")
+                            }
+                        }
+                    }
+                } else {
+                    val recKey = generatedRecoveryKey!!
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Warning,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Text(
+                                    text = "مفتاح الاسترداد (يُعرض مرة واحدة فقط)",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                            Text(
+                                text = "احفظ هذا المفتاح في مكان آمن خارج الهاتف (ورقياً أو في مدير كلمات مرور خارجي). لن يمكن عرضه مجدداً، وستحتاجه مع رمز المالك لاستعادة النسخ الاحتياطية على هاتف آخر أو إعادة تعيين الرمز.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                color = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = recKey,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("recovery_key_display")
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                            cm.setPrimaryClip(ClipData.newPlainText("Recovery Key", recKey))
+                                        }
+                                    ) {
+                                        Icon(Icons.Filled.ContentCopy, contentDescription = "نسخ مفتاح الاسترداد")
+                                    }
+                                }
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Checkbox(
+                                    checked = acknowledgedSavedOutside,
+                                    onCheckedChange = { acknowledgedSavedOutside = it },
+                                    modifier = Modifier.testTag("ack_recovery_checkbox")
+                                )
+                                Text(
+                                    text = "أؤكد أنني حفظت مفتاح الاسترداد خارج الهاتف.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
+
+                            Button(
+                                enabled = acknowledgedSavedOutside,
+                                onClick = onCompleted,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("setup_finish_button")
+                            ) {
+                                Text("المتابعة إلى دليل الأرقام")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ManualLockScreen(
+    onVerifyPin: (String) -> PinVerificationResult,
+    onResetPinWithRecovery: (String, String) -> Boolean
+) {
+    var pin by remember { mutableStateOf("") }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var showRecoveryReset by remember { mutableStateOf(false) }
+    var recKey by remember { mutableStateOf("") }
+    var newPin by remember { mutableStateOf("") }
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier.widthIn(max = 460.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Lock,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(64.dp)
+                )
+                Text(
+                    text = "التطبيق مقفل يدوياً",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "أدخل رمز المالك لفتح واجهة دليل الأرقام.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (!showRecoveryReset) {
+                    OutlinedTextField(
+                        value = pin,
+                        onValueChange = { if (it.all(Char::isDigit)) pin = it },
+                        label = { Text("رمز المالك") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("manual_lock_pin_input")
+                    )
+
+                    errorMsg?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+
+                    Button(
+                        onClick = {
+                            when (val res = onVerifyPin(pin)) {
+                                is PinVerificationResult.Success -> {
+                                    pin = ""
+                                    errorMsg = null
+                                }
+                                is PinVerificationResult.WrongPin -> {
+                                    errorMsg = "رمز غير صحيح. المحاولات المتبقية: ${res.remainingAttempts}"
+                                }
+                                is PinVerificationResult.LockedOut -> {
+                                    errorMsg = "تم القفل مؤقتاً بعد 5 محاولات خاطئة. حاول بعد ${res.remainingSeconds} ثانية."
+                                }
+                                is PinVerificationResult.NotConfigured -> Unit
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("manual_lock_unlock_button")
+                    ) {
+                        Text("فتح القفل")
+                    }
+
+                    TextButton(onClick = { showRecoveryReset = true; errorMsg = null }) {
+                        Text("نسيت الرمز؟ إعادة التعيين بمفتاح الاسترداد")
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = recKey,
+                        onValueChange = { recKey = it },
+                        label = { Text("مفتاح الاسترداد") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = newPin,
+                        onValueChange = { if (it.all(Char::isDigit)) newPin = it },
+                        label = { Text("رمز مالك جديد (6+ أرقام)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    errorMsg?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Button(
+                        onClick = {
+                            if (newPin.length < SecurityManager.MIN_PIN_LENGTH) {
+                                errorMsg = "الرمز الجديد يجب أن يكون 6 أرقام على الأقل"
+                            } else if (onResetPinWithRecovery(recKey, newPin)) {
+                                errorMsg = null
+                                showRecoveryReset = false
+                            } else {
+                                errorMsg = "مفتاح الاسترداد غير صحيح"
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("إعادة تعيين الرمز وفتح القفل")
+                    }
+                    TextButton(onClick = { showRecoveryReset = false; errorMsg = null }) {
+                        Text("رجوع")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PinGateDialog(
+    title: String,
+    subtitle: String = "أدخل رمز المالك للمتابعة",
+    onDismiss: () -> Unit,
+    onVerifyPin: (String) -> PinVerificationResult,
+    onVerified: (String) -> Unit
+) {
+    var pin by remember { mutableStateOf("") }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Filled.Key, contentDescription = null) },
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(subtitle, style = MaterialTheme.typography.bodyMedium)
+                OutlinedTextField(
+                    value = pin,
+                    onValueChange = { if (it.all(Char::isDigit)) pin = it },
+                    label = { Text("رمز المالك (6+ أرقام)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("pin_gate_input")
+                )
+                errorMsg?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    when (val res = onVerifyPin(pin)) {
+                        is PinVerificationResult.Success -> {
+                            onVerified(pin)
+                        }
+                        is PinVerificationResult.WrongPin -> {
+                            errorMsg = "رمز خاطئ. المتبقي: ${res.remainingAttempts} محاولات"
+                        }
+                        is PinVerificationResult.LockedOut -> {
+                            errorMsg = "تم قفل الإدارة مؤقتاً لمدة ${res.remainingSeconds} ثانية."
+                        }
+                        is PinVerificationResult.NotConfigured -> {
+                            errorMsg = "لم يتم تهيئة رمز المالك بعد"
+                        }
+                    }
+                },
+                modifier = Modifier.testTag("pin_gate_confirm")
+            ) {
+                Text("تأكيد")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("إلغاء")
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PhoneDetailsBottomSheet(
+    names: List<NameFrequency>,
+    entries: List<DirectoryEntryWithDetails>,
+    onDismiss: () -> Unit,
+    onEditEntry: (DirectoryEntryEntity) -> Unit
+) {
+    val first = entries.firstOrNull()
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = first?.entry?.rawPhone?.ifBlank { first.entry.normalizedPhone } ?: "تفاصيل الرقم",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold
+            )
+            if (first != null && first.entry.normalizedPhone.isNotBlank()) {
+                Text(
+                    text = "الصيغة الموحدة: ${first.entry.normalizedPhone} • إجمالي النسخ: ${entries.size}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            HorizontalDivider()
+            Text(
+                text = "الأسماء المرتبطة بالرقم (مرتبة حسب التكرار):",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(220.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                itemsIndexed(names) { idx, nf ->
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${idx + 1}. ${nf.rawName.ifBlank { "بدون اسم" }}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "المصادر: ${nf.sourcesSummary}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                shape = MaterialTheme.shapes.small
+                            ) {
+                                Text(
+                                    text = "${nf.occurrenceCount}×",
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "النسخ المستقلة ومصادرها (${entries.size}):",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                items(entries) { item ->
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = item.entry.rawName.ifBlank { "بدون اسم" },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "المصدر: ${item.sourceFileName} | ${item.entry.sheetOrTableName} | صف ${item.entry.rowNumber}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            TextButton(onClick = { onEditEntry(item.entry) }) {
+                                Text("تعديل")
+                            }
+                        }
+                    }
+                }
+            }
+
+            OutlinedButton(
+                onClick = onDismiss,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("إغلاق")
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EntryEditorDialog(
+    title: String,
+    initialName: String,
+    initialPhone: String,
+    initialCategoryId: Long?,
+    categories: List<CategoryWithCount>,
+    onDismiss: () -> Unit,
+    onSave: (name: String, phone: String, categoryId: Long?) -> Unit
+) {
+    var name by remember { mutableStateOf(initialName) }
+    var phone by remember { mutableStateOf(initialPhone) }
+    var selectedCatId by remember { mutableStateOf(initialCategoryId) }
+    var expanded by remember { mutableStateOf(false) }
+
+    val selectedCatName = categories.firstOrNull { it.id == selectedCatId }?.name ?: "بدون تصنيف"
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("الاسم") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = phone,
+                    onValueChange = { phone = it },
+                    label = { Text("رقم الهاتف (اختياري للسجلات بدون رقم)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                ExposedDropdownMenuBox(
+                    expanded = expanded,
+                    onExpandedChange = { expanded = !expanded }
+                ) {
+                    OutlinedTextField(
+                        value = selectedCatName,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("التصنيف") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+                        modifier = Modifier
+                            .menuAnchor()
+                            .fillMaxWidth()
+                    )
+                    ExposedDropdownMenu(
+                        expanded = expanded,
+                        onDismissRequest = { expanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("بدون تصنيف") },
+                            onClick = {
+                                selectedCatId = null
+                                expanded = false
+                            }
+                        )
+                        categories.forEach { cat ->
+                            DropdownMenuItem(
+                                text = { Text(cat.name) },
+                                onClick = {
+                                    selectedCatId = cat.id
+                                    expanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = name.isNotBlank() || phone.isNotBlank(),
+                onClick = { onSave(name, phone, selectedCatId) }
+            ) {
+                Text("حفظ")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("إلغاء")
+            }
+        }
+    )
+}
+
+@Composable
+fun StatMetricCard(
+    title: String,
+    value: String,
+    icon: ImageVector,
+    accentColor: Color = MaterialTheme.colorScheme.primary,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null
+) {
+    Card(
+        onClick = { onClick?.invoke() },
+        enabled = onClick != null,
+        modifier = modifier,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(22.dp)
+                )
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = accentColor
+                )
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+fun EmptyStateCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(44.dp)
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            if (actionLabel != null && onAction != null) {
+                Button(onClick = onAction) {
+                    Text(actionLabel)
+                }
+            }
+        }
+    }
+}

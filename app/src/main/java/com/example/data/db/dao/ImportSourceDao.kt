@@ -1,0 +1,46 @@
+package com.example.data.db.dao
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Update
+import com.example.data.db.entity.ImportSourceEntity
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface ImportSourceDao {
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insert(source: ImportSourceEntity): Long
+
+    @Update
+    suspend fun update(source: ImportSourceEntity)
+
+    @Query("SELECT * FROM import_sources ORDER BY importedAt DESC")
+    fun observeAll(): Flow<List<ImportSourceEntity>>
+
+    @Query("SELECT * FROM import_sources ORDER BY importedAt DESC")
+    suspend fun getAllSync(): List<ImportSourceEntity>
+
+    @Query("SELECT * FROM import_sources WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): ImportSourceEntity?
+
+    @Query("SELECT * FROM import_sources WHERE fileUriHash = :uriHash OR fileName = :fileName ORDER BY importedAt DESC LIMIT 1")
+    suspend fun findMatchingSource(uriHash: String, fileName: String): ImportSourceEntity?
+
+    @Query("DELETE FROM import_sources WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM import_sources")
+    suspend fun deleteAll()
+
+    @Query("SELECT COUNT(*) FROM import_sources WHERE sourceType != 'SQLITE_DB' AND sourceType != 'MANUAL'")
+    fun observeImportedFilesCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM import_sources WHERE sourceType = 'SQLITE_DB'")
+    fun observeImportedDatabasesCount(): Flow<Int>
+
+    @Query("SELECT MAX(importedAt) FROM import_sources")
+    fun observeLastImportTimestamp(): Flow<Long?>
+}

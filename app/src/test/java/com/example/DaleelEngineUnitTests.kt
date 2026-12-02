@@ -1,0 +1,243 @@
+package com.example
+
+import com.example.domain.importer.ColumnDetector
+import com.example.domain.importer.SpreadsheetImporter
+import com.example.domain.normalization.ArabicNormalizer
+import com.example.domain.normalization.PhoneNormalizer
+import com.example.domain.normalization.PhoneValidationStatus
+import jxl.Workbook
+import jxl.write.Label
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+import java.io.FileOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class DaleelEngineUnitTests {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    @Test
+    fun `arabic normalizer handles alef hamza diacritics tatweel and condensed spacing`() {
+        val (norm1, cond1) = ArabicNormalizer.normalizeAndCondense("أَحْمَـــدْ إِبْرَاهِيم")
+        val (norm2, cond2) = ArabicNormalizer.normalizeAndCondense("احمد   ابراهيم")
+        assertEquals(norm2, norm1)
+        assertEquals(cond2, cond1)
+
+        val (_, abd1) = ArabicNormalizer.normalizeAndCondense("عبد الرحمن")
+        val (_, abd2) = ArabicNormalizer.normalizeAndCondense("عبدالرحمن")
+        assertEquals(abd1, abd2)
+
+        val (hamza1, _) = ArabicNormalizer.normalizeAndCondense("فؤاد رئيس")
+        val (hamza2, _) = ArabicNormalizer.normalizeAndCondense("فواد رييس")
+        assertEquals(hamza2, hamza1)
+    }
+
+    @Test
+    fun `phone normalizer handles yemen international and invalid numbers without guessing`() {
+        val yeLocal = PhoneNormalizer.normalize("777123456", "YE")
+        assertTrue(yeLocal.isValid)
+        assertTrue(yeLocal.isYemeni)
+        assertEquals("+967777123456", yeLocal.normalizedPhone)
+        assertEquals("777123456", yeLocal.rawPhone)
+
+        val yeLeadingZero = PhoneNormalizer.normalize("0777123456", "YE")
+        assertTrue(yeLeadingZero.isValid)
+        assertEquals("+967777123456", yeLeadingZero.normalizedPhone)
+
+        val yeIntl = PhoneNormalizer.normalize("00967 777 123 456", "YE")
+        assertTrue(yeIntl.isValid)
+        assertEquals("+967777123456", yeIntl.normalizedPhone)
+
+        val saIntl = PhoneNormalizer.normalize("+966501234567", "YE")
+        assertTrue(saIntl.isValid)
+        assertTrue(saIntl.isInternational)
+        assertFalse(saIntl.isYemeni)
+        assertEquals("SA", saIntl.countryCode)
+
+        val tooShort = PhoneNormalizer.normalize("1234", "YE")
+        assertFalse(tooShort.isValid)
+        assertEquals(PhoneValidationStatus.TOO_SHORT, tooShort.validationStatus)
+
+        val dummyRepeated = PhoneNormalizer.normalize("000000000", "YE")
+        assertFalse(dummyRepeated.isValid)
+
+        val empty = PhoneNormalizer.normalize("", "YE")
+        assertFalse(empty.hasPhone)
+        assertEquals(PhoneValidationStatus.MISSING, empty.validationStatus)
+    }
+
+    @Test
+    fun `csv importer parses arabic windows-1256 and multiple phone columns`() {
+        val csvFile = tempFolder.newFile("contacts.csv")
+        val csvContent = "الاسم,الجوال 1,الجوال 2,العنوان\nمحمد أحمد,777123456,733111222,صنعاء\nسارة علي,,,عدن\n"
+        csvFile.writeText(csvContent, Charsets.UTF_8)
+
+        val sheets = SpreadsheetImporter.parseCsv(csvFile)
+        assertEquals(1, sheets.size)
+        val sheet = sheets.first()
+        assertEquals(0, sheet.detectedNameColumn)
+        assertEquals(listOf(1, 2), sheet.detectedPhoneColumns)
+        assertEquals(2, sheet.rows.size)
+    }
+
+    @Test
+    fun `xls binary importer parses multi sheet workbook with arabic and multiple phone columns`() {
+        val xlsFile = tempFolder.newFile("legacy.xls")
+        val wb = Workbook.createWorkbook(xlsFile)
+        val s1 = wb.createSheet("الموظفين", 0)
+        s1.addCell(Label(0, 0, "الاسم"))
+        s1.addCell(Label(1, 0, "الهاتف"))
+        s1.addCell(Label(2, 0, "موبايل 2"))
+        s1.addCell(Label(0, 1, "أبو أحمد"))
+        s1.addCell(Label(1, 1, "777123456"))
+        s1.addCell(Label(2, 1, "711222333"))
+
+        val s2 = wb.createSheet("الشركات", 1)
+        s2.addCell(Label(0, 0, "الجهة"))
+        s2.addCell(Label(1, 0, "الرقم"))
+        s2.addCell(Label(0, 1, "شركة النور"))
+        s2.addCell(Label(1, 1, "+967733444555"))
+        wb.write()
+        wb.close()
+
+        val parsed = SpreadsheetImporter.parseXlsWithFallback(xlsFile)
+        assertEquals(2, parsed.size)
+        assertEquals("الموظفين", parsed[0].name)
+        assertEquals("الشركات", parsed[1].name)
+        assertEquals(listOf(1, 2), parsed[0].detectedPhoneColumns)
+    }
+
+    @Test
+    fun `xlsx streaming importer parses multi sheet archive with sharedStrings`() {
+        val xlsxFile = tempFolder.newFile("modern.xlsx")
+        createMinimalMultiSheetXlsx(xlsxFile)
+
+        val parsed = SpreadsheetImporter.parseXlsx(xlsxFile)
+        assertEquals(2, parsed.size)
+        assertEquals("العملاء", parsed[0].name)
+        assertEquals("الدعم", parsed[1].name)
+        assertNotNull(parsed[0].detectedNameColumn)
+        assertTrue(parsed[0].detectedPhoneColumns.isNotEmpty())
+        assertEquals("محمد علي", parsed[0].rows[0][0])
+        assertEquals("777123456", parsed[0].rows[0][1])
+    }
+
+    @Test
+    fun `vcf importer extracts multiple phones per vcard`() {
+        val vcfFile = tempFolder.newFile("contacts.vcf")
+        vcfFile.writeText(
+            """
+            BEGIN:VCARD
+            VERSION:3.0
+            FN:خالد المنصور
+            TEL;TYPE=CELL:777123456
+            TEL;TYPE=WORK:711999888
+            END:VCARD
+            """.trimIndent(),
+            Charsets.UTF_8
+        )
+        val parsed = SpreadsheetImporter.parseVcf(vcfFile)
+        assertEquals(1, parsed.size)
+        assertEquals("خالد المنصور", parsed[0].rows[0][0])
+        assertEquals("777123456", parsed[0].rows[0][1])
+        assertEquals("711999888", parsed[0].rows[0][2])
+    }
+
+    @Test
+    fun `column detector falls back cleanly to content heuristics when headers missing`() {
+        val rows = listOf(
+            listOf("صنعاء", "علي محمد", "777555444"),
+            listOf("عدن", "نادية سعيد", "733222111")
+        )
+        val res = ColumnDetector.detectColumns(rows)
+        assertFalse(res.hasHeaderRow)
+        assertEquals(listOf(2), res.detectedPhoneColumns)
+        assertNotNull(res.detectedNameColumn)
+    }
+
+    private fun createMinimalMultiSheetXlsx(dest: File) {
+        ZipOutputStream(FileOutputStream(dest)).use { zip ->
+            zip.putNextEntry(ZipEntry("xl/workbook.xml"))
+            zip.write(
+                """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+                          xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+                  <sheets>
+                    <sheet name="العملاء" sheetId="1" r:id="rId1"/>
+                    <sheet name="الدعم" sheetId="2" r:id="rId2"/>
+                  </sheets>
+                </workbook>
+                """.trimIndent().toByteArray()
+            )
+            zip.closeEntry()
+
+            zip.putNextEntry(ZipEntry("xl/_rels/workbook.xml.rels"))
+            zip.write(
+                """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                  <Relationship Id="rId1" Target="worksheets/sheet1.xml"/>
+                  <Relationship Id="rId2" Target="worksheets/sheet2.xml"/>
+                </Relationships>
+                """.trimIndent().toByteArray()
+            )
+            zip.closeEntry()
+
+            zip.putNextEntry(ZipEntry("xl/sharedStrings.xml"))
+            zip.write(
+                """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="4" uniqueCount="4">
+                  <si><t>الاسم</t></si>
+                  <si><t>الجوال</t></si>
+                  <si><t>محمد علي</t></si>
+                  <si><t>فريق الدعم</t></si>
+                </sst>
+                """.trimIndent().toByteArray()
+            )
+            zip.closeEntry()
+
+            zip.putNextEntry(ZipEntry("xl/worksheets/sheet1.xml"))
+            zip.write(
+                """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+                  <sheetData>
+                    <row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row>
+                    <row r="2"><c r="A2" t="s"><v>2</v></c><c r="B2"><v>777123456</v></c></row>
+                  </sheetData>
+                </worksheet>
+                """.trimIndent().toByteArray()
+            )
+            zip.closeEntry()
+
+            zip.putNextEntry(ZipEntry("xl/worksheets/sheet2.xml"))
+            zip.write(
+                """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+                  <sheetData>
+                    <row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row>
+                    <row r="2"><c r="A2" t="s"><v>3</v></c><c r="B2"><v>711000999</v></c></row>
+                  </sheetData>
+                </worksheet>
+                """.trimIndent().toByteArray()
+            )
+            zip.closeEntry()
+        }
+    }
+}

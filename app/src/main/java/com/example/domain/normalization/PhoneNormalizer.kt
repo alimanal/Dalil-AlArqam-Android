@@ -1,0 +1,211 @@
+package com.example.domain.normalization
+
+import com.google.i18n.phonenumbers.NumberParseException
+import com.google.i18n.phonenumbers.PhoneNumberUtil
+import com.google.i18n.phonenumbers.Phonenumber
+
+enum class PhoneValidationStatus(val arabicLabel: String) {
+    VALID("صالح"),
+    MISSING("بدون رقم"),
+    TOO_SHORT("قصير جداً"),
+    TOO_LONG("طويل جداً"),
+    AMBIGUOUS_FORMAT("صيغة غامضة"),
+    INVALID_NUMBER("رقم غير صالح")
+}
+
+data class NormalizedPhoneResult(
+    val rawPhone: String,
+    val normalizedPhone: String,
+    val nationalDigits: String,
+    val countryCode: String,
+    val isYemeni: Boolean,
+    val isInternational: Boolean,
+    val isValid: Boolean,
+    val hasPhone: Boolean,
+    val validationStatus: PhoneValidationStatus
+)
+
+object PhoneNormalizer {
+
+    private val phoneUtil: PhoneNumberUtil by lazy { PhoneNumberUtil.getInstance() }
+    private val YEMEN_MOBILE_PREFIXES = setOf("70", "71", "73", "77", "78", "79")
+    private val YEMEN_LANDLINE_PREFIXES = setOf("01", "02", "03", "04", "05", "06", "07")
+    private val STRIP_FORMATTING_REGEX = Regex("[\\s\\-().\\u200E\\u200F\\u202A-\\u202E]")
+
+    fun normalize(rawInput: String, defaultRegion: String = "YE"): NormalizedPhoneResult {
+        val raw = rawInput.trim()
+        if (raw.isEmpty()) {
+            return NormalizedPhoneResult(
+                rawPhone = "",
+                normalizedPhone = "",
+                nationalDigits = "",
+                countryCode = "",
+                isYemeni = false,
+                isInternational = false,
+                isValid = false,
+                hasPhone = false,
+                validationStatus = PhoneValidationStatus.MISSING
+            )
+        }
+
+        val ascii = ArabicNormalizer.normalizeDigitsToAscii(raw)
+        val cleaned = STRIP_FORMATTING_REGEX.replace(ascii, "")
+
+        // Reject strings with unexpected letters (except leading + or standard extension markers if not pure phone)
+        val hasLetters = cleaned.any { it.isLetter() }
+        if (hasLetters) {
+            return invalidResult(raw, PhoneValidationStatus.INVALID_NUMBER)
+        }
+
+        val digitsOnly = cleaned.filter { it.isDigit() }
+        if (digitsOnly.length < 6) {
+            return invalidResult(raw, PhoneValidationStatus.TOO_SHORT)
+        }
+        if (digitsOnly.length > 16) {
+            return invalidResult(raw, PhoneValidationStatus.TOO_LONG)
+        }
+        // Reject repetitive dummy numbers like 0000000
+        if (digitsOnly.toSet().size == 1 && digitsOnly.length >= 6) {
+            return invalidResult(raw, PhoneValidationStatus.INVALID_NUMBER)
+        }
+
+        val candidateForParse = prepareCandidate(cleaned, digitsOnly, defaultRegion)
+
+        return try {
+            val parsed: Phonenumber.PhoneNumber = phoneUtil.parse(candidateForParse, defaultRegion)
+            val region = phoneUtil.getRegionCodeForNumber(parsed).orEmpty()
+            val isValidLib = phoneUtil.isValidNumber(parsed)
+
+            if (isValidLib && region.isNotBlank()) {
+                val e164 = phoneUtil.format(parsed, PhoneNumberUtil.PhoneNumberFormat.E164)
+                val national = phoneUtil.getNationalSignificantNumber(parsed)
+                val isYe = region.equals("YE", ignoreCase = true)
+                NormalizedPhoneResult(
+                    rawPhone = raw,
+                    normalizedPhone = e164,
+                    nationalDigits = national,
+                    countryCode = region,
+                    isYemeni = isYe,
+                    isInternational = !isYe,
+                    isValid = true,
+                    hasPhone = true,
+                    validationStatus = PhoneValidationStatus.VALID
+                )
+            } else {
+                // Check strict Yemeni fallback only when number matches exact official Yemeni structure
+                evaluateYemeniFallback(raw, digitsOnly, defaultRegion)
+                    ?: evaluatePossibleInternationalFallback(raw, parsed)
+            }
+        } catch (_: NumberParseException) {
+            evaluateYemeniFallback(raw, digitsOnly, defaultRegion)
+                ?: invalidResult(raw, PhoneValidationStatus.INVALID_NUMBER)
+        }
+    }
+
+    private fun prepareCandidate(
+        cleaned: String,
+        digitsOnly: String,
+        defaultRegion: String
+    ): String {
+        return when {
+            cleaned.startsWith("+") -> cleaned
+            cleaned.startsWith("00") && digitsOnly.length >= 9 -> "+" + digitsOnly.substring(2)
+            // Explicit Yemen country code without + (e.g. 967777123456)
+            digitsOnly.startsWith("967") && digitsOnly.length in 11..12 -> "+$digitsOnly"
+            // Common Saudi/Gulf country codes without + when full international length
+            digitsOnly.startsWith("966") && digitsOnly.length == 12 -> "+$digitsOnly"
+            digitsOnly.startsWith("971") && digitsOnly.length == 12 -> "+$digitsOnly"
+            digitsOnly.startsWith("968") && digitsOnly.length == 11 -> "+$digitsOnly"
+            digitsOnly.startsWith("974") && digitsOnly.length == 11 -> "+$digitsOnly"
+            digitsOnly.startsWith("965") && digitsOnly.length == 11 -> "+$digitsOnly"
+            digitsOnly.startsWith("973") && digitsOnly.length == 11 -> "+$digitsOnly"
+            digitsOnly.startsWith("20") && digitsOnly.length == 12 -> "+$digitsOnly"
+            defaultRegion.equals("YE", ignoreCase = true) &&
+                digitsOnly.length == 10 &&
+                digitsOnly.startsWith("07") -> digitsOnly.substring(1)
+            else -> cleaned
+        }
+    }
+
+    private fun evaluateYemeniFallback(
+        raw: String,
+        digitsOnly: String,
+        defaultRegion: String
+    ): NormalizedPhoneResult? {
+        if (!defaultRegion.equals("YE", ignoreCase = true) && !digitsOnly.startsWith("967")) {
+            return null
+        }
+        val national = when {
+            digitsOnly.startsWith("967") && digitsOnly.length == 12 -> digitsOnly.substring(3)
+            digitsOnly.startsWith("0") && digitsOnly.length == 10 -> digitsOnly.substring(1)
+            digitsOnly.length == 9 -> digitsOnly
+            digitsOnly.length == 8 && YEMEN_LANDLINE_PREFIXES.contains(digitsOnly.substring(0, 2)) ->
+                digitsOnly.substring(1)
+            else -> null
+        } ?: return null
+
+        val isYemeniMobile = national.length == 9 && YEMEN_MOBILE_PREFIXES.contains(national.substring(0, 2))
+        val isYemeniLandline = national.length == 7 && national.first() in '1'..'7'
+        if (!isYemeniMobile && !isYemeniLandline) {
+            return null
+        }
+
+        return NormalizedPhoneResult(
+            rawPhone = raw,
+            normalizedPhone = "+967$national",
+            nationalDigits = national,
+            countryCode = "YE",
+            isYemeni = true,
+            isInternational = false,
+            isValid = true,
+            hasPhone = true,
+            validationStatus = PhoneValidationStatus.VALID
+        )
+    }
+
+    private fun evaluatePossibleInternationalFallback(
+        raw: String,
+        parsed: Phonenumber.PhoneNumber
+    ): NormalizedPhoneResult {
+        val reason = phoneUtil.isPossibleNumberWithReason(parsed)
+        return when (reason) {
+            PhoneNumberUtil.ValidationResult.TOO_SHORT ->
+                invalidResult(raw, PhoneValidationStatus.TOO_SHORT)
+            PhoneNumberUtil.ValidationResult.TOO_LONG ->
+                invalidResult(raw, PhoneValidationStatus.TOO_LONG)
+            else ->
+                invalidResult(raw, PhoneValidationStatus.AMBIGUOUS_FORMAT)
+        }
+    }
+
+    private fun invalidResult(
+        raw: String,
+        status: PhoneValidationStatus
+    ): NormalizedPhoneResult {
+        val digits = ArabicNormalizer.normalizeDigitsToAscii(raw).filter { it.isDigit() }
+        return NormalizedPhoneResult(
+            rawPhone = raw,
+            normalizedPhone = "",
+            nationalDigits = digits,
+            countryCode = "",
+            isYemeni = false,
+            isInternational = false,
+            isValid = false,
+            hasPhone = true,
+            validationStatus = status
+        )
+    }
+
+    fun extractDigitsQuery(query: String): String {
+        return ArabicNormalizer.normalizeDigitsToAscii(query).filter { it.isDigit() }
+    }
+
+    fun looksLikePhoneQuery(query: String): Boolean {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return false
+        val ascii = ArabicNormalizer.normalizeDigitsToAscii(trimmed)
+        val digitsCount = ascii.count { it.isDigit() }
+        val lettersCount = ascii.count { it.isLetter() }
+        return digitsCount >= 2 && lettersCount == 0
+    }
+}

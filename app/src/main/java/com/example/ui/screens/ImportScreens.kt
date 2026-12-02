@@ -1,0 +1,942 @@
+package com.example.ui.screens
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Dataset
+import androidx.compose.material.icons.filled.Difference
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Preview
+import androidx.compose.material.icons.filled.TableChart
+import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import com.example.domain.importer.ImportPreviewSummary
+import com.example.domain.importer.ParsedSheetTable
+import com.example.domain.importer.ReimportDiffReport
+import com.example.domain.importer.SheetColumnMapping
+import com.example.domain.importer.SqliteJoinMode
+import com.example.domain.importer.SqliteMappingConfig
+import com.example.domain.importer.SqliteTableInfo
+import com.example.ui.viewmodel.DatabaseImportUiState
+import com.example.ui.viewmodel.SpreadsheetImportUiState
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun ImportSpreadsheetScreen(
+    state: SpreadsheetImportUiState,
+    onFilePicked: (Uri) -> Unit,
+    onUpdateMapping: (SheetColumnMapping) -> Unit,
+    onGeneratePreview: () -> Unit,
+    onCommitImportWithPin: () -> Unit,
+    onApplyReimportWithPin: (Boolean, Boolean, Boolean) -> Unit,
+    onCancelImport: () -> Unit,
+    onReset: () -> Unit
+) {
+    val pickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) onFilePicked(uri)
+    }
+
+    var applyAdd by remember { mutableStateOf(true) }
+    var applyMod by remember { mutableStateOf(true) }
+    var applyDel by remember { mutableStateOf(false) }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Filled.TableChart, contentDescription = null)
+                        Text(
+                            text = "استيراد Excel و CSV و VCF",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Text(
+                        text = "يدعم جميع أوراق العمل، أعمدة الأرقام المتعددة، الأسماء بدون أرقام، وتوثيق اسم الملف والورقة ورقم الصف عبر Storage Access Framework.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = {
+                                pickerLauncher.launch(
+                                    arrayOf(
+                                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                        "application/vnd.ms-excel",
+                                        "text/csv",
+                                        "text/comma-separated-values",
+                                        "text/x-vcard",
+                                        "text/vcard",
+                                        "*/*"
+                                    )
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("pick_spreadsheet_button")
+                        ) {
+                            Icon(Icons.Filled.UploadFile, contentDescription = null)
+                            Spacer(Modifier.size(6.dp))
+                            Text("اختيار ملف")
+                        }
+                        if (state.fileName != null) {
+                            OutlinedButton(onClick = onReset) {
+                                Text("ملف جديد")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (state.isLoading) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Text("جاري تحليل الملف واكتشاف الأعمدة...", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+
+        state.errorMessage?.let { err ->
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                    Text(
+                        text = err,
+                        modifier = Modifier.padding(14.dp),
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                }
+            }
+        }
+
+        state.infoMessage?.let { info ->
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.CheckCircle, contentDescription = null)
+                        Text(info)
+                    }
+                }
+            }
+        }
+
+        if (state.isImporting) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "جاري الاستيراد (${state.importProgressDone} / ${state.importProgressTotal})...",
+                            fontWeight = FontWeight.Bold
+                        )
+                        val progress = if (state.importProgressTotal > 0) {
+                            state.importProgressDone.toFloat() / state.importProgressTotal
+                        } else 0f
+                        LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                        OutlinedButton(
+                            onClick = onCancelImport,
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Filled.Cancel, contentDescription = null)
+                            Spacer(Modifier.size(6.dp))
+                            Text("إلغاء العملية والتراجع الكامل")
+                        }
+                    }
+                }
+            }
+        }
+
+        if (state.fileName != null && state.sheets.isNotEmpty() && !state.isImporting) {
+            item {
+                Text(
+                    text = "الملف: ${state.fileName} (${state.sourceType?.arabicLabel.orEmpty()}) — ${state.sheets.size} أوراق",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            items(state.sheets, key = { it.name }) { sheet ->
+                val mapping = state.mappings.firstOrNull { it.sheetOrTableName == sheet.name }
+                if (mapping != null) {
+                    SheetMappingCard(
+                        sheet = sheet,
+                        mapping = mapping,
+                        onMappingChange = onUpdateMapping
+                    )
+                }
+            }
+
+            item {
+                Button(
+                    onClick = onGeneratePreview,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("preview_spreadsheet_button")
+                ) {
+                    Icon(Icons.Filled.Preview, contentDescription = null)
+                    Spacer(Modifier.size(6.dp))
+                    Text("معاينة قبل الاستيراد")
+                }
+            }
+        }
+
+        state.previewSummary?.let { preview ->
+            item {
+                ImportPreviewCard(summary = preview)
+            }
+
+            if (state.reimportDiff != null) {
+                item {
+                    ReimportDiffCard(
+                        diff = state.reimportDiff,
+                        applyAdd = applyAdd,
+                        applyMod = applyMod,
+                        applyDel = applyDel,
+                        onToggleAdd = { applyAdd = it },
+                        onToggleMod = { applyMod = it },
+                        onToggleDel = { applyDel = it },
+                        onApplyApproved = { onApplyReimportWithPin(applyAdd, applyMod, applyDel) },
+                        onImportAsIndependentCopy = onCommitImportWithPin
+                    )
+                }
+            } else {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = onCommitImportWithPin,
+                            enabled = preview.totalDetectedRecords > 0,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("commit_spreadsheet_button")
+                        ) {
+                            Icon(Icons.Filled.Lock, contentDescription = null)
+                            Spacer(Modifier.size(6.dp))
+                            Text("تنفيذ الاستيراد")
+                        }
+                        OutlinedButton(
+                            onClick = onReset,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("إلغاء")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun SheetMappingCard(
+    sheet: ParsedSheetTable,
+    mapping: SheetColumnMapping,
+    onMappingChange: (SheetColumnMapping) -> Unit
+) {
+    var nameDropdownExpanded by remember { mutableStateOf(false) }
+
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "الورقة: ${sheet.name}",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${sheet.rows.size} صف • ${sheet.headers.size} أعمدة",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = mapping.include,
+                    onCheckedChange = { onMappingChange(mapping.copy(include = it)) }
+                )
+            }
+
+            if (mapping.include) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Checkbox(
+                        checked = mapping.hasHeaderRow,
+                        onCheckedChange = { onMappingChange(mapping.copy(hasHeaderRow = it)) }
+                    )
+                    Text("الصف الأول يحتوي على أسماء الأعمدة", style = MaterialTheme.typography.bodySmall)
+                }
+
+                ExposedDropdownMenuBox(
+                    expanded = nameDropdownExpanded,
+                    onExpandedChange = { nameDropdownExpanded = !nameDropdownExpanded }
+                ) {
+                    val selectedNameHeader = mapping.nameColumnIndex
+                        ?.let { sheet.headers.getOrNull(it) } ?: "بدون عمود اسم"
+                    OutlinedTextField(
+                        value = selectedNameHeader,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("عمود الاسم") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = nameDropdownExpanded) },
+                        modifier = Modifier
+                            .menuAnchor()
+                            .fillMaxWidth()
+                    )
+                    ExposedDropdownMenu(
+                        expanded = nameDropdownExpanded,
+                        onDismissRequest = { nameDropdownExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("بدون عمود اسم") },
+                            onClick = {
+                                onMappingChange(mapping.copy(nameColumnIndex = null))
+                                nameDropdownExpanded = false
+                            }
+                        )
+                        sheet.headers.forEachIndexed { idx, header ->
+                            DropdownMenuItem(
+                                text = { Text("${idx + 1}. $header") },
+                                onClick = {
+                                    onMappingChange(mapping.copy(nameColumnIndex = idx))
+                                    nameDropdownExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+
+                Text(
+                    text = "أعمدة الأرقام (يمكن اختيار أكثر من عمود):",
+                    style = MaterialTheme.typography.labelMedium
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    sheet.headers.forEachIndexed { idx, header ->
+                        val selected = idx in mapping.phoneColumnIndices
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                val next = if (selected) {
+                                    mapping.phoneColumnIndices - idx
+                                } else {
+                                    (mapping.phoneColumnIndices + idx).distinct()
+                                }
+                                onMappingChange(mapping.copy(phoneColumnIndices = next))
+                            },
+                            label = { Text(header) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun ImportDatabaseScreen(
+    state: DatabaseImportUiState,
+    onPickDatabase: (Uri) -> Unit,
+    onSubmitPassphrase: (String) -> Unit,
+    onUpdateMapping: (SqliteMappingConfig) -> Unit,
+    onGeneratePreview: (String?) -> Unit,
+    onCommitImportWithPin: () -> Unit,
+    onApplyReimportWithPin: (Boolean, Boolean, Boolean) -> Unit,
+    onCancelImport: () -> Unit,
+    onReset: () -> Unit
+) {
+    val pickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) onPickDatabase(uri)
+    }
+
+    var dbPassphrase by remember { mutableStateOf("") }
+    var applyAdd by remember { mutableStateOf(true) }
+    var applyMod by remember { mutableStateOf(true) }
+    var applyDel by remember { mutableStateOf(false) }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Filled.Dataset, contentDescription = null)
+                        Text(
+                            text = "استيراد قواعد بيانات SQLite (.db)",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Text(
+                        text = "يفحص الجداول والأعمدة والعلاقات (جدول واحد، 1:N، أو Many-to-Many) للقراءة فقط دون تعديل القاعدة الأصلية.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = { pickerLauncher.launch(arrayOf("*/*")) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("pick_sqlite_button")
+                        ) {
+                            Icon(Icons.Filled.UploadFile, contentDescription = null)
+                            Spacer(Modifier.size(6.dp))
+                            Text("اختيار ملف DB")
+                        }
+                        if (state.fileName != null || state.needsPassphrase) {
+                            OutlinedButton(onClick = {
+                                dbPassphrase = ""
+                                onReset()
+                            }) {
+                                Text("إعادة تعيين")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (state.isLoading) {
+            item { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
+        }
+
+        state.errorMessage?.let { err ->
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                    Text(err, modifier = Modifier.padding(14.dp), color = MaterialTheme.colorScheme.onErrorContainer)
+                }
+            }
+        }
+
+        state.infoMessage?.let { info ->
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+                    Text(info, modifier = Modifier.padding(14.dp))
+                }
+            }
+        }
+
+        if (state.needsPassphrase) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("قاعدة البيانات مشفرة", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        OutlinedTextField(
+                            value = dbPassphrase,
+                            onValueChange = { dbPassphrase = it },
+                            label = { Text("مفتاح فك تشفير SQLCipher") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Button(
+                            onClick = { onSubmitPassphrase(dbPassphrase) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("فتح القاعدة للفحص")
+                        }
+                    }
+                }
+            }
+        }
+
+        if (state.tables.isNotEmpty() && !state.isImporting) {
+            item {
+                Text(
+                    text = "الجداول المكتشفة في ${state.fileName} (${state.tables.size} جداول):",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            items(state.tables, key = { it.name }) { table ->
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "${table.name} (${table.rowCount} صف)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "الأعمدة: ${table.columns.joinToString("، ") { "${it.name} (${it.type.ifBlank { "TEXT" }})" }}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (table.foreignKeys.isNotEmpty()) {
+                            Text(
+                                text = "العلاقات: ${table.foreignKeys.joinToString(" | ") { "${it.fromColumn} → ${it.targetTable}.${it.toColumn}" }}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            }
+
+            item {
+                SqliteMappingEditorCard(
+                    tables = state.tables,
+                    currentConfig = state.mappingConfig,
+                    onUpdateConfig = onUpdateMapping
+                )
+            }
+
+            item {
+                Button(
+                    enabled = state.mappingConfig != null && state.mappingConfig.nameColumn.isNotBlank(),
+                    onClick = { onGeneratePreview(dbPassphrase.takeIf { it.isNotBlank() }) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("preview_sqlite_button")
+                ) {
+                    Icon(Icons.Filled.Preview, contentDescription = null)
+                    Spacer(Modifier.size(6.dp))
+                    Text("معاينة قبل الاستيراد")
+                }
+            }
+        }
+
+        if (state.isImporting) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    OutlinedButton(onClick = onCancelImport, modifier = Modifier.fillMaxWidth()) {
+                        Text("إلغاء والتراجع الكامل")
+                    }
+                }
+            }
+        }
+
+        state.previewSummary?.let { preview ->
+            item { ImportPreviewCard(summary = preview) }
+            if (state.reimportDiff != null) {
+                item {
+                    ReimportDiffCard(
+                        diff = state.reimportDiff,
+                        applyAdd = applyAdd,
+                        applyMod = applyMod,
+                        applyDel = applyDel,
+                        onToggleAdd = { applyAdd = it },
+                        onToggleMod = { applyMod = it },
+                        onToggleDel = { applyDel = it },
+                        onApplyApproved = { onApplyReimportWithPin(applyAdd, applyMod, applyDel) },
+                        onImportAsIndependentCopy = onCommitImportWithPin
+                    )
+                }
+            } else {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = onCommitImportWithPin,
+                            enabled = preview.totalDetectedRecords > 0,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("commit_sqlite_button")
+                        ) {
+                            Icon(Icons.Filled.Lock, contentDescription = null)
+                            Spacer(Modifier.size(6.dp))
+                            Text("تنفيذ الاستيراد")
+                        }
+                        OutlinedButton(onClick = onReset, modifier = Modifier.weight(1f)) {
+                            Text("إلغاء")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SqliteMappingEditorCard(
+    tables: List<SqliteTableInfo>,
+    currentConfig: SqliteMappingConfig?,
+    onUpdateConfig: (SqliteMappingConfig) -> Unit
+) {
+    val firstTable = tables.first()
+    val cfg = currentConfig ?: SqliteMappingConfig(
+        joinMode = SqliteJoinMode.SINGLE_TABLE,
+        namesTable = firstTable.name,
+        nameColumn = firstTable.suggestedNameCol ?: firstTable.columns.firstOrNull()?.name.orEmpty(),
+        phonesTable = firstTable.name,
+        phoneColumns = firstTable.suggestedPhoneCols
+    )
+
+    val namesTableObj = tables.firstOrNull { it.name == cfg.namesTable } ?: firstTable
+    val phonesTableObj = tables.firstOrNull { it.name == (cfg.phonesTable ?: cfg.namesTable) } ?: namesTableObj
+    val bridgeTableObj = tables.firstOrNull { it.name == cfg.bridgeTable }
+
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "ربط الجداول والأعمدة يدوياً أو تلقائياً",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SqliteJoinMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = cfg.joinMode == mode,
+                        onClick = { onUpdateConfig(cfg.copy(joinMode = mode)) },
+                        label = { Text(mode.arabicLabel) }
+                    )
+                }
+            }
+
+            TableColumnDropdown(
+                label = "جدول الأسماء",
+                selected = namesTableObj.name,
+                options = tables.map { it.name },
+                onSelect = { tblName ->
+                    val tbl = tables.first { it.name == tblName }
+                    onUpdateConfig(
+                        cfg.copy(
+                            namesTable = tblName,
+                            nameColumn = tbl.suggestedNameCol ?: tbl.columns.firstOrNull()?.name.orEmpty(),
+                            phonesTable = if (cfg.joinMode == SqliteJoinMode.SINGLE_TABLE) tblName else cfg.phonesTable
+                        )
+                    )
+                }
+            )
+
+            TableColumnDropdown(
+                label = "عمود الاسم",
+                selected = cfg.nameColumn,
+                options = namesTableObj.columns.map { it.name },
+                onSelect = { onUpdateConfig(cfg.copy(nameColumn = it)) }
+            )
+
+            if (cfg.joinMode != SqliteJoinMode.SINGLE_TABLE) {
+                TableColumnDropdown(
+                    label = "مفتاح الربط في جدول الأسماء",
+                    selected = cfg.namesJoinKeyColumn.orEmpty(),
+                    options = namesTableObj.columns.map { it.name },
+                    onSelect = { onUpdateConfig(cfg.copy(namesJoinKeyColumn = it)) }
+                )
+
+                TableColumnDropdown(
+                    label = "جدول الأرقام",
+                    selected = phonesTableObj.name,
+                    options = tables.map { it.name },
+                    onSelect = { tblName ->
+                        val tbl = tables.first { it.name == tblName }
+                        onUpdateConfig(
+                            cfg.copy(
+                                phonesTable = tblName,
+                                phoneColumns = tbl.suggestedPhoneCols
+                            )
+                        )
+                    }
+                )
+
+                TableColumnDropdown(
+                    label = "مفتاح الربط في جدول الأرقام",
+                    selected = cfg.phonesJoinKeyColumn.orEmpty(),
+                    options = phonesTableObj.columns.map { it.name },
+                    onSelect = { onUpdateConfig(cfg.copy(phonesJoinKeyColumn = it)) }
+                )
+            }
+
+            if (cfg.joinMode == SqliteJoinMode.MANY_TO_MANY) {
+                TableColumnDropdown(
+                    label = "الجدول الوسيط (Bridge Table)",
+                    selected = bridgeTableObj?.name.orEmpty(),
+                    options = tables.map { it.name },
+                    onSelect = { onUpdateConfig(cfg.copy(bridgeTable = it)) }
+                )
+                if (bridgeTableObj != null) {
+                    TableColumnDropdown(
+                        label = "عمود الوسيط المرتبط بالأسماء",
+                        selected = cfg.bridgeToNamesColumn.orEmpty(),
+                        options = bridgeTableObj.columns.map { it.name },
+                        onSelect = { onUpdateConfig(cfg.copy(bridgeToNamesColumn = it)) }
+                    )
+                    TableColumnDropdown(
+                        label = "عمود الوسيط المرتبط بالأرقام",
+                        selected = cfg.bridgeToPhonesColumn.orEmpty(),
+                        options = bridgeTableObj.columns.map { it.name },
+                        onSelect = { onUpdateConfig(cfg.copy(bridgeToPhonesColumn = it)) }
+                    )
+                }
+            }
+
+            Text("أعمدة الأرقام المراد استيرادها:", style = MaterialTheme.typography.labelMedium)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                phonesTableObj.columns.forEach { col ->
+                    val selected = col.name in cfg.phoneColumns
+                    FilterChip(
+                        selected = selected,
+                        onClick = {
+                            val next = if (selected) cfg.phoneColumns - col.name else (cfg.phoneColumns + col.name).distinct()
+                            onUpdateConfig(cfg.copy(phoneColumns = next))
+                        },
+                        label = { Text(col.name) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TableColumnDropdown(
+    label: String,
+    selected: String,
+    options: List<String>,
+    onSelect: (String) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = !expanded }) {
+        OutlinedTextField(
+            value = selected.ifBlank { "اختر..." },
+            onValueChange = {},
+            readOnly = true,
+            label = { Text(label) },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+            modifier = Modifier
+                .menuAnchor()
+                .fillMaxWidth()
+        )
+        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { opt ->
+                DropdownMenuItem(
+                    text = { Text(opt) },
+                    onClick = {
+                        onSelect(opt)
+                        expanded = false
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun ImportPreviewCard(summary: ImportPreviewSummary) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = "معاينة قبل الاستيراد",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            HorizontalDivider()
+            PreviewRow("الملف", summary.fileName)
+            PreviewRow("الأوراق / الجداول", summary.sheetOrTableCount.toString())
+            PreviewRow("إجمالي السجلات المكتشفة", summary.totalDetectedRecords.toString())
+            PreviewRow("عدد الأسماء", summary.namesCount.toString())
+            PreviewRow("عدد الأرقام (الإجمالي)", summary.phoneNumbersCount.toString())
+            PreviewRow("الأرقام الصالحة", summary.validNumbersCount.toString())
+            PreviewRow("الأرقام غير الصالحة", summary.invalidNumbersCount.toString())
+            PreviewRow("سجلات بدون أرقام", summary.nameOnlyRecordsCount.toString())
+            PreviewRow("السجلات المكررة المكتشفة", summary.duplicateRecordsCount.toString())
+
+            if (summary.sampleRows.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Text("عينة من السجلات:", style = MaterialTheme.typography.labelLarge)
+                summary.sampleRows.take(5).forEach { sample ->
+                    Text(
+                        text = "• ${sample.rawName.ifBlank { "بدون اسم" }} | ${sample.rawPhone.ifBlank { "بدون رقم" }} (${sample.sheetOrTableName}:${sample.rowNumber})",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PreviewRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium)
+        Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+fun ReimportDiffCard(
+    diff: ReimportDiffReport,
+    applyAdd: Boolean,
+    applyMod: Boolean,
+    applyDel: Boolean,
+    onToggleAdd: (Boolean) -> Unit,
+    onToggleMod: (Boolean) -> Unit,
+    onToggleDel: (Boolean) -> Unit,
+    onApplyApproved: () -> Unit,
+    onImportAsIndependentCopy: () -> Unit
+) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Filled.Difference, contentDescription = null)
+                Text(
+                    text = "تقرير إعادة استيراد ملف سابق",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Text(
+                text = "الملف «${diff.fileName}» مستورد مسبقاً. لن يتم حذف أو تعديل أي سجل تلقائياً قبل موافقتك:",
+                style = MaterialTheme.typography.bodySmall
+            )
+            PreviewRow("سجلات جديدة", diff.addedEntries.size.toString())
+            PreviewRow("سجلات معدلة", diff.modifiedEntries.size.toString())
+            PreviewRow("سجلات محذوفة من الملف", diff.deletedEntries.size.toString())
+            PreviewRow("سجلات دون تغيير", diff.unchangedCount.toString())
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = applyAdd, onCheckedChange = onToggleAdd)
+                Text("اعتماد السجلات الجديدة (${diff.addedEntries.size})")
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = applyMod, onCheckedChange = onToggleMod)
+                Text("اعتماد السجلات المعدلة (${diff.modifiedEntries.size})")
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = applyDel, onCheckedChange = onToggleDel)
+                Text("حذف السجلات المفقودة (${diff.deletedEntries.size})")
+            }
+
+            Button(
+                onClick = onApplyApproved,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("تطبيق التغييرات المعتمدة فقط")
+            }
+            OutlinedButton(
+                onClick = onImportAsIndependentCopy,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("أو استيراده كمصدر مستقل جديد")
+            }
+        }
+    }
+}

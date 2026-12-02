@@ -1,0 +1,276 @@
+package com.example.domain.search
+
+import com.example.data.db.dao.DirectoryDao
+import com.example.data.db.dao.ExceptionDao
+import com.example.data.db.model.CallerLookupResult
+import com.example.data.db.model.DirectoryEntryWithDetails
+import com.example.data.db.model.NameFrequency
+import com.example.domain.normalization.ArabicNormalizer
+import com.example.domain.normalization.PhoneNormalizer
+import kotlin.math.max
+
+data class SearchResultItem(
+    val details: DirectoryEntryWithDetails,
+    val score: Double,
+    val matchLabel: String
+)
+
+data class GroupedPhoneResult(
+    val normalizedPhone: String,
+    val displayPhone: String,
+    val countryCode: String,
+    val primaryName: String,
+    val namesByFrequency: List<NameFrequency>,
+    val entries: List<DirectoryEntryWithDetails>,
+    val bestScore: Double
+)
+
+data class SearchResponse(
+    val query: String,
+    val isPhoneQuery: Boolean,
+    val individualResults: List<SearchResultItem>,
+    val groupedByPhone: List<GroupedPhoneResult>,
+    val elapsedMillis: Long
+)
+
+class SearchEngine(
+    private val directoryDao: DirectoryDao,
+    private val exceptionDao: ExceptionDao
+) {
+    suspend fun search(
+        query: String,
+        defaultRegion: String = "YE",
+        limit: Int = 250
+    ): SearchResponse {
+        val startNs = System.nanoTime()
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            return SearchResponse(
+                query = query,
+                isPhoneQuery = false,
+                individualResults = emptyList(),
+                groupedByPhone = emptyList(),
+                elapsedMillis = 0L
+            )
+        }
+
+        val isPhone = PhoneNormalizer.looksLikePhoneQuery(trimmed)
+        val scoredResults: List<SearchResultItem> = if (isPhone) {
+            searchByPhoneQuery(trimmed, defaultRegion, limit)
+        } else {
+            searchByNameQuery(trimmed, limit)
+        }
+
+        val grouped = buildGroupedByPhone(scoredResults)
+        val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
+        return SearchResponse(
+            query = query,
+            isPhoneQuery = isPhone,
+            individualResults = scoredResults,
+            groupedByPhone = grouped,
+            elapsedMillis = elapsedMs
+        )
+    }
+
+    private suspend fun searchByPhoneQuery(
+        query: String,
+        defaultRegion: String,
+        limit: Int
+    ): List<SearchResultItem> {
+        val digits = PhoneNormalizer.extractDigitsQuery(query)
+        val normalized = PhoneNormalizer.normalize(query, defaultRegion)
+        val e164 = normalized.normalizedPhone
+        val searchDigits = if (normalized.isValid && normalized.nationalDigits.isNotEmpty()) {
+            normalized.nationalDigits
+        } else {
+            digits.trimStart('0').ifEmpty { digits }
+        }
+
+        val rawMatches = directoryDao.searchByPhone(
+            digits = searchDigits,
+            rawQuery = query,
+            e164Query = e164,
+            limit = limit
+        )
+
+        val extraMatches = if (searchDigits != digits && digits.isNotEmpty()) {
+            directoryDao.searchByPhone(
+                digits = digits,
+                rawQuery = query,
+                e164Query = e164,
+                limit = limit
+            )
+        } else {
+            emptyList()
+        }
+
+        val merged = (rawMatches + extraMatches).distinctBy { it.entry.id }
+        return merged.map { item ->
+            val e = item.entry
+            val score = when {
+                e164.isNotEmpty() && e.normalizedPhone == e164 -> 1.0
+                e.nationalDigits == searchDigits || e.nationalDigits == digits -> 0.98
+                e.nationalDigits.startsWith(searchDigits) -> 0.90
+                e.nationalDigits.endsWith(searchDigits) -> 0.85
+                else -> 0.72
+            }
+            val label = when {
+                score >= 0.98 -> "تطابق تام للرقم"
+                score >= 0.85 -> "تطابق جزئي للرقم"
+                else -> "يحتوي على الأرقام"
+            }
+            SearchResultItem(item, score, label)
+        }.sortedWith(compareByDescending<SearchResultItem> { it.score }.thenByDescending { it.details.entry.id })
+    }
+
+    private suspend fun searchByNameQuery(
+        query: String,
+        limit: Int
+    ): List<SearchResultItem> {
+        val (normQuery, condensedQuery) = ArabicNormalizer.normalizeAndCondense(query)
+        if (normQuery.isEmpty()) return emptyList()
+
+        val candidateMap = LinkedHashMap<Long, DirectoryEntryWithDetails>()
+
+        // 1. Fast FTS4 indexed search
+        val ftsQuery = ArabicNormalizer.buildFtsQuery(normQuery)
+        if (ftsQuery.isNotEmpty()) {
+            runCatching { directoryDao.searchByFts(ftsQuery, limit) }
+                .getOrNull()
+                ?.forEach { candidateMap[it.entry.id] = it }
+        }
+
+        // 2. Indexed normalized / condensed LIKE (handles "عبدالرحمن" <-> "عبد الرحمن")
+        directoryDao.searchByNormalizedLike(normQuery, condensedQuery, limit).forEach {
+            candidateMap.putIfAbsent(it.entry.id, it)
+        }
+
+        // 3. Fuzzy candidate retrieval when results are sparse
+        if (candidateMap.size < 40) {
+            val firstToken = normQuery.split(' ').firstOrNull().orEmpty()
+            val prefix = firstToken.take(2).ifEmpty { normQuery.take(2) }
+            val condensedPrefix = condensedQuery.take(2)
+            val fuzzyToken = firstToken.take(3).ifEmpty { firstToken }
+            directoryDao.fetchFuzzyCandidates(
+                prefix = prefix,
+                condensedPrefix = condensedPrefix,
+                token = fuzzyToken,
+                limit = 600
+            ).forEach { candidateMap.putIfAbsent(it.entry.id, it) }
+        }
+
+        return candidateMap.values.mapNotNull { item ->
+            val score = ArabicNormalizer.computeSimilarity(
+                queryNorm = normQuery,
+                queryCondensed = condensedQuery,
+                targetNorm = item.entry.normalizedName,
+                targetCondensed = item.entry.condensedName
+            )
+            if (score >= 0.42) {
+                val label = when {
+                    score >= 0.97 -> "تطابق تام"
+                    score >= 0.85 -> "تطابق مباشر"
+                    score >= 0.68 -> "تطابق جزئي"
+                    else -> "تطابق تقريبي"
+                }
+                SearchResultItem(item, score, label)
+            } else {
+                null
+            }
+        }
+            .sortedWith(compareByDescending<SearchResultItem> { it.score }.thenBy { it.details.entry.rawName })
+            .take(limit)
+    }
+
+    private fun buildGroupedByPhone(items: List<SearchResultItem>): List<GroupedPhoneResult> {
+        val withPhones = items.filter { it.details.entry.normalizedPhone.isNotEmpty() }
+        if (withPhones.isEmpty()) return emptyList()
+
+        return withPhones.groupBy { it.details.entry.normalizedPhone }
+            .map { (normPhone, groupItems) ->
+                val entries = groupItems.map { it.details }
+                val byNormalizedName = entries
+                    .filter { it.entry.rawName.isNotBlank() }
+                    .groupBy { it.entry.normalizedName }
+                    .map { (normName, nameEntries) ->
+                        val representative = nameEntries.groupBy { it.entry.rawName }
+                            .maxByOrNull { it.value.size }?.key ?: nameEntries.first().entry.rawName
+                        NameFrequency(
+                            rawName = representative,
+                            normalizedName = normName,
+                            occurrenceCount = nameEntries.size,
+                            sourcesSummary = nameEntries.map { it.sourceFileName }.distinct().joinToString("، "),
+                            categoryName = nameEntries.firstNotNullOfOrNull { it.categoryName }
+                        )
+                    }
+                    .sortedWith(compareByDescending<NameFrequency> { it.occurrenceCount }.thenBy { it.rawName })
+
+                val firstEntry = entries.first().entry
+                GroupedPhoneResult(
+                    normalizedPhone = normPhone,
+                    displayPhone = firstEntry.rawPhone.ifBlank { normPhone },
+                    countryCode = firstEntry.countryCode,
+                    primaryName = byNormalizedName.firstOrNull()?.rawName ?: "بدون اسم",
+                    namesByFrequency = byNormalizedName,
+                    entries = entries,
+                    bestScore = groupItems.maxOf { it.score }
+                )
+            }
+            .sortedByDescending { it.bestScore }
+    }
+
+    suspend fun lookupForCaller(
+        rawNumber: String,
+        defaultRegion: String = "YE",
+        simLabel: String? = null,
+        respectExceptions: Boolean = true
+    ): CallerLookupResult {
+        val norm = PhoneNormalizer.normalize(rawNumber, defaultRegion)
+        val normPhone = norm.normalizedPhone
+        val natDigits = norm.nationalDigits
+
+        val isExempted = respectExceptions && exceptionDao.isSuppressedNumber(normPhone, rawNumber)
+        if (isExempted) {
+            return CallerLookupResult(
+                queriedRawNumber = rawNumber,
+                normalizedNumber = normPhone.ifBlank { rawNumber },
+                isExempted = true,
+                primaryName = null,
+                namesByFrequency = emptyList(),
+                totalMatchingEntries = 0,
+                simLabel = simLabel
+            )
+        }
+
+        val names = if (normPhone.isNotEmpty() || natDigits.isNotEmpty()) {
+            directoryDao.lookupCallerNamesByPhone(normPhone, natDigits)
+        } else {
+            emptyList()
+        }
+
+        val totalEntries = if (normPhone.isNotEmpty() || natDigits.isNotEmpty()) {
+            directoryDao.countMatchingEntriesByPhone(normPhone, natDigits)
+        } else {
+            0
+        }
+
+        return CallerLookupResult(
+            queriedRawNumber = rawNumber,
+            normalizedNumber = normPhone.ifBlank { rawNumber },
+            isExempted = false,
+            primaryName = names.firstOrNull()?.rawName,
+            namesByFrequency = names,
+            totalMatchingEntries = totalEntries,
+            simLabel = simLabel
+        )
+    }
+
+    suspend fun getAllNamesAndEntriesForPhone(
+        normalizedPhone: String,
+        nationalDigits: String
+    ): Pair<List<NameFrequency>, List<DirectoryEntryWithDetails>> {
+        val names = directoryDao.lookupCallerNamesByPhone(normalizedPhone, nationalDigits)
+        val entries = directoryDao.getAllEntriesForPhone(normalizedPhone, nationalDigits)
+        return names to entries
+    }
+}

@@ -1,0 +1,82 @@
+package com.example.data.db.model
+
+import androidx.room.Embedded
+import com.example.data.db.entity.DirectoryEntryEntity
+
+data class DirectoryEntryWithDetails(
+    @Embedded val entry: DirectoryEntryEntity,
+    val sourceFileName: String,
+    val sourceType: String,
+    val categoryName: String?,
+    val categoryColorHex: String?
+)
+
+data class NameFrequency(
+    val rawName: String,
+    val normalizedName: String,
+    val occurrenceCount: Int,
+    val sourcesSummary: String,
+    val categoryName: String?
+)
+
+data class DuplicateRecordSummary(
+    val rawName: String,
+    val rawPhone: String,
+    val normalizedPhone: String,
+    val occurrenceCount: Int,
+    val filesSummary: String,
+    val sheetsSummary: String
+)
+
+data class MultiNamePhoneSummary(
+    val normalizedPhone: String,
+    val sampleRawPhone: String,
+    val countryCode: String,
+    val distinctNameCount: Int,
+    val totalOccurrences: Int,
+    val namesPreview: String
+)
+
+data class MultiPhoneNameSummary(
+    val normalizedName: String,
+    val sampleRawName: String,
+    val distinctPhoneCount: Int,
+    val totalOccurrences: Int,
+    val phonesPreview: String
+)
+
+data class CategoryWithCount(
+    val id: Long,
+    val name: String,
+    val colorHex: String,
+    val iconName: String,
+    val isDefault: Boolean,
+    val entryCount: Int
+)
+
+data class DatabaseStats(
+    val totalRecords: Int = 0,
+    val totalDistinctNames: Int = 0,
+    val totalDistinctNumbers: Int = 0,
+    val numbersWithMultipleNames: Int = 0,
+    val namesWithMultipleNumbers: Int = 0,
+    val yemeniNumbersCount: Int = 0,
+    val internationalNumbersCount: Int = 0,
+    val importedFilesCount: Int = 0,
+    val importedDatabasesCount: Int = 0,
+    val duplicateRecordsCount: Int = 0,
+    val invalidNumbersCount: Int = 0,
+    val nameOnlyRecordsCount: Int = 0,
+    val databaseSizeBytes: Long = 0L,
+    val lastImportTimestamp: Long? = null
+)
+
+data class CallerLookupResult(
+    val queriedRawNumber: String,
+    val normalizedNumber: String,
+    val isExempted: Boolean,
+    val primaryName: String?,
+    val namesByFrequency: List<NameFrequency>,
+    val totalMatchingEntries: Int,
+    val simLabel: String? = null
+)

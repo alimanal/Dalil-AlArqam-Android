@@ -1,0 +1,349 @@
+package com.example
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.db.DaleelDatabase
+import com.example.data.db.entity.DirectoryEntryEntity
+import com.example.data.db.entity.ImportSourceEntity
+import com.example.domain.importer.ImportEngine
+import com.example.domain.importer.ImportSourceType
+import com.example.domain.importer.ParsedContactCandidate
+import com.example.domain.importer.SheetColumnMapping
+import com.example.domain.importer.SpreadsheetImporter
+import com.example.domain.importer.SqliteDbImporter
+import com.example.domain.importer.SqliteJoinMode
+import com.example.domain.normalization.ArabicNormalizer
+import com.example.domain.normalization.PhoneNormalizer
+import com.example.domain.search.SearchEngine
+import com.example.security.BackupEngine
+import com.example.security.MasterKeySealer
+import com.example.security.PinVerificationResult
+import com.example.security.SecurityManager
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class DaleelIntegrationRobolectricTests {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private lateinit var context: Context
+    private lateinit var db: DaleelDatabase
+    private lateinit var importEngine: ImportEngine
+    private lateinit var searchEngine: SearchEngine
+    private lateinit var backupEngine: BackupEngine
+
+    private class JvmAesGcmSealer : MasterKeySealer {
+        private val key: SecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        override fun seal(plaintext: ByteArray): ByteArray {
+            val c = Cipher.getInstance("AES/GCM/NoPadding")
+            c.init(Cipher.ENCRYPT_MODE, key)
+            val iv = c.iv
+            val ct = c.doFinal(plaintext)
+            return byteArrayOf(iv.size.toByte()) + iv + ct
+        }
+
+        override fun unseal(sealedData: ByteArray): ByteArray {
+            val ivLen = sealedData[0].toInt() and 0xFF
+            val iv = sealedData.copyOfRange(1, 1 + ivLen)
+            val ct = sealedData.copyOfRange(1 + ivLen, sealedData.size)
+            val c = Cipher.getInstance("AES/GCM/NoPadding")
+            c.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+            return c.doFinal(ct)
+        }
+    }
+
+    @Before
+    fun setup() {
+        context = ApplicationProvider.getApplicationContext()
+        db = Room.inMemoryDatabaseBuilder(context, DaleelDatabase::class.java)
+            .allowMainThreadQueries()
+            .addCallback(DaleelDatabase.SEED_CALLBACK)
+            .build()
+        importEngine = ImportEngine(db)
+        searchEngine = SearchEngine(db.directoryDao(), db.exceptionDao())
+        backupEngine = BackupEngine(db)
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+    }
+
+    @Test
+    fun `duplicates across five files are preserved independently and caller lookup returns all names sorted by frequency`() = runBlocking {
+        val files = listOf("f1.csv", "f2.csv", "f3.csv", "f4.csv", "f5.csv")
+        files.forEachIndexed { idx, fname ->
+            val candidates = listOf(
+                ParsedContactCandidate("محمد أحمد", "777123456", "Sheet1", idx + 1, "الجوال"),
+                ParsedContactCandidate(if (idx < 2) "أبو أحمد" else "محمد علي", "777123456", "Sheet1", idx + 2, "الجوال")
+            )
+            val (_, entities) = importEngine.buildPreview(fname, fname, ImportSourceType.CSV, 1, candidates)
+            importEngine.commitImportTransaction(fname, fname, fname, ImportSourceType.CSV, 1, entities)
+        }
+
+        val allEntries = db.directoryDao().getAllEntriesSync()
+        assertEquals(10, allEntries.size) // 5 files * 2 rows each, zero auto-deletion
+
+        val caller = searchEngine.lookupForCaller("777123456")
+        assertEquals(3, caller.namesByFrequency.size)
+        assertEquals("محمد أحمد", caller.primaryName)
+        assertEquals(5, caller.namesByFrequency[0].occurrenceCount)
+        assertEquals(3, caller.namesByFrequency[1].occurrenceCount)
+        assertEquals("محمد علي", caller.namesByFrequency[1].rawName)
+        assertEquals(2, caller.namesByFrequency[2].occurrenceCount)
+        assertEquals("أبو أحمد", caller.namesByFrequency[2].rawName)
+    }
+
+    @Test
+    fun `manual column mapping supports multiple phone columns and name-only rows`() = runBlocking {
+        val csv = tempFolder.newFile("manual_map.csv")
+        csv.writeText(
+            "م,الاسم الكامل,الملاحظات,هاتف العمل,هاتف المنزل\n" +
+                "1,عبدالرحمن صالح,تجاهل,777000111,733000222\n" +
+                "2,مؤسسة الأمل,بدون رقم,,\n",
+            Charsets.UTF_8
+        )
+        val sheets = SpreadsheetImporter.parseCsv(csv)
+        val manualMap = listOf(
+            SheetColumnMapping(
+                sheetOrTableName = "CSV",
+                include = true,
+                hasHeaderRow = true,
+                nameColumnIndex = 1,
+                phoneColumnIndices = listOf(3, 4)
+            )
+        )
+        val candidates = importEngine.extractCandidatesFromSheets(sheets, manualMap)
+        assertEquals(3, candidates.size) // 2 phones for row 1 + 1 name-only for row 2
+        val (preview, entities) = importEngine.buildPreview("manual_map.csv", "uri1", ImportSourceType.CSV, 1, candidates)
+        assertEquals(1, preview.nameOnlyRecordsCount)
+        importEngine.commitImportTransaction("manual_map.csv", "uri1", "h1", ImportSourceType.CSV, 1, entities)
+
+        val searchResp = searchEngine.search("عبد الرحمن")
+        assertTrue(searchResp.individualResults.isNotEmpty())
+        assertEquals("عبدالرحمن صالح", searchResp.individualResults.first().details.entry.rawName)
+    }
+
+    @Test
+    fun `cancel during import transaction rolls back all changes completely`() = runBlocking {
+        val candidates = (1..800).map { i ->
+            ParsedContactCandidate("جهة $i", "777${100000 + i}", "Sheet1", i, "الرقم")
+        }
+        val (_, entities) = importEngine.buildPreview("big.csv", "uri_big", ImportSourceType.CSV, 1, candidates)
+        val cancelFlag = AtomicBoolean(false)
+
+        try {
+            importEngine.commitImportTransaction(
+                fileName = "big.csv",
+                fileUriHash = "uri_big",
+                contentHash = "hash_big",
+                sourceType = ImportSourceType.CSV,
+                sheetOrTableCount = 1,
+                preparedEntries = entities,
+                cancelFlag = cancelFlag,
+                onProgress = { _, _ -> cancelFlag.set(true) } // Cancel after first chunk!
+            )
+        } catch (_: Exception) {
+            // Expected CancellationException
+        }
+
+        assertEquals(0, db.directoryDao().getAllEntriesSync().size)
+        assertEquals(0, db.importSourceDao().getAllSync().size)
+    }
+
+    @Test
+    fun `reimport detects added modified and deleted records without automatic deletion`() = runBlocking {
+        val initial = listOf(
+            ParsedContactCandidate("أحمد", "777111111", "S1", 2, "رقم"),
+            ParsedContactCandidate("سالم", "777222222", "S1", 3, "رقم")
+        )
+        val (_, initialEntities) = importEngine.buildPreview("staff.xlsx", "staff_uri", ImportSourceType.XLSX, 1, initial)
+        val exec = importEngine.commitImportTransaction("staff.xlsx", "staff_uri", "h1", ImportSourceType.XLSX, 1, initialEntities)
+
+        val updated = listOf(
+            ParsedContactCandidate("أحمد المعدل", "777111111", "S1", 2, "رقم"), // modified row 2
+            ParsedContactCandidate("ياسر الجديد", "777333333", "S1", 4, "رقم") // added row 4; row 3 deleted
+        )
+        val (_, updatedEntities) = importEngine.buildPreview("staff.xlsx", "staff_uri", ImportSourceType.XLSX, 1, updated)
+        val diff = importEngine.computeReimportDiff(exec.sourceId, "staff.xlsx", updatedEntities)
+
+        assertEquals(1, diff.addedEntries.size)
+        assertEquals(1, diff.modifiedEntries.size)
+        assertEquals(1, diff.deletedEntries.size)
+        // Before owner approval, DB still contains original 2 records!
+        assertEquals(2, db.directoryDao().getEntriesForSourceSync(exec.sourceId).size)
+
+        // Approve additions & modifications, reject deletions
+        importEngine.applyApprovedReimportDiff(
+            report = diff,
+            newContentHash = "h2",
+            newSheetCount = 1,
+            applyAdditions = true,
+            applyModifications = true,
+            applyDeletions = false
+        )
+        val after = db.directoryDao().getEntriesForSourceSync(exec.sourceId)
+        assertEquals(3, after.size) // سالم preserved + أحمد المعدل + ياسر الجديد
+    }
+
+    @Test
+    fun `sqlite db importer inspects and joins many-to-many external database`() = runBlocking {
+        val extDbFile = tempFolder.newFile("external_contacts.db")
+        SQLiteDatabase.openOrCreateDatabase(extDbFile, null).use { ext ->
+            ext.execSQL("PRAGMA foreign_keys=ON;")
+            ext.execSQL("CREATE TABLE people (id INTEGER PRIMARY KEY, full_name TEXT);")
+            ext.execSQL("CREATE TABLE numbers (id INTEGER PRIMARY KEY, phone_number TEXT);")
+            ext.execSQL(
+                """
+                CREATE TABLE people_numbers (
+                    person_id INTEGER REFERENCES people(id),
+                    number_id INTEGER REFERENCES numbers(id)
+                );
+                """.trimIndent()
+            )
+            ext.execSQL("INSERT INTO people VALUES (1, 'ناصر الحداد'), (2, 'مكتبة المعرفة');")
+            ext.execSQL("INSERT INTO numbers VALUES (10, '777888999'), (11, '711222444');")
+            ext.execSQL("INSERT INTO people_numbers VALUES (1, 10), (1, 11), (2, 10);")
+        }
+
+        val tables = SqliteDbImporter.inspectDatabase(extDbFile)
+        assertEquals(3, tables.size)
+        val suggested = SqliteDbImporter.autoSuggestMapping(tables)
+        assertNotNull(suggested)
+        assertEquals(SqliteJoinMode.MANY_TO_MANY, suggested!!.joinMode)
+
+        val candidates = SqliteDbImporter.extractCandidates(extDbFile, tables, suggested)
+        assertEquals(3, candidates.size)
+    }
+
+    @Test
+    fun `security manager enforces 6 digit pin 5 attempt lockout recovery reset and encrypted backup roundtrip`() = runBlocking {
+        val secDir = tempFolder.newFolder("sec")
+        val secContext = object : android.content.ContextWrapper(context) {
+            override fun getFilesDir() = secDir
+        }
+        val secMgr = SecurityManager(secContext, JvmAesGcmSealer())
+        val recKey = secMgr.setupOwnerPinAndGenerateRecoveryKey("123456")
+        assertTrue(secMgr.isOwnerConfigured())
+
+        // 5 failed attempts trigger lockout
+        for (i in 1..4) {
+            val res = secMgr.verifyOwnerPin("000000", nowMs = 10_000L)
+            assertTrue(res is PinVerificationResult.WrongPin)
+        }
+        val locked = secMgr.verifyOwnerPin("000000", nowMs = 10_000L)
+        assertTrue(locked is PinVerificationResult.LockedOut)
+
+        // Manual lock
+        secMgr.lockUiManually()
+        assertTrue(secMgr.securityState.value.isAppManuallyLocked)
+
+        // Reset PIN with recovery key
+        assertTrue(secMgr.verifyRecoveryKeyAndResetPin(recKey, "654321"))
+        assertTrue(secMgr.verifyOwnerPin("654321") is PinVerificationResult.Success)
+
+        // Seed data and test encrypted backup + cross-device restore
+        val candidates = listOf(
+            ParsedContactCandidate("العميد للاتصالات", "777900800", "S1", 1, "الرقم"),
+            ParsedContactCandidate("غير صالح", "123", "S1", 2, "الرقم")
+        )
+        val (_, entities) = importEngine.buildPreview("bak_src.csv", "u", ImportSourceType.CSV, 1, candidates)
+        importEngine.commitImportTransaction("bak_src.csv", "u", "h", ImportSourceType.CSV, 1, entities)
+
+        val outStream = ByteArrayOutputStream()
+        val manifest = backupEngine.createEncryptedBackup(outStream, "654321", recKey)
+        assertEquals(2, manifest.entriesCount)
+        val backupBytes = outStream.toByteArray()
+
+        // Wipe DB and verify restore preview & restore
+        db.directoryDao().deleteAll()
+        db.importSourceDao().deleteAll()
+        assertEquals(0, db.directoryDao().getAllEntriesSync().size)
+
+        val preview = backupEngine.inspectAndVerifyBackup(ByteArrayInputStream(backupBytes), "654321", recKey)
+        assertEquals(2, preview.manifest.entriesCount)
+        backupEngine.restoreVerifiedBackup(preview)
+        assertEquals(2, db.directoryDao().getAllEntriesSync().size)
+    }
+
+    @Test
+    fun `search performance benchmark on 10000 records completes well under 1 second`() = runBlocking {
+        val srcId = db.importSourceDao().insert(
+            ImportSourceEntity(
+                fileName = "perf_10k.xlsx",
+                fileUriHash = "perf_uri",
+                contentHash = "perf_hash",
+                sourceType = "XLSX",
+                sheetOrTableCount = 1,
+                totalRecordsImported = 10_000,
+                validPhoneCount = 10_000,
+                invalidPhoneCount = 0,
+                nameOnlyCount = 0
+            )
+        )
+        val batch = ArrayList<DirectoryEntryEntity>(10_000)
+        for (i in 1..10_000) {
+            val rawName = if (i == 7777) "أحمد عبدالله المنصور" else "عميل رقم $i محمد"
+            val rawPhone = "77${(1000000 + i)}"
+            val (normName, condName) = ArabicNormalizer.normalizeAndCondense(rawName)
+            val phone = PhoneNormalizer.normalize(rawPhone, "YE")
+            batch.add(
+                DirectoryEntryEntity(
+                    sourceId = srcId,
+                    rawName = rawName,
+                    normalizedName = normName,
+                    condensedName = condName,
+                    rawPhone = rawPhone,
+                    normalizedPhone = phone.normalizedPhone,
+                    nationalDigits = phone.nationalDigits,
+                    countryCode = phone.countryCode,
+                    isYemeni = true,
+                    isInternational = false,
+                    isValidPhone = true,
+                    hasPhone = true,
+                    phoneValidationReason = "VALID",
+                    sheetOrTableName = "Sheet1",
+                    rowNumber = i,
+                    sourceColumnName = "الجوال",
+                    recordFingerprint = "fp_$i"
+                )
+            )
+        }
+        batch.chunked(1000).forEach { db.directoryDao().insertAll(it) }
+
+        val nameSearch = searchEngine.search("احمد عبد الله")
+        assertTrue(nameSearch.individualResults.any { it.details.entry.rawName == "أحمد عبدالله المنصور" })
+        assertTrue("Name search took ${nameSearch.elapsedMillis}ms (>1000ms)", nameSearch.elapsedMillis < 1000L)
+
+        val phoneSearch = searchEngine.search("771007777")
+        assertTrue(phoneSearch.individualResults.isNotEmpty())
+        assertTrue("Phone search took ${phoneSearch.elapsedMillis}ms (>1000ms)", phoneSearch.elapsedMillis < 1000L)
+
+        val fuzzySearch = searchEngine.search("المنصو")
+        assertTrue(fuzzySearch.individualResults.isNotEmpty())
+        assertTrue("Fuzzy search took ${fuzzySearch.elapsedMillis}ms (>1000ms)", fuzzySearch.elapsedMillis < 1000L)
+    }
+}

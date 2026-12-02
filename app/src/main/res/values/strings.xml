@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">دليل الأرقام</string>
+    <string name="app_tagline">دليل أرقام محلي مشفر لكشف هوية المتصل</string>
+    <string name="caller_not_found">غير موجود في قاعدة البيانات</string>
+    <string name="caller_channel_name">تنبيهات كشف هوية المتصل</string>
+    <string name="caller_channel_desc">عرض اسم المتصل والأسماء البديلة عند ورود أو إجراء المكالمات</string>
+    <string name="import_channel_name">عمليات الاستيراد والنسخ الاحتياطي</string>
+    <string name="import_channel_desc">متابعة حالة استيراد الملفات وإنشاء النسخ الاحتياطية المشفرة</string>
+</resources>

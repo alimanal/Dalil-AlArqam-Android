@@ -1,0 +1,220 @@
+package com.example.caller
+
+import android.content.Context
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import com.example.R
+import com.example.data.db.model.CallerLookupResult
+import java.lang.ref.WeakReference
+
+object CallerOverlayManager {
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var currentViewRef: WeakReference<View>? = null
+
+    fun showOverlay(
+        context: Context,
+        result: CallerLookupResult,
+        isOutgoing: Boolean
+    ) {
+        val appCtx = context.applicationContext
+        if (!Settings.canDrawOverlays(appCtx)) return
+
+        mainHandler.post {
+            dismissInternal(appCtx)
+
+            val wm = appCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            val layoutType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            } else {
+                @Suppress("DEPRECATION")
+                WindowManager.LayoutParams.TYPE_PHONE
+            }
+
+            val density = appCtx.resources.displayMetrics.density
+            fun dp(value: Int): Int = (value * density).toInt()
+
+            val params = WindowManager.LayoutParams(
+                (appCtx.resources.displayMetrics.widthPixels * 0.90f).toInt(),
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                layoutType,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                y = dp(72)
+            }
+
+            val container = LinearLayout(appCtx).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutDirection = View.LAYOUT_DIRECTION_RTL
+                setPadding(dp(16), dp(14), dp(16), dp(14))
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#FF0E3B36"))
+                    cornerRadius = dp(20).toFloat()
+                    setStroke(dp(1), Color.parseColor("#FFE6C77A"))
+                }
+                elevation = dp(10).toFloat()
+            }
+
+            // Header row: Badge + SIM + Close
+            val headerRow = LinearLayout(appCtx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+
+            val directionBadge = TextView(appCtx).apply {
+                val dir = if (isOutgoing) "مكالمة صادرة" else "مكالمة واردة"
+                val sim = result.simLabel?.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+                text = "دليل الأرقام • $dir$sim"
+                setTextColor(Color.parseColor("#FFE6C77A"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTypeface(null, Typeface.BOLD)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+
+            val closeBtn = TextView(appCtx).apply {
+                text = "✕ إغلاق"
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setPadding(dp(10), dp(4), dp(10), dp(4))
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#33FFFFFF"))
+                    cornerRadius = dp(12).toFloat()
+                }
+                setOnClickListener { dismissOverlay(appCtx) }
+            }
+
+            headerRow.addView(directionBadge)
+            headerRow.addView(closeBtn)
+            container.addView(headerRow)
+
+            // Primary Name
+            val primaryNameText = TextView(appCtx).apply {
+                text = result.primaryName ?: appCtx.getString(R.string.caller_not_found)
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+                setTypeface(null, Typeface.BOLD)
+                setPadding(0, dp(8), 0, dp(2))
+            }
+            container.addView(primaryNameText)
+
+            // Phone Number
+            val phoneText = TextView(appCtx).apply {
+                text = result.queriedRawNumber
+                setTextColor(Color.parseColor("#FFD2ECE5"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            }
+            container.addView(phoneText)
+
+            val othersCount = (result.namesByFrequency.size - 1).coerceAtLeast(0)
+            if (result.namesByFrequency.size > 1) {
+                val expandedScroll = ScrollView(appCtx).apply {
+                    visibility = View.GONE
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        topMargin = dp(8)
+                    }
+                }
+
+                val namesListLayout = LinearLayout(appCtx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(10), dp(8), dp(10), dp(8))
+                    background = GradientDrawable().apply {
+                        setColor(Color.parseColor("#22000000"))
+                        cornerRadius = dp(12).toFloat()
+                    }
+                }
+
+                result.namesByFrequency.forEachIndexed { idx, nf ->
+                    val itemView = TextView(appCtx).apply {
+                        text = "${idx + 1}. ${nf.rawName} (${nf.occurrenceCount} مرة)"
+                        setTextColor(Color.WHITE)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                        setPadding(0, dp(3), 0, dp(3))
+                    }
+                    namesListLayout.addView(itemView)
+                }
+                expandedScroll.addView(namesListLayout)
+
+                val toggleBtn = TextView(appCtx).apply {
+                    text = "عرض جميع الأسماء البديلة (+$othersCount أخرى) ▼"
+                    setTextColor(Color.parseColor("#FFE6C77A"))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    setTypeface(null, Typeface.BOLD)
+                    setPadding(0, dp(8), 0, dp(2))
+                    setOnClickListener {
+                        if (expandedScroll.visibility == View.GONE) {
+                            expandedScroll.visibility = View.VISIBLE
+                            text = "إخفاء الأسماء البديلة ▲"
+                        } else {
+                            expandedScroll.visibility = View.GONE
+                            text = "عرض جميع الأسماء البديلة (+$othersCount أخرى) ▼"
+                        }
+                        runCatching { wm.updateViewLayout(container, params) }
+                    }
+                }
+
+                container.addView(toggleBtn)
+                container.addView(expandedScroll)
+            }
+
+            // Enable vertical dragging of the overlay window
+            var initialY = 0
+            var initialTouchY = 0f
+            headerRow.setOnTouchListener { _, event ->
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        initialY = params.y
+                        initialTouchY = event.rawY
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        params.y = initialY + (event.rawY - initialTouchY).toInt()
+                        runCatching { wm.updateViewLayout(container, params) }
+                        true
+                    }
+                    else -> false
+                }
+            }
+
+            runCatching {
+                wm.addView(container, params)
+                currentViewRef = WeakReference(container)
+            }
+        }
+    }
+
+    fun dismissOverlay(context: Context) {
+        val appCtx = context.applicationContext
+        mainHandler.post { dismissInternal(appCtx) }
+    }
+
+    private fun dismissInternal(appCtx: Context) {
+        val existing = currentViewRef?.get()
+        if (existing != null && existing.isAttachedToWindow) {
+            val wm = appCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            runCatching { wm.removeViewImmediate(existing) }
+        }
+        currentViewRef = null
+    }
+}

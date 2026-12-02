@@ -1,0 +1,72 @@
+package com.example.data.preferences
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.ui.theme.ThemeMode
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "daleel_ui_prefs")
+
+data class UserPreferencesState(
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val defaultRegionCode: String = "YE",
+    val callerIdEnabled: Boolean = true,
+    val floatingOverlayEnabled: Boolean = true,
+    val showOnLockScreen: Boolean = false,
+    val suppressExemptedNumbers: Boolean = true
+)
+
+class AppPreferences(private val context: Context) {
+
+    private object Keys {
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val DEFAULT_REGION = stringPreferencesKey("default_region")
+        val CALLER_ID_ENABLED = booleanPreferencesKey("caller_id_enabled")
+        val FLOATING_OVERLAY_ENABLED = booleanPreferencesKey("floating_overlay_enabled")
+        val SHOW_ON_LOCK_SCREEN = booleanPreferencesKey("show_on_lock_screen")
+        val SUPPRESS_EXEMPTED = booleanPreferencesKey("suppress_exempted")
+    }
+
+    val preferencesFlow: Flow<UserPreferencesState> = context.dataStore.data.map { prefs ->
+        UserPreferencesState(
+            themeMode = prefs[Keys.THEME_MODE]?.let {
+                runCatching { ThemeMode.valueOf(it) }.getOrNull()
+            } ?: ThemeMode.SYSTEM,
+            defaultRegionCode = prefs[Keys.DEFAULT_REGION] ?: "YE",
+            callerIdEnabled = prefs[Keys.CALLER_ID_ENABLED] ?: true,
+            floatingOverlayEnabled = prefs[Keys.FLOATING_OVERLAY_ENABLED] ?: true,
+            showOnLockScreen = prefs[Keys.SHOW_ON_LOCK_SCREEN] ?: false,
+            suppressExemptedNumbers = prefs[Keys.SUPPRESS_EXEMPTED] ?: true
+        )
+    }
+
+    suspend fun setThemeMode(mode: ThemeMode) {
+        context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun setDefaultRegionCode(regionCode: String) {
+        context.dataStore.edit { it[Keys.DEFAULT_REGION] = regionCode.uppercase() }
+    }
+
+    suspend fun setCallerIdEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.CALLER_ID_ENABLED] = enabled }
+    }
+
+    suspend fun setFloatingOverlayEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.FLOATING_OVERLAY_ENABLED] = enabled }
+    }
+
+    suspend fun setShowOnLockScreen(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SHOW_ON_LOCK_SCREEN] = enabled }
+    }
+
+    suspend fun setSuppressExemptedNumbers(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SUPPRESS_EXEMPTED] = enabled }
+    }
+}

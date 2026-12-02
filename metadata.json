@@ -1,0 +1,6 @@
+{
+  "name": "دليل الأرقام",
+  "description": "دليل أرقام محلي مشفر لكشف هوية المتصل وإدارة واستيراد جهات الاتصال دون إنترنت",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

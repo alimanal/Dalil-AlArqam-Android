@@ -1,0 +1,803 @@
+package com.example.ui.screens
+
+import android.Manifest
+import android.app.role.RoleManager
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.SimCard
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import com.example.caller.CallerNotificationHelper
+import com.example.caller.CallerOverlayManager
+import com.example.caller.CallerPermissionsStatus
+import com.example.data.db.model.CallerLookupResult
+import com.example.data.preferences.UserPreferencesState
+import com.example.security.PinVerificationResult
+import com.example.security.SecurityManager
+import com.example.ui.components.ArabicFormatters
+import com.example.ui.theme.ThemeMode
+import com.example.ui.viewmodel.BackupUiState
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun BackupRestoreScreen(
+    state: BackupUiState,
+    onVerifyPin: (String) -> PinVerificationResult,
+    onExportBackup: (Uri, String, String) -> Unit,
+    onInspectBackup: (Uri, String, String) -> Unit,
+    onConfirmRestore: () -> Unit,
+    onCancelRestore: () -> Unit
+) {
+    var ownerPin by remember { mutableStateOf("") }
+    var recoveryKey by remember { mutableStateOf("") }
+    var authError by remember { mutableStateOf<String?>(null) }
+    var pendingAction by remember { mutableStateOf<String?>(null) }
+
+    val createBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        if (uri != null) {
+            onExportBackup(uri, ownerPin, recoveryKey)
+        }
+    }
+
+    val openBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onInspectBackup(uri, ownerPin, recoveryKey)
+        }
+    }
+
+    fun validateCredentials(): Boolean {
+        if (ownerPin.length < SecurityManager.MIN_PIN_LENGTH || recoveryKey.isBlank()) {
+            authError = "أدخل رمز المالك (6+ أرقام) ومفتاح الاسترداد أولاً"
+            return false
+        }
+        return true
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Filled.Backup, contentDescription = null)
+                        Text("النسخ الاحتياطي المشفر والاستعادة", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    }
+                    Text(
+                        text = "نسخ احتياطي يدوي فقط مشفر بـ AES-256-GCM ومشتق من رمز المالك ومفتاح الاسترداد معاً، ليمكن استعادته بأمان على هاتف آخر.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        }
+
+        if (state.isWorking) {
+            item { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
+        }
+
+        state.error?.let { err ->
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                    Text(err, modifier = Modifier.padding(14.dp), color = MaterialTheme.colorScheme.onErrorContainer)
+                }
+            }
+        }
+
+        state.message?.let { msg ->
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+                    Text(msg, modifier = Modifier.padding(14.dp))
+                }
+            }
+        }
+
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("بيانات المصادقة للنسخ أو الاستعادة", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    OutlinedTextField(
+                        value = ownerPin,
+                        onValueChange = { if (it.all(Char::isDigit)) ownerPin = it },
+                        label = { Text("رمز المالك (6+ أرقام)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("backup_pin_input")
+                    )
+                    OutlinedTextField(
+                        value = recoveryKey,
+                        onValueChange = { recoveryKey = it },
+                        label = { Text("مفتاح الاسترداد") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("backup_recovery_input")
+                    )
+                    authError?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                if (validateCredentials()) {
+                                    when (val res = onVerifyPin(ownerPin)) {
+                                        is PinVerificationResult.Success -> {
+                                            authError = null
+                                            pendingAction = "EXPORT"
+                                            val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+                                            createBackupLauncher.launch("daleel_backup_$stamp.daleelbak")
+                                        }
+                                        is PinVerificationResult.WrongPin -> {
+                                            authError = "رمز المالك غير صحيح. المتبقي: ${res.remainingAttempts}"
+                                        }
+                                        is PinVerificationResult.LockedOut -> {
+                                            authError = "مقفل مؤقتاً لمدة ${res.remainingSeconds} ثانية"
+                                        }
+                                        is PinVerificationResult.NotConfigured -> {
+                                            authError = "يرجى إعداد رمز المالك أولاً"
+                                        }
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("export_backup_button")
+                        ) {
+                            Icon(Icons.Filled.Backup, contentDescription = null)
+                            Spacer(Modifier.size(6.dp))
+                            Text("إنشاء نسخة")
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                if (validateCredentials()) {
+                                    // On a brand-new phone, owner PIN might differ or match new device;
+                                    // the entered PIN + Recovery Key decrypts the backup directly.
+                                    authError = null
+                                    pendingAction = "RESTORE"
+                                    openBackupLauncher.launch(arrayOf("*/*"))
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("restore_backup_button")
+                        ) {
+                            Icon(Icons.Filled.Restore, contentDescription = null)
+                            Spacer(Modifier.size(6.dp))
+                            Text("استعادة نسخة")
+                        }
+                    }
+                }
+            }
+        }
+
+        state.restorePreview?.let { preview ->
+            val m = preview.manifest
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Filled.CheckCircle, contentDescription = null)
+                            Text("معاينة النسخة الاحتياطية (تم التحقق من السلامة)", fontWeight = FontWeight.Bold)
+                        }
+                        HorizontalDivider()
+                        Text("تاريخ الإنشاء: ${ArabicFormatters.formatTimestamp(m.createdAt)}")
+                        Text("عدد السجلات: ${m.entriesCount}")
+                        Text("عدد المصادر: ${m.sourcesCount}")
+                        Text("عدد التصنيفات: ${m.categoriesCount}")
+                        Text("عدد الاستثناءات: ${m.exceptionsCount}")
+                        Text("بصمة SHA-256: ${m.payloadSha256Hex.take(16)}...", style = MaterialTheme.typography.labelSmall)
+
+                        Text(
+                            text = "تحذير: ستُستبدل قاعدة البيانات الحالية بمحتوى هذه النسخة بعد موافقتك.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            Button(
+                                onClick = onConfirmRestore,
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("تأكيد الاستعادة")
+                            }
+                            OutlinedButton(onClick = onCancelRestore, modifier = Modifier.weight(1f)) {
+                                Text("إلغاء")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SecuritySettingsScreen(
+    prefs: UserPreferencesState,
+    callerStatus: CallerPermissionsStatus,
+    testLookupResult: CallerLookupResult?,
+    onRefreshCallerStatus: () -> Unit,
+    onManualLock: () -> Unit,
+    onChangePin: (String, String) -> PinVerificationResult,
+    onResetPinWithRecovery: (String, String) -> Boolean,
+    onThemeModeChange: (ThemeMode) -> Unit,
+    onRegionChange: (String) -> Unit,
+    onCallerIdToggle: (Boolean) -> Unit,
+    onOverlayToggle: (Boolean) -> Unit,
+    onLockScreenToggle: (Boolean) -> Unit,
+    onSuppressExemptToggle: (Boolean) -> Unit,
+    onTestCallerLookup: (String) -> Unit
+) {
+    val context = LocalContext.current
+
+    val roleLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { onRefreshCallerStatus() }
+
+    val overlayLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { onRefreshCallerStatus() }
+
+    val notifLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { onRefreshCallerStatus() }
+
+    val phoneStateLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { onRefreshCallerStatus() }
+
+    var currentPin by remember { mutableStateOf("") }
+    var newPin by remember { mutableStateOf("") }
+    var pinChangeMsg by remember { mutableStateOf<String?>(null) }
+
+    var recKeyInput by remember { mutableStateOf("") }
+    var recNewPin by remember { mutableStateOf("") }
+    var recMsg by remember { mutableStateOf<String?>(null) }
+
+    var testPhone by remember { mutableStateOf("") }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // Manual Lock
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("قفل واجهة التطبيق", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "يُقفل التطبيق يدوياً فقط حسب طلبك، ولا يُقفل تلقائياً عند الخروج. يتطلب رمز المالك قبل أي استيراد أو تعديل أو حذف أو تصدير.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Button(
+                        onClick = onManualLock,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_manual_lock_button")
+                    ) {
+                        Icon(Icons.Filled.Lock, contentDescription = null)
+                        Spacer(Modifier.size(6.dp))
+                        Text("قفل واجهة التطبيق الآن")
+                    }
+                }
+            }
+        }
+
+        // Caller ID & Official Android Permissions
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Filled.Phone, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Text("إعدادات كشف المتصل والصلاحيات الرسمية", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    }
+
+                    SettingSwitchRow(
+                        title = "تفعيل كشف هوية المتصل",
+                        subtitle = "يبحث في القاعدة المشفرة عند المكالمات الواردة والصادرة",
+                        checked = prefs.callerIdEnabled,
+                        onCheckedChange = onCallerIdToggle
+                    )
+                    SettingSwitchRow(
+                        title = "النافذة العائمة للمكالمات",
+                        subtitle = "تعرض الاسم الأساسي وتوسع لعرض جميع الأسماء البديلة (تتطلب إذن الظهور فوق التطبيقات)",
+                        checked = prefs.floatingOverlayEnabled,
+                        onCheckedChange = onOverlayToggle
+                    )
+                    SettingSwitchRow(
+                        title = "إظهار المعلومات على شاشة القفل",
+                        subtitle = "يستخدم إشعارات شاشة القفل العامة عند التفعيل مع احترام خصوصية الجهاز",
+                        checked = prefs.showOnLockScreen,
+                        onCheckedChange = onLockScreenToggle
+                    )
+                    SettingSwitchRow(
+                        title = "تجاهل الأرقام في قائمة الاستثناءات",
+                        subtitle = "عدم إظهار نافذة أو تنبيه للأرقام المستثناة",
+                        checked = prefs.suppressExemptedNumbers,
+                        onCheckedChange = onSuppressExemptToggle
+                    )
+
+                    HorizontalDivider()
+
+                    // 1. CallScreening Role
+                    PermissionActionRow(
+                        title = "دور فحص المكالمات (CallScreeningService)",
+                        reason = "يتيح للنظام إعلام التطبيق بالمكالمات الواردة والصادرة دون استبدال تطبيق الهاتف الأصلي.",
+                        granted = callerStatus.hasCallScreeningRole,
+                        actionLabel = "منح الدور",
+                        onAction = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                val rm = context.getSystemService(RoleManager::class.java)
+                                if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING)) {
+                                    roleLauncher.launch(rm.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING))
+                                }
+                            }
+                        }
+                    )
+
+                    // 2. Overlay Permission
+                    PermissionActionRow(
+                        title = "إذن النافذة العائمة (SYSTEM_ALERT_WINDOW)",
+                        reason = "مطلوب لعرض بطاقة المتصل العائمة فوق تطبيق الهاتف أثناء المكالمة (عند فتح القفل).",
+                        granted = callerStatus.hasOverlayPermission,
+                        actionLabel = "فتح الإعداد",
+                        onAction = {
+                            val intent = Intent(
+                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:${context.packageName}")
+                            )
+                            overlayLauncher.launch(intent)
+                        }
+                    )
+
+                    // 3. Notification Permission
+                    PermissionActionRow(
+                        title = "إذن الإشعارات (POST_NOTIFICATIONS)",
+                        reason = "مطلوب لعرض تنبيه هوية المتصل وإظهار المعلومات على شاشة القفل عند تفعيلها.",
+                        granted = callerStatus.hasNotificationPermission,
+                        actionLabel = "طلب الإذن",
+                        onAction = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        }
+                    )
+
+                    // 4. Read Phone State (SIM label + auto dismiss)
+                    PermissionActionRow(
+                        title = "إذن حالة الهاتف وشريحتي SIM (READ_PHONE_STATE)",
+                        reason = "اختياري: لعرض اسم شريحة SIM المستخدمة وإغلاق النافذة العائمة تلقائياً فور انتهاء المكالمة.",
+                        granted = callerStatus.hasReadPhoneStatePermission,
+                        actionLabel = "طلب الإذن",
+                        onAction = {
+                            phoneStateLauncher.launch(Manifest.permission.READ_PHONE_STATE)
+                        }
+                    )
+                }
+            }
+        }
+
+        // Live Caller Lookup Test
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("اختبار كشف الرقم من القاعدة المحلية", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    OutlinedTextField(
+                        value = testPhone,
+                        onValueChange = { testPhone = it },
+                        label = { Text("أدخل رقم هاتف للاختبار (مثلاً 777123456)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            enabled = testPhone.isNotBlank(),
+                            onClick = { onTestCallerLookup(testPhone) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("فحص الرقم")
+                        }
+                        if (testLookupResult != null && callerStatus.hasOverlayPermission) {
+                            OutlinedButton(
+                                onClick = {
+                                    CallerOverlayManager.showOverlay(context, testLookupResult, isOutgoing = false)
+                                    CallerNotificationHelper.showCallerNotification(
+                                        context,
+                                        testLookupResult,
+                                        isOutgoing = false,
+                                        showOnLockScreen = prefs.showOnLockScreen
+                                    )
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("معاينة النافذة")
+                            }
+                        }
+                    }
+
+                    testLookupResult?.let { res ->
+                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = res.primaryName ?: "غير موجود في قاعدة البيانات",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text("الرقم الموحد: ${res.normalizedNumber}")
+                                if (res.isExempted) {
+                                    Text("هذا الرقم ضمن قائمة الاستثناءات.", color = MaterialTheme.colorScheme.error)
+                                } else if (res.namesByFrequency.isNotEmpty()) {
+                                    Text("جميع الأسماء المرتبطة (${res.namesByFrequency.size}):", fontWeight = FontWeight.SemiBold)
+                                    res.namesByFrequency.forEachIndexed { i, nf ->
+                                        Text("${i + 1}. ${nf.rawName} (${nf.occurrenceCount}×)", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Theme & Default Country
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("المظهر والدولة الافتراضية", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = prefs.themeMode == ThemeMode.SYSTEM,
+                            onClick = { onThemeModeChange(ThemeMode.SYSTEM) },
+                            label = { Text("تلقائي (النظام)") }
+                        )
+                        FilterChip(
+                            selected = prefs.themeMode == ThemeMode.LIGHT,
+                            onClick = { onThemeModeChange(ThemeMode.LIGHT) },
+                            label = { Text("فاتح") }
+                        )
+                        FilterChip(
+                            selected = prefs.themeMode == ThemeMode.DARK,
+                            onClick = { onThemeModeChange(ThemeMode.DARK) },
+                            label = { Text("داكن") }
+                        )
+                    }
+
+                    Text("الدولة الافتراضية لتوحيد الأرقام المحلية:", style = MaterialTheme.typography.labelLarge)
+                    val regions = listOf("YE" to "اليمن (+967)", "SA" to "السعودية (+966)", "AE" to "الإمارات (+971)", "EG" to "مصر (+20)", "OM" to "عُمان (+968)", "US" to "دولي (+1)")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        regions.forEach { (code, label) ->
+                            FilterChip(
+                                selected = prefs.defaultRegionCode == code,
+                                onClick = { onRegionChange(code) },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Change Owner PIN
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("تغيير رمز المالك", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    OutlinedTextField(
+                        value = currentPin,
+                        onValueChange = { if (it.all(Char::isDigit)) currentPin = it },
+                        label = { Text("الرمز الحالي") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = newPin,
+                        onValueChange = { if (it.all(Char::isDigit)) newPin = it },
+                        label = { Text("الرمز الجديد (6+ أرقام)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    pinChangeMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+                    Button(
+                        onClick = {
+                            if (newPin.length < SecurityManager.MIN_PIN_LENGTH) {
+                                pinChangeMsg = "الرمز الجديد يجب أن يكون 6 أرقام على الأقل"
+                            } else {
+                                pinChangeMsg = when (val res = onChangePin(currentPin, newPin)) {
+                                    is PinVerificationResult.Success -> {
+                                        currentPin = ""
+                                        newPin = ""
+                                        "تم تغيير رمز المالك بنجاح"
+                                    }
+                                    is PinVerificationResult.WrongPin -> "الرمز الحالي خطأ. المتبقي: ${res.remainingAttempts}"
+                                    is PinVerificationResult.LockedOut -> "تم القفل مؤقتاً لمدة ${res.remainingSeconds} ثانية"
+                                    is PinVerificationResult.NotConfigured -> "غير مهيأ"
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("تحديث رمز المالك")
+                    }
+                }
+            }
+        }
+
+        // Reset PIN with Recovery Key
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("إعادة تعيين الرمز بمفتاح الاسترداد", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    OutlinedTextField(
+                        value = recKeyInput,
+                        onValueChange = { recKeyInput = it },
+                        label = { Text("مفتاح الاسترداد") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = recNewPin,
+                        onValueChange = { if (it.all(Char::isDigit)) recNewPin = it },
+                        label = { Text("رمز مالك جديد (6+ أرقام)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    recMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    OutlinedButton(
+                        onClick = {
+                            if (recNewPin.length < SecurityManager.MIN_PIN_LENGTH) {
+                                recMsg = "الرمز الجديد يجب أن يكون 6 أرقام على الأقل"
+                            } else if (onResetPinWithRecovery(recKeyInput, recNewPin)) {
+                                recKeyInput = ""
+                                recNewPin = ""
+                                recMsg = "تمت إعادة تعيين رمز المالك بنجاح"
+                            } else {
+                                recMsg = "مفتاح الاسترداد غير صحيح"
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("إعادة تعيين الرمز")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun PermissionActionRow(
+    title: String,
+    reason: String,
+    granted: Boolean,
+    actionLabel: String,
+    onAction: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    text = if (granted) "الحالة: مفعّل ✓" else "الحالة: غير مفعّل",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                )
+            }
+            if (!granted) {
+                OutlinedButton(onClick = onAction) {
+                    Text(actionLabel)
+                }
+            }
+        }
+        Text(reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+fun AppInfoScreen() {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Filled.Shield, contentDescription = null)
+                        Text("دليل الأرقام — الإصدار 1.0.0", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    }
+                    Text("معرف الحزمة: com.aistudio.daleel.alarqam", style = MaterialTheme.typography.bodySmall)
+                    Text("التطبيق محلي 100% ومصمم للعمل دون أي اتصال بالإنترنت أو خوادم سحابية.", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+
+        item {
+            InfoSectionCard(
+                icon = Icons.Filled.CloudOff,
+                title = "الخصوصية والتشفير الفعلي",
+                bullets = listOf(
+                    "لا يحتوي التطبيق على صلاحية INTERNET إطلاقاً في ملف AndroidManifest.xml.",
+                    "لا يقرأ جهات اتصال الهاتف تلقائياً، ولا يحتفظ بسجل مكالمات أو سجل تغييرات إداري.",
+                    "قاعدة البيانات مشفرة فعلياً على القرص باستخدام SQLCipher AES-256، ومفتاح التشفير محمي داخل Android Keystore.",
+                    "النسخ الاحتياطية مشفرة بـ AES-256-GCM بمفتاح مشتق من رمز المالك + مفتاح الاسترداد (PBKDF2 120,000 دورة) مع تحقق SHA-256."
+                )
+            )
+        }
+
+        item {
+            InfoSectionCard(
+                icon = Icons.Filled.Security,
+                title = "شرح الصلاحيات المطلوبة",
+                bullets = listOf(
+                    "دور فحص المكالمات (ROLE_CALL_SCREENING): واجهة Android الرسمية للتعرف على المكالمات الواردة والصادرة دون استبدال تطبيق الهاتف الأصلي.",
+                    "الظهور فوق التطبيقات (SYSTEM_ALERT_WINDOW): اختيارية، لعرض النافذة العائمة القابلة للسحب والتوسيع أثناء المكالمة.",
+                    "الإشعارات (POST_NOTIFICATIONS): اختيارية، لعرض تنبيه باسم المتصل والأسماء البديلة وإظهارها على شاشة القفل عند رغبة المالك.",
+                    "حالة الهاتف (READ_PHONE_STATE): اختيارية، لقراءة اسم شريحة SIM (شريحة 1 / شريحة 2) وإغلاق النافذة العائمة عند انتهاء المكالمة.",
+                    "اختيار الملفات: يتم عبر Storage Access Framework دون طلب أذونات الوصول الكامل للتخزين."
+                )
+            )
+        }
+
+        item {
+            InfoSectionCard(
+                icon = Icons.Filled.Info,
+                title = "قيود نظام Android والشركات المصنعة (بكل شفافية)",
+                bullets = listOf(
+                    "خدمة CallScreeningService وحدها لا تعرض واجهة عائمة؛ بل توفر حدث المكالمة فقط، بينما تتطلب النافذة العائمة إذن SYSTEM_ALERT_WINDOW أو إشعاراً عالي الأولوية.",
+                    "للمكالمات الصادرة: تدعم Android 10 (API 29) وما فوق استدعاء CallScreeningService عند الاتصال الصادر (DIRECTION_OUTGOING)، بينما قد تقيد بعض الشركات المصنعة أو مكالمات VoWiFi بعض الحالات.",
+                    "على شاشة القفل: يمنع Android 8+ النوافذ العائمة فوق شاشة القفل لتطبيقات غير الهاتف الافتراضي، لذا نعتمد على إشعارات VISIBILITY_PUBLIC وشاشة CallerLockScreenActivity عند تفعيل خيار شاشة القفل.",
+                    "على أجهزة Samsung (One UI مثل Galaxy S24 Ultra): يُنصح باستثناء التطبيق من وضع السكون العميق (Battery Unrestricted) لضمان استجابة فورية في الخلفية."
+                )
+            )
+        }
+    }
+}
+
+@Composable
+private fun InfoSectionCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    bullets: List<String>
+) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            }
+            bullets.forEach { line ->
+                Text("• $line", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
