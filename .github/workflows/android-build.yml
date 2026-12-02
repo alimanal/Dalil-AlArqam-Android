@@ -30,10 +30,10 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
 
-      - name: Setup Gradle 8.11.1
+      - name: Setup Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.11.1'
+          gradle-version: '9.3.1'
 
       - name: Extract and inspect project
         id: inspect
@@ -41,7 +41,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          ZIP_FILE=$(find . -maxdepth 1 -name '*.zip' -type f | head -n 1)
+          ZIP_FILE=$(find . -maxdepth 1 -name '*.zip' -type f -print -quit)
           test -n "$ZIP_FILE"
 
           mkdir -p "$RUNNER_TEMP/dalil-project"
@@ -49,11 +49,10 @@ jobs:
 
           SETTINGS=$(find "$RUNNER_TEMP/dalil-project" \
             -type f \( -name settings.gradle -o -name settings.gradle.kts \) \
-            -not -path '*/.gradle/*' | head -n 1)
+            -not -path '*/.gradle/*' -print -quit)
 
           if [ -z "$SETTINGS" ]; then
             echo "Android Gradle project not found."
-            find "$RUNNER_TEMP/dalil-project" -maxdepth 5 -type f | head -150
             exit 1
           fi
 
@@ -68,7 +67,10 @@ jobs:
           echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
 
           echo "Detected project: $PROJECT_DIR"
-          find "$PROJECT_DIR" -maxdepth 4 -type f | head -150
+          find "$PROJECT_DIR" -maxdepth 4 -type f \
+            \( -name '*.gradle' -o -name '*.gradle.kts' \
+            -o -name 'gradle-wrapper.properties' \
+            -o -name 'AndroidManifest.xml' \)
 
       - name: Build APK
         env:
@@ -81,7 +83,7 @@ jobs:
             chmod +x gradlew
             ./gradlew --no-daemon assembleDebug
           else
-            echo "Gradle wrapper missing; using installed Gradle."
+            echo "Gradle wrapper missing; using installed Gradle 9.3.1."
             gradle --no-daemon assembleDebug
           fi
 
