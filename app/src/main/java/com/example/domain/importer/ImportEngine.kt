@@ -11,8 +11,18 @@ import kotlinx.coroutines.ensureActive
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.coroutineContext
+import com.example.security.OwnerPermission
+import com.example.security.UserAccountManager
 
-class ImportEngine(private val database: DaleelDatabase) {
+class ImportEngine(
+    private val database: DaleelDatabase,
+    private val userAccounts: UserAccountManager? = null
+) {
+    private fun requireImportPermission() {
+        if (userAccounts != null && !userAccounts.isAllowed(OwnerPermission.IMPORT_DATA)) {
+            throw SecurityException("الاستيراد متاح للمدير فقط")
+        }
+    }
 
     fun extractCandidatesFromSheets(
         sheets: List<ParsedSheetTable>,
@@ -181,6 +191,7 @@ class ImportEngine(private val database: DaleelDatabase) {
         cancelFlag: AtomicBoolean = AtomicBoolean(false),
         onProgress: (Int, Int) -> Unit = { _, _ -> }
     ): ImportExecutionResult {
+        requireImportPermission()
         val total = preparedEntries.size
         var validPhones = 0
         var invalidPhones = 0
@@ -310,6 +321,7 @@ class ImportEngine(private val database: DaleelDatabase) {
         applyModifications: Boolean,
         applyDeletions: Boolean
     ) {
+        requireImportPermission()
         database.withTransaction {
             if (applyAdditions && report.addedEntries.isNotEmpty()) {
                 report.addedEntries.chunked(500).forEach { chunk ->
