@@ -3,6 +3,9 @@ package com.example.ui.viewmodel
 import android.app.Application
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.os.ParcelFileDescriptor
+import android.system.Os
+import android.system.OsConstants
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.DaleelApplication
@@ -28,7 +31,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.File
+import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.ensureActive
 
 data class SpreadsheetImportUiState(
     val isLoading: Boolean = false,
@@ -55,6 +61,7 @@ data class DatabaseImportUiState(
     val fileUriHash: String = "",
     val contentHash: String = "",
     val tempFilePath: String? = null,
+    val isStreamingImport: Boolean = false,
     val needsPassphrase: Boolean = false,
     val tables: List<SqliteTableInfo> = emptyList(),
     val mappingConfig: SqliteMappingConfig? = null,
@@ -84,6 +91,16 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
 
     private var activeImportJob: Job? = null
     private var cancelFlag = AtomicBoolean(false)
+    // Keep SAF descriptors alive while SQLite performs random-access reads.
+    private var activeDbDescriptor: ParcelFileDescriptor? = null
+    private var stagedDbFile: File? = null
+    private var activeDbPassphrase: String? = null
+
+    private data class OpenedSqliteSource(
+        val file: File,
+        val contentHash: String,
+        val sizeBytes: Long
+    )
 
     // ==================== SPREADSHEET / CSV / VCF ====================
 
@@ -293,29 +310,29 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
 
     fun loadDatabaseUri(uri: Uri, passphrase: String? = null) {
         viewModelScope.launch(Dispatchers.IO) {
-            val prevTemp = _dbState.value.tempFilePath
+            cleanupDbTempFile()
             _dbState.value = DatabaseImportUiState(isLoading = true)
+            activeDbPassphrase = passphrase
             try {
                 val fileName = resolveFileName(uri) ?: "external.db"
-                val tempFile = if (passphrase != null && prevTemp != null && File(prevTemp).exists()) {
-                    File(prevTemp)
-                } else {
-                    if (prevTemp != null) File(prevTemp).delete()
-                    copyUriToTempFile(uri, "imp_db_")
-                }
-                val contentHash = ImportEngine.sha256(tempFile.readBytes())
-                val tables = SqliteDbImporter.inspectDatabase(tempFile, passphrase)
+                val source = openSqliteSource(uri)
+                val tables = SqliteDbImporter.inspectDatabase(source.file, passphrase)
                 val suggested = SqliteDbImporter.autoSuggestMapping(tables)
+                val streaming = source.sizeBytes >= STREAMING_SQLITE_THRESHOLD_BYTES
 
                 _dbState.value = DatabaseImportUiState(
                     isLoading = false,
                     fileName = fileName,
                     fileUriHash = ImportEngine.sha256(uri.toString()),
-                    contentHash = contentHash,
-                    tempFilePath = tempFile.absolutePath,
+                    contentHash = source.contentHash,
+                    tempFilePath = source.file.absolutePath,
+                    isStreamingImport = streaming,
                     needsPassphrase = false,
                     tables = tables,
-                    mappingConfig = suggested
+                    mappingConfig = suggested,
+                    infoMessage = if (streaming) {
+                        "قاعدة كبيرة (${formatSize(source.sizeBytes)}). ستتم معاينتها واستيرادها على دفعات دون تحميلها كاملة في الذاكرة."
+                    } else null
                 )
             } catch (e: SqliteDbInspectionException) {
                 _dbState.value = _dbState.value.copy(
@@ -324,14 +341,16 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     errorMessage = e.message
                 )
             } catch (e: Exception) {
+                cleanupDbTempFile()
                 _dbState.value = DatabaseImportUiState(
-                    errorMessage = "فشل فحص قاعدة البيانات: ${e.message}"
+                    errorMessage = "فشل فحص قاعدة البيانات: ${e.message ?: "خطأ غير متوقع"}"
                 )
             }
         }
     }
 
     fun inspectTempDatabaseWithPassphrase(passphrase: String) {
+        activeDbPassphrase = passphrase
         val current = _dbState.value
         val path = current.tempFilePath ?: return
         viewModelScope.launch(Dispatchers.IO) {
@@ -370,39 +389,60 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         val path = d.tempFilePath ?: return
         val config = d.mappingConfig ?: return
         val fileName = d.fileName ?: return
+        val effectivePassphrase = passphrase ?: activeDbPassphrase
+        if (passphrase != null) activeDbPassphrase = passphrase
 
         viewModelScope.launch(Dispatchers.IO) {
             _dbState.value = d.copy(isLoading = true, errorMessage = null)
             try {
                 val region = prefs.preferencesFlow.first().defaultRegionCode
-                val candidates = SqliteDbImporter.extractCandidates(
-                    file = File(path),
-                    tables = d.tables,
-                    config = config,
-                    passphrase = passphrase
-                )
-                val (summary, entities) = importEngine.buildPreview(
-                    fileName = fileName,
-                    fileUriHash = d.fileUriHash,
-                    sourceType = ImportSourceType.SQLITE_DB,
-                    sheetOrTableCount = d.tables.size,
-                    candidates = candidates,
-                    defaultRegion = region
-                )
-                val diff = summary.existingSourceIdForReimport?.let { existingId ->
-                    importEngine.computeReimportDiff(existingId, fileName, entities)
+                if (d.isStreamingImport) {
+                    val summary = importEngine.buildStreamingSqlitePreview(
+                        fileName = fileName,
+                        fileUriHash = d.fileUriHash,
+                        file = File(path),
+                        tables = d.tables,
+                        config = config,
+                        passphrase = effectivePassphrase,
+                        defaultRegion = region
+                    )
+                    _dbState.value = _dbState.value.copy(
+                        isLoading = false,
+                        previewSummary = summary,
+                        preparedEntries = emptyList(),
+                        reimportDiff = null,
+                        infoMessage = "اكتملت المعاينة المتدرجة. لم تُنشأ قائمة ضخمة في الذاكرة؛ عدد التكرارات التفصيلي غير محسوب لهذا الحجم، وأي استيراد سابق سيبقى محفوظاً كمصدر مستقل."
+                    )
+                } else {
+                    val candidates = SqliteDbImporter.extractCandidates(
+                        file = File(path),
+                        tables = d.tables,
+                        config = config,
+                        passphrase = effectivePassphrase
+                    )
+                    val (summary, entities) = importEngine.buildPreview(
+                        fileName = fileName,
+                        fileUriHash = d.fileUriHash,
+                        sourceType = ImportSourceType.SQLITE_DB,
+                        sheetOrTableCount = d.tables.size,
+                        candidates = candidates,
+                        defaultRegion = region
+                    )
+                    val diff = summary.existingSourceIdForReimport?.let { existingId ->
+                        importEngine.computeReimportDiff(existingId, fileName, entities)
+                    }
+                    _dbState.value = _dbState.value.copy(
+                        isLoading = false,
+                        previewSummary = summary,
+                        preparedEntries = entities,
+                        reimportDiff = diff,
+                        infoMessage = null
+                    )
                 }
-
-                _dbState.value = _dbState.value.copy(
-                    isLoading = false,
-                    previewSummary = summary,
-                    preparedEntries = entities,
-                    reimportDiff = diff
-                )
             } catch (e: Exception) {
                 _dbState.value = _dbState.value.copy(
                     isLoading = false,
-                    errorMessage = "فشل استخراج السجلات للمعاينة: ${e.message}"
+                    errorMessage = "فشل استخراج السجلات للمعاينة: ${e.message ?: "خطأ غير متوقع"}"
                 )
             }
         }
@@ -412,37 +452,67 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_DATA)) return
         val d = _dbState.value
         val fileName = d.fileName ?: return
-        if (d.preparedEntries.isEmpty()) return
+        if (d.isStreamingImport) {
+            if (d.previewSummary == null || d.mappingConfig == null || d.tempFilePath == null) return
+        } else if (d.preparedEntries.isEmpty()) return
 
         cancelFlag = AtomicBoolean(false)
         activeImportJob = viewModelScope.launch(Dispatchers.IO) {
+            val expected = if (d.isStreamingImport) {
+                d.previewSummary?.totalDetectedRecords ?: 0
+            } else d.preparedEntries.size
             _dbState.value = _dbState.value.copy(
                 isImporting = true,
                 importProgressDone = 0,
-                importProgressTotal = d.preparedEntries.size,
-                errorMessage = null
+                importProgressTotal = expected,
+                errorMessage = null,
+                infoMessage = null
             )
             try {
-                val result = importEngine.commitImportTransaction(
-                    fileName = fileName,
-                    fileUriHash = d.fileUriHash,
-                    contentHash = d.contentHash,
-                    sourceType = ImportSourceType.SQLITE_DB,
-                    sheetOrTableCount = d.tables.size,
-                    preparedEntries = d.preparedEntries,
-                    cancelFlag = cancelFlag,
-                    onProgress = { done, total ->
-                        _dbState.value = _dbState.value.copy(
-                            importProgressDone = done,
-                            importProgressTotal = total
-                        )
-                    }
-                )
+                val region = prefs.preferencesFlow.first().defaultRegionCode
+                val result = if (d.isStreamingImport) {
+                    importEngine.commitStreamingSqliteImport(
+                        fileName = fileName,
+                        fileUriHash = d.fileUriHash,
+                        contentHash = d.contentHash,
+                        sourceFile = File(d.tempFilePath!!),
+                        tables = d.tables,
+                        config = d.mappingConfig!!,
+                        passphrase = activeDbPassphrase,
+                        expectedTotal = expected,
+                        defaultRegion = region,
+                        cancelFlag = cancelFlag,
+                        onProgress = { done, total ->
+                            _dbState.value = _dbState.value.copy(
+                                importProgressDone = done,
+                                importProgressTotal = total
+                            )
+                        }
+                    )
+                } else {
+                    importEngine.commitImportTransaction(
+                        fileName = fileName,
+                        fileUriHash = d.fileUriHash,
+                        contentHash = d.contentHash,
+                        sourceType = ImportSourceType.SQLITE_DB,
+                        sheetOrTableCount = d.tables.size,
+                        preparedEntries = d.preparedEntries,
+                        cancelFlag = cancelFlag,
+                        onProgress = { done, total ->
+                            _dbState.value = _dbState.value.copy(
+                                importProgressDone = done,
+                                importProgressTotal = total
+                            )
+                        }
+                    )
+                }
                 cleanupDbTempFile()
+                activeDbPassphrase = null
                 _dbState.value = _dbState.value.copy(
                     isImporting = false,
+                    tempFilePath = null,
                     executionResult = result,
-                    infoMessage = "تم استيراد ${result.insertedCount} سجل من قاعدة البيانات بنجاح."
+                    infoMessage = "تم استيراد ${result.insertedCount} سجل من قاعدة البيانات بنجاح، مع حفظ جميع التغييرات داخل معاملة واحدة."
                 )
             } catch (_: CancellationException) {
                 _dbState.value = _dbState.value.copy(
@@ -452,7 +522,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             } catch (e: Exception) {
                 _dbState.value = _dbState.value.copy(
                     isImporting = false,
-                    errorMessage = "فشل الاستيراد (تم التراجع التلقائي): ${e.message}"
+                    errorMessage = "فشل الاستيراد (تم التراجع التلقائي): ${e.message ?: "خطأ غير متوقع"}"
                 )
             }
         }
@@ -499,7 +569,82 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun cleanupDbTempFile() {
-        _dbState.value.tempFilePath?.let { runCatching { File(it).delete() } }
+        runCatching { activeDbDescriptor?.close() }
+        activeDbDescriptor = null
+        stagedDbFile?.let { runCatching { it.delete() } }
+        stagedDbFile = null
+    }
+
+    /**
+     * Uses a seekable SAF file descriptor directly through /proc/self/fd, avoiding a second
+     * 7+ GB copy. Providers that return pipes/non-seekable descriptors fall back to a streamed
+     * private staging copy after checking available storage.
+     */
+    private suspend fun openSqliteSource(uri: Uri): OpenedSqliteSource {
+        val descriptor = app.contentResolver.openFileDescriptor(uri, "r")
+            ?: throw IllegalStateException("تعذر فتح ملف قاعدة البيانات")
+        val sourceSize = runCatching { Os.fstat(descriptor.fileDescriptor).st_size }
+            .getOrDefault(-1L)
+
+        val directFile = runCatching {
+            Os.lseek(descriptor.fileDescriptor, 0L, OsConstants.SEEK_SET)
+            File("/proc/self/fd/${descriptor.fd}").takeIf { it.exists() && it.isFile }
+        }.getOrNull()
+
+        if (directFile != null) {
+            activeDbDescriptor = descriptor
+            val hash = ImportEngine.sha256(directFile)
+            runCatching { Os.lseek(descriptor.fileDescriptor, 0L, OsConstants.SEEK_SET) }
+            val actualSize = directFile.length().takeIf { it > 0L } ?: sourceSize
+            return OpenedSqliteSource(directFile, hash, actualSize.coerceAtLeast(0L))
+        }
+
+        runCatching { descriptor.close() }
+        return copyUriToStagingFile(uri, sourceSize)
+    }
+
+    private suspend fun copyUriToStagingFile(uri: Uri, knownSize: Long): OpenedSqliteSource {
+        val stagingDir = File(app.filesDir, "sqlite_import_staging").apply { mkdirs() }
+        val available = stagingDir.usableSpace
+        if (knownSize > 0L && knownSize + MIN_FREE_SPACE_AFTER_STAGING_BYTES > available) {
+            throw IllegalStateException(
+                "مساحة التخزين غير كافية لفتح قاعدة البيانات بأمان. حجم الملف ${formatSize(knownSize)} والمساحة المتاحة ${formatSize(available)}. لم يتم نسخ الملف أو تعديل المصدر."
+            )
+        }
+
+        val outFile = File.createTempFile("daleel_sqlite_", ".db", stagingDir)
+        try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            val input = app.contentResolver.openInputStream(uri)
+                ?: throw IllegalStateException("تعذر قراءة الملف المحدد")
+            input.use { source ->
+                outFile.outputStream().buffered(256 * 1024).use { output ->
+                    val buffer = ByteArray(256 * 1024)
+                    while (true) {
+                        coroutineContext.ensureActive()
+                        val count = source.read(buffer)
+                        if (count < 0) break
+                        if (count == 0) continue
+                        digest.update(buffer, 0, count)
+                        output.write(buffer, 0, count)
+                    }
+                    output.flush()
+                }
+            }
+            stagedDbFile = outFile
+            val hash = digest.digest().joinToString("") { "%02x".format(it) }
+            return OpenedSqliteSource(outFile, hash, outFile.length())
+        } catch (e: Exception) {
+            outFile.delete()
+            throw e
+        }
+    }
+
+    private fun formatSize(bytes: Long): String {
+        if (bytes < 1024L) return "$bytes بايت"
+        val gb = bytes / (1024.0 * 1024.0 * 1024.0)
+        return if (gb >= 1.0) String.format(java.util.Locale.US, "%.2f GB", gb)
+        else String.format(java.util.Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
     }
 
     private fun resolveFileName(uri: Uri): String? {
@@ -526,5 +671,10 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     override fun onCleared() {
         super.onCleared()
         cleanupDbTempFile()
+    }
+
+    companion object {
+        private const val STREAMING_SQLITE_THRESHOLD_BYTES = 64L * 1024L * 1024L
+        private const val MIN_FREE_SPACE_AFTER_STAGING_BYTES = 128L * 1024L * 1024L
     }
 }
