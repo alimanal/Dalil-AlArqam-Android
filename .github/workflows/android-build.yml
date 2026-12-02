@@ -1,3 +1,4 @@
+
 name: Build Dalil Al-Arqam Android APK
 
 on:
@@ -12,14 +13,13 @@ permissions:
 
 jobs:
   build:
-    name: Inspect and Build Android APK
     runs-on: ubuntu-24.04
 
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup JDK 17
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -28,10 +28,12 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
         with:
-          packages: 'platform-tools platforms;android-35 platforms;android-36 build-tools;35.0.0 build-tools;36.0.0'
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
 
-      - name: Setup Gradle
+      - name: Setup Gradle 8.11.1
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
 
       - name: Extract and inspect project
         id: inspect
@@ -40,11 +42,7 @@ jobs:
           set -euo pipefail
 
           ZIP_FILE=$(find . -maxdepth 1 -name '*.zip' -type f | head -n 1)
-
-          if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: ZIP file not found"
-            exit 1
-          fi
+          test -n "$ZIP_FILE"
 
           mkdir -p "$RUNNER_TEMP/dalil-project"
           unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/dalil-project"
@@ -54,57 +52,44 @@ jobs:
             -not -path '*/.gradle/*' | head -n 1)
 
           if [ -z "$SETTINGS" ]; then
-            echo "ERROR: Android Gradle project not detected"
-            find "$RUNNER_TEMP/dalil-project" -maxdepth 4 -type f | head -100
+            echo "Android Gradle project not found."
+            find "$RUNNER_TEMP/dalil-project" -maxdepth 5 -type f | head -150
             exit 1
           fi
 
           PROJECT_DIR=$(dirname "$SETTINGS")
 
-          if [ ! -f "$PROJECT_DIR/gradlew" ]; then
-            echo "ERROR: Gradle wrapper is missing"
+          if [ ! -f "$PROJECT_DIR/build.gradle" ] && \
+             [ ! -f "$PROJECT_DIR/build.gradle.kts" ]; then
+            echo "Root build.gradle not found."
             exit 1
           fi
 
           echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
 
-          echo "Project root: $PROJECT_DIR"
-          echo "Project files:"
-          find "$PROJECT_DIR" -maxdepth 3 -type f | head -150
+          echo "Detected project: $PROJECT_DIR"
+          find "$PROJECT_DIR" -maxdepth 4 -type f | head -150
 
-      - name: Build Debug APK
-        shell: bash
+      - name: Build APK
         env:
           PROJECT_DIR: ${{ steps.inspect.outputs.project_dir }}
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR"
-          chmod +x gradlew
-          ./gradlew --no-daemon assembleDebug
 
-      - name: Locate APK
-        id: apk
-        shell: bash
-        env:
-          PROJECT_DIR: ${{ steps.inspect.outputs.project_dir }}
-        run: |
-          set -euo pipefail
-
-          APK=$(find "$PROJECT_DIR" -type f \
-            -path '*/build/outputs/apk/*/*.apk' | head -n 1)
-
-          if [ -z "$APK" ]; then
-            echo "ERROR: APK was not generated"
-            exit 1
+          if [ -f gradlew ]; then
+            chmod +x gradlew
+            ./gradlew --no-daemon assembleDebug
+          else
+            echo "Gradle wrapper missing; using installed Gradle."
+            gradle --no-daemon assembleDebug
           fi
 
-          echo "path=$APK" >> "$GITHUB_OUTPUT"
-          ls -lh "$APK"
-
       - name: Upload APK
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: Dalil-AlArqam-APK
-          path: ${{ steps.apk.outputs.path }}
+          path: ${{ steps.inspect.outputs.project_dir }}/**/build/outputs/apk/**/*.apk
           if-no-files-found: error
           retention-days: 14
