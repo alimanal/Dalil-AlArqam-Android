@@ -30,11 +30,11 @@ object PhoneNormalizer {
     private val phoneUtil: PhoneNumberUtil by lazy { PhoneNumberUtil.getInstance() }
     private val YEMEN_MOBILE_PREFIXES = setOf("70", "71", "73", "77", "78", "79")
     private val YEMEN_LANDLINE_PREFIXES = setOf("01", "02", "03", "04", "05", "06", "07")
-    private val STRIP_FORMATTING_REGEX = Regex("[\\s\\-().\\u200E\\u200F\\u202A-\\u202E]")
+    private val STRIP_FORMATTING_REGEX = Regex("[\\s\\p{Z}\\-‐‑‒–—―()./\\u200E\\u200F\\u202A-\\u202E]")
 
     fun normalize(rawInput: String, defaultRegion: String = "YE"): NormalizedPhoneResult {
-        val raw = rawInput.trim()
-        if (raw.isEmpty()) {
+        val original = rawInput.trim()
+        if (original.isEmpty()) {
             return NormalizedPhoneResult(
                 rawPhone = "",
                 normalizedPhone = "",
@@ -48,8 +48,23 @@ object PhoneNormalizer {
             )
         }
 
-        val ascii = ArabicNormalizer.normalizeDigitsToAscii(raw)
-        val cleaned = STRIP_FORMATTING_REGEX.replace(ascii, "")
+        val ascii = ArabicNormalizer.normalizeDigitsToAscii(original)
+        // Store the cleaned phone value, not workbook-only punctuation or whitespace.
+        val raw = STRIP_FORMATTING_REGEX.replace(ascii, "")
+        if (raw.isBlank() || raw == "+") {
+            return NormalizedPhoneResult(
+                rawPhone = "",
+                normalizedPhone = "",
+                nationalDigits = "",
+                countryCode = "",
+                isYemeni = false,
+                isInternational = false,
+                isValid = false,
+                hasPhone = false,
+                validationStatus = PhoneValidationStatus.MISSING
+            )
+        }
+        val cleaned = raw
 
         // Reject strings with unexpected letters (except leading + or standard extension markers if not pure phone)
         val hasLetters = cleaned.any { it.isLetter() }

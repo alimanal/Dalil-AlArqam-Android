@@ -114,7 +114,7 @@ fun ImportSpreadsheetScreen(
                         )
                     }
                     Text(
-                        text = "يدعم جميع أوراق العمل، أعمدة الأرقام المتعددة، الأسماء بدون أرقام، وتوثيق اسم الملف والورقة ورقم الصف عبر Storage Access Framework.",
+                        text = "يقرأ أوراق العمل والأعمدة المحددة، وينظّف تنسيق أرقام الهاتف تلقائياً، ويقارن محتوى الملف لا اسمه، مع توثيق اسم المصدر والورقة ورقم الصف.",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

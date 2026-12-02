@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import android.Manifest
-import android.app.role.RoleManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -60,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.caller.CallCapabilitiesHelper
 import com.example.caller.CallerNotificationHelper
 import com.example.caller.CallerOverlayManager
 import com.example.caller.CallerPermissionsStatus
@@ -416,16 +416,15 @@ fun SecuritySettingsScreen(
                     // 1. CallScreening Role
                     PermissionActionRow(
                         title = "دور فحص المكالمات (CallScreeningService)",
-                        reason = "يتيح للنظام إعلام التطبيق بالمكالمات الواردة والصادرة دون استبدال تطبيق الهاتف الأصلي.",
+                        reason = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            "اختر دليل الأرقام كتطبيق فحص المكالمات. سيبقى تطبيق الهاتف الافتراضي كما هو."
+                        } else {
+                            "على Android 7–9 افتح التطبيقات الافتراضية وابحث عن معرّف المتصل أو فحص المكالمات. تختلف التسمية والدعم حسب الشركة المصنّعة."
+                        },
                         granted = callerStatus.hasCallScreeningRole,
-                        actionLabel = "منح الدور",
+                        actionLabel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) "اختيار التطبيق" else "إعدادات التطبيقات الافتراضية",
                         onAction = {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                val rm = context.getSystemService(RoleManager::class.java)
-                                if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING)) {
-                                    roleLauncher.launch(rm.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING))
-                                }
-                            }
+                            roleLauncher.launch(CallCapabilitiesHelper.createSelectionIntent(context))
                         }
                     )
 

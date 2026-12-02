@@ -98,16 +98,27 @@ class ImportEngine(
         sourceType: ImportSourceType,
         sheetOrTableCount: Int,
         candidates: List<ParsedContactCandidate>,
-        defaultRegion: String = "YE"
+        defaultRegion: String = "YE",
+        contentHash: String = "",
+        legacyContentHash: String = ""
     ): Pair<ImportPreviewSummary, List<DirectoryEntryEntity>> {
         val seenInBatch = HashSet<String>(candidates.size)
         val existingEntries = database.directoryDao().getAllEntriesSync()
         val existingPairs = HashSet<String>(existingEntries.size)
         for (e in existingEntries) {
-            existingPairs.add("${e.normalizedName}|${e.normalizedPhone}|${e.rawPhone}")
+            val phoneIdentity = e.normalizedPhone.ifBlank {
+                e.nationalDigits.ifBlank { PhoneNormalizer.extractDigitsQuery(e.rawPhone) }
+            }
+            existingPairs.add("${e.normalizedName}|$phoneIdentity")
         }
 
-        val existingSource = database.importSourceDao().findMatchingSource(fileUriHash, fileName)
+        // A matching filename or URI is not enough: identical content is the only
+        // automatic re-import identity. Old versions may be matched using their raw hash.
+        val existingSource = contentHash.takeIf { it.isNotBlank() }?.let {
+            database.importSourceDao().findByContentHash(it)
+        } ?: legacyContentHash.takeIf { it.isNotBlank() }?.let {
+            database.importSourceDao().findByLegacyUriAndContentHash(fileUriHash, it)
+        }
 
         var namesCount = 0
         var phoneCount = 0
@@ -131,7 +142,10 @@ class ImportEngine(
                 nameOnlyCount++
             }
 
-            val dedupKey = "$normName|${phoneRes.normalizedPhone}|${phoneRes.rawPhone}"
+            val phoneIdentity = phoneRes.normalizedPhone.ifBlank {
+                PhoneNormalizer.extractDigitsQuery(phoneRes.rawPhone)
+            }
+            val dedupKey = "$normName|$phoneIdentity"
             val isDup = !seenInBatch.add(dedupKey) || existingPairs.contains(dedupKey)
             if (isDup) duplicateCount++
 

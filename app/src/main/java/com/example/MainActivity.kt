@@ -4,6 +4,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,6 +29,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Storage
@@ -50,6 +53,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -60,6 +64,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -117,7 +122,8 @@ private data class DrawerNavItem(
     val title: String,
     val icon: ImageVector,
     val route: AppRoute,
-    val testTag: String
+    val testTag: String,
+    val section: String = "عام"
 )
 
 private data class PendingPinAction(
@@ -228,18 +234,18 @@ fun DaleelRootApp(
 
         val drawerSections = remember {
             listOf(
-                DrawerNavItem("الرئيسية والإحصائيات", Icons.Filled.Home, AppRoute.Home, "nav_home"),
-                DrawerNavItem("البحث", Icons.Filled.Search, AppRoute.Search, "nav_search"),
-                DrawerNavItem("استيراد Excel / CSV / VCF", Icons.Filled.TableChart, AppRoute.ImportSpreadsheet, "nav_import_sheet"),
-                DrawerNavItem("استيراد قواعد بيانات DB", Icons.Filled.Dataset, AppRoute.ImportDatabase, "nav_import_db"),
-                DrawerNavItem("إدارة قاعدة البيانات", Icons.Filled.Storage, AppRoute.ManageDatabase(0), "nav_manage_db"),
-                DrawerNavItem("إدارة الملفات المستوردة", Icons.Filled.FolderOpen, AppRoute.ManageSources, "nav_sources"),
-                DrawerNavItem("قائمة الأرقام غير الصالحة", Icons.Filled.ErrorOutline, AppRoute.InvalidNumbers, "nav_invalid"),
-                DrawerNavItem("قائمة الاستثناءات", Icons.Filled.Block, AppRoute.Exceptions, "nav_exceptions"),
-                DrawerNavItem("إدارة التصنيفات", Icons.Filled.Category, AppRoute.Categories, "nav_categories"),
-                DrawerNavItem("النسخ الاحتياطي والاستعادة", Icons.Filled.Backup, AppRoute.BackupRestore, "nav_backup"),
-                DrawerNavItem("إعدادات الأمان والمالك", Icons.Filled.Security, AppRoute.SecuritySettings, "nav_security"),
-                DrawerNavItem("معلومات التطبيق", Icons.Filled.Info, AppRoute.AppInfo, "nav_info")
+                DrawerNavItem("الرئيسية", Icons.Filled.Home, AppRoute.Home, "nav_home", "ابدأ"),
+                DrawerNavItem("البحث الذكي", Icons.Filled.Search, AppRoute.Search, "nav_search", "ابدأ"),
+                DrawerNavItem("استيراد Excel وCSV", Icons.Filled.TableChart, AppRoute.ImportSpreadsheet, "nav_import_sheet", "إضافة البيانات"),
+                DrawerNavItem("استيراد قاعدة SQLite", Icons.Filled.Dataset, AppRoute.ImportDatabase, "nav_import_db", "إضافة البيانات"),
+                DrawerNavItem("إدارة الدليل", Icons.Filled.Storage, AppRoute.ManageDatabase(0), "nav_manage_db", "إدارة الدليل"),
+                DrawerNavItem("المصادر المستوردة", Icons.Filled.FolderOpen, AppRoute.ManageSources, "nav_sources", "إدارة الدليل"),
+                DrawerNavItem("أرقام تحتاج مراجعة", Icons.Filled.ErrorOutline, AppRoute.InvalidNumbers, "nav_invalid", "إدارة الدليل"),
+                DrawerNavItem("قائمة الاستثناءات", Icons.Filled.Block, AppRoute.Exceptions, "nav_exceptions", "إدارة الدليل"),
+                DrawerNavItem("التصنيفات", Icons.Filled.Category, AppRoute.Categories, "nav_categories", "إدارة الدليل"),
+                DrawerNavItem("النسخ الاحتياطي", Icons.Filled.Backup, AppRoute.BackupRestore, "nav_backup", "الحماية"),
+                DrawerNavItem("الأمان والإعدادات", Icons.Filled.Security, AppRoute.SecuritySettings, "nav_security", "الحماية"),
+                DrawerNavItem("حول التطبيق", Icons.Filled.Info, AppRoute.AppInfo, "nav_info", "معلومات")
             )
         }
 
@@ -268,26 +274,57 @@ fun DaleelRootApp(
                             .verticalScroll(rememberScrollState())
                             .padding(vertical = 12.dp)
                     ) {
-                        Text(
-                            text = "دليل الأرقام",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-                        )
-                        HorizontalDivider(modifier = Modifier.padding(bottom = 8.dp))
-                        (if (isOwner) drawerSections else drawerSections.filter { it.route == AppRoute.Home || it.route == AppRoute.Search || it.route == AppRoute.AppInfo }).forEach { item ->
-                            NavigationDrawerItem(
-                                label = { Text(item.title) },
-                                icon = { Icon(item.icon, contentDescription = null) },
-                                selected = false,
-                                onClick = {
-                                    scope.launch { drawerState.close() }
-                                    navigateTo(item.route)
-                                },
-                                modifier = Modifier
-                                    .padding(horizontal = 12.dp, vertical = 2.dp)
-                                    .testTag(item.testTag)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                                .background(
+                                    Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)),
+                                    shape = MaterialTheme.shapes.extraLarge
+                                )
+                                .padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Icon(Icons.Filled.Storage, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(27.dp))
+                                Column {
+                                    Text("دليل الأرقام", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimary)
+                                    Text("قاعدة محلية مشفّرة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.84f))
+                                }
+                            }
+                            Text(
+                                if (isOwner) "وضع المدير • صلاحيات كاملة" else "وضع المستخدم • البحث والعرض",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f)
                             )
+                        }
+                        val visibleItems = if (isOwner) drawerSections else drawerSections.filter {
+                            it.route == AppRoute.Home || it.route == AppRoute.Search || it.route == AppRoute.AppInfo
+                        }
+                        visibleItems.groupBy { it.section }.forEach { (section, sectionItems) ->
+                            Text(
+                                section,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 12.dp, bottom = 5.dp)
+                            )
+                            sectionItems.forEach { item ->
+                                NavigationDrawerItem(
+                                    label = { Text(item.title) },
+                                    icon = { Icon(item.icon, contentDescription = null) },
+                                    selected = when (item.testTag) {
+                                        "nav_home" -> currentDestination?.hasRoute<AppRoute.Home>() == true
+                                        "nav_search" -> currentDestination?.hasRoute<AppRoute.Search>() == true
+                                        else -> false
+                                    },
+                                    onClick = {
+                                        scope.launch { drawerState.close() }
+                                        navigateTo(item.route)
+                                    },
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp).testTag(item.testTag)
+                                )
+                            }
                         }
                     }
                 }
@@ -310,6 +347,10 @@ fun DaleelRootApp(
                     snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                     topBar = {
                         TopAppBar(
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                titleContentColor = MaterialTheme.colorScheme.onSurface
+                            ),
                             title = { Text(screenTitle, fontWeight = FontWeight.Bold) },
                             navigationIcon = {
                                 IconButton(
@@ -333,7 +374,10 @@ fun DaleelRootApp(
                     },
                     bottomBar = {
                         if (!isWideScreen) {
-                            NavigationBar {
+                            NavigationBar(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                tonalElevation = 3.dp
+                            ) {
                                 NavigationBarItem(
                                     selected = currentDestination?.hasRoute<AppRoute.Home>() == true,
                                     onClick = { navigateTo(AppRoute.Home) },
@@ -346,21 +390,13 @@ fun DaleelRootApp(
                                     icon = { Icon(Icons.Filled.Search, contentDescription = null) },
                                     label = { Text("البحث") }
                                 )
-                                if (isOwner) {
-                                    NavigationBarItem(
-                                        selected = currentDestination?.hasRoute<AppRoute.ImportSpreadsheet>() == true ||
-                                            currentDestination?.hasRoute<AppRoute.ImportDatabase>() == true,
-                                        onClick = { navigateTo(AppRoute.ImportSpreadsheet) },
-                                        icon = { Icon(Icons.Filled.UploadFile, contentDescription = null) },
-                                        label = { Text("الاستيراد") }
-                                    )
-                                    NavigationBarItem(
-                                        selected = currentDestination?.hasRoute<AppRoute.ManageDatabase>() == true,
-                                        onClick = { navigateTo(AppRoute.ManageDatabase(0)) },
-                                        icon = { Icon(Icons.Filled.Storage, contentDescription = null) },
-                                        label = { Text("الإدارة") }
-                                    )
-                                }
+                                NavigationBarItem(
+                                    selected = currentDestination?.hasRoute<AppRoute.Home>() != true &&
+                                        currentDestination?.hasRoute<AppRoute.Search>() != true,
+                                    onClick = { scope.launch { drawerState.open() } },
+                                    icon = { Icon(Icons.Filled.MoreHoriz, contentDescription = null) },
+                                    label = { Text("المزيد") }
+                                )
                             }
                         }
                     }
@@ -371,7 +407,17 @@ fun DaleelRootApp(
                             .padding(innerPadding)
                     ) {
                         if (isWideScreen) {
-                            NavigationRail {
+                            NavigationRail(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                header = {
+                                    Icon(
+                                        Icons.Filled.Storage,
+                                        contentDescription = "دليل الأرقام",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(vertical = 16.dp).size(28.dp)
+                                    )
+                                }
+                            ) {
                                 NavigationRailItem(
                                     selected = currentDestination?.hasRoute<AppRoute.Home>() == true,
                                     onClick = { navigateTo(AppRoute.Home) },
@@ -384,26 +430,13 @@ fun DaleelRootApp(
                                     icon = { Icon(Icons.Filled.Search, contentDescription = null) },
                                     label = { Text("البحث") }
                                 )
-                                if (isOwner) {
-                                    NavigationRailItem(
-                                        selected = currentDestination?.hasRoute<AppRoute.ImportSpreadsheet>() == true,
-                                        onClick = { navigateTo(AppRoute.ImportSpreadsheet) },
-                                        icon = { Icon(Icons.Filled.TableChart, contentDescription = null) },
-                                        label = { Text("جداول") }
-                                    )
-                                    NavigationRailItem(
-                                        selected = currentDestination?.hasRoute<AppRoute.ImportDatabase>() == true,
-                                        onClick = { navigateTo(AppRoute.ImportDatabase) },
-                                        icon = { Icon(Icons.Filled.Dataset, contentDescription = null) },
-                                        label = { Text("قواعد DB") }
-                                    )
-                                    NavigationRailItem(
-                                        selected = currentDestination?.hasRoute<AppRoute.ManageDatabase>() == true,
-                                        onClick = { navigateTo(AppRoute.ManageDatabase(0)) },
-                                        icon = { Icon(Icons.Filled.Storage, contentDescription = null) },
-                                        label = { Text("الإدارة") }
-                                    )
-                                }
+                                NavigationRailItem(
+                                    selected = currentDestination?.hasRoute<AppRoute.Home>() != true &&
+                                        currentDestination?.hasRoute<AppRoute.Search>() != true,
+                                    onClick = { scope.launch { drawerState.open() } },
+                                    icon = { Icon(Icons.Filled.MoreHoriz, contentDescription = null) },
+                                    label = { Text("المزيد") }
+                                )
                             }
                         }
 
@@ -419,6 +452,7 @@ fun DaleelRootApp(
                                 HomeDashboardScreen(
                                     stats = stats,
                                     callerStatus = callerStatus,
+                                    isOwner = isOwner,
                                     onNavigate = { if (isOwner || it == AppRoute.Home || it == AppRoute.Search || it == AppRoute.AppInfo) navigateTo(it) },
                                     onManualLock = { if (isOwner) mainVm.lockAppManually() }
                                 )

@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.domain.importer.ColumnDetector
+import com.example.domain.importer.ParsedSheetTable
 import com.example.domain.importer.SpreadsheetImporter
 import com.example.domain.normalization.ArabicNormalizer
 import com.example.domain.normalization.PhoneNormalizer
@@ -77,6 +78,45 @@ class DaleelEngineUnitTests {
         val empty = PhoneNormalizer.normalize("", "YE")
         assertFalse(empty.hasPhone)
         assertEquals(PhoneValidationStatus.MISSING, empty.validationStatus)
+    }
+
+    @Test
+    fun `phone normalizer removes spreadsheet separators before storing`() {
+        val formattedArabic = PhoneNormalizer.normalize("٠٧٧-٧١٢ (٣٤٥٦)", "YE")
+        assertTrue(formattedArabic.isValid)
+        assertEquals("+967777123456", formattedArabic.normalizedPhone)
+        assertEquals("0777123456", formattedArabic.rawPhone)
+
+        val formattedInternational = PhoneNormalizer.normalize(" +967 (777) 123-456 ", "YE")
+        assertTrue(formattedInternational.isValid)
+        assertEquals("+967777123456", formattedInternational.normalizedPhone)
+        assertEquals("+967777123456", formattedInternational.rawPhone)
+    }
+
+    @Test
+    fun `spreadsheet logical content identity ignores filename but detects changed cells`() {
+        val original = listOf(
+            ParsedSheetTable(
+                name = "Contacts",
+                headers = listOf("الاسم", "الهاتف"),
+                rows = listOf(listOf("محمد علي", "777123456")),
+                hasHeaderRow = true,
+                detectedNameColumn = 0,
+                detectedPhoneColumns = listOf(1)
+            )
+        )
+        val sameContentWithAnotherName = original.map { it.copy() }
+        val differentContent = original.map { sheet ->
+            sheet.copy(rows = listOf(listOf("محمد علي", "733123456")))
+        }
+        assertEquals(
+            SpreadsheetImporter.computeContentHash(original),
+            SpreadsheetImporter.computeContentHash(sameContentWithAnotherName)
+        )
+        assertTrue(
+            SpreadsheetImporter.computeContentHash(original) !=
+                SpreadsheetImporter.computeContentHash(differentContent)
+        )
     }
 
     @Test

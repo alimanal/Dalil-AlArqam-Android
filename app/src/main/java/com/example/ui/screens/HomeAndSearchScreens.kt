@@ -79,301 +79,155 @@ fun HomeDashboardScreen(
     stats: DatabaseStats,
     callerStatus: CallerPermissionsStatus,
     onNavigate: (AppRoute) -> Unit,
-    onManualLock: () -> Unit
+    onManualLock: () -> Unit,
+    isOwner: Boolean = false
 ) {
+    var showAllStats by remember { mutableStateOf(false) }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(
                         Brush.linearGradient(
-                            listOf(
-                                MaterialTheme.colorScheme.primary,
-                                MaterialTheme.colorScheme.tertiary
-                            )
+                            listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)
                         ),
-                        shape = MaterialTheme.shapes.large
+                        shape = MaterialTheme.shapes.extraLarge
                     )
-                    .padding(20.dp)
+                    .padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(
+                            "مساحة الدليل الخاصة بك",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.82f)
+                        )
+                        Text(
+                            "كل أرقامك،\nفي مكان واحد.",
+                            style = MaterialTheme.typography.headlineLarge,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "بحث عربي ذكي وقاعدة محلية مشفّرة تعمل دون إنترنت",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f)
+                        )
+                    }
+                    Surface(
+                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.14f),
+                        shape = MaterialTheme.shapes.large
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "دليل الأرقام المحلي",
-                                style = MaterialTheme.typography.headlineMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
-                            Text(
-                                text = "قاعدة بيانات مشفرة بالكامل دون إنترنت",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.88f)
-                            )
-                        }
-                        Surface(
-                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.16f),
-                            shape = MaterialTheme.shapes.small
+                        Icon(
+                            Icons.Filled.Storage,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.padding(13.dp).size(30.dp)
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Surface(color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.15f), shape = MaterialTheme.shapes.extraLarge) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    Icons.Filled.CloudOff,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "محلي 100%",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onPrimary
-                                )
-                            }
+                            Icon(Icons.Filled.CloudOff, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp))
+                            Text("محلي وخاص", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelMedium)
                         }
                     }
-
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Button(
-                            onClick = { onNavigate(AppRoute.Search) },
-                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.secondary,
-                                contentColor = MaterialTheme.colorScheme.onSecondary
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("home_search_btn")
-                        ) {
-                            Icon(Icons.Filled.Search, contentDescription = null)
-                            Spacer(Modifier.size(6.dp))
-                            Text("بحث سريع")
-                        }
-                        OutlinedButton(
-                            onClick = onManualLock,
-                            colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            modifier = Modifier.testTag("home_manual_lock_btn")
-                        ) {
-                            Icon(Icons.Filled.Lock, contentDescription = null)
-                            Spacer(Modifier.size(6.dp))
-                            Text("قفل يدوي")
-                        }
+                    Surface(color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.15f), shape = MaterialTheme.shapes.extraLarge) {
+                        Text(
+                            if (isOwner) "وضع المدير" else "وضع البحث والعرض",
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
+                        )
                     }
                 }
             }
         }
 
-        // Caller ID Readiness Banner
         item {
             Card(
+                onClick = { onNavigate(AppRoute.Search) },
+                modifier = Modifier.fillMaxWidth().testTag("home_search_btn"),
+                shape = MaterialTheme.shapes.extraLarge,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 17.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(13.dp)
+                ) {
+                    Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = MaterialTheme.shapes.medium) {
+                        Icon(
+                            Icons.Filled.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(12.dp).size(22.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("ابحث في دليل الأرقام", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text("اكتب اسماً أو رقماً كاملاً أو جزءاً منه", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Icon(Icons.Filled.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                }
+            }
+        }
+
+        item {
+            Card(
+                shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(
                     containerColor = if (callerStatus.hasCallScreeningRole) {
                         MaterialTheme.colorScheme.primaryContainer
                     } else {
-                        MaterialTheme.colorScheme.secondaryContainer
+                        MaterialTheme.colorScheme.surfaceVariant
                     }
                 )
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Surface(color = MaterialTheme.colorScheme.surface.copy(alpha = 0.75f), shape = MaterialTheme.shapes.medium) {
+                        Icon(Icons.Filled.Phone, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(11.dp).size(22.dp))
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
-                            text = if (callerStatus.hasCallScreeningRole) {
-                                "كشف هوية المتصل مفعّل (CallScreeningService)"
-                            } else {
-                                "تفعيل كشف هوية المتصل أثناء المكالمات"
-                            },
+                            if (callerStatus.hasCallScreeningRole) "خدمة كشف المتصل جاهزة" else "أكمل إعداد كشف المتصل",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = if (callerStatus.hasCallScreeningRole) {
-                                "النافذة العائمة: ${if (callerStatus.hasOverlayPermission) "مفعلة" else "غير مفعلة"} • الإشعارات: ${if (callerStatus.hasNotificationPermission) "مفعلة" else "غير مفعلة"}"
+                            if (callerStatus.hasCallScreeningRole) {
+                                "الدور مفعّل • النافذة العائمة ${if (callerStatus.hasOverlayPermission) "مفعّلة" else "تحتاج إذناً"}"
                             } else {
-                                "امنح التطبيق دور فحص المكالمات الرسمي دون استبدال تطبيق الهاتف الأصلي."
+                                "افتح إعدادات التطبيقات الافتراضية واختر خدمة كشف المكالمات."
                             },
-                            style = MaterialTheme.typography.bodySmall
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    TextButton(onClick = { onNavigate(AppRoute.SecuritySettings) }) {
-                        Text("الإعداد")
-                    }
-                }
-            }
-        }
-
-        item {
-            Text(
-                text = "لوحة الإحصائيات الفعلية",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
-            )
-        }
-
-        // Complete 13-metric real database statistics grid
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    StatMetricCard(
-                        title = "إجمالي السجلات",
-                        value = stats.totalRecords.toString(),
-                        icon = Icons.Filled.Storage,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onNavigate(AppRoute.ManageDatabase(0)) }
-                    )
-                    StatMetricCard(
-                        title = "إجمالي الأسماء",
-                        value = stats.totalDistinctNames.toString(),
-                        icon = Icons.Filled.People,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    StatMetricCard(
-                        title = "إجمالي الأرقام الفريدة",
-                        value = stats.totalDistinctNumbers.toString(),
-                        icon = Icons.Filled.Phone,
-                        modifier = Modifier.weight(1f)
-                    )
-                    StatMetricCard(
-                        title = "أرقام بأكثر من اسم",
-                        value = stats.numbersWithMultipleNames.toString(),
-                        icon = Icons.Filled.Badge,
-                        accentColor = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onNavigate(AppRoute.ManageDatabase(3)) }
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    StatMetricCard(
-                        title = "أسماء بأكثر من رقم",
-                        value = stats.namesWithMultipleNumbers.toString(),
-                        icon = Icons.Filled.Call,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onNavigate(AppRoute.ManageDatabase(4)) }
-                    )
-                    StatMetricCard(
-                        title = "الأرقام اليمنية",
-                        value = stats.yemeniNumbersCount.toString(),
-                        icon = Icons.Filled.Phone,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    StatMetricCard(
-                        title = "الأرقام الدولية",
-                        value = stats.internationalNumbersCount.toString(),
-                        icon = Icons.Filled.Public,
-                        modifier = Modifier.weight(1f)
-                    )
-                    StatMetricCard(
-                        title = "السجلات المكررة",
-                        value = stats.duplicateRecordsCount.toString(),
-                        icon = Icons.Filled.ContentCopy,
-                        accentColor = MaterialTheme.colorScheme.tertiary,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onNavigate(AppRoute.ManageDatabase(2)) }
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    StatMetricCard(
-                        title = "الملفات المستوردة",
-                        value = stats.importedFilesCount.toString(),
-                        icon = Icons.Filled.Description,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onNavigate(AppRoute.ManageSources) }
-                    )
-                    StatMetricCard(
-                        title = "قواعد البيانات المستوردة",
-                        value = stats.importedDatabasesCount.toString(),
-                        icon = Icons.Filled.Dataset,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onNavigate(AppRoute.ManageSources) }
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    StatMetricCard(
-                        title = "الأرقام غير الصالحة",
-                        value = stats.invalidNumbersCount.toString(),
-                        icon = Icons.Filled.ErrorOutline,
-                        accentColor = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onNavigate(AppRoute.InvalidNumbers) }
-                    )
-                    StatMetricCard(
-                        title = "مساحة قاعدة البيانات",
-                        value = ArabicFormatters.formatBytes(stats.databaseSizeBytes),
-                        icon = Icons.Filled.Storage,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Schedule,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Column {
-                            Text("تاريخ آخر عملية استيراد", style = MaterialTheme.typography.labelMedium)
-                            Text(
-                                text = ArabicFormatters.formatTimestamp(stats.lastImportTimestamp),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                    if (isOwner) {
+                        androidx.compose.material3.TextButton(onClick = { onNavigate(AppRoute.SecuritySettings) }) {
+                            Text("الإعداد")
                         }
                     }
                 }
@@ -381,60 +235,183 @@ fun HomeDashboardScreen(
         }
 
         item {
-            Text(
-                text = "أقسام التطبيق",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
-            )
-        }
-
-        // Quick directory shortcuts to all 12 sections
-        val shortcuts: List<Triple<String, ImageVector, AppRoute>> = listOf(
-            Triple("استيراد Excel / CSV / VCF", Icons.Filled.TableChart, AppRoute.ImportSpreadsheet),
-            Triple("استيراد قواعد بيانات DB", Icons.Filled.Dataset, AppRoute.ImportDatabase),
-            Triple("إدارة قاعدة البيانات", Icons.Filled.Storage, AppRoute.ManageDatabase(0)),
-            Triple("إدارة الملفات المستوردة", Icons.Filled.FolderOpen, AppRoute.ManageSources),
-            Triple("قائمة الأرقام غير الصالحة", Icons.Filled.ErrorOutline, AppRoute.InvalidNumbers),
-            Triple("قائمة الاستثناءات", Icons.Filled.Block, AppRoute.Exceptions),
-            Triple("إدارة التصنيفات", Icons.Filled.Category, AppRoute.Categories),
-            Triple("النسخ الاحتياطي والاستعادة", Icons.Filled.Restore, AppRoute.BackupRestore),
-            Triple("إعدادات الأمان والمالك", Icons.Filled.Security, AppRoute.SecuritySettings),
-            Triple("معلومات التطبيق والقيود", Icons.Filled.Info, AppRoute.AppInfo)
-        )
-
-        items(shortcuts.chunked(2)) { pair ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                pair.forEach { (label, icon, route) ->
-                    Card(
-                        onClick = { onNavigate(route) },
-                        modifier = Modifier.weight(1f),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                    ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("نظرة سريعة", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text("ملخص قاعدة البيانات الحالية", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                androidx.compose.material3.TextButton(onClick = { showAllStats = !showAllStats }) {
+                    Text(if (showAllStats) "إخفاء التفاصيل" else "كل الإحصائيات")
+                }
+            }
+        }
+
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                DashboardMetricCard(
+                    title = "السجلات",
+                    value = stats.totalRecords.toString(),
+                    icon = Icons.Filled.Storage,
+                    modifier = Modifier.weight(1f),
+                    onClick = if (isOwner) ({ onNavigate(AppRoute.ManageDatabase(0)) }) else null
+                )
+                DashboardMetricCard(
+                    title = "الأسماء",
+                    value = stats.totalDistinctNames.toString(),
+                    icon = Icons.Filled.People,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                DashboardMetricCard(
+                    title = "الأرقام الفريدة",
+                    value = stats.totalDistinctNumbers.toString(),
+                    icon = Icons.Filled.Phone,
+                    modifier = Modifier.weight(1f)
+                )
+                DashboardMetricCard(
+                    title = "السجلات المكررة",
+                    value = stats.duplicateRecordsCount.toString(),
+                    icon = Icons.Filled.ContentCopy,
+                    modifier = Modifier.weight(1f),
+                    onClick = if (isOwner) ({ onNavigate(AppRoute.ManageDatabase(2)) }) else null
+                )
+            }
+        }
+
+        if (showAllStats) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        DashboardMetricCard("أرقام بأكثر من اسم", stats.numbersWithMultipleNames.toString(), Icons.Filled.Badge, Modifier.weight(1f), if (isOwner) ({ onNavigate(AppRoute.ManageDatabase(3)) }) else null)
+                        DashboardMetricCard("أسماء بأكثر من رقم", stats.namesWithMultipleNumbers.toString(), Icons.Filled.Call, Modifier.weight(1f), if (isOwner) ({ onNavigate(AppRoute.ManageDatabase(4)) }) else null)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        DashboardMetricCard("أرقام يمنية", stats.yemeniNumbersCount.toString(), Icons.Filled.Phone, Modifier.weight(1f))
+                        DashboardMetricCard("أرقام دولية", stats.internationalNumbersCount.toString(), Icons.Filled.Public, Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        DashboardMetricCard("ملفات مستوردة", stats.importedFilesCount.toString(), Icons.Filled.Description, Modifier.weight(1f), if (isOwner) ({ onNavigate(AppRoute.ManageSources) }) else null)
+                        DashboardMetricCard("قواعد بيانات", stats.importedDatabasesCount.toString(), Icons.Filled.Dataset, Modifier.weight(1f), if (isOwner) ({ onNavigate(AppRoute.ManageSources) }) else null)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        DashboardMetricCard("أرقام غير صالحة", stats.invalidNumbersCount.toString(), Icons.Filled.ErrorOutline, Modifier.weight(1f), if (isOwner) ({ onNavigate(AppRoute.InvalidNumbers) }) else null)
+                        DashboardMetricCard("حجم التخزين", ArabicFormatters.formatBytes(stats.databaseSizeBytes), Icons.Filled.Storage, Modifier.weight(1f))
+                    }
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), shape = MaterialTheme.shapes.large) {
                         Row(
-                            modifier = Modifier.padding(14.dp),
+                            modifier = Modifier.fillMaxWidth().padding(15.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                            Icon(Icons.Filled.Schedule, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("آخر عملية استيراد", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(ArabicFormatters.formatTimestamp(stats.lastImportTimestamp), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
                 }
-                if (pair.size == 1) {
-                    Spacer(modifier = Modifier.weight(1f))
+            }
+        }
+
+        if (isOwner) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("اختصارات الإدارة", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text("الأدوات الأساسية في متناولك", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    DashboardActionCard("استيراد Excel", "جداول وملفات جهات الاتصال", Icons.Filled.TableChart, Modifier.weight(1f)) { onNavigate(AppRoute.ImportSpreadsheet) }
+                    DashboardActionCard("استيراد DB", "قواعد SQLite المحلية", Icons.Filled.Dataset, Modifier.weight(1f)) { onNavigate(AppRoute.ImportDatabase) }
+                }
+            }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    DashboardActionCard("إدارة الدليل", "تعديل وتصنيف السجلات", Icons.Filled.Storage, Modifier.weight(1f)) { onNavigate(AppRoute.ManageDatabase(0)) }
+                    DashboardActionCard("المصادر", "الملفات وسجل الاستيراد", Icons.Filled.FolderOpen, Modifier.weight(1f)) { onNavigate(AppRoute.ManageSources) }
+                }
+            }
+            item {
+                Card(
+                    onClick = onManualLock,
+                    modifier = Modifier.fillMaxWidth().testTag("home_manual_lock_btn"),
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Filled.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Text("قفل واجهة التطبيق يدوياً", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DashboardMetricCard(
+    title: String,
+    value: String,
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null
+) {
+    Card(
+        onClick = { onClick?.invoke() },
+        enabled = onClick != null,
+        modifier = modifier,
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(15.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = MaterialTheme.shapes.medium) {
+                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.padding(8.dp).size(18.dp))
+            }
+            Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+        }
+    }
+}
+
+@Composable
+private fun DashboardActionCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Card(
+        onClick = onClick,
+        modifier = modifier,
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(15.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

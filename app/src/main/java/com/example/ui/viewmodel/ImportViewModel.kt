@@ -41,6 +41,7 @@ data class SpreadsheetImportUiState(
     val fileName: String? = null,
     val fileUriHash: String = "",
     val contentHash: String = "",
+    val legacyContentHash: String = "",
     val sourceType: ImportSourceType? = null,
     val sheets: List<ParsedSheetTable> = emptyList(),
     val mappings: List<SheetColumnMapping> = emptyList(),
@@ -126,7 +127,8 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 }
 
                 val parsedSheets = SpreadsheetImporter.parseFile(tempFile, detectedType)
-                val contentHash = ImportEngine.sha256(tempFile.readBytes())
+                val legacyContentHash = ImportEngine.sha256(tempFile)
+                val contentHash = SpreadsheetImporter.computeContentHash(parsedSheets)
                 tempFile.delete()
 
                 if (parsedSheets.isEmpty()) {
@@ -151,6 +153,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     fileName = fileName,
                     fileUriHash = ImportEngine.sha256(uri.toString()),
                     contentHash = contentHash,
+                    legacyContentHash = legacyContentHash,
                     sourceType = detectedType,
                     sheets = parsedSheets,
                     mappings = defaultMappings
@@ -192,7 +195,9 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                         s.mappings.firstOrNull { it.sheetOrTableName == sh.name }?.include != false
                     },
                     candidates = candidates,
-                    defaultRegion = region
+                    defaultRegion = region,
+                    contentHash = s.contentHash,
+                    legacyContentHash = s.legacyContentHash
                 )
 
                 val diff = summary.existingSourceIdForReimport?.let { existingId ->
@@ -435,7 +440,8 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                         sourceType = ImportSourceType.SQLITE_DB,
                         sheetOrTableCount = d.tables.size,
                         candidates = candidates,
-                        defaultRegion = region
+                        defaultRegion = region,
+                        contentHash = d.contentHash
                     )
                     val diff = summary.existingSourceIdForReimport?.let { existingId ->
                         importEngine.computeReimportDiff(existingId, fileName, entities)
