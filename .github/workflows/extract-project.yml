@@ -1,0 +1,60 @@
+
+name: Extract Android Project
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Extract project ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ZIP_FILE="dec-2-2026-4-37-01-am.zip"
+          test -f "$ZIP_FILE"
+
+          mkdir -p "$RUNNER_TEMP/source"
+          unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/source"
+
+          SETTINGS=$(find "$RUNNER_TEMP/source" \
+            -type f \( -name settings.gradle \
+            -o -name settings.gradle.kts \) \
+            -print -quit)
+
+          if [ -z "$SETTINGS" ]; then
+            echo "ERROR: Android project not found in ZIP"
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$SETTINGS")
+
+          rsync -a \
+            --exclude='.git' \
+            --exclude='.gradle' \
+            --exclude='build' \
+            "$PROJECT_DIR/" ./
+
+          echo "Project extracted successfully."
+
+      - name: Commit extracted files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "Extract Android project source"
+            git push
+          else
+            echo "No changes to commit."
+          fi
