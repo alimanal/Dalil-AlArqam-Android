@@ -104,7 +104,15 @@ data class BackupPreviewResult(
     val payload: BackupPayload
 )
 
-class BackupEngine(private val database: DaleelDatabase) {
+class BackupEngine(
+    private val database: DaleelDatabase,
+    private val userAccounts: UserAccountManager? = null
+) {
+    private fun requireBackupPermission() {
+        if (userAccounts != null && !userAccounts.isAllowed(OwnerPermission.BACKUP_RESTORE)) {
+            throw SecurityException("النسخ الاحتياطي والاستعادة متاحان للمدير فقط")
+        }
+    }
 
     private val json = Json { ignoreUnknownKeys = true }
     private val rng = SecureRandom()
@@ -114,6 +122,7 @@ class BackupEngine(private val database: DaleelDatabase) {
         ownerPin: String,
         recoveryKey: String
     ): BackupManifest {
+        requireBackupPermission()
         val sources = database.importSourceDao().getAllSync().map {
             BackupSourceDto(
                 id = it.id,
@@ -264,6 +273,7 @@ class BackupEngine(private val database: DaleelDatabase) {
     }
 
     suspend fun restoreVerifiedBackup(preview: BackupPreviewResult) {
+        requireBackupPermission()
         val payload = preview.payload
         database.withTransaction {
             database.directoryDao().deleteAll()
