@@ -524,7 +524,8 @@ fun PhoneDetailsBottomSheet(
     names: List<NameFrequency>,
     entries: List<DirectoryEntryWithDetails>,
     onDismiss: () -> Unit,
-    onEditEntry: (DirectoryEntryEntity) -> Unit
+    onEditEntry: (DirectoryEntryEntity) -> Unit,
+    canEdit: Boolean = true
 ) {
     val first = entries.firstOrNull()
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -629,8 +630,10 @@ fun PhoneDetailsBottomSheet(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            TextButton(onClick = { onEditEntry(item.entry) }) {
-                                Text("تعديل")
+                            if (canEdit) {
+                                TextButton(onClick = { onEditEntry(item.entry) }) {
+                                    Text("تعديل")
+                                }
                             }
                         }
                     }

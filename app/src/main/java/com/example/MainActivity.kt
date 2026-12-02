@@ -646,9 +646,10 @@ fun DaleelRootApp(
                 names = names,
                 entries = entries,
                 onDismiss = { mainVm.closePhoneDetails() },
+                canEdit = isOwner,
                 onEditEntry = { entry ->
                     mainVm.closePhoneDetails()
-                    navigateTo(AppRoute.ManageDatabase(0))
+                    if (isOwner) navigateTo(AppRoute.ManageDatabase(0))
                 }
             )
         }
