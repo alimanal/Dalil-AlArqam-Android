@@ -53,6 +53,9 @@ class UserAccountManager(
 
     @Synchronized
     fun configureStandardPin(pin: String) {
+        if (currentRole() != AppUserRole.OWNER) {
+            throw SecurityException("إنشاء حساب المستخدم أو تغيير رمزه متاح للمدير فقط")
+        }
         require(pin.length == STANDARD_PIN_LENGTH && pin.all { it.isDigit() }) {
             "رمز المستخدم العادي يجب أن يتكون من أربعة أرقام"
         }
@@ -68,7 +71,7 @@ class UserAccountManager(
     }
 
     @Synchronized
-    fun isStandardUserConfigured(): Boolean = vaultFile.isFile
+    fun isStandardUserConfigured(): Boolean = readVaultOrNull() != null
 
     @Synchronized
     fun verifyStandardPin(pin: String, nowMs: Long = System.currentTimeMillis()): StandardPinResult {

@@ -45,6 +45,7 @@ class UserAccountManagerTests {
 
     @Test fun standardPinGrantsOnlyReadPermissions() {
         val manager = manager()
+        manager.activateOwnerSession()
         manager.configureStandardPin("4826")
         assertTrue(manager.isStandardUserConfigured())
         assertTrue(manager.verifyStandardPin("1111") is StandardPinResult.WrongPin)
