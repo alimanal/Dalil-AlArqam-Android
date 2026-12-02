@@ -287,6 +287,106 @@ object SqliteDbImporter {
         return null
     }
 
+    /**
+     * Streams source rows in bounded batches. It never materializes the whole source database
+     * as a List, which is essential for multi-gigabyte databases.
+     */
+    suspend fun forEachCandidateBatch(
+        file: File,
+        tables: List<SqliteTableInfo>,
+        config: SqliteMappingConfig,
+        passphrase: String? = null,
+        batchSize: Int = 500,
+        onBatch: suspend (List<ParsedContactCandidate>) -> Unit
+    ): Int {
+        require(batchSize in 1..5000) { "حجم الدفعة غير صالح" }
+        val validTables = tables.associateBy { it.name }
+        val namesTableInfo = validTables[config.namesTable]
+            ?: throw IllegalArgumentException("جدول الأسماء غير موجود في قاعدة المصدر")
+        require(namesTableInfo.columns.any { it.name == config.nameColumn }) {
+            "عمود الاسم غير صالح"
+        }
+        val selectQuery = buildValidatedSelectQuery(validTables, config)
+        val phoneCount = config.phoneColumns.size
+        val isPlaintext = isPlaintextSqliteFile(file)
+        var processed = 0
+
+        suspend fun streamCursor(cursor: android.database.Cursor) {
+            var rowIndex = 1
+            val batch = ArrayList<ParsedContactCandidate>(batchSize)
+            while (cursor.moveToNext()) {
+                val rawName = safeCursorString(cursor, 0).trim()
+                val phones = (0 until phoneCount).map { idx ->
+                    config.phoneColumns[idx] to safeCursorString(cursor, 1 + idx).trim()
+                }
+                val nonBlankPhones = phones.filter { it.second.isNotBlank() }
+                if (nonBlankPhones.isEmpty()) {
+                    if (rawName.isNotBlank()) {
+                        batch.add(
+                            ParsedContactCandidate(
+                                rawName = rawName,
+                                rawPhone = "",
+                                sheetOrTableName = config.namesTable,
+                                rowNumber = rowIndex,
+                                sourceColumnName = config.nameColumn
+                            )
+                        )
+                    }
+                } else {
+                    for ((columnName, phone) in nonBlankPhones) {
+                        batch.add(
+                            ParsedContactCandidate(
+                                rawName = rawName,
+                                rawPhone = phone,
+                                sheetOrTableName = config.phonesTable ?: config.namesTable,
+                                rowNumber = rowIndex,
+                                sourceColumnName = columnName
+                            )
+                        )
+                    }
+                }
+                rowIndex++
+                if (batch.size >= batchSize) {
+                    val ready = batch.toList()
+                    processed += ready.size
+                    onBatch(ready)
+                    batch.clear()
+                }
+            }
+            if (batch.isNotEmpty()) {
+                val ready = batch.toList()
+                processed += ready.size
+                onBatch(ready)
+            }
+        }
+
+        if (isPlaintext && passphrase.isNullOrEmpty()) {
+            SQLiteDatabase.openDatabase(
+                file.absolutePath,
+                null,
+                SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
+            ).use { db ->
+                db.rawQuery(selectQuery, null).use { cursor ->
+                    streamCursor(cursor)
+                }
+            }
+        } else {
+            System.loadLibrary("sqlcipher")
+            CipherSQLiteDatabase.openDatabase(
+                file.absolutePath,
+                passphrase.orEmpty(),
+                null,
+                CipherSQLiteDatabase.OPEN_READONLY,
+                null
+            ).use { db ->
+                db.rawQuery(selectQuery, null).use { cursor ->
+                    streamCursor(cursor)
+                }
+            }
+        }
+        return processed
+    }
+
     fun extractCandidates(
         file: File,
         tables: List<SqliteTableInfo>,
