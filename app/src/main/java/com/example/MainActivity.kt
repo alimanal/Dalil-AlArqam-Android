@@ -77,6 +77,7 @@ import com.example.caller.CallCapabilitiesHelper
 import com.example.ui.components.FirstRunSecuritySetupScreen
 import com.example.ui.components.ManualLockScreen
 import com.example.ui.components.PhoneDetailsBottomSheet
+import com.example.ui.components.UserLoginScreen
 import com.example.ui.components.PinGateDialog
 import com.example.ui.navigation.AppRoute
 import com.example.ui.screens.AppInfoScreen
@@ -92,6 +93,7 @@ import com.example.ui.screens.ManageSourcesScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SecuritySettingsScreen
 import com.example.ui.theme.DaleelTheme
+import com.example.security.AppUserRole
 import com.example.ui.viewmodel.BackupViewModel
 import com.example.ui.viewmodel.DaleelViewModel
 import com.example.ui.viewmodel.ImportViewModel
@@ -131,6 +133,8 @@ fun DaleelRootApp(
 ) {
     val context = LocalContext.current
     val securityState by mainVm.securityState.collectAsStateWithLifecycle()
+    val accountManager = (context.applicationContext as DaleelApplication).container.userAccounts
+    val session by accountManager.session.collectAsStateWithLifecycle()
     val prefs by mainVm.userPreferences.collectAsStateWithLifecycle()
 
     var setupAcknowledged by remember(securityState.isOwnerConfigured) {
@@ -153,6 +157,17 @@ fun DaleelRootApp(
             )
             return@DaleelTheme
         }
+
+        if (session == null) {
+            UserLoginScreen(
+                standardUserConfigured = accountManager.isStandardUserConfigured(),
+                onOwnerLogin = { mainVm.verifyPin(it) },
+                onStandardLogin = { accountManager.verifyStandardPin(it) }
+            )
+            return@DaleelTheme
+        }
+
+        val isOwner = session?.role == AppUserRole.OWNER
 
         val navController = rememberNavController()
         val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -255,7 +270,7 @@ fun DaleelRootApp(
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
                         )
                         HorizontalDivider(modifier = Modifier.padding(bottom = 8.dp))
-                        drawerSections.forEach { item ->
+                        (if (isOwner) drawerSections else drawerSections.filter { it.route == AppRoute.Home || it.route == AppRoute.Search || it.route == AppRoute.AppInfo }).forEach { item ->
                             NavigationDrawerItem(
                                 label = { Text(item.title) },
                                 icon = { Icon(item.icon, contentDescription = null) },
@@ -292,10 +307,10 @@ fun DaleelRootApp(
                             },
                             actions = {
                                 IconButton(
-                                    onClick = { mainVm.lockAppManually() },
+                                    onClick = { accountManager.logout() },
                                     modifier = Modifier.testTag("topbar_manual_lock_button")
                                 ) {
-                                    Icon(Icons.Filled.Lock, contentDescription = "قفل التطبيق يدوياً")
+                                    Icon(Icons.Filled.Lock, contentDescription = "تسجيل الخروج")
                                 }
                             }
                         )
@@ -315,19 +330,21 @@ fun DaleelRootApp(
                                     icon = { Icon(Icons.Filled.Search, contentDescription = null) },
                                     label = { Text("البحث") }
                                 )
-                                NavigationBarItem(
-                                    selected = currentDestination?.hasRoute<AppRoute.ImportSpreadsheet>() == true ||
-                                        currentDestination?.hasRoute<AppRoute.ImportDatabase>() == true,
-                                    onClick = { navigateTo(AppRoute.ImportSpreadsheet) },
-                                    icon = { Icon(Icons.Filled.UploadFile, contentDescription = null) },
-                                    label = { Text("الاستيراد") }
-                                )
-                                NavigationBarItem(
-                                    selected = currentDestination?.hasRoute<AppRoute.ManageDatabase>() == true,
-                                    onClick = { navigateTo(AppRoute.ManageDatabase(0)) },
-                                    icon = { Icon(Icons.Filled.Storage, contentDescription = null) },
-                                    label = { Text("الإدارة") }
-                                )
+                                if (isOwner) {
+                                    NavigationBarItem(
+                                        selected = currentDestination?.hasRoute<AppRoute.ImportSpreadsheet>() == true ||
+                                            currentDestination?.hasRoute<AppRoute.ImportDatabase>() == true,
+                                        onClick = { navigateTo(AppRoute.ImportSpreadsheet) },
+                                        icon = { Icon(Icons.Filled.UploadFile, contentDescription = null) },
+                                        label = { Text("الاستيراد") }
+                                    )
+                                    NavigationBarItem(
+                                        selected = currentDestination?.hasRoute<AppRoute.ManageDatabase>() == true,
+                                        onClick = { navigateTo(AppRoute.ManageDatabase(0)) },
+                                        icon = { Icon(Icons.Filled.Storage, contentDescription = null) },
+                                        label = { Text("الإدارة") }
+                                    )
+                                }
                             }
                         }
                     }
@@ -384,7 +401,7 @@ fun DaleelRootApp(
                                 HomeDashboardScreen(
                                     stats = stats,
                                     callerStatus = callerStatus,
-                                    onNavigate = { navigateTo(it) },
+                                    onNavigate = { if (isOwner || it == AppRoute.Home || it == AppRoute.Search || it == AppRoute.AppInfo) navigateTo(it) },
                                     onManualLock = { mainVm.lockAppManually() }
                                 )
                             }
@@ -396,7 +413,7 @@ fun DaleelRootApp(
                                     isSearching = isSearching,
                                     onQueryChange = { mainVm.onSearchQueryChanged(it) },
                                     onInspectPhone = { norm, nat -> mainVm.openPhoneDetails(norm, nat) },
-                                    onNavigateToImport = { navigateTo(AppRoute.ImportSpreadsheet) }
+                                    onNavigateToImport = { if (isOwner) navigateTo(AppRoute.ImportSpreadsheet) }
                                 )
                             }
 
@@ -588,7 +605,9 @@ fun DaleelRootApp(
                                     onOverlayToggle = { mainVm.setFloatingOverlayEnabled(it) },
                                     onLockScreenToggle = { mainVm.setShowOnLockScreen(it) },
                                     onSuppressExemptToggle = { mainVm.setSuppressExempted(it) },
-                                    onTestCallerLookup = { mainVm.runCallerTestLookup(it) }
+                                    onTestCallerLookup = { mainVm.runCallerTestLookup(it) },
+                                    standardUserConfigured = accountManager.isStandardUserConfigured(),
+                                    onConfigureStandardUserPin = { pin, confirmation -> mainVm.configureStandardUserPin(pin, confirmation) }
                                 )
                             }
 
