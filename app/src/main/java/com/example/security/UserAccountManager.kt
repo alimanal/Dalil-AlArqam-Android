@@ -6,30 +6,21 @@ import android.util.Base64
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.security.SecureRandom
 
 enum class AppUserRole { OWNER, STANDARD }
 
 enum class OwnerPermission {
-    SEARCH,
-    VIEW_DIRECTORY,
-    CALLER_ID,
-    ADD_RECORD,
-    EDIT_RECORD,
-    DELETE_RECORD,
-    IMPORT_DATA,
-    MANAGE_CATEGORIES,
-    MANAGE_EXCEPTIONS,
-    MANAGE_USERS,
-    BACKUP_RESTORE,
-    SECURITY_SETTINGS
+    SEARCH, VIEW_DIRECTORY, CALLER_ID, ADD_RECORD, EDIT_RECORD, DELETE_RECORD,
+    IMPORT_DATA, MANAGE_CATEGORIES, MANAGE_EXCEPTIONS, MANAGE_USERS,
+    BACKUP_RESTORE, SECURITY_SETTINGS
 }
 
-data class UserSession(
-    val role: AppUserRole,
-    val lastActivityElapsedRealtime: Long
-)
+data class UserSession(val role: AppUserRole, val lastActivityElapsedRealtime: Long)
 
 sealed class StandardPinResult {
     data object Success : StandardPinResult()
@@ -38,70 +29,79 @@ sealed class StandardPinResult {
     data class LockedOut(val remainingSeconds: Long) : StandardPinResult()
 }
 
+private data class StandardAccountVault(
+    val salt: String,
+    val verifier: String,
+    val failedAttempts: Int = 0,
+    val lockedUntilEpochMs: Long = 0L,
+    val lockoutTier: Int = 0
+)
+
 /**
- * Local account/session foundation. It stores only a salted PBKDF2 verifier,
- * never a PIN. Authentication sessions are intentionally memory-only so a
- * process restart always returns to the login gate.
+ * Local account/session foundation. The account vault is AES-GCM sealed by
+ * Android Keystore and contains only a salted PBKDF2 verifier, never a PIN.
+ * Authentication sessions are memory-only: process restart returns to login.
  */
-class UserAccountManager(context: Context) {
-    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+class UserAccountManager(
+    context: Context,
+    private val sealer: MasterKeySealer = AndroidKeystoreSealer()
+) {
+    private val vaultFile = File(context.filesDir, VAULT_FILE_NAME)
     private val random = SecureRandom()
     private val _session = MutableStateFlow<UserSession?>(null)
     val session: StateFlow<UserSession?> = _session.asStateFlow()
 
     @Synchronized
     fun configureStandardPin(pin: String) {
-        require(pin.length == STANDARD_PIN_LENGTH && pin.all(Char::isDigit)) {
+        require(pin.length == STANDARD_PIN_LENGTH && pin.all { it.isDigit() }) {
             "رمز المستخدم العادي يجب أن يتكون من أربعة أرقام"
         }
         val salt = ByteArray(SALT_BYTES).also(random::nextBytes)
         val verifier = SecurityManager.deriveKey(pin.toCharArray(), salt)
-        val saved = prefs.edit()
-            .putString(KEY_SALT, Base64.encodeToString(salt, Base64.NO_WRAP))
-            .putString(KEY_VERIFIER, Base64.encodeToString(verifier, Base64.NO_WRAP))
-            .putInt(KEY_FAILED_ATTEMPTS, 0)
-            .putLong(KEY_LOCKED_UNTIL, 0L)
-            .putInt(KEY_LOCKOUT_TIER, 0)
-            .commit()
-        check(saved) { "تعذر حفظ إعدادات المستخدم" }
+        writeVault(
+            StandardAccountVault(
+                salt = Base64.encodeToString(salt, Base64.NO_WRAP),
+                verifier = Base64.encodeToString(verifier, Base64.NO_WRAP)
+            )
+        )
         _session.value = null
     }
 
-    fun isStandardUserConfigured(): Boolean =
-        prefs.contains(KEY_SALT) && prefs.contains(KEY_VERIFIER)
+    @Synchronized
+    fun isStandardUserConfigured(): Boolean = vaultFile.isFile
 
     @Synchronized
     fun verifyStandardPin(pin: String, nowMs: Long = System.currentTimeMillis()): StandardPinResult {
-        if (!isStandardUserConfigured()) return StandardPinResult.NotConfigured
-        val lockedUntil = prefs.getLong(KEY_LOCKED_UNTIL, 0L)
-        if (lockedUntil > nowMs) {
-            return StandardPinResult.LockedOut(((lockedUntil - nowMs + 999L) / 1000L).coerceAtLeast(1L))
+        val vault = readVaultOrNull() ?: return StandardPinResult.NotConfigured
+        if (vault.lockedUntilEpochMs > nowMs) {
+            return StandardPinResult.LockedOut(
+                ((vault.lockedUntilEpochMs - nowMs + 999L) / 1000L).coerceAtLeast(1L)
+            )
         }
-        val salt = decode(KEY_SALT) ?: return StandardPinResult.NotConfigured
-        val expected = decode(KEY_VERIFIER) ?: return StandardPinResult.NotConfigured
+
+        val salt = decode(vault.salt) ?: return StandardPinResult.NotConfigured
+        val expected = decode(vault.verifier) ?: return StandardPinResult.NotConfigured
         val actual = SecurityManager.deriveKey(pin.toCharArray(), salt)
         if (MessageDigest.isEqual(actual, expected)) {
-            prefs.edit()
-                .putInt(KEY_FAILED_ATTEMPTS, 0)
-                .putLong(KEY_LOCKED_UNTIL, 0L)
-                .putInt(KEY_LOCKOUT_TIER, 0)
-                .commit()
+            writeVault(vault.copy(failedAttempts = 0, lockedUntilEpochMs = 0L, lockoutTier = 0))
             _session.value = UserSession(AppUserRole.STANDARD, SystemClock.elapsedRealtime())
             return StandardPinResult.Success
         }
 
-        val attempts = prefs.getInt(KEY_FAILED_ATTEMPTS, 0) + 1
+        val attempts = vault.failedAttempts + 1
         if (attempts >= MAX_FAILED_ATTEMPTS) {
-            val tier = (prefs.getInt(KEY_LOCKOUT_TIER, 0) + 1).coerceAtMost(MAX_LOCKOUT_TIER)
+            val tier = (vault.lockoutTier + 1).coerceAtMost(MAX_LOCKOUT_TIER)
             val duration = BASE_LOCKOUT_MS * (1L shl (tier - 1))
-            prefs.edit()
-                .putInt(KEY_FAILED_ATTEMPTS, 0)
-                .putInt(KEY_LOCKOUT_TIER, tier)
-                .putLong(KEY_LOCKED_UNTIL, nowMs + duration)
-                .commit()
+            writeVault(
+                vault.copy(
+                    failedAttempts = 0,
+                    lockedUntilEpochMs = nowMs + duration,
+                    lockoutTier = tier
+                )
+            )
             return StandardPinResult.LockedOut(duration / 1000L)
         }
-        prefs.edit().putInt(KEY_FAILED_ATTEMPTS, attempts).commit()
+        writeVault(vault.copy(failedAttempts = attempts))
         return StandardPinResult.WrongPin
     }
 
@@ -132,22 +132,59 @@ class UserAccountManager(context: Context) {
         return current.role
     }
 
+    @Synchronized
     fun logout() {
         _session.value = null
     }
 
-    fun isAllowed(permission: OwnerPermission, nowElapsedRealtime: Long = SystemClock.elapsedRealtime()): Boolean {
+    fun isAllowed(
+        permission: OwnerPermission,
+        nowElapsedRealtime: Long = SystemClock.elapsedRealtime()
+    ): Boolean {
         val role = currentRole(nowElapsedRealtime) ?: return false
         return when (permission) {
-            OwnerPermission.SEARCH,
-            OwnerPermission.VIEW_DIRECTORY,
-            OwnerPermission.CALLER_ID -> true
+            OwnerPermission.SEARCH, OwnerPermission.VIEW_DIRECTORY, OwnerPermission.CALLER_ID -> true
             else -> role == AppUserRole.OWNER
         }
     }
 
-    private fun decode(key: String): ByteArray? =
-        prefs.getString(key, null)?.let { runCatching { Base64.decode(it, Base64.NO_WRAP) }.getOrNull() }
+    private fun decode(value: String): ByteArray? =
+        runCatching { Base64.decode(value, Base64.NO_WRAP) }.getOrNull()
+
+    private fun readVaultOrNull(): StandardAccountVault? {
+        if (!vaultFile.isFile) return null
+        return runCatching {
+            val json = JSONObject(String(sealer.unseal(vaultFile.readBytes()), Charsets.UTF_8))
+            StandardAccountVault(
+                salt = json.getString("salt"),
+                verifier = json.getString("verifier"),
+                failedAttempts = json.optInt("failedAttempts", 0),
+                lockedUntilEpochMs = json.optLong("lockedUntilEpochMs", 0L),
+                lockoutTier = json.optInt("lockoutTier", 0)
+            )
+        }.getOrNull()
+    }
+
+    private fun writeVault(vault: StandardAccountVault) {
+        val plain = JSONObject()
+            .put("salt", vault.salt)
+            .put("verifier", vault.verifier)
+            .put("failedAttempts", vault.failedAttempts)
+            .put("lockedUntilEpochMs", vault.lockedUntilEpochMs)
+            .put("lockoutTier", vault.lockoutTier)
+            .toString()
+            .toByteArray(Charsets.UTF_8)
+        val sealed = sealer.seal(plain)
+        val temp = File(vaultFile.parentFile, "$VAULT_FILE_NAME.tmp")
+        FileOutputStream(temp).use { stream ->
+            stream.write(sealed)
+            stream.fd.sync()
+        }
+        if (!temp.renameTo(vaultFile)) {
+            temp.delete()
+            throw IllegalStateException("تعذر حفظ ملف حساب المستخدم بأمان")
+        }
+    }
 
     companion object {
         const val STANDARD_PIN_LENGTH = 4
@@ -156,11 +193,6 @@ class UserAccountManager(context: Context) {
         const val SESSION_TIMEOUT_MS = 5 * 60_000L
         private const val MAX_LOCKOUT_TIER = 4
         private const val SALT_BYTES = 16
-        private const val PREFS_NAME = "daleel_user_accounts"
-        private const val KEY_SALT = "standard_pin_salt"
-        private const val KEY_VERIFIER = "standard_pin_verifier"
-        private const val KEY_FAILED_ATTEMPTS = "standard_failed_attempts"
-        private const val KEY_LOCKED_UNTIL = "standard_locked_until"
-        private const val KEY_LOCKOUT_TIER = "standard_lockout_tier"
+        private const val VAULT_FILE_NAME = "daleel_standard_user_vault.bin"
     }
 }

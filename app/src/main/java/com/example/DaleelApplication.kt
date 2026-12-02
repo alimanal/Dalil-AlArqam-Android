@@ -18,7 +18,7 @@ class AppContainer(
     customSealer: MasterKeySealer? = null,
     customDbFactory: SupportSQLiteOpenHelper.Factory? = null
 ) {
-    val userAccounts: UserAccountManager = UserAccountManager(context)
+    val userAccounts: UserAccountManager = UserAccountManager(context, customSealer ?: AndroidKeystoreSealer())
 
     val securityManager: SecurityManager = if (customSealer != null) {
         SecurityManager(context, customSealer)

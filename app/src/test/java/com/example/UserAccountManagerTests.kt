@@ -1,8 +1,9 @@
 package com.example
 
-import androidx.test.core.app.ApplicationProvider
 import android.content.Context
+import androidx.test.core.app.ApplicationProvider
 import com.example.security.AppUserRole
+import com.example.security.MasterKeySealer
 import com.example.security.OwnerPermission
 import com.example.security.StandardPinResult
 import com.example.security.UserAccountManager
@@ -11,21 +12,42 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class UserAccountManagerTests {
-    private fun manager(): UserAccountManager {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        context.getSharedPreferences("daleel_user_accounts", Context.MODE_PRIVATE).edit().clear().commit()
-        return UserAccountManager(context)
+    private class TestSealer : MasterKeySealer {
+        private val key: SecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        override fun seal(plaintext: ByteArray): ByteArray {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, key)
+            val iv = cipher.iv
+            return byteArrayOf(iv.size.toByte()) + iv + cipher.doFinal(plaintext)
+        }
+        override fun unseal(sealedData: ByteArray): ByteArray {
+            val ivLength = sealedData[0].toInt() and 0xff
+            val iv = sealedData.copyOfRange(1, 1 + ivLength)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+            return cipher.doFinal(sealedData.copyOfRange(1 + ivLength, sealedData.size))
+        }
     }
 
-    @Test fun standardPinIsHashedAndGrantsOnlyReadPermissions() {
+    private fun manager(): UserAccountManager {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.filesDir.resolve("daleel_standard_user_vault.bin").delete()
+        return UserAccountManager(context, TestSealer())
+    }
+
+    @Test fun standardPinGrantsOnlyReadPermissions() {
         val manager = manager()
         manager.configureStandardPin("4826")
         assertTrue(manager.isStandardUserConfigured())
-        assertFalse(manager.verifyStandardPin("1111") is StandardPinResult.Success)
+        assertTrue(manager.verifyStandardPin("1111") is StandardPinResult.WrongPin)
         assertTrue(manager.verifyStandardPin("4826") is StandardPinResult.Success)
         assertEquals(AppUserRole.STANDARD, manager.currentRole())
         assertTrue(manager.isAllowed(OwnerPermission.SEARCH))
@@ -36,10 +58,10 @@ class UserAccountManagerTests {
 
     @Test fun ownerSessionHasAdministrativePermissionsAndLogoutClearsIt() {
         val manager = manager()
-        manager.activateOwnerSession()
-        assertEquals(AppUserRole.OWNER, manager.currentRole())
-        assertTrue(manager.isAllowed(OwnerPermission.IMPORT_DATA))
-        assertTrue(manager.isAllowed(OwnerPermission.BACKUP_RESTORE))
+        manager.activateOwnerSession(1_000L)
+        assertEquals(AppUserRole.OWNER, manager.currentRole(1_000L))
+        assertTrue(manager.isAllowed(OwnerPermission.IMPORT_DATA, 1_000L))
+        assertTrue(manager.isAllowed(OwnerPermission.BACKUP_RESTORE, 1_000L))
         manager.logout()
         assertNull(manager.currentRole())
     }
@@ -48,8 +70,7 @@ class UserAccountManagerTests {
         val manager = manager()
         manager.configureStandardPin("4826")
         repeat(4) { assertTrue(manager.verifyStandardPin("0000", 1_000L + it) is StandardPinResult.WrongPin) }
-        val locked = manager.verifyStandardPin("0000", 2_000L)
-        assertTrue(locked is StandardPinResult.LockedOut)
+        assertTrue(manager.verifyStandardPin("0000", 2_000L) is StandardPinResult.LockedOut)
         assertTrue(manager.verifyStandardPin("4826", 2_001L) is StandardPinResult.LockedOut)
     }
 
