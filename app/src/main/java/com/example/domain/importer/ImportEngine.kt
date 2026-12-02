@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.coroutineContext
 import com.example.security.OwnerPermission
 import com.example.security.UserAccountManager
+import java.io.File
 
 class ImportEngine(
     private val database: DaleelDatabase,
@@ -179,6 +180,194 @@ class ImportEngine(
             existingSourceIdForReimport = existingSource?.id
         )
         return summary to entities
+    }
+
+    /**
+     * Builds only a small preview from a large SQLite source. The sample is bounded to 15 rows;
+     * no source rows or destination entities are accumulated in memory.
+     */
+    suspend fun buildStreamingSqlitePreview(
+        fileName: String,
+        fileUriHash: String,
+        file: File,
+        tables: List<SqliteTableInfo>,
+        config: SqliteMappingConfig,
+        passphrase: String? = null,
+        defaultRegion: String = "YE"
+    ): ImportPreviewSummary {
+        requireImportPermission()
+        var total = 0
+        var namesCount = 0
+        var phoneCount = 0
+        var validCount = 0
+        var invalidCount = 0
+        var nameOnlyCount = 0
+        val samples = ArrayList<ParsedContactCandidate>(15)
+
+        SqliteDbImporter.forEachCandidateBatch(
+            file = file,
+            tables = tables,
+            config = config,
+            passphrase = passphrase,
+            batchSize = 500
+        ) { batch ->
+            requireImportPermission()
+            for (candidate in batch) {
+                val phone = PhoneNormalizer.normalize(candidate.rawPhone, defaultRegion)
+                if (candidate.rawName.isNotBlank()) namesCount++
+                if (phone.hasPhone) {
+                    phoneCount++
+                    if (phone.isValid) validCount++ else invalidCount++
+                } else {
+                    nameOnlyCount++
+                }
+                if (samples.size < 15) samples.add(candidate)
+                total++
+            }
+        }
+
+        // Re-import diffing requires holding all old/new entities. Large sources intentionally
+        // avoid that unbounded allocation; the UI identifies this as a separate-source import.
+        return ImportPreviewSummary(
+            fileName = fileName,
+            sourceType = ImportSourceType.SQLITE_DB,
+            sheetOrTableCount = tables.size,
+            totalDetectedRecords = total,
+            namesCount = namesCount,
+            phoneNumbersCount = phoneCount,
+            validNumbersCount = validCount,
+            invalidNumbersCount = invalidCount,
+            nameOnlyRecordsCount = nameOnlyCount,
+            duplicateRecordsCount = -1,
+            sampleRows = samples,
+            existingSourceIdForReimport = null
+        )
+    }
+
+    /**
+     * Imports a multi-gigabyte SQLite file as a single rollback-safe Room transaction while
+     * reading and inserting only bounded batches. The source database is opened read-only.
+     */
+    suspend fun commitStreamingSqliteImport(
+        fileName: String,
+        fileUriHash: String,
+        contentHash: String,
+        sourceFile: File,
+        tables: List<SqliteTableInfo>,
+        config: SqliteMappingConfig,
+        passphrase: String? = null,
+        expectedTotal: Int = 0,
+        defaultRegion: String = "YE",
+        cancelFlag: AtomicBoolean = AtomicBoolean(false),
+        onProgress: (Int, Int) -> Unit = { _, _ -> }
+    ): ImportExecutionResult {
+        requireImportPermission()
+        var sourceId = 0L
+        var inserted = 0
+        var validPhones = 0
+        var invalidPhones = 0
+        var nameOnly = 0
+        val now = System.currentTimeMillis()
+
+        database.withTransaction {
+            requireImportPermission()
+            if (cancelFlag.get()) throw CancellationException("تم إلغاء الاستيراد")
+            coroutineContext.ensureActive()
+            sourceId = database.importSourceDao().insert(
+                ImportSourceEntity(
+                    fileName = fileName,
+                    fileUriHash = fileUriHash,
+                    contentHash = contentHash,
+                    sourceType = ImportSourceType.SQLITE_DB.name,
+                    sheetOrTableCount = tables.size,
+                    totalRecordsImported = 0,
+                    validPhoneCount = 0,
+                    invalidPhoneCount = 0,
+                    nameOnlyCount = 0,
+                    importedAt = now
+                )
+            )
+
+            SqliteDbImporter.forEachCandidateBatch(
+                file = sourceFile,
+                tables = tables,
+                config = config,
+                passphrase = passphrase,
+                batchSize = 500
+            ) { candidates ->
+                requireImportPermission()
+                if (cancelFlag.get()) throw CancellationException("تم إلغاء الاستيراد والتراجع الكامل")
+                coroutineContext.ensureActive()
+
+                val entities = candidates.map { candidate ->
+                    candidateToEntity(candidate, defaultRegion, now).copy(sourceId = sourceId)
+                }
+                validPhones += entities.count { it.hasPhone && it.isValidPhone }
+                invalidPhones += entities.count { it.hasPhone && !it.isValidPhone }
+                nameOnly += entities.count { !it.hasPhone }
+                database.directoryDao().insertAll(entities)
+                inserted += entities.size
+                onProgress(inserted, expectedTotal.coerceAtLeast(inserted))
+            }
+
+            requireImportPermission()
+            if (cancelFlag.get()) throw CancellationException("تم إلغاء الاستيراد والتراجع الكامل")
+            val source = database.importSourceDao().getById(sourceId)
+                ?: throw IllegalStateException("تعذر العثور على سجل مصدر الاستيراد")
+            database.importSourceDao().update(
+                source.copy(
+                    totalRecordsImported = inserted,
+                    validPhoneCount = validPhones,
+                    invalidPhoneCount = invalidPhones,
+                    nameOnlyCount = nameOnly
+                )
+            )
+            requireImportPermission()
+        }
+
+        return ImportExecutionResult(
+            sourceId = sourceId,
+            fileName = fileName,
+            insertedCount = inserted,
+            validPhonesCount = validPhones,
+            invalidPhonesCount = invalidPhones,
+            nameOnlyCount = nameOnly
+        )
+    }
+
+    private fun candidateToEntity(
+        candidate: ParsedContactCandidate,
+        defaultRegion: String,
+        now: Long
+    ): DirectoryEntryEntity {
+        val (normalizedName, condensedName) =
+            ArabicNormalizer.normalizeAndCondense(candidate.rawName)
+        val phone = PhoneNormalizer.normalize(candidate.rawPhone, defaultRegion)
+        val fingerprint = sha256(
+            "${candidate.sheetOrTableName}|${candidate.rowNumber}|${candidate.sourceColumnName}|${candidate.rawName}|${candidate.rawPhone}"
+        )
+        return DirectoryEntryEntity(
+            sourceId = 0L,
+            rawName = candidate.rawName,
+            normalizedName = normalizedName,
+            condensedName = condensedName,
+            rawPhone = phone.rawPhone,
+            normalizedPhone = phone.normalizedPhone,
+            nationalDigits = phone.nationalDigits,
+            countryCode = phone.countryCode,
+            isYemeni = phone.isYemeni,
+            isInternational = phone.isInternational,
+            isValidPhone = phone.isValid,
+            hasPhone = phone.hasPhone,
+            phoneValidationReason = phone.validationStatus.name,
+            sheetOrTableName = candidate.sheetOrTableName,
+            rowNumber = candidate.rowNumber,
+            sourceColumnName = candidate.sourceColumnName,
+            categoryId = null,
+            recordFingerprint = fingerprint,
+            createdAt = now,
+            updatedAt = now
+        )
     }
 
     suspend fun commitImportTransaction(
@@ -378,6 +567,20 @@ class ImportEngine(
         fun sha256(input: String): String {
             val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
             return digest.joinToString("") { "%02x".format(it) }
+        }
+
+        /** Streams the file through SHA-256 using a fixed-size buffer (safe for multi-GB files). */
+        fun sha256(file: File): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            file.inputStream().buffered(256 * 1024).use { input ->
+                val buffer = ByteArray(256 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    if (count > 0) digest.update(buffer, 0, count)
+                }
+            }
+            return digest.digest().joinToString("") { "%02x".format(it) }
         }
 
         fun sha256(bytes: ByteArray): String {
