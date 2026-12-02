@@ -423,7 +423,7 @@ fun DaleelRootApp(
                                     stats = stats,
                                     callerStatus = callerStatus,
                                     onNavigate = { if (isOwner || it == AppRoute.Home || it == AppRoute.Search || it == AppRoute.AppInfo) navigateTo(it) },
-                                    onManualLock = { mainVm.lockAppManually() }
+                                    onManualLock = { if (isOwner) mainVm.lockAppManually() else accountManager.logout() }
                                 )
                             }
 
