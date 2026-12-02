@@ -849,7 +849,10 @@ fun ImportPreviewCard(summary: ImportPreviewSummary) {
             PreviewRow("الأرقام الصالحة", summary.validNumbersCount.toString())
             PreviewRow("الأرقام غير الصالحة", summary.invalidNumbersCount.toString())
             PreviewRow("سجلات بدون أرقام", summary.nameOnlyRecordsCount.toString())
-            PreviewRow("السجلات المكررة المكتشفة", summary.duplicateRecordsCount.toString())
+            PreviewRow(
+                "السجلات المكررة المكتشفة",
+                if (summary.duplicateRecordsCount < 0) "غير محسوب لهذا الحجم" else summary.duplicateRecordsCount.toString()
+            )
 
             if (summary.sampleRows.isNotEmpty()) {
                 Spacer(Modifier.height(6.dp))
