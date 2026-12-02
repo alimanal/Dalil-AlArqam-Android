@@ -361,6 +361,7 @@ class BackupEngine(
                 requireBackupPermission()
                 database.exceptionDao().insertAll(restoredExceptions)
             }
+            requireBackupPermission()
         }
     }
 
