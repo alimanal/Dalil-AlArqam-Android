@@ -138,14 +138,6 @@ fun DaleelRootApp(
     val securityState by mainVm.securityState.collectAsStateWithLifecycle()
     val accountManager = (context.applicationContext as DaleelApplication).container.userAccounts
     val session by accountManager.session.collectAsStateWithLifecycle()
-    var standardUserConfigured by remember { mutableStateOf(accountManager.isStandardUserConfigured()) }
-
-    LaunchedEffect(session) {
-        if (session != null) {
-            delay(UserAccountManager.SESSION_TIMEOUT_MS)
-            accountManager.currentRole()
-        }
-    }
     val prefs by mainVm.userPreferences.collectAsStateWithLifecycle()
 
     var setupAcknowledged by remember(securityState.isOwnerConfigured) {
@@ -153,7 +145,18 @@ fun DaleelRootApp(
     }
 
     DaleelTheme(themeMode = prefs.themeMode) {
-        if (!securityState.isOwnerConfigured || !setupAcknowledged) {
+        if (session == null) {
+            UserLoginScreen(
+                onLogin = { accountManager.authenticateFirstLaunchPassword(it) }
+            )
+            return@DaleelTheme
+        }
+
+        // First-launch role selection comes first. The manager's separate security setup
+        // remains available once, to protect the local database and recovery workflow.
+        if (session?.role == AppUserRole.OWNER &&
+            (!securityState.isOwnerConfigured || !setupAcknowledged)
+        ) {
             FirstRunSecuritySetupScreen(
                 onSetupPin = { pin -> mainVm.setupOwnerPin(pin) },
                 onCompleted = { setupAcknowledged = true }
@@ -165,15 +168,6 @@ fun DaleelRootApp(
             ManualLockScreen(
                 onVerifyPin = { pin -> mainVm.verifyPin(pin) },
                 onResetPinWithRecovery = { key, newPin -> mainVm.resetPinWithRecoveryKey(key, newPin) }
-            )
-            return@DaleelTheme
-        }
-
-        if (session == null) {
-            UserLoginScreen(
-                standardUserConfigured = accountManager.isStandardUserConfigured(),
-                onOwnerLogin = { mainVm.verifyPin(it) },
-                onStandardLogin = { accountManager.verifyStandardPin(it) }
             )
             return@DaleelTheme
         }
@@ -326,11 +320,13 @@ fun DaleelRootApp(
                                 }
                             },
                             actions = {
-                                IconButton(
-                                    onClick = { accountManager.logout() },
-                                    modifier = Modifier.testTag("topbar_manual_lock_button")
-                                ) {
-                                    Icon(Icons.Filled.Lock, contentDescription = "تسجيل الخروج")
+                                if (isOwner) {
+                                    IconButton(
+                                        onClick = { mainVm.lockAppManually() },
+                                        modifier = Modifier.testTag("topbar_manual_lock_button")
+                                    ) {
+                                        Icon(Icons.Filled.Lock, contentDescription = "قفل الواجهة يدوياً")
+                                    }
                                 }
                             }
                         )
@@ -424,7 +420,7 @@ fun DaleelRootApp(
                                     stats = stats,
                                     callerStatus = callerStatus,
                                     onNavigate = { if (isOwner || it == AppRoute.Home || it == AppRoute.Search || it == AppRoute.AppInfo) navigateTo(it) },
-                                    onManualLock = { if (isOwner) mainVm.lockAppManually() else accountManager.logout() }
+                                    onManualLock = { if (isOwner) mainVm.lockAppManually() }
                                 )
                             }
 
