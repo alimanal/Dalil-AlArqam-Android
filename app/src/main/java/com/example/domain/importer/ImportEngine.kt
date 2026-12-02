@@ -205,6 +205,7 @@ class ImportEngine(
         var insertedSourceId = 0L
 
         database.withTransaction {
+            requireImportPermission()
             if (cancelFlag.get()) throw CancellationException("تم إلغاء الاستيراد من قبل المالك")
             coroutineContext.ensureActive()
 
@@ -227,6 +228,7 @@ class ImportEngine(
             val chunkSize = 500
             var processed = 0
             for (chunk in preparedEntries.chunked(chunkSize)) {
+                requireImportPermission()
                 if (cancelFlag.get()) throw CancellationException("تم إلغاء الاستيراد والتراجع الكامل")
                 coroutineContext.ensureActive()
 
@@ -323,14 +325,17 @@ class ImportEngine(
     ) {
         requireImportPermission()
         database.withTransaction {
+            requireImportPermission()
             if (applyAdditions && report.addedEntries.isNotEmpty()) {
                 report.addedEntries.chunked(500).forEach { chunk ->
+                    requireImportPermission()
                     database.directoryDao().insertAll(chunk)
                 }
             }
             if (applyModifications && report.modifiedEntries.isNotEmpty()) {
                 val now = System.currentTimeMillis()
                 for (diff in report.modifiedEntries) {
+                    requireImportPermission()
                     val updated = diff.incoming.copy(
                         id = diff.existing.id,
                         sourceId = diff.existing.sourceId,
@@ -343,6 +348,7 @@ class ImportEngine(
             }
             if (applyDeletions && report.deletedEntries.isNotEmpty()) {
                 report.deletedEntries.map { it.id }.chunked(500).forEach { ids ->
+                    requireImportPermission()
                     database.directoryDao().deleteByIds(ids)
                 }
             }
