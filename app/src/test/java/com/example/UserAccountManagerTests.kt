@@ -69,6 +69,7 @@ class UserAccountManagerTests {
 
     @Test fun standardUserLockoutIsPersistedAfterFiveFailures() {
         val manager = manager()
+        manager.activateOwnerSession()
         manager.configureStandardPin("4826")
         repeat(4) { assertTrue(manager.verifyStandardPin("0000", 1_000L + it) is StandardPinResult.WrongPin) }
         assertTrue(manager.verifyStandardPin("0000", 2_000L) is StandardPinResult.LockedOut)
