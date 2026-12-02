@@ -86,6 +86,29 @@ jobs:
           keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null
           echo "Stable debug signing key is ready; release signing credentials are not used."
 
+      - name: Restore Robolectric Android 15 runtime
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented/15-robolectric-13954326-i7
+          key: robolectric-android-15-4.16.1-13954326-i7
+
+      - name: Prepare Robolectric Android 15 runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="15-robolectric-13954326-i7"
+          directory="$HOME/.m2/repository/org/robolectric/android-all-instrumented/$version"
+          jar="$directory/android-all-instrumented-$version.jar"
+          mkdir -p "$directory"
+          if [ ! -s "$jar" ]; then
+            curl --fail --location --retry 5 --retry-all-errors --retry-delay 2 \
+              --connect-timeout 30 \
+              "https://maven-central.storage-download.googleapis.com/maven2/org/robolectric/android-all-instrumented/$version/android-all-instrumented-$version.jar" \
+              --output "$jar"
+          fi
+          test -s "$jar"
+          echo "Robolectric Android 15 runtime is ready."
+
       - name: Run unit tests and build debug APK
         shell: bash
         run: |
