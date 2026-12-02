@@ -389,6 +389,11 @@ fun SecuritySettingsScreen(
                         checked = prefs.callerIdEnabled,
                         onCheckedChange = onCallerIdToggle
                     )
+                    Text(
+                        "ملاحظة Android: لا يرسل النظام إلى خدمة كشف المكالمات الأرقام المحفوظة في جهات اتصال الهاتف إلا عند منح إذن READ_CONTACTS. التطبيق لا يطلب هذا الإذن حالياً، لذلك قد لا تظهر هوية بعض جهات الاتصال.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     SettingSwitchRow(
                         title = "النافذة العائمة للمكالمات",
                         subtitle = "تعرض الاسم الأساسي وتوسع لعرض جميع الأسماء البديلة (تتطلب إذن الظهور فوق التطبيقات)",
