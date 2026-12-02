@@ -27,23 +27,26 @@ class DaleelCallScreeningService : CallScreeningService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onScreenCall(callDetails: Call.Details) {
-        // Always respond immediately so the native dialer/call flow is never delayed or blocked
-        val response = CallResponse.Builder()
-            .setDisallowCall(false)
-            .setRejectCall(false)
-            .setSkipCallLog(false)
-            .setSkipNotification(false)
-            .build()
-        respondToCall(callDetails, response)
-
-        val rawNumber = callDetails.handle?.schemeSpecificPart?.trim().orEmpty()
-        if (rawNumber.isEmpty()) return
-
         val isOutgoing = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             callDetails.callDirection == Call.Details.DIRECTION_OUTGOING
         } else {
             false
         }
+
+        // respondToCall is required for incoming calls and is ignored by Android for outgoing calls.
+        // Always allow incoming calls immediately; this app provides caller ID, not call blocking.
+        if (!isOutgoing) {
+            val response = CallResponse.Builder()
+                .setDisallowCall(false)
+                .setRejectCall(false)
+                .setSkipCallLog(false)
+                .setSkipNotification(false)
+                .build()
+            respondToCall(callDetails, response)
+        }
+
+        val rawNumber = callDetails.handle?.schemeSpecificPart?.trim().orEmpty()
+        if (rawNumber.isEmpty()) return
 
         val simLabel = resolveSimLabel(callDetails.accountHandle)
 
