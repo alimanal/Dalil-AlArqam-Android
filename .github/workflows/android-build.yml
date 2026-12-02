@@ -66,17 +66,25 @@ jobs:
         run: |
           set -euo pipefail
           if [ ! -s debug.keystore ] && [ -f dec-2-2026-4-37-01-am.zip ]; then
-            zip_entry="$(unzip -Z1 dec-2-2026-4-37-01-am.zip | grep -E '(^|/)debug\\.keystore        shell: bash
-        run: |
-          set -euo pipefail
-          keytool -genkeypair -v \
-            -keystore "$GITHUB_WORKSPACE/debug.keystore" \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
-          test -s "$GITHUB_WORKSPACE/debug.keystore"
+            zip_entry="$(unzip -Z1 dec-2-2026-4-37-01-am.zip | grep -E '(^|/)debug[.]keystore$' | head -n 1 || true)"
+            if [ -n "$zip_entry" ]; then
+              unzip -p dec-2-2026-4-37-01-am.zip "$zip_entry" > debug.keystore
+              if ! keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null 2>&1; then
+                rm -f debug.keystore
+              fi
+            fi
+          fi
+          if [ ! -s debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore "$GITHUB_WORKSPACE/debug.keystore" \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null
+          echo "Stable debug signing key is ready; release signing credentials are not used."
 
       - name: Run unit tests and build debug APK
         shell: bash
