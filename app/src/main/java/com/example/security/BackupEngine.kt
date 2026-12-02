@@ -276,6 +276,7 @@ class BackupEngine(
         requireBackupPermission()
         val payload = preview.payload
         database.withTransaction {
+            requireBackupPermission()
             database.directoryDao().deleteAll()
             database.importSourceDao().deleteAll()
             database.categoryDao().deleteAll()
@@ -283,6 +284,7 @@ class BackupEngine(
 
             val catIdMap = HashMap<Long, Long>()
             for (c in payload.categories) {
+                requireBackupPermission()
                 val newId = database.categoryDao().insert(
                     CategoryEntity(
                         name = c.name,
@@ -297,6 +299,7 @@ class BackupEngine(
 
             val sourceIdMap = HashMap<Long, Long>()
             for (s in payload.sources) {
+                requireBackupPermission()
                 val newId = database.importSourceDao().insert(
                     ImportSourceEntity(
                         fileName = s.fileName,
@@ -341,6 +344,7 @@ class BackupEngine(
                 )
             }
             restoredEntries.chunked(500).forEach { chunk ->
+                requireBackupPermission()
                 database.directoryDao().insertAll(chunk)
             }
 
@@ -354,6 +358,7 @@ class BackupEngine(
                 )
             }
             if (restoredExceptions.isNotEmpty()) {
+                requireBackupPermission()
                 database.exceptionDao().insertAll(restoredExceptions)
             }
         }
