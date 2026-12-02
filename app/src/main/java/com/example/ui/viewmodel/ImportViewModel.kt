@@ -95,6 +95,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     private var activeDbDescriptor: ParcelFileDescriptor? = null
     private var stagedDbFile: File? = null
     private var activeDbPassphrase: String? = null
+    private var activeDbSource: OpenedSqliteSource? = null
 
     private data class OpenedSqliteSource(
         val file: File,
@@ -316,6 +317,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 val fileName = resolveFileName(uri) ?: "external.db"
                 val source = openSqliteSource(uri)
+                activeDbSource = source
                 val tables = SqliteDbImporter.inspectDatabase(source.file, passphrase)
                 val suggested = SqliteDbImporter.autoSuggestMapping(tables)
                 val streaming = source.sizeBytes >= STREAMING_SQLITE_THRESHOLD_BYTES
@@ -335,8 +337,14 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     } else null
                 )
             } catch (e: SqliteDbInspectionException) {
-                _dbState.value = _dbState.value.copy(
+                val source = activeDbSource
+                _dbState.value = DatabaseImportUiState(
                     isLoading = false,
+                    fileName = resolveFileName(uri) ?: "external.db",
+                    fileUriHash = ImportEngine.sha256(uri.toString()),
+                    contentHash = source?.contentHash.orEmpty(),
+                    tempFilePath = source?.file?.absolutePath,
+                    isStreamingImport = (source?.sizeBytes ?: 0L) >= STREAMING_SQLITE_THRESHOLD_BYTES,
                     needsPassphrase = e.isPossiblyEncrypted,
                     errorMessage = e.message
                 )
@@ -573,6 +581,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         activeDbDescriptor = null
         stagedDbFile?.let { runCatching { it.delete() } }
         stagedDbFile = null
+        activeDbSource = null
     }
 
     /**
