@@ -47,6 +47,7 @@ class UserAccountManagerTests {
         val manager = manager()
         manager.activateOwnerSession()
         manager.configureStandardPin("4826")
+        assertEquals(AppUserRole.OWNER, manager.currentRole())
         assertTrue(manager.isStandardUserConfigured())
         assertTrue(manager.verifyStandardPin("1111") is StandardPinResult.WrongPin)
         assertTrue(manager.verifyStandardPin("4826") is StandardPinResult.Success)
