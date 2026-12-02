@@ -8,6 +8,7 @@ import com.example.data.preferences.AppPreferences
 import com.example.data.repository.DirectoryRepository
 import com.example.domain.importer.ImportEngine
 import com.example.domain.search.SearchEngine
+import com.example.security.AndroidKeystoreSealer
 import com.example.security.BackupEngine
 import com.example.security.MasterKeySealer
 import com.example.security.SecurityManager
