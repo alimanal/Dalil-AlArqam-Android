@@ -368,24 +368,26 @@ fun DaleelRootApp(
                                     icon = { Icon(Icons.Filled.Search, contentDescription = null) },
                                     label = { Text("البحث") }
                                 )
-                                NavigationRailItem(
-                                    selected = currentDestination?.hasRoute<AppRoute.ImportSpreadsheet>() == true,
-                                    onClick = { navigateTo(AppRoute.ImportSpreadsheet) },
-                                    icon = { Icon(Icons.Filled.TableChart, contentDescription = null) },
-                                    label = { Text("جداول") }
-                                )
-                                NavigationRailItem(
-                                    selected = currentDestination?.hasRoute<AppRoute.ImportDatabase>() == true,
-                                    onClick = { navigateTo(AppRoute.ImportDatabase) },
-                                    icon = { Icon(Icons.Filled.Dataset, contentDescription = null) },
-                                    label = { Text("قواعد DB") }
-                                )
-                                NavigationRailItem(
-                                    selected = currentDestination?.hasRoute<AppRoute.ManageDatabase>() == true,
-                                    onClick = { navigateTo(AppRoute.ManageDatabase(0)) },
-                                    icon = { Icon(Icons.Filled.Storage, contentDescription = null) },
-                                    label = { Text("الإدارة") }
-                                )
+                                if (isOwner) {
+                                    NavigationRailItem(
+                                        selected = currentDestination?.hasRoute<AppRoute.ImportSpreadsheet>() == true,
+                                        onClick = { navigateTo(AppRoute.ImportSpreadsheet) },
+                                        icon = { Icon(Icons.Filled.TableChart, contentDescription = null) },
+                                        label = { Text("جداول") }
+                                    )
+                                    NavigationRailItem(
+                                        selected = currentDestination?.hasRoute<AppRoute.ImportDatabase>() == true,
+                                        onClick = { navigateTo(AppRoute.ImportDatabase) },
+                                        icon = { Icon(Icons.Filled.Dataset, contentDescription = null) },
+                                        label = { Text("قواعد DB") }
+                                    )
+                                    NavigationRailItem(
+                                        selected = currentDestination?.hasRoute<AppRoute.ManageDatabase>() == true,
+                                        onClick = { navigateTo(AppRoute.ManageDatabase(0)) },
+                                        icon = { Icon(Icons.Filled.Storage, contentDescription = null) },
+                                        label = { Text("الإدارة") }
+                                    )
+                                }
                             }
                         }
 
