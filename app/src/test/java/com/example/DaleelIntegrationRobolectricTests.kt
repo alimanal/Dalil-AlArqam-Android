@@ -21,6 +21,8 @@ import com.example.security.BackupEngine
 import com.example.security.MasterKeySealer
 import com.example.security.PinVerificationResult
 import com.example.security.SecurityManager
+import com.example.security.StandardPinResult
+import com.example.security.UserAccountManager
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -170,6 +172,39 @@ class DaleelIntegrationRobolectricTests {
             // Expected CancellationException
         }
 
+        assertEquals(0, db.directoryDao().getAllEntriesSync().size)
+        assertEquals(0, db.importSourceDao().getAllSync().size)
+    }
+
+    @Test
+    fun `standard user cannot commit import through domain engine`() = runBlocking {
+        context.filesDir.resolve("daleel_standard_user_vault.bin").delete()
+        val accounts = UserAccountManager(context, JvmAesGcmSealer())
+        accounts.activateOwnerSession()
+        accounts.configureStandardPin("4826")
+        assertTrue(accounts.verifyStandardPin("4826") is StandardPinResult.Success)
+
+        val candidates = listOf(
+            ParsedContactCandidate("اختبار صلاحية", "777123456", "Sheet1", 1, "الهاتف")
+        )
+        val (_, prepared) = importEngine.buildPreview(
+            "guard.csv", "guard-uri", ImportSourceType.CSV, 1, candidates
+        )
+        val protectedEngine = ImportEngine(db, accounts)
+
+        try {
+            protectedEngine.commitImportTransaction(
+                fileName = "guard.csv",
+                fileUriHash = "guard-uri",
+                contentHash = "guard-hash",
+                sourceType = ImportSourceType.CSV,
+                sheetOrTableCount = 1,
+                preparedEntries = prepared
+            )
+            throw AssertionError("Standard user must not be able to import")
+        } catch (_: SecurityException) {
+            // Expected: the domain engine rejects standard-role writes.
+        }
         assertEquals(0, db.directoryDao().getAllEntriesSync().size)
         assertEquals(0, db.importSourceDao().getAllSync().size)
     }
