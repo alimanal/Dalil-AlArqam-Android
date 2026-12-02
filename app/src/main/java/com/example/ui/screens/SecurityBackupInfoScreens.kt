@@ -419,7 +419,7 @@ fun SecuritySettingsScreen(
                         reason = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                             "اختر دليل الأرقام كتطبيق فحص المكالمات. سيبقى تطبيق الهاتف الافتراضي كما هو."
                         } else {
-                            "على Android 7–9 افتح التطبيقات الافتراضية وابحث عن معرّف المتصل أو فحص المكالمات. تختلف التسمية والدعم حسب الشركة المصنّعة."
+                            "على Android 7–9 لا توجد واجهة RoleManager موحّدة. افتح إعدادات التطبيقات الافتراضية أو إعدادات تطبيق الهاتف وابحث عن خيار فحص/معرّف المتصل إن كان النظام يتيحه؛ بعض إصدارات الشركات لا توفر اختياراً لتطبيق خارجي."
                         },
                         granted = callerStatus.hasCallScreeningRole,
                         actionLabel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) "اختيار التطبيق" else "إعدادات التطبيقات الافتراضية",
@@ -427,6 +427,13 @@ fun SecuritySettingsScreen(
                             roleLauncher.launch(CallCapabilitiesHelper.createSelectionIntent(context))
                         }
                     )
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && !callerStatus.hasCallScreeningRole) {
+                        Text(
+                            "تنبيه: فتح صفحة الإعدادات لا يفعّل الخدمة وحده. إذا لم يظهر خيار دليل الأرقام في نظام الهاتف، فهذا قيد من إصدار النظام/الشركة المصنّعة ولا يمكن للتطبيق تجاوزه برمجياً.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                    }
 
                     // 2. Overlay Permission
                     PermissionActionRow(

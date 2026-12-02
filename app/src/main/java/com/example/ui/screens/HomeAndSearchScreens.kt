@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import com.example.caller.CallerPermissionsStatus
 import com.example.data.db.model.DatabaseStats
 import com.example.domain.normalization.ArabicNormalizer
+import com.example.domain.normalization.PhoneNormalizer
 import com.example.domain.search.GroupedPhoneResult
 import com.example.domain.search.SearchResponse
 import com.example.domain.search.SearchResultItem
@@ -435,13 +436,55 @@ fun SearchScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = MaterialTheme.colorScheme.primaryContainer,
+            shape = MaterialTheme.shapes.extraLarge,
+            tonalElevation = 2.dp
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primary,
+                    shape = MaterialTheme.shapes.large
+                ) {
+                    Icon(
+                        Icons.Filled.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.padding(13.dp).size(25.dp)
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        "ابحث في دليلك",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                    Text(
+                        "بالاسم أو الرقم، حتى مع اختلاف تنسيق الهاتف",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f)
+                    )
+                }
+            }
+        }
+
         OutlinedTextField(
             value = query,
             onValueChange = onQueryChange,
-            label = { Text("ابحث بالاسم (كامل/جزئي/تقريبي) أو الرقم") },
+            label = { Text("اكتب اسماً أو رقماً هاتفياً") },
+            placeholder = { Text("مثال: محمد علي أو 0777 123 456") },
+            supportingText = {
+                Text("المسافات والشرطات والأقواس لا تؤثر في البحث.")
+            },
             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
             trailingIcon = {
                 if (query.isNotEmpty()) {
@@ -451,14 +494,11 @@ fun SearchScreen(
                 }
             },
             singleLine = true,
+            shape = MaterialTheme.shapes.large,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("search_query_input")
         )
-
-        if (isSearching) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -468,43 +508,70 @@ fun SearchScreen(
             FilterChip(
                 selected = groupedMode,
                 onClick = { groupedMode = true },
-                label = { Text("عرض مجمّع حسب الرقم") },
+                label = { Text("تجميع حسب الرقم") },
                 modifier = Modifier.testTag("search_grouped_chip")
             )
             FilterChip(
                 selected = !groupedMode,
                 onClick = { groupedMode = false },
-                label = { Text("جميع النسخ المستقلة") },
+                label = { Text("كل السجلات") },
                 modifier = Modifier.testTag("search_individual_chip")
+            )
+        }
+
+        if (isSearching) {
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant
             )
         }
 
         if (response == null) {
             EmptyStateCard(
                 icon = Icons.Filled.Search,
-                title = "محرك البحث المحلي الذكي",
-                subtitle = "يدعم البحث برقم الهاتف كاملاً أو جزئياً، وتطبيع اللغة العربية (أ/إ/آ، ؤ/ئ، التشكيل، عبدالرحمن/عبد الرحمن) والبحث التقريبي، مع إظهار كافة الأسماء المرتبطة بالرقم.",
+                title = "بحث محلي ذكي",
+                subtitle = "ابحث بالاسم الكامل أو جزء منه، أو أدخل الرقم بأي تنسيق. تبقى صيغة الرقم الأصلية محفوظة، ويُوحّد التنسيق للمطابقة والعرض.",
                 actionLabel = "استيراد ملفات للبحث",
                 onAction = onNavigateToImport
             )
         } else {
             val count = if (groupedMode) response.groupedByPhone.size else response.individualResults.size
-            Text(
-                text = "النتائج: $count • الزمن: ${response.elapsedMillis} مللي ثانية",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        "نتائج البحث",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "زمن التنفيذ ${response.elapsedMillis} مللي ثانية",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                AssistChip(
+                    onClick = { },
+                    label = { Text("$count نتيجة") },
+                    leadingIcon = { Icon(Icons.Filled.Dataset, contentDescription = null) }
+                )
+            }
 
             if (count == 0) {
                 EmptyStateCard(
                     icon = Icons.Filled.Search,
                     title = "لا توجد نتائج مطابقة",
-                    subtitle = "جرّب البحث بجزء من الرقم أو بجزء من الاسم."
+                    subtitle = "جرّب كتابة جزء أقصر من الاسم أو الرقم، وتأكد من عدم وجود خطأ إملائي."
                 )
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    contentPadding = PaddingValues(bottom = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(11.dp)
                 ) {
                     if (groupedMode) {
                         items(response.groupedByPhone, key = { it.normalizedPhone }) { group ->
@@ -568,7 +635,7 @@ private fun GroupedPhoneCard(
             }
 
             Text(
-                text = "${group.normalizedPhone} (${ArabicNormalizer.formatCountryNameArabic(group.countryCode)})",
+                text = "${group.displayPhone} (${ArabicNormalizer.formatCountryNameArabic(group.countryCode)})",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.SemiBold
@@ -648,7 +715,7 @@ private fun IndividualSearchCard(
 
             if (e.hasPhone) {
                 Text(
-                    text = if (e.isValidPhone) "${e.rawPhone}  (${e.normalizedPhone})" else "${e.rawPhone} — غير صالح",
+                    text = if (e.isValidPhone) PhoneNormalizer.cleanForDisplay(e.rawPhone).ifBlank { e.normalizedPhone } else "${PhoneNormalizer.cleanForDisplay(e.rawPhone)} — غير صالح",
                     style = MaterialTheme.typography.bodyMedium,
                     color = if (e.isValidPhone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
                 )

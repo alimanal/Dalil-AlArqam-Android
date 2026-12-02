@@ -23,9 +23,12 @@ object CallCapabilitiesHelper {
     fun getStatus(context: Context): CallerPermissionsStatus {
         val hasRole = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val roleManager = context.getSystemService(RoleManager::class.java)
-            roleManager?.isRoleHeld(RoleManager.ROLE_CALL_SCREENING) == true ||
-                isLegacyCallScreeningSelected(context)
+            roleManager?.let {
+                it.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING) &&
+                    it.isRoleHeld(RoleManager.ROLE_CALL_SCREENING)
+            } == true
         } else {
+            // Android 7-9 have no public RoleManager API for this role.
             isLegacyCallScreeningSelected(context)
         }
 
@@ -83,8 +86,6 @@ object CallCapabilitiesHelper {
 
         val own = ComponentName(context, DaleelCallScreeningService::class.java)
         val component = ComponentName.unflattenFromString(selected)
-        return component == own ||
-            selected == own.flattenToString() ||
-            selected.substringBefore('/').trim() == context.packageName
+        return component == own
     }
 }

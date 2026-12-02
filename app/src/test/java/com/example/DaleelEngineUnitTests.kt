@@ -81,16 +81,18 @@ class DaleelEngineUnitTests {
     }
 
     @Test
-    fun `phone normalizer removes spreadsheet separators before storing`() {
+    fun `phone normalizer preserves spreadsheet formatting while exposing clean lookup digits`() {
         val formattedArabic = PhoneNormalizer.normalize("٠٧٧-٧١٢ (٣٤٥٦)", "YE")
         assertTrue(formattedArabic.isValid)
         assertEquals("+967777123456", formattedArabic.normalizedPhone)
-        assertEquals("0777123456", formattedArabic.rawPhone)
+        assertEquals("٠٧٧-٧١٢ (٣٤٥٦)", formattedArabic.rawPhone)
+        assertEquals("0777123456", PhoneNormalizer.cleanForDisplay(formattedArabic.rawPhone))
 
         val formattedInternational = PhoneNormalizer.normalize(" +967 (777) 123-456 ", "YE")
         assertTrue(formattedInternational.isValid)
         assertEquals("+967777123456", formattedInternational.normalizedPhone)
-        assertEquals("+967777123456", formattedInternational.rawPhone)
+        assertEquals("+967 (777) 123-456", formattedInternational.rawPhone)
+        assertEquals("+967777123456", PhoneNormalizer.cleanForDisplay(formattedInternational.rawPhone))
     }
 
     @Test

@@ -49,9 +49,10 @@ object PhoneNormalizer {
         }
 
         val ascii = ArabicNormalizer.normalizeDigitsToAscii(original)
-        // Store the cleaned phone value, not workbook-only punctuation or whitespace.
-        val raw = STRIP_FORMATTING_REGEX.replace(ascii, "")
-        if (raw.isBlank() || raw == "+") {
+        // Keep the source representation for auditability; parse a separate formatting-free copy.
+        val raw = original
+        val cleaned = STRIP_FORMATTING_REGEX.replace(ascii, "")
+        if (cleaned.isBlank() || cleaned == "+") {
             return NormalizedPhoneResult(
                 rawPhone = "",
                 normalizedPhone = "",
@@ -64,8 +65,6 @@ object PhoneNormalizer {
                 validationStatus = PhoneValidationStatus.MISSING
             )
         }
-        val cleaned = raw
-
         // Reject strings with unexpected letters (except leading + or standard extension markers if not pure phone)
         val hasLetters = cleaned.any { it.isLetter() }
         if (hasLetters) {
@@ -209,6 +208,12 @@ object PhoneNormalizer {
             hasPhone = true,
             validationStatus = status
         )
+    }
+
+    /** Returns a readable phone string for result cards without altering the stored source value. */
+    fun cleanForDisplay(rawInput: String): String {
+        val ascii = ArabicNormalizer.normalizeDigitsToAscii(rawInput.trim())
+        return STRIP_FORMATTING_REGEX.replace(ascii, "")
     }
 
     fun extractDigitsQuery(query: String): String {

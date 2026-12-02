@@ -208,7 +208,7 @@ class SearchEngine(
                 val firstEntry = entries.first().entry
                 GroupedPhoneResult(
                     normalizedPhone = normPhone,
-                    displayPhone = firstEntry.rawPhone.ifBlank { normPhone },
+                    displayPhone = PhoneNormalizer.cleanForDisplay(firstEntry.rawPhone).ifBlank { normPhone },
                     countryCode = firstEntry.countryCode,
                     primaryName = byNormalizedName.firstOrNull()?.rawName ?: "بدون اسم",
                     namesByFrequency = byNormalizedName,
