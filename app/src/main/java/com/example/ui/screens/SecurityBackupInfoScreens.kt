@@ -354,7 +354,7 @@ fun SecuritySettingsScreen(
                 ) {
                     Text("قفل واجهة التطبيق", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(
-                        text = "يُقفل التطبيق يدوياً فقط حسب طلبك، ولا يُقفل تلقائياً عند الخروج. يتطلب رمز المالك قبل أي استيراد أو تعديل أو حذف أو تصدير.",
+                        text = "يمكنك قفل التطبيق يدوياً في أي وقت، كما تنتهي جلسة الدخول تلقائياً بعد خمس دقائق من عدم النشاط. تتطلب عمليات الاستيراد والتعديل والحذف والنسخ الاحتياطي جلسة المدير.",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Button(
