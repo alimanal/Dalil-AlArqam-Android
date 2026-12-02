@@ -623,13 +623,7 @@ fun DaleelRootApp(
                                     onOverlayToggle = { mainVm.setFloatingOverlayEnabled(it) },
                                     onLockScreenToggle = { mainVm.setShowOnLockScreen(it) },
                                     onSuppressExemptToggle = { mainVm.setSuppressExempted(it) },
-                                    onTestCallerLookup = { mainVm.runCallerTestLookup(it) },
-                                    standardUserConfigured = standardUserConfigured,
-                                    onConfigureStandardUserPin = { pin, confirmation ->
-                                        val saved = mainVm.configureStandardUserPin(pin, confirmation)
-                                        if (saved) standardUserConfigured = accountManager.isStandardUserConfigured()
-                                        saved
-                                    }
+                                    onTestCallerLookup = { mainVm.runCallerTestLookup(it) }
                                 )
                             }
 
