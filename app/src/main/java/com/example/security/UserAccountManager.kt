@@ -107,8 +107,8 @@ class UserAccountManager(context: Context) {
 
     /** Call only after SecurityManager has returned PinVerificationResult.Success. */
     @Synchronized
-    fun activateOwnerSession() {
-        _session.value = UserSession(AppUserRole.OWNER, SystemClock.elapsedRealtime())
+    fun activateOwnerSession(nowElapsedRealtime: Long = SystemClock.elapsedRealtime()) {
+        _session.value = UserSession(AppUserRole.OWNER, nowElapsedRealtime)
     }
 
     @Synchronized

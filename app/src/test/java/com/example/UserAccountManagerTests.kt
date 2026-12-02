@@ -55,7 +55,7 @@ class UserAccountManagerTests {
 
     @Test fun sessionExpiresAfterFiveMinutesOfInactivity() {
         val manager = manager()
-        manager.activateOwnerSession()
+        manager.activateOwnerSession(1_000L)
         assertEquals(AppUserRole.OWNER, manager.currentRole(1_000L))
         assertNull(manager.currentRole(1_000L + UserAccountManager.SESSION_TIMEOUT_MS))
     }
