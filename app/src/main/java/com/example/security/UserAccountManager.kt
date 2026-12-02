@@ -47,7 +47,8 @@ private data class StandardAccountVault(
 /**
  * Local account/session foundation. The account vault is AES-GCM sealed by
  * Android Keystore and contains only a salted PBKDF2 verifier, never a PIN.
- * Authentication sessions are memory-only: process restart returns to login.
+ * The selected role is persisted as AES-GCM sealed data using Android Keystore, so reopening
+ * the app restores the chosen role without requesting the first-launch password again.
  */
 class UserAccountManager(
     context: Context,

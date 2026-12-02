@@ -4,6 +4,9 @@ import android.database.sqlite.SQLiteDatabase
 import net.zetetic.database.sqlcipher.SQLiteDatabase as CipherSQLiteDatabase
 import java.io.File
 
+import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.coroutineContext
+
 class SqliteDbInspectionException(message: String, val isPossiblyEncrypted: Boolean = false) :
     Exception(message)
 
@@ -315,6 +318,7 @@ object SqliteDbImporter {
             var rowIndex = 1
             val batch = ArrayList<ParsedContactCandidate>(batchSize)
             while (cursor.moveToNext()) {
+                if ((rowIndex and 0x7f) == 0) coroutineContext.ensureActive()
                 val rawName = safeCursorString(cursor, 0).trim()
                 val phones = (0 until phoneCount).map { idx ->
                     config.phoneColumns[idx] to safeCursorString(cursor, 1 + idx).trim()

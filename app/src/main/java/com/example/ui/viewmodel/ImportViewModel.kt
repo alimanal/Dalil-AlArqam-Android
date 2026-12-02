@@ -320,7 +320,8 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 activeDbSource = source
                 val tables = SqliteDbImporter.inspectDatabase(source.file, passphrase)
                 val suggested = SqliteDbImporter.autoSuggestMapping(tables)
-                val streaming = source.sizeBytes >= STREAMING_SQLITE_THRESHOLD_BYTES
+                // Unknown provider sizes must use the bounded-memory path as a safety default.
+                val streaming = source.sizeBytes <= 0L || source.sizeBytes >= STREAMING_SQLITE_THRESHOLD_BYTES
 
                 _dbState.value = DatabaseImportUiState(
                     isLoading = false,
@@ -344,7 +345,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     fileUriHash = ImportEngine.sha256(uri.toString()),
                     contentHash = source?.contentHash.orEmpty(),
                     tempFilePath = source?.file?.absolutePath,
-                    isStreamingImport = (source?.sizeBytes ?: 0L) >= STREAMING_SQLITE_THRESHOLD_BYTES,
+                    isStreamingImport = source?.sizeBytes?.let { it <= 0L || it >= STREAMING_SQLITE_THRESHOLD_BYTES } ?: true,
                     needsPassphrase = e.isPossiblyEncrypted,
                     errorMessage = e.message
                 )

@@ -275,6 +275,80 @@ class DaleelIntegrationRobolectricTests {
     }
 
     @Test
+    fun sqliteStreamingPathUsesBoundedBatchesAndImportsAllRows() = runBlocking {
+        val sourceFile = tempFolder.newFile("streamed_contacts.db")
+        val expectedRecords = 1_103
+
+        SQLiteDatabase.openOrCreateDatabase(sourceFile, null).use { external ->
+            external.execSQL(
+                "CREATE TABLE contacts (id INTEGER PRIMARY KEY AUTOINCREMENT, full_name TEXT NOT NULL, phone_number TEXT NOT NULL)"
+            )
+            val insert = external.compileStatement(
+                "INSERT INTO contacts (full_name, phone_number) VALUES (?, ?)"
+            )
+            external.beginTransaction()
+            try {
+                for (index in 1..expectedRecords) {
+                    insert.clearBindings()
+                    insert.bindString(1, "جهة اتصال $index")
+                    insert.bindString(2, "777${100000 + index}")
+                    insert.executeInsert()
+                }
+                external.setTransactionSuccessful()
+            } finally {
+                insert.close()
+                external.endTransaction()
+            }
+        }
+
+        val tables = SqliteDbImporter.inspectDatabase(sourceFile)
+        val mapping = SqliteDbImporter.autoSuggestMapping(tables)
+        assertNotNull(mapping)
+
+        var streamedCount = 0
+        var largestBatch = 0
+        var batchCount = 0
+        val readerCount = SqliteDbImporter.forEachCandidateBatch(
+            file = sourceFile,
+            tables = tables,
+            config = mapping!!,
+            batchSize = 73
+        ) { batch ->
+            streamedCount += batch.size
+            largestBatch = maxOf(largestBatch, batch.size)
+            batchCount++
+        }
+
+        assertEquals(expectedRecords, streamedCount)
+        assertEquals(expectedRecords, readerCount)
+        assertTrue("A batch exceeded the configured bound: $largestBatch", largestBatch <= 73)
+        assertTrue("The fixture should require multiple batches", batchCount > 1)
+
+        val preview = importEngine.buildStreamingSqlitePreview(
+            fileName = "streamed_contacts.db",
+            fileUriHash = "streamed-uri",
+            file = sourceFile,
+            tables = tables,
+            config = mapping
+        )
+        assertEquals(expectedRecords, preview.totalDetectedRecords)
+        assertEquals(-1, preview.duplicateRecordsCount)
+
+        val result = importEngine.commitStreamingSqliteImport(
+            fileName = "streamed_contacts.db",
+            fileUriHash = "streamed-uri",
+            contentHash = ImportEngine.sha256(sourceFile),
+            sourceFile = sourceFile,
+            tables = tables,
+            config = mapping,
+            expectedTotal = expectedRecords
+        )
+        assertEquals(expectedRecords, result.insertedCount)
+        assertEquals(expectedRecords, db.directoryDao().getAllEntriesSync().size)
+        assertEquals(1, db.importSourceDao().getAllSync().size)
+    }
+
+    @Test
     fun `security manager enforces 6 digit pin 5 attempt lockout recovery reset and encrypted backup roundtrip`() = runBlocking {
         val secDir = tempFolder.newFolder("sec")
         val secContext = object : android.content.ContextWrapper(context) {
