@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.security.AppUserRole
 import com.example.security.MasterKeySealer
 import com.example.security.OwnerPermission
+import com.example.security.FirstLaunchLoginResult
 import com.example.security.StandardPinResult
 import com.example.security.UserAccountManager
 import org.junit.Assert.*
@@ -37,10 +38,11 @@ class UserAccountManagerTests {
         }
     }
 
-    private fun manager(): UserAccountManager {
+    private fun manager(sealer: MasterKeySealer = TestSealer()): UserAccountManager {
         val context = ApplicationProvider.getApplicationContext<Context>()
         context.filesDir.resolve("daleel_standard_user_vault.bin").delete()
-        return UserAccountManager(context, TestSealer())
+        context.filesDir.resolve("daleel_selected_role.bin").delete()
+        return UserAccountManager(context, sealer)
     }
 
     @Test fun standardPinGrantsOnlyReadPermissions() {
@@ -77,10 +79,57 @@ class UserAccountManagerTests {
         assertTrue(manager.verifyStandardPin("4826", 2_001L) is StandardPinResult.LockedOut)
     }
 
-    @Test fun sessionExpiresAfterFiveMinutesOfInactivity() {
+    @Test fun firstLaunchManagerRolePersistsAcrossProcessRestart() {
+        val sealer = TestSealer()
+        val first = manager(sealer)
+        assertEquals(
+            FirstLaunchLoginResult.Success(AppUserRole.OWNER),
+            first.authenticateFirstLaunchPassword(UserAccountManager.MANAGER_LOGIN_CODE)
+        )
+        assertEquals(AppUserRole.OWNER, first.currentRole())
+
+        val restarted = UserAccountManager(
+            ApplicationProvider.getApplicationContext<Context>(),
+            sealer
+        )
+        assertEquals(AppUserRole.OWNER, restarted.currentRole(Long.MAX_VALUE))
+        assertEquals(
+            FirstLaunchLoginResult.AlreadySelected(AppUserRole.OWNER),
+            restarted.authenticateFirstLaunchPassword(UserAccountManager.STANDARD_LOGIN_CODE)
+        )
+        assertEquals(AppUserRole.OWNER, restarted.currentRole())
+    }
+
+    @Test fun firstLaunchStandardRolePersistsAndCannotBeElevatedByOwnerPinFlow() {
+        val sealer = TestSealer()
+        val first = manager(sealer)
+        assertEquals(
+            FirstLaunchLoginResult.Success(AppUserRole.STANDARD),
+            first.authenticateFirstLaunchPassword(UserAccountManager.STANDARD_LOGIN_CODE)
+        )
+        first.activateOwnerSession()
+        assertEquals(AppUserRole.STANDARD, first.currentRole())
+        assertFalse(first.isAllowed(OwnerPermission.IMPORT_DATA))
+
+        val restarted = UserAccountManager(
+            ApplicationProvider.getApplicationContext<Context>(),
+            sealer
+        )
+        assertEquals(AppUserRole.STANDARD, restarted.currentRole())
+        assertTrue(restarted.isAllowed(OwnerPermission.SEARCH))
+        assertFalse(restarted.isAllowed(OwnerPermission.BACKUP_RESTORE))
+    }
+
+    @Test fun wrongFirstLaunchPasswordDoesNotCreateRoleSelection() {
         val manager = manager()
-        manager.activateOwnerSession(1_000L)
-        assertEquals(AppUserRole.OWNER, manager.currentRole(1_000L))
-        assertNull(manager.currentRole(1_000L + UserAccountManager.SESSION_TIMEOUT_MS))
+        assertEquals(
+            FirstLaunchLoginResult.WrongPassword,
+            manager.authenticateFirstLaunchPassword("0000")
+        )
+        assertNull(manager.currentRole())
+        assertEquals(
+            FirstLaunchLoginResult.Success(AppUserRole.OWNER),
+            manager.authenticateFirstLaunchPassword("0937")
+        )
     }
 }
