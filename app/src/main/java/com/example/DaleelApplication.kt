@@ -11,12 +11,15 @@ import com.example.domain.search.SearchEngine
 import com.example.security.BackupEngine
 import com.example.security.MasterKeySealer
 import com.example.security.SecurityManager
+import com.example.security.UserAccountManager
 
 class AppContainer(
     context: Context,
     customSealer: MasterKeySealer? = null,
     customDbFactory: SupportSQLiteOpenHelper.Factory? = null
 ) {
+    val userAccounts: UserAccountManager = UserAccountManager(context)
+
     val securityManager: SecurityManager = if (customSealer != null) {
         SecurityManager(context, customSealer)
     } else {
