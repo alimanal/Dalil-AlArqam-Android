@@ -233,72 +233,128 @@ object SqliteSourceSearchEngine {
         require(limit in 1..500)
         require(sidecarFile.isFile && sidecarFile.canRead()) { "الفهرس المساعد غير موجود." }
         val lookupKey = queryText.trim()
-        return withReader(file, passphrase) { reader ->
-            val keySpec = resolveSourceKeySpec(reader, tableName)
-            val table = quoteIdentifier(tableName)
-            val name = quoteIdentifier(nameColumn)
-            val keyColumns = if (keySpec.usesRowId) {
-                listOf(keySpec.rowIdExpression!!)
-            } else {
-                keySpec.primaryKeyColumns.map(::quoteIdentifier)
-            }
-            val counts = HashMap<String, Long>()
-            FrameworkSQLiteDatabase.openDatabase(
-                sidecarFile.absolutePath, null,
-                FrameworkSQLiteDatabase.OPEN_READONLY or FrameworkSQLiteDatabase.NO_LOCALIZED_COLLATORS
-            ).use { indexDb ->
-                val plan = mutableListOf<String>()
-                indexDb.rawQuery(
-                    "EXPLAIN QUERY PLAN SELECT source_rowid, source_key FROM phone_row_index WHERE phone = ? AND source_rowid > ? ORDER BY source_rowid LIMIT $AUX_LOOKUP_BATCH",
-                    arrayOf(lookupKey, "0")
-                ).use { cursor ->
-                    val detail = cursor.getColumnIndex("detail")
-                    while (cursor.moveToNext()) plan += cursor.getString(detail).orEmpty()
+        val aggregationFile = File.createTempFile(
+            "daleel-name-aggregation-", ".sqlite", sidecarFile.parentFile
+        )
+        try {
+            return withReader(file, passphrase) { reader ->
+                val keySpec = resolveSourceKeySpec(reader, tableName)
+                val table = quoteIdentifier(tableName)
+                val name = quoteIdentifier(nameColumn)
+                val keyColumns = if (keySpec.usesRowId) {
+                    listOf(keySpec.rowIdExpression!!)
+                } else {
+                    keySpec.primaryKeyColumns.map(::quoteIdentifier)
                 }
-                require(plan.any { it.contains("USING", true) }) {
-                    "الفهرس المساعد لا يملك خطة بحث مفهرسة؛ أُوقف البحث."
-                }
-                var after = Long.MIN_VALUE
-                while (true) {
-                    val keys = ArrayList<Pair<Long, String>>(AUX_LOOKUP_BATCH)
-                    indexDb.rawQuery(
-                        "SELECT source_rowid, source_key FROM phone_row_index " +
-                            "WHERE phone = ? AND source_rowid > ? ORDER BY source_rowid LIMIT $AUX_LOOKUP_BATCH",
-                        arrayOf(lookupKey, after.toString())
-                    ).use { cursor ->
-                        while (cursor.moveToNext()) keys += cursor.getLong(0) to cursor.getString(1)
-                    }
-                    if (keys.isEmpty()) break
-                    val maxKeysPerQuery = maxOf(1, 900 / keyColumns.size)
-                    keys.chunked(maxKeysPerQuery).forEach { chunk ->
-                        val predicates = ArrayList<String>(chunk.size)
-                        val args = ArrayList<String>(chunk.size * keyColumns.size)
-                        chunk.forEach { (_, encodedKey) ->
-                            val values = decodeSourceKey(encodedKey)
-                            require(values.size == keyColumns.size) {
-                                "مفتاح الفهرس المساعد لا يطابق مخطط المصدر؛ أعد بناء الفهرس."
-                            }
-                            predicates += "(" + keyColumns.joinToString(" AND ") { "$it = ?" } + ")"
-                            args.addAll(values)
-                        }
-                        reader.query(
-                            "SELECT $name FROM $table WHERE ${predicates.joinToString(" OR ")}",
-                            args.toTypedArray()
+                val result = mutableListOf<SourceNameFrequency>()
+                FrameworkSQLiteDatabase.openOrCreateDatabase(aggregationFile, null).use { aggregationDb ->
+                    aggregationDb.execSQL(
+                        "CREATE TABLE name_counts (name TEXT PRIMARY KEY, occurrences INTEGER NOT NULL) WITHOUT ROWID"
+                    )
+                    FrameworkSQLiteDatabase.openDatabase(
+                        sidecarFile.absolutePath, null,
+                        FrameworkSQLiteDatabase.OPEN_READONLY or FrameworkSQLiteDatabase.NO_LOCALIZED_COLLATORS
+                    ).use { indexDb ->
+                        val plan = mutableListOf<String>()
+                        indexDb.rawQuery(
+                            "EXPLAIN QUERY PLAN SELECT source_rowid, source_key FROM phone_row_index " +
+                                "WHERE phone = ? AND source_rowid > ? ORDER BY source_rowid LIMIT $AUX_LOOKUP_BATCH",
+                            arrayOf(lookupKey, "0")
                         ).use { cursor ->
-                            while (cursor.moveToNext()) {
-                                val value = if (cursor.isNull(0)) "" else cursor.getString(0).orEmpty()
-                                counts[value] = (counts[value] ?: 0L) + 1L
+                            val detail = cursor.getColumnIndex("detail")
+                            while (cursor.moveToNext()) plan += cursor.getString(detail).orEmpty()
+                        }
+                        require(plan.any { it.contains("USING", true) }) {
+                            "الفهرس المساعد لا يملك خطة بحث مفهرسة؛ أُوقف البحث."
+                        }
+                        var after = Long.MIN_VALUE
+                        while (true) {
+                            val keys = ArrayList<Pair<Long, String>>(AUX_LOOKUP_BATCH)
+                            indexDb.rawQuery(
+                                "SELECT source_rowid, source_key FROM phone_row_index " +
+                                    "WHERE phone = ? AND source_rowid > ? ORDER BY source_rowid LIMIT $AUX_LOOKUP_BATCH",
+                                arrayOf(lookupKey, after.toString())
+                            ).use { cursor ->
+                                while (cursor.moveToNext()) keys += cursor.getLong(0) to cursor.getString(1)
                             }
+                            if (keys.isEmpty()) break
+
+                            val maxKeysPerQuery = maxOf(1, 900 / keyColumns.size)
+                            keys.chunked(maxKeysPerQuery).forEach { chunk ->
+                                val localCounts = HashMap<String, Long>(chunk.size)
+                                if (keySpec.usesRowId) {
+                                    val ids = chunk.map { decodeSourceKey(it.second).single() }
+                                    val placeholders = ids.joinToString(",") { "?" }
+                                    reader.query(
+                                        "SELECT $name FROM $table WHERE ${keyColumns.single()} IN ($placeholders)",
+                                        ids.toTypedArray()
+                                    ).use { cursor ->
+                                        while (cursor.moveToNext()) {
+                                            val value = if (cursor.isNull(0)) "" else cursor.getString(0).orEmpty()
+                                            localCounts[value] = (localCounts[value] ?: 0L) + 1L
+                                        }
+                                    }
+                                } else {
+                                    val predicates = ArrayList<String>(chunk.size)
+                                    val args = ArrayList<String>(chunk.size * keyColumns.size)
+                                    chunk.forEach { (_, encodedKey) ->
+                                        val values = decodeSourceKey(encodedKey)
+                                        require(values.size == keyColumns.size) {
+                                            "مفتاح الفهرس المساعد لا يطابق مخطط المصدر؛ أعد بناء الفهرس."
+                                        }
+                                        predicates += "(" + keyColumns.joinToString(" AND ") { "$it = ?" } + ")"
+                                        args.addAll(values)
+                                    }
+                                    reader.query(
+                                        "SELECT $name FROM $table WHERE ${predicates.joinToString(" OR ")}",
+                                        args.toTypedArray()
+                                    ).use { cursor ->
+                                        while (cursor.moveToNext()) {
+                                            val value = if (cursor.isNull(0)) "" else cursor.getString(0).orEmpty()
+                                            localCounts[value] = (localCounts[value] ?: 0L) + 1L
+                                        }
+                                    }
+                                }
+
+                                // Aggregate each bounded source batch into a disk-backed table.
+                                // This prevents millions of distinct names from accumulating in RAM.
+                                aggregationDb.beginTransaction()
+                                try {
+                                    localCounts.forEach { (value, occurrences) ->
+                                        aggregationDb.execSQL(
+                                            "INSERT OR IGNORE INTO name_counts(name, occurrences) VALUES (?, 0)",
+                                            arrayOf<Any>(value)
+                                        )
+                                        aggregationDb.execSQL(
+                                            "UPDATE name_counts SET occurrences = occurrences + ? WHERE name = ?",
+                                            arrayOf<Any>(occurrences, value)
+                                        )
+                                    }
+                                    aggregationDb.setTransactionSuccessful()
+                                } finally {
+                                    aggregationDb.endTransaction()
+                                }
+                            }
+                            after = keys.last().first
+                            if (keys.size < AUX_LOOKUP_BATCH) break
                         }
                     }
-                    after = keys.last().first
-                    if (keys.size < AUX_LOOKUP_BATCH) break
+                    aggregationDb.rawQuery(
+                        "SELECT name, occurrences FROM name_counts " +
+                            "ORDER BY occurrences DESC, name COLLATE BINARY LIMIT $limit",
+                        null
+                    ).use { cursor ->
+                        while (cursor.moveToNext()) {
+                            result += SourceNameFrequency(cursor.getString(0).orEmpty(), cursor.getLong(1))
+                        }
+                    }
                 }
+                result
             }
-            counts.entries
-                .sortedWith(compareByDescending<Map.Entry<String, Long>> { it.value }.thenBy { it.key })
-                .take(limit)
-                .map { SourceNameFrequency(it.key, it.value) }
+        } finally {
+            aggregationFile.delete()
+            File(aggregationFile.parentFile, aggregationFile.name + "-wal").delete()
+            File(aggregationFile.parentFile, aggregationFile.name + "-shm").delete()
         }
     }
 
