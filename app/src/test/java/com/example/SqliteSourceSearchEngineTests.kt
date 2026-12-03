@@ -439,7 +439,7 @@ class SqliteSourceSearchEngineTests {
             assertEquals(2, matches.size)
             assertEquals(250L, matches.first { it.name == "أحمد" }.occurrences)
             assertEquals(1000L, matches.first { it.name == "محمد" }.occurrences)
-            assertTrue(SqliteSourceSearchEngine.inspectIndexes(source, "contacts").isEmpty())
+            assertEquals(originalIndexes, SqliteSourceSearchEngine.inspectIndexes(source, "contacts"))
         } finally {
             source.delete()
             sidecar.delete()
