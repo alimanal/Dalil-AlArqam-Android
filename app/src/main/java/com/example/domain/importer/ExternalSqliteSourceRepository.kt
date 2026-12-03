@@ -13,6 +13,8 @@ import com.example.data.db.DaleelDatabase
 import com.example.data.db.entity.ExternalSqliteSourceEntity
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /**
  * Owns the durable registry of external SQLite files. It stores metadata only;
@@ -258,7 +260,11 @@ class ExternalSqliteSourceRepository(
         dao.updateIndexingState(sourceId, "AUXILIARY_INDEXING", source.lastIndexedRowId, null)
         var checkpoint = source.lastIndexedRowId
         try {
-            SQLiteDatabase.openOrCreateDatabase(sidecar, null).use { indexDb ->
+            SqliteSourceSearchEngine.openIndexBuildScanner(
+                file = sourceFile, tableName = source.tableName,
+                valueColumn = source.phoneColumn, passphrase = passphrase
+            ).use { scanner ->
+                SQLiteDatabase.openOrCreateDatabase(sidecar, null).use { indexDb ->
                 indexDb.execSQL("PRAGMA journal_mode=DELETE")
                 indexDb.execSQL(
                     "CREATE TABLE IF NOT EXISTS phone_row_index (" +
@@ -267,11 +273,8 @@ class ExternalSqliteSourceRepository(
                 )
                 var after = checkpoint
                 while (true) {
-                    val batch = SqliteSourceSearchEngine.readIndexBuildPage(
-                        file = sourceFile, tableName = source.tableName,
-                        valueColumn = source.phoneColumn, afterRowId = after,
-                        pageSize = AUXILIARY_INDEX_BATCH_SIZE, passphrase = passphrase
-                    )
+                    currentCoroutineContext().ensureActive()
+                    val batch = scanner.nextPage(after, AUXILIARY_INDEX_BATCH_SIZE)
                     if (batch.isEmpty()) break
                     indexDb.beginTransaction()
                     try {
@@ -296,6 +299,7 @@ class ExternalSqliteSourceRepository(
                     // Persist the checkpoint only after the corresponding sidecar transaction commits.
                     dao.updateIndexingState(sourceId, "AUXILIARY_INDEXING", after, null)
                     if (batch.size < AUXILIARY_INDEX_BATCH_SIZE) break
+                }
                 }
             }
             dao.updateIndexingState(sourceId, "AUXILIARY_READY", checkpoint, null)
