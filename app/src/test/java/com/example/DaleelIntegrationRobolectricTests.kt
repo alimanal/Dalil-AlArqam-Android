@@ -244,6 +244,47 @@ class DaleelIntegrationRobolectricTests {
     }
 
     @Test
+    fun `sidecar preparation calculates source statistics during its count pass`() = runBlocking {
+        val externalFile = tempFolder.newFile("unindexed-external-directory.sqlite")
+        SQLiteDatabase.openOrCreateDatabase(externalFile, null).use { externalDb ->
+            externalDb.execSQL("CREATE TABLE contacts (name TEXT, phone TEXT)")
+            externalDb.execSQL(
+                "INSERT INTO contacts(name, phone) VALUES (?, ?)",
+                arrayOf("جهة أولى", "777123456")
+            )
+            externalDb.execSQL(
+                "INSERT INTO contacts(name, phone) VALUES (?, ?)",
+                arrayOf("", "")
+            )
+            externalDb.execSQL(
+                "INSERT INTO contacts(name, phone) VALUES (?, ?)",
+                arrayOf("جهة بلا رقم", null)
+            )
+        }
+        val externalSources = ExternalSqliteSourceRepository(
+            contentResolver = context.contentResolver,
+            database = db,
+            appContext = context,
+            filesDir = tempFolder.root
+        )
+        val registration = externalSources.registerStagedFile(
+            stagedFile = externalFile,
+            contentHash = "unindexed-external-fixture",
+            sizeBytes = externalFile.length(),
+            displayName = "قاعدة بلا فهرس",
+            tableName = "contacts",
+            nameColumn = "name",
+            phoneColumn = "phone"
+        )
+        externalSources.prepareSource(registration.source.id)
+        val stats = db.externalSqliteSourceDao().getById(registration.source.id)!!
+        assertEquals(3L, stats.sourceRowCount)
+        assertEquals(2L, stats.nonEmptyNameCount)
+        assertEquals(1L, stats.nonEmptyPhoneCount)
+        assertEquals("AUXILIARY_READY", stats.indexingState)
+    }
+
+    @Test
     fun `external normalized sidecar matches formatted Arabic Indic phone values`() = runBlocking {
         val externalFile = tempFolder.newFile("formatted-external-directory.sqlite")
         SQLiteDatabase.openOrCreateDatabase(externalFile, null).use { externalDb ->

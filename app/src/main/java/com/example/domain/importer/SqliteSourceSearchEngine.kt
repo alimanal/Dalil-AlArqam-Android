@@ -94,14 +94,25 @@ object SqliteSourceSearchEngine {
     class IndexBuildScanner internal constructor(
         private val reader: Reader,
         tableName: String,
-        valueColumn: String
+        valueColumn: String,
+        nameColumn: String? = null
     ) : AutoCloseable {
         private val spec = SqliteSourceSearchEngine.resolveSourceKeySpec(reader, tableName)
         private val table = SqliteSourceSearchEngine.quoteIdentifier(tableName)
         private val value = SqliteSourceSearchEngine.quoteIdentifier(valueColumn)
-        val totalRows: Long = reader.query("SELECT COUNT(*) FROM $table", null).use { cursor ->
-            if (cursor.moveToFirst()) cursor.getLong(0) else 0L
+        private val name = SqliteSourceSearchEngine.quoteIdentifier(nameColumn ?: valueColumn)
+        /** Exact row/name/phone counts obtained in the same aggregate pass used for progress. */
+        val sourceStatistics: SourceStatistics = reader.query(
+            "SELECT COUNT(*), " +
+                "COALESCE(SUM(CASE WHEN $name IS NOT NULL AND TRIM(CAST($name AS TEXT)) <> '' THEN 1 ELSE 0 END), 0), " +
+                "COALESCE(SUM(CASE WHEN $value IS NOT NULL AND TRIM(CAST($value AS TEXT)) <> '' THEN 1 ELSE 0 END), 0) " +
+                "FROM $table",
+            null
+        ).use { cursor ->
+            check(cursor.moveToFirst()) { "تعذر قراءة إحصاءات قاعدة البيانات." }
+            SourceStatistics(cursor.getLong(0), cursor.getLong(1), cursor.getLong(2))
         }
+        val totalRows: Long get() = sourceStatistics.rowCount
 
         fun nextPage(
             afterRowId: Long?,
@@ -160,11 +171,12 @@ object SqliteSourceSearchEngine {
         file: File,
         tableName: String,
         valueColumn: String,
-        passphrase: String? = null
+        passphrase: String? = null,
+        nameColumn: String? = null
     ): IndexBuildScanner {
         val reader = openReader(file, passphrase)
         return try {
-            IndexBuildScanner(reader, tableName, valueColumn)
+            IndexBuildScanner(reader, tableName, valueColumn, nameColumn)
         } catch (error: Throwable) {
             reader.close()
             throw error

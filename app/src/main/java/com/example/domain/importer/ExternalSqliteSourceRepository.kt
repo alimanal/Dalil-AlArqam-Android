@@ -358,14 +358,17 @@ class ExternalSqliteSourceRepository(
 
     /** Computes statistics and only builds a sidecar when no usable phone index exists. */
     suspend fun prepareSource(sourceId: Long) {
-        refreshSourceStatistics(sourceId)
         val source = dao.getById(sourceId) ?: throw IllegalArgumentException("مصدر قاعدة البيانات غير موجود.")
         val indexes = SqliteSourceSearchEngine.inspectIndexes(File(source.filePath), source.tableName, unlockedPassphrases[sourceId])
         val hasPhoneIndex = indexes.any { it.columns.firstOrNull() == source.phoneColumn }
-        val sidecarReady = source.indexingState == "AUXILIARY_READY" && auxiliaryIndexFile(sourceId).isFile
         if (hasPhoneIndex) {
-            if (!sidecarReady) dao.updateIndexingState(sourceId, "READY", source.lastIndexedRowId, source.lastIndexedKey, null)
+            // Indexed sources need no sidecar; calculate their statistics with one aggregate pass.
+            refreshSourceStatistics(sourceId)
+            val latest = dao.getById(sourceId) ?: source
+            dao.updateIndexingState(sourceId, "READY", latest.lastIndexedRowId, latest.lastIndexedKey, null)
         } else {
+            // For unindexed sources, scanner aggregates counts with its progress COUNT pass,
+            // then performs one bounded keyset scan to build the sidecar.
             buildAuxiliaryIndex(sourceId)
         }
     }
@@ -398,8 +401,14 @@ class ExternalSqliteSourceRepository(
             ensureAuxiliaryIndexSpace(indexDirectory, emptyList())
             SqliteSourceSearchEngine.openIndexBuildScanner(
                 file = sourceFile, tableName = source.tableName,
-                valueColumn = source.phoneColumn, passphrase = passphrase
+                valueColumn = source.phoneColumn, passphrase = passphrase,
+                nameColumn = source.nameColumn
             ).use { scanner ->
+                val sourceStats = scanner.sourceStatistics
+                dao.updateStatistics(
+                    sourceId, sourceStats.rowCount, sourceStats.nonEmptyNameCount,
+                    sourceStats.nonEmptyPhoneCount, "READY", System.currentTimeMillis()
+                )
                 val totalRows = scanner.totalRows
                 dao.updateIndexingProgress(sourceId, checkpoint ?: 0L, totalRows)
                 SQLiteDatabase.openOrCreateDatabase(sidecar, null).use { indexDb ->
