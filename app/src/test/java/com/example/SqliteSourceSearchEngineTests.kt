@@ -309,8 +309,9 @@ class SqliteSourceSearchEngineTests {
                     source, "contacts", "phone"
                 ).use { scanner ->
                     var after: Long? = null
+                    var afterKey: String? = null
                     while (true) {
-                        val batch = scanner.nextPage(after, 250)
+                        val batch = scanner.nextPage(after, 250, afterKey)
                         if (batch.isEmpty()) break
                         indexDb.beginTransaction()
                         try {
@@ -324,6 +325,7 @@ class SqliteSourceSearchEngineTests {
                             indexDb.endTransaction()
                         }
                         after = batch.last().rowId
+                        afterKey = batch.last().sourceKey
                         if (batch.size < 250) break
                     }
                 }
