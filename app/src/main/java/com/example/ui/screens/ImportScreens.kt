@@ -443,6 +443,7 @@ fun ImportDatabaseScreen(
     onUpdateMapping: (SqliteMappingConfig) -> Unit,
     onGeneratePreview: (String?) -> Unit,
     onCommitImportWithPin: () -> Unit,
+    onRegisterExternalSource: () -> Unit,
     onApplyReimportWithPin: (Boolean, Boolean, Boolean) -> Unit,
     onCancelImport: () -> Unit,
     onReset: () -> Unit
@@ -603,6 +604,29 @@ fun ImportDatabaseScreen(
                     currentConfig = state.mappingConfig,
                     onUpdateConfig = onUpdateMapping
                 )
+            }
+
+            if (state.mappingConfig?.joinMode == SqliteJoinMode.SINGLE_TABLE &&
+                state.mappingConfig?.phoneColumns?.size == 1
+            ) {
+                item {
+                    OutlinedButton(
+                        onClick = onRegisterExternalSource,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Filled.Dataset, contentDescription = null)
+                        Spacer(Modifier.size(6.dp))
+                        Text("ربط كقاعدة خارجية ضخمة دون استيراد السجلات")
+                    }
+                }
+            } else {
+                item {
+                    Text(
+                        "للربط الخارجي المباشر يلزم جدول واحد وعمود رقم واحد حالياً. قواعد العلاقات متعددة الجداول تبقى متاحة عبر الاستيراد المعتاد.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
 
             if (state.executionResult == null) {
