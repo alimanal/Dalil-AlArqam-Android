@@ -75,7 +75,6 @@ class SqliteScaleBenchmarkTests {
                 valueColumn = "phone"
             ).use { scanner ->
                 SQLiteDatabase.openOrCreateDatabase(sidecarFile, null).use { sidecar ->
-                    sidecar.execSQL("PRAGMA journal_mode=DELETE")
                     sidecar.execSQL(
                         "CREATE TABLE phone_row_index (" +
                             "phone TEXT NOT NULL, source_rowid INTEGER NOT NULL, source_key TEXT NOT NULL, " +
