@@ -268,7 +268,7 @@ class SqliteSourceSearchEngineTests {
             assertEquals(275L, rows[0].occurrences)
             assertEquals(275L, rows[1].occurrences)
             assertEquals(setOf("محمد", "أحمد"), rows.map { it.name }.toSet())
-            assertTrue(SqliteSourceSearchEngine.inspectIndexes(source, "contacts").isEmpty())
+            assertEquals(originalIndexes, SqliteSourceSearchEngine.inspectIndexes(source, "contacts"))
         } finally {
             source.delete()
             sidecar.delete()
@@ -379,6 +379,7 @@ class SqliteSourceSearchEngineTests {
                 }
             }
 
+            val originalIndexes = SqliteSourceSearchEngine.inspectIndexes(source, "contacts")
             val firstCheckpoint = SqliteSourceSearchEngine.openIndexBuildScanner(
                 source, "contacts", "phone"
             ).use { scanner ->
