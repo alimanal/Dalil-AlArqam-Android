@@ -11,6 +11,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.DaleelApplication
 import com.example.data.db.entity.DirectoryEntryEntity
+import com.example.data.db.entity.ExternalSqliteSourceEntity
 import com.example.domain.importer.ImportEngine
 import com.example.domain.importer.ImportExecutionResult
 import com.example.domain.importer.ImportPreviewSummary
@@ -31,6 +32,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.File
@@ -93,6 +96,39 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _dbState = MutableStateFlow(DatabaseImportUiState())
     val dbState: StateFlow<DatabaseImportUiState> = _dbState.asStateFlow()
+
+    val externalSqliteSources: StateFlow<List<ExternalSqliteSourceEntity>> =
+        app.container.externalSqliteSources.observeAll().stateIn(
+            viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList()
+        )
+
+    fun setExternalSqliteSourceEnabled(id: Long, enabled: Boolean) {
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_DATA)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { app.container.externalSqliteSources.setEnabled(id, enabled) }
+        }
+    }
+
+    fun unlockExternalSqliteSource(id: Long, passphrase: String, onResult: (String?) -> Unit = {}) {
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_DATA)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val error = runCatching {
+                app.container.externalSqliteSources.unlockSource(id, passphrase)
+            }.exceptionOrNull()?.message
+            onResult(error)
+        }
+    }
+
+    fun lockExternalSqliteSource(id: Long) {
+        app.container.externalSqliteSources.lockSource(id)
+    }
+
+    fun deleteExternalSqliteSource(id: Long) {
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_DATA)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { app.container.externalSqliteSources.remove(id) }
+        }
+    }
 
     private var activeImportJob: Job? = null
     private var cancelFlag = AtomicBoolean(false)
