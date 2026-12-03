@@ -344,6 +344,105 @@ class SqliteSourceSearchEngineTests {
     }
 
     @Test
+    fun auxiliaryIndexSupportsWithoutRowIdCompositeTextPrimaryKeysAndResumes() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val source = File(context.cacheDir, "source-without-rowid-composite-text.db")
+        val sidecar = File(context.cacheDir, "source-without-rowid-composite-text-index.db")
+        source.delete()
+        sidecar.delete()
+        try {
+            SQLiteDatabase.openOrCreateDatabase(source, null).use { db ->
+                db.execSQL(
+                    "CREATE TABLE contacts (" +
+                        "tenant TEXT NOT NULL, contact_code TEXT NOT NULL, " +
+                        "name TEXT NOT NULL, phone TEXT NOT NULL, " +
+                        "PRIMARY KEY(tenant, contact_code)) WITHOUT ROWID"
+                )
+                db.beginTransaction()
+                try {
+                    for (i in 1..1250) {
+                        db.execSQL(
+                            "INSERT INTO contacts(tenant, contact_code, name, phone) VALUES (?, ?, ?, ?)",
+                            arrayOf<Any>(
+                                "tenant-${i % 7}",
+                                "contact-${i.toString().padStart(5, '0')}",
+                                if (i % 5 == 0) "أحمد" else "محمد",
+                                if (i % 5 == 0) "777000" else "778000"
+                            )
+                        )
+                    }
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
+            }
+
+            val firstCheckpoint: SqliteSourceSearchEngine.IndexBuildRow
+            SqliteSourceSearchEngine.openIndexBuildScanner(source, "contacts", "phone").use { scanner ->
+                val first = scanner.nextPage(null, 300)
+                assertEquals(300, first.size)
+                firstCheckpoint = first.last()
+            }
+            val resumedRows = SqliteSourceSearchEngine.openIndexBuildScanner(
+                source, "contacts", "phone"
+            ).use { scanner ->
+                scanner.nextPage(firstCheckpoint.rowId, 300, firstCheckpoint.sourceKey)
+            }
+            assertEquals(300, resumedRows.size)
+            assertTrue(resumedRows.first().rowId > firstCheckpoint.rowId)
+            assertNotEquals(firstCheckpoint.sourceKey, resumedRows.first().sourceKey)
+
+            SQLiteDatabase.openOrCreateDatabase(sidecar, null).use { indexDb ->
+                indexDb.execSQL(
+                    "CREATE TABLE phone_row_index (" +
+                        "phone TEXT NOT NULL, source_rowid INTEGER NOT NULL, source_key TEXT NOT NULL, " +
+                        "PRIMARY KEY(phone, source_rowid)) WITHOUT ROWID"
+                )
+                SqliteSourceSearchEngine.openIndexBuildScanner(source, "contacts", "phone").use { scanner ->
+                    var after: Long? = null
+                    var afterKey: String? = null
+                    while (true) {
+                        val batch = scanner.nextPage(after, 200, afterKey)
+                        if (batch.isEmpty()) break
+                        indexDb.beginTransaction()
+                        try {
+                            batch.forEach { row ->
+                                val values = ContentValues().apply {
+                                    put("phone", row.phoneValue)
+                                    put("source_rowid", row.rowId)
+                                    put("source_key", row.sourceKey)
+                                }
+                                indexDb.insertOrThrow("phone_row_index", null, values)
+                            }
+                            indexDb.setTransactionSuccessful()
+                        } finally {
+                            indexDb.endTransaction()
+                        }
+                        after = batch.last().rowId
+                        afterKey = batch.last().sourceKey
+                        if (batch.size < 200) break
+                    }
+                }
+            }
+
+            val matches = SqliteSourceSearchEngine.exactNameFrequenciesUsingAuxiliaryIndex(
+                file = source,
+                sidecarFile = sidecar,
+                tableName = "contacts",
+                nameColumn = "name",
+                queryText = "777000"
+            )
+            assertEquals(2, matches.size)
+            assertEquals(250L, matches.first { it.name == "أحمد" }.occurrences)
+            assertEquals(0L, matches.firstOrNull { it.name == "محمد" }?.occurrences ?: 0L)
+            assertTrue(SqliteSourceSearchEngine.inspectIndexes(source, "contacts").isEmpty())
+        } finally {
+            source.delete()
+            sidecar.delete()
+        }
+    }
+
+    @Test
     fun integerPrimaryKeyRemainsUsableWhenAllHiddenRowIdAliasesAreShadowed() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val file = File(context.cacheDir, "source-shadowed-rowid-aliases.db")
