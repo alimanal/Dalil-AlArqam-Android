@@ -3,7 +3,6 @@ package com.example.ui.viewmodel
 import android.app.Application
 import android.net.Uri
 import android.provider.OpenableColumns
-import android.os.ParcelFileDescriptor
 import android.system.Os
 import android.system.OsConstants
 import androidx.lifecycle.AndroidViewModel
@@ -92,8 +91,6 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
 
     private var activeImportJob: Job? = null
     private var cancelFlag = AtomicBoolean(false)
-    // Keep SAF descriptors alive while SQLite performs random-access reads.
-    private var activeDbDescriptor: ParcelFileDescriptor? = null
     private var stagedDbFile: File? = null
     private var activeDbPassphrase: String? = null
     private var activeDbSource: OpenedSqliteSource? = null
@@ -584,38 +581,22 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun cleanupDbTempFile() {
-        runCatching { activeDbDescriptor?.close() }
-        activeDbDescriptor = null
         stagedDbFile?.let { runCatching { it.delete() } }
         stagedDbFile = null
         activeDbSource = null
     }
 
     /**
-     * Uses a seekable SAF file descriptor directly through /proc/self/fd, avoiding a second
-     * 7+ GB copy. Providers that return pipes/non-seekable descriptors fall back to a streamed
-     * private staging copy after checking available storage.
+     * SAF providers may expose a document as /proc/self/fd/N, but SQLite opens database paths
+     * natively and may receive EACCES for that procfs descriptor (notably on Android/OEM builds).
+     * Stage a private, seekable copy instead; SQLite and SQLCipher then receive a normal app-owned
+     * path. The source document is opened read-only and is never modified.
      */
     private suspend fun openSqliteSource(uri: Uri): OpenedSqliteSource {
-        val descriptor = app.contentResolver.openFileDescriptor(uri, "r")
-            ?: throw IllegalStateException("تعذر فتح ملف قاعدة البيانات")
-        val sourceSize = runCatching { Os.fstat(descriptor.fileDescriptor).st_size }
-            .getOrDefault(-1L)
+        val sourceSize = app.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
+            runCatching { Os.fstat(descriptor.fileDescriptor).st_size }.getOrDefault(-1L)
+        } ?: throw IllegalStateException("تعذر فتح ملف قاعدة البيانات من منتقي الملفات")
 
-        val directFile = runCatching {
-            Os.lseek(descriptor.fileDescriptor, 0L, OsConstants.SEEK_SET)
-            File("/proc/self/fd/${descriptor.fd}").takeIf { it.exists() && it.isFile }
-        }.getOrNull()
-
-        if (directFile != null) {
-            activeDbDescriptor = descriptor
-            val hash = ImportEngine.sha256(directFile)
-            runCatching { Os.lseek(descriptor.fileDescriptor, 0L, OsConstants.SEEK_SET) }
-            val actualSize = directFile.length().takeIf { it > 0L } ?: sourceSize
-            return OpenedSqliteSource(directFile, hash, actualSize.coerceAtLeast(0L))
-        }
-
-        runCatching { descriptor.close() }
         return copyUriToStagingFile(uri, sourceSize)
     }
 
@@ -641,6 +622,12 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                         val count = source.read(buffer)
                         if (count < 0) break
                         if (count == 0) continue
+                        val remainingSpace = outFile.usableSpace
+                        if (remainingSpace < count.toLong() + MIN_FREE_SPACE_AFTER_STAGING_BYTES) {
+                            throw IllegalStateException(
+                                "نفدت المساحة الآمنة أثناء تجهيز قاعدة البيانات. أُوقف النسخ قبل اكتماله، ولم يتم تعديل الملف الأصلي."
+                            )
+                        }
                         digest.update(buffer, 0, count)
                         output.write(buffer, 0, count)
                     }
