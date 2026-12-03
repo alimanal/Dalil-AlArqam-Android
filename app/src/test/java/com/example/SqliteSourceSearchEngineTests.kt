@@ -139,7 +139,7 @@ class SqliteSourceSearchEngineTests {
                         val name = if (i % 3 == 0) "أحمد" else "محمد"
                         db.execSQL(
                             "INSERT INTO contacts(id, name, phone) VALUES (?, ?, ?)",
-                            arrayOf(i, name, "777123456")
+                            arrayOf<Any>(i, name, "777123456")
                         )
                     }
                     db.setTransactionSuccessful()
