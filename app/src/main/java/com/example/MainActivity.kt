@@ -210,6 +210,7 @@ fun DaleelRootApp(
 
         val sheetState by importVm.sheetState.collectAsStateWithLifecycle()
         val dbState by importVm.dbState.collectAsStateWithLifecycle()
+        val externalSqliteSources by importVm.externalSqliteSources.collectAsStateWithLifecycle()
         val backupState by backupVm.uiState.collectAsStateWithLifecycle()
 
         var callerStatus by remember { mutableStateOf(CallCapabilitiesHelper.getStatus(context)) }
@@ -572,12 +573,25 @@ fun DaleelRootApp(
                                 ManageSourcesScreen(
                                     sources = sources,
                                     selectedSourceEntries = selectedSourceEntries,
+                                    externalSqliteSources = externalSqliteSources,
                                     onSelectSource = { mainVm.loadEntriesForSource(it) },
                                     onDeleteSource = { id ->
                                         pendingPinAction = PendingPinAction(
                                             title = "تأكيد حذف المصدر",
                                             subtitle = "أدخل رمز المالك لحذف الملف/القاعدة وجميع سجلاتها"
                                         ) { mainVm.deleteSource(id) }
+                                    },
+                                    onToggleExternalSource = { id, enabled ->
+                                        importVm.setExternalSqliteSourceEnabled(id, enabled)
+                                    },
+                                    onDeleteExternalSource = { id ->
+                                        pendingPinAction = PendingPinAction(
+                                            title = "تأكيد حذف قاعدة SQLite الخارجية",
+                                            subtitle = "أدخل رمز المالك لحذف الملف الخارجي وجميع بيانات ربطه"
+                                        ) { importVm.deleteExternalSqliteSource(id) }
+                                    },
+                                    onUnlockExternalSource = { id, passphrase, result ->
+                                        importVm.unlockExternalSqliteSource(id, passphrase, result)
                                     }
                                 )
                             }
