@@ -343,6 +343,53 @@ class SqliteSourceSearchEngineTests {
         }
     }
 
+    @Test
+    fun integerPrimaryKeyRemainsUsableWhenAllHiddenRowIdAliasesAreShadowed() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val file = File(context.cacheDir, "source-shadowed-rowid-aliases.db")
+        file.delete()
+        try {
+            SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+                db.execSQL(
+                    "CREATE TABLE contacts (" +
+                        "rowid TEXT, _rowid_ TEXT, oid TEXT, id INTEGER PRIMARY KEY, " +
+                        "name TEXT NOT NULL, phone TEXT NOT NULL)"
+                )
+                db.execSQL("CREATE INDEX idx_shadowed_phone ON contacts(phone)")
+                db.execSQL(
+                    "INSERT INTO contacts(rowid, _rowid_, oid, id, name, phone) " +
+                        "VALUES ('r1', 'u1', 'o1', 41, 'أحمد', '777123456')"
+                )
+                db.execSQL(
+                    "INSERT INTO contacts(rowid, _rowid_, oid, id, name, phone) " +
+                        "VALUES ('r2', 'u2', 'o2', 93, 'محمد', '777123456')"
+                )
+            }
+
+            val page = SqliteSourceSearchEngine.searchPage(
+                file = file,
+                tableName = "contacts",
+                nameColumn = "name",
+                valueColumn = "phone",
+                queryText = "777123456",
+                mode = SqliteSourceSearchEngine.MatchMode.EXACT,
+                pageSize = 1
+            )
+            assertEquals(1, page.rows.size)
+            assertEquals(41L, page.rows.single().rowId)
+            assertEquals(41L, page.nextAfterRowId)
+
+            SqliteSourceSearchEngine.openIndexBuildScanner(file, "contacts", "phone").use { scanner ->
+                val first = scanner.nextPage(null, 1)
+                assertEquals(41L, first.single().rowId)
+                val second = scanner.nextPage(first.last().rowId, 1)
+                assertEquals(93L, second.single().rowId)
+            }
+        } finally {
+            file.delete()
+        }
+    }
+
     private fun dbInsertIndex(db: SQLiteDatabase, phone: String, rowId: Long) {
         db.execSQL(
             "INSERT OR REPLACE INTO phone_row_index(phone, source_rowid) VALUES (?, ?)",
