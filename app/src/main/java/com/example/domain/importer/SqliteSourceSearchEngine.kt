@@ -234,9 +234,14 @@ object SqliteSourceSearchEngine {
         require(sidecarFile.isFile && sidecarFile.canRead()) { "الفهرس المساعد غير موجود." }
         val lookupKey = queryText.trim()
         return withReader(file, passphrase) { reader ->
-            val rowId = resolveRowIdAlias(reader, tableName)
+            val keySpec = resolveSourceKeySpec(reader, tableName)
             val table = quoteIdentifier(tableName)
             val name = quoteIdentifier(nameColumn)
+            val keyColumns = if (keySpec.usesRowId) {
+                listOf(keySpec.rowIdExpression!!)
+            } else {
+                keySpec.primaryKeyColumns.map(::quoteIdentifier)
+            }
             val counts = HashMap<String, Long>()
             FrameworkSQLiteDatabase.openDatabase(
                 sidecarFile.absolutePath, null,
@@ -244,7 +249,7 @@ object SqliteSourceSearchEngine {
             ).use { indexDb ->
                 val plan = mutableListOf<String>()
                 indexDb.rawQuery(
-                    "EXPLAIN QUERY PLAN SELECT source_rowid FROM phone_row_index WHERE phone = ? AND source_rowid > ? ORDER BY source_rowid LIMIT $AUX_LOOKUP_BATCH",
+                    "EXPLAIN QUERY PLAN SELECT source_rowid, source_key FROM phone_row_index WHERE phone = ? AND source_rowid > ? ORDER BY source_rowid LIMIT $AUX_LOOKUP_BATCH",
                     arrayOf(lookupKey, "0")
                 ).use { cursor ->
                     val detail = cursor.getColumnIndex("detail")
@@ -255,26 +260,39 @@ object SqliteSourceSearchEngine {
                 }
                 var after = Long.MIN_VALUE
                 while (true) {
-                    val ids = ArrayList<Long>(AUX_LOOKUP_BATCH)
+                    val keys = ArrayList<Pair<Long, String>>(AUX_LOOKUP_BATCH)
                     indexDb.rawQuery(
-                        "SELECT source_rowid FROM phone_row_index WHERE phone = ? AND source_rowid > ? ORDER BY source_rowid LIMIT $AUX_LOOKUP_BATCH",
+                        "SELECT source_rowid, source_key FROM phone_row_index " +
+                            "WHERE phone = ? AND source_rowid > ? ORDER BY source_rowid LIMIT $AUX_LOOKUP_BATCH",
                         arrayOf(lookupKey, after.toString())
                     ).use { cursor ->
-                        while (cursor.moveToNext()) ids += cursor.getLong(0)
+                        while (cursor.moveToNext()) keys += cursor.getLong(0) to cursor.getString(1)
                     }
-                    if (ids.isEmpty()) break
-                    val placeholders = ids.joinToString(",") { "?" }
-                    val args = ids.map(Long::toString).toTypedArray()
-                    reader.query(
-                        "SELECT $name FROM $table WHERE $rowId IN ($placeholders)", args
-                    ).use { cursor ->
-                        while (cursor.moveToNext()) {
-                            val value = if (cursor.isNull(0)) "" else cursor.getString(0).orEmpty()
-                            counts[value] = (counts[value] ?: 0L) + 1L
+                    if (keys.isEmpty()) break
+                    val maxKeysPerQuery = maxOf(1, 900 / keyColumns.size)
+                    keys.chunked(maxKeysPerQuery).forEach { chunk ->
+                        val predicates = ArrayList<String>(chunk.size)
+                        val args = ArrayList<String>(chunk.size * keyColumns.size)
+                        chunk.forEach { (_, encodedKey) ->
+                            val values = decodeSourceKey(encodedKey)
+                            require(values.size == keyColumns.size) {
+                                "مفتاح الفهرس المساعد لا يطابق مخطط المصدر؛ أعد بناء الفهرس."
+                            }
+                            predicates += "(" + keyColumns.joinToString(" AND ") { "$it = ?" } + ")"
+                            args.addAll(values)
+                        }
+                        reader.query(
+                            "SELECT $name FROM $table WHERE ${predicates.joinToString(" OR ")}",
+                            args.toTypedArray()
+                        ).use { cursor ->
+                            while (cursor.moveToNext()) {
+                                val value = if (cursor.isNull(0)) "" else cursor.getString(0).orEmpty()
+                                counts[value] = (counts[value] ?: 0L) + 1L
+                            }
                         }
                     }
-                    after = ids.last()
-                    if (ids.size < AUX_LOOKUP_BATCH) break
+                    after = keys.last().first
+                    if (keys.size < AUX_LOOKUP_BATCH) break
                 }
             }
             counts.entries
