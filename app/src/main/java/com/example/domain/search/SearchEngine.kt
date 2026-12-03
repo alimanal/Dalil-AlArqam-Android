@@ -72,6 +72,11 @@ class SearchEngine(
         )
     }
 
+    // National digits are ASCII 0-9. A lexicographic upper bound gives SQLite
+    // a sargable range predicate over the existing nationalDigits index.
+    private fun digitPrefixUpperBound(prefix: String): String =
+        if (prefix.isEmpty()) "" else prefix.dropLast(1) + prefix.last().inc()
+
     private suspend fun searchByPhoneQuery(
         query: String,
         defaultRegion: String,
@@ -90,14 +95,14 @@ class SearchEngine(
         // intentionally deferred so common caller-ID/search queries do not scan the table.
         val primaryFastMatches = directoryDao.searchByPhoneFast(
             digits = searchDigits,
-            prefixPattern = "$searchDigits%",
+            digitsUpperBound = digitPrefixUpperBound(searchDigits),
             e164Query = e164,
             limit = limit
         )
         val extraFastMatches = if (searchDigits != digits && digits.isNotEmpty()) {
             directoryDao.searchByPhoneFast(
                 digits = digits,
-                prefixPattern = "$digits%",
+                digitsUpperBound = digitPrefixUpperBound(digits),
                 e164Query = e164,
                 limit = limit
             )

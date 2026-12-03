@@ -161,10 +161,8 @@ interface DirectoryDao {
         INNER JOIN import_sources s ON e.sourceId = s.id
         LEFT JOIN categories c ON e.categoryId = c.id
         WHERE (:e164Query != '' AND e.normalizedPhone = :e164Query)
-           OR (:digits != '' AND (
-                e.nationalDigits = :digits
-                OR e.nationalDigits LIKE :prefixPattern
-           ))
+           OR (:digits != '' AND e.nationalDigits >= :digits
+               AND e.nationalDigits < :digitsUpperBound)
         ORDER BY
             CASE
                 WHEN :e164Query != '' AND e.normalizedPhone = :e164Query THEN 0
@@ -177,7 +175,7 @@ interface DirectoryDao {
     )
     suspend fun searchByPhoneFast(
         digits: String,
-        prefixPattern: String,
+        digitsUpperBound: String,
         e164Query: String,
         limit: Int = 300
     ): List<DirectoryEntryWithDetails>
