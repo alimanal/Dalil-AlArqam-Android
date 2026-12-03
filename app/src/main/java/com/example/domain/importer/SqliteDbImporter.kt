@@ -340,7 +340,10 @@ object SqliteDbImporter {
         suspend fun streamCursor(cursor: android.database.Cursor) {
             var rowIndex = 1
             var scannedRows = 0L
-            val batch = ArrayList<ParsedContactCandidate>(batchSize)
+            // Transfer ownership of each bounded batch to the consumer instead of copying
+            // its backing contents with toList(). The producer allocates the next batch before
+            // suspending, so the consumer can safely retain the delivered list.
+            var batch = ArrayList<ParsedContactCandidate>(batchSize)
             while (cursor.moveToNext()) {
                 if ((rowIndex and 0x7f) == 0) coroutineContext.ensureActive()
                 // Keep the database's mapped values byte-for-byte at the text-value level:
@@ -377,14 +380,14 @@ object SqliteDbImporter {
                 scannedRows++
                 if (scannedRows % ROW_PROGRESS_INTERVAL == 0L) onRowsScanned(scannedRows)
                 if (batch.size >= batchSize) {
-                    val ready = batch.toList()
+                    val ready = batch
                     processed += ready.size
+                    batch = ArrayList(batchSize)
                     onBatch(ready)
-                    batch.clear()
                 }
             }
             if (batch.isNotEmpty()) {
-                val ready = batch.toList()
+                val ready = batch
                 processed += ready.size
                 onBatch(ready)
             }
