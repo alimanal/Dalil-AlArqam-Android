@@ -115,6 +115,15 @@ jobs:
           set -euo pipefail
           gradle --no-daemon --stacktrace testDebugUnitTest assembleDebug
 
+      - name: Run 20-million-row synthetic SQLite scale benchmark
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[sqlite-scale-20m]')
+        env:
+          DALEEL_SQLITE_BENCHMARK_ROWS: '20000000'
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle --no-daemon --stacktrace testDebugUnitTest --tests '*SqliteScaleBenchmarkTests'
+
       - name: Verify merged manifest permissions and CallScreening registration
         shell: bash
         run: |
