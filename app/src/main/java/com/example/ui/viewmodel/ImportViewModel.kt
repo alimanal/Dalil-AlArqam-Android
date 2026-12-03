@@ -295,11 +295,6 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         return found
     }
 
-e ?: "خطأ غير متوقع"}"
-                )
-            }
-        }
-    }
 
     fun updateSheetMapping(updated: SheetColumnMapping) {
         val current = _sheetState.value
