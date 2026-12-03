@@ -1,6 +1,13 @@
 package com.example.domain.importer
 
 import android.content.ContentResolver
+import android.content.Context
+import android.content.ContentValues
+import android.database.sqlite.SQLiteDatabase
+import androidx.work.Data
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
 import android.net.Uri
 import com.example.data.db.DaleelDatabase
 import com.example.data.db.entity.ExternalSqliteSourceEntity
@@ -14,7 +21,8 @@ import java.util.concurrent.ConcurrentHashMap
 class ExternalSqliteSourceRepository(
     contentResolver: ContentResolver,
     private val database: DaleelDatabase,
-    filesDir: File
+    private val appContext: Context,
+    private val filesDir: File
 ) {
     private val store = SqliteSourceFileStore(contentResolver, filesDir)
     private val dao get() = database.externalSqliteSourceDao()
@@ -75,6 +83,7 @@ class ExternalSqliteSourceRepository(
             if (existing != null) {
                 store.delete(stagedFile)
                 if (!passphrase.isNullOrEmpty()) unlockedPassphrases[existing.id] = passphrase
+                if (indexes.none { it.columns.firstOrNull() == phoneColumn }) scheduleAuxiliaryIndex(existing.id)
                 return Registration(existing, indexes, true)
             }
             val source = ExternalSqliteSourceEntity(
@@ -97,6 +106,7 @@ class ExternalSqliteSourceRepository(
                 return Registration(duplicate, indexes, true)
             }
             if (!passphrase.isNullOrEmpty()) unlockedPassphrases[id] = passphrase
+            if (indexes.none { it.columns.firstOrNull() == phoneColumn }) scheduleAuxiliaryIndex(id)
             return Registration(source.copy(id = id), indexes, false)
         } catch (error: Throwable) {
             store.delete(stagedFile)
@@ -197,6 +207,7 @@ class ExternalSqliteSourceRepository(
             "لا يوجد فهرس يبدأ بعمود الرقم؛ لن يتم تفعيل البحث الذي قد يمسح كامل الجدول."
         }
         unlockedPassphrases[id] = passphrase
+        if (indexes.none { it.columns.firstOrNull() == source.phoneColumn }) scheduleAuxiliaryIndex(id)
     }
 
     fun lockSource(id: Long) {
@@ -211,9 +222,86 @@ class ExternalSqliteSourceRepository(
         unlockedPassphrases.remove(id)
         val file = File(source.filePath)
         if (file.exists()) store.delete(file)
+        val sidecar = auxiliaryIndexFile(id)
+        if (sidecar.exists()) sidecar.delete()
+        File(sidecar.parentFile, sidecar.name + "-wal").delete()
+        File(sidecar.parentFile, sidecar.name + "-shm").delete()
     }
+
+    fun scheduleAuxiliaryIndex(sourceId: Long) {
+        val request = OneTimeWorkRequestBuilder<ExternalSqliteIndexWorker>()
+            .setInputData(Data.Builder().putLong(ExternalSqliteIndexWorker.KEY_SOURCE_ID, sourceId).build())
+            .addTag(ExternalSqliteIndexWorker.TAG)
+            .build()
+        WorkManager.getInstance(appContext).enqueueUniqueWork(
+            "external-sqlite-index-$sourceId", ExistingWorkPolicy.KEEP, request
+        )
+    }
+
+    /** Builds a resumable sidecar B-tree containing only (phone key, source rowid) pairs. */
+    suspend fun buildAuxiliaryIndex(sourceId: Long) {
+        val source = dao.getById(sourceId) ?: throw IllegalArgumentException("مصدر قاعدة البيانات غير موجود.")
+        val passphrase = unlockedPassphrases[sourceId]
+        if (source.encrypted && passphrase.isNullOrEmpty()) {
+            throw IllegalStateException("افتح قاعدة البيانات المشفرة مجدداً لاستكمال بناء الفهرس.")
+        }
+        val sourceFile = File(source.filePath)
+        val sidecar = auxiliaryIndexFile(sourceId)
+        sidecar.parentFile?.mkdirs()
+        dao.updateIndexingState(sourceId, "AUXILIARY_INDEXING", source.lastIndexedRowId, null)
+        try {
+            SQLiteDatabase.openOrCreateDatabase(sidecar, null).use { indexDb ->
+                indexDb.execSQL("PRAGMA journal_mode=DELETE")
+                indexDb.execSQL(
+                    "CREATE TABLE IF NOT EXISTS phone_row_index (" +
+                        "phone TEXT NOT NULL, source_rowid INTEGER NOT NULL, " +
+                        "PRIMARY KEY(phone, source_rowid)) WITHOUT ROWID"
+                )
+                var after = source.lastIndexedRowId
+                while (true) {
+                    val batch = SqliteSourceSearchEngine.readIndexBuildPage(
+                        file = sourceFile, tableName = source.tableName,
+                        valueColumn = source.phoneColumn, afterRowId = after,
+                        pageSize = AUXILIARY_INDEX_BATCH_SIZE, passphrase = passphrase
+                    )
+                    if (batch.isEmpty()) break
+                    indexDb.beginTransaction()
+                    try {
+                        batch.forEach { row ->
+                            val phone = row.phoneValue?.trim()
+                            if (!phone.isNullOrEmpty()) {
+                                val values = ContentValues().apply {
+                                    put("phone", phone)
+                                    put("source_rowid", row.rowId)
+                                }
+                                indexDb.insertWithOnConflict(
+                                    "phone_row_index", null, values, SQLiteDatabase.CONFLICT_REPLACE
+                                )
+                            }
+                        }
+                        indexDb.setTransactionSuccessful()
+                    } finally {
+                        indexDb.endTransaction()
+                    }
+                    after = batch.last().rowId
+                    // Persist the checkpoint only after the corresponding sidecar transaction commits.
+                    dao.updateIndexingState(sourceId, "AUXILIARY_INDEXING", after, null)
+                    if (batch.size < AUXILIARY_INDEX_BATCH_SIZE) break
+                }
+                indexDb.execSQL("CREATE INDEX IF NOT EXISTS index_phone_row_index_rowid ON phone_row_index(source_rowid)")
+            }
+            dao.updateIndexingState(sourceId, "AUXILIARY_READY", after, null)
+        } catch (error: Throwable) {
+            dao.updateIndexingState(sourceId, "AUXILIARY_FAILED", source.lastIndexedRowId, error.message?.take(500))
+            throw error
+        }
+    }
+
+    private fun auxiliaryIndexFile(sourceId: Long): File =
+        File(File(filesDir, "sqlite-source-index"), "$sourceId.sqlite")
 
     fun observeAll() = dao.observeAll()
     suspend fun enabledSources() = dao.getEnabled()
 
+    companion object { private const val AUXILIARY_INDEX_BATCH_SIZE = 1000 }
 }
