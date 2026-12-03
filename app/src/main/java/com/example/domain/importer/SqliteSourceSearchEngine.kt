@@ -20,6 +20,18 @@ object SqliteSourceSearchEngine {
         override fun close() = close.invoke()
     }
 
+    /** Reads table schema only; it never scans table records. */
+    fun inspectTableColumns(file: File, tableName: String, passphrase: String? = null): Set<String> =
+        withReader(file, passphrase) { reader ->
+            val columns = linkedSetOf<String>()
+            reader.query("PRAGMA table_info(${quoteIdentifier(tableName)})", null).use { cursor ->
+                val index = cursor.getColumnIndexOrThrow("name")
+                while (cursor.moveToNext()) columns += cursor.getString(index)
+            }
+            require(columns.isNotEmpty()) { "جدول المصدر غير موجود: $tableName" }
+            columns
+        }
+
     fun inspectIndexes(file: File, tableName: String, passphrase: String? = null): List<SourceIndexInfo> =
         withReader(file, passphrase) { reader ->
             val result = mutableListOf<SourceIndexInfo>()
