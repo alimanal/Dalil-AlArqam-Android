@@ -282,7 +282,9 @@ class SearchEngine(
         // Only exact matches are queried; no source-wide scan or row materialization occurs.
         val externalMatches = if (normPhone.isNotEmpty() || natDigits.isNotEmpty()) {
             runCatching {
-                externalSqliteSources?.lookupEnabledExactPhone(listOf(natDigits, normPhone))
+                externalSqliteSources?.lookupEnabledExactPhone(
+                    PhoneNormalizer.externalLookupKeys(rawNumber, norm)
+                )
                     .orEmpty()
             }.getOrDefault(emptyList())
         } else {
