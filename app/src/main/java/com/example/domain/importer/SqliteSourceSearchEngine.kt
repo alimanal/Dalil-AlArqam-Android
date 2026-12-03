@@ -142,6 +142,73 @@ object SqliteSourceSearchEngine {
     }
 
     /**
+     * Resolves phone keys from the sidecar rowid index and fetches names from the untouched
+     * source database in bounded batches. No source rows or names are copied into the sidecar.
+     */
+    fun exactNameFrequenciesUsingAuxiliaryIndex(
+        file: File,
+        sidecarFile: File,
+        tableName: String,
+        nameColumn: String,
+        queryText: String,
+        limit: Int = 100,
+        passphrase: String? = null
+    ): List<SourceNameFrequency> {
+        require(queryText.isNotEmpty())
+        require(limit in 1..500)
+        require(sidecarFile.isFile && sidecarFile.canRead()) { "الفهرس المساعد غير موجود." }
+        return withReader(file, passphrase) { reader ->
+            val rowId = resolveRowIdAlias(reader, tableName)
+            val table = quoteIdentifier(tableName)
+            val name = quoteIdentifier(nameColumn)
+            val counts = HashMap<String, Long>()
+            FrameworkSQLiteDatabase.openDatabase(
+                sidecarFile.absolutePath, null,
+                FrameworkSQLiteDatabase.OPEN_READONLY or FrameworkSQLiteDatabase.NO_LOCALIZED_COLLATORS
+            ).use { indexDb ->
+                val plan = mutableListOf<String>()
+                indexDb.rawQuery(
+                    "EXPLAIN QUERY PLAN SELECT source_rowid FROM phone_row_index WHERE phone = ? AND source_rowid > ? ORDER BY source_rowid LIMIT $AUX_LOOKUP_BATCH",
+                    arrayOf(queryText, "0")
+                ).use { cursor ->
+                    val detail = cursor.getColumnIndex("detail")
+                    while (cursor.moveToNext()) plan += cursor.getString(detail).orEmpty()
+                }
+                require(plan.any { it.contains("USING", true) }) {
+                    "الفهرس المساعد لا يملك خطة بحث مفهرسة؛ أُوقف البحث."
+                }
+                var after = 0L
+                while (true) {
+                    val ids = ArrayList<Long>(AUX_LOOKUP_BATCH)
+                    indexDb.rawQuery(
+                        "SELECT source_rowid FROM phone_row_index WHERE phone = ? AND source_rowid > ? ORDER BY source_rowid LIMIT $AUX_LOOKUP_BATCH",
+                        arrayOf(queryText, after.toString())
+                    ).use { cursor ->
+                        while (cursor.moveToNext()) ids += cursor.getLong(0)
+                    }
+                    if (ids.isEmpty()) break
+                    val placeholders = ids.joinToString(",") { "?" }
+                    val args = ids.map(Long::toString).toTypedArray()
+                    reader.query(
+                        "SELECT $name FROM $table WHERE $rowId IN ($placeholders)", args
+                    ).use { cursor ->
+                        while (cursor.moveToNext()) {
+                            val value = if (cursor.isNull(0)) "" else cursor.getString(0).orEmpty()
+                            counts[value] = (counts[value] ?: 0L) + 1L
+                        }
+                    }
+                    after = ids.last()
+                    if (ids.size < AUX_LOOKUP_BATCH) break
+                }
+            }
+            counts.entries
+                .sortedWith(compareByDescending<Map.Entry<String, Long>> { it.value }.thenBy { it.key })
+                .take(limit)
+                .map { SourceNameFrequency(it.key, it.value) }
+        }
+    }
+
+    /**
      * Prefix matching uses a binary range rather than LIKE, allowing ordinary B-tree indexes
      * to serve the predicate. A look-ahead row makes the continuation token exact.
      */
@@ -256,5 +323,6 @@ object SqliteSourceSearchEngine {
     private fun quoteIdentifier(value: String) = "\"" + value.replace("\"", "\"\"") + "\""
     private const val DEFAULT_PAGE_SIZE = 100
     private const val MAX_PAGE_SIZE = 500
+    private const val AUX_LOOKUP_BATCH = 400
     private val SQLITE_MAGIC = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
 }
