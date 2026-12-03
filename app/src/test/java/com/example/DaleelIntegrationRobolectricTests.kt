@@ -362,6 +362,56 @@ class DaleelIntegrationRobolectricTests {
     }
 
     @Test
+    fun `cancelled streaming sqlite import rolls back rows and source metadata`() = runBlocking {
+        val sourceFile = tempFolder.newFile("cancelled_streaming_import.db")
+        SQLiteDatabase.openOrCreateDatabase(sourceFile, null).use { external ->
+            external.execSQL(
+                "CREATE TABLE contacts (id INTEGER PRIMARY KEY, full_name TEXT NOT NULL, phone_number TEXT NOT NULL)"
+            )
+            val insert = external.compileStatement(
+                "INSERT INTO contacts(id, full_name, phone_number) VALUES (?, ?, ?)"
+            )
+            external.beginTransaction()
+            try {
+                for (index in 1..5_000) {
+                    insert.clearBindings()
+                    insert.bindLong(1, index.toLong())
+                    insert.bindString(2, "جهة اختبار $index")
+                    insert.bindString(3, "777" + index.toString().padStart(6, '0'))
+                    insert.executeInsert()
+                }
+                external.setTransactionSuccessful()
+            } finally {
+                insert.close()
+                external.endTransaction()
+            }
+        }
+
+        val tables = SqliteDbImporter.inspectDatabase(sourceFile)
+        val mapping = requireNotNull(SqliteDbImporter.autoSuggestMapping(tables))
+        val cancelFlag = AtomicBoolean(false)
+        var cancellationObserved = false
+        try {
+            importEngine.commitStreamingSqliteImport(
+                fileName = "cancelled_streaming_import.db",
+                fileUriHash = "cancelled-streaming-uri",
+                contentHash = ImportEngine.sha256(sourceFile),
+                sourceFile = sourceFile,
+                tables = tables,
+                config = mapping,
+                cancelFlag = cancelFlag,
+                onProgress = { _, _ -> cancelFlag.set(true) }
+            )
+        } catch (_: java.util.concurrent.CancellationException) {
+            cancellationObserved = true
+        }
+
+        assertTrue("Streaming import should report cancellation", cancellationObserved)
+        assertTrue("No streamed rows may remain after rollback", db.directoryDao().getAllEntriesSync().isEmpty())
+        assertTrue("The import-source row must roll back with the imported data", db.importSourceDao().getAllSync().isEmpty())
+    }
+
+    @Test
     fun `standard user cannot commit import through domain engine`() = runBlocking {
         context.filesDir.resolve("daleel_standard_user_vault.bin").delete()
         val accounts = UserAccountManager(context, JvmAesGcmSealer())
