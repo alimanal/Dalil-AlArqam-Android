@@ -396,6 +396,7 @@ class ExternalSqliteSourceRepository(
                     "INSERT OR IGNORE INTO index_state(id, last_source_rowid, last_source_key, last_scanned_rows) VALUES (1, ?, ?, 0)",
                     arrayOf<Any>(checkpoint ?: 0L, checkpointKey ?: "")
                 )
+                var progressDone = 0L
                 // The sidecar transaction is authoritative if the process died after its commit
                 // but before Room persisted the matching checkpoint.
                 indexDb.rawQuery(
@@ -411,7 +412,6 @@ class ExternalSqliteSourceRepository(
                 dao.updateIndexingProgress(sourceId, progressDone, totalRows)
                 var after = checkpoint
                 var afterKey = checkpointKey
-                var progressDone = 0L
                 val insertStatement = indexDb.compileStatement(
                     "INSERT OR REPLACE INTO phone_row_index(source_rowid, phone, source_key) VALUES (?, ?, ?)"
                 )
