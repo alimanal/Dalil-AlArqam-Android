@@ -383,8 +383,16 @@ object SqliteSourceSearchEngine {
         }
         val ordered = primaryKeys.sortedBy { it.first }
         require(ordered.isNotEmpty()) { "جدول WITHOUT ROWID لا يحتوي على مفتاح أساسي صالح." }
-        require(ordered.none { it.third.trim().uppercase().contains("BLOB") }) {
-            "الفهرسة المساعدة لا تدعم مفاتيح BLOB حاليًا؛ لم تُعدّل قاعدة المصدر."
+        require(ordered.none { column ->
+            val type = column.third.trim().uppercase()
+            type.isEmpty() || (
+                !type.contains("INT") &&
+                    !type.contains("CHAR") && !type.contains("CLOB") && !type.contains("TEXT") &&
+                    !type.contains("REAL") && !type.contains("FLOA") && !type.contains("DOUB") &&
+                    !type.contains("NUMERIC") && !type.contains("DECIMAL")
+                )
+        }) {
+            "الفهرسة المساعدة لا تدعم مفاتيح BLOB أو المفاتيح بلا نوع معلن حاليًا؛ لم تُعدّل قاعدة المصدر."
         }
         return SourceKeySpec(null, ordered.map { it.second }, ordered.map { it.third })
     }
@@ -399,20 +407,9 @@ object SqliteSourceSearchEngine {
     }
 
     private fun keysetPredicate(columns: List<String>): String =
-        columns.indices.joinToString(" OR ", prefix = "(", postfix = ")") { index ->
-            val equalPrefix = (0 until index).joinToString(" AND ") { prior -> "${columns[prior]} = ?" }
-            val greater = "${columns[index]} > ?"
-            if (equalPrefix.isEmpty()) greater else "($equalPrefix AND $greater)"
-        }
+        "(${columns.joinToString(", ")}) > (${columns.joinToString(", ") { "?" }})"
 
-    private fun keysetArguments(values: List<String>): Array<String> {
-        val args = ArrayList<String>()
-        values.indices.forEach { index ->
-            for (prior in 0 until index) args += values[prior]
-            args += values[index]
-        }
-        return args.toTypedArray()
-    }
+    private fun keysetArguments(values: List<String>): Array<String> = values.toTypedArray()
 
     private fun resolveRowIdAlias(reader: Reader, tableName: String): String {
         val sql = reader.query(
