@@ -177,6 +177,32 @@ class ExternalSqliteSourceRepository(
         return matches
     }
 
+    /**
+     * Re-opens an encrypted source after process restart. The passphrase is validated against
+     * the actual database and kept in memory only; it is never written to Room or preferences.
+     */
+    suspend fun unlockSource(id: Long, passphrase: String) {
+        require(passphrase.isNotEmpty()) { "كلمة المرور فارغة." }
+        val source = dao.getById(id) ?: throw IllegalArgumentException("مصدر قاعدة البيانات غير موجود.")
+        require(source.encrypted) { "قاعدة البيانات هذه غير مشفرة ولا تحتاج إلى كلمة مرور." }
+        val file = File(source.filePath)
+        require(file.isFile && file.canRead()) { "ملف قاعدة البيانات المسجل غير موجود؛ أعد ربطه." }
+        // Opening the schema and reading its indexes validates SQLCipher authentication.
+        val columns = SqliteSourceSearchEngine.inspectTableColumns(file, source.tableName, passphrase)
+        require(source.nameColumn in columns && source.phoneColumn in columns) {
+            "مخطط قاعدة البيانات لا يطابق الإعدادات المسجلة."
+        }
+        val indexes = SqliteSourceSearchEngine.inspectIndexes(file, source.tableName, passphrase)
+        require(indexes.any { it.columns.firstOrNull() == source.phoneColumn }) {
+            "لا يوجد فهرس يبدأ بعمود الرقم؛ لن يتم تفعيل البحث الذي قد يمسح كامل الجدول."
+        }
+        unlockedPassphrases[id] = passphrase
+    }
+
+    fun lockSource(id: Long) {
+        unlockedPassphrases.remove(id)
+    }
+
     suspend fun setEnabled(id: Long, enabled: Boolean) = dao.setEnabled(id, enabled)
 
     suspend fun remove(id: Long) {
