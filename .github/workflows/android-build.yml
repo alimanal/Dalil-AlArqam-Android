@@ -126,6 +126,28 @@ jobs:
           set -euo pipefail
           gradle --no-daemon --stacktrace testDebugUnitTest --tests '*SqliteScaleBenchmarkTests'
 
+      - name: Report 20-million-row SQLite benchmark metrics
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[sqlite-scale-20m]')
+        shell: bash
+        run: |
+          set -euo pipefail
+          report="$(find app/build/test-results/testDebugUnitTest -type f -name '*SqliteScaleBenchmarkTests*.xml' -print -quit)"
+          test -n "$report"
+          python3 - "$report" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+          report = sys.argv[1]
+          root = ET.parse(report).getroot()
+          print("SQLite benchmark test result:", root.attrib)
+          output = root.findtext("system-out") or ""
+          for line in output.splitlines():
+              if "DALEEL_SQLITE_SCALE" in line:
+                  print(line.strip())
+                  break
+          else:
+              raise SystemExit("Benchmark metric line missing from JUnit XML")
+          PY
+
       - name: Verify merged manifest permissions and CallScreening registration
         shell: bash
         run: |
