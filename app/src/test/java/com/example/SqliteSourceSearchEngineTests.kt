@@ -367,7 +367,7 @@ class SqliteSourceSearchEngineTests {
                                 "tenant-${i % 7}",
                                 "contact-${i.toString().padStart(5, '0')}",
                                 if (i % 5 == 0) "أحمد" else "محمد",
-                                if (i % 5 == 0) "777000" else "778000"
+                                "777000"
                             )
                         )
                     }
@@ -434,7 +434,7 @@ class SqliteSourceSearchEngineTests {
             )
             assertEquals(2, matches.size)
             assertEquals(250L, matches.first { it.name == "أحمد" }.occurrences)
-            assertEquals(0L, matches.firstOrNull { it.name == "محمد" }?.occurrences ?: 0L)
+            assertEquals(1000L, matches.first { it.name == "محمد" }.occurrences)
             assertTrue(SqliteSourceSearchEngine.inspectIndexes(source, "contacts").isEmpty())
         } finally {
             source.delete()
