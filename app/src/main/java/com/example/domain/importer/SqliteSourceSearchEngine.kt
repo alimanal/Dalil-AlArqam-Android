@@ -95,7 +95,15 @@ object SqliteSourceSearchEngine {
         tableName: String,
         valueColumn: String,
         passphrase: String? = null
-    ): IndexBuildScanner = IndexBuildScanner(openReader(file, passphrase), tableName, valueColumn)
+    ): IndexBuildScanner {
+        val reader = openReader(file, passphrase)
+        return try {
+            IndexBuildScanner(reader, tableName, valueColumn)
+        } catch (error: Throwable) {
+            reader.close()
+            throw error
+        }
+    }
 
     fun readIndexBuildPage(
         file: File,
@@ -178,6 +186,7 @@ object SqliteSourceSearchEngine {
         require(queryText.isNotEmpty())
         require(limit in 1..500)
         require(sidecarFile.isFile && sidecarFile.canRead()) { "الفهرس المساعد غير موجود." }
+        val lookupKey = queryText.trim()
         return withReader(file, passphrase) { reader ->
             val rowId = resolveRowIdAlias(reader, tableName)
             val table = quoteIdentifier(tableName)
@@ -190,7 +199,7 @@ object SqliteSourceSearchEngine {
                 val plan = mutableListOf<String>()
                 indexDb.rawQuery(
                     "EXPLAIN QUERY PLAN SELECT source_rowid FROM phone_row_index WHERE phone = ? AND source_rowid > ? ORDER BY source_rowid LIMIT $AUX_LOOKUP_BATCH",
-                    arrayOf(queryText, "0")
+                    arrayOf(lookupKey, "0")
                 ).use { cursor ->
                     val detail = cursor.getColumnIndex("detail")
                     while (cursor.moveToNext()) plan += cursor.getString(detail).orEmpty()
@@ -203,7 +212,7 @@ object SqliteSourceSearchEngine {
                     val ids = ArrayList<Long>(AUX_LOOKUP_BATCH)
                     indexDb.rawQuery(
                         "SELECT source_rowid FROM phone_row_index WHERE phone = ? AND source_rowid > ? ORDER BY source_rowid LIMIT $AUX_LOOKUP_BATCH",
-                        arrayOf(queryText, after.toString())
+                        arrayOf(lookupKey, after.toString())
                     ).use { cursor ->
                         while (cursor.moveToNext()) ids += cursor.getLong(0)
                     }
