@@ -1,6 +1,7 @@
 package com.example.domain.search
 
 import com.example.data.db.dao.DirectoryDao
+import com.example.domain.importer.ExternalSqliteSourceRepository
 import com.example.data.db.dao.ExceptionDao
 import com.example.data.db.model.CallerLookupResult
 import com.example.data.db.model.DirectoryEntryWithDetails
@@ -35,7 +36,8 @@ data class SearchResponse(
 
 class SearchEngine(
     private val directoryDao: DirectoryDao,
-    private val exceptionDao: ExceptionDao
+    private val exceptionDao: ExceptionDao,
+    private val externalSqliteSources: ExternalSqliteSourceRepository? = null
 ) {
     suspend fun search(
         query: String,
@@ -270,15 +272,52 @@ class SearchEngine(
             )
         }
 
-        val names = if (normPhone.isNotEmpty() || natDigits.isNotEmpty()) {
+        val localNames = if (normPhone.isNotEmpty() || natDigits.isNotEmpty()) {
             directoryDao.lookupCallerNamesByPhone(normPhone, natDigits)
         } else {
             emptyList()
         }
 
-        // The grouped name query counts all matching rows; reuse it instead of
-        // issuing a second COUNT(*) query for every incoming/outgoing call.
-        val totalEntries = names.sumOf { it.occurrenceCount }
+        // External SQLite records are aggregated inside their own indexed source files.
+        // Only exact matches are queried; no source-wide scan or row materialization occurs.
+        val externalMatches = if (normPhone.isNotEmpty() || natDigits.isNotEmpty()) {
+            runCatching {
+                externalSqliteSources?.lookupEnabledExactPhone(listOf(natDigits, normPhone))
+                    .orEmpty()
+            }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+        val externalNames = externalMatches.map { match ->
+            val rawName = match.name.ifBlank { "بدون اسم" }
+            val normalizedName = ArabicNormalizer.normalizeAndCondense(rawName).first.ifBlank { "بدون اسم" }
+            NameFrequency(
+                rawName = rawName,
+                normalizedName = normalizedName,
+                occurrenceCount = match.occurrences.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                sourcesSummary = match.sourceName,
+                categoryName = null
+            )
+        }
+
+        val names = (localNames + externalNames)
+            .groupBy { it.normalizedName }
+            .map { (_, group) ->
+                val representative = group.maxByOrNull { it.occurrenceCount } ?: group.first()
+                NameFrequency(
+                    rawName = representative.rawName,
+                    normalizedName = representative.normalizedName,
+                    occurrenceCount = group.sumOf { it.occurrenceCount.toLong() }
+                        .coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                    sourcesSummary = group.flatMap { it.sourcesSummary.split("، ") }
+                        .filter { it.isNotBlank() }.distinct().joinToString("، "),
+                    categoryName = group.firstNotNullOfOrNull { it.categoryName }
+                )
+            }
+            .sortedWith(compareByDescending<NameFrequency> { it.occurrenceCount }.thenBy { it.rawName })
+
+        val totalEntries = names.sumOf { it.occurrenceCount.toLong() }
+            .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 
         return CallerLookupResult(
             queriedRawNumber = rawNumber,
