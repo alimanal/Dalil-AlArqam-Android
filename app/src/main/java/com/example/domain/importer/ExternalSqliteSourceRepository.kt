@@ -268,8 +268,11 @@ class ExternalSqliteSourceRepository(
         check(indexDirectory.isDirectory || indexDirectory.mkdirs()) {
             "تعذر إنشاء مجلد الفهرس المساعد."
         }
-        dao.updateIndexingState(sourceId, "AUXILIARY_INDEXING", source.lastIndexedRowId, null)
-        var checkpoint = source.lastIndexedRowId
+        // A checkpoint is valid only while its sidecar file still exists. If the sidecar
+        // was removed (for example after storage cleanup), restart from the beginning rather
+        // than marking a newly-created empty index as complete.
+        var checkpoint = checkpointForExistingIndex(sidecar.isFile, source.lastIndexedRowId)
+        dao.updateIndexingState(sourceId, "AUXILIARY_INDEXING", checkpoint, null)
         try {
             ensureAuxiliaryIndexSpace(indexDirectory, emptyList())
             SqliteSourceSearchEngine.openIndexBuildScanner(
@@ -356,6 +359,9 @@ class ExternalSqliteSourceRepository(
     suspend fun enabledSources() = dao.getEnabled()
 
     companion object {
+        internal fun checkpointForExistingIndex(sidecarExists: Boolean, savedCheckpoint: Long?): Long? =
+            if (sidecarExists) savedCheckpoint else null
+
         private const val AUXILIARY_INDEX_BATCH_SIZE = 1000
         private const val MIN_FREE_SPACE_AFTER_INDEX_BYTES = 128L * 1024L * 1024L
     }
