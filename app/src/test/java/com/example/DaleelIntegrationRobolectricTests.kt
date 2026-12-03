@@ -194,7 +194,7 @@ class DaleelIntegrationRobolectricTests {
             appContext = context,
             filesDir = tempFolder.root
         )
-        externalSources.registerStagedFile(
+        val registration = externalSources.registerStagedFile(
             stagedFile = externalFile,
             contentHash = "external-fixture-content-hash",
             sizeBytes = externalFile.length(),
