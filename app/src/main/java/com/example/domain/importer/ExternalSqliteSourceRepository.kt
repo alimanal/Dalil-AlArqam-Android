@@ -85,7 +85,7 @@ class ExternalSqliteSourceRepository(
             if (existing != null) {
                 store.delete(stagedFile)
                 if (!passphrase.isNullOrEmpty()) unlockedPassphrases[existing.id] = passphrase
-                if (existing.indexingState != "AUXILIARY_READY" || !auxiliaryIndexFile(existing.id).isFile) scheduleAuxiliaryIndex(existing.id)
+                if (indexes.none { it.columns.firstOrNull() == phoneColumn }) scheduleAuxiliaryIndex(existing.id)
                 return Registration(existing, indexes, true)
             }
             val source = ExternalSqliteSourceEntity(
@@ -97,7 +97,7 @@ class ExternalSqliteSourceRepository(
                 nameColumn = nameColumn,
                 phoneColumn = phoneColumn,
                 encrypted = !passphrase.isNullOrEmpty(),
-                indexingState = "INDEX_REQUIRED",
+                indexingState = if (indexes.any { it.columns.firstOrNull() == phoneColumn }) "READY" else "INDEX_REQUIRED",
                 lastVerifiedAt = System.currentTimeMillis()
             )
             val id = dao.insert(source)
@@ -108,7 +108,7 @@ class ExternalSqliteSourceRepository(
                 return Registration(duplicate, indexes, true)
             }
             if (!passphrase.isNullOrEmpty()) unlockedPassphrases[id] = passphrase
-            scheduleAuxiliaryIndex(id)
+            if (indexes.none { it.columns.firstOrNull() == phoneColumn }) scheduleAuxiliaryIndex(id)
             return Registration(source.copy(id = id), indexes, false)
         } catch (error: Throwable) {
             store.delete(stagedFile)
@@ -208,6 +208,10 @@ class ExternalSqliteSourceRepository(
                             passphrase = passphrase
                         )
                     } else {
+                        // Defer normalized sidecar construction until native exact lookup misses.
+                        if (hasPhoneIndex && source.indexingState == "READY") {
+                            dao.updateIndexingState(source.id, "INDEX_REQUIRED", source.lastIndexedRowId, source.lastIndexedKey, null)
+                        }
                         scheduleAuxiliaryIndex(source.id)
                         emptyList()
                     }
@@ -255,6 +259,9 @@ class ExternalSqliteSourceRepository(
                             passphrase = passphrase
                         )
                     } else {
+                        if (hasPhoneIndex && source.indexingState == "READY") {
+                            dao.updateIndexingState(source.id, "INDEX_REQUIRED", source.lastIndexedRowId, source.lastIndexedKey, null)
+                        }
                         scheduleAuxiliaryIndex(source.id)
                         emptyList()
                     }

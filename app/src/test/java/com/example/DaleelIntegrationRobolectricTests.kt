@@ -221,6 +221,41 @@ class DaleelIntegrationRobolectricTests {
     }
 
     @Test
+    fun `external normalized sidecar matches formatted Arabic Indic phone values`() = runBlocking {
+        val externalFile = tempFolder.newFile("formatted-external-directory.sqlite")
+        SQLiteDatabase.openOrCreateDatabase(externalFile, null).use { externalDb ->
+            externalDb.execSQL("CREATE TABLE contacts (name TEXT NOT NULL, phone TEXT NOT NULL)")
+            externalDb.execSQL("CREATE INDEX idx_contacts_phone ON contacts(phone)")
+            externalDb.execSQL(
+                "INSERT INTO contacts(name, phone) VALUES (?, ?)",
+                arrayOf("جهة برقم منسق", "+٩٦٧ ٧٧٧-١٢٣-٤٥٦")
+            )
+        }
+
+        val externalSources = ExternalSqliteSourceRepository(
+            contentResolver = context.contentResolver,
+            database = db,
+            appContext = context,
+            filesDir = tempFolder.root
+        )
+        val registration = externalSources.registerStagedFile(
+            stagedFile = externalFile,
+            contentHash = "formatted-external-fixture",
+            sizeBytes = externalFile.length(),
+            displayName = "قاعدة أرقام منسقة",
+            tableName = "contacts",
+            nameColumn = "name",
+            phoneColumn = "phone"
+        )
+        // Build explicitly in this test; production schedules it only after native exact lookup misses.
+        externalSources.buildAuxiliaryIndex(registration.source.id)
+
+        val engine = SearchEngine(db.directoryDao(), db.exceptionDao(), externalSources)
+        val response = engine.search("777123456", defaultRegion = "YE")
+        assertTrue(response.externalPhoneResults.any { it.name == "جهة برقم منسق" })
+    }
+
+    @Test
     fun `first owner setup uses fixed 6644 recovery code`() {
         val isolatedFiles = tempFolder.newFolder("security-fixed-recovery")
         val isolatedContext = object : ContextWrapper(context) {
