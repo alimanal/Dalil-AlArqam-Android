@@ -294,7 +294,7 @@ object SqliteSourceSearchEngine {
         ).use { c -> if (c.moveToFirst()) c.getString(0).orEmpty() else "" }
         require(sql.isNotEmpty()) { "جدول المصدر غير موجود: $tableName" }
         val columns = mutableSetOf<String>()
-        val primaryKeyColumns = mutableListOf<Pair<String, String>>()
+        val primaryKeyColumns = mutableListOf<Triple<Int, String, String>>()
         reader.query("PRAGMA table_info(${quoteIdentifier(tableName)})", null).use { c ->
             val nameIndex = c.getColumnIndexOrThrow("name")
             val typeIndex = c.getColumnIndexOrThrow("type")
@@ -303,7 +303,7 @@ object SqliteSourceSearchEngine {
                 val columnName = c.getString(nameIndex)
                 columns += columnName.lowercase()
                 if (c.getInt(primaryKeyIndex) > 0) {
-                    primaryKeyColumns += c.getInt(primaryKeyIndex) to columnName to c.getString(typeIndex).orEmpty()
+                    primaryKeyColumns += Triple(c.getInt(primaryKeyIndex), columnName, c.getString(typeIndex).orEmpty())
                 }
             }
         }
