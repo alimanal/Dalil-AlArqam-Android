@@ -297,20 +297,18 @@ class ExternalSqliteSourceRepository(
                         "id INTEGER PRIMARY KEY CHECK(id = 1), last_source_rowid INTEGER NOT NULL, " +
                         "last_source_key TEXT)"
                 )
-                if (checkpoint == null) {
-                    indexDb.execSQL(
-                        "INSERT OR IGNORE INTO index_state(id, last_source_rowid, last_source_key) VALUES (1, 0, NULL)"
-                    )
-                } else {
-                    // The sidecar transaction is authoritative if the process died after its commit
-                    // but before Room persisted the matching checkpoint.
-                    indexDb.rawQuery(
-                        "SELECT last_source_rowid, last_source_key FROM index_state WHERE id = 1", null
-                    ).use { cursor ->
-                        if (cursor.moveToFirst()) {
-                            checkpoint = cursor.getLong(0).takeIf { it > 0L }
-                            checkpointKey = if (cursor.isNull(1)) null else cursor.getString(1)
-                        }
+                indexDb.execSQL(
+                    "INSERT OR IGNORE INTO index_state(id, last_source_rowid, last_source_key) VALUES (1, ?, ?)",
+                    arrayOf<Any>(checkpoint ?: 0L, checkpointKey ?: "")
+                )
+                // The sidecar transaction is authoritative if the process died after its commit
+                // but before Room persisted the matching checkpoint.
+                indexDb.rawQuery(
+                    "SELECT last_source_rowid, last_source_key FROM index_state WHERE id = 1", null
+                ).use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        checkpoint = cursor.getLong(0).takeIf { it > 0L }
+                        checkpointKey = if (cursor.isNull(1)) null else cursor.getString(1)
                     }
                 }
                 var after = checkpoint
