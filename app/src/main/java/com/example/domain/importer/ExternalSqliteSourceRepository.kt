@@ -308,7 +308,7 @@ class ExternalSqliteSourceRepository(
                 ).use { cursor ->
                     if (cursor.moveToFirst()) {
                         checkpoint = cursor.getLong(0).takeIf { it > 0L }
-                        checkpointKey = if (cursor.isNull(1)) null else cursor.getString(1)
+                        checkpointKey = if (cursor.isNull(1) || cursor.getString(1).isEmpty()) null else cursor.getString(1)
                     }
                 }
                 var after = checkpoint
