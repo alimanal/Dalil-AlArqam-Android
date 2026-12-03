@@ -211,8 +211,9 @@ class DaleelIntegrationRobolectricTests {
         )
         val response = externalSearchEngine.search("+967 777 123 456", defaultRegion = "YE")
 
-        assertTrue(response.isPhoneQuery)
+        assertTrue("Expected a phone query, got isPhoneQuery=${response.isPhoneQuery}", response.isPhoneQuery)
         assertTrue(
+            "External result missing. results=${response.externalPhoneResults}; source=${db.externalSqliteSourceDao().getById(registration.source.id)}",
             response.externalPhoneResults.any {
                 it.name == "جهة من قاعدة خارجية" &&
                     it.sourceName == "قاعدة اختبار خارجية"

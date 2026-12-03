@@ -224,8 +224,13 @@ class ExternalSqliteSourceRepository(
                         )
                     }
                 }
-            } catch (_: Exception) {
-                // A failed source is isolated; other enabled databases remain searchable.
+            } catch (error: Exception) {
+                // Never hide source failures: persist a visible diagnostic while isolating
+                // this database so other enabled sources can still return results.
+                dao.updateIndexingState(
+                    source.id, "SEARCH_FAILED", source.lastIndexedRowId,
+                    source.lastIndexedKey, error.message?.take(500) ?: error.javaClass.simpleName
+                )
             }
         }
 
