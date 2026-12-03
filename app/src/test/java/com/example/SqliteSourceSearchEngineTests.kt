@@ -268,7 +268,7 @@ class SqliteSourceSearchEngineTests {
             assertEquals(275L, rows[0].occurrences)
             assertEquals(275L, rows[1].occurrences)
             assertEquals(setOf("محمد", "أحمد"), rows.map { it.name }.toSet())
-            assertEquals(originalIndexes, SqliteSourceSearchEngine.inspectIndexes(source, "contacts"))
+            assertTrue(SqliteSourceSearchEngine.inspectIndexes(source, "contacts").isEmpty())
         } finally {
             source.delete()
             sidecar.delete()
