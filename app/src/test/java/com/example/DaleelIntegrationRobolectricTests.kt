@@ -8,6 +8,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.db.DaleelDatabase
 import com.example.data.db.entity.DirectoryEntryEntity
 import com.example.data.db.entity.ImportSourceEntity
+import com.example.domain.importer.ExternalSqliteSourceRepository
 import com.example.domain.importer.ImportEngine
 import com.example.domain.importer.ImportSourceType
 import com.example.domain.importer.ParsedContactCandidate
@@ -169,6 +170,54 @@ class DaleelIntegrationRobolectricTests {
         val searchResp = searchEngine.search("عبد الرحمن")
         assertTrue(searchResp.individualResults.isNotEmpty())
         assertEquals("عبدالرحمن صالح", searchResp.individualResults.first().details.entry.rawName)
+    }
+
+    @Test
+    fun `normal phone search includes enabled external sqlite source records`() = runBlocking {
+        val externalFile = tempFolder.newFile("external-directory.sqlite")
+        SQLiteDatabase.openOrCreateDatabase(externalFile, null).use { externalDb ->
+            externalDb.execSQL(
+                "CREATE TABLE contacts (name TEXT NOT NULL, phone TEXT NOT NULL)"
+            )
+            externalDb.execSQL(
+                "CREATE INDEX idx_contacts_phone ON contacts(phone)"
+            )
+            externalDb.execSQL(
+                "INSERT INTO contacts(name, phone) VALUES (?, ?)",
+                arrayOf("جهة من قاعدة خارجية", "777123456")
+            )
+        }
+
+        val externalSources = ExternalSqliteSourceRepository(
+            contentResolver = context.contentResolver,
+            database = db,
+            appContext = context,
+            filesDir = tempFolder.root
+        )
+        externalSources.registerStagedFile(
+            stagedFile = externalFile,
+            contentHash = "external-fixture-content-hash",
+            sizeBytes = externalFile.length(),
+            displayName = "قاعدة اختبار خارجية",
+            tableName = "contacts",
+            nameColumn = "name",
+            phoneColumn = "phone"
+        )
+
+        val externalSearchEngine = SearchEngine(
+            db.directoryDao(),
+            db.exceptionDao(),
+            externalSources
+        )
+        val response = externalSearchEngine.search("+967 777 123 456", defaultRegion = "YE")
+
+        assertTrue(response.isPhoneQuery)
+        assertTrue(
+            response.externalPhoneResults.any {
+                it.name == "جهة من قاعدة خارجية" &&
+                    it.sourceName == "قاعدة اختبار خارجية"
+            }
+        )
     }
 
     @Test
