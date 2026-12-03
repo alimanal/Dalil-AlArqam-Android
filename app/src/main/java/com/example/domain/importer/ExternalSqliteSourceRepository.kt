@@ -212,11 +212,18 @@ class ExternalSqliteSourceRepository(
             "مخطط قاعدة البيانات لا يطابق الإعدادات المسجلة."
         }
         val indexes = SqliteSourceSearchEngine.inspectIndexes(file, source.tableName, passphrase)
-        require(indexes.any { it.columns.firstOrNull() == source.phoneColumn }) {
-            "لا يوجد فهرس يبدأ بعمود الرقم؛ لن يتم تفعيل البحث الذي قد يمسح كامل الجدول."
-        }
         unlockedPassphrases[id] = passphrase
-        if (indexes.none { it.columns.firstOrNull() == source.phoneColumn }) scheduleAuxiliaryIndex(id)
+        if (indexes.none { it.columns.firstOrNull() == source.phoneColumn }) {
+            dao.updateIndexingState(
+                id,
+                "INDEX_REQUIRED",
+                source.lastIndexedRowId,
+                "No usable leading index on phone column"
+            )
+            scheduleAuxiliaryIndex(id)
+        } else {
+            dao.updateIndexingState(id, "READY", source.lastIndexedRowId, null)
+        }
     }
 
     fun lockSource(id: Long) {
