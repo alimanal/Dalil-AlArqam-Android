@@ -296,7 +296,7 @@ class ExternalSqliteSourceRepository(
                     if (batch.size < AUXILIARY_INDEX_BATCH_SIZE) break
                 }
             }
-            dao.updateIndexingState(sourceId, "AUXILIARY_READY", after, null)
+            dao.updateIndexingState(sourceId, "AUXILIARY_READY", checkpoint, null)
         } catch (error: Throwable) {
             dao.updateIndexingState(sourceId, "AUXILIARY_FAILED", checkpoint, error.message?.take(500))
             throw error
