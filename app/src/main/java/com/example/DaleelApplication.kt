@@ -45,6 +45,7 @@ class AppContainer(
         ExternalSqliteSourceRepository(
             contentResolver = context.applicationContext.contentResolver,
             database = databaseManager.getDatabase(),
+            appContext = context.applicationContext,
             filesDir = context.applicationContext.filesDir
         )
     }
