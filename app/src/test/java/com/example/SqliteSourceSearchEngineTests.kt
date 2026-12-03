@@ -68,6 +68,31 @@ class SqliteSourceSearchEngineTests {
             assertEquals(40, second.rows.size)
             assertTrue(second.rows.first().rowId > first.rows.last().rowId)
             assertTrue(first.rows.none { it.rowId in second.rows.map { row -> row.rowId } })
+
+            val third = SqliteSourceSearchEngine.searchPage(
+                file = file,
+                tableName = "contacts",
+                nameColumn = "name",
+                valueColumn = "phone",
+                queryText = "777123456",
+                mode = SqliteSourceSearchEngine.MatchMode.EXACT,
+                afterRowId = second.nextAfterRowId,
+                pageSize = 40
+            )
+            assertEquals(20, third.rows.size)
+            assertEquals(null, third.nextAfterRowId)
+
+            val prefix = SqliteSourceSearchEngine.searchPage(
+                file = file,
+                tableName = "contacts",
+                nameColumn = "name",
+                valueColumn = "phone",
+                queryText = "77712",
+                mode = SqliteSourceSearchEngine.MatchMode.PREFIX,
+                pageSize = 100
+            )
+            assertEquals(100, prefix.rows.size)
+            assertTrue(prefix.usesIndex)
         } finally {
             file.delete()
         }
