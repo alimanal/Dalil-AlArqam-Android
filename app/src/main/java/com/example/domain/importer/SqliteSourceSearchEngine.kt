@@ -315,7 +315,11 @@ object SqliteSourceSearchEngine {
             return quoteIdentifier(orderedPrimaryKey.single().second)
         }
         return listOf("rowid", "_rowid_", "oid").firstOrNull { it !in columns }?.let(::quoteIdentifier)
-            ?: throw IllegalArgumentException("أسماء أعمدة الجدول تحجب جميع معرّفات rowid؛ يلزم فهرس مساعد.")
+            ?: primaryKeyColumns.singleOrNull()
+                ?.takeIf { it.third.trim().equals("INTEGER", true) }
+                ?.second
+                ?.let(::quoteIdentifier)
+            ?: throw IllegalArgumentException("أسماء أعمدة الجدول تحجب جميع معرّفات rowid ولا يوجد مفتاح INTEGER أحادي يمكن استخدامه؛ يلزم اختيار مصدر آخر أو دعم مفتاح مخصص.")
     }
 
     private fun prefixUpperBound(prefix: String): String? {
