@@ -53,6 +53,40 @@ object SqliteSourceSearchEngine {
             result
         }
 
+    data class IndexBuildRow(val rowId: Long, val phoneValue: String?)
+
+    /**
+     * Reads a bounded sequential batch for constructing a sidecar index.
+     * Used only when the source has no suitable phone index. The source remains read-only.
+     */
+    fun readIndexBuildPage(
+        file: File,
+        tableName: String,
+        valueColumn: String,
+        afterRowId: Long?,
+        pageSize: Int = 1000,
+        passphrase: String? = null
+    ): List<IndexBuildRow> {
+        require(pageSize in 1..5000)
+        return withReader(file, passphrase) { reader ->
+            val rowId = resolveRowIdAlias(reader, tableName)
+            val table = quoteIdentifier(tableName)
+            val value = quoteIdentifier(valueColumn)
+            val where = if (afterRowId == null) "" else " WHERE $rowId > ?"
+            val args = if (afterRowId == null) null else arrayOf(afterRowId.toString())
+            val sql = "SELECT $rowId AS __daleel_rowid, $value FROM $table$where ORDER BY $rowId LIMIT $pageSize"
+            val rows = ArrayList<IndexBuildRow>(pageSize)
+            reader.query(sql, args).use { cursor ->
+                val rowIndex = cursor.getColumnIndexOrThrow("__daleel_rowid")
+                while (cursor.moveToNext()) {
+                    rows += IndexBuildRow(cursor.getLong(rowIndex),
+                        if (cursor.isNull(1)) null else cursor.getString(1))
+                }
+            }
+            rows
+        }
+    }
+
     data class SourceNameFrequency(val name: String, val occurrences: Long)
 
     /**
