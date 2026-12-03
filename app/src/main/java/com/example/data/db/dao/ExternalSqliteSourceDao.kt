@@ -31,8 +31,8 @@ interface ExternalSqliteSourceDao {
     @Query("UPDATE external_sqlite_sources SET enabled = :enabled WHERE id = :id")
     suspend fun setEnabled(id: Long, enabled: Boolean)
 
-    @Query("UPDATE external_sqlite_sources SET indexingState = :state, lastIndexedRowId = :lastRowId, lastError = :error WHERE id = :id")
-    suspend fun updateIndexingState(id: Long, state: String, lastRowId: Long?, error: String?)
+    @Query("UPDATE external_sqlite_sources SET indexingState = :state, lastIndexedRowId = :lastRowId, lastIndexedKey = :lastKey, lastError = :error WHERE id = :id")
+    suspend fun updateIndexingState(id: Long, state: String, lastRowId: Long?, lastKey: String?, error: String?)
 
     @Query("DELETE FROM external_sqlite_sources WHERE id = :id")
     suspend fun deleteById(id: Long)
