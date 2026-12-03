@@ -1,10 +1,12 @@
 package com.example
 
+import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.example.domain.importer.SqliteSourceSearchEngine
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -377,11 +379,12 @@ class SqliteSourceSearchEngineTests {
                 }
             }
 
-            val firstCheckpoint: SqliteSourceSearchEngine.IndexBuildRow
-            SqliteSourceSearchEngine.openIndexBuildScanner(source, "contacts", "phone").use { scanner ->
+            val firstCheckpoint = SqliteSourceSearchEngine.openIndexBuildScanner(
+                source, "contacts", "phone"
+            ).use { scanner ->
                 val first = scanner.nextPage(null, 300)
                 assertEquals(300, first.size)
-                firstCheckpoint = first.last()
+                first.last()
             }
             val resumedRows = SqliteSourceSearchEngine.openIndexBuildScanner(
                 source, "contacts", "phone"
