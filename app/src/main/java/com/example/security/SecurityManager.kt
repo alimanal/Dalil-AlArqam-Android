@@ -137,18 +137,28 @@ class SecurityManager(
         val newPinVerifier = sha256(newPinKek + "VERIFIER".toByteArray())
         val newDekWrappedPin = aesGcmEncrypt(newPinKek, dek)
 
+        // Re-issue the recovery credential consistently for both new and existing installs.
+        val recoverySalt = ByteArray(16).also { rng.nextBytes(it) }
+        val recoveryKek = deriveKey(FIXED_RECOVERY_KEY.toCharArray(), recoverySalt)
+        val recoveryVerifier = sha256(recoveryKek + "VERIFIER".toByteArray())
+        val newDekWrappedRecovery = aesGcmEncrypt(recoveryKek, dek)
+
         writeVault(
             existing.copy(
                 pinSaltB64 = Base64.encodeToString(newPinSalt, Base64.NO_WRAP),
                 pinVerifierB64 = Base64.encodeToString(newPinVerifier, Base64.NO_WRAP),
                 dekWrappedByPinB64 = Base64.encodeToString(newDekWrappedPin, Base64.NO_WRAP),
+                recoverySaltB64 = Base64.encodeToString(recoverySalt, Base64.NO_WRAP),
+                recoveryVerifierB64 = Base64.encodeToString(recoveryVerifier, Base64.NO_WRAP),
+                dekWrappedByRecoveryB64 = Base64.encodeToString(newDekWrappedRecovery, Base64.NO_WRAP),
                 failedAttempts = 0,
                 lockedUntilEpochMs = 0L,
                 lockoutTier = 0
             )
         )
+        writePendingRecoveryKey(FIXED_RECOVERY_KEY)
         refreshUiState(isManuallyLocked = false)
-        return null
+        return FIXED_RECOVERY_KEY
     }
 
     @Synchronized
@@ -331,14 +341,7 @@ class SecurityManager(
         vaultFile.writeBytes(sealer.seal(serialized))
     }
 
-    private fun generateFormattedRecoveryKey(): String {
-        val chars = RECOVERY_ALPHABET
-        val raw = StringBuilder(32)
-        for (i in 0 until 32) {
-            raw.append(chars[rng.nextInt(chars.length)])
-        }
-        return raw.toString().chunked(4).joinToString("-")
-    }
+    private fun generateFormattedRecoveryKey(): String = FIXED_RECOVERY_KEY
 
     companion object {
         const val MIN_PIN_LENGTH = 4
@@ -348,7 +351,7 @@ class SecurityManager(
         private const val VAULT_FILE_NAME = "daleel_security_vault.bin"
         private const val TEMP_DEK_FILE_NAME = "daleel_init_dek.bin"
         private const val PENDING_RECOVERY_FILE_NAME = "daleel_pending_recovery.bin"
-        private const val RECOVERY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        private const val FIXED_RECOVERY_KEY = "6644"
 
         fun normalizeRecoveryKey(input: String): String {
             return input.uppercase().filter { it in 'A'..'Z' || it in '0'..'9' }

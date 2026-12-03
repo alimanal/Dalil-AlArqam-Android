@@ -67,6 +67,7 @@ import com.example.caller.CallerPermissionsStatus
 import com.example.data.db.model.DatabaseStats
 import com.example.domain.normalization.ArabicNormalizer
 import com.example.domain.normalization.PhoneNormalizer
+import com.example.domain.search.ExternalPhoneSearchResult
 import com.example.domain.search.GroupedPhoneResult
 import com.example.domain.search.SearchResponse
 import com.example.domain.search.SearchResultItem
@@ -536,7 +537,8 @@ fun SearchScreen(
                 onAction = onNavigateToImport
             )
         } else {
-            val count = if (groupedMode) response.groupedByPhone.size else response.individualResults.size
+            val count = (if (groupedMode) response.groupedByPhone.size else response.individualResults.size) +
+                response.externalPhoneResults.size
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -573,6 +575,22 @@ fun SearchScreen(
                     contentPadding = PaddingValues(bottom = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(11.dp)
                 ) {
+                    if (response.externalPhoneResults.isNotEmpty()) {
+                        item {
+                            Text(
+                                "نتائج من قواعد SQLite الخارجية",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        items(
+                            response.externalPhoneResults,
+                            key = { "${it.sourceName}|${it.phone}|${it.name}" }
+                        ) { match ->
+                            ExternalPhoneSearchCard(match)
+                        }
+                    }
                     if (groupedMode) {
                         items(response.groupedByPhone, key = { it.normalizedPhone }) { group ->
                             GroupedPhoneCard(
@@ -598,6 +616,38 @@ fun SearchScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ExternalPhoneSearchCard(match: ExternalPhoneSearchResult) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+        )
+    ) {
+        Column(
+            modifier = Modifier.padding(15.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Text(
+                match.name.ifBlank { "بدون اسم" },
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                match.phone,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                "المصدر: ${match.sourceName} • مرات الظهور: ${match.occurrences}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

@@ -26,12 +26,20 @@ data class GroupedPhoneResult(
     val bestScore: Double
 )
 
+data class ExternalPhoneSearchResult(
+    val name: String,
+    val phone: String,
+    val occurrences: Long,
+    val sourceName: String
+)
+
 data class SearchResponse(
     val query: String,
     val isPhoneQuery: Boolean,
     val individualResults: List<SearchResultItem>,
     val groupedByPhone: List<GroupedPhoneResult>,
-    val elapsedMillis: Long
+    val elapsedMillis: Long,
+    val externalPhoneResults: List<ExternalPhoneSearchResult> = emptyList()
 )
 
 class SearchEngine(
@@ -63,6 +71,28 @@ class SearchEngine(
             searchByNameQuery(trimmed, limit)
         }
 
+        // External SQLite sources are part of the normal search screen, not caller-ID only.
+        // The repository uses an existing source index or its resumable sidecar and never
+        // materializes the entire external database in Room or memory.
+        val externalPhoneResults = if (isPhone && externalSqliteSources != null) {
+            runCatching {
+                val normalized = PhoneNormalizer.normalize(trimmed, defaultRegion)
+                externalSqliteSources.searchEnabledPhone(
+                    PhoneNormalizer.externalLookupKeys(trimmed, normalized),
+                    limit = limit.coerceIn(1, 250)
+                )
+            }.getOrDefault(emptyList()).map { match ->
+                ExternalPhoneSearchResult(
+                    name = match.name,
+                    phone = match.phone,
+                    occurrences = match.occurrences,
+                    sourceName = match.sourceName
+                )
+            }
+        } else {
+            emptyList()
+        }
+
         val grouped = buildGroupedByPhone(scoredResults)
         val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
         return SearchResponse(
@@ -70,7 +100,8 @@ class SearchEngine(
             isPhoneQuery = isPhone,
             individualResults = scoredResults,
             groupedByPhone = grouped,
-            elapsedMillis = elapsedMs
+            elapsedMillis = elapsedMs,
+            externalPhoneResults = externalPhoneResults
         )
     }
 

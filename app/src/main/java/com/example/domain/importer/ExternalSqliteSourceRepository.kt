@@ -152,6 +152,89 @@ class ExternalSqliteSourceRepository(
         val sourceName: String
     )
 
+    data class ExternalPhoneMatch(
+        val name: String,
+        val phone: String,
+        val occurrences: Long,
+        val sourceName: String
+    )
+
+    /**
+     * Search enabled external sources by exact phone variants. A native phone index is used
+     * when present; otherwise the resumable sidecar is queried. Full table scans are forbidden.
+     */
+    suspend fun searchEnabledPhone(
+        queries: List<String>,
+        limit: Int = 100
+    ): List<ExternalPhoneMatch> {
+        require(limit in 1..500)
+        val distinctQueries = queries.filter { it.isNotBlank() }.distinct()
+        if (distinctQueries.isEmpty()) return emptyList()
+
+        val matches = mutableListOf<ExternalPhoneMatch>()
+        dao.getEnabled().forEach sourceLoop@{ source ->
+            val passphrase = unlockedPassphrases[source.id]
+            if (source.encrypted && passphrase.isNullOrEmpty()) return@sourceLoop
+
+            try {
+                val sourceFile = File(source.filePath)
+                if (!sourceFile.isFile || !sourceFile.canRead()) return@sourceLoop
+
+                val indexes = SqliteSourceSearchEngine.inspectIndexes(
+                    sourceFile, source.tableName, passphrase
+                )
+                val hasPhoneIndex = indexes.any { it.columns.firstOrNull() == source.phoneColumn }
+                val sidecar = auxiliaryIndexFile(source.id)
+                val hasReadySidecar = source.indexingState == "AUXILIARY_READY" && sidecar.isFile
+
+                if (!hasPhoneIndex && !hasReadySidecar) {
+                    if (source.indexingState == "INDEX_REQUIRED" ||
+                        (source.indexingState == "AUXILIARY_READY" && !sidecar.isFile)
+                    ) scheduleAuxiliaryIndex(source.id)
+                    return@sourceLoop
+                }
+
+                for (query in distinctQueries) {
+                    if (matches.size >= limit) break
+                    val rows = if (hasPhoneIndex) {
+                        SqliteSourceSearchEngine.exactNameFrequencies(
+                            file = sourceFile,
+                            tableName = source.tableName,
+                            nameColumn = source.nameColumn,
+                            valueColumn = source.phoneColumn,
+                            queryText = query,
+                            limit = limit,
+                            passphrase = passphrase,
+                            requireIndex = true
+                        )
+                    } else {
+                        SqliteSourceSearchEngine.exactNameFrequenciesUsingAuxiliaryIndex(
+                            file = sourceFile,
+                            sidecarFile = sidecar,
+                            tableName = source.tableName,
+                            nameColumn = source.nameColumn,
+                            queryText = query,
+                            limit = limit,
+                            passphrase = passphrase
+                        )
+                    }
+                    rows.forEach { row ->
+                        matches += ExternalPhoneMatch(
+                            name = row.name.ifBlank { "بدون اسم" },
+                            phone = query,
+                            occurrences = row.occurrences,
+                            sourceName = source.displayName
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+                // A failed source is isolated; other enabled databases remain searchable.
+            }
+        }
+
+        return matches.distinctBy { "${it.sourceName}|${it.phone}|${it.name}" }.take(limit)
+    }
+
     /** Returns exact, index-backed name aggregates from all enabled, unlocked sources. */
     suspend fun lookupEnabledExactPhone(queries: List<String>): List<CallerNameMatch> {
         val distinctQueries = queries.filter { it.isNotBlank() }.distinct()

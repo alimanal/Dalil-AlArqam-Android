@@ -576,18 +576,28 @@ class ImportEngine(
             )
             insertedSourceId = sourceId
 
-            val chunkSize = 500
-            var processed = 0
-            for (chunk in preparedEntries.chunked(chunkSize)) {
-                requireImportPermission()
-                if (cancelFlag.get()) throw CancellationException("تم إلغاء الاستيراد والتراجع الكامل")
-                coroutineContext.ensureActive()
+            val writableDb = database.openHelper.writableDatabase
+            val deferredSchema = deferDirectoryIndexesAndFts(writableDb)
+            val previousCacheSize = readPragmaInt(writableDb, "cache_size")
+            writableDb.execSQL("PRAGMA cache_size = -32768")
+            try {
+                var processed = 0
+                for (chunk in preparedEntries.chunked(SQLITE_IMPORT_BATCH_SIZE)) {
+                    requireImportPermission()
+                    if (cancelFlag.get()) throw CancellationException("تم إلغاء الاستيراد والتراجع الكامل")
+                    coroutineContext.ensureActive()
 
-                val boundChunk = chunk.map { it.copy(sourceId = sourceId) }
-                database.directoryDao().insertAll(boundChunk)
-                processed += boundChunk.size
-                onProgress(processed, total)
+                    val boundChunk = chunk.map { it.copy(sourceId = sourceId) }
+                    boundChunk.chunked(SQLITE_MULTI_ROW_INSERT_SIZE).forEach { insertChunk ->
+                        insertDirectoryEntriesBulk(writableDb, insertChunk)
+                    }
+                    processed += boundChunk.size
+                    onProgress(processed, total)
+                }
+            } finally {
+                writableDb.execSQL("PRAGMA cache_size = $previousCacheSize")
             }
+            restoreDirectoryIndexesAndFts(writableDb, deferredSchema)
             requireImportPermission()
         }
 
