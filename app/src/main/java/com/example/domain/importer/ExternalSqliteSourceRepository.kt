@@ -171,8 +171,10 @@ class ExternalSqliteSourceRepository(
                         )
                     } else {
                         val sidecar = auxiliaryIndexFile(source.id)
-                        if (!sidecar.isFile) {
-                            scheduleAuxiliaryIndex(source.id)
+                        if (source.indexingState != "AUXILIARY_READY" || !sidecar.isFile) {
+                            if (source.indexingState == "INDEX_REQUIRED" ||
+                                (source.indexingState == "AUXILIARY_READY" && !sidecar.isFile)
+                            ) scheduleAuxiliaryIndex(source.id)
                             return@forEach
                         }
                         SqliteSourceSearchEngine.exactNameFrequenciesUsingAuxiliaryIndex(
