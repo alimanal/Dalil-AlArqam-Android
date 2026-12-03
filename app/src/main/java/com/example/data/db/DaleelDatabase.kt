@@ -28,7 +28,7 @@ import com.example.data.db.entity.ImportSourceEntity
         AppMetaEntity::class,
         ExternalSqliteSourceEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 abstract class DaleelDatabase : RoomDatabase() {
@@ -64,7 +64,13 @@ abstract class DaleelDatabase : RoomDatabase() {
             }
         }
 
-        val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2)
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE external_sqlite_sources ADD COLUMN lastIndexedKey TEXT")
+            }
+        }
+
+        val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
 
         val SEED_CALLBACK = object : Callback() {
             override fun onCreate(db: SupportSQLiteDatabase) {
