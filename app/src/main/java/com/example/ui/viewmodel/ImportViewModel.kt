@@ -20,6 +20,7 @@ import com.example.domain.importer.ReimportDiffReport
 import com.example.domain.importer.SheetColumnMapping
 import com.example.domain.importer.SpreadsheetImporter
 import com.example.domain.importer.SqliteDbImporter
+import com.example.domain.importer.SqliteSourceFileStore
 import com.example.domain.importer.SqliteDbInspectionException
 import com.example.domain.importer.SqliteMappingConfig
 import com.example.domain.importer.SqliteTableInfo
@@ -84,6 +85,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     private val importEngine = app.container.importEngine
     private val prefs = app.container.preferences
     private val userAccounts = app.container.userAccounts
+    private val sqliteSourceFileStore = SqliteSourceFileStore(app.contentResolver, app.filesDir)
 
     private val _sheetState = MutableStateFlow(SpreadsheetImportUiState())
     val sheetState: StateFlow<SpreadsheetImportUiState> = _sheetState.asStateFlow()
@@ -692,7 +694,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun cleanupDbTempFile() {
-        stagedDbFile?.let { runCatching { it.delete() } }
+        stagedDbFile?.let { file -> runCatching { sqliteSourceFileStore.delete(file) } }
         stagedDbFile = null
         activeDbSource = null
     }
@@ -708,50 +710,13 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             runCatching { Os.fstat(descriptor.fileDescriptor).st_size }.getOrDefault(-1L)
         } ?: throw IllegalStateException("تعذر فتح ملف قاعدة البيانات من منتقي الملفات")
 
-        return copyUriToStagingFile(uri, sourceSize)
-    }
-
-    private suspend fun copyUriToStagingFile(uri: Uri, knownSize: Long): OpenedSqliteSource {
-        val stagingDir = File(app.filesDir, "sqlite_import_staging").apply { mkdirs() }
-        val available = stagingDir.usableSpace
-        if (knownSize > 0L && knownSize + MIN_FREE_SPACE_AFTER_STAGING_BYTES > available) {
-            throw IllegalStateException(
-                "مساحة التخزين غير كافية لفتح قاعدة البيانات بأمان. حجم الملف ${formatSize(knownSize)} والمساحة المتاحة ${formatSize(available)}. لم يتم نسخ الملف أو تعديل المصدر."
+        val staged = sqliteSourceFileStore.stage(uri, expectedSizeBytes = sourceSize) { copied ->
+            _dbState.value = _dbState.value.copy(
+                infoMessage = "تجهيز نسخة آمنة من قاعدة البيانات: ${formatSize(copied)}"
             )
         }
-
-        val outFile = File.createTempFile("daleel_sqlite_", ".db", stagingDir)
-        try {
-            val digest = MessageDigest.getInstance("SHA-256")
-            val input = app.contentResolver.openInputStream(uri)
-                ?: throw IllegalStateException("تعذر قراءة الملف المحدد")
-            input.use { source ->
-                outFile.outputStream().buffered(256 * 1024).use { output ->
-                    val buffer = ByteArray(256 * 1024)
-                    while (true) {
-                        coroutineContext.ensureActive()
-                        val count = source.read(buffer)
-                        if (count < 0) break
-                        if (count == 0) continue
-                        val remainingSpace = outFile.usableSpace
-                        if (remainingSpace < count.toLong() + MIN_FREE_SPACE_AFTER_STAGING_BYTES) {
-                            throw IllegalStateException(
-                                "نفدت المساحة الآمنة أثناء تجهيز قاعدة البيانات. أُوقف النسخ قبل اكتماله، ولم يتم تعديل الملف الأصلي."
-                            )
-                        }
-                        digest.update(buffer, 0, count)
-                        output.write(buffer, 0, count)
-                    }
-                    output.flush()
-                }
-            }
-            stagedDbFile = outFile
-            val hash = digest.digest().joinToString("") { "%02x".format(it) }
-            return OpenedSqliteSource(outFile, hash, outFile.length())
-        } catch (e: Exception) {
-            outFile.delete()
-            throw e
-        }
+        stagedDbFile = staged.file
+        return OpenedSqliteSource(staged.file, staged.sha256, staged.sizeBytes)
     }
 
     private fun formatSize(bytes: Long): String {
