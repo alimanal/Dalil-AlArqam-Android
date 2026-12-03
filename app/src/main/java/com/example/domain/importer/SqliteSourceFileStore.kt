@@ -101,6 +101,6 @@ class SqliteSourceFileStore(
         private const val COPY_BUFFER_BYTES = 1024 * 1024
         private const val MIN_SQLITE_FILE_BYTES = 16L
         private const val SQLITE_HEADER_BYTES = 100
-        private val SQLITE_MAGIC = "SQLite format 3\\u0000".toByteArray(Charsets.US_ASCII)
+        private val SQLITE_MAGIC = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
     }
 }
