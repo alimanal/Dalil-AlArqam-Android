@@ -53,33 +53,78 @@ object SqliteSourceSearchEngine {
             result
         }
 
-    data class IndexBuildRow(val rowId: Long, val phoneValue: String?)
+    data class IndexBuildRow(
+        val rowId: Long,
+        val phoneValue: String?,
+        /** Opaque, lossless-enough textual primary-key token used for resumable sidecar scans. */
+        val sourceKey: String
+    )
+
+    private data class SourceKeySpec(
+        val rowIdExpression: String?,
+        val primaryKeyColumns: List<String>,
+        val primaryKeyTypes: List<String>
+    ) {
+        val usesRowId: Boolean get() = rowIdExpression != null
+    }
 
     /**
-     * Reads a bounded sequential batch for constructing a sidecar index.
-     * Used only when the source has no suitable phone index. The source remains read-only.
+     * Bounded keyset scanner. It supports ordinary rowid tables and WITHOUT ROWID tables
+     * with one or more TEXT/INTEGER/REAL/NUMERIC primary-key columns. BLOB keys are rejected
+     * explicitly because a textual cursor token cannot preserve their byte representation.
      */
     class IndexBuildScanner internal constructor(
         private val reader: Reader,
         tableName: String,
         valueColumn: String
     ) : AutoCloseable {
-        private val rowId = SqliteSourceSearchEngine.resolveRowIdAlias(reader, tableName)
+        private val spec = SqliteSourceSearchEngine.resolveSourceKeySpec(reader, tableName)
         private val table = SqliteSourceSearchEngine.quoteIdentifier(tableName)
         private val value = SqliteSourceSearchEngine.quoteIdentifier(valueColumn)
 
-        fun nextPage(afterRowId: Long?, pageSize: Int = 1000): List<IndexBuildRow> {
+        fun nextPage(
+            afterRowId: Long?,
+            pageSize: Int = 1000,
+            afterSourceKey: String? = null
+        ): List<IndexBuildRow> {
             require(pageSize in 1..5000)
-            val where = if (afterRowId == null) "" else " WHERE $rowId > ?"
-            val args = if (afterRowId == null) null else arrayOf(afterRowId.toString())
-            val sql = "SELECT $rowId AS __daleel_rowid, $value FROM $table$where ORDER BY $rowId LIMIT $pageSize"
             val rows = ArrayList<IndexBuildRow>(pageSize)
+            if (spec.usesRowId) {
+                val rowId = spec.rowIdExpression!!
+                val where = if (afterRowId == null) "" else " WHERE $rowId > ?"
+                val args = if (afterRowId == null) null else arrayOf(afterRowId.toString())
+                val sql = "SELECT $rowId AS __daleel_rowid, $value FROM $table$where ORDER BY $rowId LIMIT $pageSize"
+                reader.query(sql, args).use { cursor ->
+                    val rowIndex = cursor.getColumnIndexOrThrow("__daleel_rowid")
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getLong(rowIndex)
+                        rows += IndexBuildRow(id, if (cursor.isNull(1)) null else cursor.getString(1), "r:$id")
+                    }
+                }
+                return rows
+            }
+
+            val columns = spec.primaryKeyColumns.map(SqliteSourceSearchEngine::quoteIdentifier)
+            val afterValues = afterSourceKey?.let(SqliteSourceSearchEngine::decodeSourceKey)
+            require(afterValues == null || afterValues.size == columns.size) {
+                "نقطة استئناف المفتاح الأساسي لا تطابق مخطط الجدول."
+            }
+            val where = if (afterValues == null) "" else
+                " WHERE " + SqliteSourceSearchEngine.keysetPredicate(columns)
+            val args = afterValues?.let { SqliteSourceSearchEngine.keysetArguments(it) }
+            val projection = (columns + value).joinToString(", ")
+            val sql = "SELECT $projection FROM $table$where ORDER BY ${columns.joinToString(", ")} LIMIT $pageSize"
             reader.query(sql, args).use { cursor ->
-                val rowIndex = cursor.getColumnIndexOrThrow("__daleel_rowid")
+                var sequence = afterRowId ?: 0L
                 while (cursor.moveToNext()) {
+                    val keyValues = columns.indices.map { index ->
+                        if (cursor.isNull(index)) "" else cursor.getString(index).orEmpty()
+                    }
+                    sequence++
                     rows += IndexBuildRow(
-                        cursor.getLong(rowIndex),
-                        if (cursor.isNull(1)) null else cursor.getString(1)
+                        sequence,
+                        if (cursor.isNull(columns.size)) null else cursor.getString(columns.size),
+                        SqliteSourceSearchEngine.encodeSourceKey(keyValues)
                     )
                 }
             }
@@ -111,9 +156,10 @@ object SqliteSourceSearchEngine {
         valueColumn: String,
         afterRowId: Long?,
         pageSize: Int = 1000,
-        passphrase: String? = null
+        passphrase: String? = null,
+        afterSourceKey: String? = null
     ): List<IndexBuildRow> = openIndexBuildScanner(file, tableName, valueColumn, passphrase).use {
-        it.nextPage(afterRowId, pageSize)
+        it.nextPage(afterRowId, pageSize, afterSourceKey)
     }
 
     data class SourceNameFrequency(val name: String, val occurrences: Long)
@@ -286,6 +332,68 @@ object SqliteSourceSearchEngine {
             val rows = found.take(pageSize)
             SourceLookupPage(rows, if (more) rows.lastOrNull()?.rowId else null, plan, usesIndex)
         }
+    }
+
+    private fun resolveSourceKeySpec(reader: Reader, tableName: String): SourceKeySpec {
+        val createSql = reader.query(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name=? LIMIT 1",
+            arrayOf(tableName)
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0).orEmpty() else "" }
+        require(createSql.isNotEmpty()) { "جدول المصدر غير موجود: $tableName" }
+        val columns = mutableSetOf<String>()
+        val primaryKeys = mutableListOf<Triple<Int, String, String>>()
+        reader.query("PRAGMA table_info(${quoteIdentifier(tableName)})", null).use { cursor ->
+            val nameIndex = cursor.getColumnIndexOrThrow("name")
+            val typeIndex = cursor.getColumnIndexOrThrow("type")
+            val pkIndex = cursor.getColumnIndexOrThrow("pk")
+            while (cursor.moveToNext()) {
+                val name = cursor.getString(nameIndex)
+                columns += name.lowercase()
+                if (cursor.getInt(pkIndex) > 0) {
+                    primaryKeys += Triple(cursor.getInt(pkIndex), name, cursor.getString(typeIndex).orEmpty())
+                }
+            }
+        }
+        if (!createSql.contains("WITHOUT ROWID", true)) {
+            val alias = listOf("rowid", "_rowid_", "oid").firstOrNull { it !in columns }
+            if (alias != null) return SourceKeySpec(quoteIdentifier(alias), emptyList(), emptyList())
+            val integerPk = primaryKeys.singleOrNull()?.takeIf { it.third.trim().equals("INTEGER", true) }
+            if (integerPk != null) return SourceKeySpec(quoteIdentifier(integerPk.second), emptyList(), emptyList())
+            throw IllegalArgumentException(
+                "تعذر تحديد معرّف ثابت للصف: أعمدة rowid محجوبة ولا يوجد مفتاح INTEGER أحادي."
+            )
+        }
+        val ordered = primaryKeys.sortedBy { it.first }
+        require(ordered.isNotEmpty()) { "جدول WITHOUT ROWID لا يحتوي على مفتاح أساسي صالح." }
+        require(ordered.none { it.third.trim().uppercase().contains("BLOB") }) {
+            "الفهرسة المساعدة لا تدعم مفاتيح BLOB حاليًا؛ لم تُعدّل قاعدة المصدر."
+        }
+        return SourceKeySpec(null, ordered.map { it.second }, ordered.map { it.third })
+    }
+
+    private fun encodeSourceKey(values: List<String>): String =
+        org.json.JSONArray(values).toString()
+
+    private fun decodeSourceKey(value: String): List<String> {
+        if (value.startsWith("r:")) return listOf(value.removePrefix("r:"))
+        val array = org.json.JSONArray(value)
+        return List(array.length()) { index -> array.getString(index) }
+    }
+
+    private fun keysetPredicate(columns: List<String>): String =
+        columns.indices.joinToString(" OR ", prefix = "(", postfix = ")") { index ->
+            val equalPrefix = (0 until index).joinToString(" AND ") { prior -> "${columns[prior]} = ?" }
+            val greater = "${columns[index]} > ?"
+            if (equalPrefix.isEmpty()) greater else "($equalPrefix AND $greater)"
+        }
+
+    private fun keysetArguments(values: List<String>): Array<String> {
+        val args = ArrayList<String>()
+        values.indices.forEach { index ->
+            for (prior in 0 until index) args += values[prior]
+            args += values[index]
+        }
+        return args.toTypedArray()
     }
 
     private fun resolveRowIdAlias(reader: Reader, tableName: String): String {
