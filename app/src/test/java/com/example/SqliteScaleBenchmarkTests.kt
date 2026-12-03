@@ -2,7 +2,6 @@ package com.example
 
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
-import androidx.test.core.app.ApplicationProvider
 import com.example.domain.importer.SqliteSourceSearchEngine
 import java.io.File
 import java.nio.file.Files
@@ -54,7 +53,7 @@ class SqliteScaleBenchmarkTests {
                                 put(
                                     "phone",
                                     if (inserted % 10L == 0L) TARGET_PHONE
-                                    else "777" + (inserted % 1_000_000L).toString().padStart(6, '0')
+                                    else "778" + (inserted % 1_000_000L).toString().padStart(6, '0')
                                 )
                             }
                             source.insertOrThrow("contacts", null, values)
