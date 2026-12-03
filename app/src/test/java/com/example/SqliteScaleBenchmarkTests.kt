@@ -78,7 +78,7 @@ class SqliteScaleBenchmarkTests {
                     sidecar.execSQL("PRAGMA journal_mode=DELETE")
                     sidecar.execSQL(
                         "CREATE TABLE phone_row_index (" +
-                            "phone TEXT NOT NULL, source_rowid INTEGER NOT NULL, " +
+                            "phone TEXT NOT NULL, source_rowid INTEGER NOT NULL, source_key TEXT NOT NULL, " +
                             "PRIMARY KEY(phone, source_rowid)) WITHOUT ROWID"
                     )
                     var after: Long? = null
@@ -93,6 +93,7 @@ class SqliteScaleBenchmarkTests {
                                     val values = ContentValues().apply {
                                         put("phone", phone)
                                         put("source_rowid", row.rowId)
+                                        put("source_key", row.sourceKey)
                                     }
                                     sidecar.insertWithOnConflict(
                                         "phone_row_index",
