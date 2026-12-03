@@ -303,7 +303,7 @@ class SqliteSourceSearchEngineTests {
 
             SQLiteDatabase.openOrCreateDatabase(sidecar, null).use { indexDb ->
                 indexDb.execSQL(
-                    "CREATE TABLE phone_row_index (phone TEXT NOT NULL, source_rowid INTEGER NOT NULL, PRIMARY KEY(phone, source_rowid)) WITHOUT ROWID"
+                    "CREATE TABLE phone_row_index (phone TEXT NOT NULL, source_rowid INTEGER NOT NULL, source_key TEXT NOT NULL, PRIMARY KEY(phone, source_rowid)) WITHOUT ROWID"
                 )
                 SqliteSourceSearchEngine.openIndexBuildScanner(
                     source, "contacts", "phone"
