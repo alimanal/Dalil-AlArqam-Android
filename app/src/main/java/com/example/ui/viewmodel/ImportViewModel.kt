@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
@@ -115,7 +116,9 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             val error = runCatching {
                 app.container.externalSqliteSources.unlockSource(id, passphrase)
             }.exceptionOrNull()?.message
-            onResult(error)
+            withContext(Dispatchers.Main) {
+                onResult(error)
+            }
         }
     }
 
