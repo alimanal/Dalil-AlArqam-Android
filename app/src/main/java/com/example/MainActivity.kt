@@ -148,26 +148,11 @@ fun DaleelRootApp(
     val session by accountManager.session.collectAsStateWithLifecycle()
     val prefs by mainVm.userPreferences.collectAsStateWithLifecycle()
 
-    var setupAcknowledged by remember(securityState.isOwnerConfigured) {
-        mutableStateOf(securityState.isOwnerConfigured)
-    }
-
     DaleelTheme(themeMode = prefs.themeMode) {
-        if (session == null) {
-            UserLoginScreen(
-                onLogin = { accountManager.authenticateFirstLaunchPassword(it) }
-            )
-            return@DaleelTheme
-        }
-
-        // First-launch role selection comes first. The manager's separate security setup
-        // remains available once, to protect the local database and recovery workflow.
-        if (session?.role == AppUserRole.OWNER &&
-            (!securityState.isOwnerConfigured || !setupAcknowledged)
-        ) {
+        if (!securityState.isOwnerConfigured) {
             FirstRunSecuritySetupScreen(
                 onSetupPin = { pin -> mainVm.setupOwnerPin(pin) },
-                onCompleted = { setupAcknowledged = true }
+                onCompleted = { mainVm.activateOwnerSession() }
             )
             return@DaleelTheme
         }
@@ -176,6 +161,15 @@ fun DaleelRootApp(
             ManualLockScreen(
                 onVerifyPin = { pin -> mainVm.verifyPin(pin) },
                 onResetPinWithRecovery = { key, newPin -> mainVm.resetPinWithRecoveryKey(key, newPin) }
+            )
+            return@DaleelTheme
+        }
+
+        if (session == null) {
+            UserLoginScreen(
+                standardUserConfigured = accountManager.isStandardUserConfigured(),
+                onOwnerLogin = { pin -> mainVm.verifyPin(pin) },
+                onStandardLogin = { pin -> accountManager.verifyStandardPin(pin) }
             )
             return@DaleelTheme
         }

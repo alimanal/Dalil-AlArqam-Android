@@ -27,15 +27,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import com.example.security.FirstLaunchLoginResult
+import com.example.security.PinVerificationResult
+import com.example.security.StandardPinResult
 
 @Composable
 fun UserLoginScreen(
-    onLogin: (String) -> FirstLaunchLoginResult
+    standardUserConfigured: Boolean,
+    onOwnerLogin: (String) -> PinVerificationResult,
+    onStandardLogin: (String) -> StandardPinResult
 ) {
-    var password by remember { mutableStateOf("") }
+    var pin by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
-
     Column(
         modifier = Modifier.fillMaxSize().padding(24.dp),
         verticalArrangement = Arrangement.Center
@@ -43,24 +45,21 @@ fun UserLoginScreen(
         Text("دليل الأرقام", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
         Text(
-            "أدخل كلمة المرور مرة واحدة لتحديد نوع الحساب تلقائياً",
+            "أدخل رمز الحساب. رمز المدير هو نفسه رمز المالك المستخدم لحماية قاعدة البيانات.",
             style = MaterialTheme.typography.bodyMedium
         )
         Spacer(Modifier.height(20.dp))
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-            Column(
-                Modifier.fillMaxWidth().padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
-                    value = password,
+                    value = pin,
                     onValueChange = {
-                        if (it.length <= 4 && it.all(Char::isDigit)) {
-                            password = it
+                        if (it.length <= 32 && it.all(Char::isDigit)) {
+                            pin = it
                             error = null
                         }
                     },
-                    label = { Text("كلمة المرور") },
+                    label = { Text("رمز الدخول") },
                     leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     visualTransformation = PasswordVisualTransformation(),
@@ -68,19 +67,37 @@ fun UserLoginScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Button(
-                    enabled = password.length == 4,
+                    enabled = pin.length >= 6,
                     onClick = {
-                        error = when (val result = onLogin(password)) {
-                            is FirstLaunchLoginResult.Success,
-                            is FirstLaunchLoginResult.AlreadySelected -> null
-                            FirstLaunchLoginResult.WrongPassword -> "كلمة المرور غير صحيحة."
-                            FirstLaunchLoginResult.StoredRoleCorrupt -> "تعذر قراءة نوع الحساب المحفوظ بأمان. لا تحذف بيانات التطبيق؛ تواصل مع الدعم."
+                        error = when (val result = onOwnerLogin(pin)) {
+                            PinVerificationResult.Success -> null
+                            is PinVerificationResult.WrongPin -> "رمز المدير غير صحيح. المحاولات المتبقية: ${result.remainingAttempts}"
+                            is PinVerificationResult.LockedOut -> "تم إيقاف المحاولة مؤقتاً. حاول بعد ${result.remainingSeconds} ثانية."
+                            PinVerificationResult.NotConfigured -> "لم يتم إعداد رمز المالك بعد."
                         }
-                        if (error == null) password = ""
+                        if (error != null) pin = ""
                     },
                     modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("دخول")
+                ) { Text("دخول المدير") }
+                Button(
+                    enabled = pin.length == 4 && standardUserConfigured,
+                    onClick = {
+                        error = when (val result = onStandardLogin(pin)) {
+                            StandardPinResult.Success -> null
+                            StandardPinResult.NotConfigured -> "لم يُنشئ المدير حساب المستخدم العادي بعد."
+                            StandardPinResult.WrongPin -> "رمز المستخدم العادي غير صحيح."
+                            is StandardPinResult.LockedOut -> "تم إيقاف المحاولة مؤقتاً. حاول بعد ${result.remainingSeconds} ثانية."
+                        }
+                        if (error != null) pin = ""
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("دخول المستخدم") }
+                if (!standardUserConfigured) {
+                    Text(
+                        "حساب المستخدم العادي غير مُعدّ حالياً. يمكن للمدير إنشاؤه من إعدادات الحساب.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }

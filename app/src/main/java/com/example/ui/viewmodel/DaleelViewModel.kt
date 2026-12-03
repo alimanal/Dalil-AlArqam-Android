@@ -277,6 +277,10 @@ class DaleelViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setupOwnerPin(pin: String): String = securityManager.setupOwnerPinAndGenerateRecoveryKey(pin)
 
+    fun activateOwnerSession() {
+        if (securityManager.isOwnerConfigured()) userAccounts.activateOwnerSession()
+    }
+
     fun changeOwnerPin(currentPin: String, newPin: String): PinVerificationResult {
         if (!isOwnerSession()) return PinVerificationResult.NotConfigured
         return securityManager.changeOwnerPin(currentPin, newPin)
