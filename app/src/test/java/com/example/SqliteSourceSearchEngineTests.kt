@@ -221,7 +221,7 @@ class SqliteSourceSearchEngineTests {
 
             SQLiteDatabase.openOrCreateDatabase(sidecar, null).use { indexDb ->
                 indexDb.execSQL(
-                    "CREATE TABLE phone_row_index (phone TEXT NOT NULL, source_rowid INTEGER NOT NULL, PRIMARY KEY(phone, source_rowid)) WITHOUT ROWID"
+                    "CREATE TABLE phone_row_index (phone TEXT NOT NULL, source_rowid INTEGER NOT NULL, source_key TEXT NOT NULL, PRIMARY KEY(phone, source_rowid)) WITHOUT ROWID"
                 )
                 var after: Long? = null
                 while (true) {
@@ -238,7 +238,7 @@ class SqliteSourceSearchEngineTests {
                         batch.forEach { row ->
                             val phone = row.phoneValue?.trim()
                             if (!phone.isNullOrEmpty()) {
-                                dbInsertIndex(indexDb, phone, row.rowId)
+                                dbInsertIndex(indexDb, phone, row.rowId, row.sourceKey)
                             }
                         }
                         indexDb.setTransactionSuccessful()
@@ -252,7 +252,7 @@ class SqliteSourceSearchEngineTests {
                 indexDb.rawQuery("PRAGMA table_info(phone_row_index)", null).use { cursor ->
                     while (cursor.moveToNext()) columns += cursor.getString(1)
                 }
-                assertEquals(listOf("phone", "source_rowid"), columns)
+                assertEquals(listOf("phone", "source_rowid", "source_key"), columns)
             }
 
             val rows = SqliteSourceSearchEngine.exactNameFrequenciesUsingAuxiliaryIndex(
@@ -314,7 +314,7 @@ class SqliteSourceSearchEngineTests {
                         try {
                             batch.forEach { row ->
                                 row.phoneValue?.trim()?.takeIf { it.isNotEmpty() }?.let {
-                                    dbInsertIndex(indexDb, it, row.rowId)
+                                    dbInsertIndex(indexDb, it, row.rowId, row.sourceKey)
                                 }
                             }
                             indexDb.setTransactionSuccessful()
@@ -390,10 +390,10 @@ class SqliteSourceSearchEngineTests {
         }
     }
 
-    private fun dbInsertIndex(db: SQLiteDatabase, phone: String, rowId: Long) {
+    private fun dbInsertIndex(db: SQLiteDatabase, phone: String, rowId: Long, sourceKey: String) {
         db.execSQL(
-            "INSERT OR REPLACE INTO phone_row_index(phone, source_rowid) VALUES (?, ?)",
-            arrayOf<Any>(phone, rowId)
+            "INSERT OR REPLACE INTO phone_row_index(phone, source_rowid, source_key) VALUES (?, ?, ?)",
+            arrayOf<Any>(phone, rowId, sourceKey)
         )
     }
 
