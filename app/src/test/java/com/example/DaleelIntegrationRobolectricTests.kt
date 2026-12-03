@@ -137,6 +137,7 @@ class DaleelIntegrationRobolectricTests {
         assertEquals("محمد علي", caller.namesByFrequency[1].rawName)
         assertEquals(2, caller.namesByFrequency[2].occurrenceCount)
         assertEquals("أبو أحمد", caller.namesByFrequency[2].rawName)
+        assertEquals(10, caller.totalMatchingEntries)
     }
 
     @Test

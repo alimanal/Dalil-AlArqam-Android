@@ -107,7 +107,7 @@ class SearchEngine(
         val fastMatches = primaryFastMatches + extraFastMatches
 
         // Preserve the previous embedded-digit behavior as a fallback for short/partial queries.
-        val containsMatches = if (fastMatches.size < limit) {
+        val containsMatches = if (!normalized.isValid && fastMatches.size < limit) {
             val primaryContains = directoryDao.searchByPhoneContains(
                 digits = searchDigits,
                 rawQuery = query,
@@ -271,11 +271,9 @@ class SearchEngine(
             emptyList()
         }
 
-        val totalEntries = if (normPhone.isNotEmpty() || natDigits.isNotEmpty()) {
-            directoryDao.countMatchingEntriesByPhone(normPhone, natDigits)
-        } else {
-            0
-        }
+        // The grouped name query counts all matching rows; reuse it instead of
+        // issuing a second COUNT(*) query for every incoming/outgoing call.
+        val totalEntries = names.sumOf { it.occurrenceCount }
 
         return CallerLookupResult(
             queriedRawNumber = rawNumber,
