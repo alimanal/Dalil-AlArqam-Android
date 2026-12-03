@@ -310,7 +310,9 @@ class ImportEngine(
             // synchronizers are rebuilt once, instead of maintained for every inserted row.
             // These schema changes are part of this same transaction and roll back on failure.
             val deferredSchema = deferDirectoryIndexesAndFts(writableDb)
-            val insertStatement = writableDb.compileStatement(DIRECTORY_ENTRY_INSERT_SQL)
+            // Reserve a 32 MiB page cache for this bulk transaction; restore the previous setting afterwards.
+            val previousCacheSize = readPragmaInt(writableDb, "cache_size")
+            writableDb.execSQL("PRAGMA cache_size = -32768")
             try {
                 SqliteDbImporter.forEachCandidateBatch(
                     file = sourceFile,
@@ -323,26 +325,24 @@ class ImportEngine(
                     if (cancelFlag.get()) throw CancellationException("تم إلغاء الاستيراد والتراجع الكامل")
                     coroutineContext.ensureActive()
 
-                    for (candidate in candidates) {
-                        val entity = candidateToEntity(
-                            candidate = candidate,
-                            defaultRegion = defaultRegion,
-                            now = now,
-                            sourceId = sourceId,
-                            fingerprintDigest = fingerprintDigest
-                        )
-                        when {
-                            !entity.hasPhone -> nameOnly++
-                            entity.isValidPhone -> validPhones++
-                            else -> invalidPhones++
+                    for (chunk in candidates.chunked(SQLITE_MULTI_ROW_INSERT_SIZE)) {
+                        val entities = chunk.map { candidate ->
+                            candidateToEntity(candidate, defaultRegion, now, sourceId, fingerprintDigest)
                         }
-                        insertDirectoryEntry(insertStatement, entity)
+                        entities.forEach { entity ->
+                            when {
+                                !entity.hasPhone -> nameOnly++
+                                entity.isValidPhone -> validPhones++
+                                else -> invalidPhones++
+                            }
+                        }
+                        insertDirectoryEntriesBulk(writableDb, entities)
                     }
                     inserted += candidates.size
                     onProgress(inserted, expectedTotal.coerceAtLeast(inserted))
                 }
             } finally {
-                insertStatement.close()
+                writableDb.execSQL("PRAGMA cache_size = $previousCacheSize")
             }
 
             // Restore the exact Room-managed schema and rebuild FTS from the now-complete table.
@@ -425,32 +425,63 @@ class ImportEngine(
         db.execSQL("INSERT INTO directory_entries_fts(directory_entries_fts) VALUES('rebuild')")
     }
 
-    private fun insertDirectoryEntry(
-        statement: SupportSQLiteStatement,
-        entity: DirectoryEntryEntity
-    ) {
-        statement.clearBindings()
-        statement.bindLong(1, entity.sourceId)
-        statement.bindString(2, entity.rawName)
-        statement.bindString(3, entity.normalizedName)
-        statement.bindString(4, entity.condensedName)
-        statement.bindString(5, entity.rawPhone)
-        statement.bindString(6, entity.normalizedPhone)
-        statement.bindString(7, entity.nationalDigits)
-        statement.bindString(8, entity.countryCode)
-        statement.bindLong(9, if (entity.isYemeni) 1L else 0L)
-        statement.bindLong(10, if (entity.isInternational) 1L else 0L)
-        statement.bindLong(11, if (entity.isValidPhone) 1L else 0L)
-        statement.bindLong(12, if (entity.hasPhone) 1L else 0L)
-        statement.bindString(13, entity.phoneValidationReason)
-        statement.bindString(14, entity.sheetOrTableName)
-        statement.bindLong(15, entity.rowNumber.toLong())
-        statement.bindString(16, entity.sourceColumnName)
-        if (entity.categoryId == null) statement.bindNull(17) else statement.bindLong(17, entity.categoryId)
-        statement.bindString(18, entity.recordFingerprint)
-        statement.bindLong(19, entity.createdAt)
-        statement.bindLong(20, entity.updatedAt)
-        statement.executeInsert()
+    /**
+     * Multi-row VALUES insert. 20 bound parameters per row and 48 rows per VM
+     * keeps the statement below SQLite's traditional 999-variable limit.
+     */
+    private fun insertDirectoryEntriesBulk(db: SupportSQLiteDatabase, entities: List<DirectoryEntryEntity>) {
+        if (entities.isEmpty()) return
+        require(entities.size <= SQLITE_MULTI_ROW_INSERT_SIZE)
+        val row = "(" + List(DIRECTORY_ENTRY_COLUMN_COUNT) { "?" }.joinToString(",") + ")"
+        val values = List(entities.size) { row }.joinToString(",")
+        val statement = db.compileStatement(DIRECTORY_ENTRY_INSERT_PREFIX + values)
+        try {
+            var parameter = 1
+            entities.forEach { entity ->
+                statement.bindLong(parameter++, entity.sourceId)
+                statement.bindString(parameter++, entity.rawName)
+                statement.bindString(parameter++, entity.normalizedName)
+                statement.bindString(parameter++, entity.condensedName)
+                statement.bindString(parameter++, entity.rawPhone)
+                statement.bindString(parameter++, entity.normalizedPhone)
+                statement.bindString(parameter++, entity.nationalDigits)
+                statement.bindString(parameter++, entity.countryCode)
+                statement.bindLong(parameter++, if (entity.isYemeni) 1L else 0L)
+                statement.bindLong(parameter++, if (entity.isInternational) 1L else 0L)
+                statement.bindLong(parameter++, if (entity.isValidPhone) 1L else 0L)
+                statement.bindLong(parameter++, if (entity.hasPhone) 1L else 0L)
+                statement.bindString(parameter++, entity.phoneValidationReason)
+                statement.bindString(parameter++, entity.sheetOrTableName)
+                statement.bindLong(parameter++, entity.rowNumber.toLong())
+                statement.bindString(parameter++, entity.sourceColumnName)
+                if (entity.categoryId == null) statement.bindNull(parameter++) else statement.bindLong(parameter++, entity.categoryId)
+                statement.bindString(parameter++, entity.recordFingerprint)
+                statement.bindLong(parameter++, entity.createdAt)
+                statement.bindLong(parameter++, entity.updatedAt)
+            }
+            statement.execute()
+        } finally {
+            statement.close()
+        }
+    }
+
+    private fun readPragmaInt(db: SupportSQLiteDatabase, pragma: String): Int {
+        require(pragma.matches(Regex("[a-z_]+")))
+        db.query("PRAGMA $pragma").use { cursor ->
+            check(cursor.moveToFirst()) { "Unable to read SQLite pragma: $pragma" }
+            return cursor.getInt(0)
+        }
+    }
+
+    private fun ByteArray.toLowerHexString(): String {
+        val alphabet = "0123456789abcdef"
+        val chars = CharArray(size * 2)
+        for (index in indices) {
+            val value = this[index].toInt() and 0xff
+            chars[index * 2] = alphabet[value ushr 4]
+            chars[index * 2 + 1] = alphabet[value and 0x0f]
+        }
+        return String(chars)
     }
 
     private fun quoteSqlIdentifier(identifier: String): String =
@@ -476,8 +507,7 @@ class ImportEngine(
         val fingerprintInput =
             "${candidate.sheetOrTableName}|${candidate.rowNumber}|${candidate.sourceColumnName}|${candidate.rawName}|${candidate.rawPhone}"
         fingerprintDigest.reset()
-        val fingerprint = fingerprintDigest.digest(fingerprintInput.toByteArray(Charsets.UTF_8))
-            .joinToString("") { byte -> "%02x".format(byte) }
+        val fingerprint = fingerprintDigest.digest(fingerprintInput.toByteArray(Charsets.UTF_8)).toLowerHexString()
         return DirectoryEntryEntity(
             sourceId = sourceId,
             rawName = candidate.rawName,
@@ -697,14 +727,15 @@ class ImportEngine(
 
     companion object {
         private const val SQLITE_IMPORT_BATCH_SIZE = 2_048
-
-        private const val DIRECTORY_ENTRY_INSERT_SQL = """
+        private const val SQLITE_MULTI_ROW_INSERT_SIZE = 48
+        private const val DIRECTORY_ENTRY_COLUMN_COUNT = 20
+        private const val DIRECTORY_ENTRY_INSERT_PREFIX = """
             INSERT INTO directory_entries (
                 sourceId, rawName, normalizedName, condensedName, rawPhone,
                 normalizedPhone, nationalDigits, countryCode, isYemeni, isInternational,
                 isValidPhone, hasPhone, phoneValidationReason, sheetOrTableName,
                 rowNumber, sourceColumnName, categoryId, recordFingerprint, createdAt, updatedAt
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES
         """
 
         fun sha256(input: String): String {
