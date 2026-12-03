@@ -5,6 +5,7 @@ import android.net.Uri
 import com.example.data.db.DaleelDatabase
 import com.example.data.db.entity.ExternalSqliteSourceEntity
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Owns the durable registry of external SQLite files. It stores metadata only;
@@ -17,6 +18,7 @@ class ExternalSqliteSourceRepository(
 ) {
     private val store = SqliteSourceFileStore(contentResolver, filesDir)
     private val dao get() = database.externalSqliteSourceDao()
+    private val unlockedPassphrases = ConcurrentHashMap<Long, String>()
 
     data class Registration(
         val source: ExternalSqliteSourceEntity,
@@ -72,6 +74,7 @@ class ExternalSqliteSourceRepository(
             val existing = dao.findByContentHash(contentHash)
             if (existing != null) {
                 store.delete(stagedFile)
+                if (!passphrase.isNullOrEmpty()) unlockedPassphrases[existing.id] = passphrase
                 return Registration(existing, indexes, true)
             }
             val source = ExternalSqliteSourceEntity(
@@ -93,6 +96,7 @@ class ExternalSqliteSourceRepository(
                     ?: throw IllegalStateException("تعذر تسجيل قاعدة البيانات.")
                 return Registration(duplicate, indexes, true)
             }
+            if (!passphrase.isNullOrEmpty()) unlockedPassphrases[id] = passphrase
             return Registration(source.copy(id = id), indexes, false)
         } catch (error: Throwable) {
             store.delete(stagedFile)
@@ -130,11 +134,55 @@ class ExternalSqliteSourceRepository(
         )
         return page
     }
+    data class CallerNameMatch(
+        val name: String,
+        val occurrences: Long,
+        val sourceName: String
+    )
+
+    /** Returns exact, index-backed name aggregates from all enabled, unlocked sources. */
+    suspend fun lookupEnabledExactPhone(queries: List<String>): List<CallerNameMatch> {
+        val distinctQueries = queries.filter { it.isNotBlank() }.distinct()
+        if (distinctQueries.isEmpty()) return emptyList()
+        val matches = mutableListOf<CallerNameMatch>()
+        dao.getEnabled().forEach { source ->
+            val passphrase = unlockedPassphrases[source.id]
+            if (source.encrypted && passphrase.isNullOrEmpty()) return@forEach
+            distinctQueries.forEach { query ->
+                try {
+                    val rows = SqliteSourceSearchEngine.exactNameFrequencies(
+                        file = File(source.filePath),
+                        tableName = source.tableName,
+                        nameColumn = source.nameColumn,
+                        valueColumn = source.phoneColumn,
+                        queryText = query,
+                        limit = 100,
+                        passphrase = passphrase,
+                        requireIndex = true
+                    )
+                    rows.forEach { row ->
+                        matches += CallerNameMatch(row.name, row.occurrences, source.displayName)
+                    }
+                } catch (error: Exception) {
+                    if (error.message.orEmpty().contains("لم يختر فهرساً")) {
+                        dao.updateIndexingState(
+                            source.id, "INDEX_REQUIRED", source.lastIndexedRowId,
+                            "SQLite query planner did not use the phone index"
+                        )
+                    }
+                    // A broken/unavailable external source must not disrupt native call handling.
+                }
+            }
+        }
+        return matches
+    }
+
     suspend fun setEnabled(id: Long, enabled: Boolean) = dao.setEnabled(id, enabled)
 
     suspend fun remove(id: Long) {
         val source = dao.getById(id) ?: return
         dao.deleteById(id)
+        unlockedPassphrases.remove(id)
         val file = File(source.filePath)
         if (file.exists()) store.delete(file)
     }
