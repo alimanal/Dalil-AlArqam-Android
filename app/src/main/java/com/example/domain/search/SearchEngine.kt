@@ -74,13 +74,13 @@ class SearchEngine(
         // External SQLite sources are part of the normal search screen, not caller-ID only.
         // The repository uses an existing source index or its resumable sidecar and never
         // materializes the entire external database in Room or memory.
-        val externalPhoneResults = if (isPhone && externalSqliteSources != null) {
+        val externalPhoneResults = if (isPhone) {
             runCatching {
                 val normalized = PhoneNormalizer.normalize(trimmed, defaultRegion)
-                externalSqliteSources.searchEnabledPhone(
+                externalSqliteSources?.searchEnabledPhone(
                     PhoneNormalizer.externalLookupKeys(trimmed, normalized),
                     limit = limit.coerceIn(1, 250)
-                )
+                ).orEmpty()
             }.getOrDefault(emptyList()).map { match ->
                 ExternalPhoneSearchResult(
                     name = match.name,
