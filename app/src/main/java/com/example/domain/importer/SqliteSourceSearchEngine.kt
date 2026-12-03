@@ -53,6 +53,60 @@ object SqliteSourceSearchEngine {
             result
         }
 
+    data class SourceNameFrequency(val name: String, val occurrences: Long)
+
+    /**
+     * Exact caller-ID aggregation. SQLite uses the phone-column index to isolate matching
+     * rows and aggregates names in the source DB, so duplicate rows are not copied to memory.
+     * Works for WITHOUT ROWID tables as well.
+     */
+    fun exactNameFrequencies(
+        file: File,
+        tableName: String,
+        nameColumn: String,
+        valueColumn: String,
+        queryText: String,
+        limit: Int = 100,
+        passphrase: String? = null,
+        requireIndex: Boolean = true
+    ): List<SourceNameFrequency> {
+        require(queryText.isNotEmpty()) { "نص البحث فارغ" }
+        require(limit in 1..500) { "حد التجميع يجب أن يكون بين 1 و 500" }
+        return withReader(file, passphrase) { reader ->
+            val table = quoteIdentifier(tableName)
+            val name = quoteIdentifier(nameColumn)
+            val value = quoteIdentifier(valueColumn)
+            val sql = """
+                SELECT CAST($name AS TEXT) AS __daleel_name, COUNT(*) AS __daleel_count
+                FROM $table
+                WHERE $value = ?
+                GROUP BY $name
+                ORDER BY __daleel_count DESC, __daleel_name COLLATE BINARY
+                LIMIT $limit
+            """.trimIndent()
+            val args = arrayOf(queryText)
+            val plan = explain(reader, sql, args)
+            val usesIndex = plan.any {
+                it.contains("USING INDEX", true) || it.contains("USING COVERING INDEX", true)
+            }
+            require(!requireIndex || usesIndex) {
+                "أُوقف البحث الآمن لأن SQLite لم يختر فهرساً لعمود الرقم؛ لن يتم فحص الجدول كاملاً."
+            }
+            val rows = mutableListOf<SourceNameFrequency>()
+            reader.query(sql, args).use { cursor ->
+                val nameIndex = cursor.getColumnIndexOrThrow("__daleel_name")
+                val countIndex = cursor.getColumnIndexOrThrow("__daleel_count")
+                while (cursor.moveToNext()) {
+                    rows += SourceNameFrequency(
+                        cursor.getString(nameIndex).orEmpty(),
+                        cursor.getLong(countIndex)
+                    )
+                }
+            }
+            rows
+        }
+    }
+
     /**
      * Prefix matching uses a binary range rather than LIKE, allowing ordinary B-tree indexes
      * to serve the predicate. A look-ahead row makes the continuation token exact.
