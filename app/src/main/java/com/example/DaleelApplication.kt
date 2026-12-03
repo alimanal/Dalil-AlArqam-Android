@@ -2,6 +2,7 @@ package com.example
 
 import android.app.Application
 import android.content.Context
+import androidx.work.Configuration
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import com.example.data.db.DatabaseManager
 import com.example.data.preferences.AppPreferences
@@ -64,7 +65,15 @@ class AppContainer(
     }
 }
 
-class DaleelApplication : Application() {
+class DaleelApplication : Application(), Configuration.Provider {
+    // WorkManager's automatic Startup initializer is intentionally absent in the merged
+    // app manifest. Providing configuration lets WorkManager initialize lazily and safely
+    // when external SQLite indexing is first scheduled (including call-screening paths).
+    override val workManagerConfiguration: Configuration
+        get() = Configuration.Builder()
+            .setMinimumLoggingLevel(android.util.Log.INFO)
+            .build()
+
     lateinit var container: AppContainer
         private set
 
