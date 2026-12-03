@@ -272,9 +272,11 @@ class ImportEngine(
         config: SqliteMappingConfig,
         passphrase: String? = null,
         expectedTotal: Int = 0,
+        expectedTotalRows: Long = 0L,
         defaultRegion: String = "YE",
         cancelFlag: AtomicBoolean = AtomicBoolean(false),
         onProgress: (Int, Int) -> Unit = { _, _ -> },
+        onRowProgress: (Long, Long) -> Unit = { _, _ -> },
         onStage: (String) -> Unit = {}
     ): ImportExecutionResult {
         requireImportPermission()
@@ -287,6 +289,11 @@ class ImportEngine(
         // Reuse one SHA-256 instance for all row fingerprints in this import.
         val fingerprintDigest = MessageDigest.getInstance("SHA-256")
 
+        onStage("حساب إجمالي الصفوف لتحديد نسبة التقدم...")
+        val totalRows = if (expectedTotalRows > 0L) expectedTotalRows else {
+            SqliteDbImporter.countSourceRows(sourceFile, tables, config, passphrase)
+        }
+        onRowProgress(0L, totalRows)
         onStage("بدء تجهيز الاستيراد وفتح قاعدة المصدر...")
         database.withTransaction {
             requireImportPermission()
@@ -322,7 +329,8 @@ class ImportEngine(
                     tables = tables,
                     config = config,
                     passphrase = passphrase,
-                    batchSize = SQLITE_IMPORT_BATCH_SIZE
+                    batchSize = SQLITE_IMPORT_BATCH_SIZE,
+                    onRowsScanned = { rows -> onRowProgress(rows, totalRows) }
                 ) { candidates ->
                     requireImportPermission()
                     if (cancelFlag.get()) throw CancellationException("تم إلغاء الاستيراد والتراجع الكامل")

@@ -288,6 +288,28 @@ object SqliteDbImporter {
         return null
     }
 
+    /** Counts rows returned by the selected mapping query without retaining them in memory. */
+    fun countSourceRows(
+        file: File,
+        tables: List<SqliteTableInfo>,
+        config: SqliteMappingConfig,
+        passphrase: String? = null
+    ): Long {
+        val validTables = tables.associateBy { it.name }
+        val selectQuery = buildValidatedSelectQuery(validTables, config)
+        val countQuery = "SELECT COUNT(*) FROM ($selectQuery) AS __daleel_counted_rows"
+        return if (isPlaintextSqliteFile(file) && passphrase.isNullOrEmpty()) {
+            SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS).use { db ->
+                db.rawQuery(countQuery, null).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
+            }
+        } else {
+            System.loadLibrary("sqlcipher")
+            CipherSQLiteDatabase.openDatabase(file.absolutePath, passphrase.orEmpty(), null, CipherSQLiteDatabase.OPEN_READONLY, null).use { db ->
+                db.rawQuery(countQuery, null).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
+            }
+        }
+    }
+
     /**
      * Streams source rows in bounded batches. It never materializes the whole source database
      * as a List, which is essential for multi-gigabyte databases.
@@ -298,6 +320,7 @@ object SqliteDbImporter {
         config: SqliteMappingConfig,
         passphrase: String? = null,
         batchSize: Int = 500,
+        onRowsScanned: (Long) -> Unit = {},
         onBatch: suspend (List<ParsedContactCandidate>) -> Unit
     ): Int {
         require(batchSize in 1..5000) { "حجم الدفعة غير صالح" }
@@ -314,6 +337,7 @@ object SqliteDbImporter {
 
         suspend fun streamCursor(cursor: android.database.Cursor) {
             var rowIndex = 1
+            var scannedRows = 0L
             val batch = ArrayList<ParsedContactCandidate>(batchSize)
             while (cursor.moveToNext()) {
                 if ((rowIndex and 0x7f) == 0) coroutineContext.ensureActive()
@@ -348,6 +372,8 @@ object SqliteDbImporter {
                     )
                 }
                 rowIndex++
+                scannedRows++
+                if ((scannedRows and 0xffL) == 0L) onRowsScanned(scannedRows)
                 if (batch.size >= batchSize) {
                     val ready = batch.toList()
                     processed += ready.size
@@ -360,6 +386,7 @@ object SqliteDbImporter {
                 processed += ready.size
                 onBatch(ready)
             }
+            onRowsScanned(scannedRows)
         }
 
         if (isPlaintext && passphrase.isNullOrEmpty()) {

@@ -58,6 +58,9 @@ data class SpreadsheetImportUiState(
     val isImporting: Boolean = false,
     val importProgressDone: Int = 0,
     val importProgressTotal: Int = 0,
+    val progressDoneRows: Long = 0L,
+    val progressTotalRows: Long = 0L,
+    val isIndexing: Boolean = false,
     val executionResult: ImportExecutionResult? = null,
     val errorMessage: String? = null,
     val infoMessage: String? = null
@@ -706,6 +709,9 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 isImporting = true,
                 importProgressDone = 0,
                 importProgressTotal = 0,
+                progressDoneRows = 0L,
+                progressTotalRows = 0L,
+                isIndexing = false,
                 errorMessage = null,
                 infoMessage = "بدأ الاستيراد المباشر على دفعات دون مرحلة معاينة."
             )
@@ -722,14 +728,20 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     expectedTotal = 0,
                     defaultRegion = region,
                     cancelFlag = cancelFlag,
-                    onProgress = { done, _ ->
+                    onProgress = { done, total ->
                         _dbState.value = _dbState.value.copy(
                             importProgressDone = done,
-                            importProgressTotal = 0
+                            importProgressTotal = total
                         )
                     },
+                    onRowProgress = { done, total ->
+                        _dbState.value = _dbState.value.copy(progressDoneRows = done, progressTotalRows = total)
+                    },
                     onStage = { stage ->
-                        _dbState.value = _dbState.value.copy(infoMessage = stage)
+                        _dbState.value = _dbState.value.copy(
+                            infoMessage = stage,
+                            isIndexing = stage.contains("فهارس") || stage.contains("الفهرس النصي")
+                        )
                     }
                 )
                 cleanupDbTempFile()

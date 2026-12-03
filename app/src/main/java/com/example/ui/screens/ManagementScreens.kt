@@ -29,6 +29,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -361,6 +362,12 @@ fun ManageSourcesScreen(
                             Switch(checked = source.enabled, onCheckedChange = { onToggleExternalSource(source.id, it) })
                         }
                         Text((if (source.encrypted) "قاعدة مشفرة" else "قاعدة غير مشفرة") + " • حالة الفهرسة: ${source.indexingState}" + (source.lastError?.let { " • $it" } ?: ""), style = MaterialTheme.typography.bodySmall)
+                        if (source.indexingState == "AUXILIARY_INDEXING" || source.indexingState == "AUXILIARY_READY") {
+                            val indexPercent = if (source.indexingProgressTotal > 0L) ((source.indexingProgressDone * 100L) / source.indexingProgressTotal).coerceIn(0L, 100L).toInt() else 0
+                            Text("تقدم الفهرسة: $indexPercent% (${source.indexingProgressDone} / ${source.indexingProgressTotal} صف)", style = MaterialTheme.typography.bodySmall)
+                            if (source.indexingProgressTotal > 0L) LinearProgressIndicator(progress = { indexPercent / 100f }, modifier = Modifier.fillMaxWidth())
+                            else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (source.encrypted) OutlinedButton(onClick = { unlockSource = source; unlockPassword = ""; unlockError = null }) { Text("فتح القاعدة المشفرة") }
                             OutlinedButton(onClick = { onDeleteExternalSource(source.id) }) { Icon(Icons.Filled.Delete, contentDescription = null); Text("حذف") }
