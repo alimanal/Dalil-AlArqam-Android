@@ -1,0 +1,35 @@
+package com.example.data.db.entity
+
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+/**
+ * Metadata for a read-only SQLite database kept in app-private storage.
+ * The source rows remain in the original staged database; they are never copied into Room.
+ * Passphrases are deliberately NOT persisted here.
+ */
+@Entity(
+    tableName = "external_sqlite_sources",
+    indices = [
+        Index(value = ["contentHash"], unique = true),
+        Index(value = ["enabled", "createdAt"])
+    ]
+)
+data class ExternalSqliteSourceEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val displayName: String,
+    val filePath: String,
+    val contentHash: String,
+    val fileSizeBytes: Long,
+    val tableName: String,
+    val nameColumn: String,
+    val phoneColumn: String,
+    val encrypted: Boolean = false,
+    val enabled: Boolean = true,
+    val indexingState: String = "NOT_REQUIRED",
+    val lastIndexedRowId: Long? = null,
+    val lastError: String? = null,
+    val createdAt: Long = System.currentTimeMillis(),
+    val lastVerifiedAt: Long? = null
+)
