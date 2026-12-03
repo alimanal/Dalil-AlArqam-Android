@@ -273,6 +273,76 @@ class SqliteSourceSearchEngineTests {
         }
     }
 
+    @Test
+    fun auxiliaryIndexSupportsWithoutRowIdWithSingleIntegerPrimaryKey() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val source = File(context.cacheDir, "source-without-rowid-integer-pk.db")
+        val sidecar = File(context.cacheDir, "source-without-rowid-integer-pk-index.db")
+        source.delete()
+        sidecar.delete()
+        try {
+            SQLiteDatabase.openOrCreateDatabase(source, null).use { db ->
+                db.execSQL(
+                    "CREATE TABLE contacts (id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT) WITHOUT ROWID"
+                )
+                db.beginTransaction()
+                try {
+                    for (i in 1..1250) {
+                        db.execSQL(
+                            "INSERT INTO contacts(id, name, phone) VALUES (?, ?, ?)",
+                            arrayOf<Any>(i * 3, if (i % 5 == 0) "أحمد" else "محمد", "777000")
+                        )
+                    }
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
+            }
+
+            SQLiteDatabase.openOrCreateDatabase(sidecar, null).use { indexDb ->
+                indexDb.execSQL(
+                    "CREATE TABLE phone_row_index (phone TEXT NOT NULL, source_rowid INTEGER NOT NULL, PRIMARY KEY(phone, source_rowid)) WITHOUT ROWID"
+                )
+                SqliteSourceSearchEngine.openIndexBuildScanner(
+                    source, "contacts", "phone"
+                ).use { scanner ->
+                    var after: Long? = null
+                    while (true) {
+                        val batch = scanner.nextPage(after, 250)
+                        if (batch.isEmpty()) break
+                        indexDb.beginTransaction()
+                        try {
+                            batch.forEach { row ->
+                                row.phoneValue?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                                    dbInsertIndex(indexDb, it, row.rowId)
+                                }
+                            }
+                            indexDb.setTransactionSuccessful()
+                        } finally {
+                            indexDb.endTransaction()
+                        }
+                        after = batch.last().rowId
+                        if (batch.size < 250) break
+                    }
+                }
+            }
+
+            val matches = SqliteSourceSearchEngine.exactNameFrequenciesUsingAuxiliaryIndex(
+                file = source,
+                sidecarFile = sidecar,
+                tableName = "contacts",
+                nameColumn = "name",
+                queryText = "777000"
+            )
+            assertEquals(2, matches.size)
+            assertEquals(1000L, matches.first { it.name == "محمد" }.occurrences)
+            assertEquals(250L, matches.first { it.name == "أحمد" }.occurrences)
+        } finally {
+            source.delete()
+            sidecar.delete()
+        }
+    }
+
     private fun dbInsertIndex(db: SQLiteDatabase, phone: String, rowId: Long) {
         db.execSQL(
             "INSERT OR REPLACE INTO phone_row_index(phone, source_rowid) VALUES (?, ?)",
