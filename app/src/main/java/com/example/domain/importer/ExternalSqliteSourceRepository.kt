@@ -2,7 +2,6 @@ package com.example.domain.importer
 
 import android.content.ContentResolver
 import android.content.Context
-import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
@@ -369,10 +368,12 @@ class ExternalSqliteSourceRepository(
                 valueColumn = source.phoneColumn, passphrase = passphrase
             ).use { scanner ->
                 SQLiteDatabase.openOrCreateDatabase(sidecar, null).use { indexDb ->
+                configureAuxiliaryIndexWriter(indexDb)
+                // Keep ingestion clustered by the monotonically increasing scan key.
+                // Build the phone B-tree once after ingestion instead of updating it per row.
                 indexDb.execSQL(
                     "CREATE TABLE IF NOT EXISTS phone_row_index (" +
-                        "phone TEXT NOT NULL, source_rowid INTEGER NOT NULL, source_key TEXT NOT NULL, " +
-                        "PRIMARY KEY(phone, source_rowid)) WITHOUT ROWID"
+                        "source_rowid INTEGER PRIMARY KEY, phone TEXT NOT NULL, source_key TEXT NOT NULL)"
                 )
                 indexDb.execSQL(
                     "CREATE TABLE IF NOT EXISTS index_state (" +
@@ -389,49 +390,60 @@ class ExternalSqliteSourceRepository(
                     "SELECT last_source_rowid, last_source_key FROM index_state WHERE id = 1", null
                 ).use { cursor ->
                     if (cursor.moveToFirst()) {
-                        checkpoint = cursor.getLong(0).takeIf { it > 0L }
-                        checkpointKey = if (cursor.isNull(1) || cursor.getString(1).isEmpty()) null else cursor.getString(1)
+                        val storedKey = if (cursor.isNull(1)) null else cursor.getString(1)
+                        checkpoint = if (storedKey.isNullOrEmpty()) null else cursor.getLong(0)
+                        checkpointKey = storedKey?.takeIf { it.isNotEmpty() }
                     }
                 }
                 var after = checkpoint
                 var afterKey = checkpointKey
-                while (true) {
-                    currentCoroutineContext().ensureActive()
-                    val batch = scanner.nextPage(after, AUXILIARY_INDEX_BATCH_SIZE, afterKey)
-                    if (batch.isEmpty()) break
-                    // Stop before storage is exhausted; committed batches remain resumable.
-                    ensureAuxiliaryIndexSpace(indexDirectory, batch)
-                    indexDb.beginTransaction()
-                    try {
-                        batch.forEach { row ->
-                            val phone = row.phoneValue?.trim()
-                            if (!phone.isNullOrEmpty()) {
-                                val values = ContentValues().apply {
-                                    put("phone", phone)
-                                    put("source_rowid", row.rowId)
-                                    put("source_key", row.sourceKey)
+                val insertStatement = indexDb.compileStatement(
+                    "INSERT OR REPLACE INTO phone_row_index(source_rowid, phone, source_key) VALUES (?, ?, ?)"
+                )
+                try {
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val batch = scanner.nextPage(after, AUXILIARY_INDEX_BATCH_SIZE, afterKey)
+                        if (batch.isEmpty()) break
+                        // Stop before storage is exhausted; committed batches remain resumable.
+                        ensureAuxiliaryIndexSpace(indexDirectory, batch)
+                        indexDb.beginTransaction()
+                        try {
+                            batch.forEach { row ->
+                                val phone = row.phoneValue?.trim()
+                                if (!phone.isNullOrEmpty()) {
+                                    insertStatement.clearBindings()
+                                    insertStatement.bindLong(1, row.rowId)
+                                    insertStatement.bindString(2, phone)
+                                    insertStatement.bindString(3, row.sourceKey)
+                                    insertStatement.executeInsert()
                                 }
-                                indexDb.insertWithOnConflict(
-                                    "phone_row_index", null, values, SQLiteDatabase.CONFLICT_REPLACE
-                                )
                             }
+                            indexDb.execSQL(
+                                "UPDATE index_state SET last_source_rowid = ?, last_source_key = ? WHERE id = 1",
+                                arrayOf<Any>(batch.last().rowId, batch.last().sourceKey)
+                            )
+                            indexDb.setTransactionSuccessful()
+                        } finally {
+                            indexDb.endTransaction()
                         }
-                        indexDb.execSQL(
-                            "UPDATE index_state SET last_source_rowid = ?, last_source_key = ? WHERE id = 1",
-                            arrayOf<Any>(batch.last().rowId, batch.last().sourceKey)
-                        )
-                        indexDb.setTransactionSuccessful()
-                    } finally {
-                        indexDb.endTransaction()
+                        after = batch.last().rowId
+                        afterKey = batch.last().sourceKey
+                        checkpoint = after
+                        checkpointKey = afterKey
+                        // Sidecar data and its checkpoint commit together; Room is updated afterward.
+                        dao.updateIndexingState(sourceId, "AUXILIARY_INDEXING", after, afterKey, null)
+                        if (batch.size < AUXILIARY_INDEX_BATCH_SIZE) break
                     }
-                    after = batch.last().rowId
-                    afterKey = batch.last().sourceKey
-                    checkpoint = after
-                    checkpointKey = afterKey
-                    // Persist both the ordinal and opaque key only after the sidecar batch commits.
-                    dao.updateIndexingState(sourceId, "AUXILIARY_INDEXING", after, afterKey, null)
-                    if (batch.size < AUXILIARY_INDEX_BATCH_SIZE) break
+                } finally {
+                    insertStatement.close()
                 }
+                // Build the phone lookup B-tree once. This replaces millions of random index writes.
+                currentCoroutineContext().ensureActive()
+                indexDb.execSQL(
+                    "CREATE INDEX IF NOT EXISTS idx_phone_row_index_phone_rowid " +
+                        "ON phone_row_index(phone, source_rowid)"
+                )
                 }
             }
             dao.updateIndexingState(sourceId, "AUXILIARY_READY", checkpoint, checkpointKey, null)
@@ -441,10 +453,28 @@ class ExternalSqliteSourceRepository(
         }
     }
 
+    private fun configureAuxiliaryIndexWriter(indexDb: SQLiteDatabase) {
+        // The sidecar is a rebuildable cache. WAL + NORMAL keeps transactions atomic while
+        // avoiding a full synchronous flush for every 20k-row checkpoint.
+        listOf(
+            "PRAGMA journal_mode=WAL",
+            "PRAGMA synchronous=NORMAL",
+            "PRAGMA cache_size=-32768",
+            "PRAGMA temp_store=MEMORY"
+        ).forEach { pragma ->
+            indexDb.rawQuery(pragma, null).use { cursor ->
+                while (cursor.moveToNext()) Unit
+            }
+        }
+    }
+
     private fun ensureAuxiliaryIndexSpace(directory: File, batch: List<SqliteSourceSearchEngine.IndexBuildRow>) {
         var estimatedBatchBytes = 0L
         for (row in batch) {
-            val rowBytes = (row.phoneValue?.toByteArray(Charsets.UTF_8)?.size?.toLong() ?: 0L) + row.sourceKey.toByteArray(Charsets.UTF_8).size + 128L
+            // UTF-16 code units * 4 is a conservative UTF-8 upper bound without allocating byte arrays.
+            val phoneBytes = (row.phoneValue?.length?.toLong() ?: 0L) * 4L
+            val keyBytes = row.sourceKey.length.toLong() * 4L
+            val rowBytes = phoneBytes + keyBytes + 128L
             estimatedBatchBytes = if (estimatedBatchBytes > Long.MAX_VALUE - rowBytes) {
                 Long.MAX_VALUE
             } else {
@@ -469,11 +499,24 @@ class ExternalSqliteSourceRepository(
             file.absolutePath, null,
             SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
         ).use { db ->
-            var found = false
+            var hasPhone = false
+            var hasSourceKey = false
+            var sourceRowIdIsPrimaryKey = false
             db.rawQuery("PRAGMA table_info(phone_row_index)", null).use { cursor ->
-                while (cursor.moveToNext()) if (cursor.getString(1) == "source_key") found = true
+                while (cursor.moveToNext()) {
+                    when (cursor.getString(1)) {
+                        "phone" -> hasPhone = true
+                        "source_key" -> hasSourceKey = true
+                        "source_rowid" -> sourceRowIdIsPrimaryKey = cursor.getInt(5) == 1
+                    }
+                }
             }
-            found
+            val createSql = db.rawQuery(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='phone_row_index' LIMIT 1",
+                null
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0).orEmpty() else "" }
+            hasPhone && hasSourceKey && sourceRowIdIsPrimaryKey &&
+                !createSql.contains("WITHOUT ROWID", ignoreCase = true)
         }
     }.getOrDefault(false)
 
@@ -490,7 +533,7 @@ class ExternalSqliteSourceRepository(
         internal fun checkpointForExistingIndex(sidecarExists: Boolean, savedCheckpoint: Long?): Long? =
             if (sidecarExists) savedCheckpoint else null
 
-        private const val AUXILIARY_INDEX_BATCH_SIZE = 1000
+        private const val AUXILIARY_INDEX_BATCH_SIZE = 20_000
         private const val MIN_FREE_SPACE_AFTER_INDEX_BYTES = 128L * 1024L * 1024L
     }
 }

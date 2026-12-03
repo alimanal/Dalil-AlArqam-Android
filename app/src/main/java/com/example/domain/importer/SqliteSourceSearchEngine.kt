@@ -87,7 +87,7 @@ object SqliteSourceSearchEngine {
             pageSize: Int = 1000,
             afterSourceKey: String? = null
         ): List<IndexBuildRow> {
-            require(pageSize in 1..5000)
+            require(pageSize in 1..50_000)
             val rows = ArrayList<IndexBuildRow>(pageSize)
             if (spec.usesRowId) {
                 val rowId = spec.rowIdExpression!!

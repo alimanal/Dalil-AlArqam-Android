@@ -75,41 +75,48 @@ class SqliteScaleBenchmarkTests {
                 valueColumn = "phone"
             ).use { scanner ->
                 SQLiteDatabase.openOrCreateDatabase(sidecarFile, null).use { sidecar ->
+                    sidecar.rawQuery("PRAGMA journal_mode=WAL", null).use { while (it.moveToNext()) Unit }
+                    sidecar.rawQuery("PRAGMA synchronous=NORMAL", null).use { while (it.moveToNext()) Unit }
+                    sidecar.rawQuery("PRAGMA cache_size=-32768", null).use { while (it.moveToNext()) Unit }
+                    sidecar.rawQuery("PRAGMA temp_store=MEMORY", null).use { while (it.moveToNext()) Unit }
                     sidecar.execSQL(
                         "CREATE TABLE phone_row_index (" +
-                            "phone TEXT NOT NULL, source_rowid INTEGER NOT NULL, source_key TEXT NOT NULL, " +
-                            "PRIMARY KEY(phone, source_rowid)) WITHOUT ROWID"
+                            "source_rowid INTEGER PRIMARY KEY, phone TEXT NOT NULL, source_key TEXT NOT NULL)"
                     )
-                    var after: Long? = null
-                    while (true) {
-                        val batch = scanner.nextPage(after, SCAN_BATCH_SIZE)
-                        if (batch.isEmpty()) break
-                        sidecar.beginTransaction()
-                        try {
-                            batch.forEach { row ->
-                                val phone = row.phoneValue?.trim()
-                                if (!phone.isNullOrEmpty()) {
-                                    val values = ContentValues().apply {
-                                        put("phone", phone)
-                                        put("source_rowid", row.rowId)
-                                        put("source_key", row.sourceKey)
+                    val insert = sidecar.compileStatement(
+                        "INSERT OR REPLACE INTO phone_row_index(source_rowid, phone, source_key) VALUES (?, ?, ?)"
+                    )
+                    try {
+                        var after: Long? = null
+                        while (true) {
+                            val batch = scanner.nextPage(after, SCAN_BATCH_SIZE)
+                            if (batch.isEmpty()) break
+                            sidecar.beginTransaction()
+                            try {
+                                batch.forEach { row ->
+                                    val phone = row.phoneValue?.trim()
+                                    if (!phone.isNullOrEmpty()) {
+                                        insert.clearBindings()
+                                        insert.bindLong(1, row.rowId)
+                                        insert.bindString(2, phone)
+                                        insert.bindString(3, row.sourceKey)
+                                        insert.executeInsert()
                                     }
-                                    sidecar.insertWithOnConflict(
-                                        "phone_row_index",
-                                        null,
-                                        values,
-                                        SQLiteDatabase.CONFLICT_REPLACE
-                                    )
                                 }
+                                sidecar.setTransactionSuccessful()
+                            } finally {
+                                sidecar.endTransaction()
                             }
-                            sidecar.setTransactionSuccessful()
-                        } finally {
-                            sidecar.endTransaction()
+                            indexedRows += batch.size
+                            after = batch.last().rowId
+                            if (batch.size < SCAN_BATCH_SIZE) break
                         }
-                        indexedRows += batch.size
-                        after = batch.last().rowId
-                        if (batch.size < SCAN_BATCH_SIZE) break
+                    } finally {
+                        insert.close()
                     }
+                    sidecar.execSQL(
+                        "CREATE INDEX idx_phone_row_index_phone_rowid ON phone_row_index(phone, source_rowid)"
+                    )
                     sidecar.rawQuery("SELECT COUNT(*) FROM phone_row_index", null).use { cursor ->
                         assertTrue(cursor.moveToFirst())
                         assertEquals(rowCount, cursor.getLong(0))
@@ -117,6 +124,7 @@ class SqliteScaleBenchmarkTests {
                 }
             }
             val indexMillis = elapsedMillis(indexStarted)
+            val rowsPerSecond = if (indexMillis > 0L) rowCount * 1000L / indexMillis else 0L
 
             val lookupStarted = System.nanoTime()
             val matches = SqliteSourceSearchEngine.exactNameFrequenciesUsingAuxiliaryIndex(
@@ -133,7 +141,8 @@ class SqliteScaleBenchmarkTests {
             println(
                 "DALEEL_SQLITE_SCALE rows=$rowCount indexed=$indexedRows " +
                     "sourceBytes=${sourceFile.length()} sidecarBytes=${sidecarFile.length()} " +
-                    "createMs=$createMillis indexMs=$indexMillis lookupMs=$lookupMillis"
+                    "createMs=$createMillis indexMs=$indexMillis rowsPerSecond=$rowsPerSecond " +
+                    "lookupMs=$lookupMillis"
             )
         } finally {
             directory.deleteRecursively()
@@ -146,6 +155,6 @@ class SqliteScaleBenchmarkTests {
     private companion object {
         const val TARGET_PHONE = "777000001"
         const val INSERT_BATCH_SIZE = 2_000L
-        const val SCAN_BATCH_SIZE = 1_000
+        const val SCAN_BATCH_SIZE = 20_000
     }
 }
