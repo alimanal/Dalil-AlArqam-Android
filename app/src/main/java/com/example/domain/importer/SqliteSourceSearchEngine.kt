@@ -293,13 +293,26 @@ object SqliteSourceSearchEngine {
             "SELECT sql FROM sqlite_master WHERE type='table' AND name=? LIMIT 1", arrayOf(tableName)
         ).use { c -> if (c.moveToFirst()) c.getString(0).orEmpty() else "" }
         require(sql.isNotEmpty()) { "جدول المصدر غير موجود: $tableName" }
-        require(!sql.contains("WITHOUT ROWID", true)) {
-            "هذا الجدول يستخدم WITHOUT ROWID؛ يلزم اختيار مفتاح أساسي مركب للتصفح الآمن."
-        }
         val columns = mutableSetOf<String>()
+        val primaryKeyColumns = mutableListOf<Pair<String, String>>()
         reader.query("PRAGMA table_info(${quoteIdentifier(tableName)})", null).use { c ->
-            val ci = c.getColumnIndexOrThrow("name")
-            while (c.moveToNext()) columns += c.getString(ci).lowercase()
+            val nameIndex = c.getColumnIndexOrThrow("name")
+            val typeIndex = c.getColumnIndexOrThrow("type")
+            val primaryKeyIndex = c.getColumnIndexOrThrow("pk")
+            while (c.moveToNext()) {
+                val columnName = c.getString(nameIndex)
+                columns += columnName.lowercase()
+                if (c.getInt(primaryKeyIndex) > 0) {
+                    primaryKeyColumns += c.getInt(primaryKeyIndex) to columnName to c.getString(typeIndex).orEmpty()
+                }
+            }
+        }
+        if (sql.contains("WITHOUT ROWID", true)) {
+            val orderedPrimaryKey = primaryKeyColumns.sortedBy { it.first }
+            require(orderedPrimaryKey.size == 1 && orderedPrimaryKey.single().third.trim().equals("INTEGER", true)) {
+                "جدول WITHOUT ROWID لا يملك مفتاحاً أساسياً صحيحاً أحادياً؛ يلزم دعم المفتاح المركب أو النصي قبل فهرسته مساعداً."
+            }
+            return quoteIdentifier(orderedPrimaryKey.single().second)
         }
         return listOf("rowid", "_rowid_", "oid").firstOrNull { it !in columns }?.let(::quoteIdentifier)
             ?: throw IllegalArgumentException("أسماء أعمدة الجدول تحجب جميع معرّفات rowid؛ يلزم فهرس مساعد.")
