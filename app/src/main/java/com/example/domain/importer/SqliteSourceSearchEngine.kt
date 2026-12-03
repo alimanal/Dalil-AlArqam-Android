@@ -441,11 +441,13 @@ object SqliteSourceSearchEngine {
         require(ordered.isNotEmpty()) { "جدول WITHOUT ROWID لا يحتوي على مفتاح أساسي صالح." }
         require(ordered.none { column ->
             val type = column.third.trim().uppercase()
+            // SQLite affinity rules: empty declarations (or BLOB without a higher-priority
+            // affinity token) have BLOB affinity and cannot be represented safely as text.
             type.isEmpty() || (
-                !type.contains("INT") &&
+                type.contains("BLOB") &&
+                    !type.contains("INT") &&
                     !type.contains("CHAR") && !type.contains("CLOB") && !type.contains("TEXT") &&
-                    !type.contains("REAL") && !type.contains("FLOA") && !type.contains("DOUB") &&
-                    !type.contains("NUMERIC") && !type.contains("DECIMAL")
+                    !type.contains("REAL") && !type.contains("FLOA") && !type.contains("DOUB")
                 )
         }) {
             "الفهرسة المساعدة لا تدعم مفاتيح BLOB أو المفاتيح بلا نوع معلن حاليًا؛ لم تُعدّل قاعدة المصدر."
