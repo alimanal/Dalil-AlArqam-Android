@@ -125,6 +125,47 @@ class SqliteSourceSearchEngineTests {
         }
     }
     @Test
+    fun exactNameAggregationUsesPhoneIndexAndSupportsWithoutRowId() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val file = File(context.cacheDir, "source-aggregate-test.db")
+        file.delete()
+        try {
+            SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+                db.execSQL("CREATE TABLE contacts (id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL) WITHOUT ROWID")
+                db.execSQL("CREATE INDEX idx_aggregate_phone ON contacts(phone)")
+                db.beginTransaction()
+                try {
+                    for (i in 1..120) {
+                        val name = if (i % 3 == 0) "أحمد" else "محمد"
+                        db.execSQL(
+                            "INSERT INTO contacts(id, name, phone) VALUES (?, ?, ?)",
+                            arrayOf(i, name, "777123456")
+                        )
+                    }
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
+            }
+
+            val rows = SqliteSourceSearchEngine.exactNameFrequencies(
+                file = file,
+                tableName = "contacts",
+                nameColumn = "name",
+                valueColumn = "phone",
+                queryText = "777123456"
+            )
+            assertEquals(2, rows.size)
+            assertEquals("محمد", rows[0].name)
+            assertEquals(80L, rows[0].occurrences)
+            assertEquals("أحمد", rows[1].name)
+            assertEquals(40L, rows[1].occurrences)
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
     fun refusesUnindexedColumnBeforeExecutingLookup() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val file = File(context.cacheDir, "source-unindexed-test.db")
