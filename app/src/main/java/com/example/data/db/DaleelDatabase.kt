@@ -8,12 +8,14 @@ import com.example.data.db.dao.AppMetaDao
 import com.example.data.db.dao.CategoryDao
 import com.example.data.db.dao.DirectoryDao
 import com.example.data.db.dao.ExceptionDao
+import com.example.data.db.dao.ExternalSqliteSourceDao
 import com.example.data.db.dao.ImportSourceDao
 import com.example.data.db.entity.AppMetaEntity
 import com.example.data.db.entity.CategoryEntity
 import com.example.data.db.entity.DirectoryEntryEntity
 import com.example.data.db.entity.DirectoryEntryFtsEntity
 import com.example.data.db.entity.ExceptionNumberEntity
+import com.example.data.db.entity.ExternalSqliteSourceEntity
 import com.example.data.db.entity.ImportSourceEntity
 
 @Database(
@@ -23,9 +25,10 @@ import com.example.data.db.entity.ImportSourceEntity
         ImportSourceEntity::class,
         CategoryEntity::class,
         ExceptionNumberEntity::class,
-        AppMetaEntity::class
+        AppMetaEntity::class,
+        ExternalSqliteSourceEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 abstract class DaleelDatabase : RoomDatabase() {
@@ -33,6 +36,7 @@ abstract class DaleelDatabase : RoomDatabase() {
     abstract fun importSourceDao(): ImportSourceDao
     abstract fun categoryDao(): CategoryDao
     abstract fun exceptionDao(): ExceptionDao
+    abstract fun externalSqliteSourceDao(): ExternalSqliteSourceDao
     abstract fun appMetaDao(): AppMetaDao
 
     companion object {
@@ -45,8 +49,22 @@ abstract class DaleelDatabase : RoomDatabase() {
             CategoryEntity(name = "جهات أخرى", colorHex = "#5A5A6E", iconName = "label", isDefault = true)
         )
 
-        // Preserves all user data safely across future app updates without destructive fallback.
-        val ALL_MIGRATIONS: Array<Migration> = emptyArray()
+        // Additive migration: existing directory and import data remain untouched.
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS external_sqlite_sources (" +
+                    "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "displayName TEXT NOT NULL, filePath TEXT NOT NULL, contentHash TEXT NOT NULL, " +
+                    "fileSizeBytes INTEGER NOT NULL, tableName TEXT NOT NULL, nameColumn TEXT NOT NULL, " +
+                    "phoneColumn TEXT NOT NULL, encrypted INTEGER NOT NULL, enabled INTEGER NOT NULL, " +
+                    "indexingState TEXT NOT NULL, lastIndexedRowId INTEGER, lastError TEXT, " +
+                    "createdAt INTEGER NOT NULL, lastVerifiedAt INTEGER)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_external_sqlite_sources_contentHash ON external_sqlite_sources(contentHash)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_external_sqlite_sources_enabled_createdAt ON external_sqlite_sources(enabled, createdAt)")
+            }
+        }
+
+        val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2)
 
         val SEED_CALLBACK = object : Callback() {
             override fun onCreate(db: SupportSQLiteDatabase) {
