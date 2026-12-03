@@ -17,7 +17,7 @@ class ExternalSqliteIndexWorker(
         return try {
             val app = applicationContext as? DaleelApplication
                 ?: return Result.failure()
-            app.container.externalSqliteSources.buildAuxiliaryIndex(sourceId)
+            app.container.externalSqliteSources.prepareSource(sourceId)
             Result.success()
         } catch (error: kotlinx.coroutines.CancellationException) {
             throw error

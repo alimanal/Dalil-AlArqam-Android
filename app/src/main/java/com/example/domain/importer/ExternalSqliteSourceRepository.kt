@@ -85,7 +85,7 @@ class ExternalSqliteSourceRepository(
             if (existing != null) {
                 store.delete(stagedFile)
                 if (!passphrase.isNullOrEmpty()) unlockedPassphrases[existing.id] = passphrase
-                if (indexes.none { it.columns.firstOrNull() == phoneColumn }) scheduleAuxiliaryIndex(existing.id)
+                scheduleAuxiliaryIndex(existing.id)
                 return Registration(existing, indexes, true)
             }
             val source = ExternalSqliteSourceEntity(
@@ -108,7 +108,7 @@ class ExternalSqliteSourceRepository(
                 return Registration(duplicate, indexes, true)
             }
             if (!passphrase.isNullOrEmpty()) unlockedPassphrases[id] = passphrase
-            if (indexes.none { it.columns.firstOrNull() == phoneColumn }) scheduleAuxiliaryIndex(id)
+            scheduleAuxiliaryIndex(id)
             return Registration(source.copy(id = id), indexes, false)
         } catch (error: Throwable) {
             store.delete(stagedFile)
@@ -306,10 +306,11 @@ class ExternalSqliteSourceRepository(
                 source.lastIndexedKey,
                 "No usable leading index on phone column"
             )
-            scheduleAuxiliaryIndex(id)
         } else {
             dao.updateIndexingState(id, "READY", source.lastIndexedRowId, null, null)
         }
+        // Unlocking also retries cached statistics that could not be calculated while locked.
+        scheduleAuxiliaryIndex(id)
     }
 
     fun lockSource(id: Long) {
@@ -338,6 +339,35 @@ class ExternalSqliteSourceRepository(
         WorkManager.getInstance(appContext).enqueueUniqueWork(
             "external-sqlite-index-$sourceId", ExistingWorkPolicy.KEEP, request
         )
+    }
+
+    /** Calculates cached source counts asynchronously while keeping the source read-only. */
+    suspend fun refreshSourceStatistics(sourceId: Long) {
+        val source = dao.getById(sourceId) ?: throw IllegalArgumentException("مصدر قاعدة البيانات غير موجود.")
+        val passphrase = unlockedPassphrases[sourceId]
+        try {
+            val stats = SqliteSourceSearchEngine.readSourceStatistics(
+                File(source.filePath), source.tableName, source.nameColumn, source.phoneColumn, passphrase
+            )
+            dao.updateStatistics(sourceId, stats.rowCount, stats.nonEmptyNameCount, stats.nonEmptyPhoneCount, "READY", System.currentTimeMillis())
+        } catch (error: Exception) {
+            dao.updateStatistics(sourceId, source.sourceRowCount, source.nonEmptyNameCount, source.nonEmptyPhoneCount, "FAILED", source.statisticsUpdatedAt)
+            throw error
+        }
+    }
+
+    /** Computes statistics and only builds a sidecar when no usable phone index exists. */
+    suspend fun prepareSource(sourceId: Long) {
+        refreshSourceStatistics(sourceId)
+        val source = dao.getById(sourceId) ?: throw IllegalArgumentException("مصدر قاعدة البيانات غير موجود.")
+        val indexes = SqliteSourceSearchEngine.inspectIndexes(File(source.filePath), source.tableName, unlockedPassphrases[sourceId])
+        val hasPhoneIndex = indexes.any { it.columns.firstOrNull() == source.phoneColumn }
+        val sidecarReady = source.indexingState == "AUXILIARY_READY" && auxiliaryIndexFile(sourceId).isFile
+        if (hasPhoneIndex) {
+            if (!sidecarReady) dao.updateIndexingState(sourceId, "READY", source.lastIndexedRowId, source.lastIndexedKey, null)
+        } else {
+            buildAuxiliaryIndex(sourceId)
+        }
     }
 
     /** Builds a resumable sidecar B-tree containing only (phone key, source rowid) pairs. */

@@ -362,6 +362,11 @@ fun ManageSourcesScreen(
                             Switch(checked = source.enabled, onCheckedChange = { onToggleExternalSource(source.id, it) })
                         }
                         Text((if (source.encrypted) "قاعدة مشفرة" else "قاعدة غير مشفرة") + " • حالة الفهرسة: ${source.indexingState}" + (source.lastError?.let { " • $it" } ?: ""), style = MaterialTheme.typography.bodySmall)
+                        if (source.statisticsState == "READY") {
+                            Text("الإحصاءات: ${source.sourceRowCount} سجل • ${source.nonEmptyNameCount} اسم • ${source.nonEmptyPhoneCount} رقم", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else {
+                            Text(if (source.statisticsState == "FAILED") "تعذر حساب إحصاءات المصدر؛ افتح القاعدة إن كانت مشفرة ثم أعد المحاولة." else "إحصاءات المصدر قيد الحساب...", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                         if (source.indexingState == "AUXILIARY_INDEXING" || source.indexingState == "AUXILIARY_READY") {
                             val indexPercent = if (source.indexingProgressTotal > 0L) ((source.indexingProgressDone * 100L) / source.indexingProgressTotal).coerceIn(0L, 100L).toInt() else 0
                             Text("تقدم الفهرسة: $indexPercent% (${source.indexingProgressDone} / ${source.indexingProgressTotal} صف)", style = MaterialTheme.typography.bodySmall)

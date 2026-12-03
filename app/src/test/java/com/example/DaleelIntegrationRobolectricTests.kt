@@ -204,6 +204,12 @@ class DaleelIntegrationRobolectricTests {
             phoneColumn = "phone"
         )
 
+        externalSources.refreshSourceStatistics(registration.source.id)
+        val stats = db.externalSqliteSourceDao().getById(registration.source.id)!!
+        assertEquals(1L, stats.sourceRowCount)
+        assertEquals(1L, stats.nonEmptyNameCount)
+        assertEquals(1L, stats.nonEmptyPhoneCount)
+
         val normalized = PhoneNormalizer.normalize("+967 777 123 456", "YE")
         val lookupKeys = PhoneNormalizer.externalLookupKeys("+967 777 123 456", normalized)
         val directNativeMatches = com.example.domain.importer.SqliteSourceSearchEngine.exactNameFrequencies(
