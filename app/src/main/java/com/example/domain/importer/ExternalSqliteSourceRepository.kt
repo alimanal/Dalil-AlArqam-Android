@@ -286,7 +286,6 @@ class ExternalSqliteSourceRepository(
                 valueColumn = source.phoneColumn, passphrase = passphrase
             ).use { scanner ->
                 SQLiteDatabase.openOrCreateDatabase(sidecar, null).use { indexDb ->
-                indexDb.execSQL("PRAGMA journal_mode=DELETE")
                 indexDb.execSQL(
                     "CREATE TABLE IF NOT EXISTS phone_row_index (" +
                         "phone TEXT NOT NULL, source_rowid INTEGER NOT NULL, source_key TEXT NOT NULL, " +
