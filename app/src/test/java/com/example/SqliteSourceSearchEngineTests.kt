@@ -277,7 +277,7 @@ class SqliteSourceSearchEngineTests {
     private fun dbInsertIndex(db: SQLiteDatabase, phone: String, rowId: Long) {
         db.execSQL(
             "INSERT OR REPLACE INTO phone_row_index(phone, source_rowid) VALUES (?, ?)",
-            arrayOf(phone, rowId)
+            arrayOf<Any>(phone, rowId)
         )
     }
 
