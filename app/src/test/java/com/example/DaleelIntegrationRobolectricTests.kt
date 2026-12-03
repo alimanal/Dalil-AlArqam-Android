@@ -454,6 +454,7 @@ class DaleelIntegrationRobolectricTests {
         assertEquals(expectedRecords, preview.totalDetectedRecords)
         assertEquals(-1, preview.duplicateRecordsCount)
 
+        val importStages = mutableListOf<String>()
         val importStartedAt = System.nanoTime()
         val result = importEngine.commitStreamingSqliteImport(
             fileName = "streamed_contacts.db",
@@ -462,8 +463,11 @@ class DaleelIntegrationRobolectricTests {
             sourceFile = sourceFile,
             tables = tables,
             config = mapping,
-            expectedTotal = expectedRecords
+            expectedTotal = expectedRecords,
+            onStage = { importStages += it }
         )
+        assertTrue(importStages.any { it.contains("إعادة بناء فهارس البحث") })
+        assertEquals("اكتمل الاستيراد بنجاح.", importStages.last())
         val importElapsedMs = (System.nanoTime() - importStartedAt) / 1_000_000L
         val throughput = (expectedRecords * 1000L) / importElapsedMs.coerceAtLeast(1L)
         println("SQLITE_IMPORT_BENCHMARK records=$expectedRecords elapsedMs=$importElapsedMs recordsPerSecond=$throughput")

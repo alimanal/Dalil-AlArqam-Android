@@ -727,6 +727,9 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                             importProgressDone = done,
                             importProgressTotal = 0
                         )
+                    },
+                    onStage = { stage ->
+                        _dbState.value = _dbState.value.copy(infoMessage = stage)
                     }
                 )
                 cleanupDbTempFile()

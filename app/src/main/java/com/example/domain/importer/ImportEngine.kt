@@ -274,7 +274,8 @@ class ImportEngine(
         expectedTotal: Int = 0,
         defaultRegion: String = "YE",
         cancelFlag: AtomicBoolean = AtomicBoolean(false),
-        onProgress: (Int, Int) -> Unit = { _, _ -> }
+        onProgress: (Int, Int) -> Unit = { _, _ -> },
+        onStage: (String) -> Unit = {}
     ): ImportExecutionResult {
         requireImportPermission()
         var sourceId = 0L
@@ -286,6 +287,7 @@ class ImportEngine(
         // Reuse one SHA-256 instance for all row fingerprints in this import.
         val fingerprintDigest = MessageDigest.getInstance("SHA-256")
 
+        onStage("بدء تجهيز الاستيراد وفتح قاعدة المصدر...")
         database.withTransaction {
             requireImportPermission()
             if (cancelFlag.get()) throw CancellationException("تم إلغاء الاستيراد")
@@ -313,6 +315,7 @@ class ImportEngine(
             // Reserve a 32 MiB page cache for this bulk transaction; restore the previous setting afterwards.
             val previousCacheSize = readPragmaInt(writableDb, "cache_size")
             writableDb.execSQL("PRAGMA cache_size = -32768")
+            onStage("قراءة السجلات وتحويلها وإدخالها على دفعات...")
             try {
                 SqliteDbImporter.forEachCandidateBatch(
                     file = sourceFile,
@@ -345,9 +348,12 @@ class ImportEngine(
                 writableDb.execSQL("PRAGMA cache_size = $previousCacheSize")
             }
 
-            // Restore the exact Room-managed schema and rebuild FTS from the now-complete table.
+            // Index/FTS rebuild can take substantial time after the final source row.
+            // Keep the UI in an explicit finalization phase instead of appearing stuck at 100%.
+            onStage("إعادة بناء فهارس البحث والفهرس النصي الكامل...")
             restoreDirectoryIndexesAndFts(writableDb, deferredSchema)
 
+            onStage("حفظ الإحصاءات وإنهاء المعاملة بأمان...")
             requireImportPermission()
             if (cancelFlag.get()) throw CancellationException("تم إلغاء الاستيراد والتراجع الكامل")
             val source = database.importSourceDao().getById(sourceId)
@@ -363,6 +369,7 @@ class ImportEngine(
             requireImportPermission()
         }
 
+        onStage("اكتمل الاستيراد بنجاح.")
         return ImportExecutionResult(
             sourceId = sourceId,
             fileName = fileName,
