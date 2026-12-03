@@ -59,7 +59,7 @@ class ExternalSqliteSourceRepository(
                 nameColumn = nameColumn,
                 phoneColumn = phoneColumn,
                 encrypted = !passphrase.isNullOrEmpty(),
-                indexingState = if (indexes.any { phoneColumn in it.columns }) "READY" else "INDEX_REQUIRED",
+                indexingState = if (indexes.any { it.columns.firstOrNull() == phoneColumn }) "READY" else "INDEX_REQUIRED",
                 lastVerifiedAt = System.currentTimeMillis()
             )
             val id = dao.insert(source)
@@ -76,6 +76,37 @@ class ExternalSqliteSourceRepository(
         }
     }
 
+
+    /**
+     * Searches one registered source only when the selected phone column has a usable
+     * leading B-tree index. The engine also verifies EXPLAIN QUERY PLAN before reading rows.
+     */
+    suspend fun searchPage(
+        sourceId: Long,
+        query: String,
+        mode: SqliteSourceSearchEngine.MatchMode = SqliteSourceSearchEngine.MatchMode.EXACT,
+        afterRowId: Long? = null,
+        pageSize: Int = 100,
+        passphrase: String? = null
+    ): SqliteSourceSearchEngine.SourceLookupPage {
+        val source = dao.getById(sourceId) ?: throw IllegalArgumentException("مصدر قاعدة البيانات غير موجود.")
+        require(source.enabled) { "مصدر قاعدة البيانات معطّل." }
+        require(!source.encrypted || !passphrase.isNullOrEmpty()) { "هذه القاعدة مشفرة وتتطلب كلمة المرور." }
+        val file = File(source.filePath)
+        require(file.isFile && file.canRead()) { "ملف قاعدة البيانات المسجل غير موجود؛ أعد تحديده." }
+        val indexes = SqliteSourceSearchEngine.inspectIndexes(file, source.tableName, passphrase)
+        val indexed = indexes.any { it.columns.firstOrNull() == source.phoneColumn }
+        if (!indexed) {
+            dao.updateIndexingState(sourceId, "INDEX_REQUIRED", source.lastIndexedRowId, "No usable leading index on phone column")
+            throw IllegalStateException("لا يوجد فهرس مناسب لعمود الرقم. لن يتم إجراء بحث بطيء يفحص جميع السجلات.")
+        }
+        val page = SqliteSourceSearchEngine.searchPage(
+            file = file, tableName = source.tableName, nameColumn = source.nameColumn,
+            valueColumn = source.phoneColumn, queryText = query, mode = mode,
+            afterRowId = afterRowId, pageSize = pageSize, passphrase = passphrase, requireIndex = true
+        )
+        return page
+    }
     suspend fun setEnabled(id: Long, enabled: Boolean) = dao.setEnabled(id, enabled)
 
     suspend fun remove(id: Long) {
