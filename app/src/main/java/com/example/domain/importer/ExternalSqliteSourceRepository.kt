@@ -263,10 +263,15 @@ class ExternalSqliteSourceRepository(
         }
         val sourceFile = File(source.filePath)
         val sidecar = auxiliaryIndexFile(sourceId)
-        sidecar.parentFile?.mkdirs()
+        val indexDirectory = sidecar.parentFile
+            ?: throw IllegalStateException("تعذر تحديد مجلد الفهرس المساعد.")
+        check(indexDirectory.isDirectory || indexDirectory.mkdirs()) {
+            "تعذر إنشاء مجلد الفهرس المساعد."
+        }
         dao.updateIndexingState(sourceId, "AUXILIARY_INDEXING", source.lastIndexedRowId, null)
         var checkpoint = source.lastIndexedRowId
         try {
+            ensureAuxiliaryIndexSpace(indexDirectory, emptyList())
             SqliteSourceSearchEngine.openIndexBuildScanner(
                 file = sourceFile, tableName = source.tableName,
                 valueColumn = source.phoneColumn, passphrase = passphrase
@@ -283,6 +288,8 @@ class ExternalSqliteSourceRepository(
                     currentCoroutineContext().ensureActive()
                     val batch = scanner.nextPage(after, AUXILIARY_INDEX_BATCH_SIZE)
                     if (batch.isEmpty()) break
+                    // Stop before storage is exhausted; committed batches remain resumable.
+                    ensureAuxiliaryIndexSpace(indexDirectory, batch)
                     indexDb.beginTransaction()
                     try {
                         batch.forEach { row ->
@@ -316,11 +323,40 @@ class ExternalSqliteSourceRepository(
         }
     }
 
+    private fun ensureAuxiliaryIndexSpace(directory: File, batch: List<SqliteSourceSearchEngine.IndexBuildRow>) {
+        var estimatedBatchBytes = 0L
+        for (row in batch) {
+            val rowBytes = (row.phoneValue?.toByteArray(Charsets.UTF_8)?.size?.toLong() ?: 0L) + 96L
+            estimatedBatchBytes = if (estimatedBatchBytes > Long.MAX_VALUE - rowBytes) {
+                Long.MAX_VALUE
+            } else {
+                estimatedBatchBytes + rowBytes
+            }
+        }
+        val requiredBytes = if (estimatedBatchBytes > Long.MAX_VALUE - MIN_FREE_SPACE_AFTER_INDEX_BYTES) {
+            Long.MAX_VALUE
+        } else {
+            MIN_FREE_SPACE_AFTER_INDEX_BYTES + estimatedBatchBytes
+        }
+        val availableBytes = directory.usableSpace
+        check(availableBytes >= requiredBytes) {
+            "المساحة المتاحة غير كافية لمواصلة بناء فهرس قاعدة البيانات. " +
+                "المتاح: ${formatBytes(availableBytes)}، والمطلوب إبقاؤه احتياطياً: " +
+                "${formatBytes(requiredBytes)}. حُفظ تقدم الفهرسة ويمكن استكمالها بعد توفير مساحة."
+        }
+    }
+
+    private fun formatBytes(bytes: Long): String =
+        String.format(java.util.Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+
     private fun auxiliaryIndexFile(sourceId: Long): File =
         File(File(filesDir, "sqlite-source-index"), "$sourceId.sqlite")
 
     fun observeAll() = dao.observeAll()
     suspend fun enabledSources() = dao.getEnabled()
 
-    companion object { private const val AUXILIARY_INDEX_BATCH_SIZE = 1000 }
+    companion object {
+        private const val AUXILIARY_INDEX_BATCH_SIZE = 1000
+        private const val MIN_FREE_SPACE_AFTER_INDEX_BYTES = 128L * 1024L * 1024L
+    }
 }
