@@ -7,6 +7,7 @@ import com.example.data.db.DatabaseManager
 import com.example.data.preferences.AppPreferences
 import com.example.data.repository.DirectoryRepository
 import com.example.domain.importer.ImportEngine
+import com.example.domain.importer.ExternalSqliteSourceRepository
 import com.example.domain.search.SearchEngine
 import com.example.security.AndroidKeystoreSealer
 import com.example.security.BackupEngine
@@ -38,6 +39,15 @@ class AppContainer(
 
     val preferences: AppPreferences = AppPreferences(context)
     val repository: DirectoryRepository = DirectoryRepository(databaseManager, userAccounts)
+
+    /** Registry for read-only external SQLite databases; no source rows are copied into Room. */
+    val externalSqliteSources: ExternalSqliteSourceRepository by lazy {
+        ExternalSqliteSourceRepository(
+            contentResolver = context.applicationContext.contentResolver,
+            database = databaseManager.getDatabase(),
+            filesDir = context.applicationContext.filesDir
+        )
+    }
 
     val searchEngine: SearchEngine by lazy {
         val db = databaseManager.getDatabase()
