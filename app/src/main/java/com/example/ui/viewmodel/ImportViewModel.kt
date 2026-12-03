@@ -82,6 +82,9 @@ data class DatabaseImportUiState(
     val isImporting: Boolean = false,
     val importProgressDone: Int = 0,
     val importProgressTotal: Int = 0,
+    val progressDoneRows: Long = 0L,
+    val progressTotalRows: Long = 0L,
+    val isIndexing: Boolean = false,
     val executionResult: ImportExecutionResult? = null,
     val errorMessage: String? = null,
     val infoMessage: String? = null

@@ -364,7 +364,6 @@ class ExternalSqliteSourceRepository(
         var checkpoint = checkpointForExistingIndex(sidecar.isFile, source.lastIndexedRowId)
         var checkpointKey = if (checkpoint == null) null else source.lastIndexedKey
         dao.updateIndexingState(sourceId, "AUXILIARY_INDEXING", checkpoint, checkpointKey, null)
-        dao.updateIndexingProgress(sourceId, checkpoint ?: 0L, 0L)
         try {
             ensureAuxiliaryIndexSpace(indexDirectory, emptyList())
             SqliteSourceSearchEngine.openIndexBuildScanner(
@@ -391,25 +390,28 @@ class ExternalSqliteSourceRepository(
                 indexDb.execSQL(
                     "CREATE TABLE IF NOT EXISTS index_state (" +
                         "id INTEGER PRIMARY KEY CHECK(id = 1), last_source_rowid INTEGER NOT NULL, " +
-                        "last_source_key TEXT)"
+                        "last_source_key TEXT, last_scanned_rows INTEGER NOT NULL DEFAULT 0)"
                 )
                 indexDb.execSQL(
-                    "INSERT OR IGNORE INTO index_state(id, last_source_rowid, last_source_key) VALUES (1, ?, ?)",
+                    "INSERT OR IGNORE INTO index_state(id, last_source_rowid, last_source_key, last_scanned_rows) VALUES (1, ?, ?, 0)",
                     arrayOf<Any>(checkpoint ?: 0L, checkpointKey ?: "")
                 )
                 // The sidecar transaction is authoritative if the process died after its commit
                 // but before Room persisted the matching checkpoint.
                 indexDb.rawQuery(
-                    "SELECT last_source_rowid, last_source_key FROM index_state WHERE id = 1", null
+                    "SELECT last_source_rowid, last_source_key, last_scanned_rows FROM index_state WHERE id = 1", null
                 ).use { cursor ->
                     if (cursor.moveToFirst()) {
                         val storedKey = if (cursor.isNull(1)) null else cursor.getString(1)
                         checkpoint = if (storedKey.isNullOrEmpty()) null else cursor.getLong(0)
                         checkpointKey = storedKey?.takeIf { it.isNotEmpty() }
+                        progressDone = cursor.getLong(2)
                     }
                 }
+                dao.updateIndexingProgress(sourceId, progressDone, totalRows)
                 var after = checkpoint
                 var afterKey = checkpointKey
+                var progressDone = 0L
                 val insertStatement = indexDb.compileStatement(
                     "INSERT OR REPLACE INTO phone_row_index(source_rowid, phone, source_key) VALUES (?, ?, ?)"
                 )
@@ -435,8 +437,8 @@ class ExternalSqliteSourceRepository(
                                 }
                             }
                             indexDb.execSQL(
-                                "UPDATE index_state SET last_source_rowid = ?, last_source_key = ? WHERE id = 1",
-                                arrayOf<Any>(batch.last().rowId, batch.last().sourceKey)
+                                "UPDATE index_state SET last_source_rowid = ?, last_source_key = ?, last_scanned_rows = ? WHERE id = 1",
+                                arrayOf<Any>(batch.last().rowId, batch.last().sourceKey, progressDone + batch.size)
                             )
                             indexDb.setTransactionSuccessful()
                         } finally {
@@ -447,8 +449,9 @@ class ExternalSqliteSourceRepository(
                         checkpoint = after
                         checkpointKey = afterKey
                         // Sidecar data and its checkpoint commit together; Room is updated afterward.
+                        progressDone += batch.size
                         dao.updateIndexingState(sourceId, "AUXILIARY_INDEXING", after, afterKey, null)
-                        dao.updateIndexingProgress(sourceId, after ?: 0L, totalRows)
+                        dao.updateIndexingProgress(sourceId, progressDone, totalRows)
                         if (batch.size < AUXILIARY_INDEX_BATCH_SIZE) break
                     }
                 } finally {
@@ -556,7 +559,7 @@ class ExternalSqliteSourceRepository(
             if (sidecarExists) savedCheckpoint else null
 
         private const val AUXILIARY_INDEX_BATCH_SIZE = 20_000
-        private const val AUXILIARY_INDEX_SCHEMA_VERSION = 2
+        private const val AUXILIARY_INDEX_SCHEMA_VERSION = 3
         private const val MIN_FREE_SPACE_AFTER_INDEX_BYTES = 128L * 1024L * 1024L
     }
 }
