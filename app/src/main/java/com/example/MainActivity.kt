@@ -147,12 +147,16 @@ fun DaleelRootApp(
     val accountManager = (context.applicationContext as DaleelApplication).container.userAccounts
     val session by accountManager.session.collectAsStateWithLifecycle()
     val prefs by mainVm.userPreferences.collectAsStateWithLifecycle()
+    var setupAcknowledged by remember { mutableStateOf(securityState.isOwnerConfigured) }
 
     DaleelTheme(themeMode = prefs.themeMode) {
-        if (!securityState.isOwnerConfigured) {
+        if (!securityState.isOwnerConfigured || !setupAcknowledged) {
             FirstRunSecuritySetupScreen(
                 onSetupPin = { pin -> mainVm.setupOwnerPin(pin) },
-                onCompleted = { mainVm.activateOwnerSession() }
+                onCompleted = {
+                    setupAcknowledged = true
+                    mainVm.activateOwnerSession()
+                }
             )
             return@DaleelTheme
         }
@@ -643,6 +647,10 @@ fun DaleelRootApp(
                                     prefs = prefs,
                                     callerStatus = callerStatus,
                                     testLookupResult = testLookupResult,
+                                    standardUserConfigured = accountManager.isStandardUserConfigured(),
+                                    onConfigureStandardUserPin = { pin, confirmation ->
+                                        mainVm.configureStandardUserPin(pin, confirmation)
+                                    },
                                     onRefreshCallerStatus = { callerStatus = CallCapabilitiesHelper.getStatus(context) },
                                     onManualLock = { mainVm.lockAppManually() },
                                     onChangePin = { cur, next -> mainVm.changeOwnerPin(cur, next) },

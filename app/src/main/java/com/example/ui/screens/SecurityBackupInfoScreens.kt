@@ -295,6 +295,8 @@ fun SecuritySettingsScreen(
     prefs: UserPreferencesState,
     callerStatus: CallerPermissionsStatus,
     testLookupResult: CallerLookupResult?,
+    standardUserConfigured: Boolean,
+    onConfigureStandardUserPin: (String, String) -> Boolean,
     onRefreshCallerStatus: () -> Unit,
     onManualLock: () -> Unit,
     onChangePin: (String, String) -> PinVerificationResult,
@@ -352,7 +354,7 @@ fun SecuritySettingsScreen(
                 ) {
                     Text("قفل واجهة التطبيق", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(
-                        text = "يُحفظ نوع الحساب بعد تسجيل الدخول الأول ولا تنتهي صلاحيته عند إغلاق التطبيق. يمكنك قفل الواجهة يدوياً عند الحاجة؛ وتتطلب عمليات الإدارة جلسة المدير.",
+                        text = "تنتهي جلسة الدخول عند إغلاق التطبيق أو إعادة تشغيله. يتطلب الدخول إلى وضع الإدارة التحقق برمز المدير، ويمكنك قفل الواجهة يدوياً أيضاً.",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Button(
@@ -579,6 +581,62 @@ fun SecuritySettingsScreen(
                                 label = { Text(label) }
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        // Standard account PIN
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("حساب المستخدم العادي", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (standardUserConfigured) "يمكنك تحديث رمز المستخدم العادي دون تغيير رمز المدير."
+                        else "أنشئ رمزاً مستقلاً من أربعة أرقام ليتمكن المستخدم العادي من البحث واستخدام كشف المتصل فقط.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = standardPin,
+                        onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) standardPin = it },
+                        label = { Text("رمز المستخدم (4 أرقام)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = standardPinConfirm,
+                        onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) standardPinConfirm = it },
+                        label = { Text("تأكيد الرمز") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    standardUserMsg?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                    Button(
+                        enabled = standardPin.length == 4 && standardPinConfirm.length == 4,
+                        onClick = {
+                            standardUserMsg = when {
+                                standardPin != standardPinConfirm -> "الرمزان غير متطابقين."
+                                onConfigureStandardUserPin(standardPin, standardPinConfirm) -> {
+                                    standardPin = ""
+                                    standardPinConfirm = ""
+                                    "تم حفظ رمز المستخدم العادي بأمان."
+                                }
+                                else -> "تعذر حفظ الرمز. تأكد من أنك داخل بحساب المدير."
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (standardUserConfigured) "تحديث رمز المستخدم" else "إنشاء حساب المستخدم")
                     }
                 }
             }
