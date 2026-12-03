@@ -279,7 +279,7 @@ object SqliteSourceSearchEngine {
                             }
                             if (keys.isEmpty()) break
 
-                            val maxKeysPerQuery = maxOf(1, 900 / keyColumns.size)
+                            val maxKeysPerQuery = if (keySpec.usesRowId) 900 else minOf(64, maxOf(1, 900 / keyColumns.size))
                             keys.chunked(maxKeysPerQuery).forEach { chunk ->
                                 val localCounts = HashMap<String, Long>(chunk.size)
                                 if (keySpec.usesRowId) {
