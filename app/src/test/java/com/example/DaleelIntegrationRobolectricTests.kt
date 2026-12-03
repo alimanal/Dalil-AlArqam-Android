@@ -204,12 +204,24 @@ class DaleelIntegrationRobolectricTests {
             phoneColumn = "phone"
         )
 
+        val normalized = PhoneNormalizer.normalize("+967 777 123 456", "YE")
+        val lookupKeys = PhoneNormalizer.externalLookupKeys("+967 777 123 456", normalized)
+        val directNativeMatches = com.example.domain.importer.SqliteSourceSearchEngine.exactNameFrequencies(
+            file = externalFile, tableName = "contacts", nameColumn = "name",
+            valueColumn = "phone", queryText = "777123456", requireIndex = true
+        )
+        println("EXTERNAL_SQLITE_DIAGNOSTIC normalized=" + normalized + " keys=" + lookupKeys +
+            " directNative=" + directNativeMatches + " registration=" +
+            db.externalSqliteSourceDao().getById(registration.source.id))
+
         val externalSearchEngine = SearchEngine(
             db.directoryDao(),
             db.exceptionDao(),
             externalSources
         )
         val response = externalSearchEngine.search("+967 777 123 456", defaultRegion = "YE")
+        println("EXTERNAL_SQLITE_SEARCH_DIAGNOSTIC response=" + response.externalPhoneResults +
+            " source=" + db.externalSqliteSourceDao().getById(registration.source.id))
 
         assertTrue("Expected a phone query, got isPhoneQuery=${response.isPhoneQuery}", response.isPhoneQuery)
         assertTrue(
