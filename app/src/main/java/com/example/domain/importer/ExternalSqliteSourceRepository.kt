@@ -12,6 +12,7 @@ import com.example.data.db.DaleelDatabase
 import com.example.data.db.entity.ExternalSqliteSourceEntity
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import com.example.domain.normalization.PhoneNormalizer
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
@@ -84,7 +85,7 @@ class ExternalSqliteSourceRepository(
             if (existing != null) {
                 store.delete(stagedFile)
                 if (!passphrase.isNullOrEmpty()) unlockedPassphrases[existing.id] = passphrase
-                if (indexes.none { it.columns.firstOrNull() == phoneColumn }) scheduleAuxiliaryIndex(existing.id)
+                if (existing.indexingState != "AUXILIARY_READY" || !auxiliaryIndexFile(existing.id).isFile) scheduleAuxiliaryIndex(existing.id)
                 return Registration(existing, indexes, true)
             }
             val source = ExternalSqliteSourceEntity(
@@ -96,7 +97,7 @@ class ExternalSqliteSourceRepository(
                 nameColumn = nameColumn,
                 phoneColumn = phoneColumn,
                 encrypted = !passphrase.isNullOrEmpty(),
-                indexingState = if (indexes.any { it.columns.firstOrNull() == phoneColumn }) "READY" else "INDEX_REQUIRED",
+                indexingState = "INDEX_REQUIRED",
                 lastVerifiedAt = System.currentTimeMillis()
             )
             val id = dao.insert(source)
@@ -107,7 +108,7 @@ class ExternalSqliteSourceRepository(
                 return Registration(duplicate, indexes, true)
             }
             if (!passphrase.isNullOrEmpty()) unlockedPassphrases[id] = passphrase
-            if (indexes.none { it.columns.firstOrNull() == phoneColumn }) scheduleAuxiliaryIndex(id)
+            scheduleAuxiliaryIndex(id)
             return Registration(source.copy(id = id), indexes, false)
         } catch (error: Throwable) {
             store.delete(stagedFile)
@@ -195,27 +196,20 @@ class ExternalSqliteSourceRepository(
 
                 for (query in distinctQueries) {
                     if (matches.size >= limit) break
-                    val rows = if (hasPhoneIndex) {
-                        SqliteSourceSearchEngine.exactNameFrequencies(
-                            file = sourceFile,
-                            tableName = source.tableName,
-                            nameColumn = source.nameColumn,
-                            valueColumn = source.phoneColumn,
-                            queryText = query,
-                            limit = limit,
-                            passphrase = passphrase,
-                            requireIndex = true
-                        )
-                    } else {
+                    val nativeRows = if (hasPhoneIndex) SqliteSourceSearchEngine.exactNameFrequencies(
+                        file = sourceFile, tableName = source.tableName, nameColumn = source.nameColumn,
+                        valueColumn = source.phoneColumn, queryText = query, limit = limit,
+                        passphrase = passphrase, requireIndex = true
+                    ) else emptyList()
+                    val rows = if (nativeRows.isNotEmpty()) nativeRows else if (hasReadySidecar) {
                         SqliteSourceSearchEngine.exactNameFrequenciesUsingAuxiliaryIndex(
-                            file = sourceFile,
-                            sidecarFile = sidecar,
-                            tableName = source.tableName,
-                            nameColumn = source.nameColumn,
-                            queryText = query,
-                            limit = limit,
+                            file = sourceFile, sidecarFile = sidecar, tableName = source.tableName,
+                            nameColumn = source.nameColumn, queryText = query, limit = limit,
                             passphrase = passphrase
                         )
+                    } else {
+                        scheduleAuxiliaryIndex(source.id)
+                        emptyList()
                     }
                     rows.forEach { row ->
                         matches += ExternalPhoneMatch(
@@ -247,25 +241,22 @@ class ExternalSqliteSourceRepository(
                     val sourceFile = File(source.filePath)
                     val indexes = SqliteSourceSearchEngine.inspectIndexes(sourceFile, source.tableName, passphrase)
                     val hasPhoneIndex = indexes.any { it.columns.firstOrNull() == source.phoneColumn }
-                    val rows = if (hasPhoneIndex) {
-                        SqliteSourceSearchEngine.exactNameFrequencies(
-                            file = sourceFile, tableName = source.tableName,
-                            nameColumn = source.nameColumn, valueColumn = source.phoneColumn,
-                            queryText = query, limit = 100, passphrase = passphrase, requireIndex = true
+                    val sidecar = auxiliaryIndexFile(source.id)
+                    val sidecarReady = source.indexingState == "AUXILIARY_READY" && sidecar.isFile
+                    val nativeRows = if (hasPhoneIndex) SqliteSourceSearchEngine.exactNameFrequencies(
+                        file = sourceFile, tableName = source.tableName, nameColumn = source.nameColumn,
+                        valueColumn = source.phoneColumn, queryText = query, limit = 100,
+                        passphrase = passphrase, requireIndex = true
+                    ) else emptyList()
+                    val rows = if (nativeRows.isNotEmpty()) nativeRows else if (sidecarReady) {
+                        SqliteSourceSearchEngine.exactNameFrequenciesUsingAuxiliaryIndex(
+                            file = sourceFile, sidecarFile = sidecar, tableName = source.tableName,
+                            nameColumn = source.nameColumn, queryText = query, limit = 100,
+                            passphrase = passphrase
                         )
                     } else {
-                        val sidecar = auxiliaryIndexFile(source.id)
-                        if (source.indexingState != "AUXILIARY_READY" || !sidecar.isFile) {
-                            if (source.indexingState == "INDEX_REQUIRED" ||
-                                (source.indexingState == "AUXILIARY_READY" && !sidecar.isFile)
-                            ) scheduleAuxiliaryIndex(source.id)
-                            return@forEach
-                        }
-                        SqliteSourceSearchEngine.exactNameFrequenciesUsingAuxiliaryIndex(
-                            file = sourceFile, sidecarFile = sidecar,
-                            tableName = source.tableName, nameColumn = source.nameColumn,
-                            queryText = query, limit = 100, passphrase = passphrase
-                        )
+                        scheduleAuxiliaryIndex(source.id)
+                        emptyList()
                     }
                     rows.forEach { row ->
                         matches += CallerNameMatch(row.name, row.occurrences, source.displayName)
@@ -376,6 +367,13 @@ class ExternalSqliteSourceRepository(
                         "source_rowid INTEGER PRIMARY KEY, phone TEXT NOT NULL, source_key TEXT NOT NULL)"
                 )
                 indexDb.execSQL(
+                    "CREATE TABLE IF NOT EXISTS index_meta (" +
+                        "id INTEGER PRIMARY KEY CHECK(id = 1), schema_version INTEGER NOT NULL)"
+                )
+                indexDb.execSQL(
+                    "INSERT OR REPLACE INTO index_meta(id, schema_version) VALUES (1, $AUXILIARY_INDEX_SCHEMA_VERSION)"
+                )
+                indexDb.execSQL(
                     "CREATE TABLE IF NOT EXISTS index_state (" +
                         "id INTEGER PRIMARY KEY CHECK(id = 1), last_source_rowid INTEGER NOT NULL, " +
                         "last_source_key TEXT)"
@@ -410,7 +408,9 @@ class ExternalSqliteSourceRepository(
                         indexDb.beginTransaction()
                         try {
                             batch.forEach { row ->
-                                val phone = row.phoneValue?.trim()
+                                // Digits-only keys match formatted and Arabic-Indic phone values.
+                                // The original source database is never modified.
+                                val phone = row.phoneValue?.let { PhoneNormalizer.extractDigitsQuery(it) }
                                 if (!phone.isNullOrEmpty()) {
                                     insertStatement.clearBindings()
                                     insertStatement.bindLong(1, row.rowId)
@@ -515,7 +515,11 @@ class ExternalSqliteSourceRepository(
                 "SELECT sql FROM sqlite_master WHERE type='table' AND name='phone_row_index' LIMIT 1",
                 null
             ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0).orEmpty() else "" }
+            val schemaVersion = db.rawQuery(
+                "SELECT schema_version FROM index_meta WHERE id = 1", null
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else -1 }
             hasPhone && hasSourceKey && sourceRowIdIsPrimaryKey &&
+                schemaVersion == AUXILIARY_INDEX_SCHEMA_VERSION &&
                 !createSql.contains("WITHOUT ROWID", ignoreCase = true)
         }
     }.getOrDefault(false)
@@ -534,6 +538,7 @@ class ExternalSqliteSourceRepository(
             if (sidecarExists) savedCheckpoint else null
 
         private const val AUXILIARY_INDEX_BATCH_SIZE = 20_000
+        private const val AUXILIARY_INDEX_SCHEMA_VERSION = 2
         private const val MIN_FREE_SPACE_AFTER_INDEX_BYTES = 128L * 1024L * 1024L
     }
 }
