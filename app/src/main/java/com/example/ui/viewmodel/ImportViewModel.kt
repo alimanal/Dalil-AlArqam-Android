@@ -23,6 +23,7 @@ import com.example.domain.importer.SqliteDbImporter
 import com.example.domain.importer.SqliteSourceFileStore
 import com.example.domain.importer.SqliteDbInspectionException
 import com.example.domain.importer.SqliteMappingConfig
+import com.example.domain.importer.SqliteJoinMode
 import com.example.domain.importer.SqliteTableInfo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -516,6 +517,64 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     isLoading = false,
                     needsPassphrase = true,
                     errorMessage = e.message ?: "فشل فك تشفير قاعدة البيانات"
+                )
+            }
+        }
+    }
+
+    /**
+     * Links a single-table SQLite source without copying its rows into Room.
+     * Multi-table relationships remain on the normal import path until the external
+     * query planner supports their join mapping.
+     */
+    fun registerExternalSqliteSource() {
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_DATA)) return
+        val state = _dbState.value
+        val config = state.mappingConfig
+        val source = activeDbSource
+        val fileName = state.fileName
+        if (config == null || source == null || fileName.isNullOrBlank() || state.needsPassphrase) return
+        if (config.joinMode != SqliteJoinMode.SINGLE_TABLE ||
+            config.namesTable != config.phonesTable ||
+            config.phoneColumns.size != 1
+        ) {
+            _dbState.value = state.copy(
+                errorMessage = "الربط الخارجي المباشر يتطلب حالياً جدولاً واحداً وعمود رقم واحد؛ استخدم الاستيراد العادي للعلاقات متعددة الجداول."
+            )
+            return
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            _dbState.value = state.copy(isLoading = true, errorMessage = null)
+            try {
+                val registration = app.container.externalSqliteSources.registerStagedFile(
+                    stagedFile = source.file,
+                    contentHash = source.contentHash,
+                    sizeBytes = source.sizeBytes,
+                    displayName = fileName,
+                    tableName = config.namesTable,
+                    nameColumn = config.nameColumn,
+                    phoneColumn = config.phoneColumns.single(),
+                    passphrase = activeDbPassphrase
+                )
+                // Ownership has moved to the registry, or the duplicate staging copy was removed.
+                stagedDbFile = null
+                activeDbSource = null
+                activeDbPassphrase = null
+                _dbState.value = _dbState.value.copy(
+                    isLoading = false,
+                    tempFilePath = null,
+                    infoMessage = if (registration.alreadyRegistered) {
+                        "قاعدة البيانات مسجلة مسبقاً: ${registration.source.displayName}."
+                    } else {
+                        "تم ربط قاعدة البيانات كمصدر خارجي للبحث دون نسخ سجلاتها إلى قاعدة التطبيق. حالة الفهرسة: ${registration.source.indexingState}."
+                    },
+                    errorMessage = null
+                )
+            } catch (error: Exception) {
+                _dbState.value = _dbState.value.copy(
+                    isLoading = false,
+                    errorMessage = "تعذر ربط قاعدة البيانات الخارجية: ${error.message ?: "خطأ غير متوقع"}"
                 )
             }
         }
