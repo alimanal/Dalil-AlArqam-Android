@@ -64,9 +64,9 @@ object SqliteSourceSearchEngine {
         tableName: String,
         valueColumn: String
     ) : AutoCloseable {
-        private val rowId = resolveRowIdAlias(reader, tableName)
-        private val table = quoteIdentifier(tableName)
-        private val value = quoteIdentifier(valueColumn)
+        private val rowId = SqliteSourceSearchEngine.resolveRowIdAlias(reader, tableName)
+        private val table = SqliteSourceSearchEngine.quoteIdentifier(tableName)
+        private val value = SqliteSourceSearchEngine.quoteIdentifier(valueColumn)
 
         fun nextPage(afterRowId: Long?, pageSize: Int = 1000): List<IndexBuildRow> {
             require(pageSize in 1..5000)
