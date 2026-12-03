@@ -272,7 +272,7 @@ class ExternalSqliteSourceRepository(
         // A checkpoint is valid only when the sidecar exists and has the current key schema.
         // Older sidecars contained only rowid; rebuild them rather than mixing incompatible keys.
         if (sidecar.isFile && !sidecarHasSourceKey(sidecar)) {
-            sidecar.delete()
+            check(sidecar.delete()) { "تعذر استبدال مخطط الفهرس المساعد القديم." }
             File(sidecar.parentFile, sidecar.name + "-wal").delete()
             File(sidecar.parentFile, sidecar.name + "-shm").delete()
         }
@@ -292,6 +292,27 @@ class ExternalSqliteSourceRepository(
                         "phone TEXT NOT NULL, source_rowid INTEGER NOT NULL, source_key TEXT NOT NULL, " +
                         "PRIMARY KEY(phone, source_rowid)) WITHOUT ROWID"
                 )
+                indexDb.execSQL(
+                    "CREATE TABLE IF NOT EXISTS index_state (" +
+                        "id INTEGER PRIMARY KEY CHECK(id = 1), last_source_rowid INTEGER NOT NULL, " +
+                        "last_source_key TEXT)"
+                )
+                if (checkpoint == null) {
+                    indexDb.execSQL(
+                        "INSERT OR IGNORE INTO index_state(id, last_source_rowid, last_source_key) VALUES (1, 0, NULL)"
+                    )
+                } else {
+                    // The sidecar transaction is authoritative if the process died after its commit
+                    // but before Room persisted the matching checkpoint.
+                    indexDb.rawQuery(
+                        "SELECT last_source_rowid, last_source_key FROM index_state WHERE id = 1", null
+                    ).use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            checkpoint = cursor.getLong(0).takeIf { it > 0L }
+                            checkpointKey = if (cursor.isNull(1)) null else cursor.getString(1)
+                        }
+                    }
+                }
                 var after = checkpoint
                 var afterKey = checkpointKey
                 while (true) {
@@ -315,6 +336,10 @@ class ExternalSqliteSourceRepository(
                                 )
                             }
                         }
+                        indexDb.execSQL(
+                            "UPDATE index_state SET last_source_rowid = ?, last_source_key = ? WHERE id = 1",
+                            arrayOf<Any>(batch.last().rowId, batch.last().sourceKey)
+                        )
                         indexDb.setTransactionSuccessful()
                     } finally {
                         indexDb.endTransaction()
