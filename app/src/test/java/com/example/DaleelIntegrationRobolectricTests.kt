@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Context
+import android.content.ContextWrapper
 import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -168,6 +169,21 @@ class DaleelIntegrationRobolectricTests {
         val searchResp = searchEngine.search("عبد الرحمن")
         assertTrue(searchResp.individualResults.isNotEmpty())
         assertEquals("عبدالرحمن صالح", searchResp.individualResults.first().details.entry.rawName)
+    }
+
+    @Test
+    fun `first owner setup uses fixed 6644 recovery code`() {
+        val isolatedFiles = tempFolder.newFolder("security-fixed-recovery")
+        val isolatedContext = object : ContextWrapper(context) {
+            override fun getFilesDir() = isolatedFiles
+        }
+        val manager = SecurityManager(isolatedContext, JvmAesGcmSealer())
+
+        val recoveryCode = manager.setupOwnerPinAndGenerateRecoveryKey("4826")
+
+        assertEquals("6644", recoveryCode)
+        assertTrue(manager.verifyRecoveryKeyMatches("6644"))
+        assertEquals("6644", manager.getPendingRecoveryKey())
     }
 
     @Test

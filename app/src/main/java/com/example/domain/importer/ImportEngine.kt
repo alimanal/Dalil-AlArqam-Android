@@ -597,8 +597,14 @@ class ImportEngine(
             } finally {
                 writableDb.execSQL("PRAGMA cache_size = $previousCacheSize")
             }
+            // Honor cancellation requested from the final progress callback as well as
+            // cancellation between batches; a completed last batch must not auto-commit.
+            if (cancelFlag.get()) throw CancellationException("تم إلغاء الاستيراد والتراجع الكامل")
+            coroutineContext.ensureActive()
             restoreDirectoryIndexesAndFts(writableDb, deferredSchema)
             requireImportPermission()
+            if (cancelFlag.get()) throw CancellationException("تم إلغاء الاستيراد والتراجع الكامل")
+            coroutineContext.ensureActive()
         }
 
         return ImportExecutionResult(

@@ -58,6 +58,12 @@ class SecurityManager(
     private val _securityState = MutableStateFlow(loadInitialUiState())
     val securityState: StateFlow<SecurityUiState> = _securityState.asStateFlow()
 
+    init {
+        // Upgrade installations that already received the old random recovery string.
+        // The vault and database-encryption key remain intact; only the recovery wrapper changes.
+        runCatching { migrateRecoveryCredentialToFixedCode() }
+    }
+
     @Synchronized
     fun isOwnerConfigured(): Boolean = vaultFile.exists()
 
@@ -159,6 +165,34 @@ class SecurityManager(
         writePendingRecoveryKey(FIXED_RECOVERY_KEY)
         refreshUiState(isManuallyLocked = false)
         return FIXED_RECOVERY_KEY
+    }
+
+    @Synchronized
+    private fun migrateRecoveryCredentialToFixedCode() {
+        val existing = readVaultOrNull() ?: return
+        val oldSalt = Base64.decode(existing.recoverySaltB64, Base64.NO_WRAP)
+        val expectedVerifier = Base64.decode(existing.recoveryVerifierB64, Base64.NO_WRAP)
+        val candidateKey = deriveKey(FIXED_RECOVERY_KEY.toCharArray(), oldSalt)
+        val candidateVerifier = sha256(candidateKey + "VERIFIER".toByteArray())
+
+        // Already migrated (or newly initialized): do not re-show a dismissed recovery code.
+        if (MessageDigest.isEqual(candidateVerifier, expectedVerifier)) return
+
+        val dek = Base64.decode(existing.dekB64, Base64.NO_WRAP)
+        val newSalt = ByteArray(16).also { rng.nextBytes(it) }
+        val recoveryKey = deriveKey(FIXED_RECOVERY_KEY.toCharArray(), newSalt)
+        val verifier = sha256(recoveryKey + "VERIFIER".toByteArray())
+        val wrappedDek = aesGcmEncrypt(recoveryKey, dek)
+
+        writeVault(
+            existing.copy(
+                recoverySaltB64 = Base64.encodeToString(newSalt, Base64.NO_WRAP),
+                recoveryVerifierB64 = Base64.encodeToString(verifier, Base64.NO_WRAP),
+                dekWrappedByRecoveryB64 = Base64.encodeToString(wrappedDek, Base64.NO_WRAP)
+            )
+        )
+        writePendingRecoveryKey(FIXED_RECOVERY_KEY)
+        refreshUiState()
     }
 
     @Synchronized
