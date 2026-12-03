@@ -1,0 +1,102 @@
+package com.example
+
+import android.database.sqlite.SQLiteDatabase
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.example.domain.importer.SqliteSourceSearchEngine
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [35])
+class SqliteSourceSearchEngineTests {
+
+    @Test
+    fun exactLookupUsesSourceIndexAndKeysetPagesWithoutOffset() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val file = File(context.cacheDir, "source-lookup-test.db")
+        file.delete()
+        try {
+            SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+                db.execSQL("CREATE TABLE contacts (name TEXT NOT NULL, phone TEXT NOT NULL)")
+                db.execSQL("CREATE INDEX idx_contacts_phone ON contacts(phone)")
+                db.beginTransaction()
+                try {
+                    for (i in 1..275) {
+                        db.execSQL(
+                            "INSERT INTO contacts(name, phone) VALUES (?, ?)",
+                            arrayOf("اسم $i", if (i % 2 == 0) "777123456" else "700000000")
+                        )
+                    }
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
+            }
+
+            val indexes = SqliteSourceSearchEngine.inspectIndexes(file, "contacts")
+            assertTrue(indexes.any { it.name == "idx_contacts_phone" && it.columns == listOf("phone") })
+
+            val first = SqliteSourceSearchEngine.searchPage(
+                file = file,
+                tableName = "contacts",
+                nameColumn = "name",
+                valueColumn = "phone",
+                queryText = "777123456",
+                mode = SqliteSourceSearchEngine.MatchMode.EXACT,
+                pageSize = 40
+            )
+            assertEquals(40, first.rows.size)
+            assertNotNull(first.nextAfterRowId)
+            assertTrue(first.usesIndex)
+
+            val second = SqliteSourceSearchEngine.searchPage(
+                file = file,
+                tableName = "contacts",
+                nameColumn = "name",
+                valueColumn = "phone",
+                queryText = "777123456",
+                mode = SqliteSourceSearchEngine.MatchMode.EXACT,
+                afterRowId = first.nextAfterRowId,
+                pageSize = 40
+            )
+            assertEquals(40, second.rows.size)
+            assertTrue(second.rows.first().rowId > first.rows.last().rowId)
+            assertTrue(first.rows.none { it.rowId in second.rows.map { row -> row.rowId } })
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun rejectsWithoutRowIdTablesInsteadOfFallingBackToFullScan() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val file = File(context.cacheDir, "source-without-rowid-test.db")
+        file.delete()
+        try {
+            SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+                db.execSQL("CREATE TABLE contacts (code TEXT PRIMARY KEY, name TEXT) WITHOUT ROWID")
+                db.execSQL("INSERT INTO contacts(code, name) VALUES ('A', 'أحمد')")
+            }
+            val error = runCatching {
+                SqliteSourceSearchEngine.searchPage(
+                    file = file,
+                    tableName = "contacts",
+                    nameColumn = "name",
+                    valueColumn = "code",
+                    queryText = "A",
+                    mode = SqliteSourceSearchEngine.MatchMode.EXACT
+                )
+            }.exceptionOrNull()
+            assertNotNull(error)
+            assertTrue(error?.message.orEmpty().contains("WITHOUT ROWID"))
+        } finally {
+            file.delete()
+        }
+    }
+}
