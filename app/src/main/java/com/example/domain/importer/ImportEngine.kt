@@ -2,6 +2,7 @@ package com.example.domain.importer
 
 import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteStatement
 import com.example.data.db.DaleelDatabase
 import com.example.data.db.entity.DirectoryEntryEntity
 import com.example.data.db.entity.ImportSourceEntity
@@ -323,6 +324,7 @@ class ImportEngine(
             val previousCacheSize = readPragmaInt(writableDb, "cache_size")
             writableDb.execSQL("PRAGMA cache_size = -32768")
             onStage("قراءة السجلات وتحويلها وإدخالها على دفعات...")
+            val reusableInsertStatements = HashMap<Int, SupportSQLiteStatement>()
             try {
                 SqliteDbImporter.forEachCandidateBatch(
                     file = sourceFile,
@@ -347,12 +349,14 @@ class ImportEngine(
                                 else -> invalidPhones++
                             }
                         }
-                        insertDirectoryEntriesBulk(writableDb, entities)
+                        insertDirectoryEntriesBulk(writableDb, entities, reusableInsertStatements)
                     }
                     inserted += candidates.size
                     onProgress(inserted, expectedTotal.coerceAtLeast(inserted))
                 }
             } finally {
+                reusableInsertStatements.values.forEach { it.close() }
+                reusableInsertStatements.clear()
                 writableDb.execSQL("PRAGMA cache_size = $previousCacheSize")
             }
 
@@ -444,12 +448,24 @@ class ImportEngine(
      * Multi-row VALUES insert. 20 bound parameters per row and 48 rows per VM
      * keeps the statement below SQLite's traditional 999-variable limit.
      */
-    private fun insertDirectoryEntriesBulk(db: SupportSQLiteDatabase, entities: List<DirectoryEntryEntity>) {
+    private fun insertDirectoryEntriesBulk(
+        db: SupportSQLiteDatabase,
+        entities: List<DirectoryEntryEntity>,
+        reusableStatements: MutableMap<Int, SupportSQLiteStatement>? = null
+    ) {
         if (entities.isEmpty()) return
         require(entities.size <= SQLITE_MULTI_ROW_INSERT_SIZE)
-        val row = "(" + List(DIRECTORY_ENTRY_COLUMN_COUNT) { "?" }.joinToString(",") + ")"
-        val values = List(entities.size) { row }.joinToString(",")
-        val statement = db.compileStatement(DIRECTORY_ENTRY_INSERT_PREFIX + values)
+        val statement = if (reusableStatements == null) {
+            val row = "(" + List(DIRECTORY_ENTRY_COLUMN_COUNT) { "?" }.joinToString(",") + ")"
+            val values = List(entities.size) { row }.joinToString(",")
+            db.compileStatement(DIRECTORY_ENTRY_INSERT_PREFIX + values)
+        } else {
+            reusableStatements.getOrPut(entities.size) {
+                val row = "(" + List(DIRECTORY_ENTRY_COLUMN_COUNT) { "?" }.joinToString(",") + ")"
+                val values = List(entities.size) { row }.joinToString(",")
+                db.compileStatement(DIRECTORY_ENTRY_INSERT_PREFIX + values)
+            }.also { it.clearBindings() }
+        }
         try {
             var parameter = 1
             entities.forEach { entity ->
@@ -476,7 +492,7 @@ class ImportEngine(
             }
             statement.execute()
         } finally {
-            statement.close()
+            if (reusableStatements == null) statement.close()
         }
     }
 
