@@ -124,4 +124,31 @@ class SqliteSourceSearchEngineTests {
             file.delete()
         }
     }
+    @Test
+    fun refusesUnindexedColumnBeforeExecutingLookup() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val file = File(context.cacheDir, "source-unindexed-test.db")
+        file.delete()
+        try {
+            SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+                db.execSQL("CREATE TABLE contacts (name TEXT NOT NULL, phone TEXT NOT NULL)")
+                db.execSQL("INSERT INTO contacts(name, phone) VALUES ('أحمد', '777123456')")
+            }
+            val error = runCatching {
+                SqliteSourceSearchEngine.searchPage(
+                    file = file,
+                    tableName = "contacts",
+                    nameColumn = "name",
+                    valueColumn = "phone",
+                    queryText = "777123456",
+                    mode = SqliteSourceSearchEngine.MatchMode.EXACT
+                )
+            }.exceptionOrNull()
+            assertNotNull(error)
+            assertTrue(error?.message.orEmpty().contains("لن يتم فحص الجدول كاملاً"))
+        } finally {
+            file.delete()
+        }
+    }
+
 }
