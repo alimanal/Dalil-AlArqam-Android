@@ -27,10 +27,10 @@ class SqliteSourceSearchEngineTests {
                 db.execSQL("CREATE INDEX idx_contacts_phone ON contacts(phone)")
                 db.beginTransaction()
                 try {
-                    for (i in 1..275) {
+                    for (i in 1..5000) {
                         db.execSQL(
                             "INSERT INTO contacts(name, phone) VALUES (?, ?)",
-                            arrayOf("اسم $i", if (i % 2 == 0) "777123456" else "700000000")
+                            arrayOf("اسم $i", if (i % 50 == 0) "777123456" else "700000000")
                         )
                     }
                     db.setTransactionSuccessful()
