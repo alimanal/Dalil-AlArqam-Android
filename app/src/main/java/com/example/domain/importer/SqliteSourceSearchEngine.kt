@@ -177,7 +177,7 @@ object SqliteSourceSearchEngine {
                 require(plan.any { it.contains("USING", true) }) {
                     "الفهرس المساعد لا يملك خطة بحث مفهرسة؛ أُوقف البحث."
                 }
-                var after = 0L
+                var after = Long.MIN_VALUE
                 while (true) {
                     val ids = ArrayList<Long>(AUX_LOOKUP_BATCH)
                     indexDb.rawQuery(
