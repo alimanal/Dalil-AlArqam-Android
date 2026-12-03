@@ -60,7 +60,7 @@ object SqliteSourceSearchEngine {
     fun searchPage(
         file: File, tableName: String, nameColumn: String, valueColumn: String, queryText: String,
         mode: MatchMode, afterRowId: Long? = null, pageSize: Int = DEFAULT_PAGE_SIZE,
-        passphrase: String? = null
+        passphrase: String? = null, requireIndex: Boolean = true
     ): SourceLookupPage {
         require(queryText.isNotEmpty()) { "نص البحث فارغ" }
         require(pageSize in 1..MAX_PAGE_SIZE) { "حجم صفحة البحث يجب أن يكون بين 1 و $MAX_PAGE_SIZE" }
@@ -84,6 +84,12 @@ object SqliteSourceSearchEngine {
                 FROM $table WHERE $where ORDER BY $rowId LIMIT ${pageSize + 1}
             """.trimIndent()
             val plan = explain(reader, sql, args)
+            val usesIndex = plan.any {
+                it.contains("USING INDEX", true) || it.contains("USING COVERING INDEX", true)
+            }
+            require(!requireIndex || usesIndex) {
+                "أُوقف البحث الآمن لأن SQLite لم يختر فهرساً لهذا الاستعلام؛ لن يتم فحص الجدول كاملاً."
+            }
             val found = mutableListOf<SourceLookupRow>()
             reader.query(sql, args).use { cursor ->
                 val ri = cursor.getColumnIndexOrThrow("__daleel_rowid")
@@ -93,8 +99,7 @@ object SqliteSourceSearchEngine {
             }
             val more = found.size > pageSize
             val rows = found.take(pageSize)
-            SourceLookupPage(rows, if (more) rows.lastOrNull()?.rowId else null, plan,
-                plan.any { it.contains("USING INDEX", true) || it.contains("USING COVERING INDEX", true) })
+            SourceLookupPage(rows, if (more) rows.lastOrNull()?.rowId else null, plan, usesIndex)
         }
     }
 
