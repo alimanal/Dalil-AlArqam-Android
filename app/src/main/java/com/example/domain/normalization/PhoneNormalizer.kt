@@ -83,6 +83,12 @@ object PhoneNormalizer {
             return invalidResult(raw, PhoneValidationStatus.INVALID_NUMBER)
         }
 
+        // Most imported Yemeni records use these local or +967 patterns. Validate them
+        // with the existing strict rules before invoking libphonenumber's general parser.
+        // This keeps phone formatting and validation identical while avoiding a heavy parse
+        // for the common case in large Yemeni address books.
+        evaluateYemeniFallback(raw, digitsOnly, defaultRegion)?.let { return it }
+
         val candidateForParse = prepareCandidate(cleaned, digitsOnly, defaultRegion)
 
         return try {

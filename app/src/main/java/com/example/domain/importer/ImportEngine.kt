@@ -2,7 +2,6 @@ package com.example.domain.importer
 
 import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteDatabase
-import androidx.sqlite.db.SupportSQLiteStatement
 import com.example.data.db.DaleelDatabase
 import com.example.data.db.entity.DirectoryEntryEntity
 import com.example.data.db.entity.ImportSourceEntity

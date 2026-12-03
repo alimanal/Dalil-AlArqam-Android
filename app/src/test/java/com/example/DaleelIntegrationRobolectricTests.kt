@@ -298,7 +298,7 @@ class DaleelIntegrationRobolectricTests {
     @Test
     fun sqliteStreamingPathUsesBoundedBatchesAndImportsAllRows() = runBlocking {
         val sourceFile = tempFolder.newFile("streamed_contacts.db")
-        val expectedRecords = 1_103
+        val expectedRecords = 10_000
 
         SQLiteDatabase.openOrCreateDatabase(sourceFile, null).use { external ->
             external.execSQL(
@@ -354,6 +354,7 @@ class DaleelIntegrationRobolectricTests {
         assertEquals(expectedRecords, preview.totalDetectedRecords)
         assertEquals(-1, preview.duplicateRecordsCount)
 
+        val importStartedAt = System.nanoTime()
         val result = importEngine.commitStreamingSqliteImport(
             fileName = "streamed_contacts.db",
             fileUriHash = "streamed-uri",
@@ -363,6 +364,9 @@ class DaleelIntegrationRobolectricTests {
             config = mapping,
             expectedTotal = expectedRecords
         )
+        val importElapsedMs = (System.nanoTime() - importStartedAt) / 1_000_000L
+        val throughput = (expectedRecords * 1000L) / importElapsedMs.coerceAtLeast(1L)
+        println("SQLITE_IMPORT_BENCHMARK records=$expectedRecords elapsedMs=$importElapsedMs recordsPerSecond=$throughput")
         assertEquals(expectedRecords, result.insertedCount)
         assertEquals(expectedRecords, db.directoryDao().getAllEntriesSync().size)
         assertEquals(1, db.importSourceDao().getAllSync().size)
