@@ -40,21 +40,28 @@ class UserAccountManagerTests {
     private fun manager(sealer: MasterKeySealer = TestSealer()): UserAccountManager {
         val context = ApplicationProvider.getApplicationContext<Context>()
         context.filesDir.resolve("daleel_standard_user_vault.bin").delete()
+        context.filesDir.resolve("daleel_active_role.bin").delete()
         return UserAccountManager(context, sealer)
     }
 
-    @Test fun signedInRoleIsNotRestoredAfterProcessRestart() {
+    @Test fun selectedOwnerRoleIsRestoredAndLogoutClearsIt() {
         val sealer = TestSealer()
         val first = manager(sealer)
         first.activateOwnerSession()
         assertEquals(AppUserRole.OWNER, first.currentRole())
+
         val restarted = UserAccountManager(ApplicationProvider.getApplicationContext(), sealer)
-        assertNull(restarted.currentRole())
-        assertFalse(restarted.isAllowed(OwnerPermission.IMPORT_DATA))
+        assertEquals(AppUserRole.OWNER, restarted.currentRole())
+        assertTrue(restarted.isAllowed(OwnerPermission.IMPORT_DATA))
+
+        restarted.logout()
+        val afterLogout = UserAccountManager(ApplicationProvider.getApplicationContext(), sealer)
+        assertNull(afterLogout.currentRole())
     }
 
     @Test fun standardPinGrantsOnlyReadPermissions() {
-        val manager = manager()
+        val sealer = TestSealer()
+        val manager = manager(sealer)
         manager.activateOwnerSession()
         manager.configureStandardPin("4826")
         assertEquals(AppUserRole.OWNER, manager.currentRole())
@@ -62,6 +69,8 @@ class UserAccountManagerTests {
         assertTrue(manager.verifyStandardPin("1111") is StandardPinResult.WrongPin)
         assertTrue(manager.verifyStandardPin("4826") is StandardPinResult.Success)
         assertEquals(AppUserRole.STANDARD, manager.currentRole())
+        val restarted = UserAccountManager(ApplicationProvider.getApplicationContext(), sealer)
+        assertEquals(AppUserRole.STANDARD, restarted.currentRole())
         assertTrue(manager.isAllowed(OwnerPermission.SEARCH))
         assertTrue(manager.isAllowed(OwnerPermission.CALLER_ID))
         assertFalse(manager.isAllowed(OwnerPermission.IMPORT_DATA))

@@ -106,7 +106,7 @@ fun BackupRestoreScreen(
 
     fun validateCredentials(): Boolean {
         if (ownerPin.length < SecurityManager.MIN_PIN_LENGTH || recoveryKey.isBlank()) {
-            authError = "أدخل رمز المالك (6+ أرقام) ومفتاح الاسترداد أولاً"
+            authError = "أدخل رمز المالك (4 أرقام) ومفتاح الاسترداد أولاً"
             return false
         }
         return true
@@ -165,7 +165,7 @@ fun BackupRestoreScreen(
                     OutlinedTextField(
                         value = ownerPin,
                         onValueChange = { if (it.all(Char::isDigit)) ownerPin = it },
-                        label = { Text("رمز المالك (6+ أرقام)") },
+                        label = { Text("رمز المالك (4 أرقام)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
@@ -662,7 +662,7 @@ fun SecuritySettingsScreen(
                     OutlinedTextField(
                         value = newPin,
                         onValueChange = { if (it.all(Char::isDigit)) newPin = it },
-                        label = { Text("الرمز الجديد (6+ أرقام)") },
+                        label = { Text("الرمز الجديد (4 أرقام)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
@@ -672,7 +672,7 @@ fun SecuritySettingsScreen(
                     Button(
                         onClick = {
                             if (newPin.length < SecurityManager.MIN_PIN_LENGTH) {
-                                pinChangeMsg = "الرمز الجديد يجب أن يكون 6 أرقام على الأقل"
+                                pinChangeMsg = "الرمز الجديد يجب أن يكون 4 أرقام"
                             } else {
                                 pinChangeMsg = when (val res = onChangePin(currentPin, newPin)) {
                                     is PinVerificationResult.Success -> {
@@ -712,7 +712,7 @@ fun SecuritySettingsScreen(
                     OutlinedTextField(
                         value = recNewPin,
                         onValueChange = { if (it.all(Char::isDigit)) recNewPin = it },
-                        label = { Text("رمز مالك جديد (6+ أرقام)") },
+                        label = { Text("رمز مالك جديد (4 أرقام)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
@@ -722,7 +722,7 @@ fun SecuritySettingsScreen(
                     OutlinedButton(
                         onClick = {
                             if (recNewPin.length < SecurityManager.MIN_PIN_LENGTH) {
-                                recMsg = "الرمز الجديد يجب أن يكون 6 أرقام على الأقل"
+                                recMsg = "الرمز الجديد يجب أن يكون 4 أرقام"
                             } else if (onResetPinWithRecovery(recKeyInput, recNewPin)) {
                                 recKeyInput = ""
                                 recNewPin = ""

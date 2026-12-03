@@ -17,16 +17,11 @@ import androidx.core.content.ContextCompat
 import com.example.DaleelApplication
 import android.util.Log
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class DaleelCallScreeningService : CallScreeningService() {
-
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onScreenCall(callDetails: Call.Details) {
         val isOutgoing = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -52,9 +47,9 @@ class DaleelCallScreeningService : CallScreeningService() {
 
         val simLabel = resolveSimLabel(callDetails.accountHandle)
 
-        serviceScope.launch {
+        val app = applicationContext as DaleelApplication
+        app.applicationScope.launch {
             try {
-                val app = applicationContext as DaleelApplication
                 val prefs = app.container.preferences.preferencesFlow.first()
                 if (!prefs.callerIdEnabled) return@launch
 
@@ -150,8 +145,4 @@ class DaleelCallScreeningService : CallScreeningService() {
         private const val TAG = "DaleelCallScreening"
     }
 
-    override fun onDestroy() {
-        super.onDestroy()
-        serviceScope.cancel()
-    }
 }

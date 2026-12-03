@@ -1,7 +1,9 @@
 package com.example.ui.viewmodel
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.system.Os
 import android.system.OsConstants
@@ -101,63 +103,199 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         val sizeBytes: Long
     )
 
-    // ==================== SPREADSHEET / CSV / VCF ====================
+      fun loadSpreadsheetUri(uri: Uri) = loadSpreadsheetUris(listOf(uri))
 
-    fun loadSpreadsheetUri(uri: Uri) {
+    fun loadSpreadsheetUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            processSpreadsheetUris(uris.distinctBy { it.toString() })
+        }
+    }
+
+    fun loadSpreadsheetTree(treeUri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
             _sheetState.value = SpreadsheetImportUiState(isLoading = true)
             try {
-                val fileName = resolveFileName(uri) ?: "imported_file"
-                val tempFile = copyUriToTempFile(uri, "imp_sheet_")
-                val bytesHeader = tempFile.inputStream().use {
-                    val b = ByteArray(32)
-                    val n = it.read(b)
-                    if (n > 0) b.copyOf(n) else ByteArray(0)
+                runCatching {
+                    app.contentResolver.takePersistableUriPermission(
+                        treeUri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
                 }
-                val detectedType = SpreadsheetImporter.detectSourceType(fileName, bytesHeader)
-                if (detectedType == null || detectedType == ImportSourceType.SQLITE_DB) {
-                    tempFile.delete()
+                val files = collectSpreadsheetUrisFromTree(treeUri)
+                if (files.isEmpty()) {
                     _sheetState.value = SpreadsheetImportUiState(
-                        errorMessage = "صيغة الملف غير مدعومة في هذا القسم. استخدم XLSX أو XLS أو CSV أو VCF."
+                        errorMessage = "لم يُعثر على ملفات XLSX أو XLS أو CSV أو VCF داخل المجلد."
                     )
                     return@launch
                 }
-
-                val parsedSheets = SpreadsheetImporter.parseFile(tempFile, detectedType)
-                val legacyContentHash = ImportEngine.sha256(tempFile)
-                val contentHash = SpreadsheetImporter.computeContentHash(parsedSheets)
-                tempFile.delete()
-
-                if (parsedSheets.isEmpty()) {
-                    _sheetState.value = SpreadsheetImportUiState(
-                        errorMessage = "لم يتم العثور على صفوف أو أوراق عمل صالحة داخل الملف."
-                    )
-                    return@launch
-                }
-
-                val defaultMappings = parsedSheets.map { sheet ->
-                    SheetColumnMapping(
-                        sheetOrTableName = sheet.name,
-                        include = true,
-                        hasHeaderRow = sheet.hasHeaderRow,
-                        nameColumnIndex = sheet.detectedNameColumn,
-                        phoneColumnIndices = sheet.detectedPhoneColumns
-                    )
-                }
-
+                processSpreadsheetUris(files)
+            } catch (error: Exception) {
                 _sheetState.value = SpreadsheetImportUiState(
-                    isLoading = false,
-                    fileName = fileName,
-                    fileUriHash = ImportEngine.sha256(uri.toString()),
-                    contentHash = contentHash,
-                    legacyContentHash = legacyContentHash,
-                    sourceType = detectedType,
-                    sheets = parsedSheets,
-                    mappings = defaultMappings
+                    errorMessage = "تعذر قراءة المجلد المحدد: " + (error.message ?: "خطأ غير متوقع")
                 )
-            } catch (e: Exception) {
+            }
+        }
+    }
+
+    private suspend fun processSpreadsheetUris(uris: List<Uri>) {
+        _sheetState.value = SpreadsheetImportUiState(isLoading = true)
+        val combinedSheets = mutableListOf<ParsedSheetTable>()
+        val usedTypes = mutableListOf<ImportSourceType>()
+        val logicalHashes = mutableListOf<String>()
+        val rawHashes = mutableListOf<String>()
+        val successfulFileNames = mutableListOf<String>()
+        val skippedFiles = mutableListOf<String>()
+
+        try {
+            uris.forEachIndexed { index, uri ->
+                coroutineContext.ensureActive()
+                val fileName = resolveFileName(uri) ?: ("import_" + (index + 1))
+                _sheetState.value = _sheetState.value.copy(
+                    infoMessage = "تحليل الملف " + (index + 1) + " من " + uris.size + ": " + fileName
+                )
+                val tempFile = copyUriToTempFile(uri, "imp_sheet_")
+                try {
+                    val header = tempFile.inputStream().use { input ->
+                        val bytes = ByteArray(32)
+                        val count = input.read(bytes)
+                        if (count > 0) bytes.copyOf(count) else ByteArray(0)
+                    }
+                    val detectedType = SpreadsheetImporter.detectSourceType(fileName, header)
+                    if (detectedType == null || detectedType == ImportSourceType.SQLITE_DB) {
+                        skippedFiles.add(fileName)
+                        return@forEachIndexed
+                    }
+
+                    val parsed = SpreadsheetImporter.parseFile(tempFile, detectedType)
+                    if (parsed.isEmpty()) {
+                        skippedFiles.add(fileName)
+                        return@forEachIndexed
+                    }
+
+                    parsed.forEach { sheet ->
+                        combinedSheets.add(
+                            sheet.copy(name = (index + 1).toString() + " • " + fileName + " • " + sheet.name)
+                        )
+                    }
+                    usedTypes.add(detectedType)
+                    logicalHashes.add(SpreadsheetImporter.computeContentHash(parsed))
+                    rawHashes.add(ImportEngine.sha256(tempFile))
+                    successfulFileNames.add(fileName)
+                } finally {
+                    tempFile.delete()
+                }
+            }
+
+            if (combinedSheets.isEmpty()) {
                 _sheetState.value = SpreadsheetImportUiState(
-                    errorMessage = "فشل قراءة الملف: ${e.message ?: "خطأ غير متوقع"}"
+                    errorMessage = if (skippedFiles.isEmpty()) {
+                        "لم يتم العثور على صفوف أو أوراق عمل صالحة داخل الملفات المحددة."
+                    } else {
+                        "لم يمكن تحليل الملفات المحددة. الصيغ المدعومة: XLSX و XLS و CSV و VCF."
+                    }
+                )
+                return
+            }
+
+            val mappings = combinedSheets.map { sheet ->
+                SheetColumnMapping(
+                    sheetOrTableName = sheet.name,
+                    include = true,
+                    hasHeaderRow = sheet.hasHeaderRow,
+                    nameColumnIndex = sheet.detectedNameColumn,
+                    phoneColumnIndices = sheet.detectedPhoneColumns
+                )
+            }
+            val contentHash = ImportEngine.sha256(logicalHashes.sorted().joinToString("|"))
+            val legacyHash = ImportEngine.sha256(rawHashes.sorted().joinToString("|"))
+            val uriHash = ImportEngine.sha256(uris.map { it.toString() }.sorted().joinToString("|"))
+            val sourceType = if (successfulFileNames.size == 1 && uris.size == 1) {
+                usedTypes.first()
+            } else {
+                ImportSourceType.BATCH
+            }
+            val displayName = if (successfulFileNames.size == 1) {
+                successfulFileNames.first()
+            } else {
+                "مجموعة ملفات (" + successfulFileNames.size + ")"
+            }
+            val skippedMessage = if (skippedFiles.isEmpty()) null else {
+                "تم تجاهل " + skippedFiles.size + " ملف غير مدعوم أو فارغ."
+            }
+
+            _sheetState.value = SpreadsheetImportUiState(
+                isLoading = false,
+                fileName = displayName,
+                fileUriHash = uriHash,
+                contentHash = contentHash,
+                legacyContentHash = legacyHash,
+                sourceType = sourceType,
+                sheets = combinedSheets,
+                mappings = mappings,
+                infoMessage = skippedMessage
+            )
+        } catch (cancelled: CancellationException) {
+            _sheetState.value = SpreadsheetImportUiState(
+                errorMessage = "أُلغيت قراءة الملفات قبل اكتمالها."
+            )
+            throw cancelled
+        } catch (error: Exception) {
+            _sheetState.value = SpreadsheetImportUiState(
+                errorMessage = "فشل تحليل الملفات: " + (error.message ?: "خطأ غير متوقع")
+            )
+        }
+    }
+
+    private fun collectSpreadsheetUrisFromTree(treeUri: Uri): List<Uri> {
+        val resolver = app.contentResolver
+        val found = mutableListOf<Uri>()
+        val visited = HashSet<String>()
+
+        fun visit(parentDocumentId: String, depth: Int) {
+            if (depth > MAX_FOLDER_DEPTH) {
+                throw IllegalStateException("المجلد يحتوي على تداخل أعمق من الحد الآمن.")
+            }
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocumentId)
+            resolver.query(
+                childrenUri,
+                arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    DocumentsContract.Document.COLUMN_MIME_TYPE
+                ),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                val idIndex = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameIndex = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeIndex = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                while (cursor.moveToNext()) {
+                    val id = if (idIndex >= 0) cursor.getString(idIndex) else null
+                    val name = if (nameIndex >= 0) cursor.getString(nameIndex).orEmpty() else ""
+                    val mime = if (mimeIndex >= 0) cursor.getString(mimeIndex).orEmpty() else ""
+                    if (id.isNullOrBlank() || !visited.add(id)) continue
+
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        visit(id, depth + 1)
+                    } else if (SUPPORTED_SPREADSHEET_EXTENSIONS.any { name.endsWith(it, ignoreCase = true) }) {
+                        found.add(DocumentsContract.buildDocumentUriUsingTree(treeUri, id))
+                        if (found.size > MAX_FOLDER_FILES) {
+                            throw IllegalStateException(
+                                "المجلد يتجاوز الحد الآمن البالغ " + MAX_FOLDER_FILES + " ملفاً في الدفعة الواحدة."
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        visit(DocumentsContract.getTreeDocumentId(treeUri), 0)
+        return found
+    }
+
+e ?: "خطأ غير متوقع"}"
                 )
             }
         }
@@ -322,8 +460,8 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 activeDbSource = source
                 val tables = SqliteDbImporter.inspectDatabase(source.file, passphrase)
                 val suggested = SqliteDbImporter.autoSuggestMapping(tables)
-                // Unknown provider sizes must use the bounded-memory path as a safety default.
-                val streaming = source.sizeBytes <= 0L || source.sizeBytes >= STREAMING_SQLITE_THRESHOLD_BYTES
+                // Use the bounded-memory path for every DB; skip a full preview pass.
+                val streaming = true
 
                 _dbState.value = DatabaseImportUiState(
                     isLoading = false,
@@ -335,9 +473,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     needsPassphrase = false,
                     tables = tables,
                     mappingConfig = suggested,
-                    infoMessage = if (streaming) {
-                        "قاعدة كبيرة (${formatSize(source.sizeBytes)}). ستتم معاينتها واستيرادها على دفعات دون تحميلها كاملة في الذاكرة."
-                    } else null
+                    infoMessage = "تم فحص بنية القاعدة فقط دون عدّ الصفوف. بعد تحديد الجداول والأعمدة سيبدأ الاستيراد مباشرة على دفعات."
                 )
             } catch (e: SqliteDbInspectionException) {
                 val source = activeDbSource
@@ -347,7 +483,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     fileUriHash = ImportEngine.sha256(uri.toString()),
                     contentHash = source?.contentHash.orEmpty(),
                     tempFilePath = source?.file?.absolutePath,
-                    isStreamingImport = source?.sizeBytes?.let { it <= 0L || it >= STREAMING_SQLITE_THRESHOLD_BYTES } ?: true,
+                    isStreamingImport = true,
                     needsPassphrase = e.isPossiblyEncrypted,
                     errorMessage = e.message
                 )
@@ -372,6 +508,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 val suggested = SqliteDbImporter.autoSuggestMapping(tables)
                 _dbState.value = current.copy(
                     isLoading = false,
+                    isStreamingImport = true,
                     needsPassphrase = false,
                     tables = tables,
                     mappingConfig = suggested,
@@ -465,59 +602,38 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         val d = _dbState.value
         val fileName = d.fileName ?: return
         if (d.isStreamingImport) {
-            if (d.previewSummary == null || d.mappingConfig == null || d.tempFilePath == null) return
+            if (d.mappingConfig == null || d.tempFilePath == null || d.needsPassphrase) return
         } else if (d.preparedEntries.isEmpty()) return
 
         cancelFlag = AtomicBoolean(false)
         activeImportJob = viewModelScope.launch(Dispatchers.IO) {
-            val expected = if (d.isStreamingImport) {
-                d.previewSummary?.totalDetectedRecords ?: 0
-            } else d.preparedEntries.size
             _dbState.value = _dbState.value.copy(
                 isImporting = true,
                 importProgressDone = 0,
-                importProgressTotal = expected,
+                importProgressTotal = 0,
                 errorMessage = null,
-                infoMessage = null
+                infoMessage = "بدأ الاستيراد المباشر على دفعات دون مرحلة معاينة."
             )
             try {
                 val region = prefs.preferencesFlow.first().defaultRegionCode
-                val result = if (d.isStreamingImport) {
-                    importEngine.commitStreamingSqliteImport(
-                        fileName = fileName,
-                        fileUriHash = d.fileUriHash,
-                        contentHash = d.contentHash,
-                        sourceFile = File(d.tempFilePath!!),
-                        tables = d.tables,
-                        config = d.mappingConfig!!,
-                        passphrase = activeDbPassphrase,
-                        expectedTotal = expected,
-                        defaultRegion = region,
-                        cancelFlag = cancelFlag,
-                        onProgress = { done, total ->
-                            _dbState.value = _dbState.value.copy(
-                                importProgressDone = done,
-                                importProgressTotal = total
-                            )
-                        }
-                    )
-                } else {
-                    importEngine.commitImportTransaction(
-                        fileName = fileName,
-                        fileUriHash = d.fileUriHash,
-                        contentHash = d.contentHash,
-                        sourceType = ImportSourceType.SQLITE_DB,
-                        sheetOrTableCount = d.tables.size,
-                        preparedEntries = d.preparedEntries,
-                        cancelFlag = cancelFlag,
-                        onProgress = { done, total ->
-                            _dbState.value = _dbState.value.copy(
-                                importProgressDone = done,
-                                importProgressTotal = total
-                            )
-                        }
-                    )
-                }
+                val result = importEngine.commitStreamingSqliteImport(
+                    fileName = fileName,
+                    fileUriHash = d.fileUriHash,
+                    contentHash = d.contentHash,
+                    sourceFile = File(d.tempFilePath!!),
+                    tables = d.tables,
+                    config = d.mappingConfig!!,
+                    passphrase = activeDbPassphrase,
+                    expectedTotal = 0,
+                    defaultRegion = region,
+                    cancelFlag = cancelFlag,
+                    onProgress = { done, _ ->
+                        _dbState.value = _dbState.value.copy(
+                            importProgressDone = done,
+                            importProgressTotal = 0
+                        )
+                    }
+                )
                 cleanupDbTempFile()
                 activeDbPassphrase = null
                 _dbState.value = _dbState.value.copy(
@@ -678,6 +794,9 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
 
     companion object {
         private const val STREAMING_SQLITE_THRESHOLD_BYTES = 64L * 1024L * 1024L
+        private const val MAX_FOLDER_DEPTH = 32
+        private const val MAX_FOLDER_FILES = 500
+        private val SUPPORTED_SPREADSHEET_EXTENSIONS = listOf(".xlsx", ".xls", ".csv", ".vcf")
         private const val MIN_FREE_SPACE_AFTER_STAGING_BYTES = 128L * 1024L * 1024L
     }
 }

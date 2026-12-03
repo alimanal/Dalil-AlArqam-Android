@@ -24,7 +24,7 @@ object SpreadsheetImporter {
             ImportSourceType.XLS -> parseXlsWithFallback(file)
             ImportSourceType.CSV -> parseCsv(file)
             ImportSourceType.VCF -> parseVcf(file)
-            ImportSourceType.SQLITE_DB -> emptyList()
+            ImportSourceType.SQLITE_DB, ImportSourceType.BATCH -> emptyList()
         }
     }
 

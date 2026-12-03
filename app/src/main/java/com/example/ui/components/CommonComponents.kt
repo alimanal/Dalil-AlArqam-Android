@@ -152,7 +152,7 @@ fun FirstRunSecuritySetupScreen(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "تُشفَّر قاعدة البيانات محلياً عبر SQLCipher و Android Keystore دون اتصال بالإنترنت. أنشئ رمز المالك (6 أرقام على الأقل) لحماية الإعدادات والاستيراد والنسخ الاحتياطي.",
+                    text = "تُشفَّر قاعدة البيانات محلياً عبر SQLCipher و Android Keystore دون اتصال بالإنترنت. أنشئ رمز المالك (4 أرقام) لحماية الإعدادات والاستيراد والنسخ الاحتياطي.",
                     style = MaterialTheme.typography.bodyMedium,
                     textAlign = TextAlign.Center,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -170,7 +170,7 @@ fun FirstRunSecuritySetupScreen(
                             OutlinedTextField(
                                 value = pin,
                                 onValueChange = { if (it.all(Char::isDigit)) pin = it },
-                                label = { Text("رمز المالك (6 أرقام على الأقل)") },
+                                label = { Text("رمز المالك (4 أرقام)") },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                                 visualTransformation = if (showPin) VisualTransformation.None else PasswordVisualTransformation(),
@@ -420,7 +420,7 @@ fun ManualLockScreen(
                     OutlinedTextField(
                         value = newPin,
                         onValueChange = { if (it.all(Char::isDigit)) newPin = it },
-                        label = { Text("رمز مالك جديد (6+ أرقام)") },
+                        label = { Text("رمز مالك جديد (4 أرقام)") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         visualTransformation = PasswordVisualTransformation(),
@@ -432,7 +432,7 @@ fun ManualLockScreen(
                     Button(
                         onClick = {
                             if (newPin.length < SecurityManager.MIN_PIN_LENGTH) {
-                                errorMsg = "الرمز الجديد يجب أن يكون 6 أرقام على الأقل"
+                                errorMsg = "الرمز الجديد يجب أن يكون 4 أرقام"
                             } else if (onResetPinWithRecovery(recKey, newPin)) {
                                 errorMsg = null
                                 showRecoveryReset = false
@@ -474,7 +474,7 @@ fun PinGateDialog(
                 OutlinedTextField(
                     value = pin,
                     onValueChange = { if (it.all(Char::isDigit)) pin = it },
-                    label = { Text("رمز المالك (6+ أرقام)") },
+                    label = { Text("رمز المالك (4 أرقام)") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     visualTransformation = PasswordVisualTransformation(),

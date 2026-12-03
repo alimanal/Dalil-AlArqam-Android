@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.util.TypedValue
+import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -23,6 +24,8 @@ import java.lang.ref.WeakReference
 
 object CallerOverlayManager {
 
+    private const val TAG = "DaleelCallerOverlay"
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private var currentViewRef: WeakReference<View>? = null
 
@@ -32,7 +35,10 @@ object CallerOverlayManager {
         isOutgoing: Boolean
     ) {
         val appCtx = context.applicationContext
-        if (!Settings.canDrawOverlays(appCtx)) return
+        if (!Settings.canDrawOverlays(appCtx)) {
+            Log.w(TAG, "Overlay permission is not granted")
+            return
+        }
 
         mainHandler.post {
             dismissInternal(appCtx)
@@ -200,6 +206,8 @@ object CallerOverlayManager {
             runCatching {
                 wm.addView(container, params)
                 currentViewRef = WeakReference(container)
+            }.onFailure { error ->
+                Log.e(TAG, "Unable to add caller overlay window", error)
             }
         }
     }

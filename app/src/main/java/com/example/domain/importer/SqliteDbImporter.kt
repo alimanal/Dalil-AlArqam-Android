@@ -106,9 +106,8 @@ object SqliteDbImporter {
                     }
                 }
 
-                val rowCount = database.rawQuery("SELECT COUNT(*) FROM $quotedTable", null).use { c ->
-                    if (c.moveToFirst()) c.getInt(0) else 0
-                }
+                // Counting each row before import forces a full scan; leave it unknown for fast inspection.
+                val rowCount = -1
 
                 val samples = mutableListOf<List<String>>()
                 if (cols.isNotEmpty()) {
@@ -202,9 +201,8 @@ object SqliteDbImporter {
                     }
                 }
 
-                val rowCount = database.rawQuery("SELECT COUNT(*) FROM $quotedTable", null).use { c ->
-                    if (c.moveToFirst()) c.getInt(0) else 0
-                }
+                // Counting each row before import forces a full scan; leave it unknown for fast inspection.
+                val rowCount = -1
 
                 val samples = mutableListOf<List<String>>()
                 if (cols.isNotEmpty()) {

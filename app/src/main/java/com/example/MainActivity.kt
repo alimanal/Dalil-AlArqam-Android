@@ -82,10 +82,9 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.example.caller.CallCapabilitiesHelper
-import com.example.ui.components.FirstRunSecuritySetupScreen
 import com.example.ui.components.ManualLockScreen
 import com.example.ui.components.PhoneDetailsBottomSheet
-import com.example.ui.components.UserLoginScreen
+import com.example.ui.components.InstallationAccessScreen
 import com.example.ui.components.PinGateDialog
 import com.example.ui.navigation.AppRoute
 import com.example.ui.screens.AppInfoScreen
@@ -102,6 +101,7 @@ import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SecuritySettingsScreen
 import com.example.ui.theme.DaleelTheme
 import com.example.security.AppUserRole
+import com.example.security.OwnerInstallationActivationResult
 import com.example.security.UserAccountManager
 import com.example.ui.viewmodel.BackupViewModel
 import com.example.ui.viewmodel.DaleelViewModel
@@ -147,20 +147,9 @@ fun DaleelRootApp(
     val accountManager = (context.applicationContext as DaleelApplication).container.userAccounts
     val session by accountManager.session.collectAsStateWithLifecycle()
     val prefs by mainVm.userPreferences.collectAsStateWithLifecycle()
-    var setupAcknowledged by remember { mutableStateOf(securityState.isOwnerConfigured) }
+    var pendingRecoveryKey by remember { mutableStateOf(mainVm.pendingOwnerRecoveryKey()) }
 
     DaleelTheme(themeMode = prefs.themeMode) {
-        if (!securityState.isOwnerConfigured || !setupAcknowledged) {
-            FirstRunSecuritySetupScreen(
-                onSetupPin = { pin -> mainVm.setupOwnerPin(pin) },
-                onCompleted = {
-                    setupAcknowledged = true
-                    mainVm.activateOwnerSession()
-                }
-            )
-            return@DaleelTheme
-        }
-
         if (securityState.isAppManuallyLocked) {
             ManualLockScreen(
                 onVerifyPin = { pin -> mainVm.verifyPin(pin) },
@@ -169,11 +158,25 @@ fun DaleelRootApp(
             return@DaleelTheme
         }
 
-        if (session == null) {
-            UserLoginScreen(
-                standardUserConfigured = accountManager.isStandardUserConfigured(),
-                onOwnerLogin = { pin -> mainVm.verifyPin(pin) },
-                onStandardLogin = { pin -> accountManager.verifyStandardPin(pin) }
+        if (session == null || (session?.role == AppUserRole.OWNER && pendingRecoveryKey != null)) {
+            InstallationAccessScreen(
+                pendingRecoveryKey = if (session?.role == AppUserRole.OWNER) pendingRecoveryKey else null,
+                onOwnerActivate = { pin ->
+                    val result = mainVm.activateOwnerWithInstallationCode(pin)
+                    if (result is OwnerInstallationActivationResult.Activated) {
+                        pendingRecoveryKey = result.recoveryKey
+                    }
+                    result
+                },
+                onStandardActivate = { pin ->
+                    val activated = mainVm.activateStandardWithInstallationCode(pin)
+                    if (activated) pendingRecoveryKey = null
+                    activated
+                },
+                onRecoveryKeyAcknowledged = {
+                    mainVm.acknowledgePendingOwnerRecoveryKey()
+                    pendingRecoveryKey = null
+                }
             )
             return@DaleelTheme
         }
@@ -472,7 +475,8 @@ fun DaleelRootApp(
                             composable<AppRoute.ImportSpreadsheet> {
                                 ImportSpreadsheetScreen(
                                     state = sheetState,
-                                    onFilePicked = { importVm.loadSpreadsheetUri(it) },
+                                    onFilesPicked = { importVm.loadSpreadsheetUris(it) },
+                                    onFolderPicked = { importVm.loadSpreadsheetTree(it) },
                                     onUpdateMapping = { importVm.updateSheetMapping(it) },
                                     onGeneratePreview = { importVm.generateSpreadsheetPreview() },
                                     onCommitImportWithPin = {

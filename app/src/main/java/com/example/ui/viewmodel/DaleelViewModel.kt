@@ -18,6 +18,8 @@ import com.example.data.db.model.MultiPhoneNameSummary
 import com.example.data.db.model.NameFrequency
 import com.example.data.preferences.UserPreferencesState
 import com.example.domain.search.SearchResponse
+import com.example.security.InstallationCodeVerifier
+import com.example.security.OwnerInstallationActivationResult
 import com.example.security.PinVerificationResult
 import com.example.security.SecurityUiState
 import com.example.ui.theme.ThemeMode
@@ -259,6 +261,37 @@ class DaleelViewModel(application: Application) : AndroidViewModel(application) 
     fun setSuppressExempted(enabled: Boolean) {
         if (!isOwnerSession()) return
         viewModelScope.launch { prefs.setSuppressExemptedNumbers(enabled) }
+    }
+
+    fun activateOwnerWithInstallationCode(pin: String): OwnerInstallationActivationResult {
+        val normalizedPin = InstallationCodeVerifier.normalizeDigits(pin)
+        if (!InstallationCodeVerifier.matchesOwner(normalizedPin)) {
+            return OwnerInstallationActivationResult.InvalidCode
+        }
+        return runCatching {
+            val generatedKey = securityManager.initializeOwnerPinFromInstallation(normalizedPin)
+            userAccounts.activateOwnerSession()
+            OwnerInstallationActivationResult.Activated(
+                recoveryKey = generatedKey ?: securityManager.getPendingRecoveryKey()
+            )
+        }.getOrElse {
+            OwnerInstallationActivationResult.Failed(it.message ?: "تعذر تهيئة حساب المدير")
+        }
+    }
+
+    fun activateStandardWithInstallationCode(pin: String): Boolean {
+        val normalizedPin = InstallationCodeVerifier.normalizeDigits(pin)
+        if (!InstallationCodeVerifier.matchesStandard(normalizedPin)) return false
+        return runCatching {
+            userAccounts.activateStandardUserFromInstallation(normalizedPin)
+            securityManager.acknowledgePendingRecoveryKey()
+        }.isSuccess
+    }
+
+    fun pendingOwnerRecoveryKey(): String? = securityManager.getPendingRecoveryKey()
+
+    fun acknowledgePendingOwnerRecoveryKey() {
+        securityManager.acknowledgePendingRecoveryKey()
     }
 
     fun verifyPin(pin: String): PinVerificationResult {

@@ -2,6 +2,7 @@ package com.example.security
 
 import android.content.Context
 import android.os.SystemClock
+import android.util.AtomicFile
 import android.util.Base64
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -36,16 +37,21 @@ private data class StandardAccountVault(
 )
 
 /**
- * Runtime-only account sessions. A signed-in role is never restored after process death.
- * The standard PIN verifier and lockout state are AES-GCM sealed by Android Keystore.
+ * The installation-selected role is encrypted by Android Keystore and restored on later launches.
+ * The standard PIN verifier and lockout state are also AES-GCM sealed by the same Keystore key.
  */
 class UserAccountManager(
     context: Context,
     private val sealer: MasterKeySealer = AndroidKeystoreSealer()
 ) {
     private val vaultFile = File(context.filesDir, VAULT_FILE_NAME)
+    private val sessionFile = File(context.filesDir, SESSION_FILE_NAME)
+    private val sessionAtomicFile = AtomicFile(sessionFile)
     private val random = SecureRandom()
-    private val _session = MutableStateFlow<UserSession?>(null)
+
+    private val _session = MutableStateFlow(
+        readPersistedRole()?.let { UserSession(it, SystemClock.elapsedRealtime()) }
+    )
     val session: StateFlow<UserSession?> = _session.asStateFlow()
 
     @Synchronized
@@ -53,15 +59,33 @@ class UserAccountManager(
         if (currentRole() != AppUserRole.OWNER) {
             throw SecurityException("إنشاء حساب المستخدم أو تغيير رمزه متاح للمدير فقط")
         }
+        configureStandardPinInternal(pin)
+    }
+
+    /**
+     * First-install activation only. The caller must first validate the bundled installation code.
+     * It stores the local verifier and persists the STANDARD role without granting owner access.
+     */
+    @Synchronized
+    fun activateStandardUserFromInstallation(pin: String) {
+        check(_session.value == null) { "تم تفعيل حساب على هذا الجهاز بالفعل" }
+        configureStandardPinInternal(pin)
+        persistRole(AppUserRole.STANDARD)
+        _session.value = UserSession(AppUserRole.STANDARD, SystemClock.elapsedRealtime())
+    }
+
+    private fun configureStandardPinInternal(pin: String) {
         require(pin.length == STANDARD_PIN_LENGTH && pin.all { it.isDigit() }) {
             "رمز المستخدم العادي يجب أن يتكون من أربعة أرقام"
         }
         val salt = ByteArray(SALT_BYTES).also(random::nextBytes)
         val verifier = SecurityManager.deriveKey(pin.toCharArray(), salt)
-        writeVault(StandardAccountVault(
-            salt = Base64.encodeToString(salt, Base64.NO_WRAP),
-            verifier = Base64.encodeToString(verifier, Base64.NO_WRAP)
-        ))
+        writeVault(
+            StandardAccountVault(
+                salt = Base64.encodeToString(salt, Base64.NO_WRAP),
+                verifier = Base64.encodeToString(verifier, Base64.NO_WRAP)
+            )
+        )
     }
 
     @Synchronized
@@ -81,27 +105,32 @@ class UserAccountManager(
         val actual = SecurityManager.deriveKey(pin.toCharArray(), salt)
         if (MessageDigest.isEqual(actual, expected)) {
             writeVault(vault.copy(failedAttempts = 0, lockedUntilEpochMs = 0L, lockoutTier = 0))
+            persistRole(AppUserRole.STANDARD)
             _session.value = UserSession(AppUserRole.STANDARD, SystemClock.elapsedRealtime())
             return StandardPinResult.Success
         }
+
         val attempts = vault.failedAttempts + 1
         if (attempts >= MAX_FAILED_ATTEMPTS) {
             val tier = (vault.lockoutTier + 1).coerceAtMost(MAX_LOCKOUT_TIER)
             val duration = BASE_LOCKOUT_MS * (1L shl (tier - 1))
-            writeVault(vault.copy(
-                failedAttempts = 0,
-                lockedUntilEpochMs = nowMs + duration,
-                lockoutTier = tier
-            ))
+            writeVault(
+                vault.copy(
+                    failedAttempts = 0,
+                    lockedUntilEpochMs = nowMs + duration,
+                    lockoutTier = tier
+                )
+            )
             return StandardPinResult.LockedOut(duration / 1000L)
         }
         writeVault(vault.copy(failedAttempts = attempts))
         return StandardPinResult.WrongPin
     }
 
-    /** Must only be called after SecurityManager has verified the existing owner PIN. */
+    /** Must only be called after SecurityManager verifies the owner or installation code. */
     @Synchronized
     fun activateOwnerSession(nowElapsedRealtime: Long = SystemClock.elapsedRealtime()) {
+        persistRole(AppUserRole.OWNER)
         _session.value = UserSession(AppUserRole.OWNER, nowElapsedRealtime)
     }
 
@@ -118,6 +147,7 @@ class UserAccountManager(
     @Synchronized
     fun logout() {
         _session.value = null
+        sessionAtomicFile.delete()
     }
 
     fun isAllowed(
@@ -128,6 +158,26 @@ class UserAccountManager(
         return when (permission) {
             OwnerPermission.SEARCH, OwnerPermission.VIEW_DIRECTORY, OwnerPermission.CALLER_ID -> true
             else -> role == AppUserRole.OWNER
+        }
+    }
+
+    private fun readPersistedRole(): AppUserRole? {
+        if (!sessionFile.isFile) return null
+        return runCatching {
+            val role = String(sealer.unseal(sessionAtomicFile.openRead().use { it.readBytes() }), Charsets.UTF_8)
+            AppUserRole.valueOf(role)
+        }.getOrNull()
+    }
+
+    private fun persistRole(role: AppUserRole) {
+        var stream: FileOutputStream? = null
+        try {
+            stream = sessionAtomicFile.startWrite()
+            stream.write(sealer.seal(role.name.toByteArray(Charsets.UTF_8)))
+            sessionAtomicFile.finishWrite(stream)
+        } catch (error: Exception) {
+            if (stream != null) sessionAtomicFile.failWrite(stream)
+            throw IllegalStateException("تعذر حفظ جلسة الحساب على الجهاز", error)
         }
     }
 
@@ -174,5 +224,6 @@ class UserAccountManager(
         private const val MAX_LOCKOUT_TIER = 4
         private const val SALT_BYTES = 16
         private const val VAULT_FILE_NAME = "daleel_standard_user_vault.bin"
+        private const val SESSION_FILE_NAME = "daleel_active_role.bin"
     }
 }

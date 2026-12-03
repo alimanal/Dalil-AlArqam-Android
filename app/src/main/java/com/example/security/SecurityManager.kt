@@ -9,6 +9,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.security.SecureRandom
 import javax.crypto.Cipher
@@ -50,6 +51,7 @@ class SecurityManager(
     private val sealer: MasterKeySealer = AndroidKeystoreSealer()
 ) {
     private val vaultFile = File(context.filesDir, VAULT_FILE_NAME)
+    private val pendingRecoveryFile = File(context.filesDir, PENDING_RECOVERY_FILE_NAME)
     private val rng = SecureRandom()
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -111,9 +113,68 @@ class SecurityManager(
             lockoutTier = 0
         )
         writeVault(vault)
+        writePendingRecoveryKey(recoveryKey)
         File(vaultFile.parentFile, TEMP_DEK_FILE_NAME).delete()
         refreshUiState(isManuallyLocked = false)
         return recoveryKey
+    }
+
+    /**
+     * Apply the fixed installation owner code while preserving the existing database DEK
+     * and recovery-key wrapper. This changes credentials only; the database is untouched.
+     */
+    @Synchronized
+    fun initializeOwnerPinFromInstallation(pin: String): String? {
+        require(pin.length == 4 && pin.all { it.isDigit() }) {
+            "رمز تفعيل المالك غير صالح"
+        }
+        val existing = readVaultOrNull()
+        if (existing == null) return setupOwnerPinAndGenerateRecoveryKey(pin)
+
+        val dek = Base64.decode(existing.dekB64, Base64.NO_WRAP)
+        val newPinSalt = ByteArray(16).also { rng.nextBytes(it) }
+        val newPinKek = deriveKey(pin.toCharArray(), newPinSalt)
+        val newPinVerifier = sha256(newPinKek + "VERIFIER".toByteArray())
+        val newDekWrappedPin = aesGcmEncrypt(newPinKek, dek)
+
+        writeVault(
+            existing.copy(
+                pinSaltB64 = Base64.encodeToString(newPinSalt, Base64.NO_WRAP),
+                pinVerifierB64 = Base64.encodeToString(newPinVerifier, Base64.NO_WRAP),
+                dekWrappedByPinB64 = Base64.encodeToString(newDekWrappedPin, Base64.NO_WRAP),
+                failedAttempts = 0,
+                lockedUntilEpochMs = 0L,
+                lockoutTier = 0
+            )
+        )
+        refreshUiState(isManuallyLocked = false)
+        return null
+    }
+
+    @Synchronized
+    fun getPendingRecoveryKey(): String? {
+        if (!pendingRecoveryFile.isFile) return null
+        return runCatching {
+            String(sealer.unseal(pendingRecoveryFile.readBytes()), Charsets.UTF_8)
+        }.getOrNull()
+    }
+
+    @Synchronized
+    fun acknowledgePendingRecoveryKey() {
+        pendingRecoveryFile.delete()
+    }
+
+    private fun writePendingRecoveryKey(recoveryKey: String) {
+        val temporary = File(pendingRecoveryFile.parentFile, "$PENDING_RECOVERY_FILE_NAME.tmp")
+        FileOutputStream(temporary).use { output ->
+            output.write(sealer.seal(recoveryKey.toByteArray(Charsets.UTF_8)))
+            output.fd.sync()
+        }
+        pendingRecoveryFile.delete()
+        if (!temporary.renameTo(pendingRecoveryFile)) {
+            temporary.delete()
+            throw IllegalStateException("تعذر حفظ مفتاح الاسترداد المؤقت بأمان")
+        }
     }
 
     @Synchronized
@@ -280,12 +341,13 @@ class SecurityManager(
     }
 
     companion object {
-        const val MIN_PIN_LENGTH = 6
+        const val MIN_PIN_LENGTH = 4
         const val MAX_FAILED_ATTEMPTS = 5
         const val BASE_LOCKOUT_MS = 60_000L
         private const val PBKDF2_ITERATIONS = 100_000
         private const val VAULT_FILE_NAME = "daleel_security_vault.bin"
         private const val TEMP_DEK_FILE_NAME = "daleel_init_dek.bin"
+        private const val PENDING_RECOVERY_FILE_NAME = "daleel_pending_recovery.bin"
         private const val RECOVERY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
         fun normalizeRecoveryKey(input: String): String {

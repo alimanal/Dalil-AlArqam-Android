@@ -13,6 +13,9 @@ import com.example.security.BackupEngine
 import com.example.security.MasterKeySealer
 import com.example.security.SecurityManager
 import com.example.security.UserAccountManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 class AppContainer(
     context: Context,
@@ -53,6 +56,9 @@ class AppContainer(
 class DaleelApplication : Application() {
     lateinit var container: AppContainer
         private set
+
+    // A call lookup must outlive a short-lived CallScreeningService binding.
+    val applicationScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()

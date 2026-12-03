@@ -7,7 +7,8 @@ enum class ImportSourceType(val arabicLabel: String) {
     XLS("ملف Excel (XLS)"),
     CSV("ملف نصي (CSV)"),
     SQLITE_DB("قاعدة بيانات SQLite"),
-    VCF("ملف جهات اتصال (VCF)")
+    VCF("ملف جهات اتصال (VCF)"),
+    BATCH("مجموعة ملفات")
 }
 
 data class ParsedSheetTable(
