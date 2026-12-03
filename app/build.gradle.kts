@@ -74,6 +74,12 @@ android {
     unitTests {
       isIncludeAndroidResources = true
       all {
+        // Keep failing Robolectric assertions and diagnostic output visible in CI logs.
+        it.testLogging {
+          events("failed", "standardOut", "standardError")
+          exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+          showStandardStreams = true
+        }
         // Robolectric downloads Android framework jars outside Gradle's dependency resolver.
         // Use Google's Maven Central mirror to avoid Maven Central 429 responses in CI.
         it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2/")

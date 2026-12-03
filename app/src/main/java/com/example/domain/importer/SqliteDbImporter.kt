@@ -12,6 +12,8 @@ class SqliteDbInspectionException(message: String, val isPossiblyEncrypted: Bool
 
 object SqliteDbImporter {
 
+    private const val ROW_PROGRESS_INTERVAL = 10_000L
+
     private val SQLITE_MAGIC = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
 
     fun isPlaintextSqliteFile(file: File): Boolean {
@@ -373,7 +375,7 @@ object SqliteDbImporter {
                 }
                 rowIndex++
                 scannedRows++
-                if ((scannedRows and 0xffL) == 0L) onRowsScanned(scannedRows)
+                if (scannedRows % ROW_PROGRESS_INTERVAL == 0L) onRowsScanned(scannedRows)
                 if (batch.size >= batchSize) {
                     val ready = batch.toList()
                     processed += ready.size
