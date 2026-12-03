@@ -14,8 +14,10 @@ import com.example.DaleelApplication
 import com.example.R
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.io.File
-import java.util.concurrent.atomic.AtomicBoolean
 
 class ImportWorker(
     appContext: Context,
@@ -38,10 +40,9 @@ class ImportWorker(
 
         val app = applicationContext as DaleelApplication
         val engine = app.container.importEngine
-        val cancelFlag = AtomicBoolean(false)
-
         return try {
             val sheets = SpreadsheetImporter.parseFile(file, sourceType)
+            currentCoroutineContext().ensureActive()
             val mappings = if (!mappingsJson.isNullOrBlank()) {
                 Json.decodeFromString<List<SerializableSheetMapping>>(mappingsJson).map {
                     SheetColumnMapping(
@@ -65,6 +66,7 @@ class ImportWorker(
             }
 
             val candidates = engine.extractCandidatesFromSheets(sheets, mappings)
+            currentCoroutineContext().ensureActive()
             val (_, entities) = engine.buildPreview(
                 fileName = fileName,
                 fileUriHash = uriHash,
@@ -74,7 +76,9 @@ class ImportWorker(
                 defaultRegion = defaultRegion
             )
 
+            currentCoroutineContext().ensureActive()
             val contentHash = ImportEngine.sha256(file)
+            currentCoroutineContext().ensureActive()
             val result = engine.commitImportTransaction(
                 fileName = fileName,
                 fileUriHash = uriHash,
@@ -82,7 +86,6 @@ class ImportWorker(
                 sourceType = sourceType,
                 sheetOrTableCount = sheets.size,
                 preparedEntries = entities,
-                cancelFlag = cancelFlag,
                 onProgress = { done, total ->
                     setProgressAsync(workDataOf(KEY_PROGRESS_DONE to done, KEY_PROGRESS_TOTAL to total))
                 }
@@ -94,6 +97,10 @@ class ImportWorker(
                     KEY_RESULT_SOURCE_ID to result.sourceId
                 )
             )
+        } catch (cancelled: CancellationException) {
+            // Let WorkManager mark this work as CANCELLED. Room's withTransaction
+            // observes coroutine cancellation and rolls back the entire import.
+            throw cancelled
         } catch (e: Exception) {
             Result.failure(workDataOf(KEY_ERROR to (e.message ?: "فشل الاستيراد")))
         } finally {

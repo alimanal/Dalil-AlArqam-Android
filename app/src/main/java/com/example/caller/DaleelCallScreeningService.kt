@@ -15,6 +15,8 @@ import android.telephony.TelephonyCallback
 import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
 import com.example.DaleelApplication
+import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -51,37 +53,44 @@ class DaleelCallScreeningService : CallScreeningService() {
         val simLabel = resolveSimLabel(callDetails.accountHandle)
 
         serviceScope.launch {
-            val app = applicationContext as DaleelApplication
-            val prefs = app.container.preferences.preferencesFlow.first()
-            if (!prefs.callerIdEnabled) return@launch
+            try {
+                val app = applicationContext as DaleelApplication
+                val prefs = app.container.preferences.preferencesFlow.first()
+                if (!prefs.callerIdEnabled) return@launch
 
-            val result = app.container.searchEngine.lookupForCaller(
-                rawNumber = rawNumber,
-                defaultRegion = prefs.defaultRegionCode,
-                simLabel = simLabel,
-                respectExceptions = prefs.suppressExemptedNumbers
-            )
+                val result = app.container.searchEngine.lookupForCaller(
+                    rawNumber = rawNumber,
+                    defaultRegion = prefs.defaultRegionCode,
+                    simLabel = simLabel,
+                    respectExceptions = prefs.suppressExemptedNumbers
+                )
 
-            if (result.isExempted) return@launch
+                if (result.isExempted) return@launch
 
-            val km = getSystemService(KeyguardManager::class.java)
-            val isLocked = km?.isKeyguardLocked == true
+                val km = getSystemService(KeyguardManager::class.java)
+                val isLocked = km?.isKeyguardLocked == true
 
-            if (prefs.floatingOverlayEnabled && Settings.canDrawOverlays(applicationContext) && !isLocked) {
-                CallerOverlayManager.showOverlay(
+                if (prefs.floatingOverlayEnabled && Settings.canDrawOverlays(applicationContext) && !isLocked) {
+                    CallerOverlayManager.showOverlay(
+                        context = applicationContext,
+                        result = result,
+                        isOutgoing = isOutgoing
+                    )
+                    registerOneShotIdleDismiss()
+                }
+
+                CallerNotificationHelper.showCallerNotification(
                     context = applicationContext,
                     result = result,
-                    isOutgoing = isOutgoing
+                    isOutgoing = isOutgoing,
+                    showOnLockScreen = prefs.showOnLockScreen
                 )
-                registerOneShotIdleDismiss()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                // A transient database/OEM notification error must never crash the phone process.
+                Log.w(TAG, "Caller ID lookup failed", error)
             }
-
-            CallerNotificationHelper.showCallerNotification(
-                context = applicationContext,
-                result = result,
-                isOutgoing = isOutgoing,
-                showOnLockScreen = prefs.showOnLockScreen
-            )
         }
     }
 
@@ -135,6 +144,10 @@ class DaleelCallScreeningService : CallScreeningService() {
             @Suppress("DEPRECATION")
             runCatching { tm.listen(listener, PhoneStateListener.LISTEN_CALL_STATE) }
         }
+    }
+
+    companion object {
+        private const val TAG = "DaleelCallScreening"
     }
 
     override fun onDestroy() {
