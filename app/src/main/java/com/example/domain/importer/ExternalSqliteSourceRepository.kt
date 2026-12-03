@@ -32,29 +32,53 @@ class ExternalSqliteSourceRepository(
         phoneColumn: String,
         passphrase: String? = null
     ): Registration {
+        val staged = store.stage(uri)
+        return registerStagedFile(
+            stagedFile = staged.file,
+            contentHash = staged.sha256,
+            sizeBytes = staged.sizeBytes,
+            displayName = displayName,
+            tableName = tableName,
+            nameColumn = nameColumn,
+            phoneColumn = phoneColumn,
+            passphrase = passphrase
+        )
+    }
+
+    /**
+     * Registers an already staged file without copying it again. The caller transfers ownership
+     * of this app-private SQLite file to the registry on success.
+     */
+    suspend fun registerStagedFile(
+        stagedFile: File,
+        contentHash: String,
+        sizeBytes: Long,
+        displayName: String,
+        tableName: String,
+        nameColumn: String,
+        phoneColumn: String,
+        passphrase: String? = null
+    ): Registration {
         require(tableName.isNotBlank() && nameColumn.isNotBlank() && phoneColumn.isNotBlank()) {
             "يجب تحديد الجدول وعمودي الاسم والرقم."
         }
-        val staged = store.stage(uri)
+        require(stagedFile.isFile && stagedFile.canRead()) { "نسخة قاعدة البيانات المجهزة غير موجودة." }
         try {
-            val indexes = SqliteSourceSearchEngine.inspectIndexes(staged.file, tableName, passphrase)
-            // Verify the selected columns exist without scanning source rows.
-            val schema = SqliteSourceSearchEngine.inspectTableColumns(staged.file, tableName, passphrase)
+            val indexes = SqliteSourceSearchEngine.inspectIndexes(stagedFile, tableName, passphrase)
+            val schema = SqliteSourceSearchEngine.inspectTableColumns(stagedFile, tableName, passphrase)
             require(nameColumn in schema && phoneColumn in schema) {
                 "أحد الأعمدة المحددة غير موجود في جدول قاعدة البيانات."
             }
-            // stage() already computes SHA-256 while streaming; do not reread a huge DB.
-            val hash = staged.sha256
-            val existing = dao.findByContentHash(hash)
+            val existing = dao.findByContentHash(contentHash)
             if (existing != null) {
-                store.delete(staged.file)
+                store.delete(stagedFile)
                 return Registration(existing, indexes, true)
             }
             val source = ExternalSqliteSourceEntity(
                 displayName = displayName,
-                filePath = staged.file.absolutePath,
-                contentHash = hash,
-                fileSizeBytes = staged.sizeBytes,
+                filePath = stagedFile.absolutePath,
+                contentHash = contentHash,
+                fileSizeBytes = sizeBytes,
                 tableName = tableName,
                 nameColumn = nameColumn,
                 phoneColumn = phoneColumn,
@@ -64,18 +88,17 @@ class ExternalSqliteSourceRepository(
             )
             val id = dao.insert(source)
             if (id < 0L) {
-                store.delete(staged.file)
-                val duplicate = dao.findByContentHash(hash)
+                store.delete(stagedFile)
+                val duplicate = dao.findByContentHash(contentHash)
                     ?: throw IllegalStateException("تعذر تسجيل قاعدة البيانات.")
                 return Registration(duplicate, indexes, true)
             }
             return Registration(source.copy(id = id), indexes, false)
         } catch (error: Throwable) {
-            store.delete(staged.file)
+            store.delete(stagedFile)
             throw error
         }
     }
-
 
     /**
      * Searches one registered source only when the selected phone column has a usable
