@@ -86,25 +86,48 @@ class SearchEngine(
             digits.trimStart('0').ifEmpty { digits }
         }
 
-        val rawMatches = directoryDao.searchByPhone(
+        // Prefer indexed exact/prefix lookups. A leading-wildcard contains scan is
+        // intentionally deferred so common caller-ID/search queries do not scan the table.
+        val primaryFastMatches = directoryDao.searchByPhoneFast(
             digits = searchDigits,
-            rawQuery = query,
+            prefixPattern = "$searchDigits%",
             e164Query = e164,
             limit = limit
         )
-
-        val extraMatches = if (searchDigits != digits && digits.isNotEmpty()) {
-            directoryDao.searchByPhone(
+        val extraFastMatches = if (searchDigits != digits && digits.isNotEmpty()) {
+            directoryDao.searchByPhoneFast(
                 digits = digits,
-                rawQuery = query,
+                prefixPattern = "$digits%",
                 e164Query = e164,
                 limit = limit
             )
         } else {
             emptyList()
         }
+        val fastMatches = primaryFastMatches + extraFastMatches
 
-        val merged = (rawMatches + extraMatches).distinctBy { it.entry.id }
+        // Preserve the previous embedded-digit behavior as a fallback for short/partial queries.
+        val containsMatches = if (fastMatches.size < limit) {
+            val primaryContains = directoryDao.searchByPhoneContains(
+                digits = searchDigits,
+                rawQuery = query,
+                limit = limit
+            )
+            val extraContains = if (searchDigits != digits && digits.isNotEmpty()) {
+                directoryDao.searchByPhoneContains(
+                    digits = digits,
+                    rawQuery = query,
+                    limit = limit
+                )
+            } else {
+                emptyList()
+            }
+            primaryContains + extraContains
+        } else {
+            emptyList()
+        }
+
+        val merged = (fastMatches + containsMatches).distinctBy { it.entry.id }
         return merged.map { item ->
             val e = item.entry
             val score = when {

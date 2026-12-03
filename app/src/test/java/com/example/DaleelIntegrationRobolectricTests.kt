@@ -95,6 +95,26 @@ class DaleelIntegrationRobolectricTests {
     }
 
     @Test
+    fun `phone search prefers indexed prefixes and retains embedded digit fallback`() = runBlocking {
+        val candidates = listOf(
+            ParsedContactCandidate("جهة البداية", "777123456", "Sheet1", 2, "الهاتف"),
+            ParsedContactCandidate("جهة الوسط", "711777123", "Sheet1", 3, "الهاتف")
+        )
+        val (_, entities) = importEngine.buildPreview(
+            "phone-search.csv", "phone-search-uri", ImportSourceType.CSV, 1, candidates
+        )
+        importEngine.commitImportTransaction(
+            "phone-search.csv", "phone-search-uri", "phone-search-hash",
+            ImportSourceType.CSV, 1, entities
+        )
+
+        val response = searchEngine.search("77712")
+        val names = response.individualResults.map { it.details.entry.rawName }.toSet()
+        assertTrue("The indexed prefix match must be returned", "جهة البداية" in names)
+        assertTrue("The embedded-digit fallback must remain available", "جهة الوسط" in names)
+    }
+
+    @Test
     fun `duplicates across five files are preserved independently and caller lookup returns all names sorted by frequency`() = runBlocking {
         val files = listOf("f1.csv", "f2.csv", "f3.csv", "f4.csv", "f5.csv")
         files.forEachIndexed { idx, fname ->

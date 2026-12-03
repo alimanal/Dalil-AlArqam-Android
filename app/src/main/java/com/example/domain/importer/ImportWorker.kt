@@ -74,7 +74,7 @@ class ImportWorker(
                 defaultRegion = defaultRegion
             )
 
-            val contentHash = ImportEngine.sha256(file.readBytes())
+            val contentHash = ImportEngine.sha256(file)
             val result = engine.commitImportTransaction(
                 fileName = fileName,
                 fileUriHash = uriHash,

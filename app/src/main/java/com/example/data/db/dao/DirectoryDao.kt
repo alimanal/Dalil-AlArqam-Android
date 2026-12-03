@@ -152,7 +152,7 @@ interface DirectoryDao {
         nationalDigits: String
     ): Int
 
-    // Fast indexed phone search (exact, prefix, or suffix on national digits)
+    // Index-friendly exact and prefix lookup. The contains scan is deliberately separate.
     @Query(
         """
         SELECT e.*, s.fileName AS sourceFileName, s.sourceType AS sourceType,
@@ -160,23 +160,49 @@ interface DirectoryDao {
         FROM directory_entries e
         INNER JOIN import_sources s ON e.sourceId = s.id
         LEFT JOIN categories c ON e.categoryId = c.id
-        WHERE e.normalizedPhone LIKE '%' || :digits || '%'
-           OR e.nationalDigits LIKE '%' || :digits || '%'
-           OR e.rawPhone LIKE '%' || :rawQuery || '%'
+        WHERE (:e164Query != '' AND e.normalizedPhone = :e164Query)
+           OR (:digits != '' AND (
+                e.nationalDigits = :digits
+                OR e.nationalDigits LIKE :prefixPattern
+           ))
         ORDER BY
             CASE
-                WHEN e.normalizedPhone = :e164Query OR e.nationalDigits = :digits THEN 0
-                WHEN e.nationalDigits LIKE :digits || '%' THEN 1
+                WHEN :e164Query != '' AND e.normalizedPhone = :e164Query THEN 0
+                WHEN :digits != '' AND e.nationalDigits = :digits THEN 1
                 ELSE 2
             END,
             e.id DESC
         LIMIT :limit
         """
     )
-    suspend fun searchByPhone(
+    suspend fun searchByPhoneFast(
+        digits: String,
+        prefixPattern: String,
+        e164Query: String,
+        limit: Int = 300
+    ): List<DirectoryEntryWithDetails>
+
+    // Compatibility path for embedded-digit searches. Called only after the indexed path
+    // when the fast result set is smaller than the requested result limit.
+    @Query(
+        """
+        SELECT e.*, s.fileName AS sourceFileName, s.sourceType AS sourceType,
+               c.name AS categoryName, c.colorHex AS categoryColorHex
+        FROM directory_entries e
+        INNER JOIN import_sources s ON e.sourceId = s.id
+        LEFT JOIN categories c ON e.categoryId = c.id
+        WHERE (:digits != '' AND (
+                e.normalizedPhone LIKE '%' || :digits || '%'
+                OR e.nationalDigits LIKE '%' || :digits || '%'
+           ))
+           OR (:rawQuery != '' AND e.rawPhone LIKE '%' || :rawQuery || '%')
+        ORDER BY e.id DESC
+        LIMIT :limit
+        """
+    )
+    suspend fun searchByPhoneContains(
         digits: String,
         rawQuery: String,
-        e164Query: String,
         limit: Int = 300
     ): List<DirectoryEntryWithDetails>
 
