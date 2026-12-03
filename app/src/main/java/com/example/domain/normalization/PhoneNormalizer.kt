@@ -222,6 +222,52 @@ object PhoneNormalizer {
         return STRIP_FORMATTING_REGEX.replace(ascii, "")
     }
 
+    /**
+     * Exact-match keys for external databases that commonly store the same Yemeni
+     * number in local, national, or international notation. The source DB is never
+     * rewritten; callers probe these alternatives through its existing index/sidecar.
+     */
+    fun externalLookupKeys(rawInput: String, normalized: NormalizedPhoneResult): List<String> {
+        val keys = linkedSetOf<String>()
+        fun add(value: String) {
+            if (value.isNotBlank()) keys += value
+        }
+
+        val asciiRaw = ArabicNormalizer.normalizeDigitsToAscii(rawInput.trim())
+        val rawDigits = asciiRaw.filter { it.isDigit() }
+        add(rawDigits)
+        add(STRIP_FORMATTING_REGEX.replace(asciiRaw, ""))
+
+        val national = normalized.nationalDigits
+        val countryCode = when (normalized.countryCode.uppercase()) {
+            "YE" -> "967"
+            else -> normalized.normalizedPhone.removePrefix("+")
+                .takeIf { it != normalized.nationalDigits }
+                ?.removeSuffix(national)
+                .orEmpty()
+        }
+        add(national)
+        add(normalized.normalizedPhone)
+        if (countryCode.isNotBlank() && national.isNotBlank()) {
+            val internationalDigits = countryCode + national
+            add(internationalDigits)
+            add("00$internationalDigits")
+            if (normalized.countryCode.equals("YE", true)) add("0$national")
+        }
+
+        // Some legacy SQLite directories store Arabic-Indic or Eastern Arabic digits.
+        val asciiKeys = keys.toList()
+        asciiKeys.forEach { value ->
+            add(value.map { ch ->
+                if (ch in '0'..'9') ('\u0660'.code + (ch.code - '0'.code)).toChar() else ch
+            }.joinToString(""))
+            add(value.map { ch ->
+                if (ch in '0'..'9') ('\u06F0'.code + (ch.code - '0'.code)).toChar() else ch
+            }.joinToString(""))
+        }
+        return keys.toList()
+    }
+
     fun extractDigitsQuery(query: String): String {
         return ArabicNormalizer.normalizeDigitsToAscii(query).filter { it.isDigit() }
     }
