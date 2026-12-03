@@ -160,26 +160,31 @@ class ExternalSqliteSourceRepository(
             if (source.encrypted && passphrase.isNullOrEmpty()) return@forEach
             distinctQueries.forEach { query ->
                 try {
-                    val rows = SqliteSourceSearchEngine.exactNameFrequencies(
-                        file = File(source.filePath),
-                        tableName = source.tableName,
-                        nameColumn = source.nameColumn,
-                        valueColumn = source.phoneColumn,
-                        queryText = query,
-                        limit = 100,
-                        passphrase = passphrase,
-                        requireIndex = true
-                    )
+                    val sourceFile = File(source.filePath)
+                    val indexes = SqliteSourceSearchEngine.inspectIndexes(sourceFile, source.tableName, passphrase)
+                    val hasPhoneIndex = indexes.any { it.columns.firstOrNull() == source.phoneColumn }
+                    val rows = if (hasPhoneIndex) {
+                        SqliteSourceSearchEngine.exactNameFrequencies(
+                            file = sourceFile, tableName = source.tableName,
+                            nameColumn = source.nameColumn, valueColumn = source.phoneColumn,
+                            queryText = query, limit = 100, passphrase = passphrase, requireIndex = true
+                        )
+                    } else {
+                        val sidecar = auxiliaryIndexFile(source.id)
+                        if (!sidecar.isFile) {
+                            scheduleAuxiliaryIndex(source.id)
+                            return@forEach
+                        }
+                        SqliteSourceSearchEngine.exactNameFrequenciesUsingAuxiliaryIndex(
+                            file = sourceFile, sidecarFile = sidecar,
+                            tableName = source.tableName, nameColumn = source.nameColumn,
+                            queryText = query, limit = 100, passphrase = passphrase
+                        )
+                    }
                     rows.forEach { row ->
                         matches += CallerNameMatch(row.name, row.occurrences, source.displayName)
                     }
                 } catch (error: Exception) {
-                    if (error.message.orEmpty().contains("لم يختر فهرساً")) {
-                        dao.updateIndexingState(
-                            source.id, "INDEX_REQUIRED", source.lastIndexedRowId,
-                            "SQLite query planner did not use the phone index"
-                        )
-                    }
                     // A broken/unavailable external source must not disrupt native call handling.
                 }
             }
@@ -249,6 +254,7 @@ class ExternalSqliteSourceRepository(
         val sidecar = auxiliaryIndexFile(sourceId)
         sidecar.parentFile?.mkdirs()
         dao.updateIndexingState(sourceId, "AUXILIARY_INDEXING", source.lastIndexedRowId, null)
+        var checkpoint = source.lastIndexedRowId
         try {
             SQLiteDatabase.openOrCreateDatabase(sidecar, null).use { indexDb ->
                 indexDb.execSQL("PRAGMA journal_mode=DELETE")
@@ -257,7 +263,7 @@ class ExternalSqliteSourceRepository(
                         "phone TEXT NOT NULL, source_rowid INTEGER NOT NULL, " +
                         "PRIMARY KEY(phone, source_rowid)) WITHOUT ROWID"
                 )
-                var after = source.lastIndexedRowId
+                var after = checkpoint
                 while (true) {
                     val batch = SqliteSourceSearchEngine.readIndexBuildPage(
                         file = sourceFile, tableName = source.tableName,
@@ -284,15 +290,15 @@ class ExternalSqliteSourceRepository(
                         indexDb.endTransaction()
                     }
                     after = batch.last().rowId
+                    checkpoint = after
                     // Persist the checkpoint only after the corresponding sidecar transaction commits.
                     dao.updateIndexingState(sourceId, "AUXILIARY_INDEXING", after, null)
                     if (batch.size < AUXILIARY_INDEX_BATCH_SIZE) break
                 }
-                indexDb.execSQL("CREATE INDEX IF NOT EXISTS index_phone_row_index_rowid ON phone_row_index(source_rowid)")
             }
             dao.updateIndexingState(sourceId, "AUXILIARY_READY", after, null)
         } catch (error: Throwable) {
-            dao.updateIndexingState(sourceId, "AUXILIARY_FAILED", source.lastIndexedRowId, error.message?.take(500))
+            dao.updateIndexingState(sourceId, "AUXILIARY_FAILED", checkpoint, error.message?.take(500))
             throw error
         }
     }
