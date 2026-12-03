@@ -30,6 +30,8 @@ data class ExternalSqliteSourceEntity(
     val indexingState: String = "NOT_REQUIRED",
     val lastIndexedRowId: Long? = null,
     val lastIndexedKey: String? = null,
+    val indexingProgressDone: Long = 0L,
+    val indexingProgressTotal: Long = 0L,
     val lastError: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val lastVerifiedAt: Long? = null

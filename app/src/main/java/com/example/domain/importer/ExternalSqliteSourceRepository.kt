@@ -364,12 +364,15 @@ class ExternalSqliteSourceRepository(
         var checkpoint = checkpointForExistingIndex(sidecar.isFile, source.lastIndexedRowId)
         var checkpointKey = if (checkpoint == null) null else source.lastIndexedKey
         dao.updateIndexingState(sourceId, "AUXILIARY_INDEXING", checkpoint, checkpointKey, null)
+        dao.updateIndexingProgress(sourceId, checkpoint ?: 0L, 0L)
         try {
             ensureAuxiliaryIndexSpace(indexDirectory, emptyList())
             SqliteSourceSearchEngine.openIndexBuildScanner(
                 file = sourceFile, tableName = source.tableName,
                 valueColumn = source.phoneColumn, passphrase = passphrase
             ).use { scanner ->
+                val totalRows = scanner.totalRows
+                dao.updateIndexingProgress(sourceId, checkpoint ?: 0L, totalRows)
                 SQLiteDatabase.openOrCreateDatabase(sidecar, null).use { indexDb ->
                 configureAuxiliaryIndexWriter(indexDb)
                 // Keep ingestion clustered by the monotonically increasing scan key.
@@ -445,6 +448,7 @@ class ExternalSqliteSourceRepository(
                         checkpointKey = afterKey
                         // Sidecar data and its checkpoint commit together; Room is updated afterward.
                         dao.updateIndexingState(sourceId, "AUXILIARY_INDEXING", after, afterKey, null)
+                        dao.updateIndexingProgress(sourceId, after ?: 0L, totalRows)
                         if (batch.size < AUXILIARY_INDEX_BATCH_SIZE) break
                     }
                 } finally {
@@ -459,6 +463,8 @@ class ExternalSqliteSourceRepository(
                 }
             }
             dao.updateIndexingState(sourceId, "AUXILIARY_READY", checkpoint, checkpointKey, null)
+            val completedTotal = dao.getById(sourceId)?.indexingProgressTotal ?: (checkpoint ?: 0L)
+            dao.updateIndexingProgress(sourceId, completedTotal, completedTotal)
         } catch (error: Throwable) {
             dao.updateIndexingState(sourceId, "AUXILIARY_FAILED", checkpoint, checkpointKey, error.message?.take(500))
             throw error

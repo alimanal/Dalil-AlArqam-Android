@@ -81,6 +81,9 @@ object SqliteSourceSearchEngine {
         private val spec = SqliteSourceSearchEngine.resolveSourceKeySpec(reader, tableName)
         private val table = SqliteSourceSearchEngine.quoteIdentifier(tableName)
         private val value = SqliteSourceSearchEngine.quoteIdentifier(valueColumn)
+        val totalRows: Long = reader.query("SELECT COUNT(*) FROM $table", null).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getLong(0) else 0L
+        }
 
         fun nextPage(
             afterRowId: Long?,

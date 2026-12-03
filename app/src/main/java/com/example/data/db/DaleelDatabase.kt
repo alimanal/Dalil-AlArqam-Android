@@ -28,7 +28,7 @@ import com.example.data.db.entity.ImportSourceEntity
         AppMetaEntity::class,
         ExternalSqliteSourceEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 abstract class DaleelDatabase : RoomDatabase() {
@@ -70,7 +70,14 @@ abstract class DaleelDatabase : RoomDatabase() {
             }
         }
 
-        val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE external_sqlite_sources ADD COLUMN indexingProgressDone INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE external_sqlite_sources ADD COLUMN indexingProgressTotal INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
 
         val SEED_CALLBACK = object : Callback() {
             override fun onCreate(db: SupportSQLiteDatabase) {
