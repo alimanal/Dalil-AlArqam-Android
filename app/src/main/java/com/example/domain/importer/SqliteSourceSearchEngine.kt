@@ -16,7 +16,7 @@ object SqliteSourceSearchEngine {
         val queryPlan: List<String>,
         val usesIndex: Boolean
     )
-    private data class Reader(val query: (String, Array<String>?) -> Cursor, val close: () -> Unit) : AutoCloseable {
+    internal data class Reader(val query: (String, Array<String>?) -> Cursor, val close: () -> Unit) : AutoCloseable {
         override fun close() = close.invoke()
     }
 
@@ -59,19 +59,17 @@ object SqliteSourceSearchEngine {
      * Reads a bounded sequential batch for constructing a sidecar index.
      * Used only when the source has no suitable phone index. The source remains read-only.
      */
-    fun readIndexBuildPage(
-        file: File,
+    class IndexBuildScanner internal constructor(
+        private val reader: Reader,
         tableName: String,
-        valueColumn: String,
-        afterRowId: Long?,
-        pageSize: Int = 1000,
-        passphrase: String? = null
-    ): List<IndexBuildRow> {
-        require(pageSize in 1..5000)
-        return withReader(file, passphrase) { reader ->
-            val rowId = resolveRowIdAlias(reader, tableName)
-            val table = quoteIdentifier(tableName)
-            val value = quoteIdentifier(valueColumn)
+        valueColumn: String
+    ) : AutoCloseable {
+        private val rowId = resolveRowIdAlias(reader, tableName)
+        private val table = quoteIdentifier(tableName)
+        private val value = quoteIdentifier(valueColumn)
+
+        fun nextPage(afterRowId: Long?, pageSize: Int = 1000): List<IndexBuildRow> {
+            require(pageSize in 1..5000)
             val where = if (afterRowId == null) "" else " WHERE $rowId > ?"
             val args = if (afterRowId == null) null else arrayOf(afterRowId.toString())
             val sql = "SELECT $rowId AS __daleel_rowid, $value FROM $table$where ORDER BY $rowId LIMIT $pageSize"
@@ -79,12 +77,35 @@ object SqliteSourceSearchEngine {
             reader.query(sql, args).use { cursor ->
                 val rowIndex = cursor.getColumnIndexOrThrow("__daleel_rowid")
                 while (cursor.moveToNext()) {
-                    rows += IndexBuildRow(cursor.getLong(rowIndex),
-                        if (cursor.isNull(1)) null else cursor.getString(1))
+                    rows += IndexBuildRow(
+                        cursor.getLong(rowIndex),
+                        if (cursor.isNull(1)) null else cursor.getString(1)
+                    )
                 }
             }
-            rows
+            return rows
         }
+
+        override fun close() = reader.close()
+    }
+
+    /** Opens the read-only source once and keeps the connection for the complete scan. */
+    fun openIndexBuildScanner(
+        file: File,
+        tableName: String,
+        valueColumn: String,
+        passphrase: String? = null
+    ): IndexBuildScanner = IndexBuildScanner(openReader(file, passphrase), tableName, valueColumn)
+
+    fun readIndexBuildPage(
+        file: File,
+        tableName: String,
+        valueColumn: String,
+        afterRowId: Long?,
+        pageSize: Int = 1000,
+        passphrase: String? = null
+    ): List<IndexBuildRow> = openIndexBuildScanner(file, tableName, valueColumn, passphrase).use {
+        it.nextPage(afterRowId, pageSize)
     }
 
     data class SourceNameFrequency(val name: String, val occurrences: Long)
@@ -297,10 +318,10 @@ object SqliteSourceSearchEngine {
         return result
     }
 
-    private inline fun <T> withReader(file: File, passphrase: String?, block: (Reader) -> T): T {
+    private fun openReader(file: File, passphrase: String?): Reader {
         require(file.isFile && file.canRead()) { "ملف قاعدة المصدر غير موجود أو غير قابل للقراءة." }
         val plaintext = isPlaintextSqlite(file)
-        val reader = if (plaintext && passphrase.isNullOrEmpty()) {
+        return if (plaintext && passphrase.isNullOrEmpty()) {
             val db = FrameworkSQLiteDatabase.openDatabase(file.absolutePath, null,
                 FrameworkSQLiteDatabase.OPEN_READONLY or FrameworkSQLiteDatabase.NO_LOCALIZED_COLLATORS)
             Reader({ sql, args -> db.rawQuery(sql, args) }, { db.close() })
@@ -311,8 +332,10 @@ object SqliteSourceSearchEngine {
                 CipherSQLiteDatabase.OPEN_READONLY, null)
             Reader({ sql, args -> db.rawQuery(sql, args) }, { db.close() })
         }
-        return reader.use(block)
     }
+
+    private inline fun <T> withReader(file: File, passphrase: String?, block: (Reader) -> T): T =
+        openReader(file, passphrase).use(block)
 
     private fun isPlaintextSqlite(file: File): Boolean {
         if (file.length() < 100L) return false
