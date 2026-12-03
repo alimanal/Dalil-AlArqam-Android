@@ -96,6 +96,20 @@ class DaleelEngineUnitTests {
     }
 
     @Test
+    fun `external sqlite lookup keys cover common yemeni number notations`() {
+        val normalized = PhoneNormalizer.normalize("٠٧٧-٧١٢ (٣٤٥٦)", "YE")
+        val keys = PhoneNormalizer.externalLookupKeys("٠٧٧-٧١٢ (٣٤٥٦)", normalized)
+
+        assertTrue(keys.contains("777123456"))
+        assertTrue(keys.contains("+967777123456"))
+        assertTrue(keys.contains("967777123456"))
+        assertTrue(keys.contains("00967777123456"))
+        assertTrue(keys.contains("0777123456"))
+        assertTrue(keys.contains("٠٧٧٧١٢٣٤٥٦"))
+        assertTrue(keys.contains("۰۷۷۷۱۲۳۴۵۶"))
+    }
+
+    @Test
     fun `spreadsheet logical content identity ignores filename but detects changed cells`() {
         val original = listOf(
             ParsedSheetTable(
