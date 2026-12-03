@@ -486,7 +486,7 @@ fun ImportDatabaseScreen(
                         )
                     }
                     Text(
-                        text = "يفحص الجداول والأعمدة والعلاقات (جدول واحد، 1:N، أو Many-to-Many) للقراءة فقط دون تعديل القاعدة الأصلية.",
+                        text = "يفحص الجداول والأعمدة والعلاقات للقراءة فقط. للحفاظ على قاعدة DB ببنيتها وسجلاتها دون تحويل أو تطبيع، استخدم الربط الخارجي؛ وهو الخيار الموصى به للقواعد الكبيرة لأنه لا ينسخ الصفوف إلى قاعدة التطبيق.",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -616,7 +616,7 @@ fun ImportDatabaseScreen(
                     ) {
                         Icon(Icons.Filled.Dataset, contentDescription = null)
                         Spacer(Modifier.size(6.dp))
-                        Text("ربط كقاعدة خارجية ضخمة دون استيراد السجلات")
+                        Text("ربط قاعدة DB كما هي (موصى به للقواعد الكبيرة)")
                     }
                 }
             } else {
@@ -643,7 +643,7 @@ fun ImportDatabaseScreen(
                     ) {
                         Icon(Icons.Filled.Lock, contentDescription = null)
                         Spacer(Modifier.size(6.dp))
-                        Text("بدء الاستيراد مباشرة دون معاينة")
+                        Text("تحويل السجلات إلى الدليل الداخلي")
                     }
                 }
             }

@@ -186,6 +186,10 @@ class DaleelIntegrationRobolectricTests {
                 "INSERT INTO contacts(name, phone) VALUES (?, ?)",
                 arrayOf("جهة من قاعدة خارجية", "777123456")
             )
+            externalDb.execSQL(
+                "INSERT INTO contacts(name, phone) VALUES (?, ?)",
+                arrayOf("", "")
+            )
         }
 
         val externalSources = ExternalSqliteSourceRepository(
@@ -206,7 +210,7 @@ class DaleelIntegrationRobolectricTests {
 
         externalSources.refreshSourceStatistics(registration.source.id)
         val stats = db.externalSqliteSourceDao().getById(registration.source.id)!!
-        assertEquals(1L, stats.sourceRowCount)
+        assertEquals(2L, stats.sourceRowCount)
         assertEquals(1L, stats.nonEmptyNameCount)
         assertEquals(1L, stats.nonEmptyPhoneCount)
 
