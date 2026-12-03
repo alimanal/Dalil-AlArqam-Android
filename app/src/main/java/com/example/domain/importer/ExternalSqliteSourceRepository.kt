@@ -136,7 +136,7 @@ class ExternalSqliteSourceRepository(
         val indexes = SqliteSourceSearchEngine.inspectIndexes(file, source.tableName, passphrase)
         val indexed = indexes.any { it.columns.firstOrNull() == source.phoneColumn }
         if (!indexed) {
-            dao.updateIndexingState(sourceId, "INDEX_REQUIRED", source.lastIndexedRowId, "No usable leading index on phone column")
+            dao.updateIndexingState(sourceId, "INDEX_REQUIRED", source.lastIndexedRowId, source.lastIndexedKey, "No usable leading index on phone column")
             throw IllegalStateException("لا يوجد فهرس مناسب لعمود الرقم. لن يتم إجراء بحث بطيء يفحص جميع السجلات.")
         }
         val page = SqliteSourceSearchEngine.searchPage(
@@ -218,11 +218,12 @@ class ExternalSqliteSourceRepository(
                 id,
                 "INDEX_REQUIRED",
                 source.lastIndexedRowId,
+                source.lastIndexedKey,
                 "No usable leading index on phone column"
             )
             scheduleAuxiliaryIndex(id)
         } else {
-            dao.updateIndexingState(id, "READY", source.lastIndexedRowId, null)
+            dao.updateIndexingState(id, "READY", source.lastIndexedRowId, null, null)
         }
     }
 
@@ -268,11 +269,16 @@ class ExternalSqliteSourceRepository(
         check(indexDirectory.isDirectory || indexDirectory.mkdirs()) {
             "تعذر إنشاء مجلد الفهرس المساعد."
         }
-        // A checkpoint is valid only while its sidecar file still exists. If the sidecar
-        // was removed (for example after storage cleanup), restart from the beginning rather
-        // than marking a newly-created empty index as complete.
+        // A checkpoint is valid only when the sidecar exists and has the current key schema.
+        // Older sidecars contained only rowid; rebuild them rather than mixing incompatible keys.
+        if (sidecar.isFile && !sidecarHasSourceKey(sidecar)) {
+            sidecar.delete()
+            File(sidecar.parentFile, sidecar.name + "-wal").delete()
+            File(sidecar.parentFile, sidecar.name + "-shm").delete()
+        }
         var checkpoint = checkpointForExistingIndex(sidecar.isFile, source.lastIndexedRowId)
-        dao.updateIndexingState(sourceId, "AUXILIARY_INDEXING", checkpoint, null)
+        var checkpointKey = if (checkpoint == null) null else source.lastIndexedKey
+        dao.updateIndexingState(sourceId, "AUXILIARY_INDEXING", checkpoint, checkpointKey, null)
         try {
             ensureAuxiliaryIndexSpace(indexDirectory, emptyList())
             SqliteSourceSearchEngine.openIndexBuildScanner(
@@ -283,13 +289,14 @@ class ExternalSqliteSourceRepository(
                 indexDb.execSQL("PRAGMA journal_mode=DELETE")
                 indexDb.execSQL(
                     "CREATE TABLE IF NOT EXISTS phone_row_index (" +
-                        "phone TEXT NOT NULL, source_rowid INTEGER NOT NULL, " +
+                        "phone TEXT NOT NULL, source_rowid INTEGER NOT NULL, source_key TEXT NOT NULL, " +
                         "PRIMARY KEY(phone, source_rowid)) WITHOUT ROWID"
                 )
                 var after = checkpoint
+                var afterKey = checkpointKey
                 while (true) {
                     currentCoroutineContext().ensureActive()
-                    val batch = scanner.nextPage(after, AUXILIARY_INDEX_BATCH_SIZE)
+                    val batch = scanner.nextPage(after, AUXILIARY_INDEX_BATCH_SIZE, afterKey)
                     if (batch.isEmpty()) break
                     // Stop before storage is exhausted; committed batches remain resumable.
                     ensureAuxiliaryIndexSpace(indexDirectory, batch)
@@ -301,6 +308,7 @@ class ExternalSqliteSourceRepository(
                                 val values = ContentValues().apply {
                                     put("phone", phone)
                                     put("source_rowid", row.rowId)
+                                    put("source_key", row.sourceKey)
                                 }
                                 indexDb.insertWithOnConflict(
                                     "phone_row_index", null, values, SQLiteDatabase.CONFLICT_REPLACE
@@ -312,16 +320,18 @@ class ExternalSqliteSourceRepository(
                         indexDb.endTransaction()
                     }
                     after = batch.last().rowId
+                    afterKey = batch.last().sourceKey
                     checkpoint = after
-                    // Persist the checkpoint only after the corresponding sidecar transaction commits.
-                    dao.updateIndexingState(sourceId, "AUXILIARY_INDEXING", after, null)
+                    checkpointKey = afterKey
+                    // Persist both the ordinal and opaque key only after the sidecar batch commits.
+                    dao.updateIndexingState(sourceId, "AUXILIARY_INDEXING", after, afterKey, null)
                     if (batch.size < AUXILIARY_INDEX_BATCH_SIZE) break
                 }
                 }
             }
-            dao.updateIndexingState(sourceId, "AUXILIARY_READY", checkpoint, null)
+            dao.updateIndexingState(sourceId, "AUXILIARY_READY", checkpoint, checkpointKey, null)
         } catch (error: Throwable) {
-            dao.updateIndexingState(sourceId, "AUXILIARY_FAILED", checkpoint, error.message?.take(500))
+            dao.updateIndexingState(sourceId, "AUXILIARY_FAILED", checkpoint, checkpointKey, error.message?.take(500))
             throw error
         }
     }
@@ -329,7 +339,7 @@ class ExternalSqliteSourceRepository(
     private fun ensureAuxiliaryIndexSpace(directory: File, batch: List<SqliteSourceSearchEngine.IndexBuildRow>) {
         var estimatedBatchBytes = 0L
         for (row in batch) {
-            val rowBytes = (row.phoneValue?.toByteArray(Charsets.UTF_8)?.size?.toLong() ?: 0L) + 96L
+            val rowBytes = (row.phoneValue?.toByteArray(Charsets.UTF_8)?.size?.toLong() ?: 0L) + row.sourceKey.toByteArray(Charsets.UTF_8).size + 128L
             estimatedBatchBytes = if (estimatedBatchBytes > Long.MAX_VALUE - rowBytes) {
                 Long.MAX_VALUE
             } else {
@@ -348,6 +358,19 @@ class ExternalSqliteSourceRepository(
                 "${formatBytes(requiredBytes)}. حُفظ تقدم الفهرسة ويمكن استكمالها بعد توفير مساحة."
         }
     }
+
+    private fun sidecarHasSourceKey(file: File): Boolean = runCatching {
+        SQLiteDatabase.openDatabase(
+            file.absolutePath, null,
+            SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
+        ).use { db ->
+            var found = false
+            db.rawQuery("PRAGMA table_info(phone_row_index)", null).use { cursor ->
+                while (cursor.moveToNext()) if (cursor.getString(1) == "source_key") found = true
+            }
+            found
+        }
+    }.getOrDefault(false)
 
     private fun formatBytes(bytes: Long): String =
         String.format(java.util.Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
