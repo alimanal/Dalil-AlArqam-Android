@@ -317,35 +317,35 @@ object SqliteDbImporter {
             val batch = ArrayList<ParsedContactCandidate>(batchSize)
             while (cursor.moveToNext()) {
                 if ((rowIndex and 0x7f) == 0) coroutineContext.ensureActive()
-                val rawName = safeCursorString(cursor, 0).trim()
-                val phones = (0 until phoneCount).map { idx ->
-                    config.phoneColumns[idx] to safeCursorString(cursor, 1 + idx).trim()
-                }
-                val nonBlankPhones = phones.filter { it.second.isNotBlank() }
-                if (nonBlankPhones.isEmpty()) {
-                    if (rawName.isNotBlank()) {
+                // Keep the database's mapped values byte-for-byte at the text-value level:
+                // no trim, digit conversion, whitespace folding, or Arabic normalization here.
+                val rawName = safeCursorString(cursor, 0)
+                var emittedPhone = false
+                for (phoneIndex in 0 until phoneCount) {
+                    val rawPhone = safeCursorString(cursor, 1 + phoneIndex)
+                    if (rawPhone.isNotBlank()) {
                         batch.add(
                             ParsedContactCandidate(
                                 rawName = rawName,
-                                rawPhone = "",
-                                sheetOrTableName = config.namesTable,
-                                rowNumber = rowIndex,
-                                sourceColumnName = config.nameColumn
-                            )
-                        )
-                    }
-                } else {
-                    for ((columnName, phone) in nonBlankPhones) {
-                        batch.add(
-                            ParsedContactCandidate(
-                                rawName = rawName,
-                                rawPhone = phone,
+                                rawPhone = rawPhone,
                                 sheetOrTableName = config.phonesTable ?: config.namesTable,
                                 rowNumber = rowIndex,
-                                sourceColumnName = columnName
+                                sourceColumnName = config.phoneColumns[phoneIndex]
                             )
                         )
+                        emittedPhone = true
                     }
+                }
+                if (!emittedPhone && rawName.isNotBlank()) {
+                    batch.add(
+                        ParsedContactCandidate(
+                            rawName = rawName,
+                            rawPhone = "",
+                            sheetOrTableName = config.namesTable,
+                            rowNumber = rowIndex,
+                            sourceColumnName = config.nameColumn
+                        )
+                    )
                 }
                 rowIndex++
                 if (batch.size >= batchSize) {
@@ -442,36 +442,33 @@ object SqliteDbImporter {
     ) {
         var rowIndex = 1
         while (cursor.moveToNext()) {
-            val rawName = safeCursorString(cursor, 0).trim()
-            val phones = (0 until phoneCount).map { idx ->
-                val raw = safeCursorString(cursor, 1 + idx).trim()
-                config.phoneColumns[idx] to raw
-            }
-            val nonBlankPhones = phones.filter { it.second.isNotBlank() }
-            if (nonBlankPhones.isEmpty()) {
-                if (rawName.isNotBlank()) {
+            val rawName = safeCursorString(cursor, 0)
+            var emittedPhone = false
+            for (phoneIndex in 0 until phoneCount) {
+                val rawPhone = safeCursorString(cursor, 1 + phoneIndex)
+                if (rawPhone.isNotBlank()) {
                     out.add(
                         ParsedContactCandidate(
                             rawName = rawName,
-                            rawPhone = "",
-                            sheetOrTableName = config.namesTable,
-                            rowNumber = rowIndex,
-                            sourceColumnName = config.nameColumn
-                        )
-                    )
-                }
-            } else {
-                for ((colName, phone) in nonBlankPhones) {
-                    out.add(
-                        ParsedContactCandidate(
-                            rawName = rawName,
-                            rawPhone = phone,
+                            rawPhone = rawPhone,
                             sheetOrTableName = config.phonesTable ?: config.namesTable,
                             rowNumber = rowIndex,
-                            sourceColumnName = colName
+                            sourceColumnName = config.phoneColumns[phoneIndex]
                         )
                     )
+                    emittedPhone = true
                 }
+            }
+            if (!emittedPhone && rawName.isNotBlank()) {
+                out.add(
+                    ParsedContactCandidate(
+                        rawName = rawName,
+                        rawPhone = "",
+                        sheetOrTableName = config.namesTable,
+                        rowNumber = rowIndex,
+                        sourceColumnName = config.nameColumn
+                    )
+                )
             }
             rowIndex++
         }
@@ -602,11 +599,8 @@ object SqliteDbImporter {
     private fun safeCursorString(cursor: android.database.Cursor, index: Int): String {
         return when (cursor.getType(index)) {
             android.database.Cursor.FIELD_TYPE_NULL -> ""
-            android.database.Cursor.FIELD_TYPE_INTEGER -> cursor.getLong(index).toString()
-            android.database.Cursor.FIELD_TYPE_FLOAT -> {
-                val d = cursor.getDouble(index)
-                if (d == d.toLong().toDouble()) d.toLong().toString() else d.toString()
-            }
+            // Cursor.getString preserves SQLite's textual rendering of INTEGER/REAL values
+            // (including a stored REAL such as 2.0); do not silently coerce it to 2.
             android.database.Cursor.FIELD_TYPE_BLOB -> ""
             else -> cursor.getString(index).orEmpty()
         }

@@ -369,6 +369,65 @@ class DaleelIntegrationRobolectricTests {
     }
 
     @Test
+    fun `sqlite import preserves source text exactly and rebuilds search indexes`() = runBlocking {
+        val sourceFile = tempFolder.newFile("raw_values.db")
+        val originalName = "  أَحْمَد   علي  "
+        val originalPhone = " ٠٧٧٧١٢٣٤٥٦ "
+
+        SQLiteDatabase.openOrCreateDatabase(sourceFile, null).use { external ->
+            external.execSQL(
+                "CREATE TABLE contacts (id INTEGER PRIMARY KEY, full_name TEXT, phone_number TEXT)"
+            )
+            external.execSQL(
+                "INSERT INTO contacts (id, full_name, phone_number) VALUES (1, ?, ?)",
+                arrayOf(originalName, originalPhone)
+            )
+        }
+
+        val tables = SqliteDbImporter.inspectDatabase(sourceFile)
+        val mapping = com.example.domain.importer.SqliteMappingConfig(
+            joinMode = SqliteJoinMode.SINGLE_TABLE,
+            namesTable = "contacts",
+            nameColumn = "full_name",
+            phonesTable = "contacts",
+            phoneColumns = listOf("phone_number")
+        )
+
+        val result = importEngine.commitStreamingSqliteImport(
+            fileName = "raw_values.db",
+            fileUriHash = "raw-values-uri",
+            contentHash = ImportEngine.sha256(sourceFile),
+            sourceFile = sourceFile,
+            tables = tables,
+            config = mapping
+        )
+
+        assertEquals(1, result.insertedCount)
+        val imported = db.directoryDao().getEntriesForSourceSync(result.sourceId).single()
+        assertEquals("The imported raw name must not be trimmed or normalized", originalName, imported.rawName)
+        assertEquals("The imported raw phone must preserve Arabic digits and spaces", originalPhone, imported.rawPhone)
+        assertEquals("احمد علي", imported.normalizedName)
+        assertEquals("+967777123456", imported.normalizedPhone)
+
+        val writable = db.openHelper.writableDatabase
+        writable.query(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND tbl_name='directory_entries' AND sql IS NOT NULL"
+        ).use { cursor ->
+            assertTrue("Room indexes must be restored after bulk import", cursor.moveToFirst() && cursor.getInt(0) > 0)
+        }
+        writable.query(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND tbl_name='directory_entries' AND name LIKE 'room_fts_content_sync_directory_entries_fts_%'"
+        ).use { cursor ->
+            assertTrue("Room FTS triggers must be restored after bulk import", cursor.moveToFirst() && cursor.getInt(0) > 0)
+        }
+
+        val search = searchEngine.search("احمد")
+        assertTrue("FTS must find rows after the one-time rebuild", search.individualResults.any {
+            it.details.entry.rawName == originalName
+        })
+    }
+
+    @Test
     fun `security manager enforces 6 digit pin 5 attempt lockout recovery reset and encrypted backup roundtrip`() = runBlocking {
         val secDir = tempFolder.newFolder("sec")
         val secContext = object : android.content.ContextWrapper(context) {

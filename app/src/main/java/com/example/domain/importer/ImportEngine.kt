@@ -1,6 +1,8 @@
 package com.example.domain.importer
 
 import androidx.room.withTransaction
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteStatement
 import com.example.data.db.DaleelDatabase
 import com.example.data.db.entity.DirectoryEntryEntity
 import com.example.data.db.entity.ImportSourceEntity
@@ -282,6 +284,8 @@ class ImportEngine(
         var invalidPhones = 0
         var nameOnly = 0
         val now = System.currentTimeMillis()
+        // Reuse one SHA-256 instance for all row fingerprints in this import.
+        val fingerprintDigest = MessageDigest.getInstance("SHA-256")
 
         database.withTransaction {
             requireImportPermission()
@@ -302,27 +306,48 @@ class ImportEngine(
                 )
             )
 
-            SqliteDbImporter.forEachCandidateBatch(
-                file = sourceFile,
-                tables = tables,
-                config = config,
-                passphrase = passphrase,
-                batchSize = 500
-            ) { candidates ->
-                requireImportPermission()
-                if (cancelFlag.get()) throw CancellationException("تم إلغاء الاستيراد والتراجع الكامل")
-                coroutineContext.ensureActive()
+            val writableDb = database.openHelper.writableDatabase
+            // Large imports are much faster when secondary indexes and the FTS4 content
+            // synchronizers are rebuilt once, instead of maintained for every inserted row.
+            // These schema changes are part of this same transaction and roll back on failure.
+            val deferredSchema = deferDirectoryIndexesAndFts(writableDb)
+            val insertStatement = writableDb.compileStatement(DIRECTORY_ENTRY_INSERT_SQL)
+            try {
+                SqliteDbImporter.forEachCandidateBatch(
+                    file = sourceFile,
+                    tables = tables,
+                    config = config,
+                    passphrase = passphrase,
+                    batchSize = SQLITE_IMPORT_BATCH_SIZE
+                ) { candidates ->
+                    requireImportPermission()
+                    if (cancelFlag.get()) throw CancellationException("تم إلغاء الاستيراد والتراجع الكامل")
+                    coroutineContext.ensureActive()
 
-                val entities = candidates.map { candidate ->
-                    candidateToEntity(candidate, defaultRegion, now).copy(sourceId = sourceId)
+                    for (candidate in candidates) {
+                        val entity = candidateToEntity(
+                            candidate = candidate,
+                            defaultRegion = defaultRegion,
+                            now = now,
+                            sourceId = sourceId,
+                            fingerprintDigest = fingerprintDigest
+                        )
+                        when {
+                            !entity.hasPhone -> nameOnly++
+                            entity.isValidPhone -> validPhones++
+                            else -> invalidPhones++
+                        }
+                        insertDirectoryEntry(insertStatement, entity)
+                    }
+                    inserted += candidates.size
+                    onProgress(inserted, expectedTotal.coerceAtLeast(inserted))
                 }
-                validPhones += entities.count { it.hasPhone && it.isValidPhone }
-                invalidPhones += entities.count { it.hasPhone && !it.isValidPhone }
-                nameOnly += entities.count { !it.hasPhone }
-                database.directoryDao().insertAll(entities)
-                inserted += entities.size
-                onProgress(inserted, expectedTotal.coerceAtLeast(inserted))
+            } finally {
+                insertStatement.close()
             }
+
+            // Restore the exact Room-managed schema and rebuild FTS from the now-complete table.
+            restoreDirectoryIndexesAndFts(writableDb, deferredSchema)
 
             requireImportPermission()
             if (cancelFlag.get()) throw CancellationException("تم إلغاء الاستيراد والتراجع الكامل")
@@ -349,23 +374,117 @@ class ImportEngine(
         )
     }
 
+    /**
+     * Captures and temporarily drops only the secondary indexes and Room FTS4 sync triggers
+     * attached to directory_entries. The import transaction guarantees that readers never see
+     * this transient schema and that any failure restores the original schema by rollback.
+     */
+    private fun deferDirectoryIndexesAndFts(db: SupportSQLiteDatabase): DeferredDirectorySchema {
+        val indexes = mutableListOf<Pair<String, String>>()
+        db.query(
+            "SELECT name, sql FROM sqlite_master WHERE type='index' AND tbl_name='directory_entries' AND sql IS NOT NULL"
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                indexes += cursor.getString(0) to cursor.getString(1)
+            }
+        }
+
+        val ftsTriggers = mutableListOf<Pair<String, String>>()
+        db.query(
+            """
+            SELECT name, sql FROM sqlite_master
+            WHERE type='trigger'
+              AND tbl_name='directory_entries'
+              AND name LIKE 'room_fts_content_sync_%'
+              AND sql IS NOT NULL
+            """.trimIndent()
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                ftsTriggers += cursor.getString(0) to cursor.getString(1)
+            }
+        }
+
+        ftsTriggers.forEach { (name, _) ->
+            db.execSQL("DROP TRIGGER ${quoteSqlIdentifier(name)}")
+        }
+        indexes.forEach { (name, _) ->
+            db.execSQL("DROP INDEX ${quoteSqlIdentifier(name)}")
+        }
+        return DeferredDirectorySchema(
+            indexes = indexes.map { it.second },
+            ftsTriggers = ftsTriggers.map { it.second }
+        )
+    }
+
+    private fun restoreDirectoryIndexesAndFts(
+        db: SupportSQLiteDatabase,
+        schema: DeferredDirectorySchema
+    ) {
+        schema.indexes.forEach { sql -> db.execSQL(sql) }
+        schema.ftsTriggers.forEach { sql -> db.execSQL(sql) }
+        // FTS4 external-content table command. Rebuild exactly once after bulk loading.
+        db.execSQL("INSERT INTO directory_entries_fts(directory_entries_fts) VALUES('rebuild')")
+    }
+
+    private fun insertDirectoryEntry(
+        statement: SupportSQLiteStatement,
+        entity: DirectoryEntryEntity
+    ) {
+        statement.clearBindings()
+        statement.bindLong(1, entity.sourceId)
+        statement.bindString(2, entity.rawName)
+        statement.bindString(3, entity.normalizedName)
+        statement.bindString(4, entity.condensedName)
+        statement.bindString(5, entity.rawPhone)
+        statement.bindString(6, entity.normalizedPhone)
+        statement.bindString(7, entity.nationalDigits)
+        statement.bindString(8, entity.countryCode)
+        statement.bindLong(9, if (entity.isYemeni) 1L else 0L)
+        statement.bindLong(10, if (entity.isInternational) 1L else 0L)
+        statement.bindLong(11, if (entity.isValidPhone) 1L else 0L)
+        statement.bindLong(12, if (entity.hasPhone) 1L else 0L)
+        statement.bindString(13, entity.phoneValidationReason)
+        statement.bindString(14, entity.sheetOrTableName)
+        statement.bindLong(15, entity.rowNumber.toLong())
+        statement.bindString(16, entity.sourceColumnName)
+        if (entity.categoryId == null) statement.bindNull(17) else statement.bindLong(17, entity.categoryId)
+        statement.bindString(18, entity.recordFingerprint)
+        statement.bindLong(19, entity.createdAt)
+        statement.bindLong(20, entity.updatedAt)
+        statement.executeInsert()
+    }
+
+    private fun quoteSqlIdentifier(identifier: String): String =
+        "\"" + identifier.replace("\"", "\"\"") + "\""
+
+    private data class DeferredDirectorySchema(
+        val indexes: List<String>,
+        val ftsTriggers: List<String>
+    )
+
     private fun candidateToEntity(
         candidate: ParsedContactCandidate,
         defaultRegion: String,
-        now: Long
+        now: Long,
+        sourceId: Long,
+        fingerprintDigest: MessageDigest
     ): DirectoryEntryEntity {
+        // The original DB text is kept verbatim in rawName/rawPhone. Search-only normalized
+        // columns are derived separately and never overwrite those source values.
         val (normalizedName, condensedName) =
             ArabicNormalizer.normalizeAndCondense(candidate.rawName)
         val phone = PhoneNormalizer.normalize(candidate.rawPhone, defaultRegion)
-        val fingerprint = sha256(
+        val fingerprintInput =
             "${candidate.sheetOrTableName}|${candidate.rowNumber}|${candidate.sourceColumnName}|${candidate.rawName}|${candidate.rawPhone}"
-        )
+        fingerprintDigest.reset()
+        val fingerprint = fingerprintDigest.digest(fingerprintInput.toByteArray(Charsets.UTF_8))
+            .joinToString("") { byte -> "%02x".format(byte) }
         return DirectoryEntryEntity(
-            sourceId = 0L,
+            sourceId = sourceId,
             rawName = candidate.rawName,
             normalizedName = normalizedName,
             condensedName = condensedName,
-            rawPhone = phone.rawPhone,
+            rawPhone = candidate.rawPhone,
             normalizedPhone = phone.normalizedPhone,
             nationalDigits = phone.nationalDigits,
             countryCode = phone.countryCode,
@@ -578,6 +697,17 @@ class ImportEngine(
     }
 
     companion object {
+        private const val SQLITE_IMPORT_BATCH_SIZE = 2_048
+
+        private const val DIRECTORY_ENTRY_INSERT_SQL = """
+            INSERT INTO directory_entries (
+                sourceId, rawName, normalizedName, condensedName, rawPhone,
+                normalizedPhone, nationalDigits, countryCode, isYemeni, isInternational,
+                isValidPhone, hasPhone, phoneValidationReason, sheetOrTableName,
+                rowNumber, sourceColumnName, categoryId, recordFingerprint, createdAt, updatedAt
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """
+
         fun sha256(input: String): String {
             val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
             return digest.joinToString("") { "%02x".format(it) }
