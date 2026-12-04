@@ -31,6 +31,7 @@ class SqliteSourceSearchEngineTests {
                 db.execSQL("INSERT INTO contacts(id, name, phone) VALUES (1, 'أحمد علي', '777123')")
             }
             SqliteSourceSearchEngine.openIndexBuildScanner(file, "contacts", "phone", nameColumn = "name").use { scanner ->
+                assertEquals(1L, scanner.totalRows)
                 val row = scanner.nextPage(null, 10).single()
                 assertEquals("777123", row.phoneValue)
                 assertEquals("أحمد علي", row.nameValue)

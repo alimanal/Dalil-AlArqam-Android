@@ -103,18 +103,14 @@ object SqliteSourceSearchEngine {
         private val table = SqliteSourceSearchEngine.quoteIdentifier(tableName)
         private val value = SqliteSourceSearchEngine.quoteIdentifier(valueColumn)
         private val name = SqliteSourceSearchEngine.quoteIdentifier(nameColumn ?: valueColumn)
-        /** Exact row/name/phone counts obtained in the same aggregate pass used for progress. */
-        val sourceStatistics: SourceStatistics = reader.query(
-            "SELECT COUNT(*), " +
-                "COALESCE(SUM(CASE WHEN $name IS NOT NULL AND TRIM(CAST($name AS TEXT)) <> '' THEN 1 ELSE 0 END), 0), " +
-                "COALESCE(SUM(CASE WHEN $value IS NOT NULL AND TRIM(CAST($value AS TEXT)) <> '' THEN 1 ELSE 0 END), 0) " +
-                "FROM $table",
-            null
-        ).use { cursor ->
-            check(cursor.moveToFirst()) { "تعذر قراءة إحصاءات قاعدة البيانات." }
-            SourceStatistics(cursor.getLong(0), cursor.getLong(1), cursor.getLong(2))
+        /**
+         * Progress needs only the total row count. Avoid computing name/phone aggregates here:
+         * the following keyset pass already reads those columns for every row.
+         */
+        val totalRows: Long = reader.query("SELECT COUNT(*) FROM $table", null).use { cursor ->
+            check(cursor.moveToFirst()) { "تعذر قراءة إجمالي صفوف قاعدة البيانات." }
+            cursor.getLong(0)
         }
-        val totalRows: Long get() = sourceStatistics.rowCount
 
         fun nextPage(
             afterRowId: Long?,
