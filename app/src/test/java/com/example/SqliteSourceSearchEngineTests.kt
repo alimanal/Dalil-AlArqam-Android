@@ -727,6 +727,16 @@ class SqliteSourceSearchEngineTests {
             )
             assertEquals(2, reordered.rows.size)
             assertEquals(setOf("777111", "777222"), reordered.rows.map { it.value }.toSet())
+            val oneToken = SqliteSourceSearchEngine.searchNamesUsingAuxiliaryIndex(
+                file = source,
+                sidecarFile = sidecar,
+                tableName = "contacts",
+                nameColumn = "name",
+                valueColumn = "phone",
+                queryText = "علي",
+                limit = 10
+            )
+            assertEquals(3, oneToken.rows.size)
         } finally {
             source.delete()
             sidecar.delete()

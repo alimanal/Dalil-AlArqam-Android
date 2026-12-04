@@ -345,7 +345,7 @@ object SqliteSourceSearchEngine {
         // Token-prefix intersection makes multi-word name lookup independent of word order.
         // Each term is resolved through the dedicated B-tree; source rows are never scanned.
         val queryTokens = normalizedQuery.split(' ').filter { it.isNotBlank() }.distinct()
-        if (queryTokens.size > 1 && candidateKeys.size < limit) {
+        if (queryTokens.isNotEmpty() && candidateKeys.size < limit) {
             val unionSql = queryTokens.mapIndexed { index, _ ->
                 "SELECT source_rowid, source_key, \${index} AS query_token FROM name_token_index " +
                     "WHERE token >= ? AND token < ?"
