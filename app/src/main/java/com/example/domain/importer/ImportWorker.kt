@@ -101,8 +101,12 @@ class ImportWorker(
                 )
             )
         } catch (cancelled: CancellationException) {
-            // Let WorkManager mark this work as CANCELLED. Room's withTransaction
-            // observes coroutine cancellation and rolls back the entire import.
+            // WorkManager also cancels a running worker when the OS stops its foreground
+            // execution (process pressure, time limits, or constraints). Keep the staged
+            // input so a scheduler can safely enqueue/resume the same import later.
+            // Explicit user cancellation must clean this file through the task owner only
+            // after WorkManager confirms the work reached the CANCELLED terminal state.
+            deleteStagedFile = false
             throw cancelled
         } catch (e: Exception) {
             // Preserve the staged input for WorkManager retries. A terminal failure is
