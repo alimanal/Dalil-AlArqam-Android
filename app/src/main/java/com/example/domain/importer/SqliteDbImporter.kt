@@ -3,11 +3,19 @@ package com.example.domain.importer
 import android.database.sqlite.SQLiteDatabase
 import net.zetetic.database.sqlcipher.SQLiteDatabase as CipherSQLiteDatabase
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
+import java.nio.charset.StandardCharsets
+
+import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.coroutineContext
 
 class SqliteDbInspectionException(message: String, val isPossiblyEncrypted: Boolean = false) :
     Exception(message)
 
 object SqliteDbImporter {
+
+    private const val ROW_PROGRESS_INTERVAL = 10_000L
 
     private val SQLITE_MAGIC = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
 
@@ -52,10 +60,10 @@ object SqliteDbImporter {
         }
 
         return db.use { database ->
-            val tableNames = mutableListOf<String>()
+            val tableDescriptors = mutableListOf<Pair<String, Boolean>>()
             database.rawQuery(
                 """
-                SELECT name FROM sqlite_master
+                SELECT name, type, sql FROM sqlite_master
                 WHERE type IN ('table', 'view')
                   AND name NOT LIKE 'sqlite_%'
                   AND name NOT LIKE 'android_%'
@@ -65,11 +73,15 @@ object SqliteDbImporter {
                 null
             ).use { cursor ->
                 while (cursor.moveToNext()) {
-                    tableNames.add(cursor.getString(0))
+                    val name = cursor.getString(0)
+                    val isTable = cursor.getString(1) == "table"
+                    val createSql = cursor.getString(2).orEmpty()
+                    val supportsRowId = isTable && !createSql.contains("WITHOUT ROWID", ignoreCase = true)
+                    tableDescriptors.add(name to supportsRowId)
                 }
             }
 
-            tableNames.map { tableName ->
+            tableDescriptors.map { (tableName, supportsRowId) ->
                 val quotedTable = quoteIdentifier(tableName)
                 val cols = mutableListOf<SqliteColumnInfo>()
                 database.rawQuery("PRAGMA table_info($quotedTable)", null).use { c ->
@@ -103,15 +115,14 @@ object SqliteDbImporter {
                     }
                 }
 
-                val rowCount = database.rawQuery("SELECT COUNT(*) FROM $quotedTable", null).use { c ->
-                    if (c.moveToFirst()) c.getInt(0) else 0
-                }
+                // Counting each row before import forces a full scan; leave it unknown for fast inspection.
+                val rowCount = -1
 
                 val samples = mutableListOf<List<String>>()
                 if (cols.isNotEmpty()) {
                     database.rawQuery("SELECT * FROM $quotedTable LIMIT 15", null).use { c ->
                         while (c.moveToNext()) {
-                            samples.add((0 until cols.size).map { idx -> safeCursorString(c, idx) })
+                            samples.add((0 until cols.size).map { idx -> safeCursorStringForSchemaInspection(c, idx) })
                         }
                     }
                 }
@@ -124,7 +135,8 @@ object SqliteDbImporter {
                     rowCount = rowCount,
                     sampleRows = samples,
                     suggestedNameCol = suggestedName,
-                    suggestedPhoneCols = suggestedPhones
+                    suggestedPhoneCols = suggestedPhones,
+                    supportsRowId = supportsRowId
                 )
             }
         }
@@ -148,10 +160,10 @@ object SqliteDbImporter {
         }
 
         return db.use { database ->
-            val tableNames = mutableListOf<String>()
+            val tableDescriptors = mutableListOf<Pair<String, Boolean>>()
             database.rawQuery(
                 """
-                SELECT name FROM sqlite_master
+                SELECT name, type, sql FROM sqlite_master
                 WHERE type IN ('table', 'view')
                   AND name NOT LIKE 'sqlite_%'
                   AND name NOT LIKE 'android_%'
@@ -161,11 +173,15 @@ object SqliteDbImporter {
                 null
             ).use { cursor ->
                 while (cursor.moveToNext()) {
-                    tableNames.add(cursor.getString(0))
+                    val name = cursor.getString(0)
+                    val isTable = cursor.getString(1) == "table"
+                    val createSql = cursor.getString(2).orEmpty()
+                    val supportsRowId = isTable && !createSql.contains("WITHOUT ROWID", ignoreCase = true)
+                    tableDescriptors.add(name to supportsRowId)
                 }
             }
 
-            tableNames.map { tableName ->
+            tableDescriptors.map { (tableName, supportsRowId) ->
                 val quotedTable = quoteIdentifier(tableName)
                 val cols = mutableListOf<SqliteColumnInfo>()
                 database.rawQuery("PRAGMA table_info($quotedTable)", null).use { c ->
@@ -199,15 +215,14 @@ object SqliteDbImporter {
                     }
                 }
 
-                val rowCount = database.rawQuery("SELECT COUNT(*) FROM $quotedTable", null).use { c ->
-                    if (c.moveToFirst()) c.getInt(0) else 0
-                }
+                // Counting each row before import forces a full scan; leave it unknown for fast inspection.
+                val rowCount = -1
 
                 val samples = mutableListOf<List<String>>()
                 if (cols.isNotEmpty()) {
                     database.rawQuery("SELECT * FROM $quotedTable LIMIT 15", null).use { c ->
                         while (c.moveToNext()) {
-                            samples.add((0 until cols.size).map { idx -> safeCursorString(c, idx) })
+                            samples.add((0 until cols.size).map { idx -> safeCursorStringForSchemaInspection(c, idx) })
                         }
                     }
                 }
@@ -220,7 +235,8 @@ object SqliteDbImporter {
                     rowCount = rowCount,
                     sampleRows = samples,
                     suggestedNameCol = suggestedName,
-                    suggestedPhoneCols = suggestedPhones
+                    suggestedPhoneCols = suggestedPhones,
+                    supportsRowId = supportsRowId
                 )
             }
         }
@@ -287,6 +303,149 @@ object SqliteDbImporter {
         return null
     }
 
+    /** Counts rows returned by the selected mapping query without retaining them in memory. */
+    fun countSourceRows(
+        file: File,
+        tables: List<SqliteTableInfo>,
+        config: SqliteMappingConfig,
+        passphrase: String? = null
+    ): Long {
+        val validTables = tables.associateBy { it.name }
+        val selectQuery = buildValidatedSelectQuery(validTables, config)
+        val countQuery = "SELECT COUNT(*) FROM ($selectQuery) AS __daleel_counted_rows"
+        return if (isPlaintextSqliteFile(file) && passphrase.isNullOrEmpty()) {
+            SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS).use { db ->
+                db.rawQuery(countQuery, null).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
+            }
+        } else {
+            System.loadLibrary("sqlcipher")
+            CipherSQLiteDatabase.openDatabase(file.absolutePath, passphrase.orEmpty(), null, CipherSQLiteDatabase.OPEN_READONLY, null).use { db ->
+                db.rawQuery(countQuery, null).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
+            }
+        }
+    }
+
+    /**
+     * Streams source rows in bounded batches. It never materializes the whole source database
+     * as a List, which is essential for multi-gigabyte databases.
+     */
+    suspend fun forEachCandidateBatch(
+        file: File,
+        tables: List<SqliteTableInfo>,
+        config: SqliteMappingConfig,
+        passphrase: String? = null,
+        batchSize: Int = 500,
+        onRowsScanned: (Long) -> Unit = {},
+        startAfterSourceRows: Long = 0L,
+        onBatchScannedRows: (Long) -> Unit = {},
+        onBatch: suspend (List<ParsedContactCandidate>) -> Unit
+    ): Int {
+        require(batchSize in 1..5000) { "حجم الدفعة غير صالح" }
+        require(startAfterSourceRows >= 0L) { "موضع الاستئناف غير صالح" }
+        val validTables = tables.associateBy { it.name }
+        val namesTableInfo = validTables[config.namesTable]
+            ?: throw IllegalArgumentException("جدول الأسماء غير موجود في قاعدة المصدر")
+        require(namesTableInfo.columns.any { it.name == config.nameColumn }) {
+            "عمود الاسم غير صالح"
+        }
+        val baseSelectQuery = buildValidatedSelectQuery(validTables, config)
+        // LIMIT/OFFSET resumes within a deterministic mapping-query order saved with each batch.
+        val selectQuery = if (startAfterSourceRows > 0L) {
+            "$baseSelectQuery LIMIT -1 OFFSET $startAfterSourceRows"
+        } else baseSelectQuery
+        val phoneCount = config.phoneColumns.size
+        val isPlaintext = isPlaintextSqliteFile(file)
+        var processed = 0
+
+        suspend fun streamCursor(cursor: android.database.Cursor) {
+            var rowIndex = (startAfterSourceRows + 1L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            var scannedRows = startAfterSourceRows
+            var rowsSinceResume = 0L
+            // Transfer ownership of each bounded batch to the consumer instead of copying
+            // its backing contents with toList(). The producer allocates the next batch before
+            // suspending, so the consumer can safely retain the delivered list.
+            var batch = ArrayList<ParsedContactCandidate>(batchSize)
+            suspend fun flushBatch() {
+                val ready = batch
+                batch = ArrayList(batchSize)
+                processed += ready.size
+                onBatchScannedRows(scannedRows)
+                onBatch(ready)
+            }
+            onRowsScanned(scannedRows)
+            while (cursor.moveToNext()) {
+                if ((rowsSinceResume and 0x7f) == 0L) coroutineContext.ensureActive()
+                // Keep the database's mapped values byte-for-byte at the text-value level:
+                // no trim, digit conversion, whitespace folding, or Arabic normalization here.
+                val rawName = safeCursorString(cursor, 0)
+                var emittedPhone = false
+                for (phoneIndex in 0 until phoneCount) {
+                    val rawPhone = safeCursorString(cursor, 1 + phoneIndex)
+                    if (rawPhone.isNotBlank()) {
+                        batch.add(
+                            ParsedContactCandidate(
+                                rawName = rawName,
+                                rawPhone = rawPhone,
+                                sheetOrTableName = config.phonesTable ?: config.namesTable,
+                                rowNumber = rowIndex,
+                                sourceColumnName = config.phoneColumns[phoneIndex]
+                            )
+                        )
+                        emittedPhone = true
+                    }
+                }
+                if (!emittedPhone && rawName.isNotBlank()) {
+                    batch.add(
+                        ParsedContactCandidate(
+                            rawName = rawName,
+                            rawPhone = "",
+                            sheetOrTableName = config.namesTable,
+                            rowNumber = rowIndex,
+                            sourceColumnName = config.nameColumn
+                        )
+                    )
+                }
+                if (rowIndex < Int.MAX_VALUE) rowIndex++
+                scannedRows++
+                rowsSinceResume++
+                if (scannedRows % ROW_PROGRESS_INTERVAL == 0L) {
+                    onRowsScanned(scannedRows)
+                    flushBatch() // checkpoint even when a long block contains no usable candidates
+                } else if (batch.size >= batchSize) {
+                    flushBatch()
+                }
+            }
+            flushBatch() // commits the final partial batch and final source-row offset
+            onRowsScanned(scannedRows)
+        }
+
+        if (isPlaintext && passphrase.isNullOrEmpty()) {
+            SQLiteDatabase.openDatabase(
+                file.absolutePath,
+                null,
+                SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
+            ).use { db ->
+                db.rawQuery(selectQuery, null).use { cursor ->
+                    streamCursor(cursor)
+                }
+            }
+        } else {
+            System.loadLibrary("sqlcipher")
+            CipherSQLiteDatabase.openDatabase(
+                file.absolutePath,
+                passphrase.orEmpty(),
+                null,
+                CipherSQLiteDatabase.OPEN_READONLY,
+                null
+            ).use { db ->
+                db.rawQuery(selectQuery, null).use { cursor ->
+                    streamCursor(cursor)
+                }
+            }
+        }
+        return processed
+    }
+
     fun extractCandidates(
         file: File,
         tables: List<SqliteTableInfo>,
@@ -340,38 +499,44 @@ object SqliteDbImporter {
     ) {
         var rowIndex = 1
         while (cursor.moveToNext()) {
-            val rawName = safeCursorString(cursor, 0).trim()
-            val phones = (0 until phoneCount).map { idx ->
-                val raw = safeCursorString(cursor, 1 + idx).trim()
-                config.phoneColumns[idx] to raw
-            }
-            val nonBlankPhones = phones.filter { it.second.isNotBlank() }
-            if (nonBlankPhones.isEmpty()) {
-                if (rawName.isNotBlank()) {
+            val rawName = safeCursorString(cursor, 0)
+            var emittedPhone = false
+            for (phoneIndex in 0 until phoneCount) {
+                val rawPhone = safeCursorString(cursor, 1 + phoneIndex)
+                if (rawPhone.isNotBlank()) {
                     out.add(
                         ParsedContactCandidate(
                             rawName = rawName,
-                            rawPhone = "",
-                            sheetOrTableName = config.namesTable,
-                            rowNumber = rowIndex,
-                            sourceColumnName = config.nameColumn
-                        )
-                    )
-                }
-            } else {
-                for ((colName, phone) in nonBlankPhones) {
-                    out.add(
-                        ParsedContactCandidate(
-                            rawName = rawName,
-                            rawPhone = phone,
+                            rawPhone = rawPhone,
                             sheetOrTableName = config.phonesTable ?: config.namesTable,
                             rowNumber = rowIndex,
-                            sourceColumnName = colName
+                            sourceColumnName = config.phoneColumns[phoneIndex]
                         )
                     )
+                    emittedPhone = true
                 }
             }
+            if (!emittedPhone && rawName.isNotBlank()) {
+                out.add(
+                    ParsedContactCandidate(
+                        rawName = rawName,
+                        rawPhone = "",
+                        sheetOrTableName = config.namesTable,
+                        rowNumber = rowIndex,
+                        sourceColumnName = config.nameColumn
+                    )
+                )
+            }
             rowIndex++
+        }
+    }
+
+    private fun stableOrder(alias: String, table: SqliteTableInfo): String {
+        val primaryKeys = table.columns.filter { it.isPrimaryKey }
+        return when {
+            primaryKeys.isNotEmpty() -> primaryKeys.joinToString(", ") { "$alias.${quoteIdentifier(it.name)}" }
+            table.supportsRowId -> "$alias.rowid"
+            else -> table.columns.joinToString(", ") { "$alias.${quoteIdentifier(it.name)}" }
         }
     }
 
@@ -393,7 +558,7 @@ object SqliteDbImporter {
                 } else {
                     "n.${quoteIdentifier(config.nameColumn)}, $phoneColsSql"
                 }
-                "SELECT $selectList FROM ${quoteIdentifier(namesTable.name)} n"
+                "SELECT $selectList FROM ${quoteIdentifier(namesTable.name)} n ORDER BY ${stableOrder("n", namesTable)}"
             }
 
             SqliteJoinMode.ONE_TO_MANY -> {
@@ -412,6 +577,7 @@ object SqliteDbImporter {
                 FROM ${quoteIdentifier(namesTable.name)} n
                 LEFT JOIN ${quoteIdentifier(phonesTable.name)} p
                   ON n.${quoteIdentifier(nKey)} = p.${quoteIdentifier(pKey)}
+                ORDER BY ${stableOrder("n", namesTable)}, ${stableOrder("p", phonesTable)}
                 """.trimIndent()
             }
 
@@ -441,6 +607,7 @@ object SqliteDbImporter {
                   ON n.${quoteIdentifier(nKey)} = b.${quoteIdentifier(bName)}
                 LEFT JOIN ${quoteIdentifier(phonesTable.name)} p
                   ON b.${quoteIdentifier(bPhone)} = p.${quoteIdentifier(pKey)}
+                ORDER BY ${stableOrder("n", namesTable)}, ${stableOrder("b", bridgeTable)}, ${stableOrder("p", phonesTable)}
                 """.trimIndent()
             }
         }
@@ -497,16 +664,85 @@ object SqliteDbImporter {
         return "\"" + identifier.replace("\"", "\"\"") + "\""
     }
 
+    /**
+     * Schema inspection is only for column discovery and sample display. It must not fail
+     * because an unrelated column stores arbitrary binary BLOB data. The selected data path
+     * below remains strict and rejects BLOB values that cannot safely be decoded as text.
+     */
+    private fun safeCursorStringForSchemaInspection(
+        cursor: android.database.Cursor,
+        index: Int
+    ): String {
+        if (cursor.getType(index) != android.database.Cursor.FIELD_TYPE_BLOB) {
+            return safeCursorString(cursor, index)
+        }
+        return runCatching {
+            decodeTextBlob(cursor.getBlob(index), cursor.getColumnName(index))
+        }.getOrDefault("")
+    }
+
     private fun safeCursorString(cursor: android.database.Cursor, index: Int): String {
         return when (cursor.getType(index)) {
             android.database.Cursor.FIELD_TYPE_NULL -> ""
-            android.database.Cursor.FIELD_TYPE_INTEGER -> cursor.getLong(index).toString()
-            android.database.Cursor.FIELD_TYPE_FLOAT -> {
-                val d = cursor.getDouble(index)
-                if (d == d.toLong().toDouble()) d.toLong().toString() else d.toString()
-            }
-            android.database.Cursor.FIELD_TYPE_BLOB -> ""
+            // Cursor.getString preserves SQLite's textual rendering of INTEGER/REAL values
+            // (including a stored REAL such as 2.0); do not silently coerce it to 2.
+            android.database.Cursor.FIELD_TYPE_BLOB ->
+                decodeTextBlob(cursor.getBlob(index), cursor.getColumnName(index))
             else -> cursor.getString(index).orEmpty()
+        }
+    }
+
+    /**
+     * Some legacy contact databases store text columns with SQLite's BLOB storage class.
+     * Decode recognized UTF encodings strictly. Arbitrary binary data must fail explicitly;
+     * silently replacing a phone/name with an empty string would lose source information.
+     */
+    private fun decodeTextBlob(bytes: ByteArray, columnName: String): String {
+        if (bytes.isEmpty()) return ""
+        val charset: java.nio.charset.Charset
+        val offset: Int
+        when {
+            bytes.size >= 3 &&
+                bytes[0] == 0xEF.toByte() &&
+                bytes[1] == 0xBB.toByte() &&
+                bytes[2] == 0xBF.toByte() -> {
+                charset = StandardCharsets.UTF_8
+                offset = 3
+            }
+            bytes.size >= 2 &&
+                bytes[0] == 0xFF.toByte() &&
+                bytes[1] == 0xFE.toByte() -> {
+                charset = StandardCharsets.UTF_16LE
+                offset = 2
+            }
+            bytes.size >= 2 &&
+                bytes[0] == 0xFE.toByte() &&
+                bytes[1] == 0xFF.toByte() -> {
+                charset = StandardCharsets.UTF_16BE
+                offset = 2
+            }
+            else -> {
+                charset = StandardCharsets.UTF_8
+                offset = 0
+            }
+        }
+
+        return try {
+            val decoded = charset.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes, offset, bytes.size - offset))
+                .toString()
+            require('\u0000' !in decoded) {
+                "contains embedded NUL characters"
+            }
+            decoded
+        } catch (error: Exception) {
+            throw SqliteDbInspectionException(
+                "عمود '$columnName' يحتوي قيمة BLOB ليست نص UTF-8 أو UTF-16 صالحًا؛ " +
+                    "أوقفنا الاستيراد لتجنب فقد الاسم أو الرقم.",
+                false
+            )
         }
     }
 }

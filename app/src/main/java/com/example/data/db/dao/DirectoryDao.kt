@@ -4,6 +4,8 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.RawQuery
+import androidx.sqlite.db.SupportSQLiteQuery
 import androidx.room.Update
 import com.example.data.db.entity.DirectoryEntryEntity
 import com.example.data.db.model.DirectoryEntryWithDetails
@@ -48,6 +50,17 @@ interface DirectoryDao {
 
     @Query("SELECT * FROM directory_entries ORDER BY id ASC")
     suspend fun getAllEntriesSync(): List<DirectoryEntryEntity>
+
+    @Query("SELECT COALESCE(MAX(id), 0) FROM directory_entries")
+    suspend fun getMaxEntryIdSync(): Long
+
+    /** Keyset page used by streaming backup; avoids OFFSET scans and full-table materialization. */
+    @Query("SELECT * FROM directory_entries WHERE id > :afterId AND id <= :maxId ORDER BY id ASC LIMIT :limit")
+    suspend fun getEntriesAfterId(afterId: Long, maxId: Long, limit: Int): List<DirectoryEntryEntity>
+
+    /** Exact duplicate candidates for a bounded import-preview batch. */
+    @RawQuery(observedEntities = [DirectoryEntryEntity::class])
+    suspend fun findExistingIdentityCandidates(query: SupportSQLiteQuery): List<DirectoryEntryEntity>
 
     @Query(
         """
@@ -152,7 +165,7 @@ interface DirectoryDao {
         nationalDigits: String
     ): Int
 
-    // Fast indexed phone search (exact, prefix, or suffix on national digits)
+    // Index-friendly exact and prefix lookup. The contains scan is deliberately separate.
     @Query(
         """
         SELECT e.*, s.fileName AS sourceFileName, s.sourceType AS sourceType,
@@ -160,23 +173,47 @@ interface DirectoryDao {
         FROM directory_entries e
         INNER JOIN import_sources s ON e.sourceId = s.id
         LEFT JOIN categories c ON e.categoryId = c.id
-        WHERE e.normalizedPhone LIKE '%' || :digits || '%'
-           OR e.nationalDigits LIKE '%' || :digits || '%'
-           OR e.rawPhone LIKE '%' || :rawQuery || '%'
+        WHERE (:e164Query != '' AND e.normalizedPhone = :e164Query)
+           OR (:digits != '' AND e.nationalDigits >= :digits
+               AND e.nationalDigits < :digitsUpperBound)
         ORDER BY
             CASE
-                WHEN e.normalizedPhone = :e164Query OR e.nationalDigits = :digits THEN 0
-                WHEN e.nationalDigits LIKE :digits || '%' THEN 1
+                WHEN :e164Query != '' AND e.normalizedPhone = :e164Query THEN 0
+                WHEN :digits != '' AND e.nationalDigits = :digits THEN 1
                 ELSE 2
             END,
             e.id DESC
         LIMIT :limit
         """
     )
-    suspend fun searchByPhone(
+    suspend fun searchByPhoneFast(
+        digits: String,
+        digitsUpperBound: String,
+        e164Query: String,
+        limit: Int = 300
+    ): List<DirectoryEntryWithDetails>
+
+    // Compatibility path for embedded-digit searches. Called only after the indexed path
+    // when the fast result set is smaller than the requested result limit.
+    @Query(
+        """
+        SELECT e.*, s.fileName AS sourceFileName, s.sourceType AS sourceType,
+               c.name AS categoryName, c.colorHex AS categoryColorHex
+        FROM directory_entries e
+        INNER JOIN import_sources s ON e.sourceId = s.id
+        LEFT JOIN categories c ON e.categoryId = c.id
+        WHERE (:digits != '' AND (
+                e.normalizedPhone LIKE '%' || :digits || '%'
+                OR e.nationalDigits LIKE '%' || :digits || '%'
+           ))
+           OR (:rawQuery != '' AND e.rawPhone LIKE '%' || :rawQuery || '%')
+        ORDER BY e.id DESC
+        LIMIT :limit
+        """
+    )
+    suspend fun searchByPhoneContains(
         digits: String,
         rawQuery: String,
-        e164Query: String,
         limit: Int = 300
     ): List<DirectoryEntryWithDetails>
 

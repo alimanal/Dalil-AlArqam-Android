@@ -4,14 +4,18 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -27,6 +31,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Storage
@@ -50,6 +55,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -60,9 +66,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -74,9 +82,9 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.example.caller.CallCapabilitiesHelper
-import com.example.ui.components.FirstRunSecuritySetupScreen
 import com.example.ui.components.ManualLockScreen
 import com.example.ui.components.PhoneDetailsBottomSheet
+import com.example.ui.components.InstallationAccessScreen
 import com.example.ui.components.PinGateDialog
 import com.example.ui.navigation.AppRoute
 import com.example.ui.screens.AppInfoScreen
@@ -92,10 +100,14 @@ import com.example.ui.screens.ManageSourcesScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SecuritySettingsScreen
 import com.example.ui.theme.DaleelTheme
+import com.example.security.AppUserRole
+import com.example.security.OwnerInstallationActivationResult
+import com.example.security.UserAccountManager
 import com.example.ui.viewmodel.BackupViewModel
 import com.example.ui.viewmodel.DaleelViewModel
 import com.example.ui.viewmodel.ImportViewModel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -112,7 +124,8 @@ private data class DrawerNavItem(
     val title: String,
     val icon: ImageVector,
     val route: AppRoute,
-    val testTag: String
+    val testTag: String,
+    val section: String = "عام"
 )
 
 private data class PendingPinAction(
@@ -131,21 +144,12 @@ fun DaleelRootApp(
 ) {
     val context = LocalContext.current
     val securityState by mainVm.securityState.collectAsStateWithLifecycle()
+    val accountManager = (context.applicationContext as DaleelApplication).container.userAccounts
+    val session by accountManager.session.collectAsStateWithLifecycle()
     val prefs by mainVm.userPreferences.collectAsStateWithLifecycle()
-
-    var setupAcknowledged by remember(securityState.isOwnerConfigured) {
-        mutableStateOf(securityState.isOwnerConfigured)
-    }
+    var pendingRecoveryKey by remember { mutableStateOf(mainVm.pendingOwnerRecoveryKey()) }
 
     DaleelTheme(themeMode = prefs.themeMode) {
-        if (!securityState.isOwnerConfigured || !setupAcknowledged) {
-            FirstRunSecuritySetupScreen(
-                onSetupPin = { pin -> mainVm.setupOwnerPin(pin) },
-                onCompleted = { setupAcknowledged = true }
-            )
-            return@DaleelTheme
-        }
-
         if (securityState.isAppManuallyLocked) {
             ManualLockScreen(
                 onVerifyPin = { pin -> mainVm.verifyPin(pin) },
@@ -153,6 +157,31 @@ fun DaleelRootApp(
             )
             return@DaleelTheme
         }
+
+        if (session == null || (session?.role == AppUserRole.OWNER && pendingRecoveryKey != null)) {
+            InstallationAccessScreen(
+                pendingRecoveryKey = if (session?.role == AppUserRole.OWNER) pendingRecoveryKey else null,
+                onOwnerActivate = { pin ->
+                    val result = mainVm.activateOwnerWithInstallationCode(pin)
+                    if (result is OwnerInstallationActivationResult.Activated) {
+                        pendingRecoveryKey = result.recoveryKey
+                    }
+                    result
+                },
+                onStandardActivate = { pin ->
+                    val activated = mainVm.activateStandardWithInstallationCode(pin)
+                    if (activated) pendingRecoveryKey = null
+                    activated
+                },
+                onRecoveryKeyAcknowledged = {
+                    mainVm.acknowledgePendingOwnerRecoveryKey()
+                    pendingRecoveryKey = null
+                }
+            )
+            return@DaleelTheme
+        }
+
+        val isOwner = session?.role == AppUserRole.OWNER
 
         val navController = rememberNavController()
         val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -181,6 +210,7 @@ fun DaleelRootApp(
 
         val sheetState by importVm.sheetState.collectAsStateWithLifecycle()
         val dbState by importVm.dbState.collectAsStateWithLifecycle()
+        val externalSqliteSources by importVm.externalSqliteSources.collectAsStateWithLifecycle()
         val backupState by backupVm.uiState.collectAsStateWithLifecycle()
 
         var callerStatus by remember { mutableStateOf(CallCapabilitiesHelper.getStatus(context)) }
@@ -208,18 +238,18 @@ fun DaleelRootApp(
 
         val drawerSections = remember {
             listOf(
-                DrawerNavItem("الرئيسية والإحصائيات", Icons.Filled.Home, AppRoute.Home, "nav_home"),
-                DrawerNavItem("البحث", Icons.Filled.Search, AppRoute.Search, "nav_search"),
-                DrawerNavItem("استيراد Excel / CSV / VCF", Icons.Filled.TableChart, AppRoute.ImportSpreadsheet, "nav_import_sheet"),
-                DrawerNavItem("استيراد قواعد بيانات DB", Icons.Filled.Dataset, AppRoute.ImportDatabase, "nav_import_db"),
-                DrawerNavItem("إدارة قاعدة البيانات", Icons.Filled.Storage, AppRoute.ManageDatabase(0), "nav_manage_db"),
-                DrawerNavItem("إدارة الملفات المستوردة", Icons.Filled.FolderOpen, AppRoute.ManageSources, "nav_sources"),
-                DrawerNavItem("قائمة الأرقام غير الصالحة", Icons.Filled.ErrorOutline, AppRoute.InvalidNumbers, "nav_invalid"),
-                DrawerNavItem("قائمة الاستثناءات", Icons.Filled.Block, AppRoute.Exceptions, "nav_exceptions"),
-                DrawerNavItem("إدارة التصنيفات", Icons.Filled.Category, AppRoute.Categories, "nav_categories"),
-                DrawerNavItem("النسخ الاحتياطي والاستعادة", Icons.Filled.Backup, AppRoute.BackupRestore, "nav_backup"),
-                DrawerNavItem("إعدادات الأمان والمالك", Icons.Filled.Security, AppRoute.SecuritySettings, "nav_security"),
-                DrawerNavItem("معلومات التطبيق", Icons.Filled.Info, AppRoute.AppInfo, "nav_info")
+                DrawerNavItem("الرئيسية", Icons.Filled.Home, AppRoute.Home, "nav_home", "ابدأ"),
+                DrawerNavItem("البحث الذكي", Icons.Filled.Search, AppRoute.Search, "nav_search", "ابدأ"),
+                DrawerNavItem("استيراد Excel وCSV", Icons.Filled.TableChart, AppRoute.ImportSpreadsheet, "nav_import_sheet", "إضافة البيانات"),
+                DrawerNavItem("استيراد قاعدة SQLite", Icons.Filled.Dataset, AppRoute.ImportDatabase, "nav_import_db", "إضافة البيانات"),
+                DrawerNavItem("إدارة الدليل", Icons.Filled.Storage, AppRoute.ManageDatabase(0), "nav_manage_db", "إدارة الدليل"),
+                DrawerNavItem("المصادر المستوردة", Icons.Filled.FolderOpen, AppRoute.ManageSources, "nav_sources", "إدارة الدليل"),
+                DrawerNavItem("أرقام تحتاج مراجعة", Icons.Filled.ErrorOutline, AppRoute.InvalidNumbers, "nav_invalid", "إدارة الدليل"),
+                DrawerNavItem("قائمة الاستثناءات", Icons.Filled.Block, AppRoute.Exceptions, "nav_exceptions", "إدارة الدليل"),
+                DrawerNavItem("التصنيفات", Icons.Filled.Category, AppRoute.Categories, "nav_categories", "إدارة الدليل"),
+                DrawerNavItem("النسخ الاحتياطي", Icons.Filled.Backup, AppRoute.BackupRestore, "nav_backup", "الحماية"),
+                DrawerNavItem("الأمان والإعدادات", Icons.Filled.Security, AppRoute.SecuritySettings, "nav_security", "الحماية"),
+                DrawerNavItem("حول التطبيق", Icons.Filled.Info, AppRoute.AppInfo, "nav_info", "معلومات")
             )
         }
 
@@ -248,32 +278,72 @@ fun DaleelRootApp(
                             .verticalScroll(rememberScrollState())
                             .padding(vertical = 12.dp)
                     ) {
-                        Text(
-                            text = "دليل الأرقام",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-                        )
-                        HorizontalDivider(modifier = Modifier.padding(bottom = 8.dp))
-                        drawerSections.forEach { item ->
-                            NavigationDrawerItem(
-                                label = { Text(item.title) },
-                                icon = { Icon(item.icon, contentDescription = null) },
-                                selected = false,
-                                onClick = {
-                                    scope.launch { drawerState.close() }
-                                    navigateTo(item.route)
-                                },
-                                modifier = Modifier
-                                    .padding(horizontal = 12.dp, vertical = 2.dp)
-                                    .testTag(item.testTag)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                                .background(
+                                    Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)),
+                                    shape = MaterialTheme.shapes.extraLarge
+                                )
+                                .padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Icon(Icons.Filled.Storage, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(27.dp))
+                                Column {
+                                    Text("دليل الأرقام", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimary)
+                                    Text("قاعدة محلية مشفّرة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.84f))
+                                }
+                            }
+                            Text(
+                                if (isOwner) "وضع المدير • صلاحيات كاملة" else "وضع المستخدم • البحث والعرض",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f)
                             )
+                        }
+                        val visibleItems = if (isOwner) drawerSections else drawerSections.filter {
+                            it.route == AppRoute.Home || it.route == AppRoute.Search || it.route == AppRoute.AppInfo
+                        }
+                        visibleItems.groupBy { it.section }.forEach { (section, sectionItems) ->
+                            Text(
+                                section,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 12.dp, bottom = 5.dp)
+                            )
+                            sectionItems.forEach { item ->
+                                NavigationDrawerItem(
+                                    label = { Text(item.title) },
+                                    icon = { Icon(item.icon, contentDescription = null) },
+                                    selected = when (item.testTag) {
+                                        "nav_home" -> currentDestination?.hasRoute<AppRoute.Home>() == true
+                                        "nav_search" -> currentDestination?.hasRoute<AppRoute.Search>() == true
+                                        else -> false
+                                    },
+                                    onClick = {
+                                        scope.launch { drawerState.close() }
+                                        navigateTo(item.route)
+                                    },
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp).testTag(item.testTag)
+                                )
+                            }
                         }
                     }
                 }
             }
         ) {
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            BoxWithConstraints(
+                modifier = Modifier.fillMaxSize().pointerInput(accountManager) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent()
+                            accountManager.recordActivity()
+                        }
+                    }
+                }
+            ) {
                 val isWideScreen = maxWidth >= 840.dp
 
                 Scaffold(
@@ -281,6 +351,10 @@ fun DaleelRootApp(
                     snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                     topBar = {
                         TopAppBar(
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                titleContentColor = MaterialTheme.colorScheme.onSurface
+                            ),
                             title = { Text(screenTitle, fontWeight = FontWeight.Bold) },
                             navigationIcon = {
                                 IconButton(
@@ -291,18 +365,23 @@ fun DaleelRootApp(
                                 }
                             },
                             actions = {
-                                IconButton(
-                                    onClick = { mainVm.lockAppManually() },
-                                    modifier = Modifier.testTag("topbar_manual_lock_button")
-                                ) {
-                                    Icon(Icons.Filled.Lock, contentDescription = "قفل التطبيق يدوياً")
+                                if (isOwner) {
+                                    IconButton(
+                                        onClick = { mainVm.lockAppManually() },
+                                        modifier = Modifier.testTag("topbar_manual_lock_button")
+                                    ) {
+                                        Icon(Icons.Filled.Lock, contentDescription = "قفل الواجهة يدوياً")
+                                    }
                                 }
                             }
                         )
                     },
                     bottomBar = {
                         if (!isWideScreen) {
-                            NavigationBar {
+                            NavigationBar(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                tonalElevation = 3.dp
+                            ) {
                                 NavigationBarItem(
                                     selected = currentDestination?.hasRoute<AppRoute.Home>() == true,
                                     onClick = { navigateTo(AppRoute.Home) },
@@ -316,17 +395,11 @@ fun DaleelRootApp(
                                     label = { Text("البحث") }
                                 )
                                 NavigationBarItem(
-                                    selected = currentDestination?.hasRoute<AppRoute.ImportSpreadsheet>() == true ||
-                                        currentDestination?.hasRoute<AppRoute.ImportDatabase>() == true,
-                                    onClick = { navigateTo(AppRoute.ImportSpreadsheet) },
-                                    icon = { Icon(Icons.Filled.UploadFile, contentDescription = null) },
-                                    label = { Text("الاستيراد") }
-                                )
-                                NavigationBarItem(
-                                    selected = currentDestination?.hasRoute<AppRoute.ManageDatabase>() == true,
-                                    onClick = { navigateTo(AppRoute.ManageDatabase(0)) },
-                                    icon = { Icon(Icons.Filled.Storage, contentDescription = null) },
-                                    label = { Text("الإدارة") }
+                                    selected = currentDestination?.hasRoute<AppRoute.Home>() != true &&
+                                        currentDestination?.hasRoute<AppRoute.Search>() != true,
+                                    onClick = { scope.launch { drawerState.open() } },
+                                    icon = { Icon(Icons.Filled.MoreHoriz, contentDescription = null) },
+                                    label = { Text("المزيد") }
                                 )
                             }
                         }
@@ -338,7 +411,17 @@ fun DaleelRootApp(
                             .padding(innerPadding)
                     ) {
                         if (isWideScreen) {
-                            NavigationRail {
+                            NavigationRail(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                header = {
+                                    Icon(
+                                        Icons.Filled.Storage,
+                                        contentDescription = "دليل الأرقام",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(vertical = 16.dp).size(28.dp)
+                                    )
+                                }
+                            ) {
                                 NavigationRailItem(
                                     selected = currentDestination?.hasRoute<AppRoute.Home>() == true,
                                     onClick = { navigateTo(AppRoute.Home) },
@@ -352,22 +435,11 @@ fun DaleelRootApp(
                                     label = { Text("البحث") }
                                 )
                                 NavigationRailItem(
-                                    selected = currentDestination?.hasRoute<AppRoute.ImportSpreadsheet>() == true,
-                                    onClick = { navigateTo(AppRoute.ImportSpreadsheet) },
-                                    icon = { Icon(Icons.Filled.TableChart, contentDescription = null) },
-                                    label = { Text("جداول") }
-                                )
-                                NavigationRailItem(
-                                    selected = currentDestination?.hasRoute<AppRoute.ImportDatabase>() == true,
-                                    onClick = { navigateTo(AppRoute.ImportDatabase) },
-                                    icon = { Icon(Icons.Filled.Dataset, contentDescription = null) },
-                                    label = { Text("قواعد DB") }
-                                )
-                                NavigationRailItem(
-                                    selected = currentDestination?.hasRoute<AppRoute.ManageDatabase>() == true,
-                                    onClick = { navigateTo(AppRoute.ManageDatabase(0)) },
-                                    icon = { Icon(Icons.Filled.Storage, contentDescription = null) },
-                                    label = { Text("الإدارة") }
+                                    selected = currentDestination?.hasRoute<AppRoute.Home>() != true &&
+                                        currentDestination?.hasRoute<AppRoute.Search>() != true,
+                                    onClick = { scope.launch { drawerState.open() } },
+                                    icon = { Icon(Icons.Filled.MoreHoriz, contentDescription = null) },
+                                    label = { Text("المزيد") }
                                 )
                             }
                         }
@@ -384,8 +456,9 @@ fun DaleelRootApp(
                                 HomeDashboardScreen(
                                     stats = stats,
                                     callerStatus = callerStatus,
-                                    onNavigate = { navigateTo(it) },
-                                    onManualLock = { mainVm.lockAppManually() }
+                                    isOwner = isOwner,
+                                    onNavigate = { if (isOwner || it == AppRoute.Home || it == AppRoute.Search || it == AppRoute.AppInfo) navigateTo(it) },
+                                    onManualLock = { if (isOwner) mainVm.lockAppManually() }
                                 )
                             }
 
@@ -396,14 +469,15 @@ fun DaleelRootApp(
                                     isSearching = isSearching,
                                     onQueryChange = { mainVm.onSearchQueryChanged(it) },
                                     onInspectPhone = { norm, nat -> mainVm.openPhoneDetails(norm, nat) },
-                                    onNavigateToImport = { navigateTo(AppRoute.ImportSpreadsheet) }
+                                    onNavigateToImport = { if (isOwner) navigateTo(AppRoute.ImportSpreadsheet) }
                                 )
                             }
 
                             composable<AppRoute.ImportSpreadsheet> {
                                 ImportSpreadsheetScreen(
                                     state = sheetState,
-                                    onFilePicked = { importVm.loadSpreadsheetUri(it) },
+                                    onFilesPicked = { importVm.loadSpreadsheetUris(it) },
+                                    onFolderPicked = { importVm.loadSpreadsheetTree(it) },
                                     onUpdateMapping = { importVm.updateSheetMapping(it) },
                                     onGeneratePreview = { importVm.generateSpreadsheetPreview() },
                                     onCommitImportWithPin = {
@@ -434,6 +508,14 @@ fun DaleelRootApp(
                                     onSubmitPassphrase = { importVm.inspectTempDatabaseWithPassphrase(it) },
                                     onUpdateMapping = { importVm.updateDatabaseMapping(it) },
                                     onGeneratePreview = { importVm.generateDatabasePreview(it) },
+                                    onRegisterExternalSource = {
+                                        pendingPinAction = PendingPinAction(
+                                            title = "تأكيد ربط قاعدة البيانات الخارجية",
+                                            subtitle = "أدخل رمز المالك لإضافة مصدر SQLite للبحث المباشر"
+                                        ) {
+                                            importVm.registerExternalSqliteSource()
+                                        }
+                                    },
                                     onCommitImportWithPin = {
                                         pendingPinAction = PendingPinAction(
                                             title = "تأكيد استيراد قاعدة البيانات",
@@ -491,12 +573,25 @@ fun DaleelRootApp(
                                 ManageSourcesScreen(
                                     sources = sources,
                                     selectedSourceEntries = selectedSourceEntries,
+                                    externalSqliteSources = externalSqliteSources,
                                     onSelectSource = { mainVm.loadEntriesForSource(it) },
                                     onDeleteSource = { id ->
                                         pendingPinAction = PendingPinAction(
                                             title = "تأكيد حذف المصدر",
                                             subtitle = "أدخل رمز المالك لحذف الملف/القاعدة وجميع سجلاتها"
                                         ) { mainVm.deleteSource(id) }
+                                    },
+                                    onToggleExternalSource = { id, enabled ->
+                                        importVm.setExternalSqliteSourceEnabled(id, enabled)
+                                    },
+                                    onDeleteExternalSource = { id ->
+                                        pendingPinAction = PendingPinAction(
+                                            title = "تأكيد حذف قاعدة SQLite الخارجية",
+                                            subtitle = "أدخل رمز المالك لحذف الملف الخارجي وجميع بيانات ربطه"
+                                        ) { importVm.deleteExternalSqliteSource(id) }
+                                    },
+                                    onUnlockExternalSource = { id, passphrase, result ->
+                                        importVm.unlockExternalSqliteSource(id, passphrase, result)
                                     }
                                 )
                             }
@@ -578,6 +673,10 @@ fun DaleelRootApp(
                                     prefs = prefs,
                                     callerStatus = callerStatus,
                                     testLookupResult = testLookupResult,
+                                    standardUserConfigured = accountManager.isStandardUserConfigured(),
+                                    onConfigureStandardUserPin = { pin, confirmation ->
+                                        mainVm.configureStandardUserPin(pin, confirmation)
+                                    },
                                     onRefreshCallerStatus = { callerStatus = CallCapabilitiesHelper.getStatus(context) },
                                     onManualLock = { mainVm.lockAppManually() },
                                     onChangePin = { cur, next -> mainVm.changeOwnerPin(cur, next) },
@@ -606,9 +705,10 @@ fun DaleelRootApp(
                 names = names,
                 entries = entries,
                 onDismiss = { mainVm.closePhoneDetails() },
+                canEdit = isOwner,
                 onEditEntry = { entry ->
                     mainVm.closePhoneDetails()
-                    navigateTo(AppRoute.ManageDatabase(0))
+                    if (isOwner) navigateTo(AppRoute.ManageDatabase(0))
                 }
             )
         }

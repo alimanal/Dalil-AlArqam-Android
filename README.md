@@ -1,22 +1,71 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# دليل الأرقام (Dalil Al-Arqam)
 
-# Run and deploy your AI Studio app
+تطبيق Android أصلي لإدارة دليل الأرقام والتعرّف المحلي على هوية المتصل. الواجهة مبنية بـ Kotlin وJetpack Compose، وتُخزّن بيانات الدليل داخل الجهاز.
 
-This contains everything you need to run your app locally.
+## الخصوصية والعمل دون اتصال
 
-View your app in AI Studio: https://ai.studio/apps/114bf373-c964-404d-a715-99d2fa1cabb6
+- لا يحتاج التطبيق إلى Gemini أو مفتاح API أو حساب خدمة سحابية.
+- لا ينبغي أن يتضمن إصدار التطبيق صلاحية `INTERNET`.
+- قواعد البيانات والبحث وبيانات الدليل تبقى على الجهاز.
+- تُفتح قواعد SQLite الخارجية للقراءة فقط، ولا يجري تعديل جداول المصدر أو فهارسها.
+- قواعد SQLCipher المشفرة تتطلب إدخال كلمة المرور عند فتحها؛ كلمة المرور الحالية تحفظ في الذاكرة فقط ولا تُكتب في Room أو التفضيلات.
 
-## Run Locally
+## الوظائف الموجودة في المشروع
 
-**Prerequisites:**  [Android Studio](https://developer.android.com/studio)
+- واجهة عربية RTL باستخدام Jetpack Compose.
+- البحث وإدارة السجلات والتصنيفات والاستثناءات والأرقام التي تحتاج إلى مراجعة.
+- استيراد ملفات الجداول وقواعد SQLite إلى مخزن الدليل الداخلي وفق مسار الاستيراد المخصص.
+- تسجيل قواعد SQLite الخارجية كمصادر مستقلة، وتحديد جدول الاسم وعمود الاسم وعمود الهاتف.
+- البحث المباشر عندما يوجد فهرس مناسب على عمود الهاتف.
+- عند غياب فهرس مناسب، إنشاء فهرس مساعد منفصل يحتوي على قيمة الهاتف ومعرّف/مفتاح الصف فقط، مع دفعات محدودة ونقطة استئناف ذرية محفوظة في sidecar وRoom وإلغاء عبر WorkManager.
+- استخدام دور Android الرسمي `CallScreeningService` للتعرّف على المكالمات، دون استبدال تطبيق الهاتف الافتراضي.
 
+## التعامل مع قواعد SQLite الكبيرة
 
-1. Open Android Studio
-2. Select **Open** and choose the directory containing this project
-3. Allow Android Studio to fix any incompatibilities as it imports the project.
-4. Create a file named `.env` in the project directory and set `GEMINI_API_KEY` in that file to your Gemini API key (see `.env.example` for an example)
-5. Remove this line from the app's `build.gradle.kts` file: `signingConfig = signingConfigs.getByName("debugConfig")`
-6. Run the app on an emulator or physical device
-7. If you have already published your app in AI Studio, please [request upload key reset](https://support.google.com/googleplay/android-developer/answer/9842756#zippy=%2Crequest-an-upload-key-reset) in Google Play Console.
+لا يضع المشروع سقفًا ثابتًا لعدد الصفوف. السعة الفعلية تعتمد على حجم الملف، والمساحة الحرة، ونوع الجدول والمفتاح الأساسي، وتكلفة إنشاء الفهرس المساعد.
+
+- لا تُحمّل جميع صفوف المصدر إلى الذاكرة.
+- تُقرأ الصفوف على دفعات محدودة عند إنشاء الفهرس المساعد.
+- لا تُجمع أسماء جميع المطابقات في HashMap واحدة؛ تُجمع نتائج كل دفعة في الذاكرة ثم تُدمج في قاعدة SQLite مؤقتة على القرص، وتُحذف بعد انتهاء البحث.
+- لا تُعدّل قاعدة المصدر الأصلية.
+- يُستخدم فهرس المصدر الموجود إن كان مناسبًا، وإلا يُبنى sidecar منفصل.
+- لا يُعد نجاح بناء APK دليلًا على أن الأداء قد اختُبر عند 20 مليون صف أو أكثر؛ يلزم تشغيل اختبارات ضغط وقياس فعلية على أحجام متعددة قبل إعلان أرقام أداء.
+
+### حدود معروفة قيد التطوير
+
+- الفهرسة المساعدة تدعم جداول `WITHOUT ROWID` ذات مفاتيح أساسية مفردة أو مركبة من أنواع TEXT/INTEGER/REAL/NUMERIC، باستخدام keyset pagination وترميز مفتاح المصدر داخل sidecar. مفاتيح BLOB أو المفاتيح بلا نوع معلن مرفوضة صراحةً حتى لا تُفقد دقة المفتاح.
+- إعداد المصدر الخارجي الحالي يربط البحث بجدول واحد وأعمدة اسم/هاتف محددة؛ لا يعني ذلك أن كل علاقات الجداول المتعددة تُكتشف وتُربط تلقائيًا.
+- قاعدة SQLCipher المشفرة تحتاج إلى إعادة فتحها بعد إعادة تشغيل العملية قبل استكمال الفهرسة إذا لم تعد كلمة المرور موجودة في الذاكرة.
+- إنشاء نسخة داخل مساحة التطبيق من ملف SAF يحتاج مساحة إضافية تقارب حجم الملف؛ تحسين الربط المباشر طويل الأمد مع صلاحيات SAF ما زال مطلوبًا.
+
+## البناء والاختبار
+
+المتطلبات: Android Studio حديث، JDK 17، وAndroid SDK المطابق لإعدادات Gradle في المشروع.
+
+1. افتح مجلد المشروع في Android Studio.
+2. انتظر مزامنة Gradle.
+3. شغّل اختبارات الوحدة من مهمة `testDebugUnitTest`.
+4. ابنِ نسخة التطوير من مهمة `assembleDebug`.
+
+يُنفّذ GitHub Actions اختبارات الوحدة وبناء APK، ثم يتحقق من Manifest وخدمة Call Screening ويرفع APK كـ Artifact. النسخة الناتجة من CI هي نسخة Debug للاختبار وليست إصدار Release منشورًا على Google Play.\n\n### اختبار أحجام SQLite اصطناعية
+
+أُضيف اختبار قياس اختياري ينشئ قاعدة اصطناعية محلية، ثم يبني sidecar عبر الماسح ذي الدفعات المحدودة ويتحقق من البحث. لا يعمل الاختبار في CI العادي ولا يحتاج إلى رفع قاعدة بيانات خاصة. لتشغيله محليًا بحجم 20 مليون صف:
+
+```bash
+DALEEL_SQLITE_BENCHMARK_ROWS=20000000 ./gradlew testDebugUnitTest --tests '*SqliteScaleBenchmarkTests'
+```
+
+يمكن تغيير العدد إلى 100000 أو 1000000 أو 5000000 أو أي قيمة موجبة تناسب مساحة التخزين ووقت الاختبار. يسجل الاختبار زمن إنشاء المصدر والفهرسة والبحث وحجم الملفين؛ هذه القياسات لا تُعد ضمانًا لأداء كل قواعد البيانات الحقيقية، لأن توزيع البيانات والفهارس وأنواع المفاتيح تختلف. يمكن تشغيل قياس 20 مليون صف في GitHub Actions بإضافة علامة `[sqlite-scale-20m]` إلى رسالة commit الذي يحدّث ملف workflow؛ القياس على runner سحابي وليس على هاتف المستخدم.
+
+## تنزيل نسخة الاختبار
+
+من صفحة Actions في GitHub افتح آخر تشغيل ناجح، ثم قسم Artifacts ونزّل `Dalil-AlArqam-debug-apk`. صلاحية الـ Artifact محدودة بمدة الاحتفاظ المحددة في إعدادات GitHub Actions.
+
+## التقنية
+
+- Kotlin وJetpack Compose
+- Room / SQLite وFTS
+- WorkManager
+- Android SAF
+- SQLCipher
+- Android Telecom Call Screening

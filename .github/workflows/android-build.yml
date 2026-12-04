@@ -1,12 +1,22 @@
-
 name: Build Dalil Al-Arqam Android APK
 
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
+      - 'test/**'
     paths:
-      - '*.zip'
+      - 'app/**'
+      - 'gradle/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle.properties'
       - '.github/workflows/android-build.yml'
+
+concurrency:
+  group: android-build-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -14,99 +24,149 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
-
     steps:
-      - name: Checkout
+      - name: Checkout repository source
         uses: actions/checkout@v4
 
-      - name: Setup Java
-        uses: actions/setup-java@v4
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK
+      - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
 
-      - name: Setup Gradle 9.3.1
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.3.1'
 
-      - name: Extract and inspect project
-        id: inspect
+      - name: Verify checked-out Android project
         shell: bash
         run: |
           set -euo pipefail
+          test -f settings.gradle.kts
+          test -f app/build.gradle.kts
+          test -f gradle/wrapper/gradle-wrapper.properties
+          echo "Building repository source at $GITHUB_SHA"
+          grep -E '^distributionUrl=' gradle/wrapper/gradle-wrapper.properties
+          gradle --version
 
-          ZIP_FILE=$(find . -maxdepth 1 -name '*.zip' -type f -print -quit)
-          test -n "$ZIP_FILE"
+      - name: Restore stable debug signing key
+        uses: actions/cache@v4
+        with:
+          path: debug.keystore
+          key: dalil-al-arqam-debug-signing-v1
 
-          mkdir -p "$RUNNER_TEMP/dalil-project"
-          unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/dalil-project"
-
-          SETTINGS=$(find "$RUNNER_TEMP/dalil-project" \
-            -type f \( -name settings.gradle -o -name settings.gradle.kts \) \
-            -not -path '*/.gradle/*' -print -quit)
-
-          if [ -z "$SETTINGS" ]; then
-            echo "Android Gradle project not found."
-            exit 1
-          fi
-
-          PROJECT_DIR=$(dirname "$SETTINGS")
-
-          if [ ! -f "$PROJECT_DIR/build.gradle" ] && \
-             [ ! -f "$PROJECT_DIR/build.gradle.kts" ]; then
-            echo "Root build.gradle not found."
-            exit 1
-          fi
-
-          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-          echo "Detected project: $PROJECT_DIR"
-
-      - name: Generate debug keystore
-        env:
-          PROJECT_DIR: ${{ steps.inspect.outputs.project_dir }}
+      - name: Create or reuse stable debug signing key
+        shell: bash
         run: |
           set -euo pipefail
-
-          if [ ! -f "$PROJECT_DIR/debug.keystore" ]; then
+          if [ ! -s debug.keystore ] && [ -f dec-2-2026-4-37-01-am.zip ]; then
+            zip_entry="$(unzip -Z1 dec-2-2026-4-37-01-am.zip | grep -E '(^|/)debug[.]keystore$' | head -n 1 || true)"
+            if [ -n "$zip_entry" ]; then
+              unzip -p dec-2-2026-4-37-01-am.zip "$zip_entry" > debug.keystore
+              if ! keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null 2>&1; then
+                rm -f debug.keystore
+              fi
+            fi
+          fi
+          if [ ! -s debug.keystore ]; then
             keytool -genkeypair -v \
-              -keystore "$PROJECT_DIR/debug.keystore" \
+              -keystore "$GITHUB_WORKSPACE/debug.keystore" \
               -storepass android \
               -alias androiddebugkey \
               -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
+              -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
+          keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null
+          echo "Stable debug signing key is ready; release signing credentials are not used."
 
-          test -f "$PROJECT_DIR/debug.keystore"
-          echo "Debug keystore is ready."
+      - name: Restore Robolectric Android 15 runtime
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented/15-robolectric-13954326-i7
+          key: robolectric-android-15-4.16.1-13954326-i7
 
-      - name: Build APK
-        env:
-          PROJECT_DIR: ${{ steps.inspect.outputs.project_dir }}
+      - name: Prepare Robolectric Android 15 runtime
+        shell: bash
         run: |
           set -euo pipefail
-          cd "$PROJECT_DIR"
-
-          if [ -f gradlew ]; then
-            chmod +x gradlew
-            ./gradlew --no-daemon assembleDebug
-          else
-            gradle --no-daemon assembleDebug
+          version="15-robolectric-13954326-i7"
+          directory="$HOME/.m2/repository/org/robolectric/android-all-instrumented/$version"
+          jar="$directory/android-all-instrumented-$version.jar"
+          mkdir -p "$directory"
+          if [ ! -s "$jar" ]; then
+            curl --fail --location --retry 5 --retry-all-errors --retry-delay 2 \
+              --connect-timeout 30 \
+              "https://maven-central.storage-download.googleapis.com/maven2/org/robolectric/android-all-instrumented/$version/android-all-instrumented-$version.jar" \
+              --output "$jar"
           fi
+          test -s "$jar"
+          echo "Robolectric Android 15 runtime is ready."
 
-      - name: Upload APK
+      - name: Run unit tests and build debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle --no-daemon --stacktrace testDebugUnitTest assembleDebug
+
+      # Run the expensive 20M fixture only when explicitly requested in the commit title.
+      - name: Run 20-million-row synthetic SQLite scale benchmark
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[sqlite-scale-20m]')
+        continue-on-error: true
+        timeout-minutes: 45
+        env:
+          DALEEL_SQLITE_BENCHMARK_ROWS: '20000000'
+          DALEEL_SQLITE_IMPORT_BENCHMARK_ROWS: '2000000'
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle --no-daemon --stacktrace testDebugUnitTest --tests '*SqliteScaleBenchmarkTests'
+
+      - name: Report 20-million-row SQLite benchmark metrics
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[sqlite-scale-20m]')
+        shell: bash
+        run: |
+          set -euo pipefail
+          report="$(find app/build/test-results/testDebugUnitTest -type f -name '*SqliteScaleBenchmarkTests*.xml' -print -quit)"
+          test -n "$report"
+          python3 - "$report" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+          report = sys.argv[1]
+          root = ET.parse(report).getroot()
+          print("SQLite benchmark test result:", root.attrib)
+          output = root.findtext("system-out") or ""
+          for line in output.splitlines():
+              if "DALEEL_SQLITE_SCALE" in line:
+                  print(line.strip())
+                  break
+          else:
+              raise SystemExit("Benchmark metric line missing from JUnit XML")
+          PY
+
+      - name: Verify merged manifest permissions and CallScreening registration
+        shell: bash
+        run: |
+          set -euo pipefail
+          manifest="$(find app/build/intermediates -type f -name AndroidManifest.xml | grep '/merged_manifest/' | head -n 1)"
+          test -n "$manifest"
+          grep -q 'android.permission.BIND_SCREENING_SERVICE' "$manifest"
+          grep -q 'android.telecom.CallScreeningService' "$manifest"
+          ! grep -q 'android.permission.INTERNET' "$manifest"
+          ! grep -q 'android.permission.BIND_CALL_SCREENING_SERVICE' "$manifest"
+          echo "Merged manifest caller-screening registration and offline permissions verified."
+
+      - name: Upload debug APK
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Dalil-AlArqam-APK
-          path: ${{ steps.inspect.outputs.project_dir }}/**/build/outputs/apk/**/*.apk
+          name: Dalil-AlArqam-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
