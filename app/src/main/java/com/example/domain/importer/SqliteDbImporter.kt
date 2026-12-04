@@ -118,7 +118,7 @@ object SqliteDbImporter {
                 if (cols.isNotEmpty()) {
                     database.rawQuery("SELECT * FROM $quotedTable LIMIT 15", null).use { c ->
                         while (c.moveToNext()) {
-                            samples.add((0 until cols.size).map { idx -> safeCursorString(c, idx) })
+                            samples.add((0 until cols.size).map { idx -> safeCursorStringForSchemaInspection(c, idx) })
                         }
                     }
                 }
@@ -213,7 +213,7 @@ object SqliteDbImporter {
                 if (cols.isNotEmpty()) {
                     database.rawQuery("SELECT * FROM $quotedTable LIMIT 15", null).use { c ->
                         while (c.moveToNext()) {
-                            samples.add((0 until cols.size).map { idx -> safeCursorString(c, idx) })
+                            samples.add((0 until cols.size).map { idx -> safeCursorStringForSchemaInspection(c, idx) })
                         }
                     }
                 }
@@ -629,6 +629,23 @@ object SqliteDbImporter {
 
     private fun quoteIdentifier(identifier: String): String {
         return "\"" + identifier.replace("\"", "\"\"") + "\""
+    }
+
+    /**
+     * Schema inspection is only for column discovery and sample display. It must not fail
+     * because an unrelated column stores arbitrary binary BLOB data. The selected data path
+     * below remains strict and rejects BLOB values that cannot safely be decoded as text.
+     */
+    private fun safeCursorStringForSchemaInspection(
+        cursor: android.database.Cursor,
+        index: Int
+    ): String {
+        if (cursor.getType(index) != android.database.Cursor.FIELD_TYPE_BLOB) {
+            return safeCursorString(cursor, index)
+        }
+        return runCatching {
+            decodeTextBlob(cursor.getBlob(index), cursor.getColumnName(index))
+        }.getOrDefault("")
     }
 
     private fun safeCursorString(cursor: android.database.Cursor, index: Int): String {
