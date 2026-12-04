@@ -110,6 +110,10 @@ class DaleelIntegrationRobolectricTests {
             ImportSourceType.CSV, 1, entities
         )
 
+        val importedEntries = db.directoryDao().getAllEntriesSync()
+        val importedSource = db.importSourceDao().getAllSync().single()
+        assertEquals(importedSource.id, importedEntries.single().sourceId)
+
         val response = searchEngine.search("77712")
         val names = response.individualResults.map { it.details.entry.rawName }.toSet()
         assertTrue("The indexed prefix match must be returned", "جهة البداية" in names)
