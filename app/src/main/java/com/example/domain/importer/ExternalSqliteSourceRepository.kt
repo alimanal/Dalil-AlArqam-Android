@@ -852,7 +852,13 @@ class ExternalSqliteSourceRepository(
                 val index = cursor.getColumnIndex("name")
                 while (cursor.moveToNext()) names += cursor.getString(index)
             }
-            names.containsAll(setOf("idx_name_normalized_rowid", "idx_name_condensed_rowid", "idx_name_token_rowid"))
+            val tokenIndexes = mutableSetOf<String>()
+            db.rawQuery("PRAGMA index_list(name_token_index)", null).use { cursor ->
+                val index = cursor.getColumnIndex("name")
+                while (cursor.moveToNext()) tokenIndexes += cursor.getString(index)
+            }
+            names.containsAll(setOf("idx_name_normalized_rowid", "idx_name_condensed_rowid")) &&
+                "idx_name_token_rowid" in tokenIndexes
         }
     }.getOrDefault(false)
 
