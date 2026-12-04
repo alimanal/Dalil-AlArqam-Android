@@ -702,7 +702,16 @@ class ExternalSqliteSourceRepository(
                             "PRIMARY KEY(token, source_rowid)) WITHOUT ROWID"
                     )
                     indexDb.execSQL(
-                        "CREATE TABLE IF NOT EXISTS index_meta (" +
+                        "CREATE TABLE IF NOT EXISTS name_token_dictionary (" +
+                            "token TEXT NOT NULL UNIQUE)"
+                    )
+                    indexDb.execSQL(
+                        "CREATE TABLE IF NOT EXISTS name_token_trigram (" +
+                            "trigram TEXT NOT NULL, token TEXT NOT NULL, " +
+                            "PRIMARY KEY(trigram, token)) WITHOUT ROWID"
+                    )
+                    indexDb.execSQL(
+                        "CREATE TABLE IF NOT EXISTS index_meta ("+
                             "id INTEGER PRIMARY KEY CHECK(id = 1), schema_version INTEGER NOT NULL)"
                     )
                     indexDb.execSQL(
@@ -739,6 +748,12 @@ class ExternalSqliteSourceRepository(
                     val tokenInsertStatement = indexDb.compileStatement(
                         "INSERT OR IGNORE INTO name_token_index(token, source_rowid, source_key) VALUES (?, ?, ?)"
                     )
+                    val dictionaryInsertStatement = indexDb.compileStatement(
+                        "INSERT OR IGNORE INTO name_token_dictionary(token) VALUES (?)"
+                    )
+                    val trigramInsertStatement = indexDb.compileStatement(
+                        "INSERT OR IGNORE INTO name_token_trigram(trigram, token) VALUES (?, ?)"
+                    )
                     try {
                         while (true) {
                             currentCoroutineContext().ensureActive()
@@ -762,6 +777,16 @@ class ExternalSqliteSourceRepository(
                                             tokenInsertStatement.bindLong(2, row.rowId)
                                             tokenInsertStatement.bindString(3, row.sourceKey)
                                             tokenInsertStatement.executeInsert()
+                                            dictionaryInsertStatement.clearBindings()
+                                            dictionaryInsertStatement.bindString(1, token)
+                                            if (dictionaryInsertStatement.executeInsert() != -1L) {
+                                                ArabicNormalizer.characterTrigrams(token).forEach { trigram ->
+                                                    trigramInsertStatement.clearBindings()
+                                                    trigramInsertStatement.bindString(1, trigram)
+                                                    trigramInsertStatement.bindString(2, token)
+                                                    trigramInsertStatement.executeInsert()
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -785,6 +810,8 @@ class ExternalSqliteSourceRepository(
                     } finally {
                         insertStatement.close()
                         tokenInsertStatement.close()
+                        dictionaryInsertStatement.close()
+                        trigramInsertStatement.close()
                     }
                     currentCoroutineContext().ensureActive()
                     indexDb.execSQL(
@@ -826,11 +853,21 @@ class ExternalSqliteSourceRepository(
             db.rawQuery("PRAGMA table_info(name_token_index)", null).use { cursor ->
                 while (cursor.moveToNext()) tokenColumns += cursor.getString(1)
             }
+            val trigramColumns = mutableSetOf<String>()
+            db.rawQuery("PRAGMA table_info(name_token_trigram)", null).use { cursor ->
+                while (cursor.moveToNext()) trigramColumns += cursor.getString(1)
+            }
+            val dictionaryColumns = mutableSetOf<String>()
+            db.rawQuery("PRAGMA table_info(name_token_dictionary)", null).use { cursor ->
+                while (cursor.moveToNext()) dictionaryColumns += cursor.getString(1)
+            }
             val hasStateTable = db.rawQuery(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'index_state' LIMIT 1", null
             ).use { it.moveToFirst() }
             schemaVersion == NAME_AUXILIARY_INDEX_SCHEMA_VERSION && columns.containsAll(required) &&
-                tokenColumns.containsAll(setOf("token", "source_rowid", "source_key")) && hasStateTable
+                tokenColumns.containsAll(setOf("token", "source_rowid", "source_key")) &&
+                trigramColumns.containsAll(setOf("trigram", "token")) &&
+                dictionaryColumns.contains("token") && hasStateTable
         }
     }.getOrDefault(false)
 
@@ -856,8 +893,17 @@ class ExternalSqliteSourceRepository(
                     tokenPrimaryKey[cursor.getString(columnName)] = cursor.getInt(primaryKeyOrder)
                 }
             }
+            val trigramPrimaryKey = mutableMapOf<String, Int>()
+            db.rawQuery("PRAGMA table_info(name_token_trigram)", null).use { cursor ->
+                val columnName = cursor.getColumnIndexOrThrow("name")
+                val primaryKeyOrder = cursor.getColumnIndexOrThrow("pk")
+                while (cursor.moveToNext()) {
+                    trigramPrimaryKey[cursor.getString(columnName)] = cursor.getInt(primaryKeyOrder)
+                }
+            }
             names.containsAll(setOf("idx_name_normalized_rowid", "idx_name_condensed_rowid")) &&
-                tokenPrimaryKey["token"] == 1 && tokenPrimaryKey["source_rowid"] == 2
+                tokenPrimaryKey["token"] == 1 && tokenPrimaryKey["source_rowid"] == 2 &&
+                trigramPrimaryKey["trigram"] == 1 && trigramPrimaryKey["token"] == 2
         }
     }.getOrDefault(false)
 
@@ -974,7 +1020,7 @@ class ExternalSqliteSourceRepository(
 
         private const val AUXILIARY_INDEX_BATCH_SIZE = 20_000
         private const val AUXILIARY_INDEX_SCHEMA_VERSION = 3
-        private const val NAME_AUXILIARY_INDEX_SCHEMA_VERSION = 2
+        private const val NAME_AUXILIARY_INDEX_SCHEMA_VERSION = 3
         private const val MIN_FREE_SPACE_AFTER_INDEX_BYTES = 128L * 1024L * 1024L
     }
 }
