@@ -13,6 +13,7 @@ import com.example.data.db.entity.ExternalSqliteSourceEntity
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import com.example.domain.normalization.PhoneNormalizer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
@@ -230,6 +231,9 @@ class ExternalSqliteSourceRepository(
                     }
                 }
             } catch (error: Exception) {
+                // Coroutine cancellation is control flow, not a source failure. Propagate it
+                // immediately so a cancelled search does not continue opening other databases.
+                if (error is CancellationException) throw error
                 // Never hide source failures: persist a visible diagnostic while isolating
                 // this database so other enabled sources can still return results.
                 dao.updateIndexingState(
@@ -283,6 +287,8 @@ class ExternalSqliteSourceRepository(
                         matches += CallerNameMatch(row.name, row.occurrences, source.displayName)
                     }
                 } catch (error: Exception) {
+                    // Preserve cancellation semantics; only isolate genuine source failures.
+                    if (error is CancellationException) throw error
                     // A broken/unavailable external source must not disrupt native call handling.
                 }
             }
