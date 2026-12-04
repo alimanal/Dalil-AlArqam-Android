@@ -20,6 +20,31 @@ import org.robolectric.annotation.Config
 class SqliteSourceSearchEngineTests {
 
     @Test
+    fun indexBuildScannerReturnsNameAndPhoneWithoutChangingSourceRows() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val file = File(context.cacheDir, "source-index-name-phone-test.db")
+        file.delete()
+        try {
+            SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+                db.execSQL("CREATE TABLE contacts (id INTEGER PRIMARY KEY, name TEXT, phone TEXT)")
+                db.execSQL("INSERT INTO contacts(id, name, phone) VALUES (1, 'أحمد علي', '777123')")
+            }
+            SqliteSourceSearchEngine.openIndexBuildScanner(file, "contacts", "phone", nameColumn = "name").use { scanner ->
+                val row = scanner.nextPage(null, 10).single()
+                assertEquals("777123", row.phoneValue)
+                assertEquals("أحمد علي", row.nameValue)
+            }
+            SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+                db.rawQuery("SELECT name, phone FROM contacts WHERE id = 1", null).use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals("أحمد علي", cursor.getString(0))
+                    assertEquals("777123", cursor.getString(1))
+                }
+            }
+        } finally { file.delete() }
+    }
+
+    @Test
     fun exactLookupUsesSourceIndexAndKeysetPagesWithoutOffset() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val file = File(context.cacheDir, "source-lookup-test.db")
