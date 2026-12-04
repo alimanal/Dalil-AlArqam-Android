@@ -273,17 +273,15 @@ class ExternalSqliteSourceRepository(
                     it.columns.firstOrNull().equals(source.nameColumn, ignoreCase = true)
                 }
                 if (!hasNameIndex) return@sourceLoop
-                val page = SqliteSourceSearchEngine.searchPage(
+                val page = SqliteSourceSearchEngine.searchPrefixValues(
                     file = sourceFile,
                     tableName = source.tableName,
+                    matchColumn = source.nameColumn,
                     nameColumn = source.nameColumn,
                     valueColumn = source.phoneColumn,
                     queryText = trimmed,
-                    mode = SqliteSourceSearchEngine.MatchMode.PREFIX,
-                    pageSize = (limit - matches.size).coerceIn(1, 250),
-                    passphrase = passphrase,
-                    requireIndex = true,
-                    matchColumn = source.nameColumn
+                    limit = (limit - matches.size).coerceIn(1, 250),
+                    passphrase = passphrase
                 )
                 page.rows.forEach { row ->
                     matches += ExternalNameMatch(
