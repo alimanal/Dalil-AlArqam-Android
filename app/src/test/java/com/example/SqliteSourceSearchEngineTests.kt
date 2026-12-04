@@ -710,9 +710,9 @@ class SqliteSourceSearchEngineTests {
                 queryText = "إحمد",
                 limit = 10
             )
-            assertEquals(2, matches.rows.size)
-            assertEquals(setOf("أحمد علي", "إَحْمَد علي"), matches.rows.map { it.name }.toSet())
-            assertEquals(setOf("777111", "777222"), matches.rows.map { it.value }.toSet())
+            assertEquals(3, matches.rows.size)
+            assertEquals(setOf("أحمد علي", "إَحْمَد علي", "أحمد محمود"), matches.rows.map { it.name }.toSet())
+            assertEquals(setOf("777111", "777222", "700004"), matches.rows.map { it.value }.toSet())
             assertTrue(matches.usesIndex)
             assertEquals("احمد علي", ArabicNormalizer.normalize("إَحْمَد عَلِي"))
             val reordered = SqliteSourceSearchEngine.searchNamesUsingAuxiliaryIndex(
