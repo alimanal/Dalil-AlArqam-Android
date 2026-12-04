@@ -12,6 +12,7 @@ import androidx.lifecycle.LiveData
 import androidx.lifecycle.Observer
 import androidx.lifecycle.viewModelScope
 import androidx.work.BackoffPolicy
+import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
@@ -53,6 +54,7 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
 data class SpreadsheetImportUiState(
@@ -171,12 +173,17 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     )
 
     init {
-        // Reattach to an import that WorkManager kept running after the process/UI was recreated.
+        // Reattach to a live import after process/UI recreation. Also reclaim staged inputs
+        // from terminal work (notably user-cancelled work whose screen was already closed).
         viewModelScope.launch(Dispatchers.IO) {
-            val active = runCatching {
+            val workInfos = runCatching {
                 workManager.getWorkInfosForUniqueWork(ImportWorker.SQLITE_UNIQUE_WORK_NAME).get()
-                    .firstOrNull { !it.state.isFinished }
-            }.getOrNull() ?: return@launch
+            }.getOrDefault(emptyList())
+            val active = workInfos.firstOrNull { !it.state.isFinished }
+            if (active == null) {
+                workInfos.filter { it.state.isFinished }.forEach { cleanupFinishedSqliteWork(it) }
+                return@launch
+            }
             withContext(Dispatchers.Main.immediate) {
                 activeSqliteWorkId = active.id
                 activeSqliteFileForCleanup = active.inputData.getString(ImportWorker.KEY_TEMP_FILE_PATH)?.let(::File)
@@ -196,6 +203,15 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 observeSqliteWork(active.id)
             }
         }
+    }
+
+    private suspend fun cleanupFinishedSqliteWork(info: WorkInfo) {
+        val path = info.inputData.getString(ImportWorker.KEY_TEMP_FILE_PATH)
+        val secretId = info.inputData.getString(ImportWorker.KEY_PASSPHRASE_SECRET_ID)
+        if (!path.isNullOrBlank()) {
+            runCatching { sqliteSourceFileStore.delete(File(path)) }
+        }
+        runCatching { sqliteImportSecretStore.delete(secretId) }
     }
 
     private fun clearSqliteWorkObservation() {
@@ -280,41 +296,49 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         val filePath = state.tempFilePath ?: throw IllegalStateException("نسخة قاعدة المصدر المؤقتة غير موجودة")
         val config = state.mappingConfig ?: throw IllegalStateException("لم يتم تحديد ربط جداول قاعدة البيانات")
         val existing = workManager.getWorkInfosForUniqueWork(ImportWorker.SQLITE_UNIQUE_WORK_NAME).get()
+        currentCoroutineContext().ensureActive()
         if (existing.any { !it.state.isFinished }) {
             throw IllegalStateException("توجد مهمة استيراد SQLite أخرى قيد التنفيذ؛ انتظر اكتمالها أو ألغها أولاً.")
         }
 
         val secretId = activeDbPassphrase?.takeIf { it.isNotEmpty() }?.let(sqliteImportSecretStore::store)
+        var transferredToWorker = false
         try {
-            val input = workDataOf(
-                ImportWorker.KEY_TEMP_FILE_PATH to filePath,
-                ImportWorker.KEY_FILE_NAME to fileName,
-                ImportWorker.KEY_URI_HASH to state.fileUriHash,
-                ImportWorker.KEY_CONTENT_HASH to state.contentHash,
-                ImportWorker.KEY_SOURCE_TYPE to ImportSourceType.SQLITE_DB.name,
-                ImportWorker.KEY_DEFAULT_REGION to prefs.preferencesFlow.first().defaultRegionCode,
-                ImportWorker.KEY_SQLITE_MAPPING_JSON to ImportWorker.encodeSqliteMapping(config),
-                ImportWorker.KEY_PASSPHRASE_SECRET_ID to secretId
-            )
+            // Null values are not valid persisted WorkManager Data entries: omit the key
+            // entirely for unencrypted SQLite files.
+            val inputBuilder = Data.Builder()
+                .putString(ImportWorker.KEY_TEMP_FILE_PATH, filePath)
+                .putString(ImportWorker.KEY_FILE_NAME, fileName)
+                .putString(ImportWorker.KEY_URI_HASH, state.fileUriHash)
+                .putString(ImportWorker.KEY_CONTENT_HASH, state.contentHash)
+                .putString(ImportWorker.KEY_SOURCE_TYPE, ImportSourceType.SQLITE_DB.name)
+                .putString(ImportWorker.KEY_DEFAULT_REGION, prefs.preferencesFlow.first().defaultRegionCode)
+                .putString(ImportWorker.KEY_SQLITE_MAPPING_JSON, ImportWorker.encodeSqliteMapping(config))
+            if (secretId != null) inputBuilder.putString(ImportWorker.KEY_PASSPHRASE_SECRET_ID, secretId)
+            val input = inputBuilder.build()
+            currentCoroutineContext().ensureActive()
+
             val request = OneTimeWorkRequestBuilder<ImportWorker>()
                 .setInputData(input)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                 .addTag(ImportWorker.TAG)
                 .addTag(ImportWorker.SQLITE_TAG)
                 .build()
-            workManager.enqueueUniqueWork(
+            val operation = workManager.enqueueUniqueWork(
                 ImportWorker.SQLITE_UNIQUE_WORK_NAME,
                 ExistingWorkPolicy.KEEP,
                 request
-            ).result.get()
+            )
 
-            // Ownership transfers to WorkManager: onCleared/navigation must not remove this file.
+            // Transfer ownership as soon as WorkManager accepts the request, before waiting
+            // for its database operation, so cancellation cannot delete a worker-owned file.
             activeSqliteWorkId = request.id
             activeSqliteFileForCleanup = File(filePath)
             activeSqliteSecretId = secretId
             stagedDbFile = null
             activeDbSource = null
             activeDbPassphrase = null
+            transferredToWorker = true
             _dbState.value = state.copy(
                 isLoading = false,
                 isImporting = true,
@@ -326,8 +350,15 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 infoMessage = "بدأت مهمة استيراد SQLite في الخلفية. ستواصل العمل عند مغادرة التطبيق."
             )
             observeSqliteWork(request.id)
+            operation.result.get()
         } catch (error: Throwable) {
-            sqliteImportSecretStore.delete(secretId)
+            if (!transferredToWorker) {
+                sqliteImportSecretStore.delete(secretId)
+            } else {
+                // The enqueue operation may already have committed. Let WorkManager's
+                // terminal observer own cleanup; never revoke a secret a queued worker needs.
+                activeSqliteWorkId?.let(workManager::getWorkInfoByIdLiveData)
+            }
             throw error
         }
     }

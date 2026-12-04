@@ -50,9 +50,9 @@ class ImportWorker(
             return Result.failure(workDataOf(KEY_ERROR to "الملف المؤقت غير موجود"))
         }
 
-        setForeground(getForegroundInfo())
         var cleanupResources = true
         return try {
+            setForeground(getForegroundInfo())
             when (sourceType) {
                 ImportSourceType.SQLITE_DB -> {
                     val configJson = inputData.getString(KEY_SQLITE_MAPPING_JSON)
