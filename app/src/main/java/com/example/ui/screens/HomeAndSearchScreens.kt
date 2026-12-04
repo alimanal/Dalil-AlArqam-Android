@@ -538,7 +538,7 @@ fun SearchScreen(
             )
         } else {
             val count = (if (groupedMode) response.groupedByPhone.size else response.individualResults.size) +
-                response.externalPhoneResults.size
+                response.externalPhoneResults.size + response.externalNameResults.size
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -575,6 +575,22 @@ fun SearchScreen(
                     contentPadding = PaddingValues(bottom = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(11.dp)
                 ) {
+                    if (response.externalNameResults.isNotEmpty()) {
+                        item {
+                            Text(
+                                "نتائج الأسماء من قواعد SQLite الخارجية",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        items(
+                            response.externalNameResults,
+                            key = { "name|${it.sourceName}|${it.phone}|${it.name}" }
+                        ) { match ->
+                            ExternalNameSearchCard(match)
+                        }
+                    }
                     if (response.externalPhoneResults.isNotEmpty()) {
                         item {
                             Text(
@@ -616,6 +632,40 @@ fun SearchScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ExternalNameSearchCard(match: com.example.domain.search.ExternalNameSearchResult) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+        )
+    ) {
+        Column(
+            modifier = Modifier.padding(15.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Text(
+                match.name.ifBlank { "بدون اسم" },
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            if (match.phone.isNotBlank()) {
+                Text(
+                    match.phone,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            Text(
+                "المصدر: ${match.sourceName} • مطابقة بداية الاسم",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
