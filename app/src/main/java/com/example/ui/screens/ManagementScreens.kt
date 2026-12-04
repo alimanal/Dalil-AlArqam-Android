@@ -361,7 +361,42 @@ fun ManageSourcesScreen(
                             }
                             Switch(checked = source.enabled, onCheckedChange = { onToggleExternalSource(source.id, it) })
                         }
-                        Text((if (source.encrypted) "قاعدة مشفرة" else "قاعدة غير مشفرة") + " • حالة الفهرسة: ${source.indexingState}" + (source.lastError?.let { " • $it" } ?: ""), style = MaterialTheme.typography.bodySmall)
+                        Text((if (source.encrypted) "قاعدة مشفرة" else "قاعدة غير مشفرة") + " • فهرس الأرقام: ${source.indexingState}" + (source.lastError?.let { " • $it" } ?: ""), style = MaterialTheme.typography.bodySmall)
+                        val nameIndexLabel = when (source.nameIndexState) {
+                            "PENDING" -> "بانتظار البدء"
+                            "REQUESTED" -> "مطلوب"
+                            "BUILDING" -> "جارٍ البناء"
+                            "READY" -> "جاهز"
+                            "NATIVE_READY" -> "بحث مباشر بفهرس القاعدة"
+                            "FAILED" -> "فشل"
+                            else -> source.nameIndexState
+                        }
+                        Text(
+                            "فهرس الأسماء: $nameIndexLabel" +
+                                (source.nameIndexError?.let { " • $it" } ?: ""),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (source.nameIndexState == "FAILED") MaterialTheme.colorScheme.error
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (source.nameIndexState == "BUILDING" || source.nameIndexState == "READY") {
+                            val nameIndexPercent = if (source.nameIndexingProgressTotal > 0L) {
+                                ((source.nameIndexingProgressDone * 100L) / source.nameIndexingProgressTotal)
+                                    .coerceIn(0L, 100L).toInt()
+                            } else if (source.nameIndexState == "READY") 100 else 0
+                            Text(
+                                "تقدم فهرسة الأسماء: $nameIndexPercent% " +
+                                    "(${source.nameIndexingProgressDone} / ${source.nameIndexingProgressTotal} صف)",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            if (source.nameIndexState == "READY" || source.nameIndexingProgressTotal > 0L) {
+                                LinearProgressIndicator(
+                                    progress = { nameIndexPercent / 100f },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            } else {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            }
+                        }
                         if (source.statisticsState == "READY") {
                             Text("الإحصاءات: ${source.sourceRowCount} صف • ${source.nonEmptyNameCount} صفًا يحتوي اسمًا • ${source.nonEmptyPhoneCount} صفًا يحتوي رقمًا", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         } else {
