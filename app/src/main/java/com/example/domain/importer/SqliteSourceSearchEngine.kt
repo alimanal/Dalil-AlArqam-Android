@@ -359,7 +359,7 @@ object SqliteSourceSearchEngine {
                 ).use { it.moveToFirst() }
                 queryTokens.forEach { queryToken ->
                     val variants = linkedSetOf(queryToken)
-                    if (queryToken.length >= 3 && hasTrigramIndex) {
+                    if (queryTokens.size > 1 && queryToken.length >= 3 && hasTrigramIndex) {
                         val trigrams = ArabicNormalizer.characterTrigrams(queryToken).toList()
                         if (trigrams.isNotEmpty()) {
                             val placeholders = trigrams.joinToString(",") { "?" }
