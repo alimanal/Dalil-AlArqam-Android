@@ -697,9 +697,6 @@ class SqliteSourceSearchEngineTests {
                 indexDb.execSQL(
                     "CREATE INDEX idx_name_condensed_rowid ON name_row_index(condensed_name COLLATE BINARY, source_rowid)"
                 )
-                indexDb.execSQL(
-                    "CREATE INDEX idx_name_token_rowid ON name_token_index(token COLLATE BINARY, source_rowid)"
-                )
             }
 
             val matches = SqliteSourceSearchEngine.searchNamesUsingAuxiliaryIndex(

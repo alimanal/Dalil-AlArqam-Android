@@ -368,10 +368,11 @@ object SqliteSourceSearchEngine {
                     while (cursor.moveToNext()) plan += cursor.getString(detail).orEmpty()
                 }
                 val usesTokenIndex = plan.any { detail ->
-                    Regex(
-                        """\bUSING\s+(?:COVERING\s+)?INDEX\s+idx_name_token_rowid(?:\s|$)""",
-                        RegexOption.IGNORE_CASE
-                    ).containsMatchIn(detail)
+                    detail.contains("USING PRIMARY KEY", ignoreCase = true) ||
+                        Regex(
+                            """\bUSING\s+(?:COVERING\s+)?INDEX\s+idx_name_token_rowid(?:\s|$)""",
+                            RegexOption.IGNORE_CASE
+                        ).containsMatchIn(detail)
                 }
                 require(usesTokenIndex) {
                     "أُوقف البحث لأن فهرس الكلمات المساعد لم يستخدم فهرسه المتوقع."

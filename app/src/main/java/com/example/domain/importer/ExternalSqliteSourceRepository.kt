@@ -795,10 +795,6 @@ class ExternalSqliteSourceRepository(
                         "CREATE INDEX IF NOT EXISTS idx_name_condensed_rowid " +
                             "ON name_row_index(condensed_name COLLATE BINARY, source_rowid)"
                     )
-                    indexDb.execSQL(
-                        "CREATE INDEX IF NOT EXISTS idx_name_token_rowid " +
-                            "ON name_token_index(token COLLATE BINARY, source_rowid)"
-                    )
                 }
             }
             dao.updateNameIndexState(sourceId, "READY", checkpoint, checkpointKey, null)
@@ -852,13 +848,16 @@ class ExternalSqliteSourceRepository(
                 val index = cursor.getColumnIndex("name")
                 while (cursor.moveToNext()) names += cursor.getString(index)
             }
-            val tokenIndexes = mutableSetOf<String>()
-            db.rawQuery("PRAGMA index_list(name_token_index)", null).use { cursor ->
-                val index = cursor.getColumnIndex("name")
-                while (cursor.moveToNext()) tokenIndexes += cursor.getString(index)
+            val tokenPrimaryKey = mutableMapOf<String, Int>()
+            db.rawQuery("PRAGMA table_info(name_token_index)", null).use { cursor ->
+                val columnName = cursor.getColumnIndexOrThrow("name")
+                val primaryKeyOrder = cursor.getColumnIndexOrThrow("pk")
+                while (cursor.moveToNext()) {
+                    tokenPrimaryKey[cursor.getString(columnName)] = cursor.getInt(primaryKeyOrder)
+                }
             }
             names.containsAll(setOf("idx_name_normalized_rowid", "idx_name_condensed_rowid")) &&
-                "idx_name_token_rowid" in tokenIndexes
+                tokenPrimaryKey["token"] == 1 && tokenPrimaryKey["source_rowid"] == 2
         }
     }.getOrDefault(false)
 
