@@ -345,17 +345,81 @@ object SqliteSourceSearchEngine {
             }
         }
 
-        // Token-prefix intersection makes multi-word name lookup independent of word order.
-        // Each term is resolved through the dedicated B-tree; source rows are never scanned.
+        // Build a small set of typo-tolerant token variants from the trigram B-tree.
+        // Candidate generation is bounded and never scans the token dictionary or source DB.
+        val tokenVariants = linkedMapOf<String, List<String>>()
+        if (queryTokens.isNotEmpty()) {
+            FrameworkSQLiteDatabase.openDatabase(
+                sidecarFile.absolutePath, null,
+                FrameworkSQLiteDatabase.OPEN_READONLY or FrameworkSQLiteDatabase.NO_LOCALIZED_COLLATORS
+            ).use { indexDb ->
+                val hasTrigramIndex = indexDb.rawQuery(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='name_token_trigram' LIMIT 1",
+                    null
+                ).use { it.moveToFirst() }
+                queryTokens.forEach { queryToken ->
+                    val variants = linkedSetOf(queryToken)
+                    if (queryToken.length >= 3 && hasTrigramIndex) {
+                        val trigrams = ArabicNormalizer.characterTrigrams(queryToken).toList()
+                        if (trigrams.isNotEmpty()) {
+                            val placeholders = trigrams.joinToString(",") { "?" }
+                            val candidateSql =
+                                "SELECT token, COUNT(*) AS overlap FROM name_token_trigram " +
+                                    "WHERE trigram IN ($placeholders) GROUP BY token " +
+                                    "HAVING COUNT(*) >= 1 ORDER BY overlap DESC, token LIMIT 64"
+                            val candidateArgs = trigrams.toTypedArray()
+                            val plan = mutableListOf<String>()
+                            indexDb.rawQuery("EXPLAIN QUERY PLAN $candidateSql", candidateArgs).use { cursor ->
+                                val detail = cursor.getColumnIndex("detail")
+                                while (cursor.moveToNext()) plan += cursor.getString(detail).orEmpty()
+                            }
+                            val usesTrigramIndex = plan.any { detail ->
+                                detail.contains("SEARCH name_token_trigram USING PRIMARY KEY", ignoreCase = true) ||
+                                    detail.contains("USING PRIMARY KEY (trigram=?", ignoreCase = true)
+                            }
+                            require(usesTrigramIndex) {
+                                "أُوقف البحث التقريبي لأن فهرس الثلاثيات لم يستخدم مفتاحه الأساسي."
+                            }
+                            queryPlans += plan
+                            val ranked = mutableListOf<Pair<String, Double>>()
+                            indexDb.rawQuery(candidateSql, candidateArgs).use { cursor ->
+                                while (cursor.moveToNext()) {
+                                    val candidate = cursor.getString(0).orEmpty()
+                                    val maxLengthDelta = if (queryToken.length <= 5) 1 else 2
+                                    if (kotlin.math.abs(candidate.length - queryToken.length) > maxLengthDelta) continue
+                                    val trigramScore = ArabicNormalizer.trigramSimilarity(queryToken, candidate)
+                                    val editScore = ArabicNormalizer.levenshteinSimilarity(queryToken, candidate)
+                                    if (trigramScore >= 0.30 && editScore >= 0.66) {
+                                        ranked += candidate to (trigramScore * 0.55 + editScore * 0.45)
+                                    }
+                                }
+                            }
+                            ranked.sortedByDescending { it.second }.take(8).forEach { variants += it.first }
+                        }
+                    }
+                    tokenVariants[queryToken] = variants.toList()
+                }
+            }
+        }
+
+        // Intersect per-query-token postings. Each query term may match its exact/prefix
+        // token or one of at most eight high-confidence trigram-derived typo candidates.
         if (queryTokens.isNotEmpty() && candidateKeys.size < limit) {
-            val unionSql = queryTokens.mapIndexed { index, _ ->
-                "SELECT source_rowid, source_key, ${index} AS query_token FROM name_token_index " +
-                    "WHERE token >= ? AND token < ?"
-            }.joinToString(" UNION ALL ")
-            val tokenArgs = queryTokens.flatMap { token ->
-                listOf(token, prefixUpperBound(token)
-                    ?: throw IllegalArgumentException("تعذر إنشاء حد أعلى لكلمة البحث."))
-            }.toTypedArray()
+            val unionParts = mutableListOf<String>()
+            val tokenArgsList = mutableListOf<String>()
+            queryTokens.forEachIndexed { index, queryToken ->
+                tokenVariants[queryToken].orEmpty().forEach { variant ->
+                    val upper = prefixUpperBound(variant)
+                        ?: throw IllegalArgumentException("تعذر إنشاء حد أعلى لكلمة البحث.")
+                    unionParts +=
+                        "SELECT source_rowid, source_key, $index AS query_token FROM name_token_index " +
+                            "WHERE token >= ? AND token < ?"
+                    tokenArgsList += variant
+                    tokenArgsList += upper
+                }
+            }
+            val unionSql = unionParts.joinToString(" UNION ALL ")
+            val tokenArgs = tokenArgsList.toTypedArray()
             val tokenSql = "SELECT source_rowid, source_key FROM ($unionSql) " +
                 "GROUP BY source_rowid, source_key " +
                 "HAVING COUNT(DISTINCT query_token) = ${queryTokens.size} " +
