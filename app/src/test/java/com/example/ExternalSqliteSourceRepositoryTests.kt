@@ -65,4 +65,5 @@ class ExternalSqliteSourceRepositoryTests {
             db.execSQL("CREATE UNIQUE INDEX idx_dictionary_composite ON name_token_dictionary(token, locale)")
             assertEquals(false, ExternalSqliteSourceRepository.hasUniqueTokenDictionaryIndex(db))
         }
-    }}
+    }
+}
