@@ -494,7 +494,12 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
 
     fun loadDatabaseUri(uri: Uri, passphrase: String? = null) {
         viewModelScope.launch(Dispatchers.IO) {
-            cleanupDbTempFile()
+            if (!cleanupDbTempFile()) {
+                _dbState.value = DatabaseImportUiState(
+                    errorMessage = "تعذر تحرير مساحة قاعدة البيانات السابقة؛ لم يبدأ الاستيراد الجديد حتى لا تتراكم الملفات."
+                )
+                return@launch
+            }
             _dbState.value = DatabaseImportUiState(isLoading = true)
             activeDbPassphrase = passphrase
             try {
@@ -748,7 +753,9 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                         )
                     }
                 )
-                cleanupDbTempFile()
+                check(cleanupDbTempFile()) {
+                    "تعذر حذف النسخة المؤقتة من قاعدة البيانات بعد الاستيراد؛ أعد المحاولة لتحرير المساحة."
+                }
                 activeDbPassphrase = null
                 _dbState.value = _dbState.value.copy(
                     isImporting = false,
@@ -789,7 +796,9 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     applyModifications = applyModifications,
                     applyDeletions = applyDeletions
                 )
-                cleanupDbTempFile()
+                check(cleanupDbTempFile()) {
+                    "تعذر حذف النسخة المؤقتة من قاعدة البيانات بعد التحديث؛ أعد المحاولة لتحرير المساحة."
+                }
                 _dbState.value = _dbState.value.copy(
                     isImporting = false,
                     reimportDiff = null,
@@ -806,14 +815,28 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun resetDatabaseImport() {
-        cleanupDbTempFile()
+        if (!cleanupDbTempFile()) {
+            _dbState.value = _dbState.value.copy(
+                errorMessage = "تعذر حذف النسخة المؤقتة؛ لم يتم تصفير حالة الاستيراد حتى لا نفقد مرجع الملف."
+            )
+            return
+        }
         _dbState.value = DatabaseImportUiState()
     }
 
-    private fun cleanupDbTempFile() {
-        stagedDbFile?.let { file -> runCatching { sqliteSourceFileStore.delete(file) } }
-        stagedDbFile = null
-        activeDbSource = null
+    /**
+     * Keep the staged-file reference until deletion is confirmed. Previously a failed
+     * File.delete() was swallowed and the reference cleared, leaving an untracked large DB
+     * copy in app-private storage.
+     */
+    private fun cleanupDbTempFile(): Boolean {
+        val file = stagedDbFile ?: return true
+        val deleted = runCatching { sqliteSourceFileStore.delete(file) }.getOrDefault(false)
+        if (deleted) {
+            stagedDbFile = null
+            if (activeDbSource?.file == file) activeDbSource = null
+        }
+        return deleted
     }
 
     /**
@@ -866,7 +889,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
 
     override fun onCleared() {
         super.onCleared()
-        cleanupDbTempFile()
+        runCatching { cleanupDbTempFile() }
     }
 
     companion object {
