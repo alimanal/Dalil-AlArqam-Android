@@ -57,6 +57,7 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun inspectBackupForRestore(uri: Uri, ownerPin: String, recoveryKey: String) {
+        _uiState.value.restorePreview?.let(backupEngine::disposePreview)
         if (!userAccounts.isAllowed(com.example.security.OwnerPermission.BACKUP_RESTORE)) return
         viewModelScope.launch(Dispatchers.IO) {
             _uiState.value = BackupUiState(isWorking = true)
@@ -82,6 +83,7 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
             _uiState.value = _uiState.value.copy(isWorking = true, error = null)
             try {
                 backupEngine.restoreVerifiedBackup(preview)
+                backupEngine.disposePreview(preview)
                 _uiState.value = BackupUiState(
                     message = "تمت استعادة النسخة الاحتياطية بنجاح (${preview.manifest.entriesCount} سجل)."
                 )
@@ -95,6 +97,7 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun cancelRestorePreview() {
+        backupEngine.disposePreview(_uiState.value.restorePreview)
         _uiState.value = BackupUiState()
     }
 

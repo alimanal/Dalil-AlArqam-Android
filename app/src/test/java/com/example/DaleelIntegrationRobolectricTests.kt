@@ -842,7 +842,8 @@ class DaleelIntegrationRobolectricTests {
 
         val outStream = ByteArrayOutputStream()
         val manifest = backupEngine.createEncryptedBackup(outStream, "654321", recKey)
-        assertEquals(2, manifest.entriesCount)
+        assertEquals(2L, manifest.entriesCount)
+        assertEquals(2, manifest.formatVersion)
         val backupBytes = outStream.toByteArray()
 
         // Wipe DB and verify restore preview & restore
@@ -851,9 +852,49 @@ class DaleelIntegrationRobolectricTests {
         assertEquals(0, db.directoryDao().getAllEntriesSync().size)
 
         val preview = backupEngine.inspectAndVerifyBackup(ByteArrayInputStream(backupBytes), "654321", recKey)
-        assertEquals(2, preview.manifest.entriesCount)
+        assertEquals(2L, preview.manifest.entriesCount)
+        assertTrue(preview.stagedPayloadFile != null)
         backupEngine.restoreVerifiedBackup(preview)
         assertEquals(2, db.directoryDao().getAllEntriesSync().size)
+    }
+
+    @Test
+    fun `streaming backup uses staged JSONL and can be canceled without retaining the temporary file`() = runBlocking {
+        val sourceId = db.importSourceDao().insert(
+            ImportSourceEntity(
+                fileName = "streaming-backup.csv",
+                fileUriHash = "streaming-backup-uri",
+                contentHash = "streaming-backup-hash",
+                sourceType = "CSV",
+                sheetOrTableCount = 1,
+                totalRecordsImported = 2,
+                validPhoneCount = 2,
+                invalidPhoneCount = 0,
+                nameOnlyCount = 0
+            )
+        )
+        val candidates = listOf(
+            ParsedContactCandidate("سجل أرشيف 1", "777123456", "Sheet1", 1, "الهاتف"),
+            ParsedContactCandidate("سجل أرشيف 2", "711654321", "Sheet1", 2, "الهاتف")
+        )
+        val (_, entries) = importEngine.buildPreview(
+            "streaming-backup.csv", "streaming-backup-uri", ImportSourceType.CSV, 1, candidates
+        )
+        db.directoryDao().insertAll(entries.map { it.copy(sourceId = sourceId) })
+
+        val output = ByteArrayOutputStream()
+        val manifest = backupEngine.createEncryptedBackup(output, "654321", "RECOVERY-KEY")
+        assertEquals(2L, manifest.entriesCount)
+        val preview = backupEngine.inspectAndVerifyBackup(
+            ByteArrayInputStream(output.toByteArray()),
+            "654321",
+            "RECOVERY-KEY"
+        )
+        val stagedPath = preview.stagedPayloadFile
+        assertTrue(stagedPath != null)
+        assertTrue(java.io.File(stagedPath!!).isFile)
+        backupEngine.disposePreview(preview)
+        assertFalse(java.io.File(stagedPath).exists())
     }
 
     @Test

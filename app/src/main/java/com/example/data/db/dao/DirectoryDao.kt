@@ -51,6 +51,13 @@ interface DirectoryDao {
     @Query("SELECT * FROM directory_entries ORDER BY id ASC")
     suspend fun getAllEntriesSync(): List<DirectoryEntryEntity>
 
+    @Query("SELECT COALESCE(MAX(id), 0) FROM directory_entries")
+    suspend fun getMaxEntryIdSync(): Long
+
+    /** Keyset page used by streaming backup; avoids OFFSET scans and full-table materialization. */
+    @Query("SELECT * FROM directory_entries WHERE id > :afterId AND id <= :maxId ORDER BY id ASC LIMIT :limit")
+    suspend fun getEntriesAfterId(afterId: Long, maxId: Long, limit: Int): List<DirectoryEntryEntity>
+
     /** Exact duplicate candidates for a bounded import-preview batch. */
     @RawQuery(observedEntities = [DirectoryEntryEntity::class])
     suspend fun findExistingIdentityCandidates(query: SupportSQLiteQuery): List<DirectoryEntryEntity>
