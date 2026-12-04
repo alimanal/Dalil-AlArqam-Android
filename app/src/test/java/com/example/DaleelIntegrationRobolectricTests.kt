@@ -540,6 +540,78 @@ class DaleelIntegrationRobolectricTests {
     }
 
     @Test
+    fun `SQLite text stored as UTF8 and UTF16 BLOB is preserved without dropping values`() {
+        val sourceFile = tempFolder.newFile("sqlite_text_blobs.db")
+        SQLiteDatabase.openOrCreateDatabase(sourceFile, null).use { external ->
+            external.execSQL("CREATE TABLE contacts (id INTEGER PRIMARY KEY, full_name TEXT, phone_number BLOB)")
+            val insert = external.compileStatement(
+                "INSERT INTO contacts (full_name, phone_number) VALUES (?, ?)"
+            )
+            try {
+                insert.bindString(1, "اسم عربي")
+                insert.bindBlob(2, "777123456".toByteArray(Charsets.UTF_8))
+                insert.executeInsert()
+
+                insert.clearBindings()
+                insert.bindString(1, "اسم يونيكود")
+                val utf16 = byteArrayOf(0xFF.toByte(), 0xFE.toByte()) +
+                    "711654321".toByteArray(Charsets.UTF_16LE)
+                insert.bindBlob(2, utf16)
+                insert.executeInsert()
+            } finally {
+                insert.close()
+            }
+        }
+
+        val tables = SqliteDbImporter.inspectDatabase(sourceFile)
+        val mapping = SqliteMappingConfig(
+            joinMode = SqliteJoinMode.SINGLE_TABLE,
+            namesTable = "contacts",
+            nameColumn = "full_name",
+            phonesTable = "contacts",
+            phoneColumns = listOf("phone_number")
+        )
+        val candidates = SqliteDbImporter.extractCandidates(sourceFile, tables, mapping)
+        assertEquals(2, candidates.size)
+        assertEquals("777123456", candidates[0].rawPhone)
+        assertEquals("711654321", candidates[1].rawPhone)
+    }
+
+    @Test
+    fun `SQLite importer rejects arbitrary binary BLOB instead of silently discarding it`() {
+        val sourceFile = tempFolder.newFile("sqlite_binary_blob.db")
+        SQLiteDatabase.openOrCreateDatabase(sourceFile, null).use { external ->
+            external.execSQL("CREATE TABLE contacts (id INTEGER PRIMARY KEY, full_name TEXT, phone_number BLOB)")
+            val insert = external.compileStatement(
+                "INSERT INTO contacts (full_name, phone_number) VALUES (?, ?)"
+            )
+            try {
+                insert.bindString(1, "اسم")
+                insert.bindBlob(2, byteArrayOf(0x00, 0xFF.toByte(), 0x01))
+                insert.executeInsert()
+            } finally {
+                insert.close()
+            }
+        }
+
+        val tables = SqliteDbImporter.inspectDatabase(sourceFile)
+        val mapping = SqliteMappingConfig(
+            joinMode = SqliteJoinMode.SINGLE_TABLE,
+            namesTable = "contacts",
+            nameColumn = "full_name",
+            phonesTable = "contacts",
+            phoneColumns = listOf("phone_number")
+        )
+        var rejected = false
+        try {
+            SqliteDbImporter.extractCandidates(sourceFile, tables, mapping)
+        } catch (error: SqliteDbInspectionException) {
+            rejected = error.message.orEmpty().contains("تجنب فقد")
+        }
+        assertTrue("Binary BLOB must be reported rather than imported as an empty phone", rejected)
+    }
+
+    @Test
     fun `prepared entry import reuses statements for full and final partial batches`() = runBlocking {
         val expectedRecords = 101 // 48 + 48 + 5: exercises statement reuse and the final partial batch.
         val candidates = (1..expectedRecords).map { index ->

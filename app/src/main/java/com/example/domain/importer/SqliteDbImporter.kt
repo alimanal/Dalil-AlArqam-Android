@@ -3,6 +3,9 @@ package com.example.domain.importer
 import android.database.sqlite.SQLiteDatabase
 import net.zetetic.database.sqlcipher.SQLiteDatabase as CipherSQLiteDatabase
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
+import java.nio.charset.StandardCharsets
 
 import kotlinx.coroutines.ensureActive
 import kotlin.coroutines.coroutineContext
@@ -633,8 +636,63 @@ object SqliteDbImporter {
             android.database.Cursor.FIELD_TYPE_NULL -> ""
             // Cursor.getString preserves SQLite's textual rendering of INTEGER/REAL values
             // (including a stored REAL such as 2.0); do not silently coerce it to 2.
-            android.database.Cursor.FIELD_TYPE_BLOB -> ""
+            android.database.Cursor.FIELD_TYPE_BLOB ->
+                decodeTextBlob(cursor.getBlob(index), cursor.getColumnName(index))
             else -> cursor.getString(index).orEmpty()
+        }
+    }
+
+    /**
+     * Some legacy contact databases store text columns with SQLite's BLOB storage class.
+     * Decode recognized UTF encodings strictly. Arbitrary binary data must fail explicitly;
+     * silently replacing a phone/name with an empty string would lose source information.
+     */
+    private fun decodeTextBlob(bytes: ByteArray, columnName: String): String {
+        if (bytes.isEmpty()) return ""
+        val charset: java.nio.charset.Charset
+        val offset: Int
+        when {
+            bytes.size >= 3 &&
+                bytes[0] == 0xEF.toByte() &&
+                bytes[1] == 0xBB.toByte() &&
+                bytes[2] == 0xBF.toByte() -> {
+                charset = StandardCharsets.UTF_8
+                offset = 3
+            }
+            bytes.size >= 2 &&
+                bytes[0] == 0xFF.toByte() &&
+                bytes[1] == 0xFE.toByte() -> {
+                charset = StandardCharsets.UTF_16LE
+                offset = 2
+            }
+            bytes.size >= 2 &&
+                bytes[0] == 0xFE.toByte() &&
+                bytes[1] == 0xFF.toByte() -> {
+                charset = StandardCharsets.UTF_16BE
+                offset = 2
+            }
+            else -> {
+                charset = StandardCharsets.UTF_8
+                offset = 0
+            }
+        }
+
+        return try {
+            val decoded = charset.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes, offset, bytes.size - offset))
+                .toString()
+            require('\u0000' !in decoded) {
+                "contains embedded NUL characters"
+            }
+            decoded
+        } catch (error: Exception) {
+            throw SqliteDbInspectionException(
+                "عمود '$columnName' يحتوي قيمة BLOB ليست نص UTF-8 أو UTF-16 صالحًا؛ " +
+                    "أوقفنا الاستيراد لتجنب فقد الاسم أو الرقم.",
+                false
+            )
         }
     }
 }
