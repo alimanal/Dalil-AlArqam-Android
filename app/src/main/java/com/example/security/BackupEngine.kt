@@ -24,13 +24,16 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.io.InputStreamReader
 import java.io.OutputStream
 import java.io.OutputStreamWriter
+import java.security.DigestOutputStream
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 import javax.crypto.Cipher
+import javax.crypto.CipherInputStream
 import javax.crypto.CipherOutputStream
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -119,7 +122,9 @@ data class BackupPreviewResult(
     val manifest: BackupManifest,
     /** Populated for legacy V1 backups. V2 keeps records in a private staged file. */
     val payload: BackupPayload,
-    val stagedPayloadFile: String? = null
+    val stagedPayloadFile: String? = null,
+    /** Ephemeral key for the encrypted, app-private verified staging file. */
+    val stagedPayloadKey: ByteArray? = null
 )
 
 class BackupEngine(
@@ -136,9 +141,9 @@ class BackupEngine(
     private val rng = SecureRandom()
 
     /**
-     * V2 writes one small JSON record per line, gzip-compresses it to an app-private temporary
-     * file, hashes the compressed stream, then encrypts it with AES-GCM without materializing
-     * the archive payload in memory. V1 inspection remains supported below.
+     * V2 serializes one record per line, compresses and hashes the compressed stream,
+     * then encrypts it directly into a temporary ciphertext file. Plain contact data
+     * never lands in an unencrypted temporary archive.
      */
     suspend fun createEncryptedBackup(
         outputStream: OutputStream,
@@ -147,50 +152,47 @@ class BackupEngine(
     ): BackupManifest {
         requireBackupPermission()
         cleanupStaleBackupTemps()
-        val compressedFile = createTempBackupFile(".payload.gz")
+        val encryptedPayloadFile = createTempBackupFile(".payload.enc")
+        val salt = ByteArray(32).also(rng::nextBytes)
+        val (manifestKey, payloadKey) = deriveBackupKeys(ownerPin, recoveryKey, salt)
+        val payloadIv = ByteArray(GCM_IV_BYTES).also(rng::nextBytes)
         try {
             val sources = database.importSourceDao().getAllSync().map {
                 BackupSourceDto(
-                    id = it.id,
-                    fileName = it.fileName,
-                    fileUriHash = it.fileUriHash,
-                    contentHash = it.contentHash,
-                    sourceType = it.sourceType,
+                    id = it.id, fileName = it.fileName, fileUriHash = it.fileUriHash,
+                    contentHash = it.contentHash, sourceType = it.sourceType,
                     sheetOrTableCount = it.sheetOrTableCount,
                     totalRecordsImported = it.totalRecordsImported,
                     validPhoneCount = it.validPhoneCount,
                     invalidPhoneCount = it.invalidPhoneCount,
                     nameOnlyCount = it.nameOnlyCount,
-                    importedAt = it.importedAt,
-                    lastReimportedAt = it.lastReimportedAt
+                    importedAt = it.importedAt, lastReimportedAt = it.lastReimportedAt
                 )
             }
             val categories = database.categoryDao().getAllSync().map {
-                BackupCategoryDto(
-                    id = it.id,
-                    name = it.name,
-                    colorHex = it.colorHex,
-                    iconName = it.iconName,
-                    isDefault = it.isDefault,
-                    createdAt = it.createdAt
-                )
+                BackupCategoryDto(it.id, it.name, it.colorHex, it.iconName, it.isDefault, it.createdAt)
             }
             val exceptions = database.exceptionDao().getAllSync().map {
                 BackupExceptionDto(
-                    id = it.id,
-                    rawPhone = it.rawPhone,
-                    normalizedPhone = it.normalizedPhone,
-                    label = it.label,
-                    suppressCallerPopup = it.suppressCallerPopup,
-                    createdAt = it.createdAt
+                    it.id, it.rawPhone, it.normalizedPhone, it.label,
+                    it.suppressCallerPopup, it.createdAt
+                )
+            }
+            val maxEntryId = database.directoryDao().getMaxEntryIdSync()
+            var entriesCount = 0L
+            val digest = MessageDigest.getInstance("SHA-256")
+            val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
+                init(
+                    Cipher.ENCRYPT_MODE,
+                    SecretKeySpec(payloadKey, "AES"),
+                    GCMParameterSpec(GCM_TAG_BITS, payloadIv)
                 )
             }
 
-            val entriesMaxId = database.directoryDao().getMaxEntryIdSync()
-            var entriesCount = 0L
-            FileOutputStream(compressedFile).use { rawOutput ->
-                val bufferedOutput = BufferedOutputStream(rawOutput, IO_BUFFER_SIZE)
-                val gzipOutput = GZIPOutputStream(bufferedOutput, IO_BUFFER_SIZE)
+            FileOutputStream(encryptedPayloadFile).use { fileOutput ->
+                val cipherOutput = CipherOutputStream(BufferedOutputStream(fileOutput, IO_BUFFER_SIZE), cipher)
+                val digestOutput = DigestOutputStream(cipherOutput, digest)
+                val gzipOutput = GZIPOutputStream(digestOutput, IO_BUFFER_SIZE)
                 BufferedWriter(OutputStreamWriter(gzipOutput, Charsets.UTF_8), IO_BUFFER_SIZE).use { writer ->
                     sources.forEach { writeRecord(writer, RECORD_SOURCE, json.encodeToString(it)) }
                     categories.forEach { writeRecord(writer, RECORD_CATEGORY, json.encodeToString(it)) }
@@ -200,9 +202,7 @@ class BackupEngine(
                     while (true) {
                         currentCoroutineContext().ensureActive()
                         val page = database.directoryDao().getEntriesAfterId(
-                            afterId = afterId,
-                            maxId = entriesMaxId,
-                            limit = BACKUP_ENTRY_BATCH_SIZE
+                            afterId = afterId, maxId = maxEntryId, limit = BACKUP_ENTRY_BATCH_SIZE
                         )
                         if (page.isEmpty()) break
                         for (entry in page) {
@@ -223,22 +223,11 @@ class BackupEngine(
                 entriesCount = entriesCount,
                 categoriesCount = categories.size.toLong(),
                 exceptionsCount = exceptions.size.toLong(),
-                payloadSha256Hex = sha256File(compressedFile)
+                payloadSha256Hex = digest.digest().toHex()
             )
-            val manifestBytes = json.encodeToString(manifest).toByteArray(Charsets.UTF_8)
-            val salt = ByteArray(32).also(rng::nextBytes)
-            val (manifestKey, payloadKey) = deriveBackupKeys(ownerPin, recoveryKey, salt)
-            val encryptedManifest = SecurityManager.aesGcmEncrypt(manifestKey, manifestBytes)
-
-            val payloadIv = ByteArray(GCM_IV_BYTES).also(rng::nextBytes)
-            val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
-                init(
-                    Cipher.ENCRYPT_MODE,
-                    SecretKeySpec(payloadKey, "AES"),
-                    GCMParameterSpec(GCM_TAG_BITS, payloadIv)
-                )
-            }
-
+            val encryptedManifest = SecurityManager.aesGcmEncrypt(
+                manifestKey, json.encodeToString(manifest).toByteArray(Charsets.UTF_8)
+            )
             val dataOutput = DataOutputStream(outputStream)
             dataOutput.write(MAGIC_HEADER)
             dataOutput.writeByte(FORMAT_VERSION)
@@ -246,14 +235,13 @@ class BackupEngine(
             dataOutput.writeInt(encryptedManifest.size)
             dataOutput.write(encryptedManifest)
             dataOutput.write(payloadIv)
-            CipherOutputStream(dataOutput, cipher).use { encryptedOutput ->
-                FileInputStream(compressedFile).use { compressedInput ->
-                    compressedInput.copyTo(encryptedOutput, IO_BUFFER_SIZE)
-                }
-            }
+            FileInputStream(encryptedPayloadFile).use { it.copyTo(dataOutput, IO_BUFFER_SIZE) }
+            dataOutput.flush()
             return manifest
         } finally {
-            compressedFile.delete()
+            encryptedPayloadFile.delete()
+            manifestKey.fill(0)
+            payloadKey.fill(0)
         }
     }
 
@@ -332,77 +320,120 @@ class BackupEngine(
     ): BackupPreviewResult {
         val payloadIv = ByteArray(GCM_IV_BYTES)
         dis.readFully(payloadIv)
-        val compressedFile = createTempBackupFile(".verify.gz")
-        val payloadFile = createTempBackupFile(".verified.jsonl")
+        val stagedFile = createTempBackupFile(".verified.enc")
+        var stagedKey: ByteArray? = null
         try {
-            decryptPayloadToFile(dis, payloadKey, payloadIv, compressedFile)
-            require(sha256File(compressedFile) == manifest.payloadSha256Hex) {
-                "فشل التحقق من بصمة SHA-256 لبيانات النسخة"
-            }
-            GZIPInputStream(BufferedInputStream(FileInputStream(compressedFile), IO_BUFFER_SIZE), IO_BUFFER_SIZE).use { gzip ->
-                FileOutputStream(payloadFile).use { output ->
-                    gzip.copyTo(output, IO_BUFFER_SIZE)
-                    output.fd.sync()
-                }
-            }
-            validateStreamingPayload(payloadFile, manifest)
+            stagedKey = decryptPayloadToEncryptedStage(
+                input = dis, payloadKey = payloadKey, payloadIv = payloadIv,
+                destination = stagedFile, expectedHash = manifest.payloadSha256Hex
+            )
+            validateStreamingPayload(stagedFile, stagedKey, manifest)
             return BackupPreviewResult(
                 manifest = manifest,
                 payload = BackupPayload(emptyList(), emptyList(), emptyList(), emptyList()),
-                stagedPayloadFile = payloadFile.absolutePath
+                stagedPayloadFile = stagedFile.absolutePath,
+                stagedPayloadKey = stagedKey
             )
         } catch (error: Throwable) {
-            payloadFile.delete()
+            stagedKey?.fill(0)
+            stagedFile.delete()
             throw error
         } finally {
-            compressedFile.delete()
+            payloadKey.fill(0)
         }
     }
 
-    private fun decryptPayloadToFile(
+    /**
+     * Authenticates the backup while re-encrypting compressed bytes under an ephemeral key.
+     * The staged file contains only IV+ciphertext+GCM tag, never plaintext contact data.
+     */
+    private fun decryptPayloadToEncryptedStage(
         input: InputStream,
         payloadKey: ByteArray,
         payloadIv: ByteArray,
-        destination: File
-    ) {
-        val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
-            init(
-                Cipher.DECRYPT_MODE,
-                SecretKeySpec(payloadKey, "AES"),
-                GCMParameterSpec(GCM_TAG_BITS, payloadIv)
-            )
+        destination: File,
+        expectedHash: String
+    ): ByteArray {
+        val sourceCipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
+            init(Cipher.DECRYPT_MODE, SecretKeySpec(payloadKey, "AES"), GCMParameterSpec(GCM_TAG_BITS, payloadIv))
         }
+        val stageKey = ByteArray(32).also(rng::nextBytes)
+        val stageIv = ByteArray(GCM_IV_BYTES).also(rng::nextBytes)
+        val stageCipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
+            init(Cipher.ENCRYPT_MODE, SecretKeySpec(stageKey, "AES"), GCMParameterSpec(GCM_TAG_BITS, stageIv))
+        }
+        val digest = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(IO_BUFFER_SIZE)
-        FileOutputStream(destination).use { output ->
-            while (true) {
-                val read = input.read(buffer)
-                if (read < 0) break
-                if (read == 0) continue
-                val plain = cipher.update(buffer, 0, read)
-                if (plain != null && plain.isNotEmpty()) output.write(plain)
+        try {
+            FileOutputStream(destination).use { fileOutput ->
+                fileOutput.write(stageIv)
+                val stageOutput = CipherOutputStream(
+                    BufferedOutputStream(fileOutput, IO_BUFFER_SIZE), stageCipher
+                )
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    if (read == 0) continue
+                    val compressed = sourceCipher.update(buffer, 0, read)
+                    if (compressed != null && compressed.isNotEmpty()) {
+                        digest.update(compressed)
+                        stageOutput.write(compressed)
+                    }
+                }
+                val finalCompressed = try {
+                    sourceCipher.doFinal()
+                } catch (_: Exception) {
+                    throw SecurityException("فشل التحقق من مصادقة AES-GCM؛ النسخة تالفة أو تم تعديلها")
+                }
+                if (finalCompressed.isNotEmpty()) {
+                    digest.update(finalCompressed)
+                    stageOutput.write(finalCompressed)
+                }
+                require(digest.digest().toHex() == expectedHash) {
+                    "فشل التحقق من بصمة SHA-256 لبيانات النسخة"
+                }
+                stageOutput.close()
             }
-            val finalBytes = try {
-                cipher.doFinal()
-            } catch (_: Exception) {
-                throw SecurityException("فشل التحقق من مصادقة AES-GCM؛ النسخة تالفة أو تم تعديلها")
-            }
-            if (finalBytes.isNotEmpty()) output.write(finalBytes)
-            output.fd.sync()
+            return stageKey
+        } catch (error: Throwable) {
+            stageKey.fill(0)
+            destination.delete()
+            throw error
         }
     }
 
-    private fun validateStreamingPayload(file: File, manifest: BackupManifest) {
+    private fun openStagedPayloadReader(file: File, stageKey: ByteArray): BufferedReader {
+        val fileInput = BufferedInputStream(FileInputStream(file), IO_BUFFER_SIZE)
+        val stageIv = ByteArray(GCM_IV_BYTES)
+        var offset = 0
+        while (offset < stageIv.size) {
+            val read = fileInput.read(stageIv, offset, stageIv.size - offset)
+            if (read < 0) throw IllegalArgumentException("ملف الأرشيف المرحلي غير مكتمل")
+            if (read == 0) continue
+            offset += read
+        }
+        val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
+            init(Cipher.DECRYPT_MODE, SecretKeySpec(stageKey, "AES"), GCMParameterSpec(GCM_TAG_BITS, stageIv))
+        }
+        val decrypted = CipherInputStream(fileInput, cipher)
+        val gzip = GZIPInputStream(BufferedInputStream(decrypted, IO_BUFFER_SIZE), IO_BUFFER_SIZE)
+        return BufferedReader(InputStreamReader(gzip, Charsets.UTF_8), IO_BUFFER_SIZE)
+    }
+
+    private fun validateStreamingPayload(file: File, stageKey: ByteArray, manifest: BackupManifest) {
         var sources = 0L
         var categories = 0L
         var entries = 0L
         var exceptions = 0L
-        BufferedReader(FileInputStream(file).bufferedReader(Charsets.UTF_8), IO_BUFFER_SIZE).use { reader ->
+        openStagedPayloadReader(file, stageKey).use { reader ->
             while (true) {
                 val line = reader.readLine() ?: break
                 require(line.length <= MAX_BACKUP_RECORD_LINE_CHARS) {
                     "يوجد سجل أكبر من الحجم المسموح في النسخة الاحتياطية"
                 }
-                require(line.length >= 3 && line[1] == '\t') { "سطر بيانات غير صالح في النسخة الاحتياطية" }
+                require(line.length >= 3 && line[1] == '\t') {
+                    "سطر بيانات غير صالح في النسخة الاحتياطية"
+                }
                 val recordJson = line.substring(2)
                 when (line[0]) {
                     RECORD_SOURCE -> { json.decodeFromString<BackupSourceDto>(recordJson); sources++ }
@@ -476,6 +507,8 @@ class BackupEngine(
 
     private suspend fun restoreStreamingPayload(preview: BackupPreviewResult, file: File) {
         require(file.isFile) { "ملف الاستعادة المرحلي غير موجود؛ أعد فحص النسخة الاحتياطية" }
+        val stageKey = preview.stagedPayloadKey
+            ?: throw IllegalStateException("مفتاح ملف الاستعادة المؤقت غير متاح؛ أعد فحص النسخة الاحتياطية")
         var entriesRestored = 0L
         var sourcesRestored = 0L
         var categoriesRestored = 0L
@@ -486,13 +519,11 @@ class BackupEngine(
             database.importSourceDao().deleteAll()
             database.categoryDao().deleteAll()
             database.exceptionDao().deleteAll()
-
             val sourceIdMap = HashMap<Long, Long>()
             val categoryIdMap = HashMap<Long, Long>()
             val entryBatch = ArrayList<DirectoryEntryEntity>(RESTORE_BATCH_SIZE)
             val exceptionBatch = ArrayList<ExceptionNumberEntity>(RESTORE_BATCH_SIZE)
-
-            BufferedReader(FileInputStream(file).bufferedReader(Charsets.UTF_8), IO_BUFFER_SIZE).use { reader ->
+            openStagedPayloadReader(file, stageKey).use { reader ->
                 while (true) {
                     currentCoroutineContext().ensureActive()
                     val line = reader.readLine() ?: break
@@ -510,10 +541,8 @@ class BackupEngine(
                             val category = json.decodeFromString<BackupCategoryDto>(recordJson)
                             categoryIdMap[category.id] = database.categoryDao().insert(
                                 CategoryEntity(
-                                    name = category.name,
-                                    colorHex = category.colorHex,
-                                    iconName = category.iconName,
-                                    isDefault = category.isDefault,
+                                    name = category.name, colorHex = category.colorHex,
+                                    iconName = category.iconName, isDefault = category.isDefault,
                                     createdAt = category.createdAt
                                 )
                             )
@@ -521,9 +550,9 @@ class BackupEngine(
                         }
                         RECORD_ENTRY -> {
                             val entry = json.decodeFromString<BackupEntryDto>(recordJson)
-                            val mappedSourceId = sourceIdMap[entry.sourceId]
+                            val sourceId = sourceIdMap[entry.sourceId]
                                 ?: throw IllegalArgumentException("سجل مرتبط بمصدر غير موجود في النسخة")
-                            entryBatch += entry.toEntity(mappedSourceId, categoryIdMap[entry.categoryId])
+                            entryBatch += entry.toEntity(sourceId, categoryIdMap[entry.categoryId])
                             if (entryBatch.size >= RESTORE_BATCH_SIZE) {
                                 requireBackupPermission()
                                 currentCoroutineContext().ensureActive()
@@ -533,8 +562,8 @@ class BackupEngine(
                             }
                         }
                         RECORD_EXCEPTION -> {
-                            val exception = json.decodeFromString<BackupExceptionDto>(recordJson)
-                            exceptionBatch += exception.toEntity()
+                            val item = json.decodeFromString<BackupExceptionDto>(recordJson)
+                            exceptionBatch += item.toEntity()
                             if (exceptionBatch.size >= RESTORE_BATCH_SIZE) {
                                 requireBackupPermission()
                                 currentCoroutineContext().ensureActive()
@@ -563,11 +592,12 @@ class BackupEngine(
             require(exceptionsRestored == preview.manifest.exceptionsCount) { "عدد الاستثناءات المستعادة غير مكتمل" }
             requireBackupPermission()
         }
-        file.delete()
+        disposePreview(preview)
     }
 
     fun disposePreview(preview: BackupPreviewResult?) {
         preview?.stagedPayloadFile?.let { path -> runCatching { File(path).delete() } }
+        preview?.stagedPayloadKey?.fill(0)
     }
 
     private fun cleanupStaleBackupTemps() {
@@ -617,6 +647,9 @@ class BackupEngine(
 
     private fun sha256(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).toHex()
+
+    private fun ByteArray.toHex(): String =
+        joinToString(separator = "") { byte -> "%02x".format(byte.toInt() and 0xff) }
 
     private fun gzipDecompress(compressed: ByteArray): ByteArray =
         GZIPInputStream(ByteArrayInputStream(compressed)).use { it.readBytes() }
