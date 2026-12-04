@@ -451,7 +451,8 @@ class ImportEngine(
     private fun insertDirectoryEntriesBulk(
         db: SupportSQLiteDatabase,
         entities: List<DirectoryEntryEntity>,
-        reusableStatements: MutableMap<Int, SupportSQLiteStatement>? = null
+        reusableStatements: MutableMap<Int, SupportSQLiteStatement>? = null,
+        sourceIdOverride: Long? = null
     ) {
         if (entities.isEmpty()) return
         require(entities.size <= SQLITE_MULTI_ROW_INSERT_SIZE)
@@ -469,7 +470,7 @@ class ImportEngine(
         try {
             var parameter = 1
             entities.forEach { entity ->
-                statement.bindLong(parameter++, entity.sourceId)
+                statement.bindLong(parameter++, sourceIdOverride ?: entity.sourceId)
                 statement.bindString(parameter++, entity.rawName)
                 statement.bindString(parameter++, entity.normalizedName)
                 statement.bindString(parameter++, entity.condensedName)
@@ -618,11 +619,16 @@ class ImportEngine(
                     if (cancelFlag.get()) throw CancellationException("تم إلغاء الاستيراد والتراجع الكامل")
                     coroutineContext.ensureActive()
 
-                    val boundChunk = chunk.map { it.copy(sourceId = sourceId) }
-                    boundChunk.chunked(SQLITE_MULTI_ROW_INSERT_SIZE).forEach { insertChunk ->
-                        insertDirectoryEntriesBulk(writableDb, insertChunk)
+                    // Bind the transaction's source ID directly; avoid copying every
+                    // entity in every chunk solely to replace its sourceId.
+                    chunk.chunked(SQLITE_MULTI_ROW_INSERT_SIZE).forEach { insertChunk ->
+                        insertDirectoryEntriesBulk(
+                            db = writableDb,
+                            entities = insertChunk,
+                            sourceIdOverride = sourceId
+                        )
                     }
-                    processed += boundChunk.size
+                    processed += chunk.size
                     onProgress(processed, total)
                 }
             } finally {
