@@ -282,7 +282,8 @@ class ExternalSqliteSourceRepository(
                     mode = SqliteSourceSearchEngine.MatchMode.PREFIX,
                     pageSize = (limit - matches.size).coerceIn(1, 250),
                     passphrase = passphrase,
-                    requireIndex = true
+                    requireIndex = true,
+                    matchColumn = source.nameColumn
                 )
                 page.rows.forEach { row ->
                     matches += ExternalNameMatch(
