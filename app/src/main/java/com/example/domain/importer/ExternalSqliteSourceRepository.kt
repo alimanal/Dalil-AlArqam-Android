@@ -468,12 +468,25 @@ class ExternalSqliteSourceRepository(
         val sourceFile = File(source.filePath)
         val indexes = SqliteSourceSearchEngine.inspectIndexes(sourceFile, source.tableName, unlockedPassphrases[sourceId])
         val hasPhoneIndex = indexes.any { it.columns.firstOrNull() == source.phoneColumn }
-        if (hasPhoneIndex) {
-            refreshSourceStatistics(sourceId)
-            val latest = dao.getById(sourceId) ?: source
-            dao.updateIndexingState(sourceId, "READY", latest.lastIndexedRowId, latest.lastIndexedKey, null)
-        } else {
-            buildAuxiliaryIndex(sourceId)
+        val phoneSidecar = auxiliaryIndexFile(sourceId)
+        val hasValidPhoneSidecar = phoneSidecar.isFile && sidecarHasSourceKey(phoneSidecar)
+        when {
+            hasValidPhoneSidecar -> {
+                if (source.indexingState != "AUXILIARY_READY") {
+                    dao.updateIndexingState(
+                        sourceId, "AUXILIARY_READY", source.lastIndexedRowId,
+                        source.lastIndexedKey, null
+                    )
+                }
+            }
+            !hasPhoneIndex || source.indexingState in setOf(
+                "INDEX_REQUIRED", "AUXILIARY_INDEXING", "AUXILIARY_FAILED", "AUXILIARY_READY"
+            ) -> buildAuxiliaryIndex(sourceId)
+            else -> {
+                refreshSourceStatistics(sourceId)
+                val latest = dao.getById(sourceId) ?: source
+                dao.updateIndexingState(sourceId, "READY", latest.lastIndexedRowId, latest.lastIndexedKey, null)
+            }
         }
 
         val latest = dao.getById(sourceId) ?: source
@@ -864,8 +877,16 @@ class ExternalSqliteSourceRepository(
             val schemaVersion = db.rawQuery(
                 "SELECT schema_version FROM index_meta WHERE id = 1", null
             ).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else -1 }
+            val hasLookupIndex = db.rawQuery("PRAGMA index_list(phone_row_index)", null).use { cursor ->
+                val nameIndex = cursor.getColumnIndex("name")
+                var found = false
+                while (cursor.moveToNext()) {
+                    if (cursor.getString(nameIndex) == "idx_phone_row_index_phone_rowid") found = true
+                }
+                found
+            }
             hasPhone && hasSourceKey && sourceRowIdIsPrimaryKey &&
-                schemaVersion == AUXILIARY_INDEX_SCHEMA_VERSION &&
+                schemaVersion == AUXILIARY_INDEX_SCHEMA_VERSION && hasLookupIndex &&
                 !createSql.contains("WITHOUT ROWID", ignoreCase = true)
         }
     }.getOrDefault(false)
