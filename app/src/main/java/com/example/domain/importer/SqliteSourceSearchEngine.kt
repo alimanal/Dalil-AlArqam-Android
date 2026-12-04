@@ -74,6 +74,7 @@ object SqliteSourceSearchEngine {
     data class IndexBuildRow(
         val rowId: Long,
         val phoneValue: String?,
+        val nameValue: String?,
         /** Opaque, lossless-enough textual primary-key token used for resumable sidecar scans. */
         val sourceKey: String
     )
@@ -125,12 +126,12 @@ object SqliteSourceSearchEngine {
                 val rowId = spec.rowIdExpression!!
                 val where = if (afterRowId == null) "" else " WHERE $rowId > ?"
                 val args = if (afterRowId == null) null else arrayOf(afterRowId.toString())
-                val sql = "SELECT $rowId AS __daleel_rowid, $value FROM $table$where ORDER BY $rowId LIMIT $pageSize"
+                val sql = "SELECT $rowId AS __daleel_rowid, $name, $value FROM $table$where ORDER BY $rowId LIMIT $pageSize"
                 reader.query(sql, args).use { cursor ->
                     val rowIndex = cursor.getColumnIndexOrThrow("__daleel_rowid")
                     while (cursor.moveToNext()) {
                         val id = cursor.getLong(rowIndex)
-                        rows += IndexBuildRow(id, if (cursor.isNull(1)) null else cursor.getString(1), "r:$id")
+                        rows += IndexBuildRow(id, if (cursor.isNull(2)) null else cursor.getString(2), if (cursor.isNull(1)) null else cursor.getString(1), "r:$id")
                     }
                 }
                 return rows
@@ -144,7 +145,7 @@ object SqliteSourceSearchEngine {
             val where = if (afterValues == null) "" else
                 " WHERE " + SqliteSourceSearchEngine.keysetPredicate(columns)
             val args = afterValues?.let { SqliteSourceSearchEngine.keysetArguments(it) }
-            val projection = (columns + value).joinToString(", ")
+            val projection = (columns + name + value).joinToString(", ")
             val sql = "SELECT $projection FROM $table$where ORDER BY ${columns.joinToString(", ")} LIMIT $pageSize"
             reader.query(sql, args).use { cursor ->
                 var sequence = afterRowId ?: 0L
@@ -155,6 +156,7 @@ object SqliteSourceSearchEngine {
                     sequence++
                     rows += IndexBuildRow(
                         sequence,
+                        if (cursor.isNull(columns.size + 1)) null else cursor.getString(columns.size + 1),
                         if (cursor.isNull(columns.size)) null else cursor.getString(columns.size),
                         SqliteSourceSearchEngine.encodeSourceKey(keyValues)
                     )
