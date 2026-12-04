@@ -1,6 +1,5 @@
 package com.example
 
-import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import com.example.domain.importer.SqliteSourceSearchEngine
 import java.io.File
@@ -42,27 +41,35 @@ class SqliteScaleBenchmarkTests {
                     "CREATE TABLE contacts (" +
                         "id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL)"
                 )
-                var inserted = 0L
-                while (inserted < rowCount) {
-                    source.beginTransaction()
-                    try {
-                        val end = minOf(inserted + INSERT_BATCH_SIZE, rowCount)
-                        while (inserted < end) {
-                            val values = ContentValues().apply {
-                                put("name", "Name-${inserted % 1000L}")
-                                put(
-                                    "phone",
+                // Reuse one compiled statement: the benchmark should measure SQLite's
+                // bulk-write path, not allocate 20 million ContentValues objects.
+                val insert = source.compileStatement(
+                    "INSERT INTO contacts(name, phone) VALUES (?, ?)"
+                )
+                try {
+                    var inserted = 0L
+                    while (inserted < rowCount) {
+                        source.beginTransaction()
+                        try {
+                            val end = minOf(inserted + INSERT_BATCH_SIZE, rowCount)
+                            while (inserted < end) {
+                                insert.clearBindings()
+                                insert.bindString(1, "Name-${inserted % 1000L}")
+                                insert.bindString(
+                                    2,
                                     if (inserted % 10L == 0L) TARGET_PHONE
                                     else "778" + (inserted % 1_000_000L).toString().padStart(6, '0')
                                 )
+                                insert.executeInsert()
+                                inserted++
                             }
-                            source.insertOrThrow("contacts", null, values)
-                            inserted++
+                            source.setTransactionSuccessful()
+                        } finally {
+                            source.endTransaction()
                         }
-                        source.setTransactionSuccessful()
-                    } finally {
-                        source.endTransaction()
                     }
+                } finally {
+                    insert.close()
                 }
             }
             val createMillis = elapsedMillis(createStarted)
