@@ -47,6 +47,21 @@ class DaleelEngineUnitTests {
     }
 
     @Test
+    fun `arabic fuzzy token primitives rank likely typos and reject short tokens`() {
+        val query = ArabicNormalizer.normalize("أحمد")
+        val typo = ArabicNormalizer.normalize("أحمذ")
+        val unrelated = ArabicNormalizer.normalize("خالد")
+
+        assertTrue(ArabicNormalizer.characterTrigrams(query).isNotEmpty())
+        assertTrue(ArabicNormalizer.trigramSimilarity(query, typo) >
+            ArabicNormalizer.trigramSimilarity(query, unrelated))
+        assertTrue(ArabicNormalizer.levenshteinSimilarity(query, typo) > 0.7)
+        assertTrue(ArabicNormalizer.characterTrigrams("علي").isNotEmpty())
+        assertTrue(ArabicNormalizer.characterTrigrams("من").isEmpty())
+        assertEquals(0.0, ArabicNormalizer.trigramSimilarity("من", "من"), 0.0)
+    }
+
+    @Test
     fun `phone normalizer handles yemen international and invalid numbers without guessing`() {
         val yeLocal = PhoneNormalizer.normalize("777123456", "YE")
         assertTrue(yeLocal.isValid)
