@@ -198,6 +198,7 @@ class ExternalSqliteSourceRepository(
 
                 if (!hasPhoneIndex && !hasReadySidecar) {
                     if (source.indexingState == "INDEX_REQUIRED" ||
+                        source.indexingState == "AUXILIARY_FAILED" ||
                         (source.indexingState == "AUXILIARY_READY" && !hasReadySidecar)
                     ) scheduleAuxiliaryIndex(source.id)
                     return@sourceLoop
