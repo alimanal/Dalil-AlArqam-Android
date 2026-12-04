@@ -9,6 +9,7 @@ import com.example.data.db.model.NameFrequency
 import com.example.domain.normalization.ArabicNormalizer
 import com.example.domain.normalization.PhoneNormalizer
 import kotlin.math.max
+import kotlinx.coroutines.CancellationException
 
 data class SearchResultItem(
     val details: DirectoryEntryWithDetails,
@@ -82,13 +83,18 @@ class SearchEngine(
         // The repository uses an existing source index or its resumable sidecar and never
         // materializes the entire external database in Room or memory.
         val externalPhoneResults = if (isPhone) {
-            runCatching {
+            val matches = try {
                 val normalized = PhoneNormalizer.normalize(trimmed, defaultRegion)
                 externalSqliteSources?.searchEnabledPhone(
                     PhoneNormalizer.externalLookupKeys(trimmed, normalized),
                     limit = limit.coerceIn(1, 250)
                 ).orEmpty()
-            }.getOrDefault(emptyList()).map { match ->
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                emptyList()
+            }
+            matches.map { match ->
                 ExternalPhoneSearchResult(
                     name = match.name,
                     phone = match.phone,
@@ -101,10 +107,15 @@ class SearchEngine(
         }
 
         val externalNameResults = if (!isPhone) {
-            runCatching {
+            val matches = try {
                 externalSqliteSources?.searchEnabledName(trimmed, limit = limit.coerceIn(1, 250))
                     .orEmpty()
-            }.getOrDefault(emptyList()).map { match ->
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                emptyList()
+            }
+            matches.map { match ->
                 ExternalNameSearchResult(
                     name = match.name,
                     phone = match.phone,
@@ -219,9 +230,14 @@ class SearchEngine(
         // 1. Fast FTS4 indexed search
         val ftsQuery = ArabicNormalizer.buildFtsQuery(normQuery)
         if (ftsQuery.isNotEmpty()) {
-            runCatching { directoryDao.searchByFts(ftsQuery, limit) }
-                .getOrNull()
-                ?.forEach { candidateMap[it.entry.id] = it }
+            try {
+                directoryDao.searchByFts(ftsQuery, limit)
+                    .forEach { candidateMap[it.entry.id] = it }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                // FTS can be unavailable on a damaged/rebuilding index; continue with indexed LIKE.
+            }
         }
 
         // 2. Indexed normalized / condensed LIKE (handles "عبدالرحمن" <-> "عبد الرحمن")
@@ -335,12 +351,15 @@ class SearchEngine(
         // External SQLite records are aggregated inside their own indexed source files.
         // Only exact matches are queried; no source-wide scan or row materialization occurs.
         val externalMatches = if (normPhone.isNotEmpty() || natDigits.isNotEmpty()) {
-            runCatching {
+            try {
                 externalSqliteSources?.lookupEnabledExactPhone(
                     PhoneNormalizer.externalLookupKeys(rawNumber, norm)
-                )
-                    .orEmpty()
-            }.getOrDefault(emptyList())
+                ).orEmpty()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                emptyList()
+            }
         } else {
             emptyList()
         }
