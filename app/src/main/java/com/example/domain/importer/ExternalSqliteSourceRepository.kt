@@ -201,14 +201,19 @@ class ExternalSqliteSourceRepository(
                         valueColumn = source.phoneColumn, queryText = query, limit = limit,
                         passphrase = passphrase, requireIndex = true
                     ) else emptyList()
-                    val rows = if (nativeRows.isNotEmpty()) nativeRows else if (hasReadySidecar) {
+                    val rows = if (hasReadySidecar) {
+                        // The sidecar stores normalized digit keys. Prefer it once ready so
+                        // formatted and Arabic-Indic source values are not hidden by a partial
+                        // raw-text match from the source database's native index.
                         SqliteSourceSearchEngine.exactNameFrequenciesUsingAuxiliaryIndex(
                             file = sourceFile, sidecarFile = sidecar, tableName = source.tableName,
                             nameColumn = source.nameColumn, queryText = query, limit = limit,
                             passphrase = passphrase
                         )
+                    } else if (nativeRows.isNotEmpty()) {
+                        nativeRows
                     } else {
-                        // Defer normalized sidecar construction until native exact lookup misses.
+                        // Build normalized keys only when the native exact lookup cannot match.
                         if (hasPhoneIndex && source.indexingState == "READY") {
                             dao.updateIndexingState(source.id, "INDEX_REQUIRED", source.lastIndexedRowId, source.lastIndexedKey, null)
                         }
@@ -257,12 +262,16 @@ class ExternalSqliteSourceRepository(
                         valueColumn = source.phoneColumn, queryText = query, limit = 100,
                         passphrase = passphrase, requireIndex = true
                     ) else emptyList()
-                    val rows = if (nativeRows.isNotEmpty()) nativeRows else if (sidecarReady) {
+                    val rows = if (sidecarReady) {
+                        // Once normalized indexing is complete, use it as the authoritative
+                        // lookup to include every source representation of the same phone.
                         SqliteSourceSearchEngine.exactNameFrequenciesUsingAuxiliaryIndex(
                             file = sourceFile, sidecarFile = sidecar, tableName = source.tableName,
                             nameColumn = source.nameColumn, queryText = query, limit = 100,
                             passphrase = passphrase
                         )
+                    } else if (nativeRows.isNotEmpty()) {
+                        nativeRows
                     } else {
                         if (hasPhoneIndex && source.indexingState == "READY") {
                             dao.updateIndexingState(source.id, "INDEX_REQUIRED", source.lastIndexedRowId, source.lastIndexedKey, null)
