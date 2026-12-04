@@ -46,6 +46,9 @@ class ImportWorker(
         val secretStore = SqliteImportSecretStore(applicationContext)
 
         if (!file.isFile) {
+            if (sourceType == ImportSourceType.SQLITE_DB) {
+                runCatching { app.container.importEngine.discardSqliteImportCheckpoint(id.toString()) }
+            }
             secretStore.delete(secretId)
             SqliteImportTaskJournal(applicationContext).delete(id.toString())
             return Result.failure(workDataOf(KEY_ERROR to "الملف المؤقت غير موجود"))
@@ -185,6 +188,7 @@ class ImportWorker(
         } finally {
             if (cleanupResources) {
                 if (sourceType == ImportSourceType.SQLITE_DB) {
+                    runCatching { app.container.importEngine.discardSqliteImportCheckpoint(id.toString()) }
                     runCatching {
                         SqliteSourceFileStore(
                             applicationContext.contentResolver,

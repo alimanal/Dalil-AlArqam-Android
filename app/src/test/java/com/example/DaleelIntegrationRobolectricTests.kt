@@ -27,6 +27,7 @@ import com.example.security.PinVerificationResult
 import com.example.security.SecurityManager
 import com.example.security.StandardPinResult
 import com.example.security.UserAccountManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -649,6 +650,78 @@ class DaleelIntegrationRobolectricTests {
         assertEquals("777100001", imported.single { it.rowNumber == 1 }.rawPhone)
         assertEquals("جهة مجهزة $expectedRecords", imported.single { it.rowNumber == expectedRecords }.rawName)
         assertEquals("777100101", imported.single { it.rowNumber == expectedRecords }.rawPhone)
+        assertEquals(1, db.importSourceDao().getAllSync().size)
+    }
+
+    @Test
+    fun sqliteStreamingImportResumesFromCommittedBatchWithoutPublishingPartialRows() = runBlocking {
+        val sourceFile = tempFolder.newFile("resumable_contacts.db")
+        val expectedRecords = 4_097
+        SQLiteDatabase.openOrCreateDatabase(sourceFile, null).use { external ->
+            external.execSQL(
+                "CREATE TABLE contacts (id INTEGER PRIMARY KEY AUTOINCREMENT, full_name TEXT NOT NULL, phone_number TEXT NOT NULL)"
+            )
+            val insert = external.compileStatement(
+                "INSERT INTO contacts (full_name, phone_number) VALUES (?, ?)"
+            )
+            external.beginTransaction()
+            try {
+                for (index in 1..expectedRecords) {
+                    insert.clearBindings()
+                    insert.bindString(1, "جهة استئناف $index")
+                    insert.bindString(2, "777${200000 + index}")
+                    insert.executeInsert()
+                }
+                external.setTransactionSuccessful()
+            } finally {
+                insert.close()
+                external.endTransaction()
+            }
+        }
+
+        val tables = SqliteDbImporter.inspectDatabase(sourceFile)
+        val mapping = requireNotNull(SqliteDbImporter.autoSuggestMapping(tables))
+        val cancelAfterFirstPersistedBatch = AtomicBoolean(false)
+        var interrupted = false
+        try {
+            importEngine.commitStreamingSqliteImport(
+                fileName = "resumable_contacts.db",
+                fileUriHash = "resumable-uri",
+                contentHash = ImportEngine.sha256(sourceFile),
+                sourceFile = sourceFile,
+                tables = tables,
+                config = mapping,
+                expectedTotal = expectedRecords,
+                cancelFlag = cancelAfterFirstPersistedBatch,
+                importTaskId = "resumable-sqlite-worker-task",
+                onProgress = { done, _ ->
+                    if (done >= 2_048) cancelAfterFirstPersistedBatch.set(true)
+                }
+            )
+        } catch (_: CancellationException) {
+            interrupted = true
+        }
+
+        assertTrue("The first run should be interrupted after a committed staging batch", interrupted)
+        assertTrue(db.directoryDao().getAllEntriesSync().isEmpty())
+        assertTrue(db.importSourceDao().getAllSync().isEmpty())
+
+        val resumed = importEngine.commitStreamingSqliteImport(
+            fileName = "resumable_contacts.db",
+            fileUriHash = "resumable-uri",
+            contentHash = ImportEngine.sha256(sourceFile),
+            sourceFile = sourceFile,
+            tables = tables,
+            config = mapping,
+            expectedTotal = expectedRecords,
+            importTaskId = "resumable-sqlite-worker-task"
+        )
+
+        assertEquals(expectedRecords, resumed.insertedCount)
+        val published = db.directoryDao().getEntriesForSourceSync(resumed.sourceId)
+        assertEquals(expectedRecords, published.size)
+        assertEquals("جهة استئناف 1", published.minBy { it.rowNumber }.rawName)
+        assertEquals("جهة استئناف $expectedRecords", published.maxBy { it.rowNumber }.rawName)
         assertEquals(1, db.importSourceDao().getAllSync().size)
     }
 

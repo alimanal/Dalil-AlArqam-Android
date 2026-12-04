@@ -60,10 +60,10 @@ object SqliteDbImporter {
         }
 
         return db.use { database ->
-            val tableNames = mutableListOf<String>()
+            val tableDescriptors = mutableListOf<Pair<String, Boolean>>()
             database.rawQuery(
                 """
-                SELECT name FROM sqlite_master
+                SELECT name, type, sql FROM sqlite_master
                 WHERE type IN ('table', 'view')
                   AND name NOT LIKE 'sqlite_%'
                   AND name NOT LIKE 'android_%'
@@ -73,11 +73,15 @@ object SqliteDbImporter {
                 null
             ).use { cursor ->
                 while (cursor.moveToNext()) {
-                    tableNames.add(cursor.getString(0))
+                    val name = cursor.getString(0)
+                    val isTable = cursor.getString(1) == "table"
+                    val createSql = cursor.getString(2).orEmpty()
+                    val supportsRowId = isTable && !createSql.contains("WITHOUT ROWID", ignoreCase = true)
+                    tableDescriptors.add(name to supportsRowId)
                 }
             }
 
-            tableNames.map { tableName ->
+            tableDescriptors.map { (tableName, supportsRowId) ->
                 val quotedTable = quoteIdentifier(tableName)
                 val cols = mutableListOf<SqliteColumnInfo>()
                 database.rawQuery("PRAGMA table_info($quotedTable)", null).use { c ->
@@ -131,7 +135,8 @@ object SqliteDbImporter {
                     rowCount = rowCount,
                     sampleRows = samples,
                     suggestedNameCol = suggestedName,
-                    suggestedPhoneCols = suggestedPhones
+                    suggestedPhoneCols = suggestedPhones,
+                    supportsRowId = supportsRowId
                 )
             }
         }
@@ -155,10 +160,10 @@ object SqliteDbImporter {
         }
 
         return db.use { database ->
-            val tableNames = mutableListOf<String>()
+            val tableDescriptors = mutableListOf<Pair<String, Boolean>>()
             database.rawQuery(
                 """
-                SELECT name FROM sqlite_master
+                SELECT name, type, sql FROM sqlite_master
                 WHERE type IN ('table', 'view')
                   AND name NOT LIKE 'sqlite_%'
                   AND name NOT LIKE 'android_%'
@@ -168,11 +173,15 @@ object SqliteDbImporter {
                 null
             ).use { cursor ->
                 while (cursor.moveToNext()) {
-                    tableNames.add(cursor.getString(0))
+                    val name = cursor.getString(0)
+                    val isTable = cursor.getString(1) == "table"
+                    val createSql = cursor.getString(2).orEmpty()
+                    val supportsRowId = isTable && !createSql.contains("WITHOUT ROWID", ignoreCase = true)
+                    tableDescriptors.add(name to supportsRowId)
                 }
             }
 
-            tableNames.map { tableName ->
+            tableDescriptors.map { (tableName, supportsRowId) ->
                 val quotedTable = quoteIdentifier(tableName)
                 val cols = mutableListOf<SqliteColumnInfo>()
                 database.rawQuery("PRAGMA table_info($quotedTable)", null).use { c ->
@@ -226,7 +235,8 @@ object SqliteDbImporter {
                     rowCount = rowCount,
                     sampleRows = samples,
                     suggestedNameCol = suggestedName,
-                    suggestedPhoneCols = suggestedPhones
+                    suggestedPhoneCols = suggestedPhones,
+                    supportsRowId = supportsRowId
                 )
             }
         }
@@ -326,29 +336,45 @@ object SqliteDbImporter {
         passphrase: String? = null,
         batchSize: Int = 500,
         onRowsScanned: (Long) -> Unit = {},
+        startAfterSourceRows: Long = 0L,
+        onBatchScannedRows: (Long) -> Unit = {},
         onBatch: suspend (List<ParsedContactCandidate>) -> Unit
     ): Int {
         require(batchSize in 1..5000) { "حجم الدفعة غير صالح" }
+        require(startAfterSourceRows >= 0L) { "موضع الاستئناف غير صالح" }
         val validTables = tables.associateBy { it.name }
         val namesTableInfo = validTables[config.namesTable]
             ?: throw IllegalArgumentException("جدول الأسماء غير موجود في قاعدة المصدر")
         require(namesTableInfo.columns.any { it.name == config.nameColumn }) {
             "عمود الاسم غير صالح"
         }
-        val selectQuery = buildValidatedSelectQuery(validTables, config)
+        val baseSelectQuery = buildValidatedSelectQuery(validTables, config)
+        // LIMIT/OFFSET resumes within a deterministic mapping-query order saved with each batch.
+        val selectQuery = if (startAfterSourceRows > 0L) {
+            "$baseSelectQuery LIMIT -1 OFFSET $startAfterSourceRows"
+        } else baseSelectQuery
         val phoneCount = config.phoneColumns.size
         val isPlaintext = isPlaintextSqliteFile(file)
         var processed = 0
 
         suspend fun streamCursor(cursor: android.database.Cursor) {
-            var rowIndex = 1
-            var scannedRows = 0L
+            var rowIndex = (startAfterSourceRows + 1L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            var scannedRows = startAfterSourceRows
+            var rowsSinceResume = 0L
             // Transfer ownership of each bounded batch to the consumer instead of copying
             // its backing contents with toList(). The producer allocates the next batch before
             // suspending, so the consumer can safely retain the delivered list.
             var batch = ArrayList<ParsedContactCandidate>(batchSize)
+            suspend fun flushBatch() {
+                val ready = batch
+                batch = ArrayList(batchSize)
+                processed += ready.size
+                onBatchScannedRows(scannedRows)
+                onBatch(ready)
+            }
+            onRowsScanned(scannedRows)
             while (cursor.moveToNext()) {
-                if ((rowIndex and 0x7f) == 0) coroutineContext.ensureActive()
+                if ((rowsSinceResume and 0x7f) == 0L) coroutineContext.ensureActive()
                 // Keep the database's mapped values byte-for-byte at the text-value level:
                 // no trim, digit conversion, whitespace folding, or Arabic normalization here.
                 val rawName = safeCursorString(cursor, 0)
@@ -379,21 +405,17 @@ object SqliteDbImporter {
                         )
                     )
                 }
-                rowIndex++
+                if (rowIndex < Int.MAX_VALUE) rowIndex++
                 scannedRows++
-                if (scannedRows % ROW_PROGRESS_INTERVAL == 0L) onRowsScanned(scannedRows)
-                if (batch.size >= batchSize) {
-                    val ready = batch
-                    processed += ready.size
-                    batch = ArrayList(batchSize)
-                    onBatch(ready)
+                rowsSinceResume++
+                if (scannedRows % ROW_PROGRESS_INTERVAL == 0L) {
+                    onRowsScanned(scannedRows)
+                    flushBatch() // checkpoint even when a long block contains no usable candidates
+                } else if (batch.size >= batchSize) {
+                    flushBatch()
                 }
             }
-            if (batch.isNotEmpty()) {
-                val ready = batch
-                processed += ready.size
-                onBatch(ready)
-            }
+            flushBatch() // commits the final partial batch and final source-row offset
             onRowsScanned(scannedRows)
         }
 
@@ -509,6 +531,15 @@ object SqliteDbImporter {
         }
     }
 
+    private fun stableOrder(alias: String, table: SqliteTableInfo): String {
+        val primaryKeys = table.columns.filter { it.isPrimaryKey }
+        return when {
+            primaryKeys.isNotEmpty() -> primaryKeys.joinToString(", ") { "$alias.${quoteIdentifier(it.name)}" }
+            table.supportsRowId -> "$alias.rowid"
+            else -> table.columns.joinToString(", ") { "$alias.${quoteIdentifier(it.name)}" }
+        }
+    }
+
     private fun buildValidatedSelectQuery(
         validTables: Map<String, SqliteTableInfo>,
         config: SqliteMappingConfig
@@ -527,7 +558,7 @@ object SqliteDbImporter {
                 } else {
                     "n.${quoteIdentifier(config.nameColumn)}, $phoneColsSql"
                 }
-                "SELECT $selectList FROM ${quoteIdentifier(namesTable.name)} n"
+                "SELECT $selectList FROM ${quoteIdentifier(namesTable.name)} n ORDER BY ${stableOrder("n", namesTable)}"
             }
 
             SqliteJoinMode.ONE_TO_MANY -> {
@@ -546,6 +577,7 @@ object SqliteDbImporter {
                 FROM ${quoteIdentifier(namesTable.name)} n
                 LEFT JOIN ${quoteIdentifier(phonesTable.name)} p
                   ON n.${quoteIdentifier(nKey)} = p.${quoteIdentifier(pKey)}
+                ORDER BY ${stableOrder("n", namesTable)}, ${stableOrder("p", phonesTable)}
                 """.trimIndent()
             }
 
@@ -575,6 +607,7 @@ object SqliteDbImporter {
                   ON n.${quoteIdentifier(nKey)} = b.${quoteIdentifier(bName)}
                 LEFT JOIN ${quoteIdentifier(phonesTable.name)} p
                   ON b.${quoteIdentifier(bPhone)} = p.${quoteIdentifier(pKey)}
+                ORDER BY ${stableOrder("n", namesTable)}, ${stableOrder("b", bridgeTable)}, ${stableOrder("p", phonesTable)}
                 """.trimIndent()
             }
         }

@@ -218,6 +218,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private suspend fun cleanupSqliteJournalEntry(entry: SqliteImportTaskJournal.Entry) {
+        runCatching { importEngine.discardSqliteImportCheckpoint(entry.workId) }
         runCatching { sqliteSourceFileStore.delete(File(entry.filePath)) }
         runCatching { sqliteImportSecretStore.delete(entry.secretId) }
         sqliteImportTaskJournal.delete(entry.workId)
@@ -295,6 +296,9 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         activeDbPassphrase = null
         clearSqliteWorkObservation()
         viewModelScope.launch(Dispatchers.IO) {
+            if (deleteStagedInput && workId != null) {
+                runCatching { importEngine.discardSqliteImportCheckpoint(workId.toString()) }
+            }
             if (deleteStagedInput && file != null) runCatching { sqliteSourceFileStore.delete(file) }
             if (secretId != null) runCatching { sqliteImportSecretStore.delete(secretId) }
             if (workId != null) sqliteImportTaskJournal.delete(workId.toString())

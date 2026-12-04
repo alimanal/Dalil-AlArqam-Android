@@ -28,7 +28,7 @@ import com.example.data.db.entity.ImportSourceEntity
         AppMetaEntity::class,
         ExternalSqliteSourceEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = true
 )
 abstract class DaleelDatabase : RoomDatabase() {
@@ -108,18 +108,76 @@ abstract class DaleelDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                createSqliteImportStagingTables(db)
+            }
+        }
+
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
             MIGRATION_3_4,
             MIGRATION_4_5,
             MIGRATION_5_6,
-            MIGRATION_6_7
+            MIGRATION_6_7,
+            MIGRATION_7_8
         )
+
+        private fun createSqliteImportStagingTables(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS sqlite_import_checkpoints (
+                    taskId TEXT NOT NULL PRIMARY KEY,
+                    scannedRows INTEGER NOT NULL DEFAULT 0,
+                    stagedEntries INTEGER NOT NULL DEFAULT 0,
+                    validPhonesCount INTEGER NOT NULL DEFAULT 0,
+                    invalidPhonesCount INTEGER NOT NULL DEFAULT 0,
+                    nameOnlyCount INTEGER NOT NULL DEFAULT 0,
+                    createdAt INTEGER NOT NULL,
+                    updatedAt INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS sqlite_import_staging (
+                    taskId TEXT NOT NULL,
+                    sequence INTEGER NOT NULL,
+                    sourceId INTEGER NOT NULL,
+                    rawName TEXT NOT NULL,
+                    normalizedName TEXT NOT NULL,
+                    condensedName TEXT NOT NULL,
+                    rawPhone TEXT NOT NULL,
+                    normalizedPhone TEXT NOT NULL,
+                    nationalDigits TEXT NOT NULL,
+                    countryCode TEXT NOT NULL,
+                    isYemeni INTEGER NOT NULL,
+                    isInternational INTEGER NOT NULL,
+                    isValidPhone INTEGER NOT NULL,
+                    hasPhone INTEGER NOT NULL,
+                    phoneValidationReason TEXT NOT NULL,
+                    sheetOrTableName TEXT NOT NULL,
+                    rowNumber INTEGER NOT NULL,
+                    sourceColumnName TEXT NOT NULL,
+                    categoryId INTEGER,
+                    recordFingerprint TEXT NOT NULL,
+                    createdAt INTEGER NOT NULL,
+                    updatedAt INTEGER NOT NULL,
+                    PRIMARY KEY(taskId, sequence)
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS index_sqlite_import_staging_taskId " +
+                    "ON sqlite_import_staging(taskId)"
+            )
+        }
 
         val SEED_CALLBACK = object : Callback() {
             override fun onCreate(db: SupportSQLiteDatabase) {
                 super.onCreate(db)
+                createSqliteImportStagingTables(db)
                 val now = System.currentTimeMillis()
                 DEFAULT_CATEGORIES.forEach { cat ->
                     db.execSQL(

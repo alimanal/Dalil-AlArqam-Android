@@ -324,6 +324,19 @@ class ImportEngine(
      * Imports a multi-gigabyte SQLite file as a single rollback-safe Room transaction while
      * reading and inserting only bounded batches. The source database is opened read-only.
      */
+    private data class SqliteImportCheckpoint(
+        val scannedRows: Long,
+        val stagedEntries: Long,
+        val validPhonesCount: Long,
+        val invalidPhonesCount: Long,
+        val nameOnlyCount: Long,
+        val createdAt: Long
+    )
+
+    /**
+     * Each source batch is committed to a private staging table with its exact source-query offset.
+     * The live directory remains unchanged until the final atomic publish and FTS rebuild.
+     */
     suspend fun commitStreamingSqliteImport(
         fileName: String,
         fileUriHash: String,
@@ -343,8 +356,7 @@ class ImportEngine(
     ): ImportExecutionResult {
         requireImportPermission()
 
-        // Room may commit just before WorkManager stores the worker's SUCCEEDED state.
-        // A retry with the same UUID must return that committed result instead of inserting twice.
+        // A committed source is the idempotency marker when the worker was stopped after publication.
         if (!importTaskId.isNullOrBlank()) {
             val committed = database.importSourceDao().findByImportTaskId(importTaskId)
             if (committed != null) {
@@ -358,136 +370,279 @@ class ImportEngine(
                 )
             }
         }
-        var sourceId = 0L
-        var inserted = 0
-        var validPhones = 0
-        var invalidPhones = 0
-        var nameOnly = 0
-        val now = System.currentTimeMillis()
-        // Reuse one SHA-256 instance for all row fingerprints in this import.
-        val fingerprintDigest = MessageDigest.getInstance("SHA-256")
 
-        // Do not scan a large source once just to count it and then scan it again to import.
-        // A preview may supply a known total; otherwise report live rows with an indeterminate
-        // total and close the progress at 100% when the single import pass finishes.
+        val taskId = importTaskId?.takeIf { it.isNotBlank() } ?: java.util.UUID.randomUUID().toString()
+        val writableDb = database.openHelper.writableDatabase
+        val createdAt = System.currentTimeMillis()
+        database.withTransaction {
+            writableDb.execSQL(
+                "INSERT OR IGNORE INTO sqlite_import_checkpoints (taskId, createdAt, updatedAt) VALUES (?, ?, ?)",
+                arrayOf<Any>(taskId, createdAt, createdAt)
+            )
+        }
+
+        var checkpoint = readSqliteImportCheckpoint(writableDb, taskId)
+            ?: throw IllegalStateException("تعذر إنشاء نقطة استئناف لاستيراد SQLite")
+        var batchScannedRows = checkpoint.scannedRows
+        val fingerprintDigest = MessageDigest.getInstance("SHA-256")
+        val now = checkpoint.createdAt
         val totalRows = expectedTotalRows.coerceAtLeast(0L)
-        onRowProgress(0L, totalRows)
-        onStage(
-            if (totalRows > 0L) "بدء تجهيز الاستيراد وفتح قاعدة المصدر..."
-            else "بدء الاستيراد بقراءة واحدة؛ يجري حساب عدد الصفوف أثناء المعالجة..."
+
+        onRowProgress(checkpoint.scannedRows, totalRows)
+        onProgress(
+            checkpoint.stagedEntries.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+            if (expectedTotal > 0) expectedTotal else 0
         )
+        onStage(
+            if (checkpoint.scannedRows > 0L) {
+                "استئناف الاستيراد من الصف ${checkpoint.scannedRows + 1}؛ تم حفظ ${checkpoint.stagedEntries} سجل مرحلياً."
+            } else {
+                "بدء استيراد SQLite على دفعات قابلة للاستئناف..."
+            }
+        )
+
+        SqliteDbImporter.forEachCandidateBatch(
+            file = sourceFile,
+            tables = tables,
+            config = config,
+            passphrase = passphrase,
+            batchSize = SQLITE_IMPORT_BATCH_SIZE,
+            startAfterSourceRows = checkpoint.scannedRows,
+            onRowsScanned = { rows -> onRowProgress(rows, totalRows) },
+            onBatchScannedRows = { rows -> batchScannedRows = rows }
+        ) { candidates ->
+            requireImportPermission()
+            if (cancelFlag.get()) throw CancellationException("تم إيقاف الاستيراد؛ الدفعات المحفوظة مخفية ويمكن استئنافها.")
+            coroutineContext.ensureActive()
+
+            val entities = ArrayList<DirectoryEntryEntity>(candidates.size)
+            var batchValidPhones = 0L
+            var batchInvalidPhones = 0L
+            var batchNameOnly = 0L
+            for (candidate in candidates) {
+                val entity = candidateToEntity(
+                    candidate = candidate,
+                    defaultRegion = defaultRegion,
+                    now = now,
+                    sourceId = 0L,
+                    fingerprintDigest = fingerprintDigest
+                )
+                entities.add(entity)
+                when {
+                    !entity.hasPhone -> batchNameOnly++
+                    entity.isValidPhone -> batchValidPhones++
+                    else -> batchInvalidPhones++
+                }
+            }
+
+            database.withTransaction {
+                requireImportPermission()
+                if (cancelFlag.get()) throw CancellationException("تم إيقاف الاستيراد قبل حفظ الدفعة")
+                coroutineContext.ensureActive()
+
+                val old = readSqliteImportCheckpoint(writableDb, taskId)
+                    ?: throw IllegalStateException("فُقدت نقطة استئناف استيراد SQLite")
+                check(old.scannedRows <= batchScannedRows) {
+                    "موضع الاستئناف تراجع؛ أوقفنا العملية لمنع تجاوز صفوف المصدر"
+                }
+                if (entities.isNotEmpty()) {
+                    insertSqliteStagingEntries(writableDb, taskId, old.stagedEntries, entities)
+                }
+                checkpoint = old.copy(
+                    scannedRows = batchScannedRows,
+                    stagedEntries = old.stagedEntries + entities.size,
+                    validPhonesCount = old.validPhonesCount + batchValidPhones,
+                    invalidPhonesCount = old.invalidPhonesCount + batchInvalidPhones,
+                    nameOnlyCount = old.nameOnlyCount + batchNameOnly
+                )
+                updateSqliteImportCheckpoint(writableDb, taskId, checkpoint)
+            }
+
+            onRowProgress(checkpoint.scannedRows, totalRows)
+            val done = checkpoint.stagedEntries.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            onProgress(done, if (expectedTotal > 0) expectedTotal.coerceAtLeast(done) else 0)
+        }
+
+        requireImportPermission()
+        if (cancelFlag.get()) throw CancellationException("تم إيقاف الاستيراد قبل نشر البيانات.")
+        coroutineContext.ensureActive()
+        onStage("اكتملت قراءة المصدر؛ يجري نشر السجلات وإعادة بناء فهارس البحث...")
+        var sourceId = 0L
         database.withTransaction {
             requireImportPermission()
-            if (cancelFlag.get()) throw CancellationException("تم إلغاء الاستيراد")
+            if (cancelFlag.get()) throw CancellationException("تم إيقاف الاستيراد قبل النشر.")
             coroutineContext.ensureActive()
-            sourceId = database.importSourceDao().insert(
-                ImportSourceEntity(
-                    fileName = fileName,
-                    fileUriHash = fileUriHash,
-                    contentHash = contentHash,
-                    importTaskId = importTaskId,
-                    sourceType = ImportSourceType.SQLITE_DB.name,
-                    sheetOrTableCount = tables.size,
-                    totalRecordsImported = 0,
-                    validPhoneCount = 0,
-                    invalidPhoneCount = 0,
-                    nameOnlyCount = 0,
-                    importedAt = now
-                )
-            )
 
-            val writableDb = database.openHelper.writableDatabase
-            // Large imports are much faster when secondary indexes and the FTS4 content
-            // synchronizers are rebuilt once, instead of maintained for every inserted row.
-            // These schema changes are part of this same transaction and roll back on failure.
+            val finalCheckpoint = readSqliteImportCheckpoint(writableDb, taskId)
+                ?: throw IllegalStateException("نقطة استئناف الاستيراد غير موجودة عند الإنهاء")
+            val stagedCount = querySqliteStagingCount(writableDb, taskId)
+            require(stagedCount == finalCheckpoint.stagedEntries) {
+                "عدد السجلات المرحلية لا يطابق نقطة الاستئناف؛ أوقفنا النشر لحماية البيانات"
+            }
+
+            val source = ImportSourceEntity(
+                fileName = fileName,
+                fileUriHash = fileUriHash,
+                contentHash = contentHash,
+                importTaskId = importTaskId,
+                sourceType = ImportSourceType.SQLITE_DB.name,
+                sheetOrTableCount = tables.size,
+                totalRecordsImported = finalCheckpoint.stagedEntries.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                validPhoneCount = finalCheckpoint.validPhonesCount.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                invalidPhoneCount = finalCheckpoint.invalidPhonesCount.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                nameOnlyCount = finalCheckpoint.nameOnlyCount.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                importedAt = finalCheckpoint.createdAt
+            )
+            sourceId = database.importSourceDao().insert(source)
+
             val deferredSchema = deferDirectoryIndexesAndFts(writableDb)
-            // Reserve a 32 MiB page cache for this bulk transaction; restore the previous setting afterwards.
             val previousCacheSize = readPragmaInt(writableDb, "cache_size")
             writableDb.execSQL("PRAGMA cache_size = -32768")
-            onStage("قراءة السجلات وتحويلها وإدخالها على دفعات...")
-            val reusableInsertStatements = HashMap<Int, SupportSQLiteStatement>()
             try {
-                SqliteDbImporter.forEachCandidateBatch(
-                    file = sourceFile,
-                    tables = tables,
-                    config = config,
-                    passphrase = passphrase,
-                    batchSize = SQLITE_IMPORT_BATCH_SIZE,
-                    onRowsScanned = { rows -> onRowProgress(rows, totalRows) }
-                ) { candidates ->
-                    requireImportPermission()
-                    if (cancelFlag.get()) throw CancellationException("تم إلغاء الاستيراد والتراجع الكامل")
-                    coroutineContext.ensureActive()
-
-                    // Reuse one bounded entity buffer. Avoid chunked() and map() creating
-                    // temporary lists for every 48-row SQL insert during very large imports.
-                    val entities = ArrayList<DirectoryEntryEntity>(SQLITE_MULTI_ROW_INSERT_SIZE)
-                    var candidateIndex = 0
-                    while (candidateIndex < candidates.size) {
-                        entities.clear()
-                        val insertEnd = minOf(
-                            candidateIndex + SQLITE_MULTI_ROW_INSERT_SIZE,
-                            candidates.size
-                        )
-                        while (candidateIndex < insertEnd) {
-                            val entity = candidateToEntity(
-                                candidates[candidateIndex],
-                                defaultRegion,
-                                now,
-                                sourceId,
-                                fingerprintDigest
-                            )
-                            entities.add(entity)
-                            when {
-                                !entity.hasPhone -> nameOnly++
-                                entity.isValidPhone -> validPhones++
-                                else -> invalidPhones++
-                            }
-                            candidateIndex++
-                        }
-                        insertDirectoryEntriesBulk(writableDb, entities, reusableInsertStatements)
-                    }
-                    inserted += candidates.size
-                    // A zero total means indeterminate progress; never report a false 100% per batch.
-                    onProgress(inserted, if (expectedTotal > 0) expectedTotal.coerceAtLeast(inserted) else 0)
+                writableDb.execSQL(
+                    """
+                    INSERT INTO directory_entries (
+                        sourceId, rawName, normalizedName, condensedName, rawPhone,
+                        normalizedPhone, nationalDigits, countryCode, isYemeni, isInternational,
+                        isValidPhone, hasPhone, phoneValidationReason, sheetOrTableName,
+                        rowNumber, sourceColumnName, categoryId, recordFingerprint, createdAt, updatedAt
+                    )
+                    SELECT ?, rawName, normalizedName, condensedName, rawPhone,
+                           normalizedPhone, nationalDigits, countryCode, isYemeni, isInternational,
+                           isValidPhone, hasPhone, phoneValidationReason, sheetOrTableName,
+                           rowNumber, sourceColumnName, categoryId, recordFingerprint, createdAt, updatedAt
+                    FROM sqlite_import_staging
+                    WHERE taskId = ?
+                    ORDER BY sequence
+                    """.trimIndent(),
+                    arrayOf<Any>(sourceId, taskId)
+                )
+                val publishedCount = writableDb.query("SELECT changes()").use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getLong(0) else 0L
                 }
+                require(publishedCount == finalCheckpoint.stagedEntries) {
+                    "عدد السجلات المنشورة لا يطابق العدد المرحلي؛ تم التراجع عن النشر"
+                }
+                restoreDirectoryIndexesAndFts(writableDb, deferredSchema)
             } finally {
-                reusableInsertStatements.values.forEach { it.close() }
-                reusableInsertStatements.clear()
                 writableDb.execSQL("PRAGMA cache_size = $previousCacheSize")
             }
 
-            // Index/FTS rebuild can take substantial time after the final source row.
-            // Keep the UI in an explicit finalization phase instead of appearing stuck at 100%.
-            onStage("إعادة بناء فهارس البحث والفهرس النصي الكامل...")
-            restoreDirectoryIndexesAndFts(writableDb, deferredSchema)
-
-            onRowProgress(inserted.toLong(), inserted.toLong())
-            onStage("حفظ الإحصاءات وإنهاء المعاملة بأمان...")
-            requireImportPermission()
-            if (cancelFlag.get()) throw CancellationException("تم إلغاء الاستيراد والتراجع الكامل")
-            val source = database.importSourceDao().getById(sourceId)
-                ?: throw IllegalStateException("تعذر العثور على سجل مصدر الاستيراد")
-            database.importSourceDao().update(
-                source.copy(
-                    totalRecordsImported = inserted,
-                    validPhoneCount = validPhones,
-                    invalidPhoneCount = invalidPhones,
-                    nameOnlyCount = nameOnly
-                )
-            )
+            writableDb.execSQL("DELETE FROM sqlite_import_staging WHERE taskId = ?", arrayOf<Any>(taskId))
+            writableDb.execSQL("DELETE FROM sqlite_import_checkpoints WHERE taskId = ?", arrayOf<Any>(taskId))
             requireImportPermission()
         }
 
+        val finalCount = checkpoint.stagedEntries.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        onProgress(finalCount, finalCount)
+        onRowProgress(checkpoint.scannedRows, checkpoint.scannedRows)
         onStage("اكتمل الاستيراد بنجاح.")
         return ImportExecutionResult(
             sourceId = sourceId,
             fileName = fileName,
-            insertedCount = inserted,
-            validPhonesCount = validPhones,
-            invalidPhonesCount = invalidPhones,
-            nameOnlyCount = nameOnly
+            insertedCount = finalCount,
+            validPhonesCount = checkpoint.validPhonesCount.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+            invalidPhonesCount = checkpoint.invalidPhonesCount.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+            nameOnlyCount = checkpoint.nameOnlyCount.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         )
+    }
+
+    /** Discards hidden staging data after explicit user cancellation or terminal worker failure. */
+    suspend fun discardSqliteImportCheckpoint(taskId: String) {
+        if (taskId.isBlank()) return
+        val writableDb = database.openHelper.writableDatabase
+        database.withTransaction {
+            writableDb.execSQL("DELETE FROM sqlite_import_staging WHERE taskId = ?", arrayOf<Any>(taskId))
+            writableDb.execSQL("DELETE FROM sqlite_import_checkpoints WHERE taskId = ?", arrayOf<Any>(taskId))
+        }
+    }
+
+    private fun readSqliteImportCheckpoint(db: SupportSQLiteDatabase, taskId: String): SqliteImportCheckpoint? {
+        db.query(
+            "SELECT scannedRows, stagedEntries, validPhonesCount, invalidPhonesCount, nameOnlyCount, createdAt " +
+                "FROM sqlite_import_checkpoints WHERE taskId = ?",
+            arrayOf<Any>(taskId)
+        ).use { cursor ->
+            if (!cursor.moveToFirst()) return null
+            return SqliteImportCheckpoint(
+                scannedRows = cursor.getLong(0),
+                stagedEntries = cursor.getLong(1),
+                validPhonesCount = cursor.getLong(2),
+                invalidPhonesCount = cursor.getLong(3),
+                nameOnlyCount = cursor.getLong(4),
+                createdAt = cursor.getLong(5)
+            )
+        }
+    }
+
+    private fun updateSqliteImportCheckpoint(
+        db: SupportSQLiteDatabase,
+        taskId: String,
+        checkpoint: SqliteImportCheckpoint
+    ) {
+        db.execSQL(
+            """
+            UPDATE sqlite_import_checkpoints
+            SET scannedRows = ?, stagedEntries = ?, validPhonesCount = ?,
+                invalidPhonesCount = ?, nameOnlyCount = ?, updatedAt = ?
+            WHERE taskId = ?
+            """.trimIndent(),
+            arrayOf<Any>(
+                checkpoint.scannedRows, checkpoint.stagedEntries, checkpoint.validPhonesCount,
+                checkpoint.invalidPhonesCount, checkpoint.nameOnlyCount, System.currentTimeMillis(), taskId
+            )
+        )
+    }
+
+    private fun querySqliteStagingCount(db: SupportSQLiteDatabase, taskId: String): Long =
+        db.query(
+            "SELECT COUNT(*) FROM sqlite_import_staging WHERE taskId = ?",
+            arrayOf<Any>(taskId)
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
+
+    /** Uses 22 bound values per row; a 44-row insert stays below SQLite's traditional 999 bind limit. */
+    private fun insertSqliteStagingEntries(
+        db: SupportSQLiteDatabase,
+        taskId: String,
+        firstSequence: Long,
+        entities: List<DirectoryEntryEntity>
+    ) {
+        var offset = 0
+        while (offset < entities.size) {
+            val end = minOf(offset + SQLITE_STAGING_INSERT_SIZE, entities.size)
+            val rows = entities.subList(offset, end)
+            val tuple = "(" + List(SQLITE_STAGING_BIND_COUNT) { "?" }.joinToString(",") + ")"
+            val sql = SQLITE_STAGING_INSERT_PREFIX + List(rows.size) { tuple }.joinToString(",")
+            db.compileStatement(sql).use { statement ->
+                var parameter = 1
+                rows.forEachIndexed { index, entity ->
+                    statement.bindString(parameter++, taskId)
+                    statement.bindLong(parameter++, firstSequence + offset + index.toLong())
+                    statement.bindLong(parameter++, 0L)
+                    statement.bindString(parameter++, entity.rawName)
+                    statement.bindString(parameter++, entity.normalizedName)
+                    statement.bindString(parameter++, entity.condensedName)
+                    statement.bindString(parameter++, entity.rawPhone)
+                    statement.bindString(parameter++, entity.normalizedPhone)
+                    statement.bindString(parameter++, entity.nationalDigits)
+                    statement.bindString(parameter++, entity.countryCode)
+                    statement.bindLong(parameter++, if (entity.isYemeni) 1L else 0L)
+                    statement.bindLong(parameter++, if (entity.isInternational) 1L else 0L)
+                    statement.bindLong(parameter++, if (entity.isValidPhone) 1L else 0L)
+                    statement.bindLong(parameter++, if (entity.hasPhone) 1L else 0L)
+                    statement.bindString(parameter++, entity.phoneValidationReason)
+                    statement.bindString(parameter++, entity.sheetOrTableName)
+                    statement.bindLong(parameter++, entity.rowNumber.toLong())
+                    statement.bindString(parameter++, entity.sourceColumnName)
+                    if (entity.categoryId == null) statement.bindNull(parameter++) else statement.bindLong(parameter++, entity.categoryId)
+                    statement.bindString(parameter++, entity.recordFingerprint)
+                    statement.bindLong(parameter++, entity.createdAt)
+                    statement.bindLong(parameter++, entity.updatedAt)
+                }
+                statement.execute()
+            }
+            offset = end
+        }
     }
 
     /**
@@ -904,6 +1059,16 @@ class ImportEngine(
 
         private const val SQLITE_IMPORT_BATCH_SIZE = 2_048
         private const val SQLITE_MULTI_ROW_INSERT_SIZE = 48
+        private const val SQLITE_STAGING_INSERT_SIZE = 44
+        private const val SQLITE_STAGING_BIND_COUNT = 22
+        private const val SQLITE_STAGING_INSERT_PREFIX = """
+            INSERT INTO sqlite_import_staging (
+                taskId, sequence, sourceId, rawName, normalizedName, condensedName, rawPhone,
+                normalizedPhone, nationalDigits, countryCode, isYemeni, isInternational,
+                isValidPhone, hasPhone, phoneValidationReason, sheetOrTableName, rowNumber,
+                sourceColumnName, categoryId, recordFingerprint, createdAt, updatedAt
+            ) VALUES
+        """
         private val FINGERPRINT_SEPARATOR = byteArrayOf('|'.code.toByte())
         private const val DIRECTORY_ENTRY_COLUMN_COUNT = 20
         private const val DIRECTORY_ENTRY_INSERT_PREFIX = """
