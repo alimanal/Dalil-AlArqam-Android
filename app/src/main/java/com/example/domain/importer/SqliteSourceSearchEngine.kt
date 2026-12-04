@@ -195,6 +195,59 @@ object SqliteSourceSearchEngine {
         it.nextPage(afterRowId, pageSize, afterSourceKey)
     }
 
+    data class SourceValueMatch(val name: String, val value: String)
+    data class SourceValueSearchResult(
+        val rows: List<SourceValueMatch>,
+        val queryPlan: List<String>,
+        val usesIndex: Boolean
+    )
+
+    /**
+     * Bounded indexed prefix lookup that does not assume a rowid exists.
+     * This supports WITHOUT ROWID sources while refusing an accidental full-table scan.
+     */
+    fun searchPrefixValues(
+        file: File,
+        tableName: String,
+        matchColumn: String,
+        nameColumn: String,
+        valueColumn: String,
+        queryText: String,
+        limit: Int = 100,
+        passphrase: String? = null
+    ): SourceValueSearchResult {
+        require(queryText.isNotEmpty()) { "نص البحث فارغ" }
+        require(limit in 1..500) { "حد البحث يجب أن يكون بين 1 و 500" }
+        val upper = prefixUpperBound(queryText)
+            ?: throw IllegalArgumentException("تعذر إنشاء حد أعلى لبادئة البحث.")
+        return withReader(file, passphrase) { reader ->
+            val table = quoteIdentifier(tableName)
+            val match = quoteIdentifier(matchColumn)
+            val name = quoteIdentifier(nameColumn)
+            val value = quoteIdentifier(valueColumn)
+            val sql = "SELECT $name, $value FROM $table " +
+                "WHERE $match >= ? AND $match < ? ORDER BY $match COLLATE BINARY LIMIT $limit"
+            val args = arrayOf(queryText, upper)
+            val plan = explain(reader, sql, args)
+            val usesIndex = plan.any {
+                it.contains("USING INDEX", true) || it.contains("USING COVERING INDEX", true)
+            }
+            require(usesIndex) {
+                "أُوقف البحث الآمن لأن SQLite لم يختر فهرساً لعمود الاسم؛ لن يتم فحص الجدول كاملاً."
+            }
+            val rows = ArrayList<SourceValueMatch>(minOf(limit, 256))
+            reader.query(sql, args).use { cursor ->
+                while (cursor.moveToNext()) {
+                    rows += SourceValueMatch(
+                        if (cursor.isNull(0)) "" else cursor.getString(0).orEmpty(),
+                        if (cursor.isNull(1)) "" else cursor.getString(1).orEmpty()
+                    )
+                }
+            }
+            SourceValueSearchResult(rows, plan, true)
+        }
+    }
+
     data class SourceNameFrequency(val name: String, val occurrences: Long)
 
     /**
