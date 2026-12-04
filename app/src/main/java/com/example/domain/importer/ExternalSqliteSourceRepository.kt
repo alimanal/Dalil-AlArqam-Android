@@ -193,11 +193,12 @@ class ExternalSqliteSourceRepository(
                 )
                 val hasPhoneIndex = indexes.any { it.columns.firstOrNull() == source.phoneColumn }
                 val sidecar = auxiliaryIndexFile(source.id)
-                val hasReadySidecar = source.indexingState == "AUXILIARY_READY" && sidecar.isFile
+                val hasReadySidecar = source.indexingState == "AUXILIARY_READY" &&
+                    sidecar.isFile && sidecarHasSourceKey(sidecar) && sidecarHasLookupIndex(sidecar)
 
                 if (!hasPhoneIndex && !hasReadySidecar) {
                     if (source.indexingState == "INDEX_REQUIRED" ||
-                        (source.indexingState == "AUXILIARY_READY" && !sidecar.isFile)
+                        (source.indexingState == "AUXILIARY_READY" && !hasReadySidecar)
                     ) scheduleAuxiliaryIndex(source.id)
                     return@sourceLoop
                 }
@@ -271,7 +272,7 @@ class ExternalSqliteSourceRepository(
                 if (!sourceFile.isFile || !sourceFile.canRead()) return@sourceLoop
                 val nameSidecar = nameAuxiliaryIndexFile(source.id)
                 val hasReadyNameSidecar = source.nameIndexState == "READY" &&
-                    nameSidecar.isFile && nameSidecarHasSchema(nameSidecar)
+                    nameSidecar.isFile && nameSidecarHasSchema(nameSidecar) && nameSidecarHasLookupIndexes(nameSidecar)
                 val rows = if (hasReadyNameSidecar) {
                     SqliteSourceSearchEngine.searchNamesUsingAuxiliaryIndex(
                         file = sourceFile,
@@ -353,7 +354,8 @@ class ExternalSqliteSourceRepository(
                     val indexes = SqliteSourceSearchEngine.inspectIndexes(sourceFile, source.tableName, passphrase)
                     val hasPhoneIndex = indexes.any { it.columns.firstOrNull() == source.phoneColumn }
                     val sidecar = auxiliaryIndexFile(source.id)
-                    val sidecarReady = source.indexingState == "AUXILIARY_READY" && sidecar.isFile
+                    val sidecarReady = source.indexingState == "AUXILIARY_READY" && sidecar.isFile &&
+                        sidecarHasSourceKey(sidecar) && sidecarHasLookupIndex(sidecar)
                     val nativeRows = if (hasPhoneIndex) SqliteSourceSearchEngine.exactNameFrequencies(
                         file = sourceFile, tableName = source.tableName, nameColumn = source.nameColumn,
                         valueColumn = source.phoneColumn, queryText = query, limit = 100,
@@ -469,7 +471,8 @@ class ExternalSqliteSourceRepository(
         val indexes = SqliteSourceSearchEngine.inspectIndexes(sourceFile, source.tableName, unlockedPassphrases[sourceId])
         val hasPhoneIndex = indexes.any { it.columns.firstOrNull() == source.phoneColumn }
         val phoneSidecar = auxiliaryIndexFile(sourceId)
-        val hasValidPhoneSidecar = phoneSidecar.isFile && sidecarHasSourceKey(phoneSidecar)
+        val hasValidPhoneSidecar = phoneSidecar.isFile && sidecarHasSourceKey(phoneSidecar) &&
+            sidecarHasLookupIndex(phoneSidecar)
         when {
             hasValidPhoneSidecar -> {
                 if (source.indexingState != "AUXILIARY_READY") {
@@ -495,7 +498,7 @@ class ExternalSqliteSourceRepository(
         }
         val nameSidecar = nameAuxiliaryIndexFile(sourceId)
         val hasReadyNameSidecar = latest.nameIndexState == "READY" &&
-            nameSidecar.isFile && nameSidecarHasSchema(nameSidecar)
+            nameSidecar.isFile && nameSidecarHasSchema(nameSidecar) && nameSidecarHasLookupIndexes(nameSidecar)
         when {
             hasReadyNameSidecar -> Unit
             !hasNameIndex || latest.nameIndexState in setOf("REQUESTED", "BUILDING", "FAILED") ->
@@ -805,6 +808,24 @@ class ExternalSqliteSourceRepository(
         }
     }.getOrDefault(false)
 
+    /**
+     * A structurally valid name sidecar may be incomplete while a worker is paused. Do not
+     * delete it during resume; require both final B-trees only before exposing search results.
+     */
+    private fun nameSidecarHasLookupIndexes(file: File): Boolean = runCatching {
+        SQLiteDatabase.openDatabase(
+            file.absolutePath, null,
+            SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
+        ).use { db ->
+            val names = mutableSetOf<String>()
+            db.rawQuery("PRAGMA index_list(name_row_index)", null).use { cursor ->
+                val index = cursor.getColumnIndex("name")
+                while (cursor.moveToNext()) names += cursor.getString(index)
+            }
+            names.containsAll(setOf("idx_name_normalized_rowid", "idx_name_condensed_rowid"))
+        }
+    }.getOrDefault(false)
+
     private fun deleteAuxiliarySidecar(file: File) {
         if (file.exists()) file.delete()
         File(file.parentFile, file.name + "-wal").delete()
@@ -877,17 +898,26 @@ class ExternalSqliteSourceRepository(
             val schemaVersion = db.rawQuery(
                 "SELECT schema_version FROM index_meta WHERE id = 1", null
             ).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else -1 }
-            val hasLookupIndex = db.rawQuery("PRAGMA index_list(phone_row_index)", null).use { cursor ->
-                val nameIndex = cursor.getColumnIndex("name")
+            hasPhone && hasSourceKey && sourceRowIdIsPrimaryKey &&
+                schemaVersion == AUXILIARY_INDEX_SCHEMA_VERSION &&
+                !createSql.contains("WITHOUT ROWID", ignoreCase = true)
+        }
+    }.getOrDefault(false)
+
+    /** The final phone lookup B-tree is separate from the schema check to preserve resume. */
+    private fun sidecarHasLookupIndex(file: File): Boolean = runCatching {
+        SQLiteDatabase.openDatabase(
+            file.absolutePath, null,
+            SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
+        ).use { db ->
+            db.rawQuery("PRAGMA index_list(phone_row_index)", null).use { cursor ->
+                val index = cursor.getColumnIndex("name")
                 var found = false
                 while (cursor.moveToNext()) {
-                    if (cursor.getString(nameIndex) == "idx_phone_row_index_phone_rowid") found = true
+                    if (cursor.getString(index) == "idx_phone_row_index_phone_rowid") found = true
                 }
                 found
             }
-            hasPhone && hasSourceKey && sourceRowIdIsPrimaryKey &&
-                schemaVersion == AUXILIARY_INDEX_SCHEMA_VERSION && hasLookupIndex &&
-                !createSql.contains("WITHOUT ROWID", ignoreCase = true)
         }
     }.getOrDefault(false)
 
