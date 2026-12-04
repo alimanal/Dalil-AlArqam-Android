@@ -536,10 +536,20 @@ class ImportEngine(
         val (normalizedName, condensedName) =
             ArabicNormalizer.normalizeAndCondense(candidate.rawName)
         val phone = PhoneNormalizer.normalize(candidate.rawPhone, defaultRegion)
-        val fingerprintInput =
-            "${candidate.sheetOrTableName}|${candidate.rowNumber}|${candidate.sourceColumnName}|${candidate.rawName}|${candidate.rawPhone}"
+        // Feed the exact legacy UTF-8 field sequence into SHA-256 without building
+        // one large interpolated String for every source row.
         fingerprintDigest.reset()
-        val fingerprint = fingerprintDigest.digest(fingerprintInput.toByteArray(Charsets.UTF_8)).toLowerHexString()
+        val separator = FINGERPRINT_SEPARATOR
+        fingerprintDigest.update(candidate.sheetOrTableName.toByteArray(Charsets.UTF_8))
+        fingerprintDigest.update(separator)
+        fingerprintDigest.update(candidate.rowNumber.toString().toByteArray(Charsets.UTF_8))
+        fingerprintDigest.update(separator)
+        fingerprintDigest.update(candidate.sourceColumnName.toByteArray(Charsets.UTF_8))
+        fingerprintDigest.update(separator)
+        fingerprintDigest.update(candidate.rawName.toByteArray(Charsets.UTF_8))
+        fingerprintDigest.update(separator)
+        fingerprintDigest.update(candidate.rawPhone.toByteArray(Charsets.UTF_8))
+        val fingerprint = fingerprintDigest.digest().toLowerHexString()
         return DirectoryEntryEntity(
             sourceId = sourceId,
             rawName = candidate.rawName,
@@ -794,6 +804,7 @@ class ImportEngine(
     companion object {
         private const val SQLITE_IMPORT_BATCH_SIZE = 2_048
         private const val SQLITE_MULTI_ROW_INSERT_SIZE = 48
+        private val FINGERPRINT_SEPARATOR = byteArrayOf('|'.code.toByte())
         private const val DIRECTORY_ENTRY_COLUMN_COUNT = 20
         private const val DIRECTORY_ENTRY_INSERT_PREFIX = """
             INSERT INTO directory_entries (
