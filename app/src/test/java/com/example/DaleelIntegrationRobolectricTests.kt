@@ -682,6 +682,12 @@ class DaleelIntegrationRobolectricTests {
         val imported = db.directoryDao().getEntriesForSourceSync(result.sourceId).single()
         assertEquals("The imported raw name must not be trimmed or normalized", originalName, imported.rawName)
         assertEquals("The imported raw phone must preserve Arabic digits and spaces", originalPhone, imported.rawPhone)
+        assertEquals("phone_number", imported.sourceColumnName)
+        assertEquals(
+            "Fingerprint must remain byte-for-byte compatible with the legacy pipe-delimited UTF-8 input",
+            "0eb4eda9294018439bde6d727d3162c28027e74fb7d71e2a25d7904063731069",
+            imported.recordFingerprint
+        )
         assertEquals("احمد علي", imported.normalizedName)
         assertEquals("+967777123456", imported.normalizedPhone)
 
