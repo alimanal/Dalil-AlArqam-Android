@@ -160,6 +160,12 @@ class ExternalSqliteSourceRepository(
         val sourceName: String
     )
 
+    data class ExternalNameMatch(
+        val name: String,
+        val phone: String,
+        val sourceName: String
+    )
+
     /**
      * Search enabled external sources by exact phone variants. A native phone index is used
      * when present; otherwise the resumable sidecar is queried. Full table scans are forbidden.
@@ -244,6 +250,54 @@ class ExternalSqliteSourceRepository(
         }
 
         return matches.distinctBy { "${it.sourceName}|${it.phone}|${it.name}" }.take(limit)
+    }
+
+    /**
+     * Searches name prefixes only when the configured name column has a leading SQLite index.
+     * Unindexed external tables are skipped rather than scanned on every search.
+     */
+    suspend fun searchEnabledName(query: String, limit: Int = 100): List<ExternalNameMatch> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        require(limit in 1..250)
+        val matches = mutableListOf<ExternalNameMatch>()
+        dao.getEnabled().forEach sourceLoop@{ source ->
+            currentCoroutineContext().ensureActive()
+            val passphrase = unlockedPassphrases[source.id]
+            if (source.encrypted && passphrase.isNullOrEmpty()) return@sourceLoop
+            try {
+                val sourceFile = File(source.filePath)
+                if (!sourceFile.isFile || !sourceFile.canRead()) return@sourceLoop
+                val indexes = SqliteSourceSearchEngine.inspectIndexes(sourceFile, source.tableName, passphrase)
+                val hasNameIndex = indexes.any {
+                    it.columns.firstOrNull().equals(source.nameColumn, ignoreCase = true)
+                }
+                if (!hasNameIndex) return@sourceLoop
+                val page = SqliteSourceSearchEngine.searchPage(
+                    file = sourceFile,
+                    tableName = source.tableName,
+                    nameColumn = source.nameColumn,
+                    valueColumn = source.phoneColumn,
+                    queryText = trimmed,
+                    mode = SqliteSourceSearchEngine.MatchMode.PREFIX,
+                    pageSize = (limit - matches.size).coerceIn(1, 250),
+                    passphrase = passphrase,
+                    requireIndex = true
+                )
+                page.rows.forEach { row ->
+                    matches += ExternalNameMatch(
+                        name = row.name.ifBlank { "بدون اسم" },
+                        phone = row.value,
+                        sourceName = source.displayName
+                    )
+                }
+                if (matches.size >= limit) return matches.take(limit)
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                // Isolate an unavailable or malformed source; continue with other databases.
+            }
+        }
+        return matches.take(limit)
     }
 
     /** Returns exact, index-backed name aggregates from all enabled, unlocked sources. */
