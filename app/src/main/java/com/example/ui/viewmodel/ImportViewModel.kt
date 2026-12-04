@@ -37,6 +37,7 @@ import com.example.domain.importer.SqliteJoinMode
 import com.example.domain.importer.SqliteTableInfo
 import com.example.domain.importer.ImportWorker
 import com.example.domain.importer.SqliteImportSecretStore
+import com.example.domain.importer.SqliteImportTaskJournal
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -113,9 +114,10 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     private val sqliteSourceFileStore = SqliteSourceFileStore(app.contentResolver, app.filesDir)
     private val workManager = WorkManager.getInstance(app)
     private val sqliteImportSecretStore = SqliteImportSecretStore(app)
+    private val sqliteImportTaskJournal = SqliteImportTaskJournal(app)
     private var activeSqliteWorkId: UUID? = null
-    private var activeSqliteWorkLiveData: LiveData<WorkInfo>? = null
-    private var activeSqliteWorkObserver: Observer<WorkInfo>? = null
+    private var activeSqliteWorkLiveData: LiveData<WorkInfo?>? = null
+    private var activeSqliteWorkObserver: Observer<WorkInfo?>? = null
     private var activeSqliteFileForCleanup: File? = null
     private var activeSqliteSecretId: String? = null
 
@@ -173,26 +175,32 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     )
 
     init {
-        // Reattach to a live import after process/UI recreation. Also reclaim staged inputs
-        // from terminal work (notably user-cancelled work whose screen was already closed).
+        // WorkInfo does not expose inputData. The local journal maps its UUID to staged input
+        // metadata and the encrypted one-time secret handle after process recreation.
         viewModelScope.launch(Dispatchers.IO) {
             val workInfos = runCatching {
                 workManager.getWorkInfosForUniqueWork(ImportWorker.SQLITE_UNIQUE_WORK_NAME).get()
             }.getOrDefault(emptyList())
+            val knownIds = workInfos.map { it.id.toString() }.toSet()
+            sqliteImportTaskJournal.list().filter { it.workId !in knownIds }.forEach {
+                cleanupSqliteJournalEntry(it)
+            }
+
             val active = workInfos.firstOrNull { !it.state.isFinished }
             if (active == null) {
-                workInfos.filter { it.state.isFinished }.forEach { cleanupFinishedSqliteWork(it) }
+                workInfos.filter { it.state.isFinished }.forEach { cleanupFinishedSqliteWork(it.id) }
                 return@launch
             }
+            val entry = sqliteImportTaskJournal.get(active.id)
             withContext(Dispatchers.Main.immediate) {
                 activeSqliteWorkId = active.id
-                activeSqliteFileForCleanup = active.inputData.getString(ImportWorker.KEY_TEMP_FILE_PATH)?.let(::File)
-                activeSqliteSecretId = active.inputData.getString(ImportWorker.KEY_PASSPHRASE_SECRET_ID)
+                activeSqliteFileForCleanup = entry?.filePath?.let(::File)
+                activeSqliteSecretId = entry?.secretId
                 _dbState.value = DatabaseImportUiState(
-                    fileName = active.inputData.getString(ImportWorker.KEY_FILE_NAME),
-                    fileUriHash = active.inputData.getString(ImportWorker.KEY_URI_HASH).orEmpty(),
-                    contentHash = active.inputData.getString(ImportWorker.KEY_CONTENT_HASH).orEmpty(),
-                    tempFilePath = active.inputData.getString(ImportWorker.KEY_TEMP_FILE_PATH),
+                    fileName = entry?.fileName,
+                    fileUriHash = entry?.fileUriHash.orEmpty(),
+                    contentHash = entry?.contentHash.orEmpty(),
+                    tempFilePath = entry?.filePath,
                     isStreamingImport = true,
                     isImporting = true,
                     progressDoneRows = active.progress.getLong(ImportWorker.KEY_ROW_PROGRESS_DONE, 0L),
@@ -205,13 +213,14 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private suspend fun cleanupFinishedSqliteWork(info: WorkInfo) {
-        val path = info.inputData.getString(ImportWorker.KEY_TEMP_FILE_PATH)
-        val secretId = info.inputData.getString(ImportWorker.KEY_PASSPHRASE_SECRET_ID)
-        if (!path.isNullOrBlank()) {
-            runCatching { sqliteSourceFileStore.delete(File(path)) }
-        }
-        runCatching { sqliteImportSecretStore.delete(secretId) }
+    private suspend fun cleanupFinishedSqliteWork(workId: UUID) {
+        sqliteImportTaskJournal.get(workId)?.let { cleanupSqliteJournalEntry(it) }
+    }
+
+    private suspend fun cleanupSqliteJournalEntry(entry: SqliteImportTaskJournal.Entry) {
+        runCatching { sqliteSourceFileStore.delete(File(entry.filePath)) }
+        runCatching { sqliteImportSecretStore.delete(entry.secretId) }
+        sqliteImportTaskJournal.delete(entry.workId)
     }
 
     private fun clearSqliteWorkObservation() {
@@ -279,22 +288,22 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     private fun finishSqliteWorkOwnership(deleteStagedInput: Boolean) {
         val file = activeSqliteFileForCleanup
         val secretId = activeSqliteSecretId
+        val workId = activeSqliteWorkId
         activeSqliteWorkId = null
         activeSqliteFileForCleanup = null
         activeSqliteSecretId = null
         activeDbPassphrase = null
         clearSqliteWorkObservation()
-        if (deleteStagedInput || secretId != null) {
-            viewModelScope.launch(Dispatchers.IO) {
-                if (deleteStagedInput && file != null) runCatching { sqliteSourceFileStore.delete(file) }
-                if (secretId != null) runCatching { sqliteImportSecretStore.delete(secretId) }
-            }
+        viewModelScope.launch(Dispatchers.IO) {
+            if (deleteStagedInput && file != null) runCatching { sqliteSourceFileStore.delete(file) }
+            if (secretId != null) runCatching { sqliteImportSecretStore.delete(secretId) }
+            if (workId != null) sqliteImportTaskJournal.delete(workId.toString())
         }
     }
 
     private suspend fun enqueueSqliteBackgroundImport(state: DatabaseImportUiState, fileName: String) {
         val filePath = state.tempFilePath ?: throw IllegalStateException("نسخة قاعدة المصدر المؤقتة غير موجودة")
-        val config = state.mappingConfig ?: throw IllegalStateException("لم يتم تحديد ربط جداول قاعدة البيانات")
+        val config = state.mappingConfig ?: throw IllegalStateException("لم يتم تحديد ربط جداول SQLite")
         val existing = workManager.getWorkInfosForUniqueWork(ImportWorker.SQLITE_UNIQUE_WORK_NAME).get()
         currentCoroutineContext().ensureActive()
         if (existing.any { !it.state.isFinished }) {
@@ -302,10 +311,10 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         val secretId = activeDbPassphrase?.takeIf { it.isNotEmpty() }?.let(sqliteImportSecretStore::store)
+        var journalWorkId: UUID? = null
         var transferredToWorker = false
         try {
-            // Null values are not valid persisted WorkManager Data entries: omit the key
-            // entirely for unencrypted SQLite files.
+            // WorkManager Data cannot contain null values; omit this handle for plaintext DB files.
             val inputBuilder = Data.Builder()
                 .putString(ImportWorker.KEY_TEMP_FILE_PATH, filePath)
                 .putString(ImportWorker.KEY_FILE_NAME, fileName)
@@ -324,14 +333,24 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 .addTag(ImportWorker.TAG)
                 .addTag(ImportWorker.SQLITE_TAG)
                 .build()
+
+            sqliteImportTaskJournal.put(
+                workId = request.id,
+                filePath = filePath,
+                fileName = fileName,
+                fileUriHash = state.fileUriHash,
+                contentHash = state.contentHash,
+                secretId = secretId
+            )
+            journalWorkId = request.id
+
             val operation = workManager.enqueueUniqueWork(
                 ImportWorker.SQLITE_UNIQUE_WORK_NAME,
                 ExistingWorkPolicy.KEEP,
                 request
             )
 
-            // Transfer ownership as soon as WorkManager accepts the request, before waiting
-            // for its database operation, so cancellation cannot delete a worker-owned file.
+            // Transfer ownership immediately after enqueue returns, before waiting on its Future.
             activeSqliteWorkId = request.id
             activeSqliteFileForCleanup = File(filePath)
             activeSqliteSecretId = secretId
@@ -353,12 +372,10 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             operation.result.get()
         } catch (error: Throwable) {
             if (!transferredToWorker) {
+                journalWorkId?.let { sqliteImportTaskJournal.delete(it.toString()) }
                 sqliteImportSecretStore.delete(secretId)
-            } else {
-                // The enqueue operation may already have committed. Let WorkManager's
-                // terminal observer own cleanup; never revoke a secret a queued worker needs.
-                activeSqliteWorkId?.let(workManager::getWorkInfoByIdLiveData)
             }
+            // Once transferred, both the journal and encrypted secret handle belong to the worker.
             throw error
         }
     }

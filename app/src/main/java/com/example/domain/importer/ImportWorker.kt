@@ -47,6 +47,7 @@ class ImportWorker(
 
         if (!file.isFile) {
             secretStore.delete(secretId)
+            SqliteImportTaskJournal(applicationContext).delete(id.toString())
             return Result.failure(workDataOf(KEY_ERROR to "الملف المؤقت غير موجود"))
         }
 
@@ -193,6 +194,7 @@ class ImportWorker(
                     file.delete()
                 }
                 secretStore.delete(secretId)
+                SqliteImportTaskJournal(applicationContext).delete(id.toString())
             }
         }
     }
