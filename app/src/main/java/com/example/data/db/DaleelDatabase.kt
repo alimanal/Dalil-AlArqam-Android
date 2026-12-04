@@ -28,7 +28,7 @@ import com.example.data.db.entity.ImportSourceEntity
         AppMetaEntity::class,
         ExternalSqliteSourceEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = true
 )
 abstract class DaleelDatabase : RoomDatabase() {
@@ -87,7 +87,18 @@ abstract class DaleelDatabase : RoomDatabase() {
             }
         }
 
-        val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE external_sqlite_sources ADD COLUMN nameIndexState TEXT NOT NULL DEFAULT 'PENDING'")
+                db.execSQL("ALTER TABLE external_sqlite_sources ADD COLUMN nameLastIndexedRowId INTEGER")
+                db.execSQL("ALTER TABLE external_sqlite_sources ADD COLUMN nameLastIndexedKey TEXT")
+                db.execSQL("ALTER TABLE external_sqlite_sources ADD COLUMN nameIndexingProgressDone INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE external_sqlite_sources ADD COLUMN nameIndexingProgressTotal INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE external_sqlite_sources ADD COLUMN nameIndexError TEXT")
+            }
+        }
+
+        val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
 
         val SEED_CALLBACK = object : Callback() {
             override fun onCreate(db: SupportSQLiteDatabase) {

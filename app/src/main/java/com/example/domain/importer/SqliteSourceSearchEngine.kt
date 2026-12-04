@@ -4,6 +4,7 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase as FrameworkSQLiteDatabase
 import net.zetetic.database.sqlcipher.SQLiteDatabase as CipherSQLiteDatabase
 import java.io.File
+import com.example.domain.normalization.ArabicNormalizer
 
 /** Bounded, read-only lookup against an external SQLite source. */
 object SqliteSourceSearchEngine {
@@ -255,6 +256,138 @@ object SqliteSourceSearchEngine {
                 }
             }
             SourceValueSearchResult(rows, plan, usesExpectedIndex)
+        }
+    }
+
+
+    /**
+     * Resolves normalized Arabic name prefixes through a separate, indexed sidecar.
+     * Only source row references and normalized keys live in the sidecar; original names and
+     * phone values are fetched from the read-only source in bounded key batches.
+     */
+    fun searchNamesUsingAuxiliaryIndex(
+        file: File,
+        sidecarFile: File,
+        tableName: String,
+        nameColumn: String,
+        valueColumn: String,
+        queryText: String,
+        limit: Int = 100,
+        passphrase: String? = null
+    ): SourceValueSearchResult {
+        require(limit in 1..500) { "حد البحث يجب أن يكون بين 1 و 500" }
+        require(sidecarFile.isFile && sidecarFile.canRead()) { "فهرس الأسماء المساعد غير موجود." }
+        val normalizedQuery = ArabicNormalizer.normalize(queryText)
+        if (normalizedQuery.isEmpty()) return SourceValueSearchResult(emptyList(), emptyList(), true)
+        val condensedQuery = ArabicNormalizer.condense(normalizedQuery)
+        val prefixes = buildList {
+            add("normalized_name" to normalizedQuery)
+            if (condensedQuery.isNotEmpty() && condensedQuery != normalizedQuery) {
+                add("condensed_name" to condensedQuery)
+            }
+        }
+        val candidateKeys = linkedMapOf<Long, String>()
+        val queryPlans = mutableListOf<String>()
+        FrameworkSQLiteDatabase.openDatabase(
+            sidecarFile.absolutePath, null,
+            FrameworkSQLiteDatabase.OPEN_READONLY or FrameworkSQLiteDatabase.NO_LOCALIZED_COLLATORS
+        ).use { indexDb ->
+            prefixes.forEach { (column, prefix) ->
+                val upper = prefixUpperBound(prefix)
+                    ?: throw IllegalArgumentException("تعذر إنشاء حد أعلى لبادئة الاسم.")
+                val indexName = if (column == "normalized_name") {
+                    "idx_name_normalized_rowid"
+                } else {
+                    "idx_name_condensed_rowid"
+                }
+                val sql = "SELECT source_rowid, source_key FROM name_row_index " +
+                    "WHERE $column >= ? AND $column < ? " +
+                    "ORDER BY $column COLLATE BINARY, source_rowid LIMIT $limit"
+                val args = arrayOf(prefix, upper)
+                val plan = mutableListOf<String>()
+                indexDb.rawQuery("EXPLAIN QUERY PLAN $sql", args).use { cursor ->
+                    val detail = cursor.getColumnIndex("detail")
+                    while (cursor.moveToNext()) plan += cursor.getString(detail).orEmpty()
+                }
+                val usesExpectedIndex = plan.any { detail ->
+                    Regex(
+                        """\\bUSING\\s+(?:COVERING\\s+)?INDEX\\s+${Regex.escape(indexName)}(?:\\s|$)""",
+                        RegexOption.IGNORE_CASE
+                    ).containsMatchIn(detail)
+                }
+                require(usesExpectedIndex) {
+                    "أُوقف البحث لأن فهرس الأسماء المساعد لم يستخدم فهرسه المتوقع؛ لن يتم فحصه كاملاً."
+                }
+                queryPlans += plan
+                indexDb.rawQuery(sql, args).use { cursor ->
+                    while (cursor.moveToNext() && candidateKeys.size < limit) {
+                        candidateKeys.putIfAbsent(cursor.getLong(0), cursor.getString(1))
+                    }
+                }
+                if (candidateKeys.size >= limit) return@forEach
+            }
+        }
+        if (candidateKeys.isEmpty()) return SourceValueSearchResult(emptyList(), queryPlans, true)
+
+        return withReader(file, passphrase) { reader ->
+            val keySpec = resolveSourceKeySpec(reader, tableName)
+            val table = quoteIdentifier(tableName)
+            val name = quoteIdentifier(nameColumn)
+            val value = quoteIdentifier(valueColumn)
+            val keyColumns = if (keySpec.usesRowId) {
+                listOf(keySpec.rowIdExpression!!)
+            } else {
+                keySpec.primaryKeyColumns.map(::quoteIdentifier)
+            }
+            val valuesByKey = HashMap<String, SourceValueMatch>(candidateKeys.size)
+            val maxKeysPerQuery = if (keySpec.usesRowId) 900 else minOf(64, maxOf(1, 900 / keyColumns.size))
+            candidateKeys.entries.toList().chunked(maxKeysPerQuery).forEach { chunk ->
+                if (keySpec.usesRowId) {
+                    val ids = chunk.map { decodeSourceKey(it.value).single() }
+                    val placeholders = ids.joinToString(",") { "?" }
+                    val expression = keyColumns.single()
+                    reader.query(
+                        "SELECT $expression, $name, $value FROM $table WHERE $expression IN ($placeholders)",
+                        ids.toTypedArray()
+                    ).use { cursor ->
+                        while (cursor.moveToNext()) {
+                            val sourceKey = "r:${cursor.getString(0).orEmpty()}"
+                            valuesByKey[sourceKey] = SourceValueMatch(
+                                if (cursor.isNull(1)) "" else cursor.getString(1).orEmpty(),
+                                if (cursor.isNull(2)) "" else cursor.getString(2).orEmpty()
+                            )
+                        }
+                    }
+                } else {
+                    val predicates = ArrayList<String>(chunk.size)
+                    val args = ArrayList<String>(chunk.size * keyColumns.size)
+                    chunk.forEach { (_, encodedKey) ->
+                        val keyValues = decodeSourceKey(encodedKey)
+                        require(keyValues.size == keyColumns.size) {
+                            "مفتاح فهرس الأسماء لا يطابق مخطط المصدر؛ أعد بناء الفهرس."
+                        }
+                        predicates += "(" + keyColumns.joinToString(" AND ") { "$it = ?" } + ")"
+                        args.addAll(keyValues)
+                    }
+                    val projection = keyColumns.joinToString(", ") + ", $name, $value"
+                    reader.query(
+                        "SELECT $projection FROM $table WHERE ${predicates.joinToString(" OR ")}",
+                        args.toTypedArray()
+                    ).use { cursor ->
+                        while (cursor.moveToNext()) {
+                            val keyValues = keyColumns.indices.map { index ->
+                                if (cursor.isNull(index)) "" else cursor.getString(index).orEmpty()
+                            }
+                            valuesByKey[encodeSourceKey(keyValues)] = SourceValueMatch(
+                                if (cursor.isNull(keyColumns.size)) "" else cursor.getString(keyColumns.size).orEmpty(),
+                                if (cursor.isNull(keyColumns.size + 1)) "" else cursor.getString(keyColumns.size + 1).orEmpty()
+                            )
+                        }
+                    }
+                }
+            }
+            val rows = candidateKeys.values.mapNotNull(valuesByKey::get).take(limit)
+            SourceValueSearchResult(rows, queryPlans, true)
         }
     }
 

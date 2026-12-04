@@ -13,6 +13,7 @@ import com.example.data.db.entity.ExternalSqliteSourceEntity
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import com.example.domain.normalization.PhoneNormalizer
+import com.example.domain.normalization.ArabicNormalizer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -258,7 +259,7 @@ class ExternalSqliteSourceRepository(
      */
     suspend fun searchEnabledName(query: String, limit: Int = 100): List<ExternalNameMatch> {
         val trimmed = query.trim()
-        if (trimmed.isEmpty()) return emptyList()
+        if (trimmed.isEmpty() || ArabicNormalizer.normalize(trimmed).isEmpty()) return emptyList()
         require(limit in 1..250)
         val matches = mutableListOf<ExternalNameMatch>()
         dao.getEnabled().forEach sourceLoop@{ source ->
@@ -268,26 +269,61 @@ class ExternalSqliteSourceRepository(
             try {
                 val sourceFile = File(source.filePath)
                 if (!sourceFile.isFile || !sourceFile.canRead()) return@sourceLoop
-                val indexes = SqliteSourceSearchEngine.inspectIndexes(sourceFile, source.tableName, passphrase)
-                val hasNameIndex = indexes.any {
-                    it.columns.firstOrNull().equals(source.nameColumn, ignoreCase = true)
+                val nameSidecar = nameAuxiliaryIndexFile(source.id)
+                val hasReadyNameSidecar = source.nameIndexState == "READY" &&
+                    nameSidecar.isFile && nameSidecarHasSchema(nameSidecar)
+                val rows = if (hasReadyNameSidecar) {
+                    SqliteSourceSearchEngine.searchNamesUsingAuxiliaryIndex(
+                        file = sourceFile,
+                        sidecarFile = nameSidecar,
+                        tableName = source.tableName,
+                        nameColumn = source.nameColumn,
+                        valueColumn = source.phoneColumn,
+                        queryText = trimmed,
+                        limit = (limit - matches.size).coerceIn(1, 250),
+                        passphrase = passphrase
+                    ).rows
+                } else {
+                    val indexes = SqliteSourceSearchEngine.inspectIndexes(sourceFile, source.tableName, passphrase)
+                    val nameIndexes = indexes.filter {
+                        it.columns.firstOrNull().equals(source.nameColumn, ignoreCase = true)
+                    }
+                    if (nameIndexes.isEmpty()) {
+                        if (source.nameIndexState != "BUILDING" && source.nameIndexState != "REQUESTED") {
+                            dao.updateNameIndexState(
+                                source.id, "REQUESTED", source.nameLastIndexedRowId,
+                                source.nameLastIndexedKey, null
+                            )
+                        }
+                        scheduleAuxiliaryIndex(source.id)
+                        emptyList()
+                    } else {
+                        val page = SqliteSourceSearchEngine.searchPrefixValues(
+                            file = sourceFile,
+                            tableName = source.tableName,
+                            matchColumn = source.nameColumn,
+                            nameColumn = source.nameColumn,
+                            valueColumn = source.phoneColumn,
+                            queryText = trimmed,
+                            limit = (limit - matches.size).coerceIn(1, 250),
+                            expectedIndexNames = nameIndexes.map { it.name }.toSet(),
+                            passphrase = passphrase
+                        )
+                        if (page.rows.isEmpty() && source.nameIndexState != "BUILDING" &&
+                            source.nameIndexState != "REQUESTED"
+                        ) {
+                            // A normalized sidecar is built lazily when a native prefix index
+                            // cannot find a spelling variant (e.g. hamza/diacritics).
+                            dao.updateNameIndexState(
+                                source.id, "REQUESTED", source.nameLastIndexedRowId,
+                                source.nameLastIndexedKey, null
+                            )
+                            scheduleAuxiliaryIndex(source.id)
+                        }
+                        page.rows
+                    }
                 }
-                if (!hasNameIndex) return@sourceLoop
-                val page = SqliteSourceSearchEngine.searchPrefixValues(
-                    file = sourceFile,
-                    tableName = source.tableName,
-                    matchColumn = source.nameColumn,
-                    nameColumn = source.nameColumn,
-                    valueColumn = source.phoneColumn,
-                    queryText = trimmed,
-                    limit = (limit - matches.size).coerceIn(1, 250),
-                    expectedIndexNames = indexes
-                        .filter { it.columns.firstOrNull().equals(source.nameColumn, ignoreCase = true) }
-                        .map { it.name }
-                        .toSet(),
-                    passphrase = passphrase
-                )
-                page.rows.forEach { row ->
+                rows.forEach { row ->
                     matches += ExternalNameMatch(
                         name = row.name.ifBlank { "بدون اسم" },
                         phone = row.value,
@@ -300,10 +336,10 @@ class ExternalSqliteSourceRepository(
                 // Isolate an unavailable or malformed source; continue with other databases.
             }
         }
-        return matches.take(limit)
+        return matches.distinctBy { "${it.sourceName}|${it.phone}|${it.name}" }.take(limit)
     }
 
-    /** Returns exact, index-backed name aggregates from all enabled, unlocked sources. */
+        /** Returns exact, index-backed name aggregates from all enabled, unlocked sources. */
     suspend fun lookupEnabledExactPhone(queries: List<String>): List<CallerNameMatch> {
         val distinctQueries = queries.filter { it.isNotBlank() }.distinct()
         if (distinctQueries.isEmpty()) return emptyList()
@@ -397,10 +433,8 @@ class ExternalSqliteSourceRepository(
         unlockedPassphrases.remove(id)
         val file = File(source.filePath)
         if (file.exists()) store.delete(file)
-        val sidecar = auxiliaryIndexFile(id)
-        if (sidecar.exists()) sidecar.delete()
-        File(sidecar.parentFile, sidecar.name + "-wal").delete()
-        File(sidecar.parentFile, sidecar.name + "-shm").delete()
+        deleteAuxiliarySidecar(auxiliaryIndexFile(id))
+        deleteAuxiliarySidecar(nameAuxiliaryIndexFile(id))
     }
 
     fun scheduleAuxiliaryIndex(sourceId: Long) {
@@ -428,24 +462,40 @@ class ExternalSqliteSourceRepository(
         }
     }
 
-    /** Computes statistics and only builds a sidecar when no usable phone index exists. */
+    /** Computes source statistics and prepares independent phone/name sidecars when needed. */
     suspend fun prepareSource(sourceId: Long) {
         val source = dao.getById(sourceId) ?: throw IllegalArgumentException("مصدر قاعدة البيانات غير موجود.")
-        val indexes = SqliteSourceSearchEngine.inspectIndexes(File(source.filePath), source.tableName, unlockedPassphrases[sourceId])
+        val sourceFile = File(source.filePath)
+        val indexes = SqliteSourceSearchEngine.inspectIndexes(sourceFile, source.tableName, unlockedPassphrases[sourceId])
         val hasPhoneIndex = indexes.any { it.columns.firstOrNull() == source.phoneColumn }
         if (hasPhoneIndex) {
-            // Indexed sources need no sidecar; calculate their statistics with one aggregate pass.
             refreshSourceStatistics(sourceId)
             val latest = dao.getById(sourceId) ?: source
             dao.updateIndexingState(sourceId, "READY", latest.lastIndexedRowId, latest.lastIndexedKey, null)
         } else {
-            // For unindexed sources, scanner aggregates counts with its progress COUNT pass,
-            // then performs one bounded keyset scan to build the sidecar.
             buildAuxiliaryIndex(sourceId)
+        }
+
+        val latest = dao.getById(sourceId) ?: source
+        val hasNameIndex = indexes.any {
+            it.columns.firstOrNull().equals(source.nameColumn, ignoreCase = true)
+        }
+        val nameSidecar = nameAuxiliaryIndexFile(sourceId)
+        val hasReadyNameSidecar = latest.nameIndexState == "READY" &&
+            nameSidecar.isFile && nameSidecarHasSchema(nameSidecar)
+        when {
+            hasReadyNameSidecar -> Unit
+            !hasNameIndex || latest.nameIndexState in setOf("REQUESTED", "BUILDING", "FAILED") ->
+                buildNameAuxiliaryIndex(sourceId)
+            else -> dao.updateNameIndexState(
+                sourceId, "NATIVE_READY", latest.nameLastIndexedRowId,
+                latest.nameLastIndexedKey, null
+            )
         }
     }
 
-    /** Builds a resumable sidecar B-tree containing only (phone key, source rowid) pairs. */
+    /** Builds a resumable phone sidecar when the source has no suitable native phone index. */
+    suspend fun buildAuxiliaryIndex(sourceId: Long) {    /** Builds a resumable sidecar B-tree containing only (phone key, source rowid) pairs. */
     suspend fun buildAuxiliaryIndex(sourceId: Long) {
         val source = dao.getById(sourceId) ?: throw IllegalArgumentException("مصدر قاعدة البيانات غير موجود.")
         val passphrase = unlockedPassphrases[sourceId]
@@ -585,6 +635,167 @@ class ExternalSqliteSourceRepository(
         }
     }
 
+
+    /**
+     * Builds an independent normalized-name sidecar. Its checkpoint and progress are stored
+     * separately from the phone index so either index can resume without corrupting the other.
+     */
+    private suspend fun buildNameAuxiliaryIndex(sourceId: Long) {
+        val source = dao.getById(sourceId) ?: throw IllegalArgumentException("مصدر قاعدة البيانات غير موجود.")
+        val passphrase = unlockedPassphrases[sourceId]
+        if (source.encrypted && passphrase.isNullOrEmpty()) {
+            throw IllegalStateException("افتح قاعدة البيانات المشفرة مجدداً لاستكمال فهرسة الأسماء.")
+        }
+        val sourceFile = File(source.filePath)
+        val sidecar = nameAuxiliaryIndexFile(sourceId)
+        val directory = sidecar.parentFile
+            ?: throw IllegalStateException("تعذر تحديد مجلد فهرس الأسماء.")
+        check(directory.isDirectory || directory.mkdirs()) { "تعذر إنشاء مجلد فهرس الأسماء." }
+
+        if (sidecar.isFile && !nameSidecarHasSchema(sidecar)) {
+            deleteAuxiliarySidecar(sidecar)
+        }
+        var checkpoint = checkpointForExistingIndex(sidecar.isFile, source.nameLastIndexedRowId)
+        var checkpointKey = if (checkpoint == null) null else source.nameLastIndexedKey
+        dao.updateNameIndexState(sourceId, "BUILDING", checkpoint, checkpointKey, null)
+        try {
+            ensureAuxiliaryIndexSpace(directory, emptyList())
+            SqliteSourceSearchEngine.openIndexBuildScanner(
+                file = sourceFile,
+                tableName = source.tableName,
+                valueColumn = source.phoneColumn,
+                passphrase = passphrase,
+                nameColumn = source.nameColumn
+            ).use { scanner ->
+                val totalRows = scanner.totalRows
+                dao.updateNameIndexProgress(sourceId, checkpoint ?: 0L, totalRows)
+                SQLiteDatabase.openOrCreateDatabase(sidecar, null).use { indexDb ->
+                    configureAuxiliaryIndexWriter(indexDb)
+                    indexDb.execSQL(
+                        "CREATE TABLE IF NOT EXISTS name_row_index (" +
+                            "source_rowid INTEGER PRIMARY KEY, normalized_name TEXT NOT NULL, " +
+                            "condensed_name TEXT NOT NULL, source_key TEXT NOT NULL)"
+                    )
+                    indexDb.execSQL(
+                        "CREATE TABLE IF NOT EXISTS index_meta (" +
+                            "id INTEGER PRIMARY KEY CHECK(id = 1), schema_version INTEGER NOT NULL)"
+                    )
+                    indexDb.execSQL(
+                        "INSERT OR REPLACE INTO index_meta(id, schema_version) VALUES (1, $NAME_AUXILIARY_INDEX_SCHEMA_VERSION)"
+                    )
+                    indexDb.execSQL(
+                        "CREATE TABLE IF NOT EXISTS index_state (" +
+                            "id INTEGER PRIMARY KEY CHECK(id = 1), last_source_rowid INTEGER NOT NULL, " +
+                            "last_source_key TEXT, last_scanned_rows INTEGER NOT NULL DEFAULT 0)"
+                    )
+                    indexDb.execSQL(
+                        "INSERT OR IGNORE INTO index_state(id, last_source_rowid, last_source_key, last_scanned_rows) VALUES (1, ?, ?, 0)",
+                        arrayOf<Any>(checkpoint ?: 0L, checkpointKey ?: "")
+                    )
+                    var progressDone = 0L
+                    indexDb.rawQuery(
+                        "SELECT last_source_rowid, last_source_key, last_scanned_rows FROM index_state WHERE id = 1",
+                        null
+                    ).use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val storedKey = if (cursor.isNull(1)) null else cursor.getString(1)
+                            checkpoint = if (storedKey.isNullOrEmpty()) null else cursor.getLong(0)
+                            checkpointKey = storedKey?.takeIf { it.isNotEmpty() }
+                            progressDone = cursor.getLong(2)
+                        }
+                    }
+                    dao.updateNameIndexProgress(sourceId, progressDone, totalRows)
+                    var after = checkpoint
+                    var afterKey = checkpointKey
+                    val insertStatement = indexDb.compileStatement(
+                        "INSERT OR REPLACE INTO name_row_index(" +
+                            "source_rowid, normalized_name, condensed_name, source_key) VALUES (?, ?, ?, ?)"
+                    )
+                    try {
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val batch = scanner.nextPage(after, AUXILIARY_INDEX_BATCH_SIZE, afterKey)
+                            if (batch.isEmpty()) break
+                            ensureAuxiliaryIndexSpace(directory, batch)
+                            indexDb.beginTransaction()
+                            try {
+                                batch.forEach { row ->
+                                    val normalized = row.nameValue?.let(ArabicNormalizer::normalize).orEmpty()
+                                    if (normalized.isNotEmpty()) {
+                                        insertStatement.clearBindings()
+                                        insertStatement.bindLong(1, row.rowId)
+                                        insertStatement.bindString(2, normalized)
+                                        insertStatement.bindString(3, ArabicNormalizer.condense(normalized))
+                                        insertStatement.bindString(4, row.sourceKey)
+                                        insertStatement.executeInsert()
+                                    }
+                                }
+                                indexDb.execSQL(
+                                    "UPDATE index_state SET last_source_rowid = ?, last_source_key = ?, last_scanned_rows = ? WHERE id = 1",
+                                    arrayOf<Any>(batch.last().rowId, batch.last().sourceKey, progressDone + batch.size)
+                                )
+                                indexDb.setTransactionSuccessful()
+                            } finally {
+                                indexDb.endTransaction()
+                            }
+                            after = batch.last().rowId
+                            afterKey = batch.last().sourceKey
+                            checkpoint = after
+                            checkpointKey = afterKey
+                            progressDone += batch.size
+                            dao.updateNameIndexState(sourceId, "BUILDING", after, afterKey, null)
+                            dao.updateNameIndexProgress(sourceId, progressDone, totalRows)
+                            if (batch.size < AUXILIARY_INDEX_BATCH_SIZE) break
+                        }
+                    } finally {
+                        insertStatement.close()
+                    }
+                    currentCoroutineContext().ensureActive()
+                    indexDb.execSQL(
+                        "CREATE INDEX IF NOT EXISTS idx_name_normalized_rowid " +
+                            "ON name_row_index(normalized_name COLLATE BINARY, source_rowid)"
+                    )
+                    indexDb.execSQL(
+                        "CREATE INDEX IF NOT EXISTS idx_name_condensed_rowid " +
+                            "ON name_row_index(condensed_name COLLATE BINARY, source_rowid)"
+                    )
+                }
+            }
+            dao.updateNameIndexState(sourceId, "READY", checkpoint, checkpointKey, null)
+            val completedTotal = dao.getById(sourceId)?.nameIndexingProgressTotal ?: (checkpoint ?: 0L)
+            dao.updateNameIndexProgress(sourceId, completedTotal, completedTotal)
+        } catch (error: Throwable) {
+            dao.updateNameIndexState(
+                sourceId, "FAILED", checkpoint, checkpointKey,
+                error.message?.take(500) ?: error.javaClass.simpleName
+            )
+            throw error
+        }
+    }
+
+    private fun nameSidecarHasSchema(file: File): Boolean = runCatching {
+        SQLiteDatabase.openDatabase(
+            file.absolutePath, null,
+            SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
+        ).use { db ->
+            val schemaVersion = db.rawQuery(
+                "SELECT schema_version FROM index_meta WHERE id = 1", null
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else -1 }
+            val columns = mutableSetOf<String>()
+            db.rawQuery("PRAGMA table_info(name_row_index)", null).use { cursor ->
+                while (cursor.moveToNext()) columns += cursor.getString(1)
+            }
+            val required = setOf("source_rowid", "normalized_name", "condensed_name", "source_key")
+            schemaVersion == NAME_AUXILIARY_INDEX_SCHEMA_VERSION && columns.containsAll(required)
+        }
+    }.getOrDefault(false)
+
+    private fun deleteAuxiliarySidecar(file: File) {
+        if (file.exists()) file.delete()
+        File(file.parentFile, file.name + "-wal").delete()
+        File(file.parentFile, file.name + "-shm").delete()
+    }
+
     private fun configureAuxiliaryIndexWriter(indexDb: SQLiteDatabase) {
         // The sidecar is a rebuildable cache. WAL + NORMAL keeps transactions atomic while
         // avoiding a full synchronous flush for every 20k-row checkpoint.
@@ -605,8 +816,9 @@ class ExternalSqliteSourceRepository(
         for (row in batch) {
             // UTF-16 code units * 4 is a conservative UTF-8 upper bound without allocating byte arrays.
             val phoneBytes = (row.phoneValue?.length?.toLong() ?: 0L) * 4L
+            val nameBytes = (row.nameValue?.length?.toLong() ?: 0L) * 4L
             val keyBytes = row.sourceKey.length.toLong() * 4L
-            val rowBytes = phoneBytes + keyBytes + 128L
+            val rowBytes = phoneBytes + nameBytes + keyBytes + 160L
             estimatedBatchBytes = if (estimatedBatchBytes > Long.MAX_VALUE - rowBytes) {
                 Long.MAX_VALUE
             } else {
@@ -662,6 +874,9 @@ class ExternalSqliteSourceRepository(
     private fun auxiliaryIndexFile(sourceId: Long): File =
         File(File(filesDir, "sqlite-source-index"), "$sourceId.sqlite")
 
+    private fun nameAuxiliaryIndexFile(sourceId: Long): File =
+        File(File(filesDir, "sqlite-source-index"), "$sourceId-names.sqlite")
+
     fun observeAll() = dao.observeAll()
     suspend fun enabledSources() = dao.getEnabled()
 
@@ -671,6 +886,7 @@ class ExternalSqliteSourceRepository(
 
         private const val AUXILIARY_INDEX_BATCH_SIZE = 20_000
         private const val AUXILIARY_INDEX_SCHEMA_VERSION = 3
+        private const val NAME_AUXILIARY_INDEX_SCHEMA_VERSION = 1
         private const val MIN_FREE_SPACE_AFTER_INDEX_BYTES = 128L * 1024L * 1024L
     }
 }

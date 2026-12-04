@@ -37,6 +37,12 @@ interface ExternalSqliteSourceDao {
     @Query("UPDATE external_sqlite_sources SET indexingProgressDone = :done, indexingProgressTotal = :total WHERE id = :id")
     suspend fun updateIndexingProgress(id: Long, done: Long, total: Long)
 
+    @Query("UPDATE external_sqlite_sources SET nameIndexState = :state, nameLastIndexedRowId = :lastRowId, nameLastIndexedKey = :lastKey, nameIndexError = :error WHERE id = :id")
+    suspend fun updateNameIndexState(id: Long, state: String, lastRowId: Long?, lastKey: String?, error: String?)
+
+    @Query("UPDATE external_sqlite_sources SET nameIndexingProgressDone = :done, nameIndexingProgressTotal = :total WHERE id = :id")
+    suspend fun updateNameIndexProgress(id: Long, done: Long, total: Long)
+
     @Query("UPDATE external_sqlite_sources SET sourceRowCount = :rows, nonEmptyNameCount = :names, nonEmptyPhoneCount = :phones, statisticsState = :state, statisticsUpdatedAt = :updatedAt WHERE id = :id")
     suspend fun updateStatistics(id: Long, rows: Long, names: Long, phones: Long, state: String, updatedAt: Long?)
 

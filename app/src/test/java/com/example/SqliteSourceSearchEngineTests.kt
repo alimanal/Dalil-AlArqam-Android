@@ -5,6 +5,7 @@ import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.example.domain.importer.SqliteSourceSearchEngine
 import com.example.domain.normalization.PhoneNormalizer
+import com.example.domain.normalization.ArabicNormalizer
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -619,6 +620,90 @@ class SqliteSourceSearchEngineTests {
             }
         } finally {
             file.delete()
+        }
+    }
+
+
+    @Test
+    fun normalizedNameSidecarFindsArabicVariantsAndPreservesDuplicateRowsOnCompositeKeys() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val source = File(context.cacheDir, "source-name-sidecar-composite.db")
+        val sidecar = File(context.cacheDir, "source-name-sidecar-composite-index.db")
+        source.delete()
+        sidecar.delete()
+        try {
+            SQLiteDatabase.openOrCreateDatabase(source, null).use { db ->
+                db.execSQL(
+                    "CREATE TABLE contacts (tenant TEXT NOT NULL, code TEXT NOT NULL, " +
+                        "name TEXT NOT NULL, phone TEXT NOT NULL, PRIMARY KEY(tenant, code)) WITHOUT ROWID"
+                )
+                db.execSQL("INSERT INTO contacts VALUES ('a', '1', 'أحمد علي', '777111')")
+                db.execSQL("INSERT INTO contacts VALUES ('a', '2', 'إَحْمَد علي', '777222')")
+                db.execSQL("INSERT INTO contacts VALUES ('b', '3', 'محمد علي', '700000')")
+            }
+
+            SQLiteDatabase.openOrCreateDatabase(sidecar, null).use { indexDb ->
+                indexDb.execSQL(
+                    "CREATE TABLE name_row_index (" +
+                        "source_rowid INTEGER PRIMARY KEY, normalized_name TEXT NOT NULL, " +
+                        "condensed_name TEXT NOT NULL, source_key TEXT NOT NULL)"
+                )
+                SqliteSourceSearchEngine.openIndexBuildScanner(
+                    source, "contacts", "phone", nameColumn = "name"
+                ).use { scanner ->
+                    var after: Long? = null
+                    var afterKey: String? = null
+                    while (true) {
+                        val batch = scanner.nextPage(after, 2, afterKey)
+                        if (batch.isEmpty()) break
+                        indexDb.beginTransaction()
+                        try {
+                            batch.forEach { row ->
+                                val normalized = ArabicNormalizer.normalize(row.nameValue.orEmpty())
+                                if (normalized.isNotEmpty()) {
+                                    indexDb.execSQL(
+                                        "INSERT INTO name_row_index VALUES (?, ?, ?, ?)",
+                                        arrayOf<Any>(
+                                            row.rowId, normalized,
+                                            ArabicNormalizer.condense(normalized), row.sourceKey
+                                        )
+                                    )
+                                }
+                            }
+                            indexDb.setTransactionSuccessful()
+                        } finally {
+                            indexDb.endTransaction()
+                        }
+                        after = batch.last().rowId
+                        afterKey = batch.last().sourceKey
+                        if (batch.size < 2) break
+                    }
+                }
+                indexDb.execSQL(
+                    "CREATE INDEX idx_name_normalized_rowid ON name_row_index(normalized_name COLLATE BINARY, source_rowid)"
+                )
+                indexDb.execSQL(
+                    "CREATE INDEX idx_name_condensed_rowid ON name_row_index(condensed_name COLLATE BINARY, source_rowid)"
+                )
+            }
+
+            val matches = SqliteSourceSearchEngine.searchNamesUsingAuxiliaryIndex(
+                file = source,
+                sidecarFile = sidecar,
+                tableName = "contacts",
+                nameColumn = "name",
+                valueColumn = "phone",
+                queryText = "إحمد",
+                limit = 10
+            )
+            assertEquals(2, matches.rows.size)
+            assertEquals(setOf("أحمد علي", "إَحْمَد علي"), matches.rows.map { it.name }.toSet())
+            assertEquals(setOf("777111", "777222"), matches.rows.map { it.value }.toSet())
+            assertTrue(matches.usesIndex)
+            assertEquals("احمد علي", ArabicNormalizer.normalize("إَحْمَد عَلِي"))
+        } finally {
+            source.delete()
+            sidecar.delete()
         }
     }
 
