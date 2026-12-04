@@ -1,6 +1,13 @@
 package com.example
 
 import android.database.sqlite.SQLiteDatabase
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.db.DaleelDatabase
+import com.example.domain.importer.ImportEngine
+import com.example.domain.importer.SqliteDbImporter
+import kotlinx.coroutines.runBlocking
 import com.example.domain.importer.SqliteSourceSearchEngine
 import java.io.File
 import java.nio.file.Files
@@ -151,6 +158,78 @@ class SqliteScaleBenchmarkTests {
                     "createMs=$createMillis indexMs=$indexMillis rowsPerSecond=$rowsPerSecond " +
                     "lookupMs=$lookupMillis"
             )
+
+            // Exercise the actual internal Room staging -> atomic publish -> FTS rebuild path.
+            // Keep this first CI run at 2M rows while the external sidecar fixture still uses 20M.
+            val importRows = System.getenv("DALEEL_SQLITE_IMPORT_BENCHMARK_ROWS")?.toLongOrNull() ?: 0L
+            if (importRows > 0L) {
+                require(importRows <= rowCount) {
+                    "Internal import benchmark rows cannot exceed the generated source rows."
+                }
+                val importSourceFile = File(directory, "synthetic-import-source.sqlite")
+                SQLiteDatabase.openOrCreateDatabase(importSourceFile, null).use { target ->
+                    target.execSQL(
+                        "CREATE TABLE contacts (id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL)"
+                    )
+                    target.execSQL(
+                        "ATTACH DATABASE ? AS scale_source",
+                        arrayOf(sourceFile.absolutePath)
+                    )
+                    target.execSQL(
+                        "INSERT INTO contacts(id, name, phone) " +
+                            "SELECT id, name, phone FROM scale_source.contacts WHERE id <= ? ORDER BY id",
+                        arrayOf(importRows)
+                    )
+                    target.execSQL("DETACH DATABASE scale_source")
+                }
+
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                val databaseName = "daleel-sqlite-import-scale-${System.nanoTime()}.db"
+                val roomDatabase = Room.databaseBuilder(context, DaleelDatabase::class.java, databaseName)
+                    .addCallback(DaleelDatabase.SEED_CALLBACK)
+                    .build()
+                try {
+                    val tables = SqliteDbImporter.inspectDatabase(importSourceFile)
+                    val mapping = requireNotNull(SqliteDbImporter.autoSuggestMapping(tables)) {
+                        "Could not auto-map the synthetic internal import source."
+                    }
+                    val engine = ImportEngine(roomDatabase)
+                    val taskId = "scale-import-${System.nanoTime()}"
+                    val importStarted = System.nanoTime()
+                    val result = runBlocking {
+                        engine.commitStreamingSqliteImport(
+                            fileName = "synthetic-import-source.sqlite",
+                            fileUriHash = "synthetic-internal-import",
+                            contentHash = ImportEngine.sha256(importSourceFile),
+                            sourceFile = importSourceFile,
+                            tables = tables,
+                            config = mapping,
+                            expectedTotal = importRows.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                            expectedTotalRows = importRows,
+                            importTaskId = taskId
+                        )
+                    }
+                    val importMillis = elapsedMillis(importStarted)
+                    val storedRows = roomDatabase.openHelper.writableDatabase.query(
+                        "SELECT COUNT(*) FROM directory_entries WHERE sourceId = ?",
+                        arrayOf<Any>(result.sourceId)
+                    ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
+                    assertEquals(importRows, storedRows)
+                    assertEquals(importRows.toInt(), result.insertedCount)
+                    val importRowsPerSecond = if (importMillis > 0L) {
+                        importRows * 1000L / importMillis
+                    } else 0L
+                    println(
+                        "DALEEL_SQLITE_INTERNAL_IMPORT_SCALE rows=$importRows " +
+                            "sourceBytes=${importSourceFile.length()} " +
+                            "databaseBytes=${context.getDatabasePath(databaseName).length()} " +
+                            "elapsedMs=$importMillis recordsPerSecond=$importRowsPerSecond"
+                    )
+                } finally {
+                    roomDatabase.close()
+                    context.deleteDatabase(databaseName)
+                }
+            }
         } finally {
             directory.deleteRecursively()
         }
