@@ -219,13 +219,15 @@ class ImportEngine(
         var invalidCount = 0
         var nameOnlyCount = 0
         val samples = ArrayList<ParsedContactCandidate>(15)
+        var sourceRowsCount = 0L
 
         SqliteDbImporter.forEachCandidateBatch(
             file = file,
             tables = tables,
             config = config,
             passphrase = passphrase,
-            batchSize = 500
+            batchSize = 500,
+            onRowsScanned = { rows -> sourceRowsCount = rows }
         ) { batch ->
             requireImportPermission()
             for (candidate in batch) {
@@ -256,7 +258,8 @@ class ImportEngine(
             nameOnlyRecordsCount = nameOnlyCount,
             duplicateRecordsCount = -1,
             sampleRows = samples,
-            existingSourceIdForReimport = null
+            existingSourceIdForReimport = null,
+            sourceRowsCount = sourceRowsCount
         )
     }
 
@@ -370,7 +373,8 @@ class ImportEngine(
                         insertDirectoryEntriesBulk(writableDb, entities, reusableInsertStatements)
                     }
                     inserted += candidates.size
-                    onProgress(inserted, expectedTotal.coerceAtLeast(inserted))
+                    // A zero total means indeterminate progress; never report a false 100% per batch.
+                    onProgress(inserted, if (expectedTotal > 0) expectedTotal.coerceAtLeast(inserted) else 0)
                 }
             } finally {
                 reusableInsertStatements.values.forEach { it.close() }

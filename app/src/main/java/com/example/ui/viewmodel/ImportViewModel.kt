@@ -8,7 +8,15 @@ import android.provider.OpenableColumns
 import android.system.Os
 import android.system.OsConstants
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.LiveData
+import androidx.lifecycle.Observer
 import androidx.lifecycle.viewModelScope
+import androidx.work.BackoffPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.workDataOf
 import com.example.DaleelApplication
 import com.example.data.db.entity.DirectoryEntryEntity
 import com.example.data.db.entity.ExternalSqliteSourceEntity
@@ -26,6 +34,8 @@ import com.example.domain.importer.SqliteDbInspectionException
 import com.example.domain.importer.SqliteMappingConfig
 import com.example.domain.importer.SqliteJoinMode
 import com.example.domain.importer.SqliteTableInfo
+import com.example.domain.importer.ImportWorker
+import com.example.domain.importer.SqliteImportSecretStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -39,6 +49,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
+import java.util.UUID
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.ensureActive
@@ -97,6 +109,13 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     private val prefs = app.container.preferences
     private val userAccounts = app.container.userAccounts
     private val sqliteSourceFileStore = SqliteSourceFileStore(app.contentResolver, app.filesDir)
+    private val workManager = WorkManager.getInstance(app)
+    private val sqliteImportSecretStore = SqliteImportSecretStore(app)
+    private var activeSqliteWorkId: UUID? = null
+    private var activeSqliteWorkLiveData: LiveData<WorkInfo>? = null
+    private var activeSqliteWorkObserver: Observer<WorkInfo>? = null
+    private var activeSqliteFileForCleanup: File? = null
+    private var activeSqliteSecretId: String? = null
 
     private val _sheetState = MutableStateFlow(SpreadsheetImportUiState())
     val sheetState: StateFlow<SpreadsheetImportUiState> = _sheetState.asStateFlow()
@@ -150,6 +169,168 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         val contentHash: String,
         val sizeBytes: Long
     )
+
+    init {
+        // Reattach to an import that WorkManager kept running after the process/UI was recreated.
+        viewModelScope.launch(Dispatchers.IO) {
+            val active = runCatching {
+                workManager.getWorkInfosForUniqueWork(ImportWorker.SQLITE_UNIQUE_WORK_NAME).get()
+                    .firstOrNull { !it.state.isFinished }
+            }.getOrNull() ?: return@launch
+            withContext(Dispatchers.Main.immediate) {
+                activeSqliteWorkId = active.id
+                activeSqliteFileForCleanup = active.inputData.getString(ImportWorker.KEY_TEMP_FILE_PATH)?.let(::File)
+                activeSqliteSecretId = active.inputData.getString(ImportWorker.KEY_PASSPHRASE_SECRET_ID)
+                _dbState.value = DatabaseImportUiState(
+                    fileName = active.inputData.getString(ImportWorker.KEY_FILE_NAME),
+                    fileUriHash = active.inputData.getString(ImportWorker.KEY_URI_HASH).orEmpty(),
+                    contentHash = active.inputData.getString(ImportWorker.KEY_CONTENT_HASH).orEmpty(),
+                    tempFilePath = active.inputData.getString(ImportWorker.KEY_TEMP_FILE_PATH),
+                    isStreamingImport = true,
+                    isImporting = true,
+                    progressDoneRows = active.progress.getLong(ImportWorker.KEY_ROW_PROGRESS_DONE, 0L),
+                    progressTotalRows = active.progress.getLong(ImportWorker.KEY_ROW_PROGRESS_TOTAL, 0L),
+                    infoMessage = active.progress.getString(ImportWorker.KEY_STAGE)
+                        ?: "تستمر مهمة استيراد SQLite في الخلفية."
+                )
+                observeSqliteWork(active.id)
+            }
+        }
+    }
+
+    private fun clearSqliteWorkObservation() {
+        val liveData = activeSqliteWorkLiveData
+        val observer = activeSqliteWorkObserver
+        if (liveData != null && observer != null) liveData.removeObserver(observer)
+        activeSqliteWorkLiveData = null
+        activeSqliteWorkObserver = null
+    }
+
+    private fun observeSqliteWork(workId: UUID) {
+        clearSqliteWorkObservation()
+        val liveData = workManager.getWorkInfoByIdLiveData(workId)
+        val observer = Observer<WorkInfo> { info ->
+            if (info == null) return@Observer
+            val current = _dbState.value
+            val rowDone = info.progress.getLong(ImportWorker.KEY_ROW_PROGRESS_DONE, 0L)
+            val rowTotal = info.progress.getLong(ImportWorker.KEY_ROW_PROGRESS_TOTAL, 0L)
+            val stage = info.progress.getString(ImportWorker.KEY_STAGE) ?: current.infoMessage
+            when (info.state) {
+                WorkInfo.State.SUCCEEDED -> {
+                    val output = info.outputData
+                    val result = ImportExecutionResult(
+                        sourceId = output.getLong(ImportWorker.KEY_RESULT_SOURCE_ID, 0L),
+                        fileName = output.getString(ImportWorker.KEY_FILE_NAME) ?: current.fileName.orEmpty(),
+                        insertedCount = output.getInt(ImportWorker.KEY_RESULT_COUNT, 0),
+                        validPhonesCount = output.getInt(ImportWorker.KEY_RESULT_VALID_COUNT, 0),
+                        invalidPhonesCount = output.getInt(ImportWorker.KEY_RESULT_INVALID_COUNT, 0),
+                        nameOnlyCount = output.getInt(ImportWorker.KEY_RESULT_NAME_ONLY_COUNT, 0)
+                    )
+                    _dbState.value = current.copy(
+                        isImporting = false,
+                        tempFilePath = null,
+                        progressDoneRows = rowDone,
+                        progressTotalRows = rowTotal,
+                        executionResult = result,
+                        infoMessage = "اكتمل الاستيراد في الخلفية: ${result.insertedCount} سجل."
+                    )
+                    finishSqliteWorkOwnership(deleteStagedInput = false)
+                }
+                WorkInfo.State.FAILED -> {
+                    val error = info.outputData.getString(ImportWorker.KEY_ERROR) ?: "فشل الاستيراد بعد محاولات إعادة التنفيذ."
+                    _dbState.value = current.copy(isImporting = false, errorMessage = error, infoMessage = null)
+                    finishSqliteWorkOwnership(deleteStagedInput = true)
+                }
+                WorkInfo.State.CANCELLED -> {
+                    _dbState.value = current.copy(isImporting = false, infoMessage = "تم تأكيد إلغاء مهمة الاستيراد.")
+                    finishSqliteWorkOwnership(deleteStagedInput = true)
+                }
+                else -> {
+                    _dbState.value = current.copy(
+                        isImporting = true,
+                        progressDoneRows = rowDone,
+                        progressTotalRows = rowTotal,
+                        infoMessage = stage ?: "مهمة الاستيراد تعمل في الخلفية."
+                    )
+                }
+            }
+        }
+        activeSqliteWorkLiveData = liveData
+        activeSqliteWorkObserver = observer
+        liveData.observeForever(observer)
+    }
+
+    private fun finishSqliteWorkOwnership(deleteStagedInput: Boolean) {
+        val file = activeSqliteFileForCleanup
+        val secretId = activeSqliteSecretId
+        activeSqliteWorkId = null
+        activeSqliteFileForCleanup = null
+        activeSqliteSecretId = null
+        activeDbPassphrase = null
+        clearSqliteWorkObservation()
+        if (deleteStagedInput || secretId != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                if (deleteStagedInput && file != null) runCatching { sqliteSourceFileStore.delete(file) }
+                if (secretId != null) runCatching { sqliteImportSecretStore.delete(secretId) }
+            }
+        }
+    }
+
+    private suspend fun enqueueSqliteBackgroundImport(state: DatabaseImportUiState, fileName: String) {
+        val filePath = state.tempFilePath ?: throw IllegalStateException("نسخة قاعدة المصدر المؤقتة غير موجودة")
+        val config = state.mappingConfig ?: throw IllegalStateException("لم يتم تحديد ربط جداول قاعدة البيانات")
+        val existing = workManager.getWorkInfosForUniqueWork(ImportWorker.SQLITE_UNIQUE_WORK_NAME).get()
+        if (existing.any { !it.state.isFinished }) {
+            throw IllegalStateException("توجد مهمة استيراد SQLite أخرى قيد التنفيذ؛ انتظر اكتمالها أو ألغها أولاً.")
+        }
+
+        val secretId = activeDbPassphrase?.takeIf { it.isNotEmpty() }?.let(sqliteImportSecretStore::store)
+        try {
+            val input = workDataOf(
+                ImportWorker.KEY_TEMP_FILE_PATH to filePath,
+                ImportWorker.KEY_FILE_NAME to fileName,
+                ImportWorker.KEY_URI_HASH to state.fileUriHash,
+                ImportWorker.KEY_CONTENT_HASH to state.contentHash,
+                ImportWorker.KEY_SOURCE_TYPE to ImportSourceType.SQLITE_DB.name,
+                ImportWorker.KEY_DEFAULT_REGION to prefs.preferencesFlow.first().defaultRegionCode,
+                ImportWorker.KEY_SQLITE_MAPPING_JSON to ImportWorker.encodeSqliteMapping(config),
+                ImportWorker.KEY_PASSPHRASE_SECRET_ID to secretId
+            )
+            val request = OneTimeWorkRequestBuilder<ImportWorker>()
+                .setInputData(input)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                .addTag(ImportWorker.TAG)
+                .addTag(ImportWorker.SQLITE_TAG)
+                .build()
+            workManager.enqueueUniqueWork(
+                ImportWorker.SQLITE_UNIQUE_WORK_NAME,
+                ExistingWorkPolicy.KEEP,
+                request
+            ).result.get()
+
+            // Ownership transfers to WorkManager: onCleared/navigation must not remove this file.
+            activeSqliteWorkId = request.id
+            activeSqliteFileForCleanup = File(filePath)
+            activeSqliteSecretId = secretId
+            stagedDbFile = null
+            activeDbSource = null
+            activeDbPassphrase = null
+            _dbState.value = state.copy(
+                isLoading = false,
+                isImporting = true,
+                tempFilePath = filePath,
+                importProgressDone = 0,
+                importProgressTotal = 0,
+                progressDoneRows = 0L,
+                progressTotalRows = 0L,
+                infoMessage = "بدأت مهمة استيراد SQLite في الخلفية. ستواصل العمل عند مغادرة التطبيق."
+            )
+            observeSqliteWork(request.id)
+        } catch (error: Throwable) {
+            sqliteImportSecretStore.delete(secretId)
+            throw error
+        }
+    }
 
       fun loadSpreadsheetUri(uri: Uri) = loadSpreadsheetUris(listOf(uri))
 
@@ -482,6 +663,14 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun cancelActiveImport() {
+        val workId = activeSqliteWorkId
+        if (workId != null) {
+            workManager.cancelWorkById(workId)
+            _dbState.value = _dbState.value.copy(
+                infoMessage = "طلبنا إلغاء المهمة؛ سيُحذف الملف المؤقت بعد تأكيد WorkManager توقف العامل."
+            )
+            return
+        }
         cancelFlag.set(true)
         activeImportJob?.cancel()
     }
@@ -494,6 +683,16 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
 
     fun loadDatabaseUri(uri: Uri, passphrase: String? = null) {
         viewModelScope.launch(Dispatchers.IO) {
+            val activeWork = runCatching {
+                workManager.getWorkInfosForUniqueWork(ImportWorker.SQLITE_UNIQUE_WORK_NAME).get()
+                    .any { !it.state.isFinished }
+            }.getOrDefault(false)
+            if (activeWork) {
+                _dbState.value = DatabaseImportUiState(
+                    errorMessage = "هناك عملية استيراد SQLite تعمل في الخلفية؛ لا يمكن استبدال ملفها قبل اكتمالها أو إلغائها."
+                )
+                return@launch
+            }
             if (!cleanupDbTempFile()) {
                 _dbState.value = DatabaseImportUiState(
                     errorMessage = "تعذر تحرير مساحة قاعدة البيانات السابقة؛ لم يبدأ الاستيراد الجديد حتى لا تتراكم الملفات."
@@ -712,6 +911,20 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         } else if (d.preparedEntries.isEmpty()) return
 
         cancelFlag = AtomicBoolean(false)
+        if (d.isStreamingImport) {
+            activeImportJob = viewModelScope.launch(Dispatchers.IO) {
+                _dbState.value = _dbState.value.copy(isImporting = true, errorMessage = null, infoMessage = "تجهيز مهمة استيراد SQLite الخلفية...")
+                try {
+                    enqueueSqliteBackgroundImport(d, fileName)
+                } catch (error: Exception) {
+                    _dbState.value = _dbState.value.copy(
+                        isImporting = false,
+                        errorMessage = "تعذر جدولة الاستيراد الخلفي: ${error.message ?: "خطأ غير متوقع"}"
+                    )
+                }
+            }
+            return
+        }
         activeImportJob = viewModelScope.launch(Dispatchers.IO) {
             _dbState.value = _dbState.value.copy(
                 isImporting = true,
@@ -734,7 +947,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     config = d.mappingConfig!!,
                     passphrase = activeDbPassphrase,
                     expectedTotal = d.previewSummary?.totalDetectedRecords ?: 0,
-                    expectedTotalRows = d.previewSummary?.totalDetectedRecords?.toLong() ?: 0L,
+                    expectedTotalRows = d.previewSummary?.sourceRowsCount?.takeIf { it > 0L } ?: 0L,
                     defaultRegion = region,
                     cancelFlag = cancelFlag,
                     onProgress = { done, total ->
@@ -815,6 +1028,10 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun resetDatabaseImport() {
+        if (activeSqliteWorkId != null) {
+            cancelActiveImport()
+            return
+        }
         if (!cleanupDbTempFile()) {
             _dbState.value = _dbState.value.copy(
                 errorMessage = "تعذر حذف النسخة المؤقتة؛ لم يتم تصفير حالة الاستيراد حتى لا نفقد مرجع الملف."
@@ -888,8 +1105,10 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
+        clearSqliteWorkObservation()
         super.onCleared()
-        runCatching { cleanupDbTempFile() }
+        // A file transferred to WorkManager belongs to the worker, not this ViewModel.
+        if (activeSqliteWorkId == null) runCatching { cleanupDbTempFile() }
     }
 
     companion object {

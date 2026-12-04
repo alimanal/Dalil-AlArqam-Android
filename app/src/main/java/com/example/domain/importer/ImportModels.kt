@@ -54,7 +54,9 @@ data class ImportPreviewSummary(
     val nameOnlyRecordsCount: Int,
     val duplicateRecordsCount: Int,
     val sampleRows: List<ParsedContactCandidate>,
-    val existingSourceIdForReimport: Long? = null
+    val existingSourceIdForReimport: Long? = null,
+    /** Number of SQLite query rows; distinct from expanded candidate count. */
+    val sourceRowsCount: Long = -1L
 )
 
 data class SqliteColumnInfo(
