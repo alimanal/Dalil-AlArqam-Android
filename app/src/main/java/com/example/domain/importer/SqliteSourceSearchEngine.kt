@@ -347,7 +347,7 @@ object SqliteSourceSearchEngine {
         val queryTokens = normalizedQuery.split(' ').filter { it.isNotBlank() }.distinct()
         if (queryTokens.isNotEmpty() && candidateKeys.size < limit) {
             val unionSql = queryTokens.mapIndexed { index, _ ->
-                "SELECT source_rowid, source_key, \${index} AS query_token FROM name_token_index " +
+                "SELECT source_rowid, source_key, ${index} AS query_token FROM name_token_index " +
                     "WHERE token >= ? AND token < ?"
             }.joinToString(" UNION ALL ")
             val tokenArgs = queryTokens.flatMap { token ->
@@ -356,7 +356,7 @@ object SqliteSourceSearchEngine {
             }.toTypedArray()
             val tokenSql = "SELECT source_rowid, source_key FROM ($unionSql) " +
                 "GROUP BY source_rowid, source_key " +
-                "HAVING COUNT(DISTINCT query_token) = \${queryTokens.size} " +
+                "HAVING COUNT(DISTINCT query_token) = ${queryTokens.size} " +
                 "ORDER BY source_rowid LIMIT $limit"
             FrameworkSQLiteDatabase.openDatabase(
                 sidecarFile.absolutePath, null,
@@ -368,7 +368,7 @@ object SqliteSourceSearchEngine {
                     while (cursor.moveToNext()) plan += cursor.getString(detail).orEmpty()
                 }
                 val usesTokenIndex = plan.any { detail ->
-                    detail.contains("USING PRIMARY KEY", ignoreCase = true) ||
+                    detail.contains("SEARCH name_token_index USING PRIMARY KEY", ignoreCase = true) ||
                         Regex(
                             """\bUSING\s+(?:COVERING\s+)?INDEX\s+idx_name_token_rowid(?:\s|$)""",
                             RegexOption.IGNORE_CASE
