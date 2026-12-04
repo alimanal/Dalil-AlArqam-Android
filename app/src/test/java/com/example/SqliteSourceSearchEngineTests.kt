@@ -641,6 +641,7 @@ class SqliteSourceSearchEngineTests {
                 db.execSQL("INSERT INTO contacts VALUES ('a', '1', 'أحمد علي', '777111')")
                 db.execSQL("INSERT INTO contacts VALUES ('a', '2', 'إَحْمَد علي', '777222')")
                 db.execSQL("INSERT INTO contacts VALUES ('b', '3', 'محمد علي', '700000')")
+                db.execSQL("INSERT INTO contacts VALUES ('b', '4', 'أحمد محمود', '700004')")
             }
 
             SQLiteDatabase.openOrCreateDatabase(sidecar, null).use { indexDb ->
@@ -724,6 +725,7 @@ class SqliteSourceSearchEngineTests {
             )
             assertEquals(2, reordered.rows.size)
             assertEquals(setOf("777111", "777222"), reordered.rows.map { it.value }.toSet())
+            assertFalse(reordered.rows.any { it.value == "700004" })
             val oneToken = SqliteSourceSearchEngine.searchNamesUsingAuxiliaryIndex(
                 file = source,
                 sidecarFile = sidecar,

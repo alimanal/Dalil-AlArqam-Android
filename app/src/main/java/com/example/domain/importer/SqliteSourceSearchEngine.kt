@@ -294,7 +294,10 @@ object SqliteSourceSearchEngine {
         val normalizedQuery = ArabicNormalizer.normalize(queryText)
         if (normalizedQuery.isEmpty()) return SourceValueSearchResult(emptyList(), emptyList(), true)
         val condensedQuery = ArabicNormalizer.condense(normalizedQuery)
-        val prefixes = buildList {
+        val queryTokens = normalizedQuery.split(' ').filter { it.isNotBlank() }.distinct()
+        // Multi-token queries must use the intersection path exclusively. Mixing prefix
+        // candidates into that result would incorrectly admit names containing only one term.
+        val prefixes = if (queryTokens.size > 1) emptyList() else buildList {
             add("normalized_name" to normalizedQuery)
             if (condensedQuery.isNotEmpty() && condensedQuery != normalizedQuery) {
                 add("condensed_name" to condensedQuery)
@@ -344,7 +347,6 @@ object SqliteSourceSearchEngine {
 
         // Token-prefix intersection makes multi-word name lookup independent of word order.
         // Each term is resolved through the dedicated B-tree; source rows are never scanned.
-        val queryTokens = normalizedQuery.split(' ').filter { it.isNotBlank() }.distinct()
         if (queryTokens.isNotEmpty() && candidateKeys.size < limit) {
             val unionSql = queryTokens.mapIndexed { index, _ ->
                 "SELECT source_rowid, source_key, ${index} AS query_token FROM name_token_index " +
