@@ -612,27 +612,40 @@ class ImportEngine(
             val deferredSchema = deferDirectoryIndexesAndFts(writableDb)
             val previousCacheSize = readPragmaInt(writableDb, "cache_size")
             writableDb.execSQL("PRAGMA cache_size = -32768")
+            // Reuse compiled statements across all chunks, including the final partial
+            // batch, instead of compiling and closing a statement for every insert.
+            val reusableStatements = HashMap<Int, SupportSQLiteStatement>()
             try {
                 var processed = 0
-                for (chunk in preparedEntries.chunked(SQLITE_IMPORT_BATCH_SIZE)) {
+                var batchStart = 0
+                while (batchStart < preparedEntries.size) {
                     requireImportPermission()
                     if (cancelFlag.get()) throw CancellationException("تم إلغاء الاستيراد والتراجع الكامل")
                     coroutineContext.ensureActive()
 
-                    // Bind the transaction's source ID directly; avoid copying every
-                    // entity in every chunk solely to replace its sourceId.
-                    chunk.chunked(SQLITE_MULTI_ROW_INSERT_SIZE).forEach { insertChunk ->
+                    val batchEnd = minOf(batchStart + SQLITE_IMPORT_BATCH_SIZE, preparedEntries.size)
+                    var insertStart = batchStart
+                    while (insertStart < batchEnd) {
+                        val insertEnd = minOf(insertStart + SQLITE_MULTI_ROW_INSERT_SIZE, batchEnd)
                         insertDirectoryEntriesBulk(
                             db = writableDb,
-                            entities = insertChunk,
+                            entities = preparedEntries.subList(insertStart, insertEnd),
+                            reusableStatements = reusableStatements,
                             sourceIdOverride = sourceId
                         )
+                        insertStart = insertEnd
                     }
-                    processed += chunk.size
+                    processed += batchEnd - batchStart
+                    batchStart = batchEnd
                     onProgress(processed, total)
                 }
             } finally {
-                writableDb.execSQL("PRAGMA cache_size = $previousCacheSize")
+                try {
+                    reusableStatements.values.forEach { it.close() }
+                    reusableStatements.clear()
+                } finally {
+                    writableDb.execSQL("PRAGMA cache_size = $previousCacheSize")
+                }
             }
             // Honor cancellation requested from the final progress callback as well as
             // cancellation between batches; a completed last batch must not auto-commit.
