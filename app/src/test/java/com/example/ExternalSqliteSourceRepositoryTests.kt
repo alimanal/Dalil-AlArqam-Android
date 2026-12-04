@@ -65,8 +65,8 @@ class ExternalSqliteSourceRepositoryTests {
                 db.execSQL("CREATE INDEX idx_dictionary_token ON name_token_dictionary(token)")
                 assertEquals(false, ExternalSqliteSourceRepository.hasUniqueTokenDictionaryIndex(db))
                 db.execSQL("DROP INDEX idx_dictionary_token")
-                db.execSQL("CREATE TABLE other(token TEXT NOT NULL)")
-                db.execSQL("CREATE UNIQUE INDEX idx_dictionary_composite ON name_token_dictionary(token, rowid)")
+                db.execSQL("ALTER TABLE name_token_dictionary ADD COLUMN locale TEXT NOT NULL DEFAULT 'ar'")
+                db.execSQL("CREATE UNIQUE INDEX idx_dictionary_composite ON name_token_dictionary(token, locale)")
                 assertEquals(false, ExternalSqliteSourceRepository.hasUniqueTokenDictionaryIndex(db))
             }
         } finally {
