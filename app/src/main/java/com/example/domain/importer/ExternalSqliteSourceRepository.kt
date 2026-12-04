@@ -697,6 +697,11 @@ class ExternalSqliteSourceRepository(
                             "condensed_name TEXT NOT NULL, source_key TEXT NOT NULL)"
                     )
                     indexDb.execSQL(
+                        "CREATE TABLE IF NOT EXISTS name_token_index (" +
+                            "token TEXT NOT NULL, source_rowid INTEGER NOT NULL, source_key TEXT NOT NULL, " +
+                            "PRIMARY KEY(token, source_rowid)) WITHOUT ROWID"
+                    )
+                    indexDb.execSQL(
                         "CREATE TABLE IF NOT EXISTS index_meta (" +
                             "id INTEGER PRIMARY KEY CHECK(id = 1), schema_version INTEGER NOT NULL)"
                     )
@@ -731,6 +736,9 @@ class ExternalSqliteSourceRepository(
                         "INSERT OR REPLACE INTO name_row_index(" +
                             "source_rowid, normalized_name, condensed_name, source_key) VALUES (?, ?, ?, ?)"
                     )
+                    val tokenInsertStatement = indexDb.compileStatement(
+                        "INSERT OR IGNORE INTO name_token_index(token, source_rowid, source_key) VALUES (?, ?, ?)"
+                    )
                     try {
                         while (true) {
                             currentCoroutineContext().ensureActive()
@@ -748,6 +756,13 @@ class ExternalSqliteSourceRepository(
                                         insertStatement.bindString(3, ArabicNormalizer.condense(normalized))
                                         insertStatement.bindString(4, row.sourceKey)
                                         insertStatement.executeInsert()
+                                        normalized.split(' ').asSequence().filter { it.isNotBlank() }.distinct().forEach { token ->
+                                            tokenInsertStatement.clearBindings()
+                                            tokenInsertStatement.bindString(1, token)
+                                            tokenInsertStatement.bindLong(2, row.rowId)
+                                            tokenInsertStatement.bindString(3, row.sourceKey)
+                                            tokenInsertStatement.executeInsert()
+                                        }
                                     }
                                 }
                                 indexDb.execSQL(
@@ -769,6 +784,7 @@ class ExternalSqliteSourceRepository(
                         }
                     } finally {
                         insertStatement.close()
+                        tokenInsertStatement.close()
                     }
                     currentCoroutineContext().ensureActive()
                     indexDb.execSQL(
@@ -778,6 +794,10 @@ class ExternalSqliteSourceRepository(
                     indexDb.execSQL(
                         "CREATE INDEX IF NOT EXISTS idx_name_condensed_rowid " +
                             "ON name_row_index(condensed_name COLLATE BINARY, source_rowid)"
+                    )
+                    indexDb.execSQL(
+                        "CREATE INDEX IF NOT EXISTS idx_name_token_rowid " +
+                            "ON name_token_index(token COLLATE BINARY, source_rowid)"
                     )
                 }
             }
@@ -806,10 +826,15 @@ class ExternalSqliteSourceRepository(
                 while (cursor.moveToNext()) columns += cursor.getString(1)
             }
             val required = setOf("source_rowid", "normalized_name", "condensed_name", "source_key")
+            val tokenColumns = mutableSetOf<String>()
+            db.rawQuery("PRAGMA table_info(name_token_index)", null).use { cursor ->
+                while (cursor.moveToNext()) tokenColumns += cursor.getString(1)
+            }
             val hasStateTable = db.rawQuery(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'index_state' LIMIT 1", null
             ).use { it.moveToFirst() }
-            schemaVersion == NAME_AUXILIARY_INDEX_SCHEMA_VERSION && columns.containsAll(required) && hasStateTable
+            schemaVersion == NAME_AUXILIARY_INDEX_SCHEMA_VERSION && columns.containsAll(required) &&
+                tokenColumns.containsAll(setOf("token", "source_rowid", "source_key")) && hasStateTable
         }
     }.getOrDefault(false)
 
@@ -827,7 +852,7 @@ class ExternalSqliteSourceRepository(
                 val index = cursor.getColumnIndex("name")
                 while (cursor.moveToNext()) names += cursor.getString(index)
             }
-            names.containsAll(setOf("idx_name_normalized_rowid", "idx_name_condensed_rowid"))
+            names.containsAll(setOf("idx_name_normalized_rowid", "idx_name_condensed_rowid", "idx_name_token_rowid"))
         }
     }.getOrDefault(false)
 
@@ -944,7 +969,7 @@ class ExternalSqliteSourceRepository(
 
         private const val AUXILIARY_INDEX_BATCH_SIZE = 20_000
         private const val AUXILIARY_INDEX_SCHEMA_VERSION = 3
-        private const val NAME_AUXILIARY_INDEX_SCHEMA_VERSION = 1
+        private const val NAME_AUXILIARY_INDEX_SCHEMA_VERSION = 2
         private const val MIN_FREE_SPACE_AFTER_INDEX_BYTES = 128L * 1024L * 1024L
     }
 }

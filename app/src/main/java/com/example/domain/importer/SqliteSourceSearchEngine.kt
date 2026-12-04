@@ -341,6 +341,49 @@ object SqliteSourceSearchEngine {
                 if (candidateKeys.size >= limit) return@forEach
             }
         }
+
+        // Token-prefix intersection makes multi-word name lookup independent of word order.
+        // Each term is resolved through the dedicated B-tree; source rows are never scanned.
+        val queryTokens = normalizedQuery.split(' ').filter { it.isNotBlank() }.distinct()
+        if (queryTokens.size > 1 && candidateKeys.size < limit) {
+            val unionSql = queryTokens.mapIndexed { index, _ ->
+                "SELECT source_rowid, source_key, \${index} AS query_token FROM name_token_index " +
+                    "WHERE token >= ? AND token < ?"
+            }.joinToString(" UNION ALL ")
+            val tokenArgs = queryTokens.flatMap { token ->
+                listOf(token, prefixUpperBound(token)
+                    ?: throw IllegalArgumentException("تعذر إنشاء حد أعلى لكلمة البحث."))
+            }.toTypedArray()
+            val tokenSql = "SELECT source_rowid, source_key FROM ($unionSql) " +
+                "GROUP BY source_rowid, source_key " +
+                "HAVING COUNT(DISTINCT query_token) = \${queryTokens.size} " +
+                "ORDER BY source_rowid LIMIT $limit"
+            FrameworkSQLiteDatabase.openDatabase(
+                sidecarFile.absolutePath, null,
+                FrameworkSQLiteDatabase.OPEN_READONLY or FrameworkSQLiteDatabase.NO_LOCALIZED_COLLATORS
+            ).use { indexDb ->
+                val plan = mutableListOf<String>()
+                indexDb.rawQuery("EXPLAIN QUERY PLAN $tokenSql", tokenArgs).use { cursor ->
+                    val detail = cursor.getColumnIndex("detail")
+                    while (cursor.moveToNext()) plan += cursor.getString(detail).orEmpty()
+                }
+                val usesTokenIndex = plan.any { detail ->
+                    Regex(
+                        """\bUSING\s+(?:COVERING\s+)?INDEX\s+idx_name_token_rowid(?:\s|$)""",
+                        RegexOption.IGNORE_CASE
+                    ).containsMatchIn(detail)
+                }
+                require(usesTokenIndex) {
+                    "أُوقف البحث لأن فهرس الكلمات المساعد لم يستخدم فهرسه المتوقع."
+                }
+                queryPlans += plan
+                indexDb.rawQuery(tokenSql, tokenArgs).use { cursor ->
+                    while (cursor.moveToNext() && candidateKeys.size < limit) {
+                        candidateKeys.putIfAbsent(cursor.getLong(0), cursor.getString(1))
+                    }
+                }
+            }
+        }
         if (candidateKeys.isEmpty()) return SourceValueSearchResult(emptyList(), queryPlans, true)
 
         return withReader(file, passphrase) { reader ->

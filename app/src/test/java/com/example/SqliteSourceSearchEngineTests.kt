@@ -649,6 +649,11 @@ class SqliteSourceSearchEngineTests {
                         "source_rowid INTEGER PRIMARY KEY, normalized_name TEXT NOT NULL, " +
                         "condensed_name TEXT NOT NULL, source_key TEXT NOT NULL)"
                 )
+                indexDb.execSQL(
+                    "CREATE TABLE name_token_index (" +
+                        "token TEXT NOT NULL, source_rowid INTEGER NOT NULL, source_key TEXT NOT NULL, " +
+                        "PRIMARY KEY(token, source_rowid)) WITHOUT ROWID"
+                )
                 SqliteSourceSearchEngine.openIndexBuildScanner(
                     source, "contacts", "phone", nameColumn = "name"
                 ).use { scanner ->
@@ -669,6 +674,12 @@ class SqliteSourceSearchEngineTests {
                                             ArabicNormalizer.condense(normalized), row.sourceKey
                                         )
                                     )
+                                    normalized.split(' ').filter { it.isNotBlank() }.distinct().forEach { token ->
+                                        indexDb.execSQL(
+                                            "INSERT INTO name_token_index VALUES (?, ?, ?)",
+                                            arrayOf<Any>(token, row.rowId, row.sourceKey)
+                                        )
+                                    }
                                 }
                             }
                             indexDb.setTransactionSuccessful()
@@ -686,6 +697,9 @@ class SqliteSourceSearchEngineTests {
                 indexDb.execSQL(
                     "CREATE INDEX idx_name_condensed_rowid ON name_row_index(condensed_name COLLATE BINARY, source_rowid)"
                 )
+                indexDb.execSQL(
+                    "CREATE INDEX idx_name_token_rowid ON name_token_index(token COLLATE BINARY, source_rowid)"
+                )
             }
 
             val matches = SqliteSourceSearchEngine.searchNamesUsingAuxiliaryIndex(
@@ -702,6 +716,17 @@ class SqliteSourceSearchEngineTests {
             assertEquals(setOf("777111", "777222"), matches.rows.map { it.value }.toSet())
             assertTrue(matches.usesIndex)
             assertEquals("احمد علي", ArabicNormalizer.normalize("إَحْمَد عَلِي"))
+            val reordered = SqliteSourceSearchEngine.searchNamesUsingAuxiliaryIndex(
+                file = source,
+                sidecarFile = sidecar,
+                tableName = "contacts",
+                nameColumn = "name",
+                valueColumn = "phone",
+                queryText = "علي احمد",
+                limit = 10
+            )
+            assertEquals(2, reordered.rows.size)
+            assertEquals(setOf("777111", "777222"), reordered.rows.map { it.value }.toSet())
         } finally {
             source.delete()
             sidecar.delete()
