@@ -107,11 +107,7 @@ object SqliteSourceSearchEngine {
          * Progress needs only COUNT(*), so name-sidecar builds avoid an extra aggregate scan.
          * Phone indexing may request the detailed statistics separately; keep that work lazy.
          */
-        val totalRows: Long = reader.query("SELECT COUNT(*) FROM $table", null).use { cursor ->
-            check(cursor.moveToFirst()) { "تعذر قراءة إجمالي صفوف قاعدة البيانات." }
-            cursor.getLong(0)
-        }
-        val sourceStatistics: SourceStatistics by lazy {
+        private val sourceStatisticsLazy = lazy {
             reader.query(
                 "SELECT COUNT(*), " +
                     "COALESCE(SUM(CASE WHEN $name IS NOT NULL AND TRIM(CAST($name AS TEXT)) <> '' THEN 1 ELSE 0 END), 0), " +
@@ -123,6 +119,16 @@ object SqliteSourceSearchEngine {
                 SourceStatistics(cursor.getLong(0), cursor.getLong(1), cursor.getLong(2))
             }
         }
+        val sourceStatistics: SourceStatistics get() = sourceStatisticsLazy.value
+        val totalRows: Long
+            get() = if (sourceStatisticsLazy.isInitialized()) {
+                sourceStatisticsLazy.value.rowCount
+            } else {
+                reader.query("SELECT COUNT(*) FROM $table", null).use { cursor ->
+                    check(cursor.moveToFirst()) { "تعذر قراءة إجمالي صفوف قاعدة البيانات." }
+                    cursor.getLong(0)
+                }
+            }
 
         fun nextPage(
             afterRowId: Long?,
