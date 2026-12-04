@@ -728,7 +728,8 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     tables = d.tables,
                     config = d.mappingConfig!!,
                     passphrase = activeDbPassphrase,
-                    expectedTotal = 0,
+                    expectedTotal = d.previewSummary?.totalDetectedRecords ?: 0,
+                    expectedTotalRows = d.previewSummary?.totalDetectedRecords?.toLong() ?: 0L,
                     defaultRegion = region,
                     cancelFlag = cancelFlag,
                     onProgress = { done, total ->
