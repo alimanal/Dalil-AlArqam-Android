@@ -112,7 +112,8 @@ class DaleelIntegrationRobolectricTests {
 
         val importedEntries = db.directoryDao().getAllEntriesSync()
         val importedSource = db.importSourceDao().getAllSync().single()
-        assertEquals(importedSource.id, importedEntries.single().sourceId)
+        assertEquals(2, importedEntries.size)
+        assertTrue(importedEntries.all { it.sourceId == importedSource.id })
 
         val response = searchEngine.search("77712")
         val names = response.individualResults.map { it.details.entry.rawName }.toSet()
