@@ -102,6 +102,36 @@ class SqliteSourceSearchEngineTests {
     }
 
     @Test
+    fun indexedNamePrefixSearchUsesNameIndexAndReturnsPhoneColumn() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val file = File(context.cacheDir, "source-name-prefix-index-test.db")
+        file.delete()
+        try {
+            SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+                db.execSQL("CREATE TABLE contacts (name TEXT NOT NULL, phone TEXT NOT NULL)")
+                db.execSQL("CREATE INDEX idx_contacts_name ON contacts(name)")
+                db.execSQL("INSERT INTO contacts(name, phone) VALUES ('أحمد علي', '777123')")
+                db.execSQL("INSERT INTO contacts(name, phone) VALUES ('محمد علي', '700000')")
+            }
+            val page = SqliteSourceSearchEngine.searchPage(
+                file = file,
+                tableName = "contacts",
+                nameColumn = "name",
+                valueColumn = "phone",
+                queryText = "أحمد",
+                mode = SqliteSourceSearchEngine.MatchMode.PREFIX,
+                matchColumn = "name"
+            )
+            assertEquals(1, page.rows.size)
+            assertEquals("أحمد علي", page.rows.single().name)
+            assertEquals("777123", page.rows.single().value)
+            assertTrue(page.usesIndex)
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
     fun rejectsWithoutRowIdTablesInsteadOfFallingBackToFullScan() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val file = File(context.cacheDir, "source-without-rowid-test.db")
