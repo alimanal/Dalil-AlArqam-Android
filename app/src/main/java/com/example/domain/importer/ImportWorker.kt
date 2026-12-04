@@ -40,6 +40,9 @@ class ImportWorker(
 
         val app = applicationContext as DaleelApplication
         val engine = app.container.importEngine
+        // Promote the operation before parsing so it can continue when the UI is backgrounded.
+        setForeground(getForegroundInfo())
+        var deleteStagedFile = true
         return try {
             val sheets = SpreadsheetImporter.parseFile(file, sourceType)
             currentCoroutineContext().ensureActive()
@@ -102,9 +105,16 @@ class ImportWorker(
             // observes coroutine cancellation and rolls back the entire import.
             throw cancelled
         } catch (e: Exception) {
-            Result.failure(workDataOf(KEY_ERROR to (e.message ?: "فشل الاستيراد")))
+            // Preserve the staged input for WorkManager retries. A terminal failure is
+            // reported only after the bounded retry budget has been exhausted.
+            if (runAttemptCount < MAX_RETRIES) {
+                deleteStagedFile = false
+                Result.retry()
+            } else {
+                Result.failure(workDataOf(KEY_ERROR to (e.message ?: "فشل الاستيراد")))
+            }
         } finally {
-            file.delete()
+            if (deleteStagedFile) file.delete()
         }
     }
 
@@ -146,6 +156,7 @@ class ImportWorker(
     companion object {
         const val CHANNEL_ID = "daleel_import_channel"
         const val NOTIFICATION_ID = 2001
+        const val MAX_RETRIES = 2
 
         const val KEY_TEMP_FILE_PATH = "temp_file_path"
         const val KEY_FILE_NAME = "file_name"
