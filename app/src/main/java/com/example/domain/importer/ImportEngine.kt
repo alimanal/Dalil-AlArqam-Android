@@ -2,6 +2,7 @@ package com.example.domain.importer
 
 import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SimpleSQLiteQuery
 import androidx.sqlite.db.SupportSQLiteStatement
 import com.example.data.db.DaleelDatabase
 import com.example.data.db.entity.DirectoryEntryEntity
@@ -104,15 +105,15 @@ class ImportEngine(
         contentHash: String = "",
         legacyContentHash: String = ""
     ): Pair<ImportPreviewSummary, List<DirectoryEntryEntity>> {
+        data class PreparedCandidate(
+            val candidate: ParsedContactCandidate,
+            val normalizedName: String,
+            val condensedName: String,
+            val phone: com.example.domain.normalization.NormalizedPhoneResult,
+            val phoneIdentity: String
+        )
+
         val seenInBatch = HashSet<String>(candidates.size)
-        val existingEntries = database.directoryDao().getAllEntriesSync()
-        val existingPairs = HashSet<String>(existingEntries.size)
-        for (e in existingEntries) {
-            val phoneIdentity = e.normalizedPhone.ifBlank {
-                e.nationalDigits.ifBlank { PhoneNormalizer.extractDigitsQuery(e.rawPhone) }
-            }
-            existingPairs.add("${e.normalizedName}|$phoneIdentity")
-        }
 
         // A matching filename or URI is not enough: identical content is the only
         // automatic re-import identity. Old versions may be matched using their raw hash.
@@ -132,53 +133,109 @@ class ImportEngine(
         val now = System.currentTimeMillis()
         val entities = ArrayList<DirectoryEntryEntity>(candidates.size)
 
-        for (c in candidates) {
-            val (normName, condensedName) = ArabicNormalizer.normalizeAndCondense(c.rawName)
-            val phoneRes = PhoneNormalizer.normalize(c.rawPhone, defaultRegion)
-
-            if (c.rawName.isNotBlank()) namesCount++
-            if (phoneRes.hasPhone) {
-                phoneCount++
-                if (phoneRes.isValid) validCount++ else invalidCount++
-            } else {
-                nameOnlyCount++
-            }
-
-            val phoneIdentity = phoneRes.normalizedPhone.ifBlank {
-                PhoneNormalizer.extractDigitsQuery(phoneRes.rawPhone)
-            }
-            val dedupKey = "$normName|$phoneIdentity"
-            val isDup = !seenInBatch.add(dedupKey) || existingPairs.contains(dedupKey)
-            if (isDup) duplicateCount++
-
-            val fingerprint = sha256(
-                "${c.sheetOrTableName}|${c.rowNumber}|${c.sourceColumnName}|${c.rawName}|${c.rawPhone}"
-            )
-
-            entities.add(
-                DirectoryEntryEntity(
-                    sourceId = 0L, // bound inside transaction
-                    rawName = c.rawName,
-                    normalizedName = normName,
+        // Do not read the whole destination directory into RAM. Look up only candidate
+        // identities from each bounded batch using the normalized-name/phone indexes.
+        // Three bind values per candidate stays below SQLite's conservative 999 limit.
+        for (candidateChunk in candidates.chunked(DUPLICATE_LOOKUP_BATCH_SIZE)) {
+            val prepared = candidateChunk.map { candidate ->
+                val (normalizedName, condensedName) =
+                    ArabicNormalizer.normalizeAndCondense(candidate.rawName)
+                val phone = PhoneNormalizer.normalize(candidate.rawPhone, defaultRegion)
+                val phoneIdentity = phone.normalizedPhone.ifBlank {
+                    phone.nationalDigits.ifBlank {
+                        PhoneNormalizer.extractDigitsQuery(phone.rawPhone)
+                    }
+                }
+                PreparedCandidate(
+                    candidate = candidate,
+                    normalizedName = normalizedName,
                     condensedName = condensedName,
-                    rawPhone = phoneRes.rawPhone,
-                    normalizedPhone = phoneRes.normalizedPhone,
-                    nationalDigits = phoneRes.nationalDigits,
-                    countryCode = phoneRes.countryCode,
-                    isYemeni = phoneRes.isYemeni,
-                    isInternational = phoneRes.isInternational,
-                    isValidPhone = phoneRes.isValid,
-                    hasPhone = phoneRes.hasPhone,
-                    phoneValidationReason = phoneRes.validationStatus.name,
-                    sheetOrTableName = c.sheetOrTableName,
-                    rowNumber = c.rowNumber,
-                    sourceColumnName = c.sourceColumnName,
-                    categoryId = null,
-                    recordFingerprint = fingerprint,
-                    createdAt = now,
-                    updatedAt = now
+                    phone = phone,
+                    phoneIdentity = phoneIdentity
                 )
-            )
+            }
+
+            val lookupPairs = prepared
+                .map { Triple(it.normalizedName, it.phone.normalizedPhone, it.phone.nationalDigits) }
+                .distinct()
+            val existingEntries = if (lookupPairs.isEmpty()) {
+                emptyList()
+            } else {
+                val where = lookupPairs.joinToString(" OR ") {
+                    "(normalizedName = ? AND (normalizedPhone = ? OR nationalDigits = ? " +
+                        "OR (normalizedPhone = '' AND nationalDigits = '')))"
+                }
+                val args = ArrayList<Any>(lookupPairs.size * 3)
+                lookupPairs.forEach { (name, normalizedPhone, nationalDigits) ->
+                    args += name
+                    args += normalizedPhone
+                    args += nationalDigits
+                }
+                database.directoryDao().findExistingIdentityCandidates(
+                    SimpleSQLiteQuery(
+                        "SELECT * FROM directory_entries WHERE $where",
+                        args.toTypedArray()
+                    )
+                )
+            }
+
+            val existingPairs = HashSet<String>(existingEntries.size)
+            for (entry in existingEntries) {
+                val phoneIdentity = entry.normalizedPhone.ifBlank {
+                    entry.nationalDigits.ifBlank {
+                        PhoneNormalizer.extractDigitsQuery(entry.rawPhone)
+                    }
+                }
+                existingPairs.add("${entry.normalizedName}|$phoneIdentity")
+            }
+
+            for (preparedCandidate in prepared) {
+                val candidate = preparedCandidate.candidate
+                val normName = preparedCandidate.normalizedName
+                val condensedName = preparedCandidate.condensedName
+                val phoneRes = preparedCandidate.phone
+
+                if (candidate.rawName.isNotBlank()) namesCount++
+                if (phoneRes.hasPhone) {
+                    phoneCount++
+                    if (phoneRes.isValid) validCount++ else invalidCount++
+                } else {
+                    nameOnlyCount++
+                }
+
+                val dedupKey = "$normName|${preparedCandidate.phoneIdentity}"
+                val isDup = !seenInBatch.add(dedupKey) || existingPairs.contains(dedupKey)
+                if (isDup) duplicateCount++
+
+                val fingerprint = sha256(
+                    "${candidate.sheetOrTableName}|${candidate.rowNumber}|${candidate.sourceColumnName}|${candidate.rawName}|${candidate.rawPhone}"
+                )
+
+                entities.add(
+                    DirectoryEntryEntity(
+                        sourceId = 0L,
+                        rawName = candidate.rawName,
+                        normalizedName = normName,
+                        condensedName = condensedName,
+                        rawPhone = phoneRes.rawPhone,
+                        normalizedPhone = phoneRes.normalizedPhone,
+                        nationalDigits = phoneRes.nationalDigits,
+                        countryCode = phoneRes.countryCode,
+                        isYemeni = phoneRes.isYemeni,
+                        isInternational = phoneRes.isInternational,
+                        isValidPhone = phoneRes.isValid,
+                        hasPhone = phoneRes.hasPhone,
+                        phoneValidationReason = phoneRes.validationStatus.name,
+                        sheetOrTableName = candidate.sheetOrTableName,
+                        rowNumber = candidate.rowNumber,
+                        sourceColumnName = candidate.sourceColumnName,
+                        categoryId = null,
+                        recordFingerprint = fingerprint,
+                        createdAt = now,
+                        updatedAt = now
+                    )
+                )
+            }
         }
 
         val summary = ImportPreviewSummary(
@@ -825,6 +882,8 @@ class ImportEngine(
     }
 
     companion object {
+        private const val DUPLICATE_LOOKUP_BATCH_SIZE = 250
+
         private const val SQLITE_IMPORT_BATCH_SIZE = 2_048
         private const val SQLITE_MULTI_ROW_INSERT_SIZE = 48
         private val FINGERPRINT_SEPARATOR = byteArrayOf('|'.code.toByte())

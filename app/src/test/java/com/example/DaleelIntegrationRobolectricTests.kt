@@ -122,6 +122,31 @@ class DaleelIntegrationRobolectricTests {
     }
 
     @Test
+    fun `preview duplicate detection reads matching identities in bounded batches`() = runBlocking {
+        val initialCandidates = listOf(
+            ParsedContactCandidate("محمد أحمد", "777123456", "Sheet1", 2, "الجوال"),
+            ParsedContactCandidate("محمد أحمد", "711654321", "Sheet1", 3, "الجوال")
+        )
+        val (_, initialEntities) = importEngine.buildPreview(
+            "duplicate-source-a.csv", "duplicate-uri-a", ImportSourceType.CSV, 1, initialCandidates
+        )
+        importEngine.commitImportTransaction(
+            "duplicate-source-a.csv", "duplicate-uri-a", "duplicate-hash-a",
+            ImportSourceType.CSV, 1, initialEntities
+        )
+
+        val repeated = ParsedContactCandidate("محمد أحمد", "777123456", "Sheet1", 2, "الجوال")
+        val different = ParsedContactCandidate("محمد أحمد", "773111222", "Sheet1", 4, "الجوال")
+        val (summary, entities) = importEngine.buildPreview(
+            "duplicate-source-b.csv", "duplicate-uri-b", ImportSourceType.CSV, 1,
+            listOf(repeated, different)
+        )
+
+        assertEquals(1, summary.duplicateRecordsCount)
+        assertEquals(2, entities.size)
+    }
+
+    @Test
     fun `duplicates across five files are preserved independently and caller lookup returns all names sorted by frequency`() = runBlocking {
         val files = listOf("f1.csv", "f2.csv", "f3.csv", "f4.csv", "f5.csv")
         files.forEachIndexed { idx, fname ->
