@@ -214,6 +214,7 @@ object SqliteSourceSearchEngine {
         valueColumn: String,
         queryText: String,
         limit: Int = 100,
+        expectedIndexNames: Set<String>,
         passphrase: String? = null
     ): SourceValueSearchResult {
         require(queryText.isNotEmpty()) { "نص البحث فارغ" }
@@ -229,11 +230,18 @@ object SqliteSourceSearchEngine {
                 "WHERE $match >= ? AND $match < ? ORDER BY $match COLLATE BINARY LIMIT $limit"
             val args = arrayOf(queryText, upper)
             val plan = explain(reader, sql, args)
-            val usesIndex = plan.any {
-                it.contains("USING INDEX", true) || it.contains("USING COVERING INDEX", true)
+            require(expectedIndexNames.isNotEmpty()) {
+                "لم يُحدد أي فهرس معروف لعمود الاسم؛ أُوقف البحث الآمن."
             }
-            require(usesIndex) {
-                "أُوقف البحث الآمن لأن SQLite لم يختر فهرساً لعمود الاسم؛ لن يتم فحص الجدول كاملاً."
+            val usesExpectedIndex = plan.any { detail ->
+                expectedIndexNames.any { indexName ->
+                    val escaped = Regex.escape(indexName)
+                    Regex("""\\bUSING\\s+(?:COVERING\\s+)?INDEX\\s+$escaped(?:\\s|$)""", RegexOption.IGNORE_CASE)
+                        .containsMatchIn(detail)
+                }
+            }
+            require(usesExpectedIndex) {
+                "أُوقف البحث الآمن لأن SQLite لم يستخدم فهرساً معروفاً يبدأ بعمود الاسم؛ لن يتم فحص الجدول كاملاً."
             }
             val rows = ArrayList<SourceValueMatch>(minOf(limit, 256))
             reader.query(sql, args).use { cursor ->
@@ -244,7 +252,7 @@ object SqliteSourceSearchEngine {
                     )
                 }
             }
-            SourceValueSearchResult(rows, plan, true)
+            SourceValueSearchResult(rows, plan, usesExpectedIndex)
         }
     }
 
