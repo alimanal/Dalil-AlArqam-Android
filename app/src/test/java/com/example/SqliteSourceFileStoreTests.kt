@@ -1,6 +1,5 @@
 package com.example
 
-import android.net.Uri
 import com.example.domain.importer.SqliteSourceFileStore
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -10,6 +9,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
+import kotlin.io.path.createTempDirectory
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -17,7 +17,7 @@ class SqliteSourceFileStoreTests {
 
     @Test
     fun deleteRemovesDatabaseAndAllSqliteJournalFiles() {
-        val root = createTempDir(prefix = "sqlite-source-delete-")
+        val root = createTempDirectory("sqlite-source-delete-").toFile()
         try {
             val sourceDirectory = File(root, "sqlite-sources").apply { mkdirs() }
             val database = File(sourceDirectory, "source.db")
@@ -30,7 +30,7 @@ class SqliteSourceFileStoreTests {
             }
 
             val store = SqliteSourceFileStore(
-                RuntimeEnvironment.getApplication<android.app.Application>().contentResolver,
+                RuntimeEnvironment.getApplication().contentResolver,
                 root
             )
 
@@ -47,7 +47,7 @@ class SqliteSourceFileStoreTests {
 
     @Test
     fun deleteRejectsFilesOutsideManagedSourceDirectory() {
-        val root = createTempDir(prefix = "sqlite-source-boundary-")
+        val root = createTempDirectory("sqlite-source-boundary-").toFile()
         try {
             val outside = File(root, "unrelated.db").apply { writeBytes(byteArrayOf(1, 2, 3)) }
             val store = SqliteSourceFileStore(
