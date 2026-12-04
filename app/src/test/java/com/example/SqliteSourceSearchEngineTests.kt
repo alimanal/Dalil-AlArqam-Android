@@ -656,6 +656,11 @@ class SqliteSourceSearchEngineTests {
                         "token TEXT NOT NULL, source_rowid INTEGER NOT NULL, source_key TEXT NOT NULL, " +
                         "PRIMARY KEY(token, source_rowid)) WITHOUT ROWID"
                 )
+                indexDb.execSQL("CREATE TABLE name_token_dictionary (token TEXT NOT NULL UNIQUE)")
+                indexDb.execSQL(
+                    "CREATE TABLE name_token_trigram (" +
+                        "trigram TEXT NOT NULL, token TEXT NOT NULL, PRIMARY KEY(trigram, token)) WITHOUT ROWID"
+                )
                 SqliteSourceSearchEngine.openIndexBuildScanner(
                     source, "contacts", "phone", nameColumn = "name"
                 ).use { scanner ->
@@ -681,6 +686,16 @@ class SqliteSourceSearchEngineTests {
                                             "INSERT INTO name_token_index VALUES (?, ?, ?)",
                                             arrayOf<Any>(token, row.rowId, row.sourceKey)
                                         )
+                                        indexDb.execSQL(
+                                            "INSERT OR IGNORE INTO name_token_dictionary(token) VALUES (?)",
+                                            arrayOf<Any>(token)
+                                        )
+                                        ArabicNormalizer.characterTrigrams(token).forEach { trigram ->
+                                            indexDb.execSQL(
+                                                "INSERT OR IGNORE INTO name_token_trigram(trigram, token) VALUES (?, ?)",
+                                                arrayOf<Any>(trigram, token)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -727,6 +742,35 @@ class SqliteSourceSearchEngineTests {
             assertEquals(2, reordered.rows.size)
             assertEquals(setOf("777111", "777222"), reordered.rows.map { it.value }.toSet())
             assertFalse(reordered.rows.any { it.value == "700004" })
+
+            // One typo in a multi-token query must recover the intended name while
+            // intersecting all query terms and excluding the unrelated أحمد محمود row.
+            val fuzzy = SqliteSourceSearchEngine.searchNamesUsingAuxiliaryIndex(
+                file = source,
+                sidecarFile = sidecar,
+                tableName = "contacts",
+                nameColumn = "name",
+                valueColumn = "phone",
+                queryText = "احمذ علي",
+                limit = 10
+            )
+            assertEquals(2, fuzzy.rows.size)
+            assertEquals(setOf("777111", "777222"), fuzzy.rows.map { it.value }.toSet())
+            assertFalse(fuzzy.rows.any { it.value == "700004" })
+            assertTrue(fuzzy.usesIndex)
+
+            // Short tokens remain exact/prefix-only and do not enter trigram correction.
+            val shortToken = SqliteSourceSearchEngine.searchNamesUsingAuxiliaryIndex(
+                file = source,
+                sidecarFile = sidecar,
+                tableName = "contacts",
+                nameColumn = "name",
+                valueColumn = "phone",
+                queryText = "اح علي",
+                limit = 10
+            )
+            assertTrue(shortToken.rows.isEmpty())
+
             val oneToken = SqliteSourceSearchEngine.searchNamesUsingAuxiliaryIndex(
                 file = source,
                 sidecarFile = sidecar,
