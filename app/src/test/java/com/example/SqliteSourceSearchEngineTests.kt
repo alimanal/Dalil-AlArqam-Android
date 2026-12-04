@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.example.domain.importer.SqliteSourceSearchEngine
+import com.example.domain.normalization.PhoneNormalizer
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -209,7 +210,13 @@ class SqliteSourceSearchEngineTests {
                 try {
                     for (i in 1..2750) {
                         val name = if (i % 10 == 0) "أحمد" else "محمد"
-                        val phone = if (i % 5 == 0) "555123" else "700000"
+                        val phone = if (i % 5 == 0) {
+                            when (i % 3) {
+                                0 -> "٥٥٥١٢٣"
+                                1 -> "555-123"
+                                else -> "555123"
+                            }
+                        } else "700000"
                         db.execSQL(
                             "INSERT INTO contacts(name, phone) VALUES (?, ?)",
                             arrayOf(name, phone)
@@ -238,7 +245,7 @@ class SqliteSourceSearchEngineTests {
                     indexDb.beginTransaction()
                     try {
                         batch.forEach { row ->
-                            val phone = row.phoneValue?.trim()
+                            val phone = row.phoneValue?.let(PhoneNormalizer::extractDigitsQuery)
                             if (!phone.isNullOrEmpty()) {
                                 dbInsertIndex(indexDb, phone, row.rowId, row.sourceKey)
                             }
