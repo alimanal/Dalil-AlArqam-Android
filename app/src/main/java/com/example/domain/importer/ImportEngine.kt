@@ -290,12 +290,15 @@ class ImportEngine(
         // Reuse one SHA-256 instance for all row fingerprints in this import.
         val fingerprintDigest = MessageDigest.getInstance("SHA-256")
 
-        onStage("حساب إجمالي الصفوف لتحديد نسبة التقدم...")
-        val totalRows = if (expectedTotalRows > 0L) expectedTotalRows else {
-            SqliteDbImporter.countSourceRows(sourceFile, tables, config, passphrase)
-        }
+        // Do not scan a large source once just to count it and then scan it again to import.
+        // A preview may supply a known total; otherwise report live rows with an indeterminate
+        // total and close the progress at 100% when the single import pass finishes.
+        val totalRows = expectedTotalRows.coerceAtLeast(0L)
         onRowProgress(0L, totalRows)
-        onStage("بدء تجهيز الاستيراد وفتح قاعدة المصدر...")
+        onStage(
+            if (totalRows > 0L) "بدء تجهيز الاستيراد وفتح قاعدة المصدر..."
+            else "بدء الاستيراد بقراءة واحدة؛ يجري حساب عدد الصفوف أثناء المعالجة..."
+        )
         database.withTransaction {
             requireImportPermission()
             if (cancelFlag.get()) throw CancellationException("تم إلغاء الاستيراد")
@@ -380,6 +383,7 @@ class ImportEngine(
             onStage("إعادة بناء فهارس البحث والفهرس النصي الكامل...")
             restoreDirectoryIndexesAndFts(writableDb, deferredSchema)
 
+            onRowProgress(inserted.toLong(), inserted.toLong())
             onStage("حفظ الإحصاءات وإنهاء المعاملة بأمان...")
             requireImportPermission()
             if (cancelFlag.get()) throw CancellationException("تم إلغاء الاستيراد والتراجع الكامل")
