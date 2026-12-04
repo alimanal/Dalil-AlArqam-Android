@@ -51,7 +51,7 @@ class SqliteSourceFileStoreTests {
         try {
             val outside = File(root, "unrelated.db").apply { writeBytes(byteArrayOf(1, 2, 3)) }
             val store = SqliteSourceFileStore(
-                RuntimeEnvironment.getApplication<android.app.Application>().contentResolver,
+                RuntimeEnvironment.getApplication().contentResolver,
                 root
             )
 
