@@ -33,13 +33,20 @@ data class ExternalPhoneSearchResult(
     val sourceName: String
 )
 
+data class ExternalNameSearchResult(
+    val name: String,
+    val phone: String,
+    val sourceName: String
+)
+
 data class SearchResponse(
     val query: String,
     val isPhoneQuery: Boolean,
     val individualResults: List<SearchResultItem>,
     val groupedByPhone: List<GroupedPhoneResult>,
     val elapsedMillis: Long,
-    val externalPhoneResults: List<ExternalPhoneSearchResult> = emptyList()
+    val externalPhoneResults: List<ExternalPhoneSearchResult> = emptyList(),
+    val externalNameResults: List<ExternalNameSearchResult> = emptyList()
 )
 
 class SearchEngine(
@@ -93,6 +100,21 @@ class SearchEngine(
             emptyList()
         }
 
+        val externalNameResults = if (!isPhone) {
+            runCatching {
+                externalSqliteSources?.searchEnabledName(trimmed, limit = limit.coerceIn(1, 250))
+                    .orEmpty()
+            }.getOrDefault(emptyList()).map { match ->
+                ExternalNameSearchResult(
+                    name = match.name,
+                    phone = match.phone,
+                    sourceName = match.sourceName
+                )
+            }
+        } else {
+            emptyList()
+        }
+
         val grouped = buildGroupedByPhone(scoredResults)
         val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
         return SearchResponse(
@@ -101,7 +123,8 @@ class SearchEngine(
             individualResults = scoredResults,
             groupedByPhone = grouped,
             elapsedMillis = elapsedMs,
-            externalPhoneResults = externalPhoneResults
+            externalPhoneResults = externalPhoneResults,
+            externalNameResults = externalNameResults
         )
     }
 
