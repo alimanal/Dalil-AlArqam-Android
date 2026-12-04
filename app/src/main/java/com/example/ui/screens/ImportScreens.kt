@@ -657,7 +657,7 @@ fun ImportDatabaseScreen(
                     } else 0
                     Text(state.infoMessage ?: "جاري الاستيراد", fontWeight = FontWeight.Bold)
                     if (state.isIndexing) {
-                        Text("اكتمل إدخال الصفوف: 100% (${state.progressTotalRows} صف). جارٍ إعادة بناء فهارس البحث والفهرس النصي.")
+                        Text("اكتملت قراءة الصفوف: 100% (${state.progressTotalRows} صف). جارٍ نشر السجلات وإعادة بناء فهارس البحث والفهرس النصي.")
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     } else {
                         Text("تقدم الاستيراد: $percent% (${state.progressDoneRows} / ${state.progressTotalRows} صف)")

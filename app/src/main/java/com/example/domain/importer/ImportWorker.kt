@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.work.Data
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
@@ -82,6 +83,20 @@ class ImportWorker(
                         SqliteDbImporter.countSourceRows(file, tables, config, passphrase)
                     }
 
+                    var lastRowsDone = 0L
+                    var lastProgressDone = 0
+                    var lastProgressTotal = 0
+                    var lastStage = "جاري قراءة قاعدة البيانات..."
+                    var indexingInProgress = false
+                    fun progressData(): Data = Data.Builder()
+                        .putInt(KEY_PROGRESS_DONE, lastProgressDone)
+                        .putInt(KEY_PROGRESS_TOTAL, lastProgressTotal)
+                        .putLong(KEY_ROW_PROGRESS_DONE, lastRowsDone)
+                        .putLong(KEY_ROW_PROGRESS_TOTAL, expectedTotalRows)
+                        .putString(KEY_STAGE, lastStage)
+                        .putBoolean(KEY_IS_INDEXING, indexingInProgress)
+                        .build()
+
                     val result = app.container.importEngine.commitStreamingSqliteImport(
                         fileName = fileName,
                         fileUriHash = uriHash,
@@ -95,28 +110,20 @@ class ImportWorker(
                         defaultRegion = defaultRegion,
                         cancelFlag = AtomicBoolean(false),
                         onProgress = { done, total ->
-                            setProgressAsync(workDataOf(KEY_PROGRESS_DONE to done, KEY_PROGRESS_TOTAL to total))
+                            lastProgressDone = done
+                            lastProgressTotal = total
+                            setProgressAsync(progressData())
                         },
                         onRowProgress = { done, total ->
-                            setProgressAsync(
-                                workDataOf(
-                                    KEY_ROW_PROGRESS_DONE to done,
-                                    KEY_ROW_PROGRESS_TOTAL to total,
-                                    KEY_PROGRESS_DONE to done.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
-                                    KEY_PROGRESS_TOTAL to total.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-                                )
-                            )
+                            lastRowsDone = done
+                            if (total > 0L) lastProgressTotal = total.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                            setProgressAsync(progressData())
                         },
                         onStage = { stage ->
-                            val indexing = stage.contains("فهارس البحث") || stage.contains("الفهرس النصي")
-                            setProgressAsync(
-                                workDataOf(
-                                    KEY_STAGE to stage,
-                                    KEY_IS_INDEXING to indexing,
-                                    KEY_ROW_PROGRESS_DONE to expectedTotalRows.takeIf { indexing } ?: 0L,
-                                    KEY_ROW_PROGRESS_TOTAL to expectedTotalRows
-                                )
-                            )
+                            lastStage = stage
+                            indexingInProgress = stage.contains("فهارس البحث") || stage.contains("الفهرس النصي")
+                            if (indexingInProgress) lastRowsDone = expectedTotalRows
+                            setProgressAsync(progressData())
                         },
                         importTaskId = id.toString()
                     )
