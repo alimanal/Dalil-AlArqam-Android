@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.work.Data
+import androidx.work.BackoffPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
@@ -473,6 +474,7 @@ class ExternalSqliteSourceRepository(
     fun scheduleAuxiliaryIndex(sourceId: Long) {
         val request = OneTimeWorkRequestBuilder<ExternalSqliteIndexWorker>()
             .setInputData(Data.Builder().putLong(ExternalSqliteIndexWorker.KEY_SOURCE_ID, sourceId).build())
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, java.util.concurrent.TimeUnit.SECONDS)
             .addTag(ExternalSqliteIndexWorker.TAG)
             .build()
         WorkManager.getInstance(appContext).enqueueUniqueWork(
