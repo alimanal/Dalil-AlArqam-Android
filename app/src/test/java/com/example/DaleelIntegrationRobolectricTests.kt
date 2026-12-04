@@ -586,7 +586,17 @@ class DaleelIntegrationRobolectricTests {
         val throughput = (expectedRecords * 1000L) / importElapsedMs.coerceAtLeast(1L)
         println("SQLITE_IMPORT_BENCHMARK records=$expectedRecords elapsedMs=$importElapsedMs recordsPerSecond=$throughput")
         assertEquals(expectedRecords, result.insertedCount)
-        assertEquals(expectedRecords, db.directoryDao().getAllEntriesSync().size)
+        val importedRows = db.directoryDao().getEntriesForSourceSync(result.sourceId)
+        assertEquals(expectedRecords, importedRows.size)
+        // 10,000 is not divisible by the 48-row SQL statement size: the final
+        // partial statement must also be rebound and executed without stale values.
+        assertEquals(16, expectedRecords % 48)
+        val firstRow = importedRows.single { it.rowNumber == 1 }
+        val lastRow = importedRows.single { it.rowNumber == expectedRecords }
+        assertEquals("جهة اتصال 1", firstRow.rawName)
+        assertEquals("777100001", firstRow.rawPhone)
+        assertEquals("جهة اتصال $expectedRecords", lastRow.rawName)
+        assertEquals("777110000", lastRow.rawPhone)
         assertEquals(1, db.importSourceDao().getAllSync().size)
     }
 
