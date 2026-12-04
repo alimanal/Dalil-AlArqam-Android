@@ -234,7 +234,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     private fun observeSqliteWork(workId: UUID) {
         clearSqliteWorkObservation()
         val liveData = workManager.getWorkInfoByIdLiveData(workId)
-        val observer = Observer<WorkInfo> { info ->
+        val observer = Observer<WorkInfo?> { info ->
             if (info == null) return@Observer
             val current = _dbState.value
             val rowDone = info.progress.getLong(ImportWorker.KEY_ROW_PROGRESS_DONE, 0L)
