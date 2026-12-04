@@ -398,7 +398,7 @@ object SqliteSourceSearchEngine {
     fun searchPage(
         file: File, tableName: String, nameColumn: String, valueColumn: String, queryText: String,
         mode: MatchMode, afterRowId: Long? = null, pageSize: Int = DEFAULT_PAGE_SIZE,
-        passphrase: String? = null, requireIndex: Boolean = true
+        passphrase: String? = null, requireIndex: Boolean = true, matchColumn: String = valueColumn
     ): SourceLookupPage {
         require(queryText.isNotEmpty()) { "نص البحث فارغ" }
         require(pageSize in 1..MAX_PAGE_SIZE) { "حجم صفحة البحث يجب أن يكون بين 1 و $MAX_PAGE_SIZE" }
@@ -407,12 +407,13 @@ object SqliteSourceSearchEngine {
             val table = quoteIdentifier(tableName)
             val name = quoteIdentifier(nameColumn)
             val value = quoteIdentifier(valueColumn)
+            val match = quoteIdentifier(matchColumn)
             val (predicate, matchArgs) = when (mode) {
-                MatchMode.EXACT -> "$value = ?" to arrayOf(queryText)
+                MatchMode.EXACT -> "$match = ?" to arrayOf(queryText)
                 MatchMode.PREFIX -> {
                     val upper = prefixUpperBound(queryText)
                         ?: throw IllegalArgumentException("تعذر إنشاء حد أعلى لبادئة البحث.")
-                    "($value >= ? AND $value < ?)" to arrayOf(queryText, upper)
+                    "($match >= ? AND $match < ?)" to arrayOf(queryText, upper)
                 }
             }
             val where = if (afterRowId == null) predicate else "$predicate AND $rowId > ?"
