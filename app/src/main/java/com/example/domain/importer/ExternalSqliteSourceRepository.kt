@@ -339,7 +339,7 @@ class ExternalSqliteSourceRepository(
         return matches.distinctBy { "${it.sourceName}|${it.phone}|${it.name}" }.take(limit)
     }
 
-        /** Returns exact, index-backed name aggregates from all enabled, unlocked sources. */
+    /** Returns exact, index-backed name aggregates from all enabled, unlocked sources. */
     suspend fun lookupEnabledExactPhone(queries: List<String>): List<CallerNameMatch> {
         val distinctQueries = queries.filter { it.isNotBlank() }.distinct()
         if (distinctQueries.isEmpty()) return emptyList()
@@ -494,8 +494,7 @@ class ExternalSqliteSourceRepository(
         }
     }
 
-    /** Builds a resumable phone sidecar when the source has no suitable native phone index. */
-    suspend fun buildAuxiliaryIndex(sourceId: Long) {    /** Builds a resumable sidecar B-tree containing only (phone key, source rowid) pairs. */
+    /** Builds a resumable sidecar B-tree containing only (phone key, source rowid) pairs. */
     suspend fun buildAuxiliaryIndex(sourceId: Long) {
         val source = dao.getById(sourceId) ?: throw IllegalArgumentException("مصدر قاعدة البيانات غير موجود.")
         val passphrase = unlockedPassphrases[sourceId]
@@ -786,7 +785,10 @@ class ExternalSqliteSourceRepository(
                 while (cursor.moveToNext()) columns += cursor.getString(1)
             }
             val required = setOf("source_rowid", "normalized_name", "condensed_name", "source_key")
-            schemaVersion == NAME_AUXILIARY_INDEX_SCHEMA_VERSION && columns.containsAll(required)
+            val hasStateTable = db.rawQuery(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'index_state' LIMIT 1", null
+            ).use { it.moveToFirst() }
+            schemaVersion == NAME_AUXILIARY_INDEX_SCHEMA_VERSION && columns.containsAll(required) && hasStateTable
         }
     }.getOrDefault(false)
 
