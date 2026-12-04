@@ -15,6 +15,8 @@ import com.example.domain.importer.ParsedContactCandidate
 import com.example.domain.importer.SheetColumnMapping
 import com.example.domain.importer.SpreadsheetImporter
 import com.example.domain.importer.SqliteDbImporter
+import com.example.domain.importer.SqliteMappingConfig
+import com.example.domain.importer.SqliteDbInspectionException
 import com.example.domain.importer.SqliteJoinMode
 import com.example.domain.normalization.ArabicNormalizer
 import com.example.domain.normalization.PhoneNormalizer
