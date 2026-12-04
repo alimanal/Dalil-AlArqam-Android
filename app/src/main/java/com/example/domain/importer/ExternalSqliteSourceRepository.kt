@@ -472,8 +472,9 @@ class ExternalSqliteSourceRepository(
         val indexes = SqliteSourceSearchEngine.inspectIndexes(sourceFile, source.tableName, unlockedPassphrases[sourceId])
         val hasPhoneIndex = indexes.any { it.columns.firstOrNull() == source.phoneColumn }
         val phoneSidecar = auxiliaryIndexFile(sourceId)
-        val hasValidPhoneSidecar = phoneSidecar.isFile && sidecarHasSourceKey(phoneSidecar) &&
-            sidecarHasLookupIndex(phoneSidecar)
+        // A partial sidecar is resumable even when Room state was reset after unlock/restart.
+        val hasStructuralPhoneSidecar = phoneSidecar.isFile && sidecarHasSourceKey(phoneSidecar)
+        val hasValidPhoneSidecar = hasStructuralPhoneSidecar && sidecarHasLookupIndex(phoneSidecar)
         when {
             hasValidPhoneSidecar -> {
                 if (source.indexingState != "AUXILIARY_READY") {
@@ -483,7 +484,7 @@ class ExternalSqliteSourceRepository(
                     )
                 }
             }
-            !hasPhoneIndex || source.indexingState in setOf(
+            !hasPhoneIndex || hasStructuralPhoneSidecar || source.indexingState in setOf(
                 "INDEX_REQUIRED", "AUXILIARY_INDEXING", "AUXILIARY_FAILED", "AUXILIARY_READY"
             ) -> buildAuxiliaryIndex(sourceId)
             else -> {
@@ -498,11 +499,13 @@ class ExternalSqliteSourceRepository(
             it.columns.firstOrNull().equals(source.nameColumn, ignoreCase = true)
         }
         val nameSidecar = nameAuxiliaryIndexFile(sourceId)
+        val hasStructuralNameSidecar = nameSidecar.isFile && nameSidecarHasSchema(nameSidecar)
         val hasReadyNameSidecar = latest.nameIndexState == "READY" &&
-            nameSidecar.isFile && nameSidecarHasSchema(nameSidecar) && nameSidecarHasLookupIndexes(nameSidecar)
+            hasStructuralNameSidecar && nameSidecarHasLookupIndexes(nameSidecar)
         when {
             hasReadyNameSidecar -> Unit
-            !hasNameIndex || latest.nameIndexState in setOf("REQUESTED", "BUILDING", "FAILED") ->
+            !hasNameIndex || hasStructuralNameSidecar ||
+                latest.nameIndexState in setOf("REQUESTED", "BUILDING", "FAILED") ->
                 buildNameAuxiliaryIndex(sourceId)
             else -> dao.updateNameIndexState(
                 sourceId, "NATIVE_READY", latest.nameLastIndexedRowId,
