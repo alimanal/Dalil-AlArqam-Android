@@ -793,6 +793,24 @@ class ExternalSqliteSourceRepository(
                             ensureAuxiliaryIndexSpace(directory, batch)
                             indexDb.beginTransaction()
                             try {
+                                // Dictionary/trigram rows are token-global, unlike token-to-row
+                                // postings. Deduplicate them in bounded chunks instead of probing
+                                // the UNIQUE dictionary index once for every occurrence in the DB.
+                                val pendingDictionaryTokens = LinkedHashSet<String>()
+                                fun flushDictionaryTokens() {
+                                    pendingDictionaryTokens.forEach { token ->
+                                        dictionaryInsertStatement.clearBindings()
+                                        dictionaryInsertStatement.bindString(1, token)
+                                        if (dictionaryInsertStatement.executeInsert() != -1L) {
+                                            ArabicNormalizer.characterTrigrams(token).forEach { trigram ->
+                                                trigramInsertStatement.clearBindings()
+                                                trigramInsertStatement.bindString(1, trigram)
+                                                trigramInsertStatement.executeInsert()
+                                            }
+                                        }
+                                    }
+                                    pendingDictionaryTokens.clear()
+                                }
                                 batch.forEach { row ->
                                     val normalized = row.nameValue?.let(ArabicNormalizer::normalize).orEmpty()
                                     if (normalized.isNotEmpty()) {
@@ -808,19 +826,12 @@ class ExternalSqliteSourceRepository(
                                             tokenInsertStatement.bindLong(2, row.rowId)
                                             tokenInsertStatement.bindString(3, row.sourceKey)
                                             tokenInsertStatement.executeInsert()
-                                            dictionaryInsertStatement.clearBindings()
-                                            dictionaryInsertStatement.bindString(1, token)
-                                            if (dictionaryInsertStatement.executeInsert() != -1L) {
-                                                ArabicNormalizer.characterTrigrams(token).forEach { trigram ->
-                                                    trigramInsertStatement.clearBindings()
-                                                    trigramInsertStatement.bindString(1, trigram)
-                                                    trigramInsertStatement.bindString(2, token)
-                                                    trigramInsertStatement.executeInsert()
-                                                }
-                                            }
+                                            pendingDictionaryTokens.add(token)
+                                            if (pendingDictionaryTokens.size >= 4096) flushDictionaryTokens()
                                         }
                                     }
                                 }
+                                flushDictionaryTokens()
                                 indexDb.execSQL(
                                     "UPDATE index_state SET last_source_rowid = ?, last_source_key = ?, last_scanned_rows = ? WHERE id = 1",
                                     arrayOf<Any>(batch.last().rowId, batch.last().sourceKey, progressDone + batch.size)
