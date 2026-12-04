@@ -766,7 +766,7 @@ class SqliteSourceSearchEngineTests {
                 tableName = "contacts",
                 nameColumn = "name",
                 valueColumn = "phone",
-                queryText = "اح علي",
+                queryText = "اخ علي",
                 limit = 10
             )
             assertTrue(shortToken.rows.isEmpty())
