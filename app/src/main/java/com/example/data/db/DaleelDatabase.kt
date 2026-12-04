@@ -127,7 +127,7 @@ abstract class DaleelDatabase : RoomDatabase() {
         private fun createSqliteImportStagingTables(db: SupportSQLiteDatabase) {
             db.execSQL(
                 """
-                CREATE TABLE IF NOT EXISTS sqlite_import_checkpoints (
+                CREATE TABLE IF NOT EXISTS daleel_import_checkpoints (
                     taskId TEXT NOT NULL PRIMARY KEY,
                     scannedRows INTEGER NOT NULL DEFAULT 0,
                     stagedEntries INTEGER NOT NULL DEFAULT 0,
@@ -141,7 +141,7 @@ abstract class DaleelDatabase : RoomDatabase() {
             )
             db.execSQL(
                 """
-                CREATE TABLE IF NOT EXISTS sqlite_import_staging (
+                CREATE TABLE IF NOT EXISTS daleel_import_staging (
                     taskId TEXT NOT NULL,
                     sequence INTEGER NOT NULL,
                     sourceId INTEGER NOT NULL,
@@ -167,10 +167,6 @@ abstract class DaleelDatabase : RoomDatabase() {
                     PRIMARY KEY(taskId, sequence)
                 )
                 """.trimIndent()
-            )
-            db.execSQL(
-                "CREATE INDEX IF NOT EXISTS index_sqlite_import_staging_taskId " +
-                    "ON sqlite_import_staging(taskId)"
             )
         }
 

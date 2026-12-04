@@ -118,7 +118,10 @@ class ExternalSqliteSourceRepository(
             scheduleAuxiliaryIndex(id)
             return Registration(source.copy(id = id), indexes, false)
         } catch (error: Throwable) {
-            store.delete(stagedFile)
+            // Do not replace the source inspection/registration exception with a cleanup exception.
+            runCatching {
+                check(store.delete(stagedFile)) { "تعذر حذف النسخة المرحلية بعد فشل التسجيل." }
+            }.exceptionOrNull()?.let(error::addSuppressed)
             throw error
         }
     }

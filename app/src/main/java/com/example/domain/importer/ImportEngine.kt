@@ -376,7 +376,7 @@ class ImportEngine(
         val createdAt = System.currentTimeMillis()
         database.withTransaction {
             writableDb.execSQL(
-                "INSERT OR IGNORE INTO sqlite_import_checkpoints (taskId, createdAt, updatedAt) VALUES (?, ?, ?)",
+                "INSERT OR IGNORE INTO daleel_import_checkpoints (taskId, createdAt, updatedAt) VALUES (?, ?, ?)",
                 arrayOf<Any>(taskId, createdAt, createdAt)
             )
         }
@@ -475,8 +475,8 @@ class ImportEngine(
 
             val finalCheckpoint = readSqliteImportCheckpoint(writableDb, taskId)
                 ?: throw IllegalStateException("نقطة استئناف الاستيراد غير موجودة عند الإنهاء")
-            val stagedCount = querySqliteStagingCount(writableDb, taskId)
-            require(stagedCount == finalCheckpoint.stagedEntries) {
+            val nextSequence = querySqliteStagingNextSequence(writableDb, taskId)
+            require(nextSequence == finalCheckpoint.stagedEntries) {
                 "عدد السجلات المرحلية لا يطابق نقطة الاستئناف؛ أوقفنا النشر لحماية البيانات"
             }
 
@@ -511,7 +511,7 @@ class ImportEngine(
                            normalizedPhone, nationalDigits, countryCode, isYemeni, isInternational,
                            isValidPhone, hasPhone, phoneValidationReason, sheetOrTableName,
                            rowNumber, sourceColumnName, categoryId, recordFingerprint, createdAt, updatedAt
-                    FROM sqlite_import_staging
+                    FROM daleel_import_staging
                     WHERE taskId = ?
                     ORDER BY sequence
                     """.trimIndent(),
@@ -528,8 +528,8 @@ class ImportEngine(
                 writableDb.execSQL("PRAGMA cache_size = $previousCacheSize")
             }
 
-            writableDb.execSQL("DELETE FROM sqlite_import_staging WHERE taskId = ?", arrayOf<Any>(taskId))
-            writableDb.execSQL("DELETE FROM sqlite_import_checkpoints WHERE taskId = ?", arrayOf<Any>(taskId))
+            writableDb.execSQL("DELETE FROM daleel_import_staging WHERE taskId = ?", arrayOf<Any>(taskId))
+            writableDb.execSQL("DELETE FROM daleel_import_checkpoints WHERE taskId = ?", arrayOf<Any>(taskId))
             requireImportPermission()
         }
 
@@ -552,15 +552,15 @@ class ImportEngine(
         if (taskId.isBlank()) return
         val writableDb = database.openHelper.writableDatabase
         database.withTransaction {
-            writableDb.execSQL("DELETE FROM sqlite_import_staging WHERE taskId = ?", arrayOf<Any>(taskId))
-            writableDb.execSQL("DELETE FROM sqlite_import_checkpoints WHERE taskId = ?", arrayOf<Any>(taskId))
+            writableDb.execSQL("DELETE FROM daleel_import_staging WHERE taskId = ?", arrayOf<Any>(taskId))
+            writableDb.execSQL("DELETE FROM daleel_import_checkpoints WHERE taskId = ?", arrayOf<Any>(taskId))
         }
     }
 
     private fun readSqliteImportCheckpoint(db: SupportSQLiteDatabase, taskId: String): SqliteImportCheckpoint? {
         db.query(
             "SELECT scannedRows, stagedEntries, validPhonesCount, invalidPhonesCount, nameOnlyCount, createdAt " +
-                "FROM sqlite_import_checkpoints WHERE taskId = ?",
+                "FROM daleel_import_checkpoints WHERE taskId = ?",
             arrayOf<Any>(taskId)
         ).use { cursor ->
             if (!cursor.moveToFirst()) return null
@@ -582,7 +582,7 @@ class ImportEngine(
     ) {
         db.execSQL(
             """
-            UPDATE sqlite_import_checkpoints
+            UPDATE daleel_import_checkpoints
             SET scannedRows = ?, stagedEntries = ?, validPhonesCount = ?,
                 invalidPhonesCount = ?, nameOnlyCount = ?, updatedAt = ?
             WHERE taskId = ?
@@ -594,9 +594,10 @@ class ImportEngine(
         )
     }
 
-    private fun querySqliteStagingCount(db: SupportSQLiteDatabase, taskId: String): Long =
+    /** The composite primary key gives an indexed end-of-sequence check without a 20M-row COUNT scan. */
+    private fun querySqliteStagingNextSequence(db: SupportSQLiteDatabase, taskId: String): Long =
         db.query(
-            "SELECT COUNT(*) FROM sqlite_import_staging WHERE taskId = ?",
+            "SELECT COALESCE(MAX(sequence) + 1, 0) FROM daleel_import_staging WHERE taskId = ?",
             arrayOf<Any>(taskId)
         ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
 
@@ -1062,7 +1063,7 @@ class ImportEngine(
         private const val SQLITE_STAGING_INSERT_SIZE = 44
         private const val SQLITE_STAGING_BIND_COUNT = 22
         private const val SQLITE_STAGING_INSERT_PREFIX = """
-            INSERT INTO sqlite_import_staging (
+            INSERT INTO daleel_import_staging (
                 taskId, sequence, sourceId, rawName, normalizedName, condensedName, rawPhone,
                 normalizedPhone, nationalDigits, countryCode, isYemeni, isInternational,
                 isValidPhone, hasPhone, phoneValidationReason, sheetOrTableName, rowNumber,

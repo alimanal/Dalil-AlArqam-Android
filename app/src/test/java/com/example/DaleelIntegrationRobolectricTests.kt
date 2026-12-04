@@ -42,6 +42,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.Cipher
@@ -278,7 +279,8 @@ class DaleelIntegrationRobolectricTests {
 
     @Test
     fun `sidecar preparation calculates source statistics during its count pass`() = runBlocking {
-        val externalFile = tempFolder.newFile("unindexed-external-directory.sqlite")
+        val stagedDirectory = File(tempFolder.root, "sqlite-sources").apply { mkdirs() }
+        val externalFile = File(stagedDirectory, "unindexed-external-directory.sqlite").apply { createNewFile() }
         SQLiteDatabase.openOrCreateDatabase(externalFile, null).use { externalDb ->
             externalDb.execSQL("CREATE TABLE contacts (name TEXT, phone TEXT)")
             externalDb.execSQL(
