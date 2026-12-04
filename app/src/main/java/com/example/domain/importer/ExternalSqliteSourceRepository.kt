@@ -7,6 +7,7 @@ import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
+import androidx.work.WorkInfo
 import android.net.Uri
 import com.example.data.db.DaleelDatabase
 import com.example.data.db.entity.ExternalSqliteSourceEntity
@@ -17,6 +18,9 @@ import com.example.domain.normalization.ArabicNormalizer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.concurrent.TimeUnit
 
 /**
  * Owns the durable registry of external SQLite files. It stores metadata only;
@@ -431,14 +435,39 @@ class ExternalSqliteSourceRepository(
 
     suspend fun setEnabled(id: Long, enabled: Boolean) = dao.setEnabled(id, enabled)
 
-    suspend fun remove(id: Long) {
-        val source = dao.getById(id) ?: return
-        dao.deleteById(id)
+    /**
+     * Stops the source's index worker before unlinking any SQLite files. The registry row is
+     * retained until every source/sidecar/WAL file has been removed successfully, so a failed
+     * cleanup remains visible and can be retried instead of silently leaking storage.
+     */
+    suspend fun remove(id: Long) = withContext(Dispatchers.IO) {
+        val source = dao.getById(id) ?: return@withContext
+        val workManager = WorkManager.getInstance(appContext)
+        val uniqueWorkName = indexWorkName(id)
+
+        workManager.cancelUniqueWork(uniqueWorkName).result.get(30, TimeUnit.SECONDS)
+        val waitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60)
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val infos = workManager.getWorkInfosForUniqueWork(uniqueWorkName)
+                .get(10, TimeUnit.SECONDS)
+            if (infos.isEmpty() || infos.all { it.state.isFinished }) break
+            check(System.nanoTime() < waitDeadline) {
+                "تعذر إيقاف فهرسة قاعدة البيانات بأمان؛ لم تُحذف الملفات، حاول الحذف مجدداً."
+            }
+            Thread.sleep(150)
+        }
+
         unlockedPassphrases.remove(id)
-        val file = File(source.filePath)
-        if (file.exists()) store.delete(file)
+        val sourceFile = File(source.filePath)
+        if (sourceFile.exists()) {
+            check(store.delete(sourceFile)) {
+                "تعذر حذف ملف قاعدة البيانات الأصلي؛ بقي المصدر مسجلاً لتتمكن من إعادة المحاولة."
+            }
+        }
         deleteAuxiliarySidecar(auxiliaryIndexFile(id))
         deleteAuxiliarySidecar(nameAuxiliaryIndexFile(id))
+        dao.deleteById(id)
     }
 
     fun scheduleAuxiliaryIndex(sourceId: Long) {
@@ -447,9 +476,11 @@ class ExternalSqliteSourceRepository(
             .addTag(ExternalSqliteIndexWorker.TAG)
             .build()
         WorkManager.getInstance(appContext).enqueueUniqueWork(
-            "external-sqlite-index-$sourceId", ExistingWorkPolicy.KEEP, request
+            indexWorkName(sourceId), ExistingWorkPolicy.KEEP, request
         )
     }
+
+    private fun indexWorkName(sourceId: Long): String = "external-sqlite-index-$sourceId"
 
     /** Calculates cached source counts asynchronously while keeping the source read-only. */
     suspend fun refreshSourceStatistics(sourceId: Long) {
@@ -909,9 +940,23 @@ class ExternalSqliteSourceRepository(
     }.getOrDefault(false)
 
     private fun deleteAuxiliarySidecar(file: File) {
-        if (file.exists()) file.delete()
-        File(file.parentFile, file.name + "-wal").delete()
-        File(file.parentFile, file.name + "-shm").delete()
+        // SQLite WAL databases may leave journal files after an interrupted worker. Remove
+        // the database and every journal variant, and verify each unlink rather than ignoring
+        // File.delete() failures.
+        val artifacts = listOf(
+            file,
+            File(file.parentFile, file.name + "-wal"),
+            File(file.parentFile, file.name + "-shm"),
+            File(file.parentFile, file.name + "-journal")
+        )
+        artifacts.forEach { artifact ->
+            check(!artifact.exists() || artifact.delete()) {
+                "تعذر تحرير ملف الفهرس ${artifact.name}؛ أُبقي سجل القاعدة لإعادة المحاولة."
+            }
+        }
+        check(artifacts.none { it.exists() }) {
+            "ما زالت بعض ملفات الفهرس المساعد موجودة بعد محاولة الحذف."
+        }
     }
 
     private fun configureAuxiliaryIndexWriter(indexDb: SQLiteDatabase) {
