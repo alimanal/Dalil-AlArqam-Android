@@ -98,7 +98,20 @@ class SqliteSourceFileStore(
         val root = File(filesDir, SOURCE_DIRECTORY).canonicalFile
         val target = stagedFile.canonicalFile
         require(target.parentFile == root) { "لا يمكن حذف ملف خارج مجلد مصادر SQLite." }
-        return !target.exists() || target.delete()
+
+        // SQLite may leave journals beside a database. Remove them even if the main
+        // file has already disappeared, otherwise a seemingly deleted import can keep
+        // consuming substantial private storage.
+        val artifacts = listOf(
+            File(target.parentFile, target.name + "-wal"),
+            File(target.parentFile, target.name + "-shm"),
+            File(target.parentFile, target.name + "-journal"),
+            target
+        )
+        artifacts.forEach { artifact ->
+            if (artifact.exists() && !artifact.delete()) return false
+        }
+        return artifacts.none { it.exists() }
     }
 
     fun listStagedSources(): List<File> =
