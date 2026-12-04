@@ -6,19 +6,25 @@ import android.content.Context
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
-import androidx.work.Data
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.example.DaleelApplication
 import com.example.R
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
+/**
+ * Durable owner of staged import files. SQLite inputs are read directly in bounded batches;
+ * spreadsheet imports retain their existing parser until their streaming parser refactor.
+ */
 class ImportWorker(
     appContext: Context,
     params: WorkerParameters
@@ -31,94 +37,163 @@ class ImportWorker(
         val sourceTypeName = inputData.getString(KEY_SOURCE_TYPE) ?: return Result.failure()
         val defaultRegion = inputData.getString(KEY_DEFAULT_REGION) ?: "YE"
         val mappingsJson = inputData.getString(KEY_MAPPINGS_JSON)
-
         val file = File(tempFilePath)
-        if (!file.exists()) return Result.failure(workDataOf(KEY_ERROR to "الملف المؤقت غير موجود"))
-
         val sourceType = runCatching { ImportSourceType.valueOf(sourceTypeName) }.getOrNull()
             ?: return Result.failure(workDataOf(KEY_ERROR to "نوع ملف غير مدعوم"))
+        val app = applicationContext as? DaleelApplication
+            ?: return Result.failure(workDataOf(KEY_ERROR to "تعذر تهيئة التطبيق"))
+        val secretId = inputData.getString(KEY_PASSPHRASE_SECRET_ID)
+        val secretStore = SqliteImportSecretStore(applicationContext)
 
-        val app = applicationContext as DaleelApplication
-        val engine = app.container.importEngine
-        // Promote the operation before parsing so it can continue when the UI is backgrounded.
+        if (!file.isFile) {
+            secretStore.delete(secretId)
+            return Result.failure(workDataOf(KEY_ERROR to "الملف المؤقت غير موجود"))
+        }
+
         setForeground(getForegroundInfo())
-        var deleteStagedFile = true
+        var cleanupResources = true
         return try {
-            val sheets = SpreadsheetImporter.parseFile(file, sourceType)
-            currentCoroutineContext().ensureActive()
-            val mappings = if (!mappingsJson.isNullOrBlank()) {
-                Json.decodeFromString<List<SerializableSheetMapping>>(mappingsJson).map {
-                    SheetColumnMapping(
-                        sheetOrTableName = it.sheetOrTableName,
-                        include = it.include,
-                        hasHeaderRow = it.hasHeaderRow,
-                        nameColumnIndex = it.nameColumnIndex,
-                        phoneColumnIndices = it.phoneColumnIndices
+            when (sourceType) {
+                ImportSourceType.SQLITE_DB -> {
+                    val configJson = inputData.getString(KEY_SQLITE_MAPPING_JSON)
+                        ?: throw IllegalArgumentException("إعدادات ربط جداول SQLite غير موجودة")
+                    val config = decodeSqliteMapping(configJson)
+                    val passphrase = secretId?.let(secretStore::read)
+                    val tables = SqliteDbImporter.inspectDatabase(file, passphrase)
+                    currentCoroutineContext().ensureActive()
+                    val contentHash = inputData.getString(KEY_CONTENT_HASH).orEmpty()
+                    require(contentHash.isNotBlank()) { "بصمة قاعدة المصدر غير موجودة" }
+
+                    val result = app.container.importEngine.commitStreamingSqliteImport(
+                        fileName = fileName,
+                        fileUriHash = uriHash,
+                        contentHash = contentHash,
+                        sourceFile = file,
+                        tables = tables,
+                        config = config,
+                        passphrase = passphrase,
+                        expectedTotal = 0,
+                        expectedTotalRows = 0L,
+                        defaultRegion = defaultRegion,
+                        cancelFlag = AtomicBoolean(false),
+                        onProgress = { done, total ->
+                            setProgressAsync(workDataOf(KEY_PROGRESS_DONE to done, KEY_PROGRESS_TOTAL to total))
+                        },
+                        onRowProgress = { done, total ->
+                            setProgressAsync(
+                                workDataOf(
+                                    KEY_ROW_PROGRESS_DONE to done,
+                                    KEY_ROW_PROGRESS_TOTAL to total,
+                                    KEY_PROGRESS_DONE to done.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                                    KEY_PROGRESS_TOTAL to total.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                                )
+                            )
+                        },
+                        onStage = { stage ->
+                            setProgressAsync(workDataOf(KEY_STAGE to stage))
+                        }
+                    )
+                    Result.success(
+                        workDataOf(
+                            KEY_RESULT_COUNT to result.insertedCount,
+                            KEY_RESULT_SOURCE_ID to result.sourceId,
+                            KEY_RESULT_VALID_COUNT to result.validPhonesCount,
+                            KEY_RESULT_INVALID_COUNT to result.invalidPhonesCount,
+                            KEY_RESULT_NAME_ONLY_COUNT to result.nameOnlyCount,
+                            KEY_FILE_NAME to result.fileName
+                        )
                     )
                 }
-            } else {
-                sheets.map {
-                    SheetColumnMapping(
-                        sheetOrTableName = it.name,
-                        include = true,
-                        hasHeaderRow = it.hasHeaderRow,
-                        nameColumnIndex = it.detectedNameColumn,
-                        phoneColumnIndices = it.detectedPhoneColumns
+
+                else -> {
+                    val sheets = SpreadsheetImporter.parseFile(file, sourceType)
+                    currentCoroutineContext().ensureActive()
+                    val mappings = if (!mappingsJson.isNullOrBlank()) {
+                        Json.decodeFromString<List<SerializableSheetMapping>>(mappingsJson).map {
+                            SheetColumnMapping(
+                                sheetOrTableName = it.sheetOrTableName,
+                                include = it.include,
+                                hasHeaderRow = it.hasHeaderRow,
+                                nameColumnIndex = it.nameColumnIndex,
+                                phoneColumnIndices = it.phoneColumnIndices
+                            )
+                        }
+                    } else {
+                        sheets.map {
+                            SheetColumnMapping(
+                                sheetOrTableName = it.name,
+                                include = true,
+                                hasHeaderRow = it.hasHeaderRow,
+                                nameColumnIndex = it.detectedNameColumn,
+                                phoneColumnIndices = it.detectedPhoneColumns
+                            )
+                        }
+                    }
+
+                    val candidates = app.container.importEngine.extractCandidatesFromSheets(sheets, mappings)
+                    currentCoroutineContext().ensureActive()
+                    val (_, entities) = app.container.importEngine.buildPreview(
+                        fileName = fileName,
+                        fileUriHash = uriHash,
+                        sourceType = sourceType,
+                        sheetOrTableCount = sheets.size,
+                        candidates = candidates,
+                        defaultRegion = defaultRegion
+                    )
+
+                    currentCoroutineContext().ensureActive()
+                    val contentHash = ImportEngine.sha256(file)
+                    currentCoroutineContext().ensureActive()
+                    val result = app.container.importEngine.commitImportTransaction(
+                        fileName = fileName,
+                        fileUriHash = uriHash,
+                        contentHash = contentHash,
+                        sourceType = sourceType,
+                        sheetOrTableCount = sheets.size,
+                        preparedEntries = entities,
+                        onProgress = { done, total ->
+                            setProgressAsync(workDataOf(KEY_PROGRESS_DONE to done, KEY_PROGRESS_TOTAL to total))
+                        }
+                    )
+                    Result.success(
+                        workDataOf(
+                            KEY_RESULT_COUNT to result.insertedCount,
+                            KEY_RESULT_SOURCE_ID to result.sourceId,
+                            KEY_RESULT_VALID_COUNT to result.validPhonesCount,
+                            KEY_RESULT_INVALID_COUNT to result.invalidPhonesCount,
+                            KEY_RESULT_NAME_ONLY_COUNT to result.nameOnlyCount,
+                            KEY_FILE_NAME to result.fileName
+                        )
                     )
                 }
             }
-
-            val candidates = engine.extractCandidatesFromSheets(sheets, mappings)
-            currentCoroutineContext().ensureActive()
-            val (_, entities) = engine.buildPreview(
-                fileName = fileName,
-                fileUriHash = uriHash,
-                sourceType = sourceType,
-                sheetOrTableCount = sheets.size,
-                candidates = candidates,
-                defaultRegion = defaultRegion
-            )
-
-            currentCoroutineContext().ensureActive()
-            val contentHash = ImportEngine.sha256(file)
-            currentCoroutineContext().ensureActive()
-            val result = engine.commitImportTransaction(
-                fileName = fileName,
-                fileUriHash = uriHash,
-                contentHash = contentHash,
-                sourceType = sourceType,
-                sheetOrTableCount = sheets.size,
-                preparedEntries = entities,
-                onProgress = { done, total ->
-                    setProgressAsync(workDataOf(KEY_PROGRESS_DONE to done, KEY_PROGRESS_TOTAL to total))
-                }
-            )
-
-            Result.success(
-                workDataOf(
-                    KEY_RESULT_COUNT to result.insertedCount,
-                    KEY_RESULT_SOURCE_ID to result.sourceId
-                )
-            )
         } catch (cancelled: CancellationException) {
-            // WorkManager also cancels a running worker when the OS stops its foreground
-            // execution (process pressure, time limits, or constraints). Keep the staged
-            // input so a scheduler can safely enqueue/resume the same import later.
-            // Explicit user cancellation must clean this file through the task owner only
-            // after WorkManager confirms the work reached the CANCELLED terminal state.
-            deleteStagedFile = false
+            // The OS can stop foreground work for resource pressure or execution limits.
+            // Keep staged input and the encrypted one-time secret so WorkManager can retry.
+            // Explicit user cancellation is cleaned only after WorkManager confirms CANCELLED.
+            cleanupResources = false
             throw cancelled
-        } catch (e: Exception) {
-            // Preserve the staged input for WorkManager retries. A terminal failure is
-            // reported only after the bounded retry budget has been exhausted.
+        } catch (error: Exception) {
             if (runAttemptCount < MAX_RETRIES) {
-                deleteStagedFile = false
+                cleanupResources = false
                 Result.retry()
             } else {
-                Result.failure(workDataOf(KEY_ERROR to (e.message ?: "فشل الاستيراد")))
+                Result.failure(workDataOf(KEY_ERROR to (error.message ?: "فشل الاستيراد")))
             }
         } finally {
-            if (deleteStagedFile) file.delete()
+            if (cleanupResources) {
+                if (sourceType == ImportSourceType.SQLITE_DB) {
+                    runCatching {
+                        SqliteSourceFileStore(
+                            applicationContext.contentResolver,
+                            applicationContext.filesDir
+                        ).delete(file)
+                    }
+                } else {
+                    file.delete()
+                }
+                secretStore.delete(secretId)
+            }
         }
     }
 
@@ -135,9 +210,9 @@ class ImportWorker(
 
     private fun ensureNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = applicationContext.getSystemService(NotificationManager::class.java)
-            if (nm.getNotificationChannel(CHANNEL_ID) == null) {
-                nm.createNotificationChannel(
+            val manager = applicationContext.getSystemService(NotificationManager::class.java)
+            if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+                manager.createNotificationChannel(
                     NotificationChannel(
                         CHANNEL_ID,
                         applicationContext.getString(R.string.import_channel_name),
@@ -148,7 +223,7 @@ class ImportWorker(
         }
     }
 
-    @kotlinx.serialization.Serializable
+    @Serializable
     data class SerializableSheetMapping(
         val sheetOrTableName: String,
         val include: Boolean,
@@ -157,26 +232,65 @@ class ImportWorker(
         val phoneColumnIndices: List<Int>
     )
 
+    @Serializable
+    data class SerializableSqliteMapping(
+        val joinMode: String,
+        val namesTable: String,
+        val nameColumn: String,
+        val namesJoinKeyColumn: String? = null,
+        val phonesTable: String? = null,
+        val phoneColumns: List<String> = emptyList(),
+        val phonesJoinKeyColumn: String? = null,
+        val bridgeTable: String? = null,
+        val bridgeToNamesColumn: String? = null,
+        val bridgeToPhonesColumn: String? = null
+    ) {
+        fun toDomain(): SqliteMappingConfig = SqliteMappingConfig(
+            joinMode = SqliteJoinMode.valueOf(joinMode),
+            namesTable = namesTable,
+            nameColumn = nameColumn,
+            namesJoinKeyColumn = namesJoinKeyColumn,
+            phonesTable = phonesTable,
+            phoneColumns = phoneColumns,
+            phonesJoinKeyColumn = phonesJoinKeyColumn,
+            bridgeTable = bridgeTable,
+            bridgeToNamesColumn = bridgeToNamesColumn,
+            bridgeToPhonesColumn = bridgeToPhonesColumn
+        )
+    }
+
     companion object {
         const val CHANNEL_ID = "daleel_import_channel"
         const val NOTIFICATION_ID = 2001
         const val MAX_RETRIES = 2
+        const val TAG = "daleel_import"
+        const val SQLITE_TAG = "daleel_sqlite_import"
+        const val SQLITE_UNIQUE_WORK_NAME = "daleel_sqlite_import_singleton"
 
         const val KEY_TEMP_FILE_PATH = "temp_file_path"
         const val KEY_FILE_NAME = "file_name"
         const val KEY_URI_HASH = "uri_hash"
+        const val KEY_CONTENT_HASH = "content_hash"
         const val KEY_SOURCE_TYPE = "source_type"
         const val KEY_DEFAULT_REGION = "default_region"
         const val KEY_MAPPINGS_JSON = "mappings_json"
+        const val KEY_SQLITE_MAPPING_JSON = "sqlite_mapping_json"
+        const val KEY_PASSPHRASE_SECRET_ID = "passphrase_secret_id"
 
         const val KEY_PROGRESS_DONE = "progress_done"
         const val KEY_PROGRESS_TOTAL = "progress_total"
+        const val KEY_ROW_PROGRESS_DONE = "row_progress_done"
+        const val KEY_ROW_PROGRESS_TOTAL = "row_progress_total"
+        const val KEY_STAGE = "import_stage"
         const val KEY_RESULT_COUNT = "result_count"
         const val KEY_RESULT_SOURCE_ID = "result_source_id"
+        const val KEY_RESULT_VALID_COUNT = "result_valid_count"
+        const val KEY_RESULT_INVALID_COUNT = "result_invalid_count"
+        const val KEY_RESULT_NAME_ONLY_COUNT = "result_name_only_count"
         const val KEY_ERROR = "error"
 
-        fun encodeMappings(mappings: List<SheetColumnMapping>): String {
-            return Json.encodeToString(
+        fun encodeMappings(mappings: List<SheetColumnMapping>): String =
+            Json.encodeToString(
                 mappings.map {
                     SerializableSheetMapping(
                         it.sheetOrTableName,
@@ -187,6 +301,24 @@ class ImportWorker(
                     )
                 }
             )
-        }
+
+        fun encodeSqliteMapping(config: SqliteMappingConfig): String =
+            Json.encodeToString(
+                SerializableSqliteMapping(
+                    joinMode = config.joinMode.name,
+                    namesTable = config.namesTable,
+                    nameColumn = config.nameColumn,
+                    namesJoinKeyColumn = config.namesJoinKeyColumn,
+                    phonesTable = config.phonesTable,
+                    phoneColumns = config.phoneColumns,
+                    phonesJoinKeyColumn = config.phonesJoinKeyColumn,
+                    bridgeTable = config.bridgeTable,
+                    bridgeToNamesColumn = config.bridgeToNamesColumn,
+                    bridgeToPhonesColumn = config.bridgeToPhonesColumn
+                )
+            )
+
+        fun decodeSqliteMapping(encoded: String): SqliteMappingConfig =
+            Json.decodeFromString<SerializableSqliteMapping>(encoded).toDomain()
     }
 }
