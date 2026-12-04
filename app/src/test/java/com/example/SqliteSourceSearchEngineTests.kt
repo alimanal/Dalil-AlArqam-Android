@@ -166,6 +166,37 @@ class SqliteSourceSearchEngineTests {
     }
 
     @Test
+    fun prefixLookupRejectsAPlanUsingAnUnrelatedIndex() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val file = File(context.cacheDir, "source-name-wrong-index-test.db")
+        file.delete()
+        try {
+            SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+                db.execSQL("CREATE TABLE contacts (name TEXT NOT NULL, phone TEXT NOT NULL)")
+                db.execSQL("CREATE INDEX idx_contacts_name ON contacts(name)")
+                db.execSQL("CREATE INDEX idx_contacts_phone ON contacts(phone)")
+                db.execSQL("INSERT INTO contacts(name, phone) VALUES ('أحمد علي', '777123')")
+            }
+            val error = runCatching {
+                SqliteSourceSearchEngine.searchPrefixValues(
+                    file = file,
+                    tableName = "contacts",
+                    matchColumn = "name",
+                    nameColumn = "name",
+                    valueColumn = "phone",
+                    queryText = "أحمد",
+                    limit = 10,
+                    expectedIndexNames = setOf("idx_contacts_phone")
+                )
+            }.exceptionOrNull()
+            assertNotNull(error)
+            assertTrue(error?.message.orEmpty().contains("لم يستخدم فهرساً معروفاً"))
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
     fun rejectsWithoutRowIdTablesInsteadOfFallingBackToFullScan() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val file = File(context.cacheDir, "source-without-rowid-test.db")
