@@ -338,9 +338,26 @@ class ImportEngine(
         cancelFlag: AtomicBoolean = AtomicBoolean(false),
         onProgress: (Int, Int) -> Unit = { _, _ -> },
         onRowProgress: (Long, Long) -> Unit = { _, _ -> },
-        onStage: (String) -> Unit = {}
+        onStage: (String) -> Unit = {},
+        importTaskId: String? = null
     ): ImportExecutionResult {
         requireImportPermission()
+
+        // Room may commit just before WorkManager stores the worker's SUCCEEDED state.
+        // A retry with the same UUID must return that committed result instead of inserting twice.
+        if (!importTaskId.isNullOrBlank()) {
+            val committed = database.importSourceDao().findByImportTaskId(importTaskId)
+            if (committed != null) {
+                return ImportExecutionResult(
+                    sourceId = committed.id,
+                    fileName = committed.fileName,
+                    insertedCount = committed.totalRecordsImported,
+                    validPhonesCount = committed.validPhoneCount,
+                    invalidPhonesCount = committed.invalidPhoneCount,
+                    nameOnlyCount = committed.nameOnlyCount
+                )
+            }
+        }
         var sourceId = 0L
         var inserted = 0
         var validPhones = 0
@@ -368,6 +385,7 @@ class ImportEngine(
                     fileName = fileName,
                     fileUriHash = fileUriHash,
                     contentHash = contentHash,
+                    importTaskId = importTaskId,
                     sourceType = ImportSourceType.SQLITE_DB.name,
                     sheetOrTableCount = tables.size,
                     totalRecordsImported = 0,

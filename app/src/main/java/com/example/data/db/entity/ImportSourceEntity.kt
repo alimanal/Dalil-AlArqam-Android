@@ -10,6 +10,7 @@ import androidx.room.PrimaryKey
         Index(value = ["fileName"]),
         Index(value = ["fileUriHash"]),
         Index(value = ["contentHash"]),
+        Index(value = ["importTaskId"], unique = true),
         Index(value = ["sourceType"])
     ]
 )
@@ -18,6 +19,8 @@ data class ImportSourceEntity(
     val fileName: String,
     val fileUriHash: String,
     val contentHash: String,
+    /** WorkManager UUID makes a committed SQLite import idempotent across retries. */
+    val importTaskId: String? = null,
     val sourceType: String, // XLSX, XLS, CSV, SQLITE_DB, VCF, MANUAL
     val sheetOrTableCount: Int,
     val totalRecordsImported: Int,

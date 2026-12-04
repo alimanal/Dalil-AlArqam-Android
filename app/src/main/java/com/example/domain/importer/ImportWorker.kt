@@ -92,7 +92,8 @@ class ImportWorker(
                         },
                         onStage = { stage ->
                             setProgressAsync(workDataOf(KEY_STAGE to stage))
-                        }
+                        },
+                        importTaskId = id.toString()
                     )
                     Result.success(
                         workDataOf(

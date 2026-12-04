@@ -721,7 +721,8 @@ class DaleelIntegrationRobolectricTests {
             tables = tables,
             config = mapping,
             expectedTotal = expectedRecords,
-            onStage = { importStages += it }
+            onStage = { importStages += it },
+            importTaskId = "test-sqlite-worker-task"
         )
         assertTrue(importStages.any { it.contains("إعادة بناء فهارس البحث") })
         assertEquals("اكتمل الاستيراد بنجاح.", importStages.last())
@@ -729,6 +730,19 @@ class DaleelIntegrationRobolectricTests {
         val throughput = (expectedRecords * 1000L) / importElapsedMs.coerceAtLeast(1L)
         println("SQLITE_IMPORT_BENCHMARK records=$expectedRecords elapsedMs=$importElapsedMs recordsPerSecond=$throughput")
         assertEquals(expectedRecords, result.insertedCount)
+        // Simulate process death after Room commits but before WorkManager records success.
+        val retryResult = importEngine.commitStreamingSqliteImport(
+            fileName = "streamed_contacts.db",
+            fileUriHash = "streamed-uri",
+            contentHash = ImportEngine.sha256(sourceFile),
+            sourceFile = sourceFile,
+            tables = tables,
+            config = mapping,
+            expectedTotal = expectedRecords,
+            importTaskId = "test-sqlite-worker-task"
+        )
+        assertEquals(result.sourceId, retryResult.sourceId)
+        assertEquals(result.insertedCount, retryResult.insertedCount)
         val importedRows = db.directoryDao().getEntriesForSourceSync(result.sourceId)
         assertEquals(expectedRecords, importedRows.size)
         // 10,000 is not divisible by the 48-row SQL statement size: the final
