@@ -338,16 +338,31 @@ class ImportEngine(
                     if (cancelFlag.get()) throw CancellationException("تم إلغاء الاستيراد والتراجع الكامل")
                     coroutineContext.ensureActive()
 
-                    for (chunk in candidates.chunked(SQLITE_MULTI_ROW_INSERT_SIZE)) {
-                        val entities = chunk.map { candidate ->
-                            candidateToEntity(candidate, defaultRegion, now, sourceId, fingerprintDigest)
-                        }
-                        entities.forEach { entity ->
+                    // Reuse one bounded entity buffer. Avoid chunked() and map() creating
+                    // temporary lists for every 48-row SQL insert during very large imports.
+                    val entities = ArrayList<DirectoryEntryEntity>(SQLITE_MULTI_ROW_INSERT_SIZE)
+                    var candidateIndex = 0
+                    while (candidateIndex < candidates.size) {
+                        entities.clear()
+                        val insertEnd = minOf(
+                            candidateIndex + SQLITE_MULTI_ROW_INSERT_SIZE,
+                            candidates.size
+                        )
+                        while (candidateIndex < insertEnd) {
+                            val entity = candidateToEntity(
+                                candidates[candidateIndex],
+                                defaultRegion,
+                                now,
+                                sourceId,
+                                fingerprintDigest
+                            )
+                            entities.add(entity)
                             when {
                                 !entity.hasPhone -> nameOnly++
                                 entity.isValidPhone -> validPhones++
                                 else -> invalidPhones++
                             }
+                            candidateIndex++
                         }
                         insertDirectoryEntriesBulk(writableDb, entities, reusableInsertStatements)
                     }
