@@ -333,6 +333,97 @@ class ImportEngine(
         val createdAt: Long
     )
 
+
+    /**
+     * The internal Room database grows far beyond the source: staging, normalized fields,
+     * indexes and FTS all need local space. Estimate from a bounded source sample and the exact
+     * query-row count. SQLite freelist pages are reusable; a fixed reserve protects WAL/commit.
+     */
+    private fun ensureSqliteImportStorageSpace(
+        db: SupportSQLiteDatabase,
+        tables: List<SqliteTableInfo>,
+        config: SqliteMappingConfig,
+        totalQueryRows: Long,
+        checkpoint: SqliteImportCheckpoint
+    ) {
+        if (totalQueryRows <= 0L) return
+        val databaseFile = db.path?.takeIf { it.isNotBlank() }?.let(::File) ?: return
+        val parent = databaseFile.parentFile?.takeIf { it.isDirectory } ?: return
+
+        val namesTable = tables.firstOrNull { it.name == config.namesTable }
+        val phonesTable = tables.firstOrNull { it.name == (config.phonesTable ?: config.namesTable) }
+        fun sampledColumnBytes(table: SqliteTableInfo?, column: String): Long {
+            if (table == null) return 0L
+            val index = table.columns.indexOfFirst { it.name == column }
+            if (index < 0) return 0L
+            val maxChars = table.sampleRows.maxOfOrNull { row -> row.getOrNull(index)?.length ?: 0 } ?: 0
+            return maxChars.toLong() * 4L
+        }
+
+        val nameBytes = sampledColumnBytes(namesTable, config.nameColumn)
+        val phoneBytes = config.phoneColumns.maxOfOrNull { sampledColumnBytes(phonesTable, it) } ?: 0L
+        val bytesPerEntry = maxOf(
+            MIN_ESTIMATED_IMPORT_BYTES_PER_ENTRY,
+            saturatingAdd(
+                IMPORT_ENTRY_FIXED_OVERHEAD_BYTES,
+                saturatingAdd(
+                    saturatingMultiply(nameBytes, IMPORT_NAME_STORAGE_MULTIPLIER),
+                    saturatingMultiply(phoneBytes, IMPORT_PHONE_STORAGE_MULTIPLIER)
+                )
+            )
+        )
+
+        val candidatesPerQueryRow = config.phoneColumns.size.coerceAtLeast(1).toLong()
+        val totalCandidates = saturatingMultiply(totalQueryRows, candidatesPerQueryRow)
+        val stagedCandidates = checkpoint.stagedEntries.coerceAtMost(totalCandidates)
+        val remainingCandidates = (totalCandidates - stagedCandidates).coerceAtLeast(0L)
+
+        // Staged rows already consume space. Keep half their estimated footprint for the
+        // publication/index pass and reserve full footprint for remaining batches.
+        val stagedPublishBytes = saturatingMultiply(stagedCandidates, bytesPerEntry / 2L)
+        val remainingStageBytes = saturatingMultiply(remainingCandidates, bytesPerEntry)
+        val requiredFreeBytes = saturatingAdd(
+            saturatingAdd(stagedPublishBytes, remainingStageBytes),
+            IMPORT_STORAGE_EMERGENCY_RESERVE_BYTES
+        )
+
+        val freePages = readPragmaLong(db, "freelist_count")
+        val pageSize = readPragmaLong(db, "page_size")
+        val reusableBytes = saturatingMultiply(freePages, pageSize)
+        val availableBytes = saturatingAdd(parent.usableSpace, reusableBytes)
+
+        if (availableBytes < requiredFreeBytes) {
+            throw ImportInsufficientStorageException(
+                "المساحة غير كافية لإكمال الاستيراد بأمان. المتاح مع الصفحات القابلة لإعادة الاستخدام " +
+                    formatImportBytes(availableBytes) + "، والمطلوب تقديرياً " +
+                    formatImportBytes(requiredFreeBytes) +
+                    ". حرّر مساحة ثم ستُستأنف الدفعات المحفوظة تلقائياً."
+            )
+        }
+    }
+
+    private fun readPragmaLong(db: SupportSQLiteDatabase, pragma: String): Long {
+        require(pragma.matches(Regex("[a-z_]+")))
+        db.query("PRAGMA $pragma").use { cursor ->
+            check(cursor.moveToFirst()) { "Unable to read SQLite pragma: $pragma" }
+            return cursor.getLong(0)
+        }
+    }
+
+    private fun saturatingMultiply(left: Long, right: Long): Long =
+        if (left == 0L || right == 0L) 0L
+        else if (left > Long.MAX_VALUE / right) Long.MAX_VALUE
+        else left * right
+
+    private fun saturatingAdd(left: Long, right: Long): Long =
+        if (left > Long.MAX_VALUE - right) Long.MAX_VALUE else left + right
+
+    private fun formatImportBytes(bytes: Long): String {
+        val gb = bytes / (1024.0 * 1024.0 * 1024.0)
+        return if (gb >= 1.0) String.format(java.util.Locale.US, "%.2f GB", gb)
+        else String.format(java.util.Locale.US, "%.0f MB", bytes / (1024.0 * 1024.0))
+    }
+
     /**
      * Each source batch is committed to a private staging table with its exact source-query offset.
      * The live directory remains unchanged until the final atomic publish and FTS rebuild.
@@ -384,6 +475,7 @@ class ImportEngine(
         var checkpoint = readSqliteImportCheckpoint(writableDb, taskId)
             ?: throw IllegalStateException("تعذر إنشاء نقطة استئناف لاستيراد SQLite")
         var batchScannedRows = checkpoint.scannedRows
+        ensureSqliteImportStorageSpace(writableDb, tables, config, expectedTotalRows, checkpoint)
         val fingerprintDigest = MessageDigest.getInstance("SHA-256")
         val now = checkpoint.createdAt
         val totalRows = expectedTotalRows.coerceAtLeast(0L)
@@ -442,6 +534,7 @@ class ImportEngine(
 
                 val old = readSqliteImportCheckpoint(writableDb, taskId)
                     ?: throw IllegalStateException("فُقدت نقطة استئناف استيراد SQLite")
+                ensureSqliteImportStorageSpace(writableDb, tables, config, totalRows, old)
                 check(old.scannedRows <= batchScannedRows) {
                     "موضع الاستئناف تراجع؛ أوقفنا العملية لمنع تجاوز صفوف المصدر"
                 }
@@ -475,6 +568,7 @@ class ImportEngine(
 
             val finalCheckpoint = readSqliteImportCheckpoint(writableDb, taskId)
                 ?: throw IllegalStateException("نقطة استئناف الاستيراد غير موجودة عند الإنهاء")
+            ensureSqliteImportStorageSpace(writableDb, tables, config, totalRows, finalCheckpoint)
             val nextSequence = querySqliteStagingNextSequence(writableDb, taskId)
             require(nextSequence == finalCheckpoint.stagedEntries) {
                 "عدد السجلات المرحلية لا يطابق نقطة الاستئناف؛ أوقفنا النشر لحماية البيانات"
@@ -1059,6 +1153,11 @@ class ImportEngine(
         private const val DUPLICATE_LOOKUP_BATCH_SIZE = 250
 
         private const val SQLITE_IMPORT_BATCH_SIZE = 2_048
+        private const val MIN_ESTIMATED_IMPORT_BYTES_PER_ENTRY = 768L
+        private const val IMPORT_ENTRY_FIXED_OVERHEAD_BYTES = 256L
+        private const val IMPORT_NAME_STORAGE_MULTIPLIER = 6L
+        private const val IMPORT_PHONE_STORAGE_MULTIPLIER = 4L
+        private const val IMPORT_STORAGE_EMERGENCY_RESERVE_BYTES = 256L * 1024L * 1024L
         private const val SQLITE_MULTI_ROW_INSERT_SIZE = 48
         private const val SQLITE_STAGING_INSERT_SIZE = 44
         private const val SQLITE_STAGING_BIND_COUNT = 22

@@ -56,6 +56,8 @@ class ImportWorker(
         }
 
         var cleanupResources = true
+        var lastKnownRowProgressDone = 0L
+        var lastKnownRowProgressTotal = 0L
         return try {
             setForeground(getForegroundInfo())
             when (sourceType) {
@@ -115,6 +117,8 @@ class ImportWorker(
                             setProgressAsync(progressData())
                         },
                         onRowProgress = { done, total ->
+                            lastKnownRowProgressDone = done
+                            lastKnownRowProgressTotal = total
                             lastRowsDone = done
                             if (total > 0L) lastProgressTotal = total.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
                             setProgressAsync(progressData())
@@ -201,6 +205,19 @@ class ImportWorker(
                     )
                 }
             }
+        } catch (error: ImportInsufficientStorageException) {
+            // Retain the private staged batches, source file and key handle. WorkManager retries
+            // with backoff; once space is available, the next attempt resumes from the checkpoint.
+            cleanupResources = false
+            setProgress(
+                workDataOf(
+                    KEY_STAGE to (error.message ?: "المساحة غير كافية؛ المهمة بانتظار تحرير مساحة تخزين."),
+                    KEY_IS_INDEXING to false,
+                    KEY_ROW_PROGRESS_DONE to lastKnownRowProgressDone,
+                    KEY_ROW_PROGRESS_TOTAL to lastKnownRowProgressTotal
+                )
+            )
+            Result.retry()
         } catch (cancelled: CancellationException) {
             // The OS can stop foreground work for resource pressure or execution limits.
             // Keep staged input and the encrypted one-time secret so WorkManager can retry.
