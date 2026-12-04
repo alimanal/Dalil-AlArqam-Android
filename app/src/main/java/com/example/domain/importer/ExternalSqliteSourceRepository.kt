@@ -281,6 +281,10 @@ class ExternalSqliteSourceRepository(
                     valueColumn = source.phoneColumn,
                     queryText = trimmed,
                     limit = (limit - matches.size).coerceIn(1, 250),
+                    expectedIndexNames = indexes
+                        .filter { it.columns.firstOrNull().equals(source.nameColumn, ignoreCase = true) }
+                        .map { it.name }
+                        .toSet(),
                     passphrase = passphrase
                 )
                 page.rows.forEach { row ->
