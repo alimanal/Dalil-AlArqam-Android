@@ -153,7 +153,8 @@ class SqliteSourceSearchEngineTests {
                 nameColumn = "name",
                 valueColumn = "phone",
                 queryText = "أحمد",
-                limit = 10
+                limit = 10,
+                expectedIndexNames = setOf("idx_contacts_name_without_rowid")
             )
             assertEquals(1, result.rows.size)
             assertEquals("أحمد علي", result.rows.single().name)
