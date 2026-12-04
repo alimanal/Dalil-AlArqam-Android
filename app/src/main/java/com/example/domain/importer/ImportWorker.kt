@@ -67,6 +67,20 @@ class ImportWorker(
                     currentCoroutineContext().ensureActive()
                     val contentHash = inputData.getString(KEY_CONTENT_HASH).orEmpty()
                     require(contentHash.isNotBlank()) { "بصمة قاعدة المصدر غير موجودة" }
+                    val suppliedTotalRows = inputData.getLong(KEY_EXPECTED_TOTAL_ROWS, -1L)
+                    val expectedTotalRows = if (suppliedTotalRows >= 0L) {
+                        suppliedTotalRows
+                    } else {
+                        setProgress(
+                            workDataOf(
+                                KEY_STAGE to "حساب العدد الكلي لصفوف قاعدة المصدر لعرض نسبة تقدم دقيقة...",
+                                KEY_IS_INDEXING to false,
+                                KEY_ROW_PROGRESS_DONE to 0L,
+                                KEY_ROW_PROGRESS_TOTAL to 0L
+                            )
+                        )
+                        SqliteDbImporter.countSourceRows(file, tables, config, passphrase)
+                    }
 
                     val result = app.container.importEngine.commitStreamingSqliteImport(
                         fileName = fileName,
@@ -77,7 +91,7 @@ class ImportWorker(
                         config = config,
                         passphrase = passphrase,
                         expectedTotal = 0,
-                        expectedTotalRows = 0L,
+                        expectedTotalRows = expectedTotalRows,
                         defaultRegion = defaultRegion,
                         cancelFlag = AtomicBoolean(false),
                         onProgress = { done, total ->
@@ -94,7 +108,15 @@ class ImportWorker(
                             )
                         },
                         onStage = { stage ->
-                            setProgressAsync(workDataOf(KEY_STAGE to stage))
+                            val indexing = stage.contains("فهارس البحث") || stage.contains("الفهرس النصي")
+                            setProgressAsync(
+                                workDataOf(
+                                    KEY_STAGE to stage,
+                                    KEY_IS_INDEXING to indexing,
+                                    KEY_ROW_PROGRESS_DONE to expectedTotalRows.takeIf { indexing } ?: 0L,
+                                    KEY_ROW_PROGRESS_TOTAL to expectedTotalRows
+                                )
+                            )
                         },
                         importTaskId = id.toString()
                     )
@@ -288,6 +310,8 @@ class ImportWorker(
         const val KEY_PROGRESS_TOTAL = "progress_total"
         const val KEY_ROW_PROGRESS_DONE = "row_progress_done"
         const val KEY_ROW_PROGRESS_TOTAL = "row_progress_total"
+        const val KEY_EXPECTED_TOTAL_ROWS = "expected_total_rows"
+        const val KEY_IS_INDEXING = "is_indexing"
         const val KEY_STAGE = "import_stage"
         const val KEY_RESULT_COUNT = "result_count"
         const val KEY_RESULT_SOURCE_ID = "result_source_id"

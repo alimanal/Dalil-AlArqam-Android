@@ -205,6 +205,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     isImporting = true,
                     progressDoneRows = active.progress.getLong(ImportWorker.KEY_ROW_PROGRESS_DONE, 0L),
                     progressTotalRows = active.progress.getLong(ImportWorker.KEY_ROW_PROGRESS_TOTAL, 0L),
+                    isIndexing = active.progress.getBoolean(ImportWorker.KEY_IS_INDEXING, false),
                     infoMessage = active.progress.getString(ImportWorker.KEY_STAGE)
                         ?: "تستمر مهمة استيراد SQLite في الخلفية."
                 )
@@ -254,6 +255,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     )
                     _dbState.value = current.copy(
                         isImporting = false,
+                        isIndexing = false,
                         tempFilePath = null,
                         progressDoneRows = rowDone,
                         progressTotalRows = rowTotal,
@@ -264,16 +266,17 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 WorkInfo.State.FAILED -> {
                     val error = info.outputData.getString(ImportWorker.KEY_ERROR) ?: "فشل الاستيراد بعد محاولات إعادة التنفيذ."
-                    _dbState.value = current.copy(isImporting = false, errorMessage = error, infoMessage = null)
+                    _dbState.value = current.copy(isImporting = false, isIndexing = false, errorMessage = error, infoMessage = null)
                     finishSqliteWorkOwnership(deleteStagedInput = true)
                 }
                 WorkInfo.State.CANCELLED -> {
-                    _dbState.value = current.copy(isImporting = false, infoMessage = "تم تأكيد إلغاء مهمة الاستيراد.")
+                    _dbState.value = current.copy(isImporting = false, isIndexing = false, infoMessage = "تم تأكيد إلغاء مهمة الاستيراد.")
                     finishSqliteWorkOwnership(deleteStagedInput = true)
                 }
                 else -> {
                     _dbState.value = current.copy(
                         isImporting = true,
+                        isIndexing = info.progress.getBoolean(ImportWorker.KEY_IS_INDEXING, false),
                         progressDoneRows = rowDone,
                         progressTotalRows = rowTotal,
                         infoMessage = stage ?: "مهمة الاستيراد تعمل في الخلفية."
@@ -327,6 +330,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 .putString(ImportWorker.KEY_SOURCE_TYPE, ImportSourceType.SQLITE_DB.name)
                 .putString(ImportWorker.KEY_DEFAULT_REGION, prefs.preferencesFlow.first().defaultRegionCode)
                 .putString(ImportWorker.KEY_SQLITE_MAPPING_JSON, ImportWorker.encodeSqliteMapping(config))
+                .putLong(ImportWorker.KEY_EXPECTED_TOTAL_ROWS, state.previewSummary?.sourceRowsCount ?: -1L)
             if (secretId != null) inputBuilder.putString(ImportWorker.KEY_PASSPHRASE_SECRET_ID, secretId)
             val input = inputBuilder.build()
             currentCoroutineContext().ensureActive()
