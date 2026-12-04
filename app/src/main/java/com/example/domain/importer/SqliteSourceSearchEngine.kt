@@ -236,7 +236,7 @@ object SqliteSourceSearchEngine {
             val usesExpectedIndex = plan.any { detail ->
                 expectedIndexNames.any { indexName ->
                     val escaped = Regex.escape(indexName)
-                    Regex("""\\bUSING\\s+(?:COVERING\\s+)?INDEX\\s+$escaped(?:\\s|$)""", RegexOption.IGNORE_CASE)
+                    Regex("""\bUSING\s+(?:COVERING\s+)?INDEX\s+$escaped(?:\s|$)""", RegexOption.IGNORE_CASE)
                         .containsMatchIn(detail)
                 }
             }
