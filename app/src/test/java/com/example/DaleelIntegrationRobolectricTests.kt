@@ -515,6 +515,45 @@ class DaleelIntegrationRobolectricTests {
     }
 
     @Test
+    fun `prepared entry import reuses statements for full and final partial batches`() = runBlocking {
+        val expectedRecords = 101 // 48 + 48 + 5: exercises statement reuse and the final partial batch.
+        val candidates = (1..expectedRecords).map { index ->
+            ParsedContactCandidate(
+                rawName = "جهة مجهزة $index",
+                rawPhone = "777" + (100000 + index),
+                sheetOrTableName = "Prepared",
+                rowNumber = index,
+                sourceColumnName = "الهاتف"
+            )
+        }
+        val (_, preparedEntries) = importEngine.buildPreview(
+            fileName = "prepared-batch.csv",
+            fileUriHash = "prepared-batch-uri",
+            sourceType = ImportSourceType.CSV,
+            sheetOrTableCount = 1,
+            candidates = candidates
+        )
+
+        val result = importEngine.commitImportTransaction(
+            fileName = "prepared-batch.csv",
+            fileUriHash = "prepared-batch-uri",
+            contentHash = "prepared-batch-hash",
+            sourceType = ImportSourceType.CSV,
+            sheetOrTableCount = 1,
+            preparedEntries = preparedEntries
+        )
+
+        assertEquals(expectedRecords, result.insertedCount)
+        val imported = db.directoryDao().getEntriesForSourceSync(result.sourceId)
+        assertEquals(expectedRecords, imported.size)
+        assertEquals("جهة مجهزة 1", imported.single { it.rowNumber == 1 }.rawName)
+        assertEquals("777100001", imported.single { it.rowNumber == 1 }.rawPhone)
+        assertEquals("جهة مجهزة $expectedRecords", imported.single { it.rowNumber == expectedRecords }.rawName)
+        assertEquals("777100101", imported.single { it.rowNumber == expectedRecords }.rawPhone)
+        assertEquals(1, db.importSourceDao().getAllSync().size)
+    }
+
+    @Test
     fun sqliteStreamingPathUsesBoundedBatchesAndImportsAllRows() = runBlocking {
         val sourceFile = tempFolder.newFile("streamed_contacts.db")
         val expectedRecords = 10_000
