@@ -359,7 +359,14 @@ object SqliteSourceSearchEngine {
                 ).use { it.moveToFirst() }
                 queryTokens.forEach { queryToken ->
                     val variants = linkedSetOf(queryToken)
-                    if (queryTokens.size > 1 && queryToken.length >= 3 && hasTrigramIndex) {
+                    // Do not broaden a correctly spelled token into nearby words.
+                    // Fuzzy expansion is only a fallback when the exact token is absent.
+                    val hasExactToken = indexDb.rawQuery(
+                        "SELECT 1 FROM name_token_dictionary WHERE token = ? LIMIT 1",
+                        arrayOf(queryToken)
+                    ).use { it.moveToFirst() }
+                    if (queryTokens.size > 1 && !hasExactToken &&
+                        queryToken.length >= 3 && hasTrigramIndex) {
                         val trigrams = ArabicNormalizer.characterTrigrams(queryToken).toList()
                         if (trigrams.isNotEmpty()) {
                             val placeholders = trigrams.joinToString(",") { "?" }
