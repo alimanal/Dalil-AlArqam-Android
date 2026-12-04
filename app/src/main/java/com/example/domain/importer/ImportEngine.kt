@@ -352,16 +352,10 @@ class ImportEngine(
 
         val namesTable = tables.firstOrNull { it.name == config.namesTable }
         val phonesTable = tables.firstOrNull { it.name == (config.phonesTable ?: config.namesTable) }
-        fun sampledColumnBytes(table: SqliteTableInfo?, column: String): Long {
-            if (table == null) return 0L
-            val index = table.columns.indexOfFirst { it.name == column }
-            if (index < 0) return 0L
-            val maxChars = table.sampleRows.maxOfOrNull { row -> row.getOrNull(index)?.length ?: 0 } ?: 0
-            return maxChars.toLong() * 4L
-        }
-
-        val nameBytes = sampledColumnBytes(namesTable, config.nameColumn)
-        val phoneBytes = config.phoneColumns.maxOfOrNull { sampledColumnBytes(phonesTable, it) } ?: 0L
+        val nameBytes = estimateSampledSqliteColumnsBytes(namesTable, listOf(config.nameColumn))
+        // A mapped row can contain several phone columns. Sum their sampled widths instead
+        // of taking only the widest column, or multi-number records will be under-estimated.
+        val phoneBytes = estimateSampledSqliteColumnsBytes(phonesTable, config.phoneColumns)
         val bytesPerEntry = maxOf(
             MIN_ESTIMATED_IMPORT_BYTES_PER_ENTRY,
             saturatingAdd(
@@ -1204,4 +1198,24 @@ class ImportEngine(
             return digest.joinToString("") { "%02x".format(it) }
         }
     }
+}
+
+
+/** Conservative UTF-8 upper estimate for the selected columns using the widest sampled value
+ * in each column. Saturating arithmetic prevents overflow on unusually wide source schemas.
+ */
+internal fun estimateSampledSqliteColumnsBytes(
+    table: SqliteTableInfo?,
+    columns: List<String>
+): Long {
+    if (table == null || columns.isEmpty()) return 0L
+    var total = 0L
+    for (column in columns) {
+        val index = table.columns.indexOfFirst { it.name == column }
+        if (index < 0) continue
+        val maxChars = table.sampleRows.maxOfOrNull { row -> row.getOrNull(index)?.length ?: 0 } ?: 0
+        val bytes = if (maxChars.toLong() > Long.MAX_VALUE / 4L) Long.MAX_VALUE else maxChars.toLong() * 4L
+        total = if (total > Long.MAX_VALUE - bytes) Long.MAX_VALUE else total + bytes
+    }
+    return total
 }

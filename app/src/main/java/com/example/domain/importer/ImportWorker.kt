@@ -225,7 +225,20 @@ class ImportWorker(
             cleanupResources = false
             throw cancelled
         } catch (error: Exception) {
-            if (runAttemptCount < MAX_RETRIES) {
+            if (isStorageExhaustion(error)) {
+                // SQLite may reach SQLITE_FULL between preflight checks (for example when
+                // another app consumes storage). Preserve staged rows, source and key handle.
+                cleanupResources = false
+                setProgress(
+                    workDataOf(
+                        KEY_STAGE to "امتلأت مساحة التخزين أثناء الكتابة؛ حُفظت الدفعات السابقة وستُستأنف بعد تحرير مساحة.",
+                        KEY_IS_INDEXING to false,
+                        KEY_ROW_PROGRESS_DONE to lastKnownRowProgressDone,
+                        KEY_ROW_PROGRESS_TOTAL to lastKnownRowProgressTotal
+                    )
+                )
+                Result.retry()
+            } else if (runAttemptCount < MAX_RETRIES) {
                 cleanupResources = false
                 Result.retry()
             } else {
@@ -313,6 +326,25 @@ class ImportWorker(
     }
 
     companion object {
+        /** True only for errors that indicate exhausted destination storage, not arbitrary SQL failures. */
+        internal fun isStorageExhaustion(error: Throwable): Boolean {
+            var current: Throwable? = error
+            repeat(8) {
+                val cause = current ?: return false
+                if (cause is android.database.sqlite.SQLiteFullException) return true
+                val message = cause.message?.lowercase(java.util.Locale.ROOT).orEmpty()
+                if (listOf(
+                    "database or disk is full",
+                    "sqlite_full",
+                    "no space left on device",
+                    "enospc"
+                ).any(message::contains)
+                ) return true
+                current = cause.cause
+            }
+            return false
+        }
+
         const val CHANNEL_ID = "daleel_import_channel"
         const val NOTIFICATION_ID = 2001
         const val MAX_RETRIES = 2

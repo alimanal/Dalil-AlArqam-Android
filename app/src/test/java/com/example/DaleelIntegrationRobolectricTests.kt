@@ -10,6 +10,10 @@ import com.example.data.db.entity.DirectoryEntryEntity
 import com.example.data.db.entity.ImportSourceEntity
 import com.example.domain.importer.ExternalSqliteSourceRepository
 import com.example.domain.importer.ImportEngine
+import com.example.domain.importer.ImportWorker
+import com.example.domain.importer.SqliteColumnInfo
+import com.example.domain.importer.SqliteTableInfo
+import com.example.domain.importer.estimateSampledSqliteColumnsBytes
 import com.example.domain.importer.ImportSourceType
 import com.example.domain.importer.ParsedContactCandidate
 import com.example.domain.importer.SheetColumnMapping
@@ -725,6 +729,44 @@ class DaleelIntegrationRobolectricTests {
         assertEquals("جهة استئناف 1", published.minBy { it.rowNumber }.rawName)
         assertEquals("جهة استئناف $expectedRecords", published.maxBy { it.rowNumber }.rawName)
         assertEquals(1, db.importSourceDao().getAllSync().size)
+    }
+
+    @Test
+    fun `storage estimate sums the widest sample from every selected phone column`() {
+        val table = SqliteTableInfo(
+            name = "contacts",
+            columns = listOf(
+                SqliteColumnInfo("full_name", "TEXT", false),
+                SqliteColumnInfo("mobile", "TEXT", false),
+                SqliteColumnInfo("work_phone", "TEXT", false)
+            ),
+            foreignKeys = emptyList(),
+            rowCount = -1,
+            sampleRows = listOf(
+                listOf("محمد", "777", "12345"),
+                listOf("عبدالرحمن", "777123456", "12")
+            )
+        )
+
+        assertEquals(9L * 4L + 5L * 4L,
+            estimateSampledSqliteColumnsBytes(table, listOf("mobile", "work_phone")))
+        assertEquals(0L, estimateSampledSqliteColumnsBytes(table, listOf("missing")))
+    }
+
+    @Test
+    fun `sqlite full and no space errors remain recoverable but unrelated errors do not`() {
+        assertTrue(
+            ImportWorker.isStorageExhaustion(
+                android.database.sqlite.SQLiteFullException("database or disk is full")
+            )
+        )
+        assertTrue(ImportWorker.isStorageExhaustion(IllegalStateException("No space left on device")))
+        assertTrue(
+            ImportWorker.isStorageExhaustion(
+                IllegalStateException("wrapped", android.database.sqlite.SQLiteFullException("SQLITE_FULL"))
+            )
+        )
+        assertFalse(ImportWorker.isStorageExhaustion(IllegalStateException("database schema mismatch")))
     }
 
     @Test
