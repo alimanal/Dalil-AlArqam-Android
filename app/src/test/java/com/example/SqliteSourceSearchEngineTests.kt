@@ -132,6 +132,39 @@ class SqliteSourceSearchEngineTests {
     }
 
     @Test
+    fun indexedNamePrefixSearchSupportsWithoutRowIdTables() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val file = File(context.cacheDir, "source-name-prefix-without-rowid-test.db")
+        file.delete()
+        try {
+            SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+                db.execSQL(
+                    "CREATE TABLE contacts (code TEXT PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL) WITHOUT ROWID"
+                )
+                db.execSQL("CREATE INDEX idx_contacts_name_without_rowid ON contacts(name)")
+                db.execSQL("INSERT INTO contacts(code, name, phone) VALUES ('A', 'أحمد علي', '777123')")
+                db.execSQL("INSERT INTO contacts(code, name, phone) VALUES ('B', 'محمد علي', '700000')")
+            }
+
+            val result = SqliteSourceSearchEngine.searchPrefixValues(
+                file = file,
+                tableName = "contacts",
+                matchColumn = "name",
+                nameColumn = "name",
+                valueColumn = "phone",
+                queryText = "أحمد",
+                limit = 10
+            )
+            assertEquals(1, result.rows.size)
+            assertEquals("أحمد علي", result.rows.single().name)
+            assertEquals("777123", result.rows.single().value)
+            assertTrue(result.usesIndex)
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
     fun rejectsWithoutRowIdTablesInsteadOfFallingBackToFullScan() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val file = File(context.cacheDir, "source-without-rowid-test.db")
