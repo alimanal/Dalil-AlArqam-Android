@@ -903,7 +903,8 @@ class ExternalSqliteSourceRepository(
             }
             names.containsAll(setOf("idx_name_normalized_rowid", "idx_name_condensed_rowid")) &&
                 tokenPrimaryKey["token"] == 1 && tokenPrimaryKey["source_rowid"] == 2 &&
-                trigramPrimaryKey["trigram"] == 1 && trigramPrimaryKey["token"] == 2
+                trigramPrimaryKey["trigram"] == 1 && trigramPrimaryKey["token"] == 2 &&
+                hasUniqueTokenDictionaryIndex(db)
         }
     }.getOrDefault(false)
 
@@ -1017,6 +1018,38 @@ class ExternalSqliteSourceRepository(
     companion object {
         internal fun checkpointForExistingIndex(sidecarExists: Boolean, savedCheckpoint: Long?): Long? =
             if (sidecarExists) savedCheckpoint else null
+
+        /**
+         * The dictionary is queried by exact token before fuzzy expansion. A non-unique or
+         * composite index is not equivalent to the required UNIQUE(token) constraint.
+         */
+        internal fun hasUniqueTokenDictionaryIndex(db: SQLiteDatabase): Boolean {
+            db.rawQuery("PRAGMA index_list(name_token_dictionary)", null).use { indexes ->
+                val nameColumn = indexes.getColumnIndexOrThrow("name")
+                val uniqueColumn = indexes.getColumnIndexOrThrow("unique")
+                while (indexes.moveToNext()) {
+                    if (indexes.getInt(uniqueColumn) != 1) continue
+                    val indexName = indexes.getString(nameColumn)
+                    val escapedName = indexName.replace("'", "''")
+                    var indexedTokenOnly = false
+                    db.rawQuery("PRAGMA index_info('$escapedName')", null).use { columns ->
+                        val columnName = columns.getColumnIndexOrThrow("name")
+                        val sequence = columns.getColumnIndexOrThrow("seqno")
+                        var count = 0
+                        while (columns.moveToNext()) {
+                            count++
+                            if (columns.getInt(sequence) != 0 || columns.getString(columnName) != "token") {
+                                count = -100
+                                break
+                            }
+                        }
+                        indexedTokenOnly = count == 1
+                    }
+                    if (indexedTokenOnly) return true
+                }
+            }
+            return false
+        }
 
         private const val AUXILIARY_INDEX_BATCH_SIZE = 20_000
         private const val AUXILIARY_INDEX_SCHEMA_VERSION = 3
