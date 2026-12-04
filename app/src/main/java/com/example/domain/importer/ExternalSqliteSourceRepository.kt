@@ -337,7 +337,8 @@ class ExternalSqliteSourceRepository(
                 // Isolate an unavailable or malformed source; continue with other databases.
             }
         }
-        return matches.distinctBy { "${it.sourceName}|${it.phone}|${it.name}" }.take(limit)
+        // Preserve distinct source rows even when name and phone values are identical.
+        return matches.take(limit)
     }
 
     /** Returns exact, index-backed name aggregates from all enabled, unlocked sources. */
