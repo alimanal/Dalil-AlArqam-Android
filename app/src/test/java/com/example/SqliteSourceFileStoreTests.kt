@@ -16,6 +16,17 @@ import kotlin.io.path.createTempDirectory
 class SqliteSourceFileStoreTests {
 
     @Test
+    fun zipEntryPathValidationRejectsTraversalAndAbsolutePaths() {
+        assertTrue(SqliteSourceFileStore.isSafeZipEntryName("backup/contacts.db"))
+        assertTrue(SqliteSourceFileStore.isSafeZipEntryName("contacts.db"))
+        assertFalse(SqliteSourceFileStore.isSafeZipEntryName("../contacts.db"))
+        assertFalse(SqliteSourceFileStore.isSafeZipEntryName("backup/../../contacts.db"))
+        assertFalse(SqliteSourceFileStore.isSafeZipEntryName("/tmp/contacts.db"))
+        assertFalse(SqliteSourceFileStore.isSafeZipEntryName("C:\\temp\\contacts.db"))
+        assertFalse(SqliteSourceFileStore.isSafeZipEntryName(""))
+    }
+
+    @Test
     fun deleteRemovesDatabaseAndAllSqliteJournalFiles() {
         val root = createTempDirectory("sqlite-source-delete-").toFile()
         try {
