@@ -55,6 +55,14 @@ class SqlCipherImportBenchmarkTest {
                 ExternalSqliteCredentialStore(context).read(sourceId)
             )
 
+            val replacementPassphrase = "replacement-secret-" + SecureRandom().nextInt()
+            store.store(sourceId, replacementPassphrase)
+            assertEquals(
+                "Replacing an existing credential must expose the new passphrase",
+                replacementPassphrase,
+                ExternalSqliteCredentialStore(context).read(sourceId)
+            )
+
             envelope.copyTo(copiedEnvelope, overwrite = true)
             assertTrue(
                 "Credential envelope must be bound to its source ID",
@@ -197,7 +205,10 @@ class SqlCipherImportBenchmarkTest {
                 String(nameHeader, Charsets.US_ASCII).startsWith("SQLite format 3")
             )
             CipherSQLiteDatabase.openOrCreateDatabase(sidecar, key, null, null).use { db ->
-                db.rawQuery("PRAGMA journal_mode=WAL", null).use { cursor -> while (cursor.moveToNext()) Unit }
+                db.rawQuery("PRAGMA journal_mode=WAL", null).use { cursor ->
+                    assertTrue("SQLCipher sidecar must enable WAL mode.", cursor.moveToFirst())
+                    assertEquals("wal", cursor.getString(0).lowercase())
+                }
                 db.execSQL("CREATE TABLE private_index (phone TEXT NOT NULL, source_rowid INTEGER NOT NULL)")
                 db.execSQL(
                     "INSERT INTO private_index(phone, source_rowid) VALUES (?, ?)",
