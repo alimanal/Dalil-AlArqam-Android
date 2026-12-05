@@ -93,7 +93,8 @@ object SqliteDbImporter {
                             SqliteColumnInfo(
                                 name = c.getString(nameIdx),
                                 type = c.getString(typeIdx).orEmpty(),
-                                isPrimaryKey = c.getInt(pkIdx) > 0
+                                isPrimaryKey = c.getInt(pkIdx) > 0,
+                                primaryKeyPosition = c.getInt(pkIdx)
                             )
                         )
                     }
@@ -193,7 +194,8 @@ object SqliteDbImporter {
                             SqliteColumnInfo(
                                 name = c.getString(nameIdx),
                                 type = c.getString(typeIdx).orEmpty(),
-                                isPrimaryKey = c.getInt(pkIdx) > 0
+                                isPrimaryKey = c.getInt(pkIdx) > 0,
+                                primaryKeyPosition = c.getInt(pkIdx)
                             )
                         )
                     }
@@ -532,28 +534,29 @@ object SqliteDbImporter {
     }
 
     /**
-     * Produces a total row order for OFFSET-based import checkpoints.
+     * Produces a total order without forcing avoidable global sorts.
      *
-     * A rowid table's declared PRIMARY KEY is not always unique: SQLite permits NULL
-     * values in most composite primary keys on ordinary rowid tables. Append an actual,
-     * unshadowed rowid alias as the final tie-breaker. WITHOUT ROWID tables have a
-     * genuinely unique PRIMARY KEY, so their key columns are sufficient.
+     * For ordinary rowid tables, the hidden rowid (or its INTEGER PRIMARY KEY alias)
+     * is already unique and is the table's natural B-tree order. Ordering by declared
+     * non-unique/composite columns before rowid can force SQLite to build a temporary
+     * sort over millions of rows, so it is deliberately not used here.
      *
-     * If a rowid table shadows all three rowid aliases and has no single-column INTEGER
-     * primary key, there is no safe unique key available from this schema description.
-     * Refuse the import rather than resume against an ambiguous order.
+     * WITHOUT ROWID tables are stored by their declared PRIMARY KEY. Preserve the
+     * exact PK ordinal reported by PRAGMA table_info rather than physical column order;
+     * this lets SQLite follow the table's primary B-tree order.
      */
     private fun stableOrder(alias: String, table: SqliteTableInfo): String {
-        val primaryKeys = table.columns.filter { it.isPrimaryKey }
-        val primaryKeyOrder = primaryKeys.joinToString(", ") {
-            "$alias.${quoteIdentifier(it.name)}"
-        }
+        val primaryKeys = table.columns
+            .filter { it.isPrimaryKey }
+            .sortedBy { it.primaryKeyPosition }
 
         if (!table.supportsRowId) {
             require(primaryKeys.isNotEmpty()) {
                 "تعذر ضمان ترتيب ثابت لجدول '${table.name}'؛ لا يوجد مفتاح أساسي صالح للاستئناف."
             }
-            return primaryKeyOrder
+            return primaryKeys.joinToString(", ") {
+                "$alias.${quoteIdentifier(it.name)}"
+            }
         }
 
         val declaredNames = table.columns.map { it.name.lowercase() }.toSet()
@@ -561,15 +564,16 @@ object SqliteDbImporter {
             .firstOrNull { it !in declaredNames }
 
         if (accessibleRowIdAlias != null) {
-            val rowIdOrder = "$alias.$accessibleRowIdAlias"
-            return if (primaryKeyOrder.isEmpty()) rowIdOrder else "$primaryKeyOrder, $rowIdOrder"
+            return "$alias.${quoteIdentifier(accessibleRowIdAlias)}"
         }
 
         // A single INTEGER PRIMARY KEY is itself a unique rowid alias even if the
         // table also declares columns named rowid, _rowid_, and oid.
         val integerPrimaryKey = primaryKeys.singleOrNull()
             ?.takeIf { it.type.trim().equals("INTEGER", ignoreCase = true) }
-        if (integerPrimaryKey != null) return primaryKeyOrder
+        if (integerPrimaryKey != null) {
+            return "$alias.${quoteIdentifier(integerPrimaryKey.name)}"
+        }
 
         throw IllegalArgumentException(
             "تعذر ضمان ترتيب ثابت لجدول '${table.name}'؛ أعمدة rowid و_rowid_ وoid محجوبة " +
