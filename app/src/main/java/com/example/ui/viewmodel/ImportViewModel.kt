@@ -593,9 +593,15 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 _sheetState.value = _sheetState.value.copy(
                     infoMessage = "تحليل الملف " + (index + 1) + " من " + uris.size + ": " + fileName
                 )
-                val tempFile = copyUriToTempFile(uri, "imp_sheet_")
+                var tempFile: File? = null
+                val stagedFile = File(stagingDirectory, "${index + 1}.source")
+                val partialStagedFile = File(stagingDirectory, "${index + 1}.source.part")
                 try {
-                    val header = tempFile.inputStream().use { input ->
+                    // Opening/copying the SAF document is part of this file's isolated attempt.
+                    // A provider failure must not abort the remaining files in the selected batch.
+                    tempFile = copyUriToTempFile(uri, "imp_sheet_")
+                    val sourceFile = tempFile
+                    val header = sourceFile.inputStream().use { input ->
                         val bytes = ByteArray(32)
                         val count = input.read(bytes)
                         if (count > 0) bytes.copyOf(count) else ByteArray(0)
@@ -606,19 +612,23 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                         return@forEachIndexed
                     }
 
-                    val parsed = SpreadsheetImporter.parseFile(tempFile, detectedType)
+                    val parsed = SpreadsheetImporter.parseFile(sourceFile, detectedType)
                     if (parsed.isEmpty()) {
                         skippedFiles.add(fileName)
                         return@forEachIndexed
                     }
 
+                    // Publish a staged source atomically: the worker must never observe a
+                    // partially copied file after a process interruption or storage error.
+                    sourceFile.copyTo(partialStagedFile, overwrite = true)
+                    check(partialStagedFile.renameTo(stagedFile)) {
+                        "تعذر تثبيت النسخة المرحلية للملف: $fileName"
+                    }
                     parsed.forEach { sheet ->
                         combinedSheets.add(
                             sheet.copy(name = (index + 1).toString() + " • " + fileName + " • " + sheet.name)
                         )
                     }
-                    val stagedFile = File(stagingDirectory, "${index + 1}.source")
-                    tempFile.copyTo(stagedFile, overwrite = true)
                     stagedSources.add(
                         ImportWorker.SerializableSpreadsheetSource(
                             order = index + 1,
@@ -629,16 +639,18 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     )
                     usedTypes.add(detectedType)
                     logicalHashes.add(SpreadsheetImporter.computeContentHash(parsed))
-                    rawHashes.add(ImportEngine.sha256(tempFile))
+                    rawHashes.add(ImportEngine.sha256(sourceFile))
                     successfulFileNames.add(fileName)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
-                    // A damaged or unreadable file must not discard valid files from the same
-                    // selected folder/batch. Keep the failure isolated to this source file.
+                    // A damaged, unreadable, or partially copied file must not discard valid
+                    // files from the same selected folder/batch.
+                    stagedFile.delete()
+                    partialStagedFile.delete()
                     skippedFiles.add(fileName)
                 } finally {
-                    tempFile.delete()
+                    tempFile?.delete()
                 }
             }
 
