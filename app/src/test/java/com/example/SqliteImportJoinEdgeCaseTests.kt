@@ -144,10 +144,10 @@ class SqliteImportJoinEdgeCaseTests {
             assertEquals(2L, checkpointRows)
             assertEquals(
                 listOf(
-                    "CAST(X'41' AS TEXT)", "1", "1", "CAST(X'3032' AS TEXT)"
+                    "CAST(X'41' AS TEXT)", "1", "1", "1", "CAST(X'3032' AS TEXT)"
                 ),
                 com.example.domain.importer.SqlitePrimaryKeyCursorToken.decodeSqlLiterals(
-                    checkpointToken, 4
+                    checkpointToken, 5
                 )
             )
             assertEquals(listOf("A" to "77201", "A" to "77202"), first)
