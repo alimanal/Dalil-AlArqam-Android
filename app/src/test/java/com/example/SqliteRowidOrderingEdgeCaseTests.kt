@@ -57,21 +57,26 @@ class SqliteRowidOrderingEdgeCaseTests {
 
             val first = mutableListOf<String>()
             var checkpoint = 0L
+            var checkpointKey: Long? = null
             try {
                 SqliteDbImporter.forEachCandidateBatch(
                     file = source, tables = tables, config = mapping, batchSize = 2,
-                    onBatchScannedRows = { checkpoint = it }
+                    onBatchScannedRows = { checkpoint = it },
+                    onBatchSourceKey = { checkpointKey = it }
                 ) { batch ->
                     first += batch.map { it.rawName }
                     if (first.size >= 2) throw IllegalStateException("simulated interruption")
                 }
             } catch (_: IllegalStateException) {
-                // Resume from the last completed source-row checkpoint.
+                // Resume from both the completed source-row count and the last stable rowid.
             }
+            assertEquals(2L, checkpoint)
+            assertEquals(5L, checkpointKey)
             val resumed = mutableListOf<String>()
             SqliteDbImporter.forEachCandidateBatch(
                 file = source, tables = tables, config = mapping, batchSize = 2,
-                startAfterSourceRows = checkpoint
+                startAfterSourceRows = checkpoint,
+                startAfterSourceKey = checkpointKey
             ) { batch -> resumed += batch.map { it.rawName } }
 
             assertEquals(all, first + resumed)
