@@ -125,15 +125,16 @@ jobs:
             unzip -Z1 "$aar" | grep -E '(^|/)libsqlcipher[.]so$' || true
             exit 1
           fi
-          unzip -p "$aar" "$entry" > "$RUNNER_TEMP/libsqlcipher.so"
-          test -s "$RUNNER_TEMP/libsqlcipher.so"
-          file "$RUNNER_TEMP/libsqlcipher.so"
+          mkdir -p .ci
+          unzip -p "$aar" "$entry" > "$GITHUB_WORKSPACE/.ci/libsqlcipher.so"
+          test -s "$GITHUB_WORKSPACE/.ci/libsqlcipher.so"
+          file "$GITHUB_WORKSPACE/.ci/libsqlcipher.so"
           echo "Prepared SQLCipher JNI library for Robolectric."
 
       - name: Run unit tests and build debug APK
         id: build
         env:
-          SQLCIPHER_NATIVE_PATH: ${{ runner.temp }}/libsqlcipher.so
+          SQLCIPHER_NATIVE_PATH: ${{ github.workspace }}/.ci/libsqlcipher.so
         shell: bash
         run: |
           set -euo pipefail
