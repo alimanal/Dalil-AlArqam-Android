@@ -1,6 +1,11 @@
 package com.example
 
 import android.database.sqlite.SQLiteDatabase
+import android.content.Context
+import androidx.room.Room
+import com.example.data.db.DaleelDatabase
+import com.example.domain.importer.ExternalSqliteSourceRepository
+import com.example.domain.search.SearchEngine
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.example.domain.importer.SqliteSourceSearchEngine
@@ -10,6 +15,8 @@ import net.zetetic.database.sqlcipher.SQLiteDatabase as CipherSQLiteDatabase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -23,10 +30,22 @@ import java.io.File
 @RunWith(AndroidJUnit4::class)
 class SqliteSourceSearchEngineCipherTests {
     private val testSidecarKey = ByteArray(32) { (it + 1).toByte() }
+    private lateinit var context: Context
+    private lateinit var room: DaleelDatabase
 
     @Before
     fun loadSqlCipherNativeLibrary() {
         System.loadLibrary("sqlcipher")
+        context = InstrumentationRegistry.getInstrumentation().targetContext
+        room = Room.inMemoryDatabaseBuilder(context, DaleelDatabase::class.java)
+            .allowMainThreadQueries()
+            .addCallback(DaleelDatabase.SEED_CALLBACK)
+            .build()
+    }
+
+    @After
+    fun closeRoomDatabase() {
+        if (::room.isInitialized) room.close()
     }
 
     @Test
@@ -526,4 +545,58 @@ class SqliteSourceSearchEngineCipherTests {
             arrayOf<Any>(phone, rowId, sourceKey)
         )
     }
+    @Test
+    fun externalSidecarPreparationCalculatesStatisticsDuringCountPass() = runBlocking {
+        val root = File(context.cacheDir, "external-stats-${System.nanoTime()}").apply { mkdirs() }
+        val source = File(root, "unindexed-source.sqlite")
+        try {
+            SQLiteDatabase.openOrCreateDatabase(source, null).use { db ->
+                db.execSQL("CREATE TABLE contacts (name TEXT, phone TEXT)")
+                db.execSQL("INSERT INTO contacts(name, phone) VALUES (?, ?)", arrayOf("جهة أولى", "777123456"))
+                db.execSQL("INSERT INTO contacts(name, phone) VALUES (?, ?)", arrayOf("", ""))
+                db.execSQL("INSERT INTO contacts(name, phone) VALUES (?, ?)", arrayOf("جهة بلا رقم", null))
+            }
+            val repository = ExternalSqliteSourceRepository(context.contentResolver, room, context, root)
+            val registration = repository.registerStagedFile(
+                source, "instrumented-stats-${System.nanoTime()}", source.length(),
+                "قاعدة بلا فهرس", "contacts", "name", "phone"
+            )
+            repository.prepareSource(registration.source.id)
+            val stats = room.externalSqliteSourceDao().getById(registration.source.id)!!
+            assertEquals(3L, stats.sourceRowCount)
+            assertEquals(2L, stats.nonEmptyNameCount)
+            assertEquals(1L, stats.nonEmptyPhoneCount)
+            assertEquals("AUXILIARY_READY", stats.indexingState)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun externalNormalizedSidecarMatchesFormattedArabicIndicPhoneValues() = runBlocking {
+        val root = File(context.cacheDir, "external-normalized-${System.nanoTime()}").apply { mkdirs() }
+        val source = File(root, "formatted-source.sqlite")
+        try {
+            SQLiteDatabase.openOrCreateDatabase(source, null).use { db ->
+                db.execSQL("CREATE TABLE contacts (name TEXT NOT NULL, phone TEXT NOT NULL)")
+                db.execSQL("CREATE INDEX idx_contacts_phone ON contacts(phone)")
+                db.execSQL(
+                    "INSERT INTO contacts(name, phone) VALUES (?, ?)",
+                    arrayOf("جهة برقم منسق", "+٩٦٧ ٧٧٧-١٢٣-٤٥٦")
+                )
+            }
+            val repository = ExternalSqliteSourceRepository(context.contentResolver, room, context, root)
+            val registration = repository.registerStagedFile(
+                source, "instrumented-formatted-${System.nanoTime()}", source.length(),
+                "قاعدة أرقام منسقة", "contacts", "name", "phone"
+            )
+            repository.buildAuxiliaryIndex(registration.source.id)
+            val engine = SearchEngine(room.directoryDao(), room.exceptionDao(), repository)
+            val response = engine.search("777123456", defaultRegion = "YE")
+            assertTrue(response.externalPhoneResults.any { it.name == "جهة برقم منسق" })
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
 }
