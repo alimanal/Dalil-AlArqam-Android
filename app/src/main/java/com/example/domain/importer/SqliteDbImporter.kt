@@ -377,7 +377,7 @@ object SqliteDbImporter {
         val selectQuery: String
         val queryArgs: Array<String>?
         if (useJoinedKeyset) {
-            val baseProjection = baseSelectQuery.substringBefore(" FROM ")
+            val baseProjection = baseSelectQuery.substringBefore(" FROM ").removePrefix("SELECT ")
             val parentKey = joinedParentKey!!
             val childKey = joinedChildKey!!
             val rank = "CASE WHEN $childKey IS NULL THEN 0 ELSE 1 END"
