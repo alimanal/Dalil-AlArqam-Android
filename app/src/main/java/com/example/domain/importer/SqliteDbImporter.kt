@@ -531,13 +531,50 @@ object SqliteDbImporter {
         }
     }
 
+    /**
+     * Produces a total row order for OFFSET-based import checkpoints.
+     *
+     * A rowid table's declared PRIMARY KEY is not always unique: SQLite permits NULL
+     * values in most composite primary keys on ordinary rowid tables. Append an actual,
+     * unshadowed rowid alias as the final tie-breaker. WITHOUT ROWID tables have a
+     * genuinely unique PRIMARY KEY, so their key columns are sufficient.
+     *
+     * If a rowid table shadows all three rowid aliases and has no single-column INTEGER
+     * primary key, there is no safe unique key available from this schema description.
+     * Refuse the import rather than resume against an ambiguous order.
+     */
     private fun stableOrder(alias: String, table: SqliteTableInfo): String {
         val primaryKeys = table.columns.filter { it.isPrimaryKey }
-        return when {
-            primaryKeys.isNotEmpty() -> primaryKeys.joinToString(", ") { "$alias.${quoteIdentifier(it.name)}" }
-            table.supportsRowId -> "$alias.rowid"
-            else -> table.columns.joinToString(", ") { "$alias.${quoteIdentifier(it.name)}" }
+        val primaryKeyOrder = primaryKeys.joinToString(", ") {
+            "$alias.${quoteIdentifier(it.name)}"
         }
+
+        if (!table.supportsRowId) {
+            require(primaryKeys.isNotEmpty()) {
+                "تعذر ضمان ترتيب ثابت لجدول '${table.name}'؛ لا يوجد مفتاح أساسي صالح للاستئناف."
+            }
+            return primaryKeyOrder
+        }
+
+        val declaredNames = table.columns.map { it.name.lowercase() }.toSet()
+        val accessibleRowIdAlias = listOf("rowid", "_rowid_", "oid")
+            .firstOrNull { it !in declaredNames }
+
+        if (accessibleRowIdAlias != null) {
+            val rowIdOrder = "$alias.$accessibleRowIdAlias"
+            return if (primaryKeyOrder.isEmpty()) rowIdOrder else "$primaryKeyOrder, $rowIdOrder"
+        }
+
+        // A single INTEGER PRIMARY KEY is itself a unique rowid alias even if the
+        // table also declares columns named rowid, _rowid_, and oid.
+        val integerPrimaryKey = primaryKeys.singleOrNull()
+            ?.takeIf { it.type.trim().equals("INTEGER", ignoreCase = true) }
+        if (integerPrimaryKey != null) return primaryKeyOrder
+
+        throw IllegalArgumentException(
+            "تعذر ضمان ترتيب ثابت لجدول '${table.name}'؛ أعمدة rowid و_rowid_ وoid محجوبة " +
+                "ولا يوجد مفتاح أساسي أحادي من نوع INTEGER. لا يمكن استئناف الاستيراد بأمان."
+        )
     }
 
     private fun buildValidatedSelectQuery(
