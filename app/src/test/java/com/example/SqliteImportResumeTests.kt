@@ -341,7 +341,7 @@ class SqliteImportResumeTests {
                 // Simulated interruption after two committed-sized batches.
             }
             assertEquals(4L, checkpoint)
-            assertEquals(listOf("7700001", "7700002", "7700002", "7700003"), first)
+            assertEquals(listOf("770000001", "770000002", "770000002", "770000003"), first)
 
             val resumed = mutableListOf<String>()
             SqliteDbImporter.forEachCandidateBatch(
@@ -351,7 +351,7 @@ class SqliteImportResumeTests {
 
             assertEquals(listOf(""), resumed)
             assertEquals(
-                listOf("7700001", "7700002", "7700002", "7700003", ""),
+                listOf("770000001", "770000002", "770000002", "770000003", ""),
                 first + resumed
             )
         } finally {
