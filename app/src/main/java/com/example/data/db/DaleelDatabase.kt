@@ -28,7 +28,7 @@ import com.example.data.db.entity.ImportSourceEntity
         AppMetaEntity::class,
         ExternalSqliteSourceEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = true
 )
 abstract class DaleelDatabase : RoomDatabase() {
@@ -114,6 +114,22 @@ abstract class DaleelDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val hasCursorColumn = db.query("PRAGMA table_info(daleel_import_checkpoints)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndex("name")
+                    var found = false
+                    while (cursor.moveToNext()) {
+                        if (cursor.getString(nameIndex) == "sourceCursorKey") found = true
+                    }
+                    found
+                }
+                if (!hasCursorColumn) {
+                    db.execSQL("ALTER TABLE daleel_import_checkpoints ADD COLUMN sourceCursorKey INTEGER")
+                }
+            }
+        }
+
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -121,7 +137,8 @@ abstract class DaleelDatabase : RoomDatabase() {
             MIGRATION_4_5,
             MIGRATION_5_6,
             MIGRATION_6_7,
-            MIGRATION_7_8
+            MIGRATION_7_8,
+            MIGRATION_8_9
         )
 
         private fun createSqliteImportStagingTables(db: SupportSQLiteDatabase) {
@@ -130,6 +147,7 @@ abstract class DaleelDatabase : RoomDatabase() {
                 CREATE TABLE IF NOT EXISTS daleel_import_checkpoints (
                     taskId TEXT NOT NULL PRIMARY KEY,
                     scannedRows INTEGER NOT NULL DEFAULT 0,
+                    sourceCursorKey INTEGER,
                     stagedEntries INTEGER NOT NULL DEFAULT 0,
                     validPhonesCount INTEGER NOT NULL DEFAULT 0,
                     invalidPhonesCount INTEGER NOT NULL DEFAULT 0,
