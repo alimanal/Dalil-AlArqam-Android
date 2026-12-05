@@ -92,6 +92,21 @@ class SqliteImportResumeTests {
             assertEquals((21..25).toList(), resumedRows)
             assertEquals((1..25).toList(), firstPass + resumedRows)
             assertTrue(firstPass.intersect(resumedRows.toSet()).isEmpty())
+
+            // A checkpoint created by an older app version has a row offset but no source cursor.
+            // It must continue through the OFFSET compatibility path rather than restarting at row 1.
+            val legacyResumedRows = mutableListOf<Int>()
+            SqliteDbImporter.forEachCandidateBatch(
+                file = source,
+                tables = tables,
+                config = mapping,
+                batchSize = 10,
+                startAfterSourceRows = 20,
+                startAfterSourceKey = null
+            ) { batch ->
+                legacyResumedRows += batch.map { it.rowNumber }
+            }
+            assertEquals((21..25).toList(), legacyResumedRows)
         } finally {
             directory.deleteRecursively()
         }
