@@ -616,16 +616,26 @@ object SqliteSourceSearchEngine {
                         FrameworkSQLiteDatabase.OPEN_READONLY or FrameworkSQLiteDatabase.NO_LOCALIZED_COLLATORS
                     ).use { indexDb ->
                         val plan = mutableListOf<String>()
+                        // Validate the exact first-page query, not a different keyset page.
+                        // The sidecar primary key begins with phone, so SQLite must seek by it.
+                        val firstPageSql =
+                            "SELECT source_rowid, source_key FROM phone_row_index " +
+                                "WHERE phone = ? ORDER BY source_rowid LIMIT $AUX_LOOKUP_BATCH"
                         indexDb.rawQuery(
-                            "EXPLAIN QUERY PLAN SELECT source_rowid, source_key FROM phone_row_index " +
-                                "WHERE phone = ? AND source_rowid > ? ORDER BY source_rowid LIMIT $AUX_LOOKUP_BATCH",
-                            arrayOf(lookupKey, "0")
+                            "EXPLAIN QUERY PLAN $firstPageSql",
+                            arrayOf(lookupKey)
                         ).use { cursor ->
                             val detail = cursor.getColumnIndex("detail")
                             while (cursor.moveToNext()) plan += cursor.getString(detail).orEmpty()
                         }
-                        require(plan.any { it.contains("USING", true) }) {
-                            "الفهرس المساعد لا يملك خطة بحث مفهرسة؛ أُوقف البحث."
+                        val usesPhoneKeyIndex = plan.any { detail ->
+                            Regex(
+                                """\\bUSING\\s+(?:COVERING\\s+)?(?:PRIMARY KEY|INDEX)\\b""",
+                                RegexOption.IGNORE_CASE
+                            ).containsMatchIn(detail)
+                        }
+                        require(usesPhoneKeyIndex) {
+                            "الفهرس المساعد لا يستخدم مفتاح بحث مفهرساً في الصفحة الأولى؛ أُوقف البحث."
                         }
                         var after: Long? = null
                         while (true) {
