@@ -34,6 +34,8 @@ class ExternalSqliteSourceRepository(
     private val appContext: Context,
     private val filesDir: File
 ) {
+    // Instrumentation seam: allows deterministic cancellation while a sidecar batch is uncommitted.
+    internal var phoneIndexRowObserver: (() -> Unit)? = null
     private val store = SqliteSourceFileStore(contentResolver, filesDir)
     private val dao get() = database.externalSqliteSourceDao()
     private val unlockedPassphrases = ConcurrentHashMap<Long, String>()
@@ -715,6 +717,7 @@ class ExternalSqliteSourceRepository(
                                     insertStatement.bindString(2, phone)
                                     insertStatement.bindString(3, row.sourceKey)
                                     insertStatement.executeInsert()
+                                    phoneIndexRowObserver?.invoke()
                                 }
                             }
                             indexDb.execSQL(
