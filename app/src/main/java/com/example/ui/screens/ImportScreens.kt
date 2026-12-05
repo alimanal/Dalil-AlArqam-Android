@@ -448,6 +448,13 @@ fun ImportDatabaseScreen(
     onCancelImport: () -> Unit,
     onReset: () -> Unit
 ) {
+    // Keep Compose state declarations before callbacks that capture them.
+    var dbPassphrase by remember { mutableStateOf("") }
+    var applyAdd by remember { mutableStateOf(true) }
+    var applyMod by remember { mutableStateOf(true) }
+    var applyDel by remember { mutableStateOf(false) }
+    var rememberExternalPassphrase by remember { mutableStateOf(false) }
+
     val pickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -458,12 +465,6 @@ fun ImportDatabaseScreen(
             onPickDatabase(uri)
         }
     }
-
-    var dbPassphrase by remember { mutableStateOf("") }
-    var applyAdd by remember { mutableStateOf(true) }
-    var applyMod by remember { mutableStateOf(true) }
-    var applyDel by remember { mutableStateOf(false) }
-    var rememberExternalPassphrase by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
