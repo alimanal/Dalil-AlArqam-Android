@@ -18,7 +18,7 @@ import java.security.SecureRandom
 
 /**
  * Opt-in device benchmark for the production SQLCipher-backed Room import path.
- * Run on an Android emulator/device with DALEEL_SQLCIPHER_IMPORT_ROWS set.
+ * Run on an Android emulator/device through the opt-in [sqlcipher-scale] CI step.
  */
 @RunWith(AndroidJUnit4::class)
 class SqlCipherImportBenchmarkTest {
@@ -63,7 +63,7 @@ class SqlCipherImportBenchmarkTest {
             }
             val elapsedMs = (System.nanoTime() - started) / 1_000_000L
             val dbFile = context.getDatabasePath(databaseName)
-            val storedRows = roomDatabase.openHelper.writableDatabase.query(
+            val storedRows = activeDatabase.openHelper.writableDatabase.query(
                 "SELECT COUNT(*) FROM directory_entries WHERE sourceId = ?",
                 arrayOf<Any>(result.sourceId)
             ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
