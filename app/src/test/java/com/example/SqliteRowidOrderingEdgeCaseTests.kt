@@ -52,7 +52,8 @@ class SqliteRowidOrderingEdgeCaseTests {
                 file = source, tables = tables, config = mapping, batchSize = 2
             ) { batch -> all += batch.map { it.rawName } }
 
-            assertEquals(listOf("null-10", "null-20", "a-05", "a-15", "b-03"), all)
+            // A rowid-only order is both unique and directly traversable through SQLite's table B-tree.
+            assertEquals(listOf("b-03", "a-05", "null-10", "a-15", "null-20"), all)
 
             val first = mutableListOf<String>()
             var checkpoint = 0L
@@ -75,6 +76,36 @@ class SqliteRowidOrderingEdgeCaseTests {
 
             assertEquals(all, first + resumed)
             assertTrue(first.intersect(resumed.toSet()).isEmpty())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun withoutRowIdUsesDeclaredCompositePrimaryKeyOrderNotPhysicalColumnOrder() = runBlocking {
+        val directory = Files.createTempDirectory("daleel-without-rowid-pk-order").toFile()
+        try {
+            val source = File(directory, "source.sqlite")
+            SQLiteDatabase.openOrCreateDatabase(source, null).use { db ->
+                // PK order is (region, id), deliberately different from physical column order (id, region).
+                db.execSQL(
+                    "CREATE TABLE contacts(id INTEGER NOT NULL, region TEXT NOT NULL, name TEXT, phone TEXT, PRIMARY KEY(region, id)) WITHOUT ROWID"
+                )
+                db.execSQL("INSERT INTO contacts VALUES (1, 'B', 'B-1', '77001')")
+                db.execSQL("INSERT INTO contacts VALUES (9, 'A', 'A-9', '77009')")
+                db.execSQL("INSERT INTO contacts VALUES (2, 'A', 'A-2', '77002')")
+            }
+            val tables = SqliteDbImporter.inspectDatabase(source)
+            val contacts = tables.single { it.name == "contacts" }
+            assertEquals(
+                listOf("id", "region"),
+                contacts.columns.filter { it.isPrimaryKey }.sortedBy { it.primaryKeyPosition }.map { it.name }
+            )
+            val names = mutableListOf<String>()
+            SqliteDbImporter.forEachCandidateBatch(
+                file = source, tables = tables, config = singleTableMapping("contacts"), batchSize = 1
+            ) { batch -> names += batch.map { it.rawName } }
+            assertEquals(listOf("A-2", "A-9", "B-1"), names)
         } finally {
             directory.deleteRecursively()
         }
