@@ -905,7 +905,12 @@ class ExternalSqliteSourceRepository(
 
     private fun migrateLegacySidecar(file: File, sourceId: Long, purpose: String) {
         val keyId = "$sourceId-$purpose"
-        val key = sidecarKeyStore.getKeyOrNull(keyId)
+        // Detect and remove an old plaintext sidecar before trying to unwrap any stale key.
+        if (file.isFile && ExternalSqliteSidecarKeyStore.isPlaintextSqlite(file)) {
+            deleteAuxiliarySidecar(file)
+            sidecarKeyStore.deleteKey(keyId)
+            return
+        }
         val journalArtifacts = listOf(
             File(file.parentFile, file.name + "-wal"),
             File(file.parentFile, file.name + "-shm"),
@@ -913,13 +918,11 @@ class ExternalSqliteSourceRepository(
         )
         if (!file.exists() && journalArtifacts.any { it.exists() }) {
             deleteAuxiliarySidecar(file)
-            if (key != null) sidecarKeyStore.deleteKey(keyId)
+            sidecarKeyStore.deleteKey(keyId)
             return
         }
-        if (file.isFile && ExternalSqliteSidecarKeyStore.isPlaintextSqlite(file)) {
-            deleteAuxiliarySidecar(file)
-            if (key != null) sidecarKeyStore.deleteKey(keyId)
-        } else if (file.exists() && key == null) {
+        val key = sidecarKeyStore.getKeyOrNull(keyId)
+        if (file.exists() && key == null) {
             throw IllegalStateException(
                 "ملف فهرس مشفر موجود لكن مفتاحه غير متاح؛ لن نحذفه تلقائياً."
             )
