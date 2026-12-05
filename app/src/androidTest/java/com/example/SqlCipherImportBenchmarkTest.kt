@@ -8,6 +8,7 @@ import com.example.domain.importer.ExternalSqliteSidecarKeyStore
 import com.example.domain.importer.ExternalSqliteCredentialStore
 import com.example.domain.importer.ImportEngine
 import com.example.domain.importer.SqliteDbImporter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 import net.zetetic.database.sqlcipher.SQLiteDatabase as CipherSQLiteDatabase
@@ -21,6 +22,7 @@ import org.junit.runner.RunWith
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
 import java.security.SecureRandom
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Opt-in device benchmark for the production SQLCipher-backed Room import path.
@@ -95,6 +97,122 @@ class SqlCipherImportBenchmarkTest {
             )
         } finally {
             store.delete(sourceId)
+        }
+    }
+
+    @Test
+    fun encryptedExternalSqliteImportCanResumeAfterCommittedBatchWithoutDuplicates() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val rowCount = 2_500L
+        val sourceFile = File(context.cacheDir, "encrypted-external-source-${System.nanoTime()}.sqlite")
+        val databaseName = "encrypted-resume-${System.nanoTime()}.db"
+        val sourcePassphrase = "source-secret-${SecureRandom().nextInt()}"
+        val destinationPassphrase = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        val taskId = "encrypted-resume-${System.nanoTime()}"
+        val cancelAfterFirstCommittedBatch = AtomicBoolean(false)
+        var roomDatabase: DaleelDatabase? = null
+        System.loadLibrary("sqlcipher")
+
+        try {
+            createEncryptedSyntheticSource(sourceFile, rowCount, sourcePassphrase)
+            val sourceHeader = sourceFile.inputStream().use { input -> ByteArray(16).also { input.read(it) } }
+            assertFalse(
+                "External SQLCipher source must not expose a plaintext SQLite header.",
+                String(sourceHeader, Charsets.US_ASCII).startsWith("SQLite format 3")
+            )
+
+            val tables = SqliteDbImporter.inspectDatabase(sourceFile, sourcePassphrase)
+            val mapping = requireNotNull(SqliteDbImporter.autoSuggestMapping(tables)) {
+                "Could not map the encrypted external SQLCipher fixture."
+            }
+            val activeDatabase = Room.databaseBuilder(context, DaleelDatabase::class.java, databaseName)
+                .openHelperFactory(SupportOpenHelperFactory(destinationPassphrase))
+                .addCallback(DaleelDatabase.SEED_CALLBACK)
+                .build()
+            roomDatabase = activeDatabase
+            val engine = ImportEngine(activeDatabase)
+
+            val interrupted = runCatching {
+                runBlocking {
+                    engine.commitStreamingSqliteImport(
+                        fileName = sourceFile.name,
+                        fileUriHash = "encrypted-external-resume",
+                        contentHash = ImportEngine.sha256(sourceFile),
+                        sourceFile = sourceFile,
+                        tables = tables,
+                        config = mapping,
+                        passphrase = sourcePassphrase,
+                        expectedTotal = rowCount.toInt(),
+                        expectedTotalRows = rowCount,
+                        cancelFlag = cancelAfterFirstCommittedBatch,
+                        onProgress = { completed, _ ->
+                            if (completed > 0) cancelAfterFirstCommittedBatch.set(true)
+                        },
+                        importTaskId = taskId
+                    )
+                }
+            }
+            assertTrue("The first attempt must stop after a committed staging batch.", interrupted.isFailure)
+            assertTrue(
+                "The cancellation callback must have run after a saved batch.",
+                cancelAfterFirstCommittedBatch.get()
+            )
+
+            val writable = activeDatabase.openHelper.writableDatabase
+            val stagedAfterInterruption = writable.query(
+                "SELECT COUNT(*) FROM daleel_import_staging WHERE taskId = ?",
+                arrayOf<Any>(taskId)
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
+            assertTrue("The interrupted import must retain resumable staged rows.", stagedAfterInterruption > 0L)
+            assertTrue("The checkpoint must not claim the whole source was staged.", stagedAfterInterruption < rowCount)
+            val visibleBeforePublish = writable.query(
+                "SELECT COUNT(*) FROM directory_entries WHERE sourceId IN " +
+                    "(SELECT id FROM import_sources WHERE importTaskId = ?)",
+                arrayOf<Any>(taskId)
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
+            assertEquals("Staged rows must remain hidden until atomic publication.", 0L, visibleBeforePublish)
+
+            val resumed = runBlocking {
+                engine.commitStreamingSqliteImport(
+                    fileName = sourceFile.name,
+                    fileUriHash = "encrypted-external-resume",
+                    contentHash = ImportEngine.sha256(sourceFile),
+                    sourceFile = sourceFile,
+                    tables = tables,
+                    config = mapping,
+                    passphrase = sourcePassphrase,
+                    expectedTotal = rowCount.toInt(),
+                    expectedTotalRows = rowCount,
+                    importTaskId = taskId
+                )
+            }
+            assertEquals(rowCount.toInt(), resumed.insertedCount)
+
+            val storedRows = writable.query(
+                "SELECT COUNT(*) FROM directory_entries WHERE sourceId = ?",
+                arrayOf<Any>(resumed.sourceId)
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
+            assertEquals("Resume must publish every source row exactly once.", rowCount, storedRows)
+            val distinctPhones = writable.query(
+                "SELECT COUNT(DISTINCT rawPhone) FROM directory_entries WHERE sourceId = ?",
+                arrayOf<Any>(resumed.sourceId)
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
+            assertEquals("Resume must not duplicate or collapse phone values.", rowCount, distinctPhones)
+            val remainingCheckpointRows = writable.query(
+                "SELECT COUNT(*) FROM daleel_import_checkpoints WHERE taskId = ?",
+                arrayOf<Any>(taskId)
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
+            assertEquals("Successful publication must clear the resumable checkpoint.", 0L, remainingCheckpointRows)
+            val destinationFile = context.getDatabasePath(databaseName)
+            val destinationHeader = destinationFile.inputStream().use { input -> ByteArray(16).also { input.read(it) } }
+            assertFalse(
+                "The destination Room database must remain SQLCipher encrypted.",
+                String(destinationHeader, Charsets.US_ASCII).startsWith("SQLite format 3")
+            )
+        } finally {
+            roomDatabase?.close()
+            sourceFile.delete()
+            context.deleteDatabase(databaseName)
         }
     }
 
@@ -291,6 +409,40 @@ class SqlCipherImportBenchmarkTest {
             File(sidecar.parentFile, sidecar.name + "-wal").delete()
             File(sidecar.parentFile, sidecar.name + "-shm").delete()
             keyDirectory.deleteRecursively()
+        }
+    }
+
+    private fun createEncryptedSyntheticSource(file: File, rowCount: Long, passphrase: String) {
+        file.delete()
+        CipherSQLiteDatabase.openOrCreateDatabase(file, passphrase, null, null).use { source ->
+            source.execSQL(
+                "CREATE TABLE contacts (id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL)"
+            )
+            val insert = source.compileStatement(
+                "INSERT INTO contacts(id, name, phone) VALUES (?, ?, ?)"
+            )
+            try {
+                var current = 0L
+                while (current < rowCount) {
+                    source.beginTransaction()
+                    try {
+                        val end = minOf(current + 500L, rowCount)
+                        while (current < end) {
+                            insert.clearBindings()
+                            insert.bindLong(1, current + 1L)
+                            insert.bindString(2, "Encrypted-Resume-Name-${current + 1L}")
+                            insert.bindString(3, "777" + (current + 1L).toString().padStart(7, '0'))
+                            insert.executeInsert()
+                            current++
+                        }
+                        source.setTransactionSuccessful()
+                    } finally {
+                        source.endTransaction()
+                    }
+                }
+            } finally {
+                insert.close()
+            }
         }
     }
 
