@@ -38,7 +38,7 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+          packages: 'platform-tools emulator platforms;android-36 build-tools;36.0.0 system-images;android-35;google_apis;x86_64'
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -123,46 +123,65 @@ jobs:
       - name: Run SQLCipher import instrumentation benchmark
         if: github.event_name == 'push' && contains(github.event.head_commit.message, '[sqlcipher-scale]')
         timeout-minutes: 45
-        uses: reactivecircus/android-emulator-runner@v2
         env:
           # GitHub-hosted Ubuntu runners do not expose KVM; explicitly allow QEMU TCG.
           ANDROID_I_WANT_MY_TCG: 'yes'
-        with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          profile: pixel_2
-          disable-animations: true
-          # Force a clean software-rendered boot; stale emulator snapshots can leave
-          # system_server/package-manager unavailable even when adb reports booted.
-          emulator-options: '-no-window -no-audio -no-boot-anim -camera-back none -no-snapshot -wipe-data -memory 2048 -cores 2 -gpu swiftshader_indirect'
-          script: |
-            set -euo pipefail
-            package_service_ready() {
-              adb shell cmd package list packages >/dev/null 2>&1
-            }
-            for attempt in 1 2; do
-              for second in $(seq 1 90); do
-                if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] && package_service_ready; then
-                  break
-                fi
-                sleep 2
-              done
-              if package_service_ready; then
-                break
-              fi
-              if [ "$attempt" -eq 1 ]; then
-                echo "Android package service is unavailable; rebooting emulator once."
-                adb reboot
-                adb wait-for-device
-              else
-                echo "Android package service did not become ready after clean boot and reboot."
-                adb logcat -d -b all -t 5000 || true
-                exit 1
-              fi
-            done
-            adb shell cmd package list packages >/dev/null
-            gradle --no-daemon --stacktrace connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.example.SqlCipherImportBenchmarkTest
+        shell: bash
+        run: |
+          set -euo pipefail
+          avd_name="daleel-sqlcipher-api35"
+          system_image="system-images;android-35;google_apis;x86_64"
+          echo "no" | avdmanager create avd --force --name "$avd_name" --package "$system_image" --device "pixel_2"
+          emulator -list-avds
+          emulator -avd "$avd_name" \
+            -no-window -no-audio -no-boot-anim -camera-back none \
+            -no-snapshot -wipe-data -memory 2048 -cores 2 \
+            -gpu swiftshader_indirect > "$RUNNER_TEMP/daleel-emulator.log" 2>&1 &
+          emulator_pid=$!
+          cleanup() {
+            adb emu kill >/dev/null 2>&1 || true
+            kill "$emulator_pid" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          adb wait-for-device
+          booted=false
+          for second in $(seq 1 360); do
+            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
+              booted=true
+              break
+            fi
+            if ! kill -0 "$emulator_pid" 2>/dev/null; then
+              echo "Emulator process exited before boot completed."
+              tail -n 300 "$RUNNER_TEMP/daleel-emulator.log" || true
+              exit 1
+            fi
+            sleep 2
+          done
+          if [ "$booted" != true ]; then
+            echo "Emulator did not finish booting within 12 minutes."
+            tail -n 300 "$RUNNER_TEMP/daleel-emulator.log" || true
+            adb logcat -d -b all -t 5000 || true
+            exit 1
+          fi
+          echo "Emulator boot completed; waiting for Android package manager."
+          package_ready=false
+          for second in $(seq 1 120); do
+            if adb shell cmd package list packages >/dev/null 2>&1; then
+              package_ready=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$package_ready" != true ]; then
+            echo "Package manager did not become ready."
+            adb logcat -d -b all -t 5000 || true
+            tail -n 300 "$RUNNER_TEMP/daleel-emulator.log" || true
+            exit 1
+          fi
+          adb shell settings put global window_animation_scale 0 || true
+          adb shell settings put global transition_animation_scale 0 || true
+          adb shell settings put global animator_duration_scale 0 || true
+          gradle --no-daemon --stacktrace connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.example.SqlCipherImportBenchmarkTest
 
       # Run the expensive 20M fixture only when explicitly requested in the commit title.
       - name: Run 20-million-row synthetic SQLite scale benchmark
