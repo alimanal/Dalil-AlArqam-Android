@@ -229,7 +229,9 @@ class ExternalSqliteSourceRepository(
                         SqliteSourceSearchEngine.exactNameFrequenciesUsingAuxiliaryIndex(
                             file = sourceFile, sidecarFile = sidecar, tableName = source.tableName,
                             nameColumn = source.nameColumn, queryText = query, limit = limit,
-                            passphrase = passphrase
+                            passphrase = passphrase,
+                            sidecarPassphrase = readSidecarKey(sidecar)
+                                ?: throw IllegalStateException("مفتاح فهرس الأرقام غير متاح.")
                         )
                     } else if (nativeRows.isNotEmpty()) {
                         nativeRows
@@ -294,7 +296,9 @@ class ExternalSqliteSourceRepository(
                         valueColumn = source.phoneColumn,
                         queryText = trimmed,
                         limit = (limit - matches.size).coerceIn(1, 250),
-                        passphrase = passphrase
+                        passphrase = passphrase,
+                        sidecarPassphrase = readSidecarKey(nameSidecar)
+                            ?: throw IllegalStateException("مفتاح فهرس الأسماء غير متاح.")
                     ).rows
                 } else {
                     val indexes = SqliteSourceSearchEngine.inspectIndexes(sourceFile, source.tableName, passphrase)
@@ -511,9 +515,15 @@ class ExternalSqliteSourceRepository(
     suspend fun prepareSource(sourceId: Long) {
         val source = dao.getById(sourceId) ?: throw IllegalArgumentException("مصدر قاعدة البيانات غير موجود.")
         val sourceFile = File(source.filePath)
+        if (source.encrypted && unlockedPassphrases[sourceId].isNullOrEmpty()) {
+            throw ExternalSqliteCredentialRequiredException()
+        }
+        val phoneSidecar = auxiliaryIndexFile(sourceId)
+        val nameSidecar = nameAuxiliaryIndexFile(sourceId)
+        migrateLegacySidecar(phoneSidecar, sourceId, "phone")
+        migrateLegacySidecar(nameSidecar, sourceId, "names")
         val indexes = SqliteSourceSearchEngine.inspectIndexes(sourceFile, source.tableName, unlockedPassphrases[sourceId])
         val hasPhoneIndex = indexes.any { it.columns.firstOrNull() == source.phoneColumn }
-        val phoneSidecar = auxiliaryIndexFile(sourceId)
         // A partial sidecar is resumable even when Room state was reset after unlock/restart.
         val hasStructuralPhoneSidecar = phoneSidecar.isFile && sidecarHasSourceKey(phoneSidecar)
         val hasValidPhoneSidecar = hasStructuralPhoneSidecar && sidecarHasLookupIndex(phoneSidecar)
@@ -540,7 +550,6 @@ class ExternalSqliteSourceRepository(
         val hasNameIndex = indexes.any {
             it.columns.firstOrNull().equals(source.nameColumn, ignoreCase = true)
         }
-        val nameSidecar = nameAuxiliaryIndexFile(sourceId)
         val hasStructuralNameSidecar = nameSidecar.isFile && nameSidecarHasSchema(nameSidecar)
         val hasReadyNameSidecar = latest.nameIndexState == "READY" &&
             hasStructuralNameSidecar && nameSidecarHasLookupIndexes(nameSidecar)
@@ -888,19 +897,23 @@ class ExternalSqliteSourceRepository(
         }
     }
 
-    private fun ensureSidecarKey(sourceId: Long, purpose: String, file: File): ByteArray {
-        require(purpose == "phone" || purpose == "names")
+    private fun migrateLegacySidecar(file: File, sourceId: Long, purpose: String) {
         val keyId = "$sourceId-$purpose"
-        val existing = sidecarKeyStore.getKeyOrNull(keyId)
+        val key = sidecarKeyStore.getKeyOrNull(keyId)
         if (file.isFile && ExternalSqliteSidecarKeyStore.isPlaintextSqlite(file)) {
             deleteAuxiliarySidecar(file)
-            if (existing != null) sidecarKeyStore.deleteKey(keyId)
-        } else if (file.exists() && existing == null) {
+            if (key != null) sidecarKeyStore.deleteKey(keyId)
+        } else if (file.exists() && key == null) {
             throw IllegalStateException(
-                "ملف الفهرس موجود دون مفتاحه المحمي؛ أُوقف الوصول إليه منعاً لفقد البيانات."
+                "ملف فهرس مشفر موجود لكن مفتاحه غير متاح؛ لن نحذفه تلقائياً."
             )
         }
-        return sidecarKeyStore.getOrCreateKey(keyId)
+    }
+
+    private fun ensureSidecarKey(sourceId: Long, purpose: String, file: File): ByteArray {
+        require(purpose == "phone" || purpose == "names")
+        migrateLegacySidecar(file, sourceId, purpose)
+        return sidecarKeyStore.getOrCreateKey("$sourceId-$purpose")
     }
 
     private fun readSidecarKey(file: File): ByteArray? {
@@ -1112,7 +1125,7 @@ class ExternalSqliteSourceRepository(
          * The dictionary is queried by exact token before fuzzy expansion. A non-unique or
          * composite index is not equivalent to the required UNIQUE(token) constraint.
          */
-        internal fun hasUniqueTokenDictionaryIndex(db: SQLiteDatabase): Boolean {
+        internal fun hasUniqueTokenDictionaryIndex(db: CipherSQLiteDatabase): Boolean {
             db.rawQuery("PRAGMA index_list(name_token_dictionary)", null).use { indexes ->
                 val nameColumn = indexes.getColumnIndexOrThrow("name")
                 val uniqueColumn = indexes.getColumnIndexOrThrow("unique")
