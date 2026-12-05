@@ -558,6 +558,17 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private suspend fun processSpreadsheetUris(uris: List<Uri>) {
+        val activeSpreadsheetWork = runCatching {
+            workManager.getWorkInfosForUniqueWork(ImportWorker.SPREADSHEET_UNIQUE_WORK_NAME).get()
+                .any { !it.state.isFinished }
+        }.getOrDefault(false)
+        if (activeSpreadsheetWork) {
+            _sheetState.value = _sheetState.value.copy(
+                isLoading = false,
+                errorMessage = "هناك استيراد ملفات يعمل في الخلفية؛ انتظر اكتماله أو ألغِه قبل اختيار دفعة جديدة."
+            )
+            return
+        }
         _sheetState.value.stagedDirectoryPath?.let { oldPath ->
             runCatching { File(oldPath).deleteRecursively() }
         }
@@ -806,10 +817,12 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         val s = _sheetState.value
         val sourceType = s.sourceType ?: return
         val fileName = s.fileName ?: return
+        if (s.isImporting) return
         if (s.stagedSources.isEmpty() || s.stagedDirectoryPath.isNullOrBlank()) {
             _sheetState.value = s.copy(errorMessage = "ملفات الاستيراد المرحلية غير موجودة؛ أعد اختيار الملفات.")
             return
         }
+        _sheetState.value = s.copy(isImporting = true, errorMessage = null, infoMessage = "جارٍ تجهيز مهمة الاستيراد الخلفية...")
 
         viewModelScope.launch(Dispatchers.IO) {
             var transferredToWorker = false
