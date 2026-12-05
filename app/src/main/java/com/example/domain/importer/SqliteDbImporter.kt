@@ -409,7 +409,7 @@ object SqliteDbImporter {
                 " WHERE ($parentKey > ?) OR ($parentKey = ? AND (" +
                     "$bridgeRank > ? OR ($bridgeRank = ? AND $bridgeKey > ?) OR " +
                     "($bridgeRank = ? AND $bridgeKey IS ? AND (" +
-                    "$phoneRank > ? OR ($phoneRank = ? AND $phoneKey > ?))))))"
+                    "$phoneRank > ? OR ($phoneRank = ? AND $phoneKey > ?)))))"
             } else ""
             val args = decodedManyCursor?.let { values ->
                 val parent = values[0] ?: throw IllegalArgumentException("مفتاح الأب في نقطة الاستئناف مفقود")
