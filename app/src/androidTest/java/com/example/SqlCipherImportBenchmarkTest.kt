@@ -154,6 +154,10 @@ class SqlCipherImportBenchmarkTest {
             }
             assertTrue("The first attempt must stop after a committed staging batch.", interrupted.isFailure)
             assertTrue(
+                "The worker must receive a real coroutine cancellation, not an unrelated failure.",
+                interrupted.exceptionOrNull() is CancellationException
+            )
+            assertTrue(
                 "The cancellation callback must have run after a saved batch.",
                 cancelAfterFirstCommittedBatch.get()
             )
