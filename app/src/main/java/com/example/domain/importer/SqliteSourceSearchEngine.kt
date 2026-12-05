@@ -3,6 +3,7 @@ package com.example.domain.importer
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase as FrameworkSQLiteDatabase
 import net.zetetic.database.sqlcipher.SQLiteDatabase as CipherSQLiteDatabase
+import java.security.SecureRandom
 import java.io.File
 import com.example.domain.normalization.ArabicNormalizer
 
@@ -282,6 +283,7 @@ object SqliteSourceSearchEngine {
     fun searchNamesUsingAuxiliaryIndex(
         file: File,
         sidecarFile: File,
+        sidecarPassphrase: ByteArray,
         tableName: String,
         nameColumn: String,
         valueColumn: String,
@@ -305,9 +307,9 @@ object SqliteSourceSearchEngine {
         }
         val candidateKeys = linkedMapOf<Long, String>()
         val queryPlans = mutableListOf<String>()
-        FrameworkSQLiteDatabase.openDatabase(
-            sidecarFile.absolutePath, null,
-            FrameworkSQLiteDatabase.OPEN_READONLY or FrameworkSQLiteDatabase.NO_LOCALIZED_COLLATORS
+        CipherSQLiteDatabase.openDatabase(
+            sidecarFile.absolutePath, sidecarPassphrase, null,
+            CipherSQLiteDatabase.OPEN_READONLY or CipherSQLiteDatabase.NO_LOCALIZED_COLLATORS, null
         ).use { indexDb ->
             prefixes.forEach { (column, prefix) ->
                 val upper = prefixUpperBound(prefix)
@@ -349,9 +351,9 @@ object SqliteSourceSearchEngine {
         // Candidate generation is bounded and never scans the token dictionary or source DB.
         val tokenVariants = linkedMapOf<String, List<String>>()
         if (queryTokens.isNotEmpty()) {
-            FrameworkSQLiteDatabase.openDatabase(
-                sidecarFile.absolutePath, null,
-                FrameworkSQLiteDatabase.OPEN_READONLY or FrameworkSQLiteDatabase.NO_LOCALIZED_COLLATORS
+            CipherSQLiteDatabase.openDatabase(
+                sidecarFile.absolutePath, sidecarPassphrase, null,
+                CipherSQLiteDatabase.OPEN_READONLY or CipherSQLiteDatabase.NO_LOCALIZED_COLLATORS, null
             ).use { indexDb ->
                 val hasTrigramIndex = indexDb.rawQuery(
                     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='name_token_trigram' LIMIT 1",
@@ -431,9 +433,9 @@ object SqliteSourceSearchEngine {
                 "GROUP BY source_rowid, source_key " +
                 "HAVING COUNT(DISTINCT query_token) = ${queryTokens.size} " +
                 "ORDER BY source_rowid LIMIT $limit"
-            FrameworkSQLiteDatabase.openDatabase(
-                sidecarFile.absolutePath, null,
-                FrameworkSQLiteDatabase.OPEN_READONLY or FrameworkSQLiteDatabase.NO_LOCALIZED_COLLATORS
+            CipherSQLiteDatabase.openDatabase(
+                sidecarFile.absolutePath, sidecarPassphrase, null,
+                CipherSQLiteDatabase.OPEN_READONLY or CipherSQLiteDatabase.NO_LOCALIZED_COLLATORS, null
             ).use { indexDb ->
                 val plan = mutableListOf<String>()
                 indexDb.rawQuery("EXPLAIN QUERY PLAN $tokenSql", tokenArgs).use { cursor ->
@@ -596,6 +598,8 @@ object SqliteSourceSearchEngine {
         val aggregationFile = File.createTempFile(
             "daleel-name-aggregation-", ".sqlite", sidecarFile.parentFile
         )
+        val aggregationKey = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        System.loadLibrary("sqlcipher")
         try {
             return withReader(file, passphrase) { reader ->
                 val keySpec = resolveSourceKeySpec(reader, tableName)
@@ -607,13 +611,13 @@ object SqliteSourceSearchEngine {
                     keySpec.primaryKeyColumns.map(::quoteIdentifier)
                 }
                 val result = mutableListOf<SourceNameFrequency>()
-                FrameworkSQLiteDatabase.openOrCreateDatabase(aggregationFile, null).use { aggregationDb ->
+                CipherSQLiteDatabase.openOrCreateDatabase(aggregationFile, aggregationKey, null, null).use { aggregationDb ->
                     aggregationDb.execSQL(
                         "CREATE TABLE name_counts (name TEXT PRIMARY KEY, occurrences INTEGER NOT NULL) WITHOUT ROWID"
                     )
-                    FrameworkSQLiteDatabase.openDatabase(
-                        sidecarFile.absolutePath, null,
-                        FrameworkSQLiteDatabase.OPEN_READONLY or FrameworkSQLiteDatabase.NO_LOCALIZED_COLLATORS
+                    CipherSQLiteDatabase.openDatabase(
+                        sidecarFile.absolutePath, sidecarPassphrase, null,
+                        CipherSQLiteDatabase.OPEN_READONLY or CipherSQLiteDatabase.NO_LOCALIZED_COLLATORS, null
                     ).use { indexDb ->
                         val plan = mutableListOf<String>()
                         // Validate the exact first-page query, not a different keyset page.
