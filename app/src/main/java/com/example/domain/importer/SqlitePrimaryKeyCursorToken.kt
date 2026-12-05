@@ -1,7 +1,7 @@
 package com.example.domain.importer
 
 import android.database.Cursor
-import java.util.Base64
+import android.util.Base64
 
 /**
  * Typed cursor values for WITHOUT ROWID primary-key scans.
@@ -10,8 +10,7 @@ import java.util.Base64
  */
 internal object SqlitePrimaryKeyCursorToken {
     private const val VERSION = "p1"
-    private val encoder = Base64.getUrlEncoder().withoutPadding()
-    private val decoder = Base64.getUrlDecoder()
+    private const val BASE64_FLAGS = Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
 
     fun encode(cursor: Cursor, indices: List<Int>): String {
         require(indices.isNotEmpty()) { "A primary-key cursor must not be empty" }
@@ -38,7 +37,7 @@ internal object SqlitePrimaryKeyCursorToken {
                     else -> throw IllegalArgumentException("Unsupported NULL primary-key value")
                 }
                 append('|')
-                append(encoder.encodeToString(value.toByteArray(Charsets.UTF_8)))
+                append(Base64.encodeToString(value.toByteArray(Charsets.UTF_8), BASE64_FLAGS))
             }
         }
     }
@@ -51,7 +50,7 @@ internal object SqlitePrimaryKeyCursorToken {
         if (parts[1].toIntOrNull() != expectedCount) return null
         return runCatching {
             parts.drop(2).map { encoded ->
-                val raw = String(decoder.decode(encoded), Charsets.UTF_8)
+                val raw = String(Base64.decode(encoded, BASE64_FLAGS), Charsets.UTF_8)
                 require(raw.isNotEmpty())
                 when (raw[0]) {
                     'I' -> raw.substring(1).toLong().toString()
