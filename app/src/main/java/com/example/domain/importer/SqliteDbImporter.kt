@@ -340,8 +340,10 @@ object SqliteDbImporter {
         onRowsScanned: (Long) -> Unit = {},
         startAfterSourceRows: Long = 0L,
         startAfterSourceKey: Long? = null,
+        startAfterSourceCursorToken: String? = null,
         onBatchScannedRows: (Long) -> Unit = {},
         onBatchSourceKey: (Long?) -> Unit = {},
+        onBatchSourceCursorToken: (String?) -> Unit = {},
         onBatch: suspend (List<ParsedContactCandidate>) -> Unit
     ): Int {
         require(batchSize in 1..5000) { "حجم الدفعة غير صالح" }
@@ -353,17 +355,48 @@ object SqliteDbImporter {
             "عمود الاسم غير صالح"
         }
         val baseSelectQuery = buildValidatedSelectQuery(validTables, config)
-        // Single-table rowid-backed sources can resume by their unique integer B-tree key.
-        // Joined and WITHOUT ROWID mappings retain the deterministic OFFSET fallback.
+        // SINGLE_TABLE uses its rowid; ONE_TO_MANY uses the parent/child rowid tuple.
+        // Other join shapes and WITHOUT ROWID sources retain the deterministic OFFSET fallback.
         val keysetExpression = if (
             config.joinMode == SqliteJoinMode.SINGLE_TABLE && namesTableInfo.supportsRowId
         ) stableOrder("n", namesTableInfo) else null
-        // Old checkpoints have no cursor key; preserve their OFFSET resume semantics.
+        val oneToManyPhoneInfo = if (config.joinMode == SqliteJoinMode.ONE_TO_MANY) {
+            validTables[config.phonesTable]?.takeIf { it.supportsRowId }
+        } else null
+        val joinedParentKey = if (oneToManyPhoneInfo != null && namesTableInfo.supportsRowId)
+            stableOrder("n", namesTableInfo) else null
+        val joinedChildKey = if (joinedParentKey != null)
+            stableOrder("p", oneToManyPhoneInfo!!) else null
+        val decodedJoinedCursor = if (joinedParentKey != null)
+            SqliteRowIdCursorToken.decode(startAfterSourceCursorToken) else null
+        val useJoinedKeyset = joinedParentKey != null &&
+            (startAfterSourceRows == 0L || decodedJoinedCursor?.size == 2)
+        // Old checkpoints without a cursor preserve their OFFSET resume semantics.
         val useKeyset = keysetExpression != null &&
             (startAfterSourceRows == 0L || startAfterSourceKey != null)
         val selectQuery: String
         val queryArgs: Array<String>?
-        if (useKeyset) {
+        if (useJoinedKeyset) {
+            val baseProjection = baseSelectQuery.substringBefore(" FROM ")
+            val parentKey = joinedParentKey!!
+            val childKey = joinedChildKey!!
+            val rank = "CASE WHEN $childKey IS NULL THEN 0 ELSE 1 END"
+            val where = if (decodedJoinedCursor != null) {
+                " WHERE ($parentKey > ?) OR ($parentKey = ? AND ($rank > ? OR ($rank = ? AND $childKey > ?)))"
+            } else ""
+            val args = decodedJoinedCursor?.let { values ->
+                val parent = values[0] ?: throw IllegalArgumentException("مفتاح الأب في نقطة الاستئناف مفقود")
+                val child = values[1]
+                val childRank = if (child == null) "0" else "1"
+                arrayOf(parent.toString(), parent.toString(), childRank, childRank, child?.toString() ?: "")
+            }
+            selectQuery = "SELECT $baseProjection, $parentKey AS __daleel_parent_cursor, " +
+                "$childKey AS __daleel_child_cursor FROM ${quoteIdentifier(namesTableInfo.name)} n " +
+                "LEFT JOIN ${quoteIdentifier(oneToManyPhoneInfo!!.name)} p ON " +
+                "n.${quoteIdentifier(config.namesJoinKeyColumn!!)} = p.${quoteIdentifier(config.phonesJoinKeyColumn!!)}" +
+                where + " ORDER BY $parentKey, $rank, $childKey"
+            queryArgs = args
+        } else if (useKeyset) {
             val phoneColumnsSql = config.phoneColumns.joinToString(", ") {
                 "n.${quoteIdentifier(it)}"
             }
@@ -400,18 +433,27 @@ object SqliteDbImporter {
             // suspending, so the consumer can safely retain the delivered list.
             var batch = ArrayList<ParsedContactCandidate>(batchSize)
             var lastSourceKey: Long? = startAfterSourceKey
+            var lastSourceCursorToken: String? = startAfterSourceCursorToken
             suspend fun flushBatch() {
                 val ready = batch
                 batch = ArrayList(batchSize)
                 processed += ready.size
                 onBatchScannedRows(scannedRows)
                 onBatchSourceKey(lastSourceKey)
+                onBatchSourceCursorToken(lastSourceCursorToken)
                 onBatch(ready)
             }
             onRowsScanned(scannedRows)
             while (cursor.moveToNext()) {
                 if ((rowsSinceResume and 0x7f) == 0L) coroutineContext.ensureActive()
                 if (useKeyset) lastSourceKey = cursor.getLong(cursor.columnCount - 1)
+                if (useJoinedKeyset) {
+                    val parentIndex = cursor.columnCount - 2
+                    val childIndex = cursor.columnCount - 1
+                    val parentKey = cursor.getLong(parentIndex)
+                    val childKey = if (cursor.isNull(childIndex)) null else cursor.getLong(childIndex)
+                    lastSourceCursorToken = SqliteRowIdCursorToken.encode(listOf(parentKey, childKey))
+                }
                 // Keep the database's mapped values byte-for-byte at the text-value level:
                 // no trim, digit conversion, whitespace folding, or Arabic normalization here.
                 val rawName = safeCursorString(cursor, 0)
