@@ -1,0 +1,153 @@
+package com.example
+
+import android.database.sqlite.SQLiteDatabase
+import androidx.room.Room
+import androidx.test.platform.app.InstrumentationRegistry
+import com.example.data.db.DaleelDatabase
+import com.example.domain.importer.ImportEngine
+import com.example.domain.importer.SqliteDbImporter
+import kotlinx.coroutines.runBlocking
+import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.junit.runners.JUnit4
+import java.io.File
+import java.security.SecureRandom
+
+/**
+ * Opt-in device benchmark for the production SQLCipher-backed Room import path.
+ * Run on an Android emulator/device with DALEEL_SQLCIPHER_IMPORT_ROWS set.
+ */
+@RunWith(JUnit4::class)
+class SqlCipherImportBenchmarkTest {
+
+    @Test
+    fun encryptedRoomDatabaseCanImportAndReopenWithoutPlaintextHeader() {
+        val rowCount = System.getenv("DALEEL_SQLCIPHER_IMPORT_ROWS")?.toLongOrNull() ?: 0L
+        assertTrue("Set DALEEL_SQLCIPHER_IMPORT_ROWS to opt in.", rowCount > 0L)
+
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val sourceFile = File(context.cacheDir, "sqlcipher-import-source-${System.nanoTime()}.sqlite")
+        val databaseName = "sqlcipher-import-${System.nanoTime()}.db"
+        val passphrase = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        var roomDatabase: DaleelDatabase? = null
+
+        try {
+            createSyntheticSource(sourceFile, rowCount)
+            System.loadLibrary("sqlcipher")
+            roomDatabase = Room.databaseBuilder(context, DaleelDatabase::class.java, databaseName)
+                .openHelperFactory(SupportOpenHelperFactory(passphrase))
+                .addCallback(DaleelDatabase.SEED_CALLBACK)
+                .build()
+
+            val tables = SqliteDbImporter.inspectDatabase(sourceFile)
+            val mapping = requireNotNull(SqliteDbImporter.autoSuggestMapping(tables)) {
+                "Could not map the SQLCipher instrumentation fixture."
+            }
+            val started = System.nanoTime()
+            val result = runBlocking {
+                ImportEngine(roomDatabase).commitStreamingSqliteImport(
+                    fileName = sourceFile.name,
+                    fileUriHash = "sqlcipher-instrumentation",
+                    contentHash = ImportEngine.sha256(sourceFile),
+                    sourceFile = sourceFile,
+                    tables = tables,
+                    config = mapping,
+                    expectedTotal = rowCount.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                    expectedTotalRows = rowCount,
+                    importTaskId = "sqlcipher-${System.nanoTime()}"
+                )
+            }
+            val elapsedMs = (System.nanoTime() - started) / 1_000_000L
+            val dbFile = context.getDatabasePath(databaseName)
+            val storedRows = roomDatabase.openHelper.writableDatabase.query(
+                "SELECT COUNT(*) FROM directory_entries WHERE sourceId = ?",
+                arrayOf<Any>(result.sourceId)
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
+            assertEquals(rowCount, storedRows)
+            assertEquals(rowCount.toInt(), result.insertedCount)
+
+            val header = dbFile.inputStream().use { input ->
+                ByteArray(16).also { buffer ->
+                    var offset = 0
+                    while (offset < buffer.size) {
+                        val read = input.read(buffer, offset, buffer.size - offset)
+                        if (read < 0) break
+                        offset += read
+                    }
+                }
+            }
+            assertFalse(
+                "SQLCipher database must not expose the SQLite plaintext header.",
+                String(header, Charsets.US_ASCII).startsWith("SQLite format 3")
+            )
+
+            val dbBytes = listOf(dbFile, File(dbFile.path + "-wal"), File(dbFile.path + "-shm"))
+                .filter { it.exists() }.sumOf { it.length() }
+            val rate = if (elapsedMs > 0L) rowCount * 1000L / elapsedMs else 0L
+            println(
+                "DALEEL_SQLCIPHER_IMPORT_SCALE rows=$rowCount databaseBytes=$dbBytes " +
+                    "elapsedMs=$elapsedMs recordsPerSecond=$rate"
+            )
+
+            roomDatabase.close()
+            roomDatabase = null
+            val reopened = Room.databaseBuilder(context, DaleelDatabase::class.java, databaseName)
+                .openHelperFactory(SupportOpenHelperFactory(passphrase))
+                .addMigrations(*DaleelDatabase.ALL_MIGRATIONS)
+                .build()
+            try {
+                val reopenedRows = reopened.openHelper.writableDatabase.query(
+                    "SELECT COUNT(*) FROM directory_entries WHERE sourceId = ?",
+                    arrayOf<Any>(result.sourceId)
+                ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
+                assertEquals(rowCount, reopenedRows)
+            } finally {
+                reopened.close()
+            }
+        } finally {
+            roomDatabase?.close()
+            sourceFile.delete()
+            context.deleteDatabase(databaseName)
+        }
+    }
+
+    private fun createSyntheticSource(file: File, rowCount: Long) {
+        SQLiteDatabase.openOrCreateDatabase(file, null).use { source ->
+            source.execSQL(
+                "CREATE TABLE contacts (id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL)"
+            )
+            val insert = source.compileStatement(
+                "INSERT INTO contacts(id, name, phone) VALUES (?, ?, ?)"
+            )
+            try {
+                var current = 0L
+                while (current < rowCount) {
+                    source.beginTransaction()
+                    try {
+                        val end = minOf(current + 2_000L, rowCount)
+                        while (current < end) {
+                            insert.clearBindings()
+                            insert.bindLong(1, current + 1L)
+                            insert.bindString(2, "Encrypted-Name-${current % 1000L}")
+                            insert.bindString(
+                                3,
+                                "777" + (current % 1_000_000L).toString().padStart(6, '0')
+                            )
+                            insert.executeInsert()
+                            current++
+                        }
+                        source.setTransactionSuccessful()
+                    } finally {
+                        source.endTransaction()
+                    }
+                }
+            } finally {
+                insert.close()
+            }
+        }
+    }
+}
