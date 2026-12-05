@@ -518,7 +518,16 @@ class ExternalSqliteSourceRepository(
         val source = dao.getById(sourceId) ?: throw IllegalArgumentException("مصدر قاعدة البيانات غير موجود.")
         val sourceFile = File(source.filePath)
         if (source.encrypted && unlockedPassphrases[sourceId].isNullOrEmpty()) {
-            throw ExternalSqliteCredentialRequiredException()
+            val message = "قاعدة البيانات مشفرة ومقفلة. افتحها مجدداً لاستكمال الفهرسة."
+            dao.updateIndexingState(
+                sourceId, "LOCKED_NEEDS_UNLOCK", source.lastIndexedRowId,
+                source.lastIndexedKey, message
+            )
+            dao.updateNameIndexState(
+                sourceId, "LOCKED_NEEDS_UNLOCK", source.nameLastIndexedRowId,
+                source.nameLastIndexedKey, message
+            )
+            throw ExternalSqliteCredentialRequiredException(message)
         }
         val phoneSidecar = auxiliaryIndexFile(sourceId)
         val nameSidecar = nameAuxiliaryIndexFile(sourceId)
