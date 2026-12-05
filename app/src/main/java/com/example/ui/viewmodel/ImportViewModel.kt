@@ -866,6 +866,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     ExistingWorkPolicy.KEEP,
                     request
                 )
+                operation.result.get()
                 activeSpreadsheetWorkId = request.id
                 transferredToWorker = true
                 withContext(Dispatchers.Main.immediate) {
@@ -878,7 +879,6 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     )
                     observeSpreadsheetWork(request.id)
                 }
-                operation.result.get()
             } catch (error: Throwable) {
                 if (!transferredToWorker) {
                     stagedWorkId?.let { spreadsheetImportTaskJournal.delete(it.toString()) }
