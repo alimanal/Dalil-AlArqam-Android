@@ -133,8 +133,10 @@ class SqlCipherImportBenchmarkTest {
         val testId = "912345678"
         val keyDirectory = File(context.filesDir, "sidecar-key-test-$testId")
         val sidecar = File(context.cacheDir, "sidecar-encryption-test-$testId.sqlite")
+        val nameSidecar = File(context.cacheDir, "sidecar-name-encryption-test-$testId.sqlite")
         keyDirectory.deleteRecursively()
         sidecar.delete()
+        nameSidecar.delete()
         File(sidecar.parentFile, sidecar.name + "-wal").delete()
         File(sidecar.parentFile, sidecar.name + "-shm").delete()
         System.loadLibrary("sqlcipher")
@@ -146,6 +148,18 @@ class SqlCipherImportBenchmarkTest {
             )
             val key = keyStore.getOrCreateKey("$testId-phone")
             assertEquals(32, key.size)
+            val nameKey = keyStore.getOrCreateKey("$testId-names")
+            assertEquals(32, nameKey.size)
+            assertFalse("Phone and name sidecars must use independent keys.", key.contentEquals(nameKey))
+            CipherSQLiteDatabase.openOrCreateDatabase(nameSidecar, nameKey, null, null).use { db ->
+                db.execSQL("CREATE TABLE private_names (normalized_name TEXT NOT NULL)")
+                db.execSQL("INSERT INTO private_names(normalized_name) VALUES (?)", arrayOf<Any>("اسم خاص"))
+            }
+            val nameHeader = nameSidecar.inputStream().use { input -> ByteArray(16).also { input.read(it) } }
+            assertFalse(
+                "Name sidecar must not expose a plaintext SQLite header.",
+                String(nameHeader, Charsets.US_ASCII).startsWith("SQLite format 3")
+            )
             CipherSQLiteDatabase.openOrCreateDatabase(sidecar, key, null, null).use { db ->
                 db.rawQuery("PRAGMA journal_mode=WAL", null).use { cursor -> while (cursor.moveToNext()) Unit }
                 db.execSQL("CREATE TABLE private_index (phone TEXT NOT NULL, source_rowid INTEGER NOT NULL)")
@@ -200,6 +214,9 @@ class SqlCipherImportBenchmarkTest {
             legacy.delete()
         } finally {
             sidecar.delete()
+            nameSidecar.delete()
+            File(nameSidecar.parentFile, nameSidecar.name + "-wal").delete()
+            File(nameSidecar.parentFile, nameSidecar.name + "-shm").delete()
             File(sidecar.parentFile, sidecar.name + "-wal").delete()
             File(sidecar.parentFile, sidecar.name + "-shm").delete()
             keyDirectory.deleteRecursively()
