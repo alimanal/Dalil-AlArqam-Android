@@ -360,6 +360,20 @@ object SqliteDbImporter {
         val keysetExpression = if (
             config.joinMode == SqliteJoinMode.SINGLE_TABLE && namesTableInfo.supportsRowId
         ) stableOrder("n", namesTableInfo) else null
+        val withoutRowIdPrimaryKeys = if (
+            config.joinMode == SqliteJoinMode.SINGLE_TABLE && !namesTableInfo.supportsRowId
+        ) namesTableInfo.columns.filter { it.isPrimaryKey }.sortedBy { it.primaryKeyPosition } else emptyList()
+        val withoutRowIdKeyExpressions = withoutRowIdPrimaryKeys.map {
+            "n.${quoteIdentifier(it.name)}"
+        }
+        val decodedWithoutRowIdCursor = if (withoutRowIdPrimaryKeys.isNotEmpty()) {
+            SqlitePrimaryKeyCursorToken.decodeSqlLiterals(
+                startAfterSourceCursorToken,
+                withoutRowIdPrimaryKeys.size
+            )
+        } else null
+        val useWithoutRowIdKeyset = withoutRowIdPrimaryKeys.isNotEmpty() &&
+            (startAfterSourceRows == 0L || decodedWithoutRowIdCursor != null)
         val oneToManyPhoneInfo = if (config.joinMode == SqliteJoinMode.ONE_TO_MANY) {
             validTables[config.phonesTable]?.takeIf { it.supportsRowId }
         } else null
@@ -458,6 +472,33 @@ object SqliteDbImporter {
                 "n.${quoteIdentifier(config.namesJoinKeyColumn!!)} = p.${quoteIdentifier(config.phonesJoinKeyColumn!!)}" +
                 where + " ORDER BY $parentKey, $rank, $childKey"
             queryArgs = args
+        } else if (useWithoutRowIdKeyset) {
+            val phoneColumnsSql = config.phoneColumns.joinToString(", ") {
+                "n.${quoteIdentifier(it)}"
+            }
+            val selectList = if (phoneColumnsSql.isEmpty()) {
+                "n.${quoteIdentifier(config.nameColumn)}"
+            } else {
+                "n.${quoteIdentifier(config.nameColumn)}, $phoneColumnsSql"
+            }
+            val keyExpressions = withoutRowIdKeyExpressions
+            val cursorProjection = keyExpressions.mapIndexed { index, expression ->
+                "$expression AS __daleel_pk_cursor_$index"
+            }.joinToString(", ")
+            val where = decodedWithoutRowIdCursor?.let { values ->
+                val terms = keyExpressions.indices.map { index ->
+                    val equalPrefix = (0 until index).joinToString(" AND ") { prior ->
+                        "${keyExpressions[prior]} = ${values[prior]}"
+                    }
+                    val greater = "${keyExpressions[index]} > ${values[index]}"
+                    if (equalPrefix.isEmpty()) "($greater)" else "($equalPrefix AND $greater)"
+                }
+                " WHERE " + terms.joinToString(" OR ")
+            }.orEmpty()
+            selectQuery = "SELECT $selectList, $cursorProjection " +
+                "FROM ${quoteIdentifier(namesTableInfo.name)} n" + where +
+                " ORDER BY " + keyExpressions.joinToString(", ")
+            queryArgs = null
         } else if (useKeyset) {
             val phoneColumnsSql = config.phoneColumns.joinToString(", ") {
                 "n.${quoteIdentifier(it)}"
@@ -495,7 +536,7 @@ object SqliteDbImporter {
             // suspending, so the consumer can safely retain the delivered list.
             var batch = ArrayList<ParsedContactCandidate>(batchSize)
             var lastSourceKey: Long? = startAfterSourceKey
-            var lastSourceCursorToken: String? = if (useJoinedKeyset || useManyToManyKeyset) startAfterSourceCursorToken else null
+            var lastSourceCursorToken: String? = if (useJoinedKeyset || useManyToManyKeyset || useWithoutRowIdKeyset) startAfterSourceCursorToken else null
             suspend fun flushBatch() {
                 val ready = batch
                 batch = ArrayList(batchSize)
@@ -509,6 +550,11 @@ object SqliteDbImporter {
             while (cursor.moveToNext()) {
                 if ((rowsSinceResume and 0x7f) == 0L) coroutineContext.ensureActive()
                 if (useKeyset) lastSourceKey = cursor.getLong(cursor.columnCount - 1)
+                if (useWithoutRowIdKeyset) {
+                    val firstIndex = cursor.columnCount - withoutRowIdPrimaryKeys.size
+                    val indices = (firstIndex until cursor.columnCount).toList()
+                    lastSourceCursorToken = SqlitePrimaryKeyCursorToken.encode(cursor, indices)
+                }
                 if (useManyToManyKeyset) {
                     val parentIndex = cursor.columnCount - 3
                     val bridgeIndex = cursor.columnCount - 2
