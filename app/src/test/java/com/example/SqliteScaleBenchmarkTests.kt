@@ -160,7 +160,7 @@ class SqliteScaleBenchmarkTests {
             )
 
             // Exercise the actual internal Room staging -> atomic publish -> FTS rebuild path.
-            // Keep this first CI run at 2M rows while the external sidecar fixture still uses 20M.
+            // CI runs a bounded 5M internal import while the external sidecar fixture uses 20M.
             val importRows = System.getenv("DALEEL_SQLITE_IMPORT_BENCHMARK_ROWS")?.toLongOrNull() ?: 0L
             if (importRows > 0L) {
                 require(importRows <= rowCount) {
@@ -216,6 +216,21 @@ class SqliteScaleBenchmarkTests {
                     ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
                     assertEquals(importRows, storedRows)
                     assertEquals(importRows.toInt(), result.insertedCount)
+
+                    // Count equality alone cannot detect duplicate fingerprints replacing
+                    // omitted source rows. Verify the generated one-to-one fixture is lossless.
+                    val distinctFingerprints = roomDatabase.openHelper.writableDatabase.query(
+                        "SELECT COUNT(DISTINCT recordFingerprint) FROM directory_entries WHERE sourceId = ?",
+                        arrayOf<Any>(result.sourceId)
+                    ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
+                    assertEquals(importRows, distinctFingerprints)
+
+                    // The atomic publish must rebuild FTS after bulk insertion.
+                    val ftsMatches = roomDatabase.openHelper.writableDatabase.query(
+                        "SELECT COUNT(*) FROM directory_entries_fts WHERE directory_entries_fts MATCH 'Name'"
+                    ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
+                    assertEquals(importRows, ftsMatches)
+
                     val importRowsPerSecond = if (importMillis > 0L) {
                         importRows * 1000L / importMillis
                     } else 0L
