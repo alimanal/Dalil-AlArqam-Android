@@ -906,6 +906,16 @@ class ExternalSqliteSourceRepository(
     private fun migrateLegacySidecar(file: File, sourceId: Long, purpose: String) {
         val keyId = "$sourceId-$purpose"
         val key = sidecarKeyStore.getKeyOrNull(keyId)
+        val journalArtifacts = listOf(
+            File(file.parentFile, file.name + "-wal"),
+            File(file.parentFile, file.name + "-shm"),
+            File(file.parentFile, file.name + "-journal")
+        )
+        if (!file.exists() && journalArtifacts.any { it.exists() }) {
+            deleteAuxiliarySidecar(file)
+            if (key != null) sidecarKeyStore.deleteKey(keyId)
+            return
+        }
         if (file.isFile && ExternalSqliteSidecarKeyStore.isPlaintextSqlite(file)) {
             deleteAuxiliarySidecar(file)
             if (key != null) sidecarKeyStore.deleteKey(keyId)
