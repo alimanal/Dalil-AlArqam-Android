@@ -131,13 +131,24 @@ jobs:
           set -euo pipefail
           avd_name="daleel-sqlcipher-api35"
           system_image="system-images;android-35;google_apis;x86_64"
+          # Keep AVD creation and emulator lookup on the exact same explicit directory.
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "Using ANDROID_AVD_HOME=$ANDROID_AVD_HOME"
           # setup-android installs SDK packages but does not consistently add the emulator directory to PATH.
           sdkmanager --install "emulator"
           emulator_bin="$ANDROID_HOME/emulator/emulator"
           test -x "$emulator_bin"
           export PATH="$ANDROID_HOME/emulator:$PATH"
-          echo "no" | avdmanager create avd --force --name "$avd_name" --package "$system_image" --device "pixel_2"
-          "$emulator_bin" -list-avds
+          echo "no" | avdmanager create avd --force --name "$avd_name" --package "$system_image" --device "pixel_2" --path "$ANDROID_AVD_HOME/$avd_name.avd"
+          test -s "$ANDROID_AVD_HOME/$avd_name.ini"
+          test -d "$ANDROID_AVD_HOME/$avd_name.avd"
+          echo "Created AVD registration:"
+          cat "$ANDROID_AVD_HOME/$avd_name.ini"
+          echo "Created AVD files:"
+          ls -la "$ANDROID_AVD_HOME/$avd_name.avd" | head -n 30
+          "$emulator_bin" -list-avds | tee "$RUNNER_TEMP/daleel-avd-list.log"
+          grep -Fxq "$avd_name" "$RUNNER_TEMP/daleel-avd-list.log"
           "$emulator_bin" -avd "$avd_name" \
             -no-window -no-audio -no-boot-anim -camera-back none \
             -no-snapshot -wipe-data -memory 2048 -cores 2 \
