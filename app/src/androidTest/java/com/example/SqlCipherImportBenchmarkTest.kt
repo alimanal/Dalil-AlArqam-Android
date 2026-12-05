@@ -30,6 +30,7 @@ import java.security.SecureRandom
 class SqlCipherImportBenchmarkTest {
 
     // [sqlcipher-scale] Includes encrypted sidecar and Keystore recovery instrumentation; retain the marker in CI-triggering commits.
+    // [sqlcipher-scale] Validate real Android Keystore credential persistence and 100k-row SQLCipher import.
 
     @Test
     fun externalSqliteCredentialIsEncryptedAndSurvivesStoreRecreation() {
