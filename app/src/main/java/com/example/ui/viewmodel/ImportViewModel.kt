@@ -69,6 +69,8 @@ data class SpreadsheetImportUiState(
     val mappings: List<SheetColumnMapping> = emptyList(),
     val previewSummary: ImportPreviewSummary? = null,
     val preparedEntries: List<DirectoryEntryEntity> = emptyList(),
+    val stagedSources: List<ImportWorker.SerializableSpreadsheetSource> = emptyList(),
+    val stagedDirectoryPath: String? = null,
     val reimportDiff: ReimportDiffReport? = null,
     val isImporting: Boolean = false,
     val importProgressDone: Int = 0,
@@ -120,6 +122,9 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     private var activeSqliteWorkObserver: Observer<WorkInfo?>? = null
     private var activeSqliteFileForCleanup: File? = null
     private var activeSqliteSecretId: String? = null
+    private var activeSpreadsheetWorkId: UUID? = null
+    private var activeSpreadsheetWorkLiveData: LiveData<WorkInfo?>? = null
+    private var activeSpreadsheetWorkObserver: Observer<WorkInfo?>? = null
 
     private val _sheetState = MutableStateFlow(SpreadsheetImportUiState())
     val sheetState: StateFlow<SpreadsheetImportUiState> = _sheetState.asStateFlow()
@@ -178,6 +183,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         // WorkInfo does not expose inputData. The local journal maps its UUID to staged input
         // metadata and the encrypted one-time secret handle after process recreation.
         viewModelScope.launch(Dispatchers.IO) {
+            restoreSpreadsheetWork()
             val workInfos = runCatching {
                 workManager.getWorkInfosForUniqueWork(ImportWorker.SQLITE_UNIQUE_WORK_NAME).get()
             }.getOrDefault(emptyList())
@@ -424,6 +430,15 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private suspend fun processSpreadsheetUris(uris: List<Uri>) {
+        _sheetState.value.stagedDirectoryPath?.let { oldPath ->
+            runCatching { File(oldPath).deleteRecursively() }
+        }
+        val stagingDirectory = File(
+            app.noBackupFilesDir,
+            "spreadsheet-import-staging/${UUID.randomUUID()}"
+        )
+        check(stagingDirectory.mkdirs()) { "تعذر إنشاء مساحة مرحلية آمنة لملفات الاستيراد." }
+        val stagedSources = mutableListOf<ImportWorker.SerializableSpreadsheetSource>()
         _sheetState.value = SpreadsheetImportUiState(isLoading = true)
         val combinedSheets = mutableListOf<ParsedSheetTable>()
         val usedTypes = mutableListOf<ImportSourceType>()
@@ -463,6 +478,16 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                             sheet.copy(name = (index + 1).toString() + " • " + fileName + " • " + sheet.name)
                         )
                     }
+                    val stagedFile = File(stagingDirectory, "${index + 1}.source")
+                    tempFile.copyTo(stagedFile, overwrite = true)
+                    stagedSources.add(
+                        ImportWorker.SerializableSpreadsheetSource(
+                            order = index + 1,
+                            fileName = fileName,
+                            sourceType = detectedType.name,
+                            filePath = stagedFile.absolutePath
+                        )
+                    )
                     usedTypes.add(detectedType)
                     logicalHashes.add(SpreadsheetImporter.computeContentHash(parsed))
                     rawHashes.add(ImportEngine.sha256(tempFile))
@@ -479,6 +504,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             }
 
             if (combinedSheets.isEmpty()) {
+                stagingDirectory.deleteRecursively()
                 _sheetState.value = SpreadsheetImportUiState(
                     errorMessage = if (skippedFiles.isEmpty()) {
                         "لم يتم العثور على صفوف أو أوراق عمل صالحة داخل الملفات المحددة."
@@ -527,14 +553,18 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 sourceType = sourceType,
                 sheets = combinedSheets,
                 mappings = mappings,
+                stagedSources = stagedSources,
+                stagedDirectoryPath = stagingDirectory.absolutePath,
                 infoMessage = skippedMessage
             )
         } catch (cancelled: CancellationException) {
+            stagingDirectory.deleteRecursively()
             _sheetState.value = SpreadsheetImportUiState(
                 errorMessage = "أُلغيت قراءة الملفات قبل اكتمالها."
             )
             throw cancelled
         } catch (error: Exception) {
+            stagingDirectory.deleteRecursively()
             _sheetState.value = SpreadsheetImportUiState(
                 errorMessage = "فشل تحليل الملفات: " + (error.message ?: "خطأ غير متوقع")
             )
@@ -648,47 +678,78 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         val s = _sheetState.value
         val sourceType = s.sourceType ?: return
         val fileName = s.fileName ?: return
-        if (s.preparedEntries.isEmpty()) return
+        if (s.stagedSources.isEmpty() || s.stagedDirectoryPath.isNullOrBlank()) {
+            _sheetState.value = s.copy(errorMessage = "ملفات الاستيراد المرحلية غير موجودة؛ أعد اختيار الملفات.")
+            return
+        }
 
-        cancelFlag = AtomicBoolean(false)
-        activeImportJob = viewModelScope.launch(Dispatchers.IO) {
-            _sheetState.value = _sheetState.value.copy(
-                isImporting = true,
-                importProgressDone = 0,
-                importProgressTotal = s.preparedEntries.size,
-                errorMessage = null
-            )
+        viewModelScope.launch(Dispatchers.IO) {
+            var transferredToWorker = false
             try {
-                val result = importEngine.commitImportTransaction(
-                    fileName = fileName,
-                    fileUriHash = s.fileUriHash,
-                    contentHash = s.contentHash,
-                    sourceType = sourceType,
-                    sheetOrTableCount = s.previewSummary?.sheetOrTableCount ?: s.sheets.size,
-                    preparedEntries = s.preparedEntries,
-                    cancelFlag = cancelFlag,
-                    onProgress = { done, total ->
+                val existing = workManager.getWorkInfosForUniqueWork(
+                    ImportWorker.SPREADSHEET_UNIQUE_WORK_NAME
+                ).get()
+                currentCoroutineContext().ensureActive()
+                if (existing.any { !it.state.isFinished }) {
+                    throw IllegalStateException("توجد مهمة استيراد ملفات جداول تعمل بالفعل؛ انتظر اكتمالها أو ألغها.")
+                }
+                val directory = File(s.stagedDirectoryPath)
+                check(directory.isDirectory) { "مجلد الملفات المرحلية غير موجود." }
+                val inputFile = if (sourceType == ImportSourceType.BATCH) {
+                    val manifest = File(directory, "manifest.json")
+                    manifest.writeText(
+                        ImportWorker.encodeSpreadsheetBatchManifest(s.stagedSources),
+                        Charsets.UTF_8
+                    )
+                    manifest
+                } else {
+                    File(s.stagedSources.single().filePath)
+                }
+                check(inputFile.isFile) { "ملف المصدر المرحلي غير موجود." }
+                val region = prefs.preferencesFlow.first().defaultRegionCode
+                val input = workDataOf(
+                    ImportWorker.KEY_TEMP_FILE_PATH to inputFile.absolutePath,
+                    ImportWorker.KEY_FILE_NAME to fileName,
+                    ImportWorker.KEY_URI_HASH to s.fileUriHash,
+                    ImportWorker.KEY_CONTENT_HASH to s.contentHash,
+                    ImportWorker.KEY_SOURCE_TYPE to sourceType.name,
+                    ImportWorker.KEY_DEFAULT_REGION to region,
+                    ImportWorker.KEY_MAPPINGS_JSON to ImportWorker.encodeMappings(s.mappings)
+                )
+                val request = OneTimeWorkRequestBuilder<ImportWorker>()
+                    .setInputData(input)
+                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                    .addTag(ImportWorker.TAG)
+                    .addTag(ImportWorker.SPREADSHEET_TAG)
+                    .build()
+                currentCoroutineContext().ensureActive()
+                val operation = workManager.enqueueUniqueWork(
+                    ImportWorker.SPREADSHEET_UNIQUE_WORK_NAME,
+                    ExistingWorkPolicy.KEEP,
+                    request
+                )
+                activeSpreadsheetWorkId = request.id
+                transferredToWorker = true
+                withContext(Dispatchers.Main.immediate) {
+                    _sheetState.value = s.copy(
+                        isImporting = true,
+                        importProgressDone = 0,
+                        importProgressTotal = s.preparedEntries.size,
+                        errorMessage = null,
+                        infoMessage = "بدأ الاستيراد في الخلفية؛ سيستمر عند مغادرة التطبيق."
+                    )
+                    observeSpreadsheetWork(request.id)
+                }
+                operation.result.get()
+            } catch (error: Throwable) {
+                if (!transferredToWorker) {
+                    withContext(Dispatchers.Main.immediate) {
                         _sheetState.value = _sheetState.value.copy(
-                            importProgressDone = done,
-                            importProgressTotal = total
+                            isImporting = false,
+                            errorMessage = "تعذر بدء الاستيراد في الخلفية: ${error.message}"
                         )
                     }
-                )
-                _sheetState.value = _sheetState.value.copy(
-                    isImporting = false,
-                    executionResult = result,
-                    infoMessage = "تم استيراد ${result.insertedCount} سجل بنجاح داخل المعاملة الآمنة."
-                )
-            } catch (_: CancellationException) {
-                _sheetState.value = _sheetState.value.copy(
-                    isImporting = false,
-                    infoMessage = "تم إلغاء الاستيراد والتراجع الكامل عن كافة التغييرات دون ترك أي بيانات جزئية."
-                )
-            } catch (e: Exception) {
-                _sheetState.value = _sheetState.value.copy(
-                    isImporting = false,
-                    errorMessage = "فشل حفظ البيانات (تم التراجع التلقائي): ${e.message}"
-                )
+                }
             }
         }
     }
@@ -741,6 +802,17 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun resetSpreadsheetImport() {
+        val workId = activeSpreadsheetWorkId
+        if (workId != null) {
+            workManager.cancelWorkById(workId)
+            _sheetState.value = _sheetState.value.copy(
+                infoMessage = "طلبنا إلغاء الاستيراد؛ سيُنظف العامل الملفات المرحلية بعد تأكيد الإلغاء."
+            )
+            return
+        }
+        _sheetState.value.stagedDirectoryPath?.let { path ->
+            viewModelScope.launch(Dispatchers.IO) { runCatching { File(path).deleteRecursively() } }
+        }
         _sheetState.value = SpreadsheetImportUiState()
     }
 
