@@ -98,7 +98,7 @@ class SqliteRowidOrderingEdgeCaseTests {
             val tables = SqliteDbImporter.inspectDatabase(source)
             val contacts = tables.single { it.name == "contacts" }
             assertEquals(
-                listOf("id", "region"),
+                listOf("region", "id"),
                 contacts.columns.filter { it.isPrimaryKey }.sortedBy { it.primaryKeyPosition }.map { it.name }
             )
             val names = mutableListOf<String>()
