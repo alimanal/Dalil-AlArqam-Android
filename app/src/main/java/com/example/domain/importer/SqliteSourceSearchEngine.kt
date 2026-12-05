@@ -293,6 +293,7 @@ object SqliteSourceSearchEngine {
     ): SourceValueSearchResult {
         require(limit in 1..500) { "حد البحث يجب أن يكون بين 1 و 500" }
         require(sidecarFile.isFile && sidecarFile.canRead()) { "فهرس الأسماء المساعد غير موجود." }
+        System.loadLibrary("sqlcipher")
         val normalizedQuery = ArabicNormalizer.normalize(queryText)
         if (normalizedQuery.isEmpty()) return SourceValueSearchResult(emptyList(), emptyList(), true)
         val condensedQuery = ArabicNormalizer.condense(normalizedQuery)
@@ -734,6 +735,8 @@ object SqliteSourceSearchEngine {
             aggregationFile.delete()
             File(aggregationFile.parentFile, aggregationFile.name + "-wal").delete()
             File(aggregationFile.parentFile, aggregationFile.name + "-shm").delete()
+            File(aggregationFile.parentFile, aggregationFile.name + "-journal").delete()
+            aggregationKey.fill(0)
         }
     }
 
