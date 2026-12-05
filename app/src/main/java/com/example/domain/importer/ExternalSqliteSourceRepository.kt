@@ -2,7 +2,7 @@ package com.example.domain.importer
 
 import android.content.ContentResolver
 import android.content.Context
-import android.database.sqlite.SQLiteDatabase
+import net.zetetic.database.sqlcipher.SQLiteDatabase as CipherSQLiteDatabase
 import androidx.work.Data
 import androidx.work.BackoffPolicy
 import androidx.work.ExistingWorkPolicy
@@ -36,6 +36,9 @@ class ExternalSqliteSourceRepository(
     private val store = SqliteSourceFileStore(contentResolver, filesDir)
     private val dao get() = database.externalSqliteSourceDao()
     private val unlockedPassphrases = ConcurrentHashMap<Long, String>()
+    private val sidecarKeyStore by lazy {
+        ExternalSqliteSidecarKeyStore(File(filesDir, "sqlite-source-index-keys"))
+    }
 
     data class Registration(
         val source: ExternalSqliteSourceEntity,
@@ -471,6 +474,8 @@ class ExternalSqliteSourceRepository(
         }
         deleteAuxiliarySidecar(auxiliaryIndexFile(id))
         deleteAuxiliarySidecar(nameAuxiliaryIndexFile(id))
+        sidecarKeyStore.deleteKey("$id-phone")
+        sidecarKeyStore.deleteKey("$id-names")
         dao.deleteById(id)
     }
 
@@ -589,7 +594,7 @@ class ExternalSqliteSourceRepository(
                 )
                 val totalRows = scanner.totalRows
                 dao.updateIndexingProgress(sourceId, checkpoint ?: 0L, totalRows)
-                SQLiteDatabase.openOrCreateDatabase(sidecar, null).use { indexDb ->
+                CipherSQLiteDatabase.openOrCreateDatabase(sidecar, ensureSidecarKey(sourceId, "phone", sidecar), null, null).use { indexDb ->
                 configureAuxiliaryIndexWriter(indexDb)
                 // Keep ingestion clustered by the monotonically increasing scan key.
                 // Build the phone B-tree once after ingestion instead of updating it per row.
@@ -725,7 +730,7 @@ class ExternalSqliteSourceRepository(
             ).use { scanner ->
                 val totalRows = scanner.totalRows
                 dao.updateNameIndexProgress(sourceId, checkpoint ?: 0L, totalRows)
-                SQLiteDatabase.openOrCreateDatabase(sidecar, null).use { indexDb ->
+                CipherSQLiteDatabase.openOrCreateDatabase(sidecar, ensureSidecarKey(sourceId, "names", sidecar), null, null).use { indexDb ->
                     configureAuxiliaryIndexWriter(indexDb)
                     indexDb.execSQL(
                         "CREATE TABLE IF NOT EXISTS name_row_index (" +
@@ -883,11 +888,43 @@ class ExternalSqliteSourceRepository(
         }
     }
 
+    private fun ensureSidecarKey(sourceId: Long, purpose: String, file: File): ByteArray {
+        require(purpose == "phone" || purpose == "names")
+        val keyId = "$sourceId-$purpose"
+        val existing = sidecarKeyStore.getKeyOrNull(keyId)
+        if (file.isFile && ExternalSqliteSidecarKeyStore.isPlaintextSqlite(file)) {
+            deleteAuxiliarySidecar(file)
+            if (existing != null) sidecarKeyStore.deleteKey(keyId)
+        } else if (file.exists() && existing == null) {
+            throw IllegalStateException(
+                "ملف الفهرس موجود دون مفتاحه المحمي؛ أُوقف الوصول إليه منعاً لفقد البيانات."
+            )
+        }
+        return sidecarKeyStore.getOrCreateKey(keyId)
+    }
+
+    private fun readSidecarKey(file: File): ByteArray? {
+        val sourceId = file.name.substringBefore('-').substringBefore('.').toLongOrNull() ?: return null
+        val purpose = if (file.name.endsWith("-names.sqlite")) "names" else "phone"
+        return runCatching { sidecarKeyStore.getKeyOrNull("$sourceId-$purpose") }.getOrNull()
+    }
+
+    private fun openSidecarDatabase(file: File, readOnly: Boolean): CipherSQLiteDatabase {
+        val key = readSidecarKey(file)
+            ?: throw IllegalStateException("مفتاح الفهرس المشفر غير متاح؛ أعد بناء الفهرس.")
+        System.loadLibrary("sqlcipher")
+        return if (readOnly) {
+            CipherSQLiteDatabase.openDatabase(
+                file.absolutePath, key, null,
+                CipherSQLiteDatabase.OPEN_READONLY or CipherSQLiteDatabase.NO_LOCALIZED_COLLATORS, null
+            )
+        } else {
+            CipherSQLiteDatabase.openOrCreateDatabase(file, key, null, null)
+        }
+    }
+
     private fun nameSidecarHasSchema(file: File): Boolean = runCatching {
-        SQLiteDatabase.openDatabase(
-            file.absolutePath, null,
-            SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
-        ).use { db ->
+        openSidecarDatabase(file, readOnly = true).use { db ->
             val schemaVersion = db.rawQuery(
                 "SELECT schema_version FROM index_meta WHERE id = 1", null
             ).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else -1 }
@@ -923,10 +960,7 @@ class ExternalSqliteSourceRepository(
      * delete it during resume; require both final B-trees only before exposing search results.
      */
     private fun nameSidecarHasLookupIndexes(file: File): Boolean = runCatching {
-        SQLiteDatabase.openDatabase(
-            file.absolutePath, null,
-            SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
-        ).use { db ->
+        openSidecarDatabase(file, readOnly = true).use { db ->
             val names = mutableSetOf<String>()
             db.rawQuery("PRAGMA index_list(name_row_index)", null).use { cursor ->
                 val index = cursor.getColumnIndex("name")
@@ -975,7 +1009,7 @@ class ExternalSqliteSourceRepository(
         }
     }
 
-    private fun configureAuxiliaryIndexWriter(indexDb: SQLiteDatabase) {
+    private fun configureAuxiliaryIndexWriter(indexDb: CipherSQLiteDatabase) {
         // The sidecar is a rebuildable cache. WAL + NORMAL keeps transactions atomic while
         // avoiding a full synchronous flush for every 20k-row checkpoint.
         listOf(
@@ -1018,10 +1052,7 @@ class ExternalSqliteSourceRepository(
     }
 
     private fun sidecarHasSourceKey(file: File): Boolean = runCatching {
-        SQLiteDatabase.openDatabase(
-            file.absolutePath, null,
-            SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
-        ).use { db ->
+        openSidecarDatabase(file, readOnly = true).use { db ->
             var hasPhone = false
             var hasSourceKey = false
             var sourceRowIdIsPrimaryKey = false
@@ -1049,10 +1080,7 @@ class ExternalSqliteSourceRepository(
 
     /** The final phone lookup B-tree is separate from the schema check to preserve resume. */
     private fun sidecarHasLookupIndex(file: File): Boolean = runCatching {
-        SQLiteDatabase.openDatabase(
-            file.absolutePath, null,
-            SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
-        ).use { db ->
+        openSidecarDatabase(file, readOnly = true).use { db ->
             db.rawQuery("PRAGMA index_list(phone_row_index)", null).use { cursor ->
                 val index = cursor.getColumnIndex("name")
                 var found = false
