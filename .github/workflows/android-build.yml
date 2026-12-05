@@ -121,7 +121,7 @@ jobs:
         timeout-minutes: 45
         env:
           DALEEL_SQLITE_BENCHMARK_ROWS: '20000000'
-          DALEEL_SQLITE_IMPORT_BENCHMARK_ROWS: '2000000'
+          DALEEL_SQLITE_IMPORT_BENCHMARK_ROWS: '5000000'
         shell: bash
         run: |
           set -euo pipefail
