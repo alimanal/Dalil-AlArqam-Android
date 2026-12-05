@@ -147,7 +147,7 @@ class SqlCipherImportBenchmarkTest {
             val key = keyStore.getOrCreateKey("$testId-phone")
             assertEquals(32, key.size)
             CipherSQLiteDatabase.openOrCreateDatabase(sidecar, key, null, null).use { db ->
-                db.execSQL("PRAGMA journal_mode=WAL")
+                db.rawQuery("PRAGMA journal_mode=WAL", null).use { cursor -> while (cursor.moveToNext()) Unit }
                 db.execSQL("CREATE TABLE private_index (phone TEXT NOT NULL, source_rowid INTEGER NOT NULL)")
                 db.execSQL(
                     "INSERT INTO private_index(phone, source_rowid) VALUES (?, ?)",
@@ -155,7 +155,16 @@ class SqlCipherImportBenchmarkTest {
                 )
             }
 
-            val header = sidecar.inputStream().use { input -> ByteArray(16).also { input.read(it) } }
+            val header = sidecar.inputStream().use { input ->
+                ByteArray(16).also { bytes ->
+                    var offset = 0
+                    while (offset < bytes.size) {
+                        val read = input.read(bytes, offset, bytes.size - offset)
+                        if (read < 0) break
+                        offset += read
+                    }
+                }
+            }
             assertFalse(
                 "External sidecar must not expose a plaintext SQLite header.",
                 String(header, Charsets.US_ASCII).startsWith("SQLite format 3")
@@ -171,7 +180,7 @@ class SqlCipherImportBenchmarkTest {
                 keyDirectory,
                 AndroidKeystoreSealer("daleel_test_sidecar_keystore_v1")
             ).getKeyOrNull("$testId-phone")
-            assertArrayEquals(key, restoredKey)
+            assertArrayEquals(key, requireNotNull(restoredKey))
             CipherSQLiteDatabase.openDatabase(
                 sidecar.absolutePath, requireNotNull(restoredKey), null,
                 CipherSQLiteDatabase.OPEN_READONLY, null
