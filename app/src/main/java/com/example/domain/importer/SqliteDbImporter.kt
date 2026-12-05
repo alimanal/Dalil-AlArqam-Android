@@ -433,7 +433,7 @@ object SqliteDbImporter {
             // suspending, so the consumer can safely retain the delivered list.
             var batch = ArrayList<ParsedContactCandidate>(batchSize)
             var lastSourceKey: Long? = startAfterSourceKey
-            var lastSourceCursorToken: String? = startAfterSourceCursorToken
+            var lastSourceCursorToken: String? = if (useJoinedKeyset) startAfterSourceCursorToken else null
             suspend fun flushBatch() {
                 val ready = batch
                 batch = ArrayList(batchSize)
