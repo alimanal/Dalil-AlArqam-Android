@@ -39,7 +39,7 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          packages: 'platform-tools emulator platforms;android-36 build-tools;36.0.0 system-images;android-35;google_apis;x86_64'
+          packages: 'platform-tools emulator platforms;android-36 build-tools;36.0.0 system-images;android-36;google_apis;x86_64'
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -176,8 +176,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          avd_name="daleel-sqlcipher-api35"
-          system_image="system-images;android-35;google_apis;x86_64"
+          avd_name="daleel-sqlcipher-api36"
+          system_image="system-images;android-36;google_apis;x86_64"
           # Keep AVD creation and emulator lookup on the exact same explicit directory.
           export ANDROID_AVD_HOME="$HOME/.android/avd"
           mkdir -p "$ANDROID_AVD_HOME"
