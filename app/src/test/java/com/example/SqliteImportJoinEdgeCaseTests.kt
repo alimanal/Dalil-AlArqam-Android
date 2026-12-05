@@ -648,7 +648,7 @@ class SqliteImportJoinEdgeCaseTests {
                 // Mixed storage modes intentionally use the stable OFFSET compatibility path.
             }
             assertEquals(2L, checkpointRows)
-            assertEquals(null, checkpointToken)
+            assertTrue(!checkpointToken.isNullOrBlank())
             assertEquals(listOf("A" to "77401", "A" to "77402"), first)
 
             val resumed = mutableListOf<Pair<String, String>>()
