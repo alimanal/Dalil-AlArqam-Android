@@ -919,6 +919,7 @@ class ExternalSqliteSourceRepository(
     private fun ensureSidecarKey(sourceId: Long, purpose: String, file: File): ByteArray {
         require(purpose == "phone" || purpose == "names")
         migrateLegacySidecar(file, sourceId, purpose)
+        System.loadLibrary("sqlcipher")
         return sidecarKeyStore.getOrCreateKey("$sourceId-$purpose")
     }
 
