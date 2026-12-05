@@ -330,13 +330,6 @@ class ImportWorker(
         val filePath: String
     )
 
-    internal fun decodeSpreadsheetBatchManifest(encoded: String): SerializableSpreadsheetBatchManifest =
-        Json.decodeFromString(encoded)
-
-    internal fun encodeSpreadsheetBatchManifest(
-        files: List<SerializableSpreadsheetSource>
-    ): String = Json.encodeToString(SerializableSpreadsheetBatchManifest(files))
-
     @Serializable
     data class SerializableSheetMapping(
         val sheetOrTableName: String,
@@ -374,6 +367,13 @@ class ImportWorker(
     }
 
     companion object {
+        internal fun decodeSpreadsheetBatchManifest(encoded: String): SerializableSpreadsheetBatchManifest =
+            Json.decodeFromString(encoded)
+
+        internal fun encodeSpreadsheetBatchManifest(
+            files: List<SerializableSpreadsheetSource>
+        ): String = Json.encodeToString(SerializableSpreadsheetBatchManifest(files))
+
         /**
          * Keeps progress indeterminate when the user skips preview. A positive total is supplied
          * only by an explicitly requested preview; negative legacy/missing values mean unknown.
