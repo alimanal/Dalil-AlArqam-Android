@@ -24,9 +24,9 @@ class ExternalSqliteSidecarKeyStore(
     }
 
     @Synchronized
-    fun getOrCreateKey(sourceId: Long): ByteArray {
-        require(sourceId > 0L)
-        val file = keyFile(sourceId)
+    fun getOrCreateKey(keyId: String): ByteArray {
+        require(keyId.matches(Regex("[0-9]+-(phone|names)")))
+        val file = keyFile(keyId)
         if (file.isFile) return readKey(file)
 
         val rawKey = ByteArray(KEY_BYTES).also(random::nextBytes)
@@ -49,16 +49,16 @@ class ExternalSqliteSidecarKeyStore(
     }
 
     @Synchronized
-    fun getKeyOrNull(sourceId: Long): ByteArray? {
-        require(sourceId > 0L)
-        val file = keyFile(sourceId)
+    fun getKeyOrNull(keyId: String): ByteArray? {
+        require(keyId.matches(Regex("[0-9]+-(phone|names)")))
+        val file = keyFile(keyId)
         return if (file.isFile) readKey(file) else null
     }
 
     @Synchronized
-    fun deleteKey(sourceId: Long) {
-        require(sourceId > 0L)
-        val file = keyFile(sourceId)
+    fun deleteKey(keyId: String) {
+        require(keyId.matches(Regex("[0-9]+-(phone|names)")))
+        val file = keyFile(keyId)
         if (file.exists()) check(file.delete()) { "تعذر حذف مفتاح فهرس قاعدة البيانات." }
         File(directory, "${file.name}.part").delete()
     }
@@ -70,7 +70,7 @@ class ExternalSqliteSidecarKeyStore(
         return key
     }
 
-    private fun keyFile(sourceId: Long) = File(directory, "$sourceId.key")
+    private fun keyFile(keyId: String) = File(directory, "$keyId.key")
 
     companion object {
         private const val KEY_BYTES = 32
