@@ -129,16 +129,9 @@ jobs:
           sudo apt-get install --no-install-recommends -y libpulse0
           qemu_bin="$ANDROID_HOME/emulator/qemu/linux-x86_64/qemu-system-x86_64"
           test -x "$qemu_bin"
-          # Android Emulator packages can place Qt runtime libraries in version-specific
-          # subdirectories. Add every directory that actually contains a shared library.
-          mapfile -t emulator_lib_dirs < <(find "$ANDROID_HOME/emulator" -type f \( -name '*.so' -o -name '*.so.*' \) -printf '%h\n' | sort -u)
-          # Emulator releases ship private .so dependencies in nested SDK directories.
-          # Discover every directory containing a shared library instead of guessing paths.
-          emulator_libs="$(find "$ANDROID_HOME/emulator" -type f -name '*.so*' -printf '%h\\n' | sort -u | paste -sd:)"
+          # Resolve the SDK's private Qt/QEMU libraries from their actual locations.
+          emulator_libs="$(find "$ANDROID_HOME/emulator" -type f -name '*.so*' -printf '%h\n' | sort -u | paste -sd:)"
           test -n "$emulator_libs"
-          for lib_dir in "${emulator_lib_dirs[@]}"; do
-            emulator_libs="$lib_dir:$emulator_libs"
-          done
           missing="$(LD_LIBRARY_PATH="$emulator_libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd "$qemu_bin" | awk '/not found/{print $1}')"
           if [ -n "$missing" ]; then
             echo "Android Emulator QEMU still has missing host libraries:"
