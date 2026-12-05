@@ -745,6 +745,10 @@ class ExternalSqliteSourceRepository(
             dao.updateIndexingState(sourceId, "AUXILIARY_READY", checkpoint, checkpointKey, null)
             val completedTotal = dao.getById(sourceId)?.indexingProgressTotal ?: (checkpoint ?: 0L)
             dao.updateIndexingProgress(sourceId, completedTotal, completedTotal)
+        } catch (error: CancellationException) {
+            // A system/user stop is not an indexing failure. Keep the durable sidecar
+            // checkpoint and leave the state resumable without displaying a false error.
+            throw error
         } catch (error: Throwable) {
             dao.updateIndexingState(sourceId, "AUXILIARY_FAILED", checkpoint, checkpointKey, error.message?.take(500))
             throw error
@@ -937,6 +941,10 @@ class ExternalSqliteSourceRepository(
             dao.updateNameIndexState(sourceId, "READY", checkpoint, checkpointKey, null)
             val completedTotal = dao.getById(sourceId)?.nameIndexingProgressTotal ?: (checkpoint ?: 0L)
             dao.updateNameIndexProgress(sourceId, completedTotal, completedTotal)
+        } catch (error: CancellationException) {
+            // Preserve the committed name-sidecar checkpoint on WorkManager cancellation.
+            // Cancellation is resumable control flow, not a failed indexing attempt.
+            throw error
         } catch (error: Throwable) {
             dao.updateNameIndexState(
                 sourceId, "FAILED", checkpoint, checkpointKey,
