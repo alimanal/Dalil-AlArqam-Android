@@ -92,6 +92,86 @@ class SqliteImportJoinEdgeCaseTests {
     }
 
     @Test
+    fun withoutRowIdOneToManyResumesWithCompositeParentAndChildKeys() = runBlocking {
+        val directory = Files.createTempDirectory("daleel-without-rowid-one-to-many").toFile()
+        try {
+            val source = File(directory, "source.sqlite")
+            SQLiteDatabase.openOrCreateDatabase(source, null).use { db ->
+                db.execSQL(
+                    "CREATE TABLE people (" +
+                        "region TEXT NOT NULL, person_id INTEGER NOT NULL, name TEXT NOT NULL, " +
+                        "PRIMARY KEY(region, person_id)) WITHOUT ROWID"
+                )
+                db.execSQL(
+                    "CREATE TABLE phones (" +
+                        "person_id INTEGER NOT NULL, phone_code TEXT NOT NULL, phone TEXT NOT NULL, " +
+                        "PRIMARY KEY(person_id, phone_code)) WITHOUT ROWID"
+                )
+                db.execSQL(
+                    "INSERT INTO people VALUES " +
+                        "('A', 1, 'A'), ('B', 1, 'B'), ('C', 2, 'C'), ('D', 3, 'D')"
+                )
+                db.execSQL(
+                    "INSERT INTO phones VALUES " +
+                        "(1, '01', '77201'), (1, '02', '77202'), (2, '01', '77203')"
+                )
+            }
+            val tables = SqliteDbImporter.inspectDatabase(source)
+            val mapping = SqliteMappingConfig(
+                joinMode = SqliteJoinMode.ONE_TO_MANY,
+                namesTable = "people",
+                nameColumn = "name",
+                namesJoinKeyColumn = "person_id",
+                phonesTable = "phones",
+                phoneColumns = listOf("phone"),
+                phonesJoinKeyColumn = "person_id"
+            )
+            val first = mutableListOf<Pair<String, String>>()
+            var checkpointRows = 0L
+            var checkpointToken: String? = null
+            try {
+                SqliteDbImporter.forEachCandidateBatch(
+                    file = source, tables = tables, config = mapping, batchSize = 2,
+                    onBatchScannedRows = { checkpointRows = it },
+                    onBatchSourceCursorToken = { checkpointToken = it }
+                ) { batch ->
+                    first += batch.map { it.rawName to it.rawPhone }
+                    throw StopAfterBatch()
+                }
+            } catch (_: StopAfterBatch) {
+                // Stop after both phone rows for the first parent.
+            }
+            assertEquals(2L, checkpointRows)
+            assertEquals(
+                listOf(
+                    "CAST(X'41' AS TEXT)", "1", "1", "CAST(X'3032' AS TEXT)"
+                ),
+                com.example.domain.importer.SqlitePrimaryKeyCursorToken.decodeSqlLiterals(
+                    checkpointToken, 4
+                )
+            )
+            assertEquals(listOf("A" to "77201", "A" to "77202"), first)
+
+            val resumed = mutableListOf<Pair<String, String>>()
+            SqliteDbImporter.forEachCandidateBatch(
+                file = source, tables = tables, config = mapping, batchSize = 2,
+                startAfterSourceRows = checkpointRows,
+                startAfterSourceCursorToken = checkpointToken
+            ) { batch -> resumed += batch.map { it.rawName to it.rawPhone } }
+
+            val expected = listOf(
+                "A" to "77201", "A" to "77202",
+                "B" to "77201", "B" to "77202",
+                "C" to "77203", "D" to ""
+            )
+            assertEquals(expected.drop(2), resumed)
+            assertEquals(expected, first + resumed)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun oneToManyKeepsNameWhenParentHasNoPhoneRows() = runBlocking {
         val directory = Files.createTempDirectory("daleel-one-to-many-orphan").toFile()
         try {
