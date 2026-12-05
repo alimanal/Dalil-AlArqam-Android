@@ -584,9 +584,10 @@ class ExternalSqliteSourceRepository(
         // A checkpoint is valid only when the sidecar exists and has the current key schema.
         // Older sidecars contained only rowid; rebuild them rather than mixing incompatible keys.
         if (sidecar.isFile && !sidecarHasSourceKey(sidecar)) {
-            check(sidecar.delete()) { "تعذر استبدال مخطط الفهرس المساعد القديم." }
-            File(sidecar.parentFile, sidecar.name + "-wal").delete()
-            File(sidecar.parentFile, sidecar.name + "-shm").delete()
+            if (!ExternalSqliteSidecarKeyStore.isPlaintextSqlite(sidecar) && readSidecarKey(sidecar) == null) {
+                throw IllegalStateException("ملف الفهرس موجود ومفتاحه غير متاح؛ أُوقف الحذف التلقائي.")
+            }
+            deleteAuxiliarySidecar(sidecar)
         }
         var checkpoint = checkpointForExistingIndex(sidecar.isFile, source.lastIndexedRowId)
         var checkpointKey = if (checkpoint == null) null else source.lastIndexedKey
@@ -725,6 +726,9 @@ class ExternalSqliteSourceRepository(
         check(directory.isDirectory || directory.mkdirs()) { "تعذر إنشاء مجلد فهرس الأسماء." }
 
         if (sidecar.isFile && !nameSidecarHasSchema(sidecar)) {
+            if (!ExternalSqliteSidecarKeyStore.isPlaintextSqlite(sidecar) && readSidecarKey(sidecar) == null) {
+                throw IllegalStateException("ملف فهرس الأسماء موجود ومفتاحه غير متاح؛ أُوقف الحذف التلقائي.")
+            }
             deleteAuxiliarySidecar(sidecar)
         }
         var checkpoint = checkpointForExistingIndex(sidecar.isFile, source.nameLastIndexedRowId)
