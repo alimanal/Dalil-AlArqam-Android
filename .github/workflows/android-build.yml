@@ -1,12 +1,24 @@
-
 name: Build Dalil Al-Arqam Android APK
+# SQLCipher instrumentation scale gate: opt-in via [sqlcipher-scale] commit marker.
 
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
+      - 'test/**'
     paths:
-      - '*.zip'
+      - 'app/**'
+      - 'gradle/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle.properties'
+      - 'docs/**'
       - '.github/workflows/android-build.yml'
+
+concurrency:
+  group: android-build-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -14,99 +26,360 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
-
     steps:
-      - name: Checkout
+      - name: Checkout repository source
         uses: actions/checkout@v4
 
-      - name: Setup Java
-        uses: actions/setup-java@v4
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK
+      - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+          packages: 'platform-tools emulator platforms;android-36 build-tools;36.0.0 system-images;android-36;google_apis;x86_64'
 
-      - name: Setup Gradle 9.3.1
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.3.1'
 
-      - name: Extract and inspect project
-        id: inspect
+      - name: Verify checked-out Android project
         shell: bash
         run: |
           set -euo pipefail
+          test -f settings.gradle.kts
+          test -f app/build.gradle.kts
+          test -f gradle/wrapper/gradle-wrapper.properties
+          echo "Building repository source at $GITHUB_SHA"
+          grep -E '^distributionUrl=' gradle/wrapper/gradle-wrapper.properties
+          gradle --version
 
-          ZIP_FILE=$(find . -maxdepth 1 -name '*.zip' -type f -print -quit)
-          test -n "$ZIP_FILE"
+      - name: Restore stable debug signing key
+        uses: actions/cache@v4
+        with:
+          path: debug.keystore
+          key: dalil-al-arqam-debug-signing-v1
 
-          mkdir -p "$RUNNER_TEMP/dalil-project"
-          unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/dalil-project"
-
-          SETTINGS=$(find "$RUNNER_TEMP/dalil-project" \
-            -type f \( -name settings.gradle -o -name settings.gradle.kts \) \
-            -not -path '*/.gradle/*' -print -quit)
-
-          if [ -z "$SETTINGS" ]; then
-            echo "Android Gradle project not found."
-            exit 1
-          fi
-
-          PROJECT_DIR=$(dirname "$SETTINGS")
-
-          if [ ! -f "$PROJECT_DIR/build.gradle" ] && \
-             [ ! -f "$PROJECT_DIR/build.gradle.kts" ]; then
-            echo "Root build.gradle not found."
-            exit 1
-          fi
-
-          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-          echo "Detected project: $PROJECT_DIR"
-
-      - name: Generate debug keystore
-        env:
-          PROJECT_DIR: ${{ steps.inspect.outputs.project_dir }}
+      - name: Create or reuse stable debug signing key
+        shell: bash
         run: |
           set -euo pipefail
-
-          if [ ! -f "$PROJECT_DIR/debug.keystore" ]; then
+          if [ ! -s debug.keystore ] && [ -f dec-2-2026-4-37-01-am.zip ]; then
+            zip_entry="$(unzip -Z1 dec-2-2026-4-37-01-am.zip | grep -E '(^|/)debug[.]keystore$' | head -n 1 || true)"
+            if [ -n "$zip_entry" ]; then
+              unzip -p dec-2-2026-4-37-01-am.zip "$zip_entry" > debug.keystore
+              if ! keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null 2>&1; then
+                rm -f debug.keystore
+              fi
+            fi
+          fi
+          if [ ! -s debug.keystore ]; then
             keytool -genkeypair -v \
-              -keystore "$PROJECT_DIR/debug.keystore" \
+              -keystore "$GITHUB_WORKSPACE/debug.keystore" \
               -storepass android \
               -alias androiddebugkey \
               -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
+              -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
+          keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null
+          echo "Stable debug signing key is ready; release signing credentials are not used."
 
-          test -f "$PROJECT_DIR/debug.keystore"
-          echo "Debug keystore is ready."
+      - name: Restore Robolectric Android 15 runtime
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented/15-robolectric-13954326-i7
+          key: robolectric-android-15-4.16.1-13954326-i7
 
-      - name: Build APK
-        env:
-          PROJECT_DIR: ${{ steps.inspect.outputs.project_dir }}
+      - name: Prepare Robolectric Android 15 runtime
+        shell: bash
         run: |
           set -euo pipefail
-          cd "$PROJECT_DIR"
+          version="15-robolectric-13954326-i7"
+          directory="$HOME/.m2/repository/org/robolectric/android-all-instrumented/$version"
+          jar="$directory/android-all-instrumented-$version.jar"
+          mkdir -p "$directory"
+          if [ ! -s "$jar" ]; then
+            curl --fail --location --retry 5 --retry-all-errors --retry-delay 2 \
+              --connect-timeout 30 \
+              "https://maven-central.storage-download.googleapis.com/maven2/org/robolectric/android-all-instrumented/$version/android-all-instrumented-$version.jar" \
+              --output "$jar"
+          fi
+          test -s "$jar"
+          echo "Robolectric Android 15 runtime is ready."
 
-          if [ -f gradlew ]; then
-            chmod +x gradlew
-            ./gradlew --no-daemon assembleDebug
-          else
-            gradle --no-daemon assembleDebug
+      - name: Run unit tests and build debug APK
+        id: build
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle --no-daemon --stacktrace testDebugUnitTest assembleDebug
+          gradle --no-daemon --stacktrace compileDebugAndroidTestKotlin
+
+      # GitHub's minimal Ubuntu 24.04 runner image may omit PulseAudio's runtime
+      # library, which the Android Emulator's x86_64 QEMU binary links at startup.
+      - name: Install Android Emulator host runtime libraries
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[sqlcipher-scale]')
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y libpulse0
+          qemu_bin="$ANDROID_HOME/emulator/qemu/linux-x86_64/qemu-system-x86_64"
+          test -x "$qemu_bin"
+          # Emulator bundles private Qt and Android libraries in nested SDK directories.
+          mapfile -t emulator_lib_dirs < <(find "$ANDROID_HOME/emulator" -type f -name '*.so*' -printf '%h\n' | sort -u)
+          test "${#emulator_lib_dirs[@]}" -gt 0
+          emulator_libs="$(IFS=:; echo "${emulator_lib_dirs[*]}")"
+          missing="$(LD_LIBRARY_PATH="$emulator_libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd "$qemu_bin" | awk '/not found/{print $1}')"
+          if [ -n "$missing" ]; then
+            echo "Android Emulator QEMU still has missing host libraries:"
+            printf '%s\n' "$missing"
+            echo "SDK library directories:"
+            printf '%s\n' "${emulator_lib_dirs[@]}"
+            exit 1
+          fi
+          echo "Android Emulator QEMU host dependencies are available."
+
+      - name: Enable KVM for Android emulator when available
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[sqlcipher-scale]')
+        id: enable-kvm
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules || true
+            sudo udevadm trigger --name-match=kvm || true
+            sudo udevadm settle || true
           fi
 
-      - name: Upload APK
-        if: success()
+          if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+            accel_mode="on"
+            echo "KVM is accessible; Android Emulator will use hardware acceleration."
+          else
+            accel_mode="off"
+            echo "::warning::KVM is not accessible on this runner; Android Emulator will use slow TCG software emulation."
+            echo "ANDROID_I_WANT_MY_TCG=yes" >> "$GITHUB_ENV"
+          fi
+          echo "Selected Android Emulator acceleration mode: $accel_mode"
+          echo "accel_mode=$accel_mode" >> "$GITHUB_OUTPUT"
+
+      # [sqlcipher-scale] Exercise the real SQLCipher-backed Room import on Android, not Robolectric.
+      # The commit message marker [sqlcipher-scale] opts into this emulator smoke test; keep the marker in this change.
+      - name: Run SQLCipher import instrumentation benchmark
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[sqlcipher-scale]')
+        timeout-minutes: 45
+        shell: bash
+        run: |
+          set -euo pipefail
+          avd_name="daleel-sqlcipher-api36"
+          system_image="system-images;android-36;google_apis;x86_64"
+          # Keep AVD creation and emulator lookup on the exact same explicit directory.
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "Using ANDROID_AVD_HOME=$ANDROID_AVD_HOME"
+          # setup-android installs SDK packages but does not consistently add the emulator directory to PATH.
+          sdkmanager --install "emulator"
+          emulator_bin="$ANDROID_HOME/emulator/emulator"
+          test -x "$emulator_bin"
+          export PATH="$ANDROID_HOME/emulator:$PATH"
+          echo "no" | avdmanager create avd --force --name "$avd_name" --package "$system_image" --device "pixel_2" --path "$ANDROID_AVD_HOME/$avd_name.avd"
+          test -s "$ANDROID_AVD_HOME/$avd_name.ini"
+          test -d "$ANDROID_AVD_HOME/$avd_name.avd"
+          echo "Created AVD registration:"
+          cat "$ANDROID_AVD_HOME/$avd_name.ini"
+          echo "Created AVD files:"
+          ls -la "$ANDROID_AVD_HOME/$avd_name.avd" | head -n 30
+          "$emulator_bin" -list-avds | tee "$RUNNER_TEMP/daleel-avd-list.log"
+          grep -Fxq "$avd_name" "$RUNNER_TEMP/daleel-avd-list.log"
+          echo "Android Emulator binary:"
+          "$emulator_bin" -version
+          echo "Host accelerator check (diagnostic; TCG fallback remains allowed):"
+          "$emulator_bin" -accel-check || true
+          accel_mode="${{ steps.enable-kvm.outputs.accel_mode }}"
+          echo "Starting AVD with explicit -accel $accel_mode"
+          "$emulator_bin" -avd "$avd_name" -accel "$accel_mode" \
+            -no-window -no-audio -no-boot-anim -camera-back none \
+            -no-snapshot -wipe-data -memory 2048 -cores 2 \
+            -gpu swiftshader_indirect > "$RUNNER_TEMP/daleel-emulator.log" 2>&1 &
+          emulator_pid=$!
+          cleanup() {
+            adb emu kill >/dev/null 2>&1 || true
+            kill "$emulator_pid" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          # Do not let ADB wait forever if the emulator process starts but never registers.
+          echo "Waiting up to 4 minutes for the emulator to appear in ADB..."
+          emulator_serial=""
+          for attempt in $(seq 1 120); do
+            if ! kill -0 "$emulator_pid" 2>/dev/null; then
+              echo "Emulator process exited before registering with ADB."
+              tail -n 300 "$RUNNER_TEMP/daleel-emulator.log" || true
+              exit 1
+            fi
+            emulator_serial="$(timeout 10s adb devices 2>/dev/null | awk '/^emulator-[0-9]+[[:space:]]+device$/{print $1; exit}' || true)"
+            if [ -n "$emulator_serial" ]; then
+              echo "ADB detected emulator device: $emulator_serial"
+              break
+            fi
+            if (( attempt % 8 == 0 )); then
+              echo "Still waiting for emulator registration (attempt $attempt/120). ADB devices:"
+              timeout 10s adb devices -l || true
+              echo "Latest emulator log:"
+              tail -n 60 "$RUNNER_TEMP/daleel-emulator.log" || true
+            fi
+            sleep 2
+          done
+          if [ -z "$emulator_serial" ]; then
+            echo "Emulator did not register with ADB within 4 minutes."
+            timeout 10s adb devices -l || true
+            tail -n 300 "$RUNNER_TEMP/daleel-emulator.log" || true
+            exit 1
+          fi
+
+          echo "Waiting up to 60 seconds for ADB transport..."
+          if ! timeout 60s adb -s "$emulator_serial" wait-for-device; then
+            echo "ADB transport did not become ready within 60 seconds."
+            timeout 10s adb devices -l || true
+            tail -n 300 "$RUNNER_TEMP/daleel-emulator.log" || true
+            exit 1
+          fi
+
+          echo "Waiting up to 12 minutes for Android boot completion..."
+          booted=false
+          for second in $(seq 1 360); do
+            boot_state="$(timeout 15s adb -s "$emulator_serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+            if [ "$boot_state" = "1" ]; then
+              booted=true
+              break
+            fi
+            if ! kill -0 "$emulator_pid" 2>/dev/null; then
+              echo "Emulator process exited before boot completed."
+              tail -n 300 "$RUNNER_TEMP/daleel-emulator.log" || true
+              exit 1
+            fi
+            if (( second % 30 == 0 )); then
+              echo "Android is still booting ($((second / 2))/360 seconds); sys.boot_completed='$boot_state'."
+              timeout 10s adb devices -l || true
+              tail -n 40 "$RUNNER_TEMP/daleel-emulator.log" || true
+            fi
+            sleep 2
+          done
+          if [ "$booted" != true ]; then
+            echo "Emulator did not finish booting within 12 minutes."
+            timeout 10s adb -s "$emulator_serial" logcat -d -b all -t 5000 || true
+            tail -n 300 "$RUNNER_TEMP/daleel-emulator.log" || true
+            exit 1
+          fi
+          echo "Emulator boot completed; waiting for Android package manager."
+          package_ready=false
+          for second in $(seq 1 120); do
+            if timeout 20s adb -s "$emulator_serial" shell cmd package list packages >/dev/null 2>&1; then
+              package_ready=true
+              break
+            fi
+            if (( second % 15 == 0 )); then
+              echo "Package manager is not ready yet (attempt $second/120)."
+              timeout 10s adb devices -l || true
+            fi
+            sleep 2
+          done
+          if [ "$package_ready" != true ]; then
+            echo "Package manager did not become ready within 4 minutes."
+            timeout 20s adb -s "$emulator_serial" logcat -d -b all -t 5000 || true
+            tail -n 300 "$RUNNER_TEMP/daleel-emulator.log" || true
+            exit 1
+          fi
+          adb shell settings put global window_animation_scale 0 || true
+          adb shell settings put global transition_animation_scale 0 || true
+          adb shell settings put global animator_duration_scale 0 || true
+          gradle --no-daemon --stacktrace connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.example.SqlCipherImportBenchmarkTest,com.example.SqliteSourceSearchEngineCipherTests 2>&1 | tee "$RUNNER_TEMP/sqlcipher-instrumentation.log"
+          adb logcat -d -v time | tee -a "$RUNNER_TEMP/sqlcipher-instrumentation.log" >/dev/null
+          metric="$(grep -E 'DALEEL_SQLCIPHER_IMPORT_SCALE rows=100000 .*recordsPerSecond=[0-9]+' "$RUNNER_TEMP/sqlcipher-instrumentation.log" | tail -n 1 || true)"
+          if [ -z "$metric" ]; then
+            echo "SQLCipher instrumentation completed without the required 100,000-row performance metric."
+            echo "This run is not accepted as a verified SQLCipher benchmark."
+            exit 1
+          fi
+          echo "$metric"
+
+      - name: Upload SQLCipher emulator diagnostics
+        if: always() && github.event_name == 'push' && contains(github.event.head_commit.message, '[sqlcipher-scale]')
         uses: actions/upload-artifact@v4
         with:
-          name: Dalil-AlArqam-APK
-          path: ${{ steps.inspect.outputs.project_dir }}/**/build/outputs/apk/**/*.apk
+          name: sqlcipher-emulator-diagnostics
+          path: |
+            ${{ runner.temp }}/daleel-emulator.log
+            ${{ runner.temp }}/sqlcipher-instrumentation.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      # Run the expensive 20M fixture only when explicitly requested in the commit title.
+      - name: Run 20-million-row synthetic SQLite scale benchmark
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[sqlite-scale-20m]')
+        timeout-minutes: 45
+        env:
+          DALEEL_SQLITE_BENCHMARK_ROWS: '20000000'
+          DALEEL_SQLITE_IMPORT_BENCHMARK_ROWS: '5000000'
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle --no-daemon --stacktrace testDebugUnitTest --tests '*SqliteScaleBenchmarkTests'
+
+      - name: Report 20-million-row SQLite benchmark metrics
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[sqlite-scale-20m]')
+        shell: bash
+        run: |
+          set -euo pipefail
+          report="$(find app/build/test-results/testDebugUnitTest -type f -name '*SqliteScaleBenchmarkTests*.xml' -print -quit)"
+          test -n "$report"
+          python3 - "$report" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+          report = sys.argv[1]
+          root = ET.parse(report).getroot()
+          print("SQLite benchmark test result:", root.attrib)
+          if int(root.attrib.get("failures", "0")) or int(root.attrib.get("errors", "0")):
+              raise SystemExit("SQLite scale benchmark reported a test failure.")
+          if int(root.attrib.get("skipped", "0")):
+              raise SystemExit("SQLite scale benchmark was skipped; no performance result is valid.")
+          output = root.findtext("system-out") or ""
+          metric_lines = [line.strip() for line in output.splitlines() if "DALEEL_SQLITE_SCALE" in line]
+          if not metric_lines:
+              raise SystemExit("Benchmark metric line missing from JUnit XML")
+          for line in metric_lines:
+              print(line)
+          import_line = next(
+              (line.strip() for line in output.splitlines() if "DALEEL_SQLITE_INTERNAL_IMPORT_SCALE" in line),
+              None
+          )
+          if import_line:
+              print(import_line)
+          PY
+
+      - name: Verify merged manifest permissions and CallScreening registration
+        shell: bash
+        run: |
+          set -euo pipefail
+          manifest="$(find app/build/intermediates -type f -name AndroidManifest.xml | grep '/merged_manifest/' | head -n 1)"
+          test -n "$manifest"
+          grep -q 'android.permission.BIND_SCREENING_SERVICE' "$manifest"
+          grep -q 'android.telecom.CallScreeningService' "$manifest"
+          ! grep -q 'android.permission.INTERNET' "$manifest"
+          ! grep -q 'android.permission.BIND_CALL_SCREENING_SERVICE' "$manifest"
+          echo "Merged manifest caller-screening registration and offline permissions verified."
+
+      - name: Upload debug APK
+        # Preserve a usable debug build even when an emulator-only test fails.
+        if: always() && steps.build.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Dalil-AlArqam-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14

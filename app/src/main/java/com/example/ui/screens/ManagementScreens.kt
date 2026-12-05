@@ -29,12 +29,14 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -54,6 +56,7 @@ import com.example.data.db.entity.CategoryEntity
 import com.example.data.db.entity.DirectoryEntryEntity
 import com.example.data.db.entity.ExceptionNumberEntity
 import com.example.data.db.entity.ImportSourceEntity
+import com.example.data.db.entity.ExternalSqliteSourceEntity
 import com.example.data.db.model.CategoryWithCount
 import com.example.data.db.model.DirectoryEntryWithDetails
 import com.example.data.db.model.DuplicateRecordSummary
@@ -329,17 +332,108 @@ private fun EntryManageCard(
 fun ManageSourcesScreen(
     sources: List<ImportSourceEntity>,
     selectedSourceEntries: List<DirectoryEntryWithDetails>,
+    externalSqliteSources: List<ExternalSqliteSourceEntity> = emptyList(),
     onSelectSource: (Long) -> Unit,
-    onDeleteSource: (Long) -> Unit
+    onDeleteSource: (Long) -> Unit,
+    onToggleExternalSource: (Long, Boolean) -> Unit = { _, _ -> },
+    onDeleteExternalSource: (Long) -> Unit = {},
+    onUnlockExternalSource: (Long, String, (String?) -> Unit) -> Unit = { _, _, _ -> }
 ) {
     var inspectedSourceId by remember { mutableStateOf<Long?>(null) }
+    var unlockSource by remember { mutableStateOf<ExternalSqliteSourceEntity?>(null) }
+    var unlockPassword by remember { mutableStateOf("") }
+    var unlockError by remember { mutableStateOf<String?>(null) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        if (sources.isEmpty()) {
+        if (externalSqliteSources.isNotEmpty()) {
+            item { Text("قواعد SQLite الخارجية", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
+            items(externalSqliteSources, key = { "external-${it.id}" }) { source ->
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(source.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text("${source.tableName} • ${source.phoneColumn} • ${source.fileSizeBytes / (1024L * 1024L)} MB", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Switch(checked = source.enabled, onCheckedChange = { onToggleExternalSource(source.id, it) })
+                        }
+                        val phoneIndexLabel = when (source.indexingState) {
+                            "READY", "AUXILIARY_READY" -> "جاهز"
+                            "INDEX_REQUIRED" -> "يتطلب بناء فهرس"
+                            "AUXILIARY_INDEXING" -> "جارٍ البناء"
+                            "AUXILIARY_FAILED", "SEARCH_FAILED" -> "تعذر الإكمال"
+                            "LOCKED_NEEDS_UNLOCK" -> "متوقف مؤقتاً؛ يلزم فتح القاعدة المشفرة"
+                            else -> source.indexingState
+                        }
+                        Text(
+                            (if (source.encrypted) "قاعدة مشفرة" else "قاعدة غير مشفرة") +
+                                " • فهرس الأرقام: $phoneIndexLabel" +
+                                (source.lastError?.let { " • $it" } ?: ""),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (source.indexingState == "LOCKED_NEEDS_UNLOCK" || source.indexingState == "AUXILIARY_FAILED") {
+                                MaterialTheme.colorScheme.error
+                            } else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        val nameIndexLabel = when (source.nameIndexState) {
+                            "PENDING" -> "بانتظار البدء"
+                            "REQUESTED" -> "مطلوب"
+                            "BUILDING" -> "جارٍ البناء"
+                            "READY" -> "جاهز"
+                            "NATIVE_READY" -> "بحث مباشر بفهرس القاعدة"
+                            "FAILED" -> "فشل"
+                            "LOCKED_NEEDS_UNLOCK" -> "متوقف مؤقتاً؛ يلزم فتح القاعدة المشفرة"
+                            else -> source.nameIndexState
+                        }
+                        Text(
+                            "فهرس الأسماء: $nameIndexLabel" +
+                                (source.nameIndexError?.let { " • $it" } ?: ""),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (source.nameIndexState == "FAILED" || source.nameIndexState == "LOCKED_NEEDS_UNLOCK") MaterialTheme.colorScheme.error
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (source.nameIndexState == "BUILDING" || source.nameIndexState == "READY") {
+                            val nameIndexPercent = if (source.nameIndexingProgressTotal > 0L) {
+                                ((source.nameIndexingProgressDone * 100L) / source.nameIndexingProgressTotal)
+                                    .coerceIn(0L, 100L).toInt()
+                            } else if (source.nameIndexState == "READY") 100 else 0
+                            Text(
+                                "تقدم فهرسة الأسماء: $nameIndexPercent% " +
+                                    "(${source.nameIndexingProgressDone} / ${source.nameIndexingProgressTotal} صف)",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            if (source.nameIndexState == "READY" || source.nameIndexingProgressTotal > 0L) {
+                                LinearProgressIndicator(
+                                    progress = { nameIndexPercent / 100f },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            } else {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            }
+                        }
+                        if (source.statisticsState == "READY") {
+                            Text("الإحصاءات: ${source.sourceRowCount} صف • ${source.nonEmptyNameCount} صفًا يحتوي اسمًا • ${source.nonEmptyPhoneCount} صفًا يحتوي رقمًا", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else {
+                            Text(if (source.statisticsState == "FAILED") "تعذر حساب إحصاءات المصدر؛ إذا كانت القاعدة مشفرة فافتحها، وإلا فأعد ربطها للمحاولة مجدداً." else "إحصاءات المصدر قيد الحساب...", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (source.indexingState == "AUXILIARY_INDEXING" || source.indexingState == "AUXILIARY_READY") {
+                            val indexPercent = if (source.indexingProgressTotal > 0L) ((source.indexingProgressDone * 100L) / source.indexingProgressTotal).coerceIn(0L, 100L).toInt() else 0
+                            Text("تقدم الفهرسة: $indexPercent% (${source.indexingProgressDone} / ${source.indexingProgressTotal} صف)", style = MaterialTheme.typography.bodySmall)
+                            if (source.indexingProgressTotal > 0L) LinearProgressIndicator(progress = { indexPercent / 100f }, modifier = Modifier.fillMaxWidth())
+                            else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (source.encrypted) OutlinedButton(onClick = { unlockSource = source; unlockPassword = ""; unlockError = null }) { Text("فتح القاعدة المشفرة") }
+                            OutlinedButton(onClick = { onDeleteExternalSource(source.id) }) { Icon(Icons.Filled.Delete, contentDescription = null); Text("حذف") }
+                        }
+                    }
+                }
+            }
+        }
+        if (sources.isEmpty() && externalSqliteSources.isEmpty()) {
             item {
                 EmptyStateCard(
                     icon = Icons.Filled.FolderOpen,
@@ -411,11 +505,30 @@ fun ManageSourcesScreen(
             }
         }
     }
+    if (unlockSource != null) {
+        AlertDialog(
+            onDismissRequest = { unlockSource = null },
+            title = { Text("فتح قاعدة SQLite المشفرة") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(unlockSource?.displayName.orEmpty())
+                    OutlinedTextField(value = unlockPassword, onValueChange = { unlockPassword = it; unlockError = null }, label = { Text("كلمة مرور قاعدة البيانات") }, singleLine = true)
+                    unlockError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val selected = unlockSource ?: return@TextButton
+                    onUnlockExternalSource(selected.id, unlockPassword) { error -> unlockError = error; if (error == null) unlockSource = null }
+                }) { Text("فتح") }
+            },
+            dismissButton = { TextButton(onClick = { unlockSource = null }) { Text("إلغاء") } }
+        )
+    }
 }
 
 @Composable
-fun InvalidNumbersScreen(
-    invalidEntries: List<DirectoryEntryWithDetails>,
+fun InvalidNumbersScreen(    invalidEntries: List<DirectoryEntryWithDetails>,
     categories: List<CategoryWithCount>,
     onEditEntry: (DirectoryEntryEntity, String, String, Long?) -> Unit,
     onDeleteEntry: (Long) -> Unit

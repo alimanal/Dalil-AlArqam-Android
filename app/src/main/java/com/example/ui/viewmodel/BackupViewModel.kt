@@ -2,23 +2,40 @@ package com.example.ui.viewmodel
 
 import android.app.Application
 import android.net.Uri
+import android.content.Intent
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.LiveData
+import androidx.lifecycle.Observer
 import androidx.lifecycle.viewModelScope
 import com.example.DaleelApplication
 import com.example.security.BackupManifest
 import com.example.security.BackupPreviewResult
+import com.example.security.BackupExportSecretStore
+import com.example.security.BackupExportWorker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.work.BackoffPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.workDataOf
+import java.util.UUID
+import java.util.concurrent.TimeUnit
 
 data class BackupUiState(
     val isWorking: Boolean = false,
     val lastExportedManifest: BackupManifest? = null,
     val restorePreview: BackupPreviewResult? = null,
     val message: String? = null,
-    val error: String? = null
+    val error: String? = null,
+    val exportProgressDone: Long = 0L,
+    val exportProgressTotal: Long = 0L,
+    val exportStage: String? = null
 )
 
 class BackupViewModel(application: Application) : AndroidViewModel(application) {
@@ -26,35 +43,170 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
     private val app = application as DaleelApplication
     private val backupEngine = app.container.backupEngine
     private val securityManager = app.container.securityManager
-
+    private val userAccounts = app.container.userAccounts
+    private val workManager = WorkManager.getInstance(app)
+    private val secretStore = BackupExportSecretStore(app)
     private val _uiState = MutableStateFlow(BackupUiState())
     val uiState: StateFlow<BackupUiState> = _uiState.asStateFlow()
+    private var activeExportWorkId: UUID? = null
+    private var exportWorkLiveData: LiveData<WorkInfo?>? = null
+    private var exportWorkObserver: Observer<WorkInfo?>? = null
+
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            val active = runCatching {
+                workManager.getWorkInfosForUniqueWork(BackupExportWorker.UNIQUE_WORK_NAME)
+                    .get().firstOrNull { !it.state.isFinished }
+            }.getOrNull()
+            if (active != null) {
+                withContext(Dispatchers.Main.immediate) {
+                    activeExportWorkId = active.id
+                    observeExportWork(active.id)
+                }
+            }
+        }
+    }
+
+    private fun clearExportObservation() {
+        val liveData = exportWorkLiveData
+        val observer = exportWorkObserver
+        if (liveData != null && observer != null) liveData.removeObserver(observer)
+        exportWorkLiveData = null
+        exportWorkObserver = null
+    }
+
+    private fun observeExportWork(workId: UUID) {
+        clearExportObservation()
+        val liveData = workManager.getWorkInfoByIdLiveData(workId)
+        val observer = Observer<WorkInfo?> { info ->
+            if (info == null) return@Observer
+            val current = _uiState.value
+            when (info.state) {
+                WorkInfo.State.SUCCEEDED -> {
+                    val count = info.outputData.getLong(BackupExportWorker.KEY_RESULT_ENTRIES, 0L)
+                    _uiState.value = current.copy(
+                        isWorking = false,
+                        message = "تم إنشاء النسخة الاحتياطية المشفرة وحفظها بنجاح ($count سجل).",
+                        error = null,
+                        exportProgressDone = count,
+                        exportProgressTotal = count,
+                        exportStage = "اكتمل التصدير"
+                    )
+                    activeExportWorkId = null
+                    clearExportObservation()
+                }
+                WorkInfo.State.FAILED -> {
+                    _uiState.value = current.copy(
+                        isWorking = false,
+                        error = info.outputData.getString(BackupExportWorker.KEY_ERROR)
+                            ?: "فشل إنشاء النسخة الاحتياطية بعد محاولات الإعادة.",
+                        exportStage = null
+                    )
+                    activeExportWorkId = null
+                    clearExportObservation()
+                }
+                WorkInfo.State.CANCELLED -> {
+                    _uiState.value = current.copy(
+                        isWorking = false,
+                        error = "تم إلغاء مهمة إنشاء النسخة الاحتياطية.",
+                        exportStage = null
+                    )
+                    activeExportWorkId = null
+                    clearExportObservation()
+                }
+                else -> {
+                    _uiState.value = current.copy(
+                        isWorking = true,
+                        exportProgressDone = info.progress.getLong(BackupExportWorker.KEY_PROGRESS_DONE, 0L),
+                        exportProgressTotal = info.progress.getLong(BackupExportWorker.KEY_PROGRESS_TOTAL, 0L),
+                        exportStage = info.progress.getString(BackupExportWorker.KEY_STAGE)
+                            ?: "تعمل مهمة النسخ الاحتياطي في الخلفية."
+                    )
+                }
+            }
+        }
+        exportWorkLiveData = liveData
+        exportWorkObserver = observer
+        liveData.observeForever(observer)
+    }
+
+    override fun onCleared() {
+        clearExportObservation()
+        super.onCleared()
+    }
+
 
     fun exportEncryptedBackup(uri: Uri, ownerPin: String, recoveryKey: String) {
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.BACKUP_EXPORT)) return
         viewModelScope.launch(Dispatchers.IO) {
-            _uiState.value = BackupUiState(isWorking = true)
+            var storedSecretId: String? = null
             try {
-                if (!securityManager.verifyRecoveryKeyMatches(recoveryKey)) {
-                    _uiState.value = BackupUiState(
-                        error = "مفتاح الاسترداد المدخل لا يطابق مفتاح الاسترداد الخاص بهذا الدليل"
-                    )
+                val existing = workManager.getWorkInfosForUniqueWork(BackupExportWorker.UNIQUE_WORK_NAME).get()
+                if (existing.any { !it.state.isFinished }) {
+                    withContext(Dispatchers.Main.immediate) {
+                        _uiState.value = _uiState.value.copy(
+                            isWorking = true,
+                            error = "توجد مهمة نسخ احتياطي قيد التنفيذ بالفعل."
+                        )
+                    }
                     return@launch
                 }
-                val manifest = app.contentResolver.openOutputStream(uri)?.use { out ->
-                    backupEngine.createEncryptedBackup(out, ownerPin, recoveryKey)
-                } ?: throw IllegalStateException("تعذر الكتابة إلى المسار المحدد")
+                if (!securityManager.verifyRecoveryKeyMatches(recoveryKey)) {
+                    withContext(Dispatchers.Main.immediate) {
+                        _uiState.value = BackupUiState(
+                            error = "مفتاح الاسترداد المدخل لا يطابق مفتاح الاسترداد الخاص بهذا الدليل"
+                        )
+                    }
+                    return@launch
+                }
 
-                _uiState.value = BackupUiState(
-                    lastExportedManifest = manifest,
-                    message = "تم إنشاء النسخة الاحتياطية المشفرة وحفظها بنجاح (${manifest.entriesCount} سجل)."
+                app.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                 )
+                val secretHandle = secretStore.store(ownerPin, recoveryKey)
+                storedSecretId = secretHandle
+                val request = OneTimeWorkRequestBuilder<BackupExportWorker>()
+                    .setInputData(
+                        workDataOf(
+                            BackupExportWorker.KEY_OUTPUT_URI to uri.toString(),
+                            BackupExportWorker.KEY_SECRET_ID to secretHandle
+                        )
+                    )
+                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                    .addTag(BackupExportWorker.TAG)
+                    .build()
+                workManager.enqueueUniqueWork(
+                    BackupExportWorker.UNIQUE_WORK_NAME,
+                    ExistingWorkPolicy.KEEP,
+                    request
+                ).result.get()
+
+                storedSecretId = null
+                withContext(Dispatchers.Main.immediate) {
+                    activeExportWorkId = request.id
+                    _uiState.value = BackupUiState(
+                        isWorking = true,
+                        exportStage = "تمت جدولة النسخ الاحتياطي؛ سيستمر حتى عند مغادرة الصفحة."
+                    )
+                    observeExportWork(request.id)
+                }
             } catch (e: Exception) {
-                _uiState.value = BackupUiState(error = "فشل إنشاء النسخة الاحتياطية: ${e.message}")
+                secretStore.delete(storedSecretId)
+                withContext(Dispatchers.Main.immediate) {
+                    _uiState.value = _uiState.value.copy(
+                        isWorking = false,
+                        error = "تعذر بدء النسخ الاحتياطي: ${e.message}",
+                        exportStage = null
+                    )
+                }
             }
         }
     }
 
     fun inspectBackupForRestore(uri: Uri, ownerPin: String, recoveryKey: String) {
+        _uiState.value.restorePreview?.let(backupEngine::disposePreview)
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.BACKUP_RESTORE)) return
         viewModelScope.launch(Dispatchers.IO) {
             _uiState.value = BackupUiState(isWorking = true)
             try {
@@ -73,11 +225,13 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun confirmRestoreBackup() {
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.BACKUP_RESTORE)) return
         val preview = _uiState.value.restorePreview ?: return
         viewModelScope.launch(Dispatchers.IO) {
             _uiState.value = _uiState.value.copy(isWorking = true, error = null)
             try {
                 backupEngine.restoreVerifiedBackup(preview)
+                backupEngine.disposePreview(preview)
                 _uiState.value = BackupUiState(
                     message = "تمت استعادة النسخة الاحتياطية بنجاح (${preview.manifest.entriesCount} سجل)."
                 )
@@ -91,6 +245,7 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun cancelRestorePreview() {
+        backupEngine.disposePreview(_uiState.value.restorePreview)
         _uiState.value = BackupUiState()
     }
 

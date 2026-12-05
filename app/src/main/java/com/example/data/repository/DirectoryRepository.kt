@@ -15,12 +15,20 @@ import com.example.data.db.model.MultiNamePhoneSummary
 import com.example.data.db.model.MultiPhoneNameSummary
 import com.example.domain.normalization.ArabicNormalizer
 import com.example.domain.normalization.PhoneNormalizer
+import com.example.security.OwnerPermission
+import com.example.security.UserAccountManager
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 
 class DirectoryRepository(
-    private val databaseManager: DatabaseManager
+    private val databaseManager: DatabaseManager,
+    private val userAccounts: UserAccountManager? = null
 ) {
+    private fun requireOwner(permission: OwnerPermission) {
+        if (userAccounts != null && !userAccounts.isAllowed(permission)) {
+            throw SecurityException("هذه العملية متاحة للمدير فقط")
+        }
+    }
     private val db: DaleelDatabase get() = databaseManager.getDatabase()
     private val directoryDao get() = db.directoryDao()
     private val sourceDao get() = db.importSourceDao()
@@ -115,6 +123,7 @@ class DirectoryRepository(
         categoryId: Long?,
         defaultRegion: String = "YE"
     ) {
+        requireOwner(OwnerPermission.ADD_RECORD)
         val (normName, condensedName) = ArabicNormalizer.normalizeAndCondense(rawName)
         val phoneRes = PhoneNormalizer.normalize(rawPhone, defaultRegion)
         val now = System.currentTimeMillis()
@@ -182,6 +191,7 @@ class DirectoryRepository(
         categoryId: Long?,
         defaultRegion: String = "YE"
     ) {
+        requireOwner(OwnerPermission.EDIT_RECORD)
         val (normName, condensedName) = ArabicNormalizer.normalizeAndCondense(newName)
         val phoneRes = PhoneNormalizer.normalize(newPhone, defaultRegion)
         directoryDao.update(
@@ -204,26 +214,37 @@ class DirectoryRepository(
         )
     }
 
-    suspend fun deleteEntry(id: Long) = directoryDao.deleteById(id)
+    suspend fun deleteEntry(id: Long) {
+        requireOwner(OwnerPermission.DELETE_RECORD)
+        directoryDao.deleteById(id)
+    }
 
-    suspend fun deleteSource(sourceId: Long) = sourceDao.deleteById(sourceId)
+    suspend fun deleteSource(sourceId: Long) {
+        requireOwner(OwnerPermission.DELETE_RECORD)
+        sourceDao.deleteById(sourceId)
+    }
 
-    suspend fun assignCategory(entryId: Long, categoryId: Long?) =
+    suspend fun assignCategory(entryId: Long, categoryId: Long?) {
+        requireOwner(OwnerPermission.MANAGE_CATEGORIES)
         directoryDao.assignCategory(entryId, categoryId)
+    }
 
-    suspend fun createCategory(name: String, colorHex: String, iconName: String): Long =
-        categoryDao.insert(
-            CategoryEntity(
-                name = name.trim(),
-                colorHex = colorHex,
-                iconName = iconName,
-                isDefault = false
-            )
+    suspend fun createCategory(name: String, colorHex: String, iconName: String): Long {
+        requireOwner(OwnerPermission.MANAGE_CATEGORIES)
+        return categoryDao.insert(
+            CategoryEntity(name = name.trim(), colorHex = colorHex, iconName = iconName, isDefault = false)
         )
+    }
 
-    suspend fun updateCategory(category: CategoryEntity) = categoryDao.update(category)
+    suspend fun updateCategory(category: CategoryEntity) {
+        requireOwner(OwnerPermission.MANAGE_CATEGORIES)
+        categoryDao.update(category)
+    }
 
-    suspend fun deleteCategory(id: Long) = categoryDao.deleteById(id)
+    suspend fun deleteCategory(id: Long) {
+        requireOwner(OwnerPermission.MANAGE_CATEGORIES)
+        categoryDao.deleteById(id)
+    }
 
     suspend fun addException(
         rawPhone: String,
@@ -231,6 +252,7 @@ class DirectoryRepository(
         suppressCallerPopup: Boolean,
         defaultRegion: String = "YE"
     ) {
+        requireOwner(OwnerPermission.MANAGE_EXCEPTIONS)
         val norm = PhoneNormalizer.normalize(rawPhone, defaultRegion)
         val key = norm.normalizedPhone.ifBlank { rawPhone.trim() }
         exceptionDao.upsert(
@@ -243,5 +265,8 @@ class DirectoryRepository(
         )
     }
 
-    suspend fun deleteException(id: Long) = exceptionDao.deleteById(id)
+    suspend fun deleteException(id: Long) {
+        requireOwner(OwnerPermission.MANAGE_EXCEPTIONS)
+        exceptionDao.deleteById(id)
+    }
 }

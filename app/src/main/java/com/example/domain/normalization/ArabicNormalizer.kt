@@ -103,6 +103,28 @@ object ArabicNormalizer {
         return max(tokenScore, wholeLevenshtein)
     }
 
+    /**
+     * Character trigrams with boundary markers for bounded fuzzy-token candidate generation.
+     * Tokens shorter than three characters deliberately produce no fuzzy keys.
+     */
+    fun characterTrigrams(token: String): Set<String> {
+        if (token.length < 3) return emptySet()
+        val padded = "^$token$"
+        return (0..padded.length - 3).mapTo(linkedSetOf()) { index ->
+            padded.substring(index, index + 3)
+        }
+    }
+
+    /** Jaccard overlap used to rank a small trigram-derived token candidate set. */
+    fun trigramSimilarity(a: String, b: String): Double {
+        val left = characterTrigrams(a)
+        val right = characterTrigrams(b)
+        if (left.isEmpty() || right.isEmpty()) return 0.0
+        val intersection = left.count { it in right }
+        val union = left.size + right.size - intersection
+        return if (union == 0) 0.0 else intersection.toDouble() / union.toDouble()
+    }
+
     fun levenshteinSimilarity(a: String, b: String): Double {
         if (a == b) return 1.0
         val lenA = a.length

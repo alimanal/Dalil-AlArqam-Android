@@ -1,6 +1,9 @@
 package com.example
 
 import com.example.domain.importer.ColumnDetector
+import com.example.domain.importer.ImportWorker
+import com.example.domain.importer.ImportSourceType
+import com.example.domain.importer.ParsedSheetTable
 import com.example.domain.importer.SpreadsheetImporter
 import com.example.domain.normalization.ArabicNormalizer
 import com.example.domain.normalization.PhoneNormalizer
@@ -23,7 +26,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [35])
 class DaleelEngineUnitTests {
 
     @get:Rule
@@ -43,6 +46,21 @@ class DaleelEngineUnitTests {
         val (hamza1, _) = ArabicNormalizer.normalizeAndCondense("فؤاد رئيس")
         val (hamza2, _) = ArabicNormalizer.normalizeAndCondense("فواد رييس")
         assertEquals(hamza2, hamza1)
+    }
+
+    @Test
+    fun `arabic fuzzy token primitives rank likely typos and reject short tokens`() {
+        val query = ArabicNormalizer.normalize("أحمد")
+        val typo = ArabicNormalizer.normalize("أحمذ")
+        val unrelated = ArabicNormalizer.normalize("خالد")
+
+        assertTrue(ArabicNormalizer.characterTrigrams(query).isNotEmpty())
+        assertTrue(ArabicNormalizer.trigramSimilarity(query, typo) >
+            ArabicNormalizer.trigramSimilarity(query, unrelated))
+        assertTrue(ArabicNormalizer.levenshteinSimilarity(query, typo) > 0.7)
+        assertTrue(ArabicNormalizer.characterTrigrams("علي").isNotEmpty())
+        assertTrue(ArabicNormalizer.characterTrigrams("من").isEmpty())
+        assertEquals(0.0, ArabicNormalizer.trigramSimilarity("من", "من"), 0.0)
     }
 
     @Test
@@ -77,6 +95,61 @@ class DaleelEngineUnitTests {
         val empty = PhoneNormalizer.normalize("", "YE")
         assertFalse(empty.hasPhone)
         assertEquals(PhoneValidationStatus.MISSING, empty.validationStatus)
+    }
+
+    @Test
+    fun `phone normalizer preserves spreadsheet formatting while exposing clean lookup digits`() {
+        val formattedArabic = PhoneNormalizer.normalize("٠٧٧-٧١٢ (٣٤٥٦)", "YE")
+        assertTrue(formattedArabic.isValid)
+        assertEquals("+967777123456", formattedArabic.normalizedPhone)
+        assertEquals("٠٧٧-٧١٢ (٣٤٥٦)", formattedArabic.rawPhone)
+        assertEquals("0777123456", PhoneNormalizer.cleanForDisplay(formattedArabic.rawPhone))
+
+        val formattedInternational = PhoneNormalizer.normalize(" +967 (777) 123-456 ", "YE")
+        assertTrue(formattedInternational.isValid)
+        assertEquals("+967777123456", formattedInternational.normalizedPhone)
+        assertEquals("+967 (777) 123-456", formattedInternational.rawPhone)
+        assertEquals("+967777123456", PhoneNormalizer.cleanForDisplay(formattedInternational.rawPhone))
+    }
+
+    @Test
+    fun `external sqlite lookup keys cover common yemeni number notations`() {
+        val normalized = PhoneNormalizer.normalize("٠٧٧-٧١٢ (٣٤٥٦)", "YE")
+        val keys = PhoneNormalizer.externalLookupKeys("٠٧٧-٧١٢ (٣٤٥٦)", normalized)
+
+        assertTrue(keys.contains("777123456"))
+        assertTrue(keys.contains("+967777123456"))
+        assertTrue(keys.contains("967777123456"))
+        assertTrue(keys.contains("00967777123456"))
+        assertTrue(keys.contains("0777123456"))
+        assertTrue(keys.contains("٠٧٧٧١٢٣٤٥٦"))
+        assertTrue(keys.contains("۰۷۷۷۱۲۳۴۵۶"))
+    }
+
+    @Test
+    fun `spreadsheet logical content identity ignores filename but detects changed cells`() {
+        val original = listOf(
+            ParsedSheetTable(
+                name = "Contacts",
+                headers = listOf("الاسم", "الهاتف"),
+                rows = listOf(listOf("محمد علي", "777123456")),
+                hasHeaderRow = true,
+                detectedNameColumn = 0,
+                detectedPhoneColumns = listOf(1)
+            )
+        )
+        val sameContentWithAnotherName = original.map { it.copy() }
+        val differentContent = original.map { sheet ->
+            sheet.copy(rows = listOf(listOf("محمد علي", "733123456")))
+        }
+        assertEquals(
+            SpreadsheetImporter.computeContentHash(original),
+            SpreadsheetImporter.computeContentHash(sameContentWithAnotherName)
+        )
+        assertTrue(
+            SpreadsheetImporter.computeContentHash(original) !=
+                SpreadsheetImporter.computeContentHash(differentContent)
+        )
     }
 
     @Test
@@ -240,4 +313,35 @@ class DaleelEngineUnitTests {
             zip.closeEntry()
         }
     }
+    @Test
+    fun `spreadsheet batch manifest round trips ordered source metadata`() {
+        val sources = listOf(
+            ImportWorker.SerializableSpreadsheetSource(
+                order = 2,
+                fileName = "دفعة.csv",
+                sourceType = ImportSourceType.CSV.name,
+                filePath = "/app/files/spreadsheet-task/2.csv"
+            ),
+            ImportWorker.SerializableSpreadsheetSource(
+                order = 1,
+                fileName = "جهات.vcf",
+                sourceType = ImportSourceType.VCF.name,
+                filePath = "/app/files/spreadsheet-task/1.vcf"
+            )
+        )
+
+        val encoded = ImportWorker.encodeSpreadsheetBatchManifest(sources)
+        val decoded = ImportWorker.decodeSpreadsheetBatchManifest(encoded)
+
+        assertEquals(sources, decoded.files)
+        assertEquals(listOf(1, 2), decoded.files.sortedBy { it.order }.map { it.order })
+    }
+
+    @Test
+    fun `direct SQLite import keeps unknown row count instead of requiring a pre-count`() {
+        assertEquals(0L, ImportWorker.resolveExpectedTotalRows(-1L))
+        assertEquals(0L, ImportWorker.resolveExpectedTotalRows(0L))
+        assertEquals(123L, ImportWorker.resolveExpectedTotalRows(123L))
+    }
+
 }

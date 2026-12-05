@@ -24,8 +24,38 @@ object SpreadsheetImporter {
             ImportSourceType.XLS -> parseXlsWithFallback(file)
             ImportSourceType.CSV -> parseCsv(file)
             ImportSourceType.VCF -> parseVcf(file)
-            ImportSourceType.SQLITE_DB -> emptyList()
+            ImportSourceType.SQLITE_DB, ImportSourceType.BATCH -> emptyList()
         }
+    }
+
+    /**
+     * Hashes logical workbook values, not the filename or ZIP/container metadata.
+     * Identical sheets and cell values therefore have the same identity when renamed or repacked.
+     */
+    fun computeContentHash(sheets: List<ParsedSheetTable>): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        fun add(value: String) {
+            val bytes = value.toByteArray(Charsets.UTF_8)
+            val size = bytes.size
+            digest.update((size ushr 24).toByte())
+            digest.update((size ushr 16).toByte())
+            digest.update((size ushr 8).toByte())
+            digest.update(size.toByte())
+            digest.update(bytes)
+        }
+        add(sheets.size.toString())
+        sheets.forEach { sheet ->
+            add(sheet.name)
+            add(if (sheet.hasHeaderRow) "header" else "no-header")
+            add(sheet.headers.size.toString())
+            sheet.headers.forEach(::add)
+            add(sheet.rows.size.toString())
+            sheet.rows.forEach { row ->
+                add(row.size.toString())
+                row.forEach(::add)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     fun detectSourceType(fileName: String, headerBytes: ByteArray): ImportSourceType? {

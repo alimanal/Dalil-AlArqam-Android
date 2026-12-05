@@ -18,6 +18,8 @@ import com.example.data.db.model.MultiPhoneNameSummary
 import com.example.data.db.model.NameFrequency
 import com.example.data.preferences.UserPreferencesState
 import com.example.domain.search.SearchResponse
+import com.example.security.InstallationCodeVerifier
+import com.example.security.OwnerInstallationActivationResult
 import com.example.security.PinVerificationResult
 import com.example.security.SecurityUiState
 import com.example.ui.theme.ThemeMode
@@ -37,6 +39,7 @@ class DaleelViewModel(application: Application) : AndroidViewModel(application) 
     private val repo = container.repository
     private val searchEngine = container.searchEngine
     val securityManager = container.securityManager
+    private val userAccounts = container.userAccounts
     private val prefs = container.preferences
 
     val securityState: StateFlow<SecurityUiState> = securityManager.securityState
@@ -149,6 +152,7 @@ class DaleelViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun addManualEntry(rawName: String, rawPhone: String, categoryId: Long?) {
+        if (!isOwnerSession()) return
         viewModelScope.launch(Dispatchers.IO) {
             repo.addManualEntry(rawName, rawPhone, categoryId, userPreferences.value.defaultRegionCode)
             _statusMessage.value = "تمت إضافة السجل بنجاح"
@@ -156,6 +160,7 @@ class DaleelViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun updateEntry(entry: DirectoryEntryEntity, newName: String, newPhone: String, categoryId: Long?) {
+        if (!isOwnerSession()) return
         viewModelScope.launch(Dispatchers.IO) {
             repo.updateEntry(entry, newName, newPhone, categoryId, userPreferences.value.defaultRegionCode)
             _statusMessage.value = "تم تحديث السجل بنجاح"
@@ -163,6 +168,7 @@ class DaleelViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun deleteEntry(id: Long) {
+        if (!isOwnerSession()) return
         viewModelScope.launch(Dispatchers.IO) {
             repo.deleteEntry(id)
             _statusMessage.value = "تم حذف السجل"
@@ -170,6 +176,7 @@ class DaleelViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun assignCategory(entryId: Long, categoryId: Long?) {
+        if (!isOwnerSession()) return
         viewModelScope.launch(Dispatchers.IO) {
             repo.assignCategory(entryId, categoryId)
             _statusMessage.value = "تم تحديث التصنيف"
@@ -177,6 +184,7 @@ class DaleelViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun deleteSource(sourceId: Long) {
+        if (!isOwnerSession()) return
         viewModelScope.launch(Dispatchers.IO) {
             repo.deleteSource(sourceId)
             _statusMessage.value = "تم حذف المصدر وجميع سجلاته"
@@ -184,6 +192,7 @@ class DaleelViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun createCategory(name: String, colorHex: String, iconName: String) {
+        if (!isOwnerSession()) return
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { repo.createCategory(name, colorHex, iconName) }
                 .onSuccess { _statusMessage.value = "تم إنشاء التصنيف" }
@@ -192,6 +201,7 @@ class DaleelViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun updateCategory(category: CategoryEntity) {
+        if (!isOwnerSession()) return
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { repo.updateCategory(category) }
                 .onSuccess { _statusMessage.value = "تم تعديل التصنيف" }
@@ -200,6 +210,7 @@ class DaleelViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun deleteCategory(id: Long) {
+        if (!isOwnerSession()) return
         viewModelScope.launch(Dispatchers.IO) {
             repo.deleteCategory(id)
             _statusMessage.value = "تم حذف التصنيف"
@@ -207,6 +218,7 @@ class DaleelViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun addException(rawPhone: String, label: String, suppressPopup: Boolean) {
+        if (!isOwnerSession()) return
         viewModelScope.launch(Dispatchers.IO) {
             repo.addException(rawPhone, label, suppressPopup, userPreferences.value.defaultRegionCode)
             _statusMessage.value = "تمت إضافة الرقم إلى قائمة الاستثناءات"
@@ -214,6 +226,7 @@ class DaleelViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun deleteException(id: Long) {
+        if (!isOwnerSession()) return
         viewModelScope.launch(Dispatchers.IO) {
             repo.deleteException(id)
             _statusMessage.value = "تمت إزالة الرقم من الاستثناءات"
@@ -221,40 +234,98 @@ class DaleelViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setThemeMode(mode: ThemeMode) {
+        if (!isOwnerSession()) return
         viewModelScope.launch { prefs.setThemeMode(mode) }
     }
 
     fun setDefaultRegion(region: String) {
+        if (!isOwnerSession()) return
         viewModelScope.launch { prefs.setDefaultRegionCode(region) }
     }
 
     fun setCallerIdEnabled(enabled: Boolean) {
+        if (!isOwnerSession()) return
         viewModelScope.launch { prefs.setCallerIdEnabled(enabled) }
     }
 
     fun setFloatingOverlayEnabled(enabled: Boolean) {
+        if (!isOwnerSession()) return
         viewModelScope.launch { prefs.setFloatingOverlayEnabled(enabled) }
     }
 
     fun setShowOnLockScreen(enabled: Boolean) {
+        if (!isOwnerSession()) return
         viewModelScope.launch { prefs.setShowOnLockScreen(enabled) }
     }
 
     fun setSuppressExempted(enabled: Boolean) {
+        if (!isOwnerSession()) return
         viewModelScope.launch { prefs.setSuppressExemptedNumbers(enabled) }
     }
 
-    fun verifyPin(pin: String): PinVerificationResult = securityManager.verifyOwnerPin(pin)
+    fun activateOwnerWithInstallationCode(pin: String): OwnerInstallationActivationResult {
+        val normalizedPin = InstallationCodeVerifier.normalizeDigits(pin)
+        if (!InstallationCodeVerifier.matchesOwner(normalizedPin)) {
+            return OwnerInstallationActivationResult.InvalidCode
+        }
+        return runCatching {
+            val generatedKey = securityManager.initializeOwnerPinFromInstallation(normalizedPin)
+            userAccounts.activateOwnerSession()
+            OwnerInstallationActivationResult.Activated(
+                recoveryKey = generatedKey ?: securityManager.getPendingRecoveryKey()
+            )
+        }.getOrElse {
+            OwnerInstallationActivationResult.Failed(it.message ?: "تعذر تهيئة حساب المدير")
+        }
+    }
+
+    fun activateStandardWithInstallationCode(pin: String): Boolean {
+        val normalizedPin = InstallationCodeVerifier.normalizeDigits(pin)
+        if (!InstallationCodeVerifier.matchesStandard(normalizedPin)) return false
+        // Keep the owner's recovery key sealed on this installation. It is no longer
+        // forced into the login flow and remains available to the owner from Security Settings.
+        return runCatching {
+            userAccounts.activateStandardUserFromInstallation(normalizedPin)
+        }.isSuccess
+    }
+
+    fun pendingOwnerRecoveryKey(): String? = securityManager.getPendingRecoveryKey()
+
+    fun acknowledgePendingOwnerRecoveryKey() {
+        securityManager.acknowledgePendingRecoveryKey()
+    }
+
+    fun verifyPin(pin: String): PinVerificationResult {
+        val result = securityManager.verifyOwnerPin(pin)
+        if (result is PinVerificationResult.Success) userAccounts.activateOwnerSession()
+        return result
+    }
+
+    fun configureStandardUserPin(pin: String, confirmation: String): Boolean {
+        if (!isOwnerSession() || pin != confirmation) return false
+        return runCatching { userAccounts.configureStandardPin(pin) }.isSuccess
+    }
+
+    private fun isOwnerSession(): Boolean =
+        userAccounts.currentRole() == com.example.security.AppUserRole.OWNER
 
     fun setupOwnerPin(pin: String): String = securityManager.setupOwnerPinAndGenerateRecoveryKey(pin)
 
-    fun changeOwnerPin(currentPin: String, newPin: String): PinVerificationResult =
-        securityManager.changeOwnerPin(currentPin, newPin)
+    fun activateOwnerSession() {
+        if (securityManager.isOwnerConfigured()) userAccounts.activateOwnerSession()
+    }
+
+    fun changeOwnerPin(currentPin: String, newPin: String): PinVerificationResult {
+        if (!isOwnerSession()) return PinVerificationResult.NotConfigured
+        return securityManager.changeOwnerPin(currentPin, newPin)
+    }
 
     fun resetPinWithRecoveryKey(recoveryKey: String, newPin: String): Boolean =
         securityManager.verifyRecoveryKeyAndResetPin(recoveryKey, newPin)
 
     fun lockAppManually() {
+        if (!isOwnerSession()) return
+        userAccounts.logout()
         securityManager.lockUiManually()
     }
 

@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import android.Manifest
-import android.app.role.RoleManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -60,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.caller.CallCapabilitiesHelper
 import com.example.caller.CallerNotificationHelper
 import com.example.caller.CallerOverlayManager
 import com.example.caller.CallerPermissionsStatus
@@ -77,6 +77,7 @@ import java.util.Locale
 @Composable
 fun BackupRestoreScreen(
     state: BackupUiState,
+    isOwner: Boolean,
     onVerifyPin: (String) -> PinVerificationResult,
     onExportBackup: (Uri, String, String) -> Unit,
     onInspectBackup: (Uri, String, String) -> Unit,
@@ -106,7 +107,7 @@ fun BackupRestoreScreen(
 
     fun validateCredentials(): Boolean {
         if (ownerPin.length < SecurityManager.MIN_PIN_LENGTH || recoveryKey.isBlank()) {
-            authError = "أدخل رمز المالك (6+ أرقام) ومفتاح الاسترداد أولاً"
+            authError = "أدخل رمز المالك (4 أرقام) ومفتاح الاسترداد أولاً"
             return false
         }
         return true
@@ -128,7 +129,11 @@ fun BackupRestoreScreen(
                         Text("النسخ الاحتياطي المشفر والاستعادة", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     }
                     Text(
-                        text = "نسخ احتياطي يدوي فقط مشفر بـ AES-256-GCM ومشتق من رمز المالك ومفتاح الاسترداد معاً، ليمكن استعادته بأمان على هاتف آخر.",
+                        text = if (isOwner) {
+                            "يمكن للمدير إنشاء نسخة مشفرة بـ AES-256-GCM أو استعادة نسخة سابقة باستخدام رمز المالك ومفتاح الاسترداد."
+                        } else {
+                            "يمكن للمستخدم العادي استعادة نسخة احتياطية سابقة بعد إدخال بيانات فك تشفيرها؛ إنشاء النسخ متاح للمدير."
+                        },
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
@@ -136,7 +141,18 @@ fun BackupRestoreScreen(
         }
 
         if (state.isWorking) {
-            item { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(state.exportStage ?: "تجري معالجة النسخة الاحتياطية في الخلفية...")
+                    if (state.exportProgressTotal > 0L) {
+                        val progress = (state.exportProgressDone.toFloat() / state.exportProgressTotal.toFloat()).coerceIn(0f, 1f)
+                        Text("تقدم التصدير: ${(progress * 100).toInt()}% (${state.exportProgressDone} / ${state.exportProgressTotal})")
+                        LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            }
         }
 
         state.error?.let { err ->
@@ -165,7 +181,7 @@ fun BackupRestoreScreen(
                     OutlinedTextField(
                         value = ownerPin,
                         onValueChange = { if (it.all(Char::isDigit)) ownerPin = it },
-                        label = { Text("رمز المالك (6+ أرقام)") },
+                        label = { Text("رمز المالك (4 أرقام)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
@@ -186,54 +202,60 @@ fun BackupRestoreScreen(
                         Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Button(
-                            onClick = {
-                                if (validateCredentials()) {
-                                    when (val res = onVerifyPin(ownerPin)) {
-                                        is PinVerificationResult.Success -> {
-                                            authError = null
-                                            pendingAction = "EXPORT"
-                                            val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
-                                            createBackupLauncher.launch("daleel_backup_$stamp.daleelbak")
-                                        }
-                                        is PinVerificationResult.WrongPin -> {
-                                            authError = "رمز المالك غير صحيح. المتبقي: ${res.remainingAttempts}"
-                                        }
-                                        is PinVerificationResult.LockedOut -> {
-                                            authError = "مقفل مؤقتاً لمدة ${res.remainingSeconds} ثانية"
-                                        }
-                                        is PinVerificationResult.NotConfigured -> {
-                                            authError = "يرجى إعداد رمز المالك أولاً"
+                    fun launchRestore() {
+                        if (validateCredentials()) {
+                            authError = null
+                            pendingAction = "RESTORE"
+                            openBackupLauncher.launch(arrayOf("*/*"))
+                        }
+                    }
+
+                    if (isOwner) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    if (validateCredentials()) {
+                                        when (val res = onVerifyPin(ownerPin)) {
+                                            is PinVerificationResult.Success -> {
+                                                authError = null
+                                                pendingAction = "EXPORT"
+                                                val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+                                                createBackupLauncher.launch("daleel_backup_$stamp.daleelbak")
+                                            }
+                                            is PinVerificationResult.WrongPin -> {
+                                                authError = "رمز المالك غير صحيح. المتبقي: ${res.remainingAttempts}"
+                                            }
+                                            is PinVerificationResult.LockedOut -> {
+                                                authError = "مقفل مؤقتاً لمدة ${res.remainingSeconds} ثانية"
+                                            }
+                                            is PinVerificationResult.NotConfigured -> {
+                                                authError = "يرجى إعداد رمز المالك أولاً"
+                                            }
                                         }
                                     }
-                                }
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("export_backup_button")
-                        ) {
-                            Icon(Icons.Filled.Backup, contentDescription = null)
-                            Spacer(Modifier.size(6.dp))
-                            Text("إنشاء نسخة")
+                                },
+                                modifier = Modifier.weight(1f).testTag("export_backup_button")
+                            ) {
+                                Icon(Icons.Filled.Backup, contentDescription = null)
+                                Spacer(Modifier.size(6.dp))
+                                Text("إنشاء نسخة")
+                            }
+                            OutlinedButton(
+                                onClick = { launchRestore() },
+                                modifier = Modifier.weight(1f).testTag("restore_backup_button")
+                            ) {
+                                Icon(Icons.Filled.Restore, contentDescription = null)
+                                Spacer(Modifier.size(6.dp))
+                                Text("استعادة نسخة")
+                            }
                         }
-
+                    } else {
                         OutlinedButton(
-                            onClick = {
-                                if (validateCredentials()) {
-                                    // On a brand-new phone, owner PIN might differ or match new device;
-                                    // the entered PIN + Recovery Key decrypts the backup directly.
-                                    authError = null
-                                    pendingAction = "RESTORE"
-                                    openBackupLauncher.launch(arrayOf("*/*"))
-                                }
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("restore_backup_button")
+                            onClick = { launchRestore() },
+                            modifier = Modifier.fillMaxWidth().testTag("restore_backup_button")
                         ) {
                             Icon(Icons.Filled.Restore, contentDescription = null)
                             Spacer(Modifier.size(6.dp))
@@ -295,6 +317,8 @@ fun SecuritySettingsScreen(
     prefs: UserPreferencesState,
     callerStatus: CallerPermissionsStatus,
     testLookupResult: CallerLookupResult?,
+    standardUserConfigured: Boolean,
+    onConfigureStandardUserPin: (String, String) -> Boolean,
     onRefreshCallerStatus: () -> Unit,
     onManualLock: () -> Unit,
     onChangePin: (String, String) -> PinVerificationResult,
@@ -305,7 +329,8 @@ fun SecuritySettingsScreen(
     onOverlayToggle: (Boolean) -> Unit,
     onLockScreenToggle: (Boolean) -> Unit,
     onSuppressExemptToggle: (Boolean) -> Unit,
-    onTestCallerLookup: (String) -> Unit
+    onTestCallerLookup: (String) -> Unit,
+    onShowRecoveryKey: () -> String?
 ) {
     val context = LocalContext.current
 
@@ -334,6 +359,10 @@ fun SecuritySettingsScreen(
     var recMsg by remember { mutableStateOf<String?>(null) }
 
     var testPhone by remember { mutableStateOf("") }
+    var standardPin by remember { mutableStateOf("") }
+    var standardPinConfirm by remember { mutableStateOf("") }
+    var standardUserMsg by remember { mutableStateOf<String?>(null) }
+    var shownRecoveryKey by remember { mutableStateOf<String?>(null) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -349,7 +378,7 @@ fun SecuritySettingsScreen(
                 ) {
                     Text("قفل واجهة التطبيق", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(
-                        text = "يُقفل التطبيق يدوياً فقط حسب طلبك، ولا يُقفل تلقائياً عند الخروج. يتطلب رمز المالك قبل أي استيراد أو تعديل أو حذف أو تصدير.",
+                        text = "تنتهي جلسة الدخول عند إغلاق التطبيق أو إعادة تشغيله. يتطلب الدخول إلى وضع الإدارة التحقق برمز المدير، ويمكنك قفل الواجهة يدوياً أيضاً.",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Button(
@@ -384,6 +413,11 @@ fun SecuritySettingsScreen(
                         checked = prefs.callerIdEnabled,
                         onCheckedChange = onCallerIdToggle
                     )
+                    Text(
+                        "ملاحظة Android: لا يرسل النظام إلى خدمة كشف المكالمات الأرقام المحفوظة في جهات اتصال الهاتف إلا عند منح إذن READ_CONTACTS. التطبيق لا يطلب هذا الإذن حالياً، لذلك قد لا تظهر هوية بعض جهات الاتصال.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     SettingSwitchRow(
                         title = "النافذة العائمة للمكالمات",
                         subtitle = "تعرض الاسم الأساسي وتوسع لعرض جميع الأسماء البديلة (تتطلب إذن الظهور فوق التطبيقات)",
@@ -408,18 +442,24 @@ fun SecuritySettingsScreen(
                     // 1. CallScreening Role
                     PermissionActionRow(
                         title = "دور فحص المكالمات (CallScreeningService)",
-                        reason = "يتيح للنظام إعلام التطبيق بالمكالمات الواردة والصادرة دون استبدال تطبيق الهاتف الأصلي.",
+                        reason = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            "اختر دليل الأرقام كتطبيق فحص المكالمات. سيبقى تطبيق الهاتف الافتراضي كما هو."
+                        } else {
+                            "على Android 7–9 لا توجد واجهة RoleManager موحّدة. افتح إعدادات التطبيقات الافتراضية أو إعدادات تطبيق الهاتف وابحث عن خيار فحص/معرّف المتصل إن كان النظام يتيحه؛ بعض إصدارات الشركات لا توفر اختياراً لتطبيق خارجي."
+                        },
                         granted = callerStatus.hasCallScreeningRole,
-                        actionLabel = "منح الدور",
+                        actionLabel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) "اختيار التطبيق" else "إعدادات التطبيقات الافتراضية",
                         onAction = {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                val rm = context.getSystemService(RoleManager::class.java)
-                                if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING)) {
-                                    roleLauncher.launch(rm.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING))
-                                }
-                            }
+                            roleLauncher.launch(CallCapabilitiesHelper.createSelectionIntent(context))
                         }
                     )
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && !callerStatus.hasCallScreeningRole) {
+                        Text(
+                            "تنبيه: فتح صفحة الإعدادات لا يفعّل الخدمة وحده. إذا لم يظهر خيار دليل الأرقام في نظام الهاتف، فهذا قيد من إصدار النظام/الشركة المصنّعة ولا يمكن للتطبيق تجاوزه برمجياً.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                    }
 
                     // 2. Overlay Permission
                     PermissionActionRow(
@@ -570,6 +610,62 @@ fun SecuritySettingsScreen(
             }
         }
 
+        // Standard account PIN
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("حساب المستخدم العادي", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (standardUserConfigured) "يمكنك تحديث رمز المستخدم العادي دون تغيير رمز المدير."
+                        else "أنشئ رمزاً مستقلاً من أربعة أرقام ليتمكن المستخدم العادي من البحث واستخدام كشف المتصل فقط.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = standardPin,
+                        onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) standardPin = it },
+                        label = { Text("رمز المستخدم (4 أرقام)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = standardPinConfirm,
+                        onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) standardPinConfirm = it },
+                        label = { Text("تأكيد الرمز") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    standardUserMsg?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                    Button(
+                        enabled = standardPin.length == 4 && standardPinConfirm.length == 4,
+                        onClick = {
+                            standardUserMsg = when {
+                                standardPin != standardPinConfirm -> "الرمزان غير متطابقين."
+                                onConfigureStandardUserPin(standardPin, standardPinConfirm) -> {
+                                    standardPin = ""
+                                    standardPinConfirm = ""
+                                    "تم حفظ رمز المستخدم العادي بأمان."
+                                }
+                                else -> "تعذر حفظ الرمز. تأكد من أنك داخل بحساب المدير."
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (standardUserConfigured) "تحديث رمز المستخدم" else "إنشاء حساب المستخدم")
+                    }
+                }
+            }
+        }
+
         // Change Owner PIN
         item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
@@ -590,7 +686,7 @@ fun SecuritySettingsScreen(
                     OutlinedTextField(
                         value = newPin,
                         onValueChange = { if (it.all(Char::isDigit)) newPin = it },
-                        label = { Text("الرمز الجديد (6+ أرقام)") },
+                        label = { Text("الرمز الجديد (4 أرقام)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
@@ -600,7 +696,7 @@ fun SecuritySettingsScreen(
                     Button(
                         onClick = {
                             if (newPin.length < SecurityManager.MIN_PIN_LENGTH) {
-                                pinChangeMsg = "الرمز الجديد يجب أن يكون 6 أرقام على الأقل"
+                                pinChangeMsg = "الرمز الجديد يجب أن يكون 4 أرقام"
                             } else {
                                 pinChangeMsg = when (val res = onChangePin(currentPin, newPin)) {
                                     is PinVerificationResult.Success -> {
@@ -640,7 +736,7 @@ fun SecuritySettingsScreen(
                     OutlinedTextField(
                         value = recNewPin,
                         onValueChange = { if (it.all(Char::isDigit)) recNewPin = it },
-                        label = { Text("رمز مالك جديد (6+ أرقام)") },
+                        label = { Text("رمز مالك جديد (4 أرقام)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
@@ -650,7 +746,7 @@ fun SecuritySettingsScreen(
                     OutlinedButton(
                         onClick = {
                             if (recNewPin.length < SecurityManager.MIN_PIN_LENGTH) {
-                                recMsg = "الرمز الجديد يجب أن يكون 6 أرقام على الأقل"
+                                recMsg = "الرمز الجديد يجب أن يكون 4 أرقام"
                             } else if (onResetPinWithRecovery(recKeyInput, recNewPin)) {
                                 recKeyInput = ""
                                 recNewPin = ""
@@ -662,6 +758,38 @@ fun SecuritySettingsScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("إعادة تعيين الرمز")
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("مفتاح الاسترداد", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        "لا يظهر مفتاح الاسترداد تلقائياً عند تسجيل الدخول. يمكنك عرضه هنا عند الحاجة.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedButton(
+                        onClick = { shownRecoveryKey = onShowRecoveryKey() ?: "" },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("عرض مفتاح الاسترداد") }
+                    shownRecoveryKey?.let { key ->
+                        Text(
+                            text = key.ifBlank { "لا يوجد مفتاح محفوظ للعرض." },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedButton(
+                            onClick = { shownRecoveryKey = null },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("إخفاء المفتاح") }
                     }
                 }
             }

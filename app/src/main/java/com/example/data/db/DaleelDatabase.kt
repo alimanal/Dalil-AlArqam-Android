@@ -8,12 +8,14 @@ import com.example.data.db.dao.AppMetaDao
 import com.example.data.db.dao.CategoryDao
 import com.example.data.db.dao.DirectoryDao
 import com.example.data.db.dao.ExceptionDao
+import com.example.data.db.dao.ExternalSqliteSourceDao
 import com.example.data.db.dao.ImportSourceDao
 import com.example.data.db.entity.AppMetaEntity
 import com.example.data.db.entity.CategoryEntity
 import com.example.data.db.entity.DirectoryEntryEntity
 import com.example.data.db.entity.DirectoryEntryFtsEntity
 import com.example.data.db.entity.ExceptionNumberEntity
+import com.example.data.db.entity.ExternalSqliteSourceEntity
 import com.example.data.db.entity.ImportSourceEntity
 
 @Database(
@@ -23,9 +25,10 @@ import com.example.data.db.entity.ImportSourceEntity
         ImportSourceEntity::class,
         CategoryEntity::class,
         ExceptionNumberEntity::class,
-        AppMetaEntity::class
+        AppMetaEntity::class,
+        ExternalSqliteSourceEntity::class
     ],
-    version = 1,
+    version = 10,
     exportSchema = true
 )
 abstract class DaleelDatabase : RoomDatabase() {
@@ -33,6 +36,7 @@ abstract class DaleelDatabase : RoomDatabase() {
     abstract fun importSourceDao(): ImportSourceDao
     abstract fun categoryDao(): CategoryDao
     abstract fun exceptionDao(): ExceptionDao
+    abstract fun externalSqliteSourceDao(): ExternalSqliteSourceDao
     abstract fun appMetaDao(): AppMetaDao
 
     companion object {
@@ -45,12 +49,167 @@ abstract class DaleelDatabase : RoomDatabase() {
             CategoryEntity(name = "جهات أخرى", colorHex = "#5A5A6E", iconName = "label", isDefault = true)
         )
 
-        // Preserves all user data safely across future app updates without destructive fallback.
-        val ALL_MIGRATIONS: Array<Migration> = emptyArray()
+        // Additive migration: existing directory and import data remain untouched.
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS external_sqlite_sources (" +
+                    "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "displayName TEXT NOT NULL, filePath TEXT NOT NULL, contentHash TEXT NOT NULL, " +
+                    "fileSizeBytes INTEGER NOT NULL, tableName TEXT NOT NULL, nameColumn TEXT NOT NULL, " +
+                    "phoneColumn TEXT NOT NULL, encrypted INTEGER NOT NULL, enabled INTEGER NOT NULL, " +
+                    "indexingState TEXT NOT NULL, lastIndexedRowId INTEGER, lastError TEXT, " +
+                    "createdAt INTEGER NOT NULL, lastVerifiedAt INTEGER)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_external_sqlite_sources_contentHash ON external_sqlite_sources(contentHash)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_external_sqlite_sources_enabled_createdAt ON external_sqlite_sources(enabled, createdAt)")
+            }
+        }
+
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE external_sqlite_sources ADD COLUMN lastIndexedKey TEXT")
+            }
+        }
+
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE external_sqlite_sources ADD COLUMN indexingProgressDone INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE external_sqlite_sources ADD COLUMN indexingProgressTotal INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE external_sqlite_sources ADD COLUMN sourceRowCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE external_sqlite_sources ADD COLUMN nonEmptyNameCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE external_sqlite_sources ADD COLUMN nonEmptyPhoneCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE external_sqlite_sources ADD COLUMN statisticsState TEXT NOT NULL DEFAULT 'PENDING'")
+                db.execSQL("ALTER TABLE external_sqlite_sources ADD COLUMN statisticsUpdatedAt INTEGER")
+            }
+        }
+
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE external_sqlite_sources ADD COLUMN nameIndexState TEXT NOT NULL DEFAULT 'PENDING'")
+                db.execSQL("ALTER TABLE external_sqlite_sources ADD COLUMN nameLastIndexedRowId INTEGER")
+                db.execSQL("ALTER TABLE external_sqlite_sources ADD COLUMN nameLastIndexedKey TEXT")
+                db.execSQL("ALTER TABLE external_sqlite_sources ADD COLUMN nameIndexingProgressDone INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE external_sqlite_sources ADD COLUMN nameIndexingProgressTotal INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE external_sqlite_sources ADD COLUMN nameIndexError TEXT")
+            }
+        }
+
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE import_sources ADD COLUMN importTaskId TEXT")
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_import_sources_importTaskId` " +
+                        "ON `import_sources` (`importTaskId`)"
+                )
+            }
+        }
+
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                createSqliteImportStagingTables(db)
+            }
+        }
+
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val hasCursorColumn = db.query("PRAGMA table_info(daleel_import_checkpoints)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndex("name")
+                    var found = false
+                    while (cursor.moveToNext()) {
+                        if (cursor.getString(nameIndex) == "sourceCursorKey") found = true
+                    }
+                    found
+                }
+                if (!hasCursorColumn) {
+                    db.execSQL("ALTER TABLE daleel_import_checkpoints ADD COLUMN sourceCursorKey INTEGER")
+                }
+            }
+        }
+
+        private val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val hasCursorTokenColumn = db.query("PRAGMA table_info(daleel_import_checkpoints)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndex("name")
+                    var found = false
+                    while (cursor.moveToNext()) {
+                        if (cursor.getString(nameIndex) == "sourceCursorToken") found = true
+                    }
+                    found
+                }
+                if (!hasCursorTokenColumn) {
+                    db.execSQL("ALTER TABLE daleel_import_checkpoints ADD COLUMN sourceCursorToken TEXT")
+                }
+            }
+        }
+
+        val ALL_MIGRATIONS: Array<Migration> = arrayOf(
+            MIGRATION_1_2,
+            MIGRATION_2_3,
+            MIGRATION_3_4,
+            MIGRATION_4_5,
+            MIGRATION_5_6,
+            MIGRATION_6_7,
+            MIGRATION_7_8,
+            MIGRATION_8_9,
+            MIGRATION_9_10
+        )
+
+        private fun createSqliteImportStagingTables(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS daleel_import_checkpoints (
+                    taskId TEXT NOT NULL PRIMARY KEY,
+                    scannedRows INTEGER NOT NULL DEFAULT 0,
+                    sourceCursorKey INTEGER,
+                    sourceCursorToken TEXT,
+                    stagedEntries INTEGER NOT NULL DEFAULT 0,
+                    validPhonesCount INTEGER NOT NULL DEFAULT 0,
+                    invalidPhonesCount INTEGER NOT NULL DEFAULT 0,
+                    nameOnlyCount INTEGER NOT NULL DEFAULT 0,
+                    createdAt INTEGER NOT NULL,
+                    updatedAt INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS daleel_import_staging (
+                    taskId TEXT NOT NULL,
+                    sequence INTEGER NOT NULL,
+                    sourceId INTEGER NOT NULL,
+                    rawName TEXT NOT NULL,
+                    normalizedName TEXT NOT NULL,
+                    condensedName TEXT NOT NULL,
+                    rawPhone TEXT NOT NULL,
+                    normalizedPhone TEXT NOT NULL,
+                    nationalDigits TEXT NOT NULL,
+                    countryCode TEXT NOT NULL,
+                    isYemeni INTEGER NOT NULL,
+                    isInternational INTEGER NOT NULL,
+                    isValidPhone INTEGER NOT NULL,
+                    hasPhone INTEGER NOT NULL,
+                    phoneValidationReason TEXT NOT NULL,
+                    sheetOrTableName TEXT NOT NULL,
+                    rowNumber INTEGER NOT NULL,
+                    sourceColumnName TEXT NOT NULL,
+                    categoryId INTEGER,
+                    recordFingerprint TEXT NOT NULL,
+                    createdAt INTEGER NOT NULL,
+                    updatedAt INTEGER NOT NULL,
+                    PRIMARY KEY(taskId, sequence)
+                )
+                """.trimIndent()
+            )
+        }
 
         val SEED_CALLBACK = object : Callback() {
             override fun onCreate(db: SupportSQLiteDatabase) {
                 super.onCreate(db)
+                createSqliteImportStagingTables(db)
                 val now = System.currentTimeMillis()
                 DEFAULT_CATEGORIES.forEach { cat ->
                     db.execSQL(
