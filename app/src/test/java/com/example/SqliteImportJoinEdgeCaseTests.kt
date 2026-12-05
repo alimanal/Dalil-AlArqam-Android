@@ -66,7 +66,7 @@ class SqliteImportJoinEdgeCaseTests {
             }
             assertEquals(2L, checkpointRows)
             assertEquals(
-                listOf("'A''North'", "2"),
+                listOf("CAST(X'41274e6f727468' AS TEXT)", "2"),
                 com.example.domain.importer.SqlitePrimaryKeyCursorToken.decodeSqlLiterals(
                     checkpointToken, 2
                 )
