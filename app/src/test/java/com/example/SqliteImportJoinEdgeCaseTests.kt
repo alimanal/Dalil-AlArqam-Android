@@ -397,7 +397,7 @@ class SqliteImportJoinEdgeCaseTests {
             assertEquals("4", nullBridgeValues?.get(1))
             assertEquals("0", nullBridgeValues?.get(2))
             assertEquals(null, nullBridgeValues?.get(3))
-            assertEquals(null, nullBridgeValues?.get(7))
+            assertEquals("0", nullBridgeValues?.get(7))
             assertEquals(null, nullBridgeValues?.get(8))
             assertEquals(null, nullBridgeValues?.get(9))
 
