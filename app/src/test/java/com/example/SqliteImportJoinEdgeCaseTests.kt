@@ -158,18 +158,42 @@ class SqliteImportJoinEdgeCaseTests {
             )
             assertEquals(listOf("A" to "77201", "A" to "77202"), first)
 
-            val resumed = mutableListOf<Pair<String, String>>()
+            val resumedThroughNullPhone = mutableListOf<Pair<String, String>>()
+            var nullPhoneCheckpointRows = 0L
+            var nullPhoneCheckpointToken: String? = null
+            try {
+                SqliteDbImporter.forEachCandidateBatch(
+                    file = source, tables = tables, config = mapping, batchSize = 1,
+                    startAfterSourceRows = checkpointRows,
+                    startAfterSourceCursorToken = checkpointToken,
+                    onBatchScannedRows = { nullPhoneCheckpointRows = it },
+                    onBatchSourceCursorToken = { nullPhoneCheckpointToken = it }
+                ) { batch ->
+                    resumedThroughNullPhone += batch.map { it.rawName to it.rawPhone }
+                    if (batch.any { it.rawName == "B" }) throw StopAfterBatch()
+                }
+            } catch (_: StopAfterBatch) {
+                // Capture the row whose bridge exists but whose phone join is NULL.
+            }
+            assertEquals(listOf("A" to "77202", "B" to ""), resumedThroughNullPhone)
+            assertEquals(4L, nullPhoneCheckpointRows)
+            assertEquals(
+                listOf(2L, 3L, null),
+                com.example.domain.importer.SqliteRowIdCursorToken.decode(nullPhoneCheckpointToken)
+            )
+
+            val resumedAfterNullPhone = mutableListOf<Pair<String, String>>()
             SqliteDbImporter.forEachCandidateBatch(
                 file = source, tables = tables, config = mapping, batchSize = 2,
-                startAfterSourceRows = checkpointRows,
-                startAfterSourceCursorToken = checkpointToken
-            ) { batch -> resumed += batch.map { it.rawName to it.rawPhone } }
+                startAfterSourceRows = nullPhoneCheckpointRows,
+                startAfterSourceCursorToken = nullPhoneCheckpointToken
+            ) { batch -> resumedAfterNullPhone += batch.map { it.rawName to it.rawPhone } }
 
             val expected = listOf(
                 "A" to "77201", "A" to "77202", "B" to "", "C" to "77203", "D" to ""
             )
-            assertEquals(expected.drop(2), resumed)
-            assertEquals(expected, first + resumed)
+            assertEquals(expected.drop(4), resumedAfterNullPhone)
+            assertEquals(expected, first + resumedThroughNullPhone + resumedAfterNullPhone)
         } finally {
             directory.deleteRecursively()
         }
