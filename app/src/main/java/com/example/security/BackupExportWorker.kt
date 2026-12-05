@@ -114,7 +114,7 @@ class BackupExportWorker(
         const val UNIQUE_WORK_NAME = "daleel_backup_export_singleton"
         const val TAG = "daleel_backup_export"
         const val CHANNEL_ID = "daleel_backup_export"
-        const val NOTIFICATION_ID = 2002
+        const val NOTIFICATION_ID = 2003
         const val MAX_RETRIES = 2
 
         const val KEY_OUTPUT_URI = "backup_output_uri"
