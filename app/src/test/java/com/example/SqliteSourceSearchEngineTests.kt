@@ -22,7 +22,11 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class SqliteSourceSearchEngineTests {
 
-    init { System.loadLibrary("sqlcipher") }
+    init {
+        val nativePath = System.getProperty("sqlcipher.native.path")
+        if (!nativePath.isNullOrBlank()) System.load(nativePath)
+        else System.loadLibrary("sqlcipher")
+    }
 
     private val testSidecarKey = ByteArray(32) { (it + 1).toByte() }
 
