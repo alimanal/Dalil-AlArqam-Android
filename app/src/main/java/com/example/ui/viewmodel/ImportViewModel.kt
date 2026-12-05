@@ -429,6 +429,113 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private suspend fun restoreSpreadsheetWork() {
+        val workInfos = runCatching {
+            workManager.getWorkInfosForUniqueWork(ImportWorker.SPREADSHEET_UNIQUE_WORK_NAME).get()
+        }.getOrDefault(emptyList())
+        val active = workInfos.firstOrNull { !it.state.isFinished }
+        if (active == null) {
+            workInfos.filter { it.state.isFinished && it.state == WorkInfo.State.CANCELLED }
+                .forEach { info ->
+                    info.inputData.getString(ImportWorker.KEY_TEMP_FILE_PATH)?.let { path ->
+                        runCatching { File(path).parentFile?.deleteRecursively() }
+                    }
+                }
+            return
+        }
+        activeSpreadsheetWorkId = active.id
+        val input = active.inputData
+        withContext(Dispatchers.Main.immediate) {
+            _sheetState.value = SpreadsheetImportUiState(
+                fileName = input.getString(ImportWorker.KEY_FILE_NAME),
+                fileUriHash = input.getString(ImportWorker.KEY_URI_HASH).orEmpty(),
+                contentHash = input.getString(ImportWorker.KEY_CONTENT_HASH).orEmpty(),
+                isImporting = true,
+                importProgressDone = active.progress.getInt(ImportWorker.KEY_PROGRESS_DONE, 0),
+                importProgressTotal = active.progress.getInt(ImportWorker.KEY_PROGRESS_TOTAL, 0),
+                infoMessage = active.progress.getString(ImportWorker.KEY_STAGE)
+                    ?: "تستمر مهمة استيراد الملفات في الخلفية."
+            )
+            observeSpreadsheetWork(active.id)
+        }
+    }
+
+    private fun clearSpreadsheetWorkObservation() {
+        val liveData = activeSpreadsheetWorkLiveData
+        val observer = activeSpreadsheetWorkObserver
+        if (liveData != null && observer != null) liveData.removeObserver(observer)
+        activeSpreadsheetWorkLiveData = null
+        activeSpreadsheetWorkObserver = null
+    }
+
+    private fun observeSpreadsheetWork(workId: UUID) {
+        clearSpreadsheetWorkObservation()
+        val liveData = workManager.getWorkInfoByIdLiveData(workId)
+        val observer = Observer<WorkInfo?> { info ->
+            if (info == null) return@Observer
+            val current = _sheetState.value
+            val done = info.progress.getInt(ImportWorker.KEY_PROGRESS_DONE, 0)
+            val total = info.progress.getInt(ImportWorker.KEY_PROGRESS_TOTAL, 0)
+            val stage = info.progress.getString(ImportWorker.KEY_STAGE)
+            when (info.state) {
+                WorkInfo.State.SUCCEEDED -> {
+                    val output = info.outputData
+                    val result = ImportExecutionResult(
+                        sourceId = output.getLong(ImportWorker.KEY_RESULT_SOURCE_ID, 0L),
+                        fileName = output.getString(ImportWorker.KEY_FILE_NAME) ?: current.fileName.orEmpty(),
+                        insertedCount = output.getInt(ImportWorker.KEY_RESULT_COUNT, 0),
+                        validPhonesCount = output.getInt(ImportWorker.KEY_RESULT_VALID_COUNT, 0),
+                        invalidPhonesCount = output.getInt(ImportWorker.KEY_RESULT_INVALID_COUNT, 0),
+                        nameOnlyCount = output.getInt(ImportWorker.KEY_RESULT_NAME_ONLY_COUNT, 0)
+                    )
+                    _sheetState.value = current.copy(
+                        isImporting = false,
+                        importProgressDone = done,
+                        importProgressTotal = total,
+                        executionResult = result,
+                        infoMessage = "اكتمل الاستيراد في الخلفية: ${result.insertedCount} سجل."
+                    )
+                    activeSpreadsheetWorkId = null
+                    clearSpreadsheetWorkObservation()
+                }
+                WorkInfo.State.FAILED -> {
+                    _sheetState.value = current.copy(
+                        isImporting = false,
+                        errorMessage = info.outputData.getString(ImportWorker.KEY_ERROR)
+                            ?: "فشل استيراد الملفات بعد محاولات إعادة التنفيذ."
+                    )
+                    activeSpreadsheetWorkId = null
+                    clearSpreadsheetWorkObservation()
+                }
+                WorkInfo.State.CANCELLED -> {
+                    val path = info.inputData.getString(ImportWorker.KEY_TEMP_FILE_PATH)
+                    if (!path.isNullOrBlank()) {
+                        viewModelScope.launch(Dispatchers.IO) {
+                            runCatching { File(path).parentFile?.deleteRecursively() }
+                        }
+                    }
+                    _sheetState.value = current.copy(
+                        isImporting = false,
+                        infoMessage = "تم إلغاء الاستيراد وتنظيف الملفات المرحلية."
+                    )
+                    activeSpreadsheetWorkId = null
+                    clearSpreadsheetWorkObservation()
+                }
+                else -> {
+                    _sheetState.value = current.copy(
+                        isImporting = true,
+                        importProgressDone = done,
+                        importProgressTotal = total,
+                        infoMessage = stage ?: "مهمة استيراد الملفات تعمل في الخلفية."
+                    )
+                }
+            }
+        }
+        activeSpreadsheetWorkLiveData = liveData
+        activeSpreadsheetWorkObserver = observer
+        liveData.observeForever(observer)
+    }
+
     private suspend fun processSpreadsheetUris(uris: List<Uri>) {
         _sheetState.value.stagedDirectoryPath?.let { oldPath ->
             runCatching { File(oldPath).deleteRecursively() }
@@ -1251,6 +1358,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
 
     override fun onCleared() {
         clearSqliteWorkObservation()
+        clearSpreadsheetWorkObservation()
         super.onCleared()
         // A file transferred to WorkManager belongs to the worker, not this ViewModel.
         if (activeSqliteWorkId == null) runCatching { cleanupDbTempFile() }
