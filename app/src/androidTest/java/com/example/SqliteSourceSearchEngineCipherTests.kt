@@ -7,6 +7,7 @@ import androidx.room.Room
 import com.example.data.db.DaleelDatabase
 import com.example.data.db.entity.ExternalSqliteSourceEntity
 import com.example.domain.importer.ExternalSqliteSourceRepository
+import com.example.domain.importer.ExternalSqliteSidecarKeyStore
 import com.example.domain.search.SearchEngine
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -644,7 +645,10 @@ class SqliteSourceSearchEngineCipherTests {
 
             val sidecar = File(File(root, "sqlite-source-index"), "$sourceId.sqlite")
             assertTrue(sidecar.isFile)
-            CipherSQLiteDatabase.openOrCreateDatabase(sidecar, testSidecarKey, null, null).use { indexDb ->
+            val sidecarKey = ExternalSqliteSidecarKeyStore(
+                File(root, "sqlite-source-index-keys")
+            ).getKeyOrNull("$sourceId-phone") ?: throw AssertionError("Missing sidecar key")
+            CipherSQLiteDatabase.openOrCreateDatabase(sidecar, sidecarKey, null, null).use { indexDb ->
                 indexDb.rawQuery("SELECT COUNT(*) FROM phone_row_index", null).use { cursor ->
                     assertTrue(cursor.moveToFirst())
                     assertEquals(0L, cursor.getLong(0))
@@ -659,7 +663,7 @@ class SqliteSourceSearchEngineCipherTests {
             repository.buildAuxiliaryIndex(sourceId)
             val ready = room.externalSqliteSourceDao().getById(sourceId)!!
             assertEquals("AUXILIARY_READY", ready.indexingState)
-            CipherSQLiteDatabase.openOrCreateDatabase(sidecar, testSidecarKey, null, null).use { indexDb ->
+            CipherSQLiteDatabase.openOrCreateDatabase(sidecar, sidecarKey, null, null).use { indexDb ->
                 indexDb.rawQuery("SELECT COUNT(*) FROM phone_row_index", null).use { cursor ->
                     assertTrue(cursor.moveToFirst())
                     assertEquals(1250L, cursor.getLong(0))
