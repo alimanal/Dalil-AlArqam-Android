@@ -84,6 +84,10 @@ android {
         // Use Google's Maven Central mirror to avoid Maven Central 429 responses in CI.
         it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2/")
         it.systemProperty("robolectric.dependency.repo.id", "google-maven-central-mirror")
+        // CI extracts the x86_64 SQLCipher native library from its AAR for JVM/Robolectric tests.
+        System.getenv("SQLCIPHER_NATIVE_PATH")?.takeIf { it.isNotBlank() }?.let { nativePath ->
+          it.systemProperty("sqlcipher.native.path", nativePath)
+        }
         val sdk35JarDir = file("${System.getProperty("user.home")}/.m2/repository/org/robolectric/android-all-instrumented/15-robolectric-13954326-i7")
         if (sdk35JarDir.exists()) {
           it.systemProperty("robolectric.offline", "true")
