@@ -507,7 +507,7 @@ object SqliteDbImporter {
                 null,
                 SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
             ).use { db ->
-                db.rawQuery(selectQuery, queryArgs).use { cursor ->
+                db.rawQuery(selectQuery, null).use { cursor ->
                     collectCursorRows(cursor, config, phoneCount, results)
                 }
             }
@@ -520,7 +520,7 @@ object SqliteDbImporter {
                 CipherSQLiteDatabase.OPEN_READONLY,
                 null
             ).use { db ->
-                db.rawQuery(selectQuery, queryArgs).use { cursor ->
+                db.rawQuery(selectQuery, null).use { cursor ->
                     collectCursorRows(cursor, config, phoneCount, results)
                 }
             }
