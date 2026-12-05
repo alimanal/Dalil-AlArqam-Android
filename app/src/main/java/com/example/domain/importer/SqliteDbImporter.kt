@@ -371,12 +371,69 @@ object SqliteDbImporter {
             SqliteRowIdCursorToken.decode(startAfterSourceCursorToken) else null
         val useJoinedKeyset = joinedParentKey != null &&
             (startAfterSourceRows == 0L || decodedJoinedCursor?.size == 2)
+        val manyToManyBridgeInfo = if (config.joinMode == SqliteJoinMode.MANY_TO_MANY) {
+            validTables[config.bridgeTable]?.takeIf { it.supportsRowId }
+        } else null
+        val manyToManyPhoneInfo = if (config.joinMode == SqliteJoinMode.MANY_TO_MANY) {
+            validTables[config.phonesTable]?.takeIf { it.supportsRowId }
+        } else null
+        val manyParentKey = if (
+            manyToManyBridgeInfo != null && manyToManyPhoneInfo != null && namesTableInfo.supportsRowId
+        ) stableOrder("n", namesTableInfo) else null
+        val manyBridgeKey = if (manyParentKey != null)
+            stableOrder("b", manyToManyBridgeInfo!!) else null
+        val manyPhoneKey = if (manyParentKey != null)
+            stableOrder("p", manyToManyPhoneInfo!!) else null
+        val decodedManyCursor = if (manyParentKey != null)
+            SqliteRowIdCursorToken.decode(startAfterSourceCursorToken) else null
+        val useManyToManyKeyset = manyParentKey != null &&
+            (startAfterSourceRows == 0L || decodedManyCursor?.size == 3)
         // Old checkpoints without a cursor preserve their OFFSET resume semantics.
         val useKeyset = keysetExpression != null &&
             (startAfterSourceRows == 0L || startAfterSourceKey != null)
         val selectQuery: String
         val queryArgs: Array<String>?
-        if (useJoinedKeyset) {
+        if (useManyToManyKeyset) {
+            val baseProjection = buildString {
+                append("n.").append(quoteIdentifier(config.nameColumn))
+                config.phoneColumns.forEach { column ->
+                    append(", p.").append(quoteIdentifier(column))
+                }
+            }
+            val parentKey = manyParentKey!!
+            val bridgeKey = manyBridgeKey!!
+            val phoneKey = manyPhoneKey!!
+            val bridgeRank = "CASE WHEN $bridgeKey IS NULL THEN 0 ELSE 1 END"
+            val phoneRank = "CASE WHEN $phoneKey IS NULL THEN 0 ELSE 1 END"
+            val where = if (decodedManyCursor != null) {
+                " WHERE ($parentKey > ?) OR ($parentKey = ? AND (" +
+                    "$bridgeRank > ? OR ($bridgeRank = ? AND $bridgeKey > ?) OR " +
+                    "($bridgeRank = ? AND $bridgeKey IS ? AND (" +
+                    "$phoneRank > ? OR ($phoneRank = ? AND $phoneKey > ?))))))"
+            } else ""
+            val args = decodedManyCursor?.let { values ->
+                val parent = values[0] ?: throw IllegalArgumentException("مفتاح الأب في نقطة الاستئناف مفقود")
+                val bridge = values[1]
+                val phone = values[2]
+                val bridgeRankValue = if (bridge == null) "0" else "1"
+                val phoneRankValue = if (phone == null) "0" else "1"
+                arrayOf(
+                    parent.toString(), parent.toString(),
+                    bridgeRankValue, bridgeRankValue, bridge?.toString() ?: "",
+                    bridgeRankValue, bridge?.toString() ?: "",
+                    phoneRankValue, phoneRankValue, phone?.toString() ?: ""
+                )
+            }
+            selectQuery = "SELECT $baseProjection, $parentKey AS __daleel_parent_cursor, " +
+                "$bridgeKey AS __daleel_bridge_cursor, $phoneKey AS __daleel_phone_cursor " +
+                "FROM ${quoteIdentifier(namesTableInfo.name)} n " +
+                "LEFT JOIN ${quoteIdentifier(manyToManyBridgeInfo!!.name)} b ON " +
+                "n.${quoteIdentifier(config.namesJoinKeyColumn!!)} = b.${quoteIdentifier(config.bridgeToNamesColumn!!)} " +
+                "LEFT JOIN ${quoteIdentifier(manyToManyPhoneInfo!!.name)} p ON " +
+                "b.${quoteIdentifier(config.bridgeToPhonesColumn!!)} = p.${quoteIdentifier(config.phonesJoinKeyColumn!!)}" +
+                where + " ORDER BY $parentKey, $bridgeRank, $bridgeKey, $phoneRank, $phoneKey"
+            queryArgs = args
+        } else if (useJoinedKeyset) {
             val baseProjection = buildString {
                 append("n.").append(quoteIdentifier(config.nameColumn))
                 config.phoneColumns.forEach { column ->
@@ -438,7 +495,7 @@ object SqliteDbImporter {
             // suspending, so the consumer can safely retain the delivered list.
             var batch = ArrayList<ParsedContactCandidate>(batchSize)
             var lastSourceKey: Long? = startAfterSourceKey
-            var lastSourceCursorToken: String? = if (useJoinedKeyset) startAfterSourceCursorToken else null
+            var lastSourceCursorToken: String? = if (useJoinedKeyset || useManyToManyKeyset) startAfterSourceCursorToken else null
             suspend fun flushBatch() {
                 val ready = batch
                 batch = ArrayList(batchSize)
@@ -452,7 +509,15 @@ object SqliteDbImporter {
             while (cursor.moveToNext()) {
                 if ((rowsSinceResume and 0x7f) == 0L) coroutineContext.ensureActive()
                 if (useKeyset) lastSourceKey = cursor.getLong(cursor.columnCount - 1)
-                if (useJoinedKeyset) {
+                if (useManyToManyKeyset) {
+                    val parentIndex = cursor.columnCount - 3
+                    val bridgeIndex = cursor.columnCount - 2
+                    val phoneIndex = cursor.columnCount - 1
+                    val parentKey = cursor.getLong(parentIndex)
+                    val bridgeKey = if (cursor.isNull(bridgeIndex)) null else cursor.getLong(bridgeIndex)
+                    val phoneKey = if (cursor.isNull(phoneIndex)) null else cursor.getLong(phoneIndex)
+                    lastSourceCursorToken = SqliteRowIdCursorToken.encode(listOf(parentKey, bridgeKey, phoneKey))
+                } else if (useJoinedKeyset) {
                     val parentIndex = cursor.columnCount - 2
                     val childIndex = cursor.columnCount - 1
                     val parentKey = cursor.getLong(parentIndex)
