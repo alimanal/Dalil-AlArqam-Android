@@ -164,7 +164,8 @@ abstract class DaleelDatabase : RoomDatabase() {
                 CREATE TABLE IF NOT EXISTS daleel_import_checkpoints (
                     taskId TEXT NOT NULL PRIMARY KEY,
                     scannedRows INTEGER NOT NULL DEFAULT 0,
-                    sourceCursorKey INTEGER,\n                    sourceCursorToken TEXT,
+                    sourceCursorKey INTEGER,
+                    sourceCursorToken TEXT,
                     stagedEntries INTEGER NOT NULL DEFAULT 0,
                     validPhonesCount INTEGER NOT NULL DEFAULT 0,
                     invalidPhonesCount INTEGER NOT NULL DEFAULT 0,
