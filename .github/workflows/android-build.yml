@@ -1,4 +1,5 @@
 name: Build Dalil Al-Arqam Android APK
+# SQLCipher instrumentation scale gate: opt-in via [sqlcipher-scale] commit marker.
 
 on:
   workflow_dispatch:
