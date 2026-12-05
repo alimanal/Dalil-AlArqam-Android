@@ -683,7 +683,8 @@ class ImportEngine(
             """.trimIndent(),
             arrayOf<Any?>(
                 checkpoint.scannedRows, checkpoint.sourceCursorKey, checkpoint.stagedEntries,
-                checkpoint.invalidPhonesCount, checkpoint.nameOnlyCount, System.currentTimeMillis(), taskId
+                checkpoint.validPhonesCount, checkpoint.invalidPhonesCount, checkpoint.nameOnlyCount,
+                System.currentTimeMillis(), taskId
             )
         )
     }
