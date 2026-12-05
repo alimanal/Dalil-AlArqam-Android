@@ -1086,7 +1086,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
      * Multi-table relationships remain on the normal import path until the external
      * query planner supports their join mapping.
      */
-    fun registerExternalSqliteSource() {
+    fun registerExternalSqliteSource(rememberPassphraseForBackground: Boolean = false) {
         if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_DATA)) return
         val state = _dbState.value
         val config = state.mappingConfig
@@ -1114,7 +1114,8 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     tableName = config.namesTable,
                     nameColumn = config.nameColumn,
                     phoneColumn = config.phoneColumns.single(),
-                    passphrase = activeDbPassphrase
+                    passphrase = activeDbPassphrase,
+                    rememberPassphraseForBackground = rememberPassphraseForBackground
                 )
                 // Ownership has moved to the registry, or the duplicate staging copy was removed.
                 stagedDbFile = null
@@ -1123,10 +1124,23 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 _dbState.value = _dbState.value.copy(
                     isLoading = false,
                     tempFilePath = null,
-                    infoMessage = if (registration.alreadyRegistered) {
-                        "قاعدة البيانات مسجلة مسبقاً: ${registration.source.displayName}."
-                    } else {
-                        "تم ربط قاعدة البيانات كمصدر خارجي للبحث دون نسخ سجلاتها إلى قاعدة التطبيق. حالة الفهرسة: ${registration.source.indexingState}."
+                    infoMessage = buildString {
+                        append(
+                            if (registration.alreadyRegistered) {
+                                "قاعدة البيانات مسجلة مسبقاً: ${registration.source.displayName}."
+                            } else {
+                                "تم ربط قاعدة البيانات كمصدر خارجي للبحث دون نسخ سجلاتها إلى قاعدة التطبيق. حالة الفهرسة: ${registration.source.indexingState}."
+                            }
+                        )
+                        if (rememberPassphraseForBackground && registration.source.encrypted) {
+                            append(
+                                if (registration.backgroundCredentialSaved) {
+                                    " حُفظت كلمة المرور مشفرة بمفتاح Android Keystore لاستئناف الفهرسة بالخلفية."
+                                } else {
+                                    " تعذر حفظ كلمة المرور بأمان؛ افتح المصدر يدوياً بعد إعادة تشغيل التطبيق لاستكمال الفهرسة."
+                                }
+                            )
+                        }
                     },
                     errorMessage = null
                 )
