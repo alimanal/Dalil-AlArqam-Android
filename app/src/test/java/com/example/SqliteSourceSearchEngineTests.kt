@@ -2,6 +2,7 @@ package com.example
 
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
+import net.zetetic.database.sqlcipher.SQLiteDatabase as CipherSQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.example.domain.importer.SqliteSourceSearchEngine
 import com.example.domain.normalization.PhoneNormalizer
@@ -20,6 +21,10 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class SqliteSourceSearchEngineTests {
+
+    init { System.loadLibrary("sqlcipher") }
+
+    private val testSidecarKey = ByteArray(32) { (it + 1).toByte() }
 
     @Test
     fun indexBuildScannerReturnsNameAndPhoneWithoutChangingSourceRows() {
@@ -351,7 +356,7 @@ class SqliteSourceSearchEngineTests {
                 }
             }
 
-            SQLiteDatabase.openOrCreateDatabase(sidecar, null).use { indexDb ->
+            CipherSQLiteDatabase.openOrCreateDatabase(sidecar, testSidecarKey, null, null).use { indexDb ->
                 indexDb.execSQL(
                     "CREATE TABLE phone_row_index (phone TEXT NOT NULL, source_rowid INTEGER NOT NULL, source_key TEXT NOT NULL, PRIMARY KEY(phone, source_rowid)) WITHOUT ROWID"
                 )
@@ -390,6 +395,7 @@ class SqliteSourceSearchEngineTests {
             val rows = SqliteSourceSearchEngine.exactNameFrequenciesUsingAuxiliaryIndex(
                 file = source,
                 sidecarFile = sidecar,
+                sidecarPassphrase = testSidecarKey,
                 tableName = "contacts",
                 nameColumn = "name",
                 queryText = "555123"
@@ -428,7 +434,7 @@ class SqliteSourceSearchEngineTests {
                     db.endTransaction()
                 }
             }
-            SQLiteDatabase.openOrCreateDatabase(sidecar, null).use { db ->
+            CipherSQLiteDatabase.openOrCreateDatabase(sidecar, testSidecarKey, null, null).use { db ->
                 db.execSQL(
                     "CREATE TABLE phone_row_index (phone TEXT NOT NULL, source_rowid INTEGER NOT NULL, source_key TEXT NOT NULL, PRIMARY KEY(phone, source_rowid)) WITHOUT ROWID"
                 )
@@ -453,6 +459,7 @@ class SqliteSourceSearchEngineTests {
             val rows = SqliteSourceSearchEngine.exactNameFrequenciesUsingAuxiliaryIndex(
                 file = source,
                 sidecarFile = sidecar,
+                sidecarPassphrase = testSidecarKey,
                 tableName = "contacts",
                 nameColumn = "name",
                 queryText = "777123"
@@ -492,7 +499,7 @@ class SqliteSourceSearchEngineTests {
                 }
             }
 
-            SQLiteDatabase.openOrCreateDatabase(sidecar, null).use { indexDb ->
+            CipherSQLiteDatabase.openOrCreateDatabase(sidecar, testSidecarKey, null, null).use { indexDb ->
                 indexDb.execSQL(
                     "CREATE TABLE phone_row_index (phone TEXT NOT NULL, source_rowid INTEGER NOT NULL, source_key TEXT NOT NULL, PRIMARY KEY(phone, source_rowid)) WITHOUT ROWID"
                 )
@@ -525,6 +532,7 @@ class SqliteSourceSearchEngineTests {
             val matches = SqliteSourceSearchEngine.exactNameFrequenciesUsingAuxiliaryIndex(
                 file = source,
                 sidecarFile = sidecar,
+                sidecarPassphrase = testSidecarKey,
                 tableName = "contacts",
                 nameColumn = "name",
                 queryText = "777000"
@@ -589,7 +597,7 @@ class SqliteSourceSearchEngineTests {
             assertTrue(resumedRows.first().rowId > firstCheckpoint.rowId)
             assertNotEquals(firstCheckpoint.sourceKey, resumedRows.first().sourceKey)
 
-            SQLiteDatabase.openOrCreateDatabase(sidecar, null).use { indexDb ->
+            CipherSQLiteDatabase.openOrCreateDatabase(sidecar, testSidecarKey, null, null).use { indexDb ->
                 indexDb.execSQL(
                     "CREATE TABLE phone_row_index (" +
                         "phone TEXT NOT NULL, source_rowid INTEGER NOT NULL, source_key TEXT NOT NULL, " +
@@ -625,6 +633,7 @@ class SqliteSourceSearchEngineTests {
             val matches = SqliteSourceSearchEngine.exactNameFrequenciesUsingAuxiliaryIndex(
                 file = source,
                 sidecarFile = sidecar,
+                sidecarPassphrase = testSidecarKey,
                 tableName = "contacts",
                 nameColumn = "name",
                 queryText = "777000"
@@ -706,7 +715,7 @@ class SqliteSourceSearchEngineTests {
                 db.execSQL("INSERT INTO contacts VALUES ('b', '4', 'أحمد محمود', '700004')")
             }
 
-            SQLiteDatabase.openOrCreateDatabase(sidecar, null).use { indexDb ->
+            CipherSQLiteDatabase.openOrCreateDatabase(sidecar, testSidecarKey, null, null).use { indexDb ->
                 indexDb.execSQL(
                     "CREATE TABLE name_row_index (" +
                         "source_rowid INTEGER PRIMARY KEY, normalized_name TEXT NOT NULL, " +
@@ -780,6 +789,7 @@ class SqliteSourceSearchEngineTests {
             val matches = SqliteSourceSearchEngine.searchNamesUsingAuxiliaryIndex(
                 file = source,
                 sidecarFile = sidecar,
+                sidecarPassphrase = testSidecarKey,
                 tableName = "contacts",
                 nameColumn = "name",
                 valueColumn = "phone",
@@ -794,6 +804,7 @@ class SqliteSourceSearchEngineTests {
             val reordered = SqliteSourceSearchEngine.searchNamesUsingAuxiliaryIndex(
                 file = source,
                 sidecarFile = sidecar,
+                sidecarPassphrase = testSidecarKey,
                 tableName = "contacts",
                 nameColumn = "name",
                 valueColumn = "phone",
@@ -809,6 +820,7 @@ class SqliteSourceSearchEngineTests {
             val fuzzy = SqliteSourceSearchEngine.searchNamesUsingAuxiliaryIndex(
                 file = source,
                 sidecarFile = sidecar,
+                sidecarPassphrase = testSidecarKey,
                 tableName = "contacts",
                 nameColumn = "name",
                 valueColumn = "phone",
@@ -824,6 +836,7 @@ class SqliteSourceSearchEngineTests {
             val shortToken = SqliteSourceSearchEngine.searchNamesUsingAuxiliaryIndex(
                 file = source,
                 sidecarFile = sidecar,
+                sidecarPassphrase = testSidecarKey,
                 tableName = "contacts",
                 nameColumn = "name",
                 valueColumn = "phone",
@@ -835,6 +848,7 @@ class SqliteSourceSearchEngineTests {
             val oneToken = SqliteSourceSearchEngine.searchNamesUsingAuxiliaryIndex(
                 file = source,
                 sidecarFile = sidecar,
+                sidecarPassphrase = testSidecarKey,
                 tableName = "contacts",
                 nameColumn = "name",
                 valueColumn = "phone",
