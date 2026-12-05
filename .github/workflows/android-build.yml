@@ -115,12 +115,27 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Resolve the Android AAR before extracting its host-compatible x86_64 JNI library.
           gradle --no-daemon :app:dependencies --configuration debugRuntimeClasspath
           aar_root="$HOME/.gradle/caches/modules-2/files-2.1/net.zetetic/sqlcipher-android"
           aar="$(find "$aar_root" -type f -name '*.aar' -print -quit)"
           test -n "$aar"
-          entry="$(unzip -Z1 "$aar" | grep -E '^jni/x86_64/libsqlcipher[.]so
+          entry="$(unzip -Z1 "$aar" | grep -E '^jni/x86_64/libsqlcipher[.]so$' | head -n 1 || true)"
+          if [ -z "$entry" ]; then
+            echo "SQLCipher AAR has no x86_64 native library: $aar"
+            unzip -Z1 "$aar" | grep -E '(^|/)libsqlcipher[.]so$' || true
+            exit 1
+          fi
+          unzip -p "$aar" "$entry" > "$RUNNER_TEMP/libsqlcipher.so"
+          test -s "$RUNNER_TEMP/libsqlcipher.so"
+          file "$RUNNER_TEMP/libsqlcipher.so"
+          echo "Prepared SQLCipher JNI library for Robolectric."
+
+      - name: Run unit tests and build debug APK
+        id: build
+        env:
+          SQLCIPHER_NATIVE_PATH: ${{ runner.temp }}/libsqlcipher.so
+        shell: bash
+        run: |
           set -euo pipefail
           gradle --no-daemon --stacktrace testDebugUnitTest assembleDebug
           gradle --no-daemon --stacktrace compileDebugAndroidTestKotlin
