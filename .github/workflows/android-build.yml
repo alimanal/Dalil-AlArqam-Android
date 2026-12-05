@@ -118,7 +118,6 @@ jobs:
       # Run the expensive 20M fixture only when explicitly requested in the commit title.
       - name: Run 20-million-row synthetic SQLite scale benchmark
         if: github.event_name == 'push' && contains(github.event.head_commit.message, '[sqlite-scale-20m]')
-        continue-on-error: true
         timeout-minutes: 45
         env:
           DALEEL_SQLITE_BENCHMARK_ROWS: '20000000'
@@ -141,13 +140,22 @@ jobs:
           report = sys.argv[1]
           root = ET.parse(report).getroot()
           print("SQLite benchmark test result:", root.attrib)
+          if int(root.attrib.get("failures", "0")) or int(root.attrib.get("errors", "0")):
+              raise SystemExit("SQLite scale benchmark reported a test failure.")
+          if int(root.attrib.get("skipped", "0")):
+              raise SystemExit("SQLite scale benchmark was skipped; no performance result is valid.")
           output = root.findtext("system-out") or ""
-          for line in output.splitlines():
-              if "DALEEL_SQLITE_SCALE" in line:
-                  print(line.strip())
-                  break
-          else:
+          metric_lines = [line.strip() for line in output.splitlines() if "DALEEL_SQLITE_SCALE" in line]
+          if not metric_lines:
               raise SystemExit("Benchmark metric line missing from JUnit XML")
+          for line in metric_lines:
+              print(line)
+          import_line = next(
+              (line.strip() for line in output.splitlines() if "DALEEL_SQLITE_INTERNAL_IMPORT_SCALE" in line),
+              None
+          )
+          if import_line:
+              print(import_line)
           PY
 
       - name: Verify merged manifest permissions and CallScreening registration
