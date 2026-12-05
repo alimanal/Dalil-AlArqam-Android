@@ -3,6 +3,7 @@ package com.example
 import android.net.Uri
 import com.example.domain.importer.SqliteSourceFileStore
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
