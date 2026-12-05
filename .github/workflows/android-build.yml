@@ -114,6 +114,7 @@ jobs:
         run: |
           set -euo pipefail
           gradle --no-daemon --stacktrace testDebugUnitTest assembleDebug
+          gradle --no-daemon --stacktrace compileDebugAndroidTestKotlin
 
       # Exercise the real SQLCipher-backed Room import on Android, not Robolectric.
       - name: Run SQLCipher import instrumentation benchmark
