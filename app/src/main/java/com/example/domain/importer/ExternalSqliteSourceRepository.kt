@@ -635,6 +635,7 @@ class ExternalSqliteSourceRepository(
         var checkpoint = checkpointForExistingIndex(sidecar.isFile, source.lastIndexedRowId)
         var checkpointKey = if (checkpoint == null) null else source.lastIndexedKey
         dao.updateIndexingState(sourceId, "AUXILIARY_INDEXING", checkpoint, checkpointKey, null)
+        val indexingContext = currentCoroutineContext()
         try {
             ensureAuxiliaryIndexSpace(indexDirectory, emptyList())
             SqliteSourceSearchEngine.openIndexBuildScanner(
@@ -702,6 +703,9 @@ class ExternalSqliteSourceRepository(
                         indexDb.beginTransaction()
                         try {
                             batch.forEach { row ->
+                                // Check inside the synchronous transaction too: cancellation must
+                                // roll back this uncommitted batch instead of waiting for its end.
+                                indexingContext.ensureActive()
                                 // Digits-only keys match formatted and Arabic-Indic phone values.
                                 // The original source database is never modified.
                                 val phone = row.phoneValue?.let { PhoneNormalizer.extractDigitsQuery(it) }
@@ -781,6 +785,7 @@ class ExternalSqliteSourceRepository(
         var checkpoint = checkpointForExistingIndex(sidecar.isFile, source.nameLastIndexedRowId)
         var checkpointKey = if (checkpoint == null) null else source.nameLastIndexedKey
         dao.updateNameIndexState(sourceId, "BUILDING", checkpoint, checkpointKey, null)
+        val indexingContext = currentCoroutineContext()
         try {
             ensureAuxiliaryIndexSpace(directory, emptyList())
             SqliteSourceSearchEngine.openIndexBuildScanner(
@@ -871,6 +876,7 @@ class ExternalSqliteSourceRepository(
                                 val pendingDictionaryTokens = LinkedHashSet<String>()
                                 fun flushDictionaryTokens() {
                                     pendingDictionaryTokens.forEach { token ->
+                                        indexingContext.ensureActive()
                                         dictionaryInsertStatement.clearBindings()
                                         dictionaryInsertStatement.bindString(1, token)
                                         if (dictionaryInsertStatement.executeInsert() != -1L) {
@@ -884,6 +890,8 @@ class ExternalSqliteSourceRepository(
                                     pendingDictionaryTokens.clear()
                                 }
                                 batch.forEach { row ->
+                                    // Roll back an in-flight name batch promptly when WorkManager stops it.
+                                    indexingContext.ensureActive()
                                     val normalized = row.nameValue?.let(ArabicNormalizer::normalize).orEmpty()
                                     if (normalized.isNotEmpty()) {
                                         insertStatement.clearBindings()
