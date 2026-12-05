@@ -647,7 +647,7 @@ class SqliteSourceSearchEngineCipherTests {
             assertTrue(sidecar.isFile)
             val sidecarKey = ExternalSqliteSidecarKeyStore(
                 File(root, "sqlite-source-index-keys")
-            ).getKeyOrNull("$sourceId-phone") ?: throw AssertionError("Missing sidecar key")
+            ).getKeyOrNull("${sourceId}-phone") ?: throw AssertionError("Missing sidecar key")
             CipherSQLiteDatabase.openOrCreateDatabase(sidecar, sidecarKey, null, null).use { indexDb ->
                 indexDb.rawQuery("SELECT COUNT(*) FROM phone_row_index", null).use { cursor ->
                     assertTrue(cursor.moveToFirst())
