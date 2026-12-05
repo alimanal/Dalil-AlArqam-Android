@@ -326,7 +326,8 @@ class ImportEngine(
      */
     private data class SqliteImportCheckpoint(
         val scannedRows: Long,
-        val sourceCursorKey: Long?,\n        val sourceCursorToken: String?,
+        val sourceCursorKey: Long?,
+        val sourceCursorToken: String?,
         val stagedEntries: Long,
         val validPhonesCount: Long,
         val invalidPhonesCount: Long,
