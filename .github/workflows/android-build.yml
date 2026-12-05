@@ -131,7 +131,7 @@ jobs:
           test -x "$qemu_bin"
           # Android Emulator packages can place Qt runtime libraries in version-specific
           # subdirectories. Add every directory that actually contains a shared library.
-          mapfile -t emulator_lib_dirs < <(find "$ANDROID_HOME/emulator" -type f \\( -name '*.so' -o -name '*.so.*' \\) -printf '%h\\n' | sort -u)
+          mapfile -t emulator_lib_dirs < <(find "$ANDROID_HOME/emulator" -type f \( -name '*.so' -o -name '*.so.*' \) -printf '%h\n' | sort -u)
           # Emulator releases ship private .so dependencies in nested SDK directories.
           # Discover every directory containing a shared library instead of guessing paths.
           emulator_libs="$(find "$ANDROID_HOME/emulator" -type f -name '*.so*' -printf '%h\\n' | sort -u | paste -sd:)"
@@ -142,9 +142,9 @@ jobs:
           missing="$(LD_LIBRARY_PATH="$emulator_libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd "$qemu_bin" | awk '/not found/{print $1}')"
           if [ -n "$missing" ]; then
             echo "Android Emulator QEMU still has missing host libraries:"
-            printf '%s\\n' "$missing"
+            printf '%s\n' "$missing"
             echo "Qt/shared-library directories discovered in the SDK:"
-            printf '%s\\n' "${emulator_lib_dirs[@]}"
+            printf '%s\n' "${emulator_lib_dirs[@]}"
             exit 1
           fi
           echo "Android Emulator QEMU host dependencies are available."
