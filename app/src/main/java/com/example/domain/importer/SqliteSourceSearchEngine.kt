@@ -585,6 +585,7 @@ object SqliteSourceSearchEngine {
     fun exactNameFrequenciesUsingAuxiliaryIndex(
         file: File,
         sidecarFile: File,
+        sidecarPassphrase: ByteArray,
         tableName: String,
         nameColumn: String,
         queryText: String,
