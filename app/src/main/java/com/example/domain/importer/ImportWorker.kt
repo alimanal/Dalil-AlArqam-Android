@@ -164,7 +164,9 @@ class ImportWorker(
                             }
                         }
                     } else {
-                        SpreadsheetImporter.parseFile(file, sourceType)
+                        SpreadsheetImporter.parseFile(file, sourceType).map { sheet ->
+                            sheet.copy(name = "1 • $fileName • ${sheet.name}")
+                        }
                     }
                     currentCoroutineContext().ensureActive()
                     require(sheets.isNotEmpty()) { "لم يتم العثور على أوراق أو صفوف صالحة في الملفات المحددة." }
