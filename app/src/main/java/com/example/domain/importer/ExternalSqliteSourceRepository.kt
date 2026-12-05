@@ -384,7 +384,9 @@ class ExternalSqliteSourceRepository(
                         SqliteSourceSearchEngine.exactNameFrequenciesUsingAuxiliaryIndex(
                             file = sourceFile, sidecarFile = sidecar, tableName = source.tableName,
                             nameColumn = source.nameColumn, queryText = query, limit = 100,
-                            passphrase = passphrase
+                            passphrase = passphrase,
+                            sidecarPassphrase = readSidecarKey(sidecar)
+                                ?: throw IllegalStateException("مفتاح فهرس الأرقام غير متاح.")
                         )
                     } else if (nativeRows.isNotEmpty()) {
                         nativeRows
