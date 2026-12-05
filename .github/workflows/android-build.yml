@@ -126,7 +126,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y libpulse0
+          sudo apt-get install --no-install-recommends -y libpulse0 libabsl20220623 libqt6core6t64 libqt6gui6t64 libqt6widgets6t64
           qemu_bin="$ANDROID_HOME/emulator/qemu/linux-x86_64/qemu-system-x86_64"
           test -x "$qemu_bin"
           emulator_libs="$ANDROID_HOME/emulator/lib64:$ANDROID_HOME/emulator/lib64/qt/lib:$ANDROID_HOME/emulator/lib64/gles_swiftshader"
