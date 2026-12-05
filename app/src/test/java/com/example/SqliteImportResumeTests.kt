@@ -53,6 +53,7 @@ class SqliteImportResumeTests {
             val mapping = requireNotNull(SqliteDbImporter.autoSuggestMapping(tables))
             val firstPass = mutableListOf<Int>()
             var checkpointRows = 0L
+            var checkpointKey: Long? = null
             var batches = 0
 
             try {
@@ -61,7 +62,8 @@ class SqliteImportResumeTests {
                     tables = tables,
                     config = mapping,
                     batchSize = 10,
-                    onBatchScannedRows = { checkpointRows = it }
+                    onBatchScannedRows = { checkpointRows = it },
+                    onBatchSourceKey = { checkpointKey = it }
                 ) { batch ->
                     firstPass += batch.map { it.rowNumber }
                     batches++
@@ -72,6 +74,7 @@ class SqliteImportResumeTests {
             }
 
             assertEquals(20L, checkpointRows)
+            assertEquals(20L, checkpointKey)
             assertEquals((1..20).toList(), firstPass)
 
             val resumedRows = mutableListOf<Int>()
@@ -80,7 +83,8 @@ class SqliteImportResumeTests {
                 tables = tables,
                 config = mapping,
                 batchSize = 10,
-                startAfterSourceRows = checkpointRows
+                startAfterSourceRows = checkpointRows,
+                startAfterSourceKey = checkpointKey
             ) { batch ->
                 resumedRows += batch.map { it.rowNumber }
             }
