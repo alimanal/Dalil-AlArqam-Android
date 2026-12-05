@@ -118,6 +118,32 @@ jobs:
           gradle --no-daemon --stacktrace testDebugUnitTest assembleDebug
           gradle --no-daemon --stacktrace compileDebugAndroidTestKotlin
 
+      # Emulator 37.3.10 no longer starts x86_64 guests with implicit auto acceleration
+      # on runners without KVM. Enable KVM where available; otherwise request TCG explicitly.
+      - name: Enable KVM for Android emulator when available
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[sqlcipher-scale]')
+        id: enable-kvm
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules || true
+            sudo udevadm trigger --name-match=kvm || true
+            sudo udevadm settle || true
+          fi
+
+          if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+            accel_mode="on"
+            echo "KVM is accessible; Android Emulator will use hardware acceleration."
+          else
+            accel_mode="off"
+            echo "::warning::KVM is not accessible on this runner; Android Emulator will use slow TCG software emulation."
+            echo "ANDROID_I_WANT_MY_TCG=yes" >> "$GITHUB_ENV"
+          fi
+          echo "Selected Android Emulator acceleration mode: $accel_mode"
+          echo "accel_mode=$accel_mode" >> "$GITHUB_OUTPUT"
+
       # [sqlcipher-scale] Exercise the real SQLCipher-backed Room import on Android, not Robolectric.
       # The commit message marker [sqlcipher-scale] opts into this emulator smoke test; keep the marker in this change.
       - name: Run SQLCipher import instrumentation benchmark
@@ -149,7 +175,13 @@ jobs:
           ls -la "$ANDROID_AVD_HOME/$avd_name.avd" | head -n 30
           "$emulator_bin" -list-avds | tee "$RUNNER_TEMP/daleel-avd-list.log"
           grep -Fxq "$avd_name" "$RUNNER_TEMP/daleel-avd-list.log"
-          "$emulator_bin" -avd "$avd_name" \
+          echo "Android Emulator binary:"
+          "$emulator_bin" -version
+          echo "Host accelerator check (diagnostic; TCG fallback remains allowed):"
+          "$emulator_bin" -accel-check || true
+          accel_mode="${{ steps.enable-kvm.outputs.accel_mode }}"
+          echo "Starting AVD with explicit -accel $accel_mode"
+          "$emulator_bin" -avd "$avd_name" -accel "$accel_mode" \
             -no-window -no-audio -no-boot-anim -camera-back none \
             -no-snapshot -wipe-data -memory 2048 -cores 2 \
             -gpu swiftshader_indirect > "$RUNNER_TEMP/daleel-emulator.log" 2>&1 &
