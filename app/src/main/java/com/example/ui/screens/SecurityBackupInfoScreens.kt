@@ -77,6 +77,7 @@ import java.util.Locale
 @Composable
 fun BackupRestoreScreen(
     state: BackupUiState,
+    isOwner: Boolean,
     onVerifyPin: (String) -> PinVerificationResult,
     onExportBackup: (Uri, String, String) -> Unit,
     onInspectBackup: (Uri, String, String) -> Unit,
@@ -128,7 +129,11 @@ fun BackupRestoreScreen(
                         Text("النسخ الاحتياطي المشفر والاستعادة", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     }
                     Text(
-                        text = "نسخ احتياطي يدوي فقط مشفر بـ AES-256-GCM ومشتق من رمز المالك ومفتاح الاسترداد معاً، ليمكن استعادته بأمان على هاتف آخر.",
+                        text = if (isOwner) {
+                            "يمكن للمدير إنشاء نسخة مشفرة بـ AES-256-GCM أو استعادة نسخة سابقة باستخدام رمز المالك ومفتاح الاسترداد."
+                        } else {
+                            "يمكن للمستخدم العادي استعادة نسخة احتياطية سابقة بعد إدخال بيانات فك تشفيرها؛ إنشاء النسخ متاح للمدير."
+                        },
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
@@ -136,7 +141,18 @@ fun BackupRestoreScreen(
         }
 
         if (state.isWorking) {
-            item { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(state.exportStage ?: "تجري معالجة النسخة الاحتياطية في الخلفية...")
+                    if (state.exportProgressTotal > 0L) {
+                        val progress = (state.exportProgressDone.toFloat() / state.exportProgressTotal.toFloat()).coerceIn(0f, 1f)
+                        Text("تقدم التصدير: ${(progress * 100).toInt()}% (${state.exportProgressDone} / ${state.exportProgressTotal})")
+                        LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            }
         }
 
         state.error?.let { err ->
@@ -186,54 +202,60 @@ fun BackupRestoreScreen(
                         Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Button(
-                            onClick = {
-                                if (validateCredentials()) {
-                                    when (val res = onVerifyPin(ownerPin)) {
-                                        is PinVerificationResult.Success -> {
-                                            authError = null
-                                            pendingAction = "EXPORT"
-                                            val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
-                                            createBackupLauncher.launch("daleel_backup_$stamp.daleelbak")
-                                        }
-                                        is PinVerificationResult.WrongPin -> {
-                                            authError = "رمز المالك غير صحيح. المتبقي: ${res.remainingAttempts}"
-                                        }
-                                        is PinVerificationResult.LockedOut -> {
-                                            authError = "مقفل مؤقتاً لمدة ${res.remainingSeconds} ثانية"
-                                        }
-                                        is PinVerificationResult.NotConfigured -> {
-                                            authError = "يرجى إعداد رمز المالك أولاً"
+                    fun launchRestore() {
+                        if (validateCredentials()) {
+                            authError = null
+                            pendingAction = "RESTORE"
+                            openBackupLauncher.launch(arrayOf("*/*"))
+                        }
+                    }
+
+                    if (isOwner) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    if (validateCredentials()) {
+                                        when (val res = onVerifyPin(ownerPin)) {
+                                            is PinVerificationResult.Success -> {
+                                                authError = null
+                                                pendingAction = "EXPORT"
+                                                val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+                                                createBackupLauncher.launch("daleel_backup_$stamp.daleelbak")
+                                            }
+                                            is PinVerificationResult.WrongPin -> {
+                                                authError = "رمز المالك غير صحيح. المتبقي: ${res.remainingAttempts}"
+                                            }
+                                            is PinVerificationResult.LockedOut -> {
+                                                authError = "مقفل مؤقتاً لمدة ${res.remainingSeconds} ثانية"
+                                            }
+                                            is PinVerificationResult.NotConfigured -> {
+                                                authError = "يرجى إعداد رمز المالك أولاً"
+                                            }
                                         }
                                     }
-                                }
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("export_backup_button")
-                        ) {
-                            Icon(Icons.Filled.Backup, contentDescription = null)
-                            Spacer(Modifier.size(6.dp))
-                            Text("إنشاء نسخة")
+                                },
+                                modifier = Modifier.weight(1f).testTag("export_backup_button")
+                            ) {
+                                Icon(Icons.Filled.Backup, contentDescription = null)
+                                Spacer(Modifier.size(6.dp))
+                                Text("إنشاء نسخة")
+                            }
+                            OutlinedButton(
+                                onClick = { launchRestore() },
+                                modifier = Modifier.weight(1f).testTag("restore_backup_button")
+                            ) {
+                                Icon(Icons.Filled.Restore, contentDescription = null)
+                                Spacer(Modifier.size(6.dp))
+                                Text("استعادة نسخة")
+                            }
                         }
-
+                    } else {
                         OutlinedButton(
-                            onClick = {
-                                if (validateCredentials()) {
-                                    // On a brand-new phone, owner PIN might differ or match new device;
-                                    // the entered PIN + Recovery Key decrypts the backup directly.
-                                    authError = null
-                                    pendingAction = "RESTORE"
-                                    openBackupLauncher.launch(arrayOf("*/*"))
-                                }
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("restore_backup_button")
+                            onClick = { launchRestore() },
+                            modifier = Modifier.fillMaxWidth().testTag("restore_backup_button")
                         ) {
                             Icon(Icons.Filled.Restore, contentDescription = null)
                             Spacer(Modifier.size(6.dp))
@@ -307,7 +329,8 @@ fun SecuritySettingsScreen(
     onOverlayToggle: (Boolean) -> Unit,
     onLockScreenToggle: (Boolean) -> Unit,
     onSuppressExemptToggle: (Boolean) -> Unit,
-    onTestCallerLookup: (String) -> Unit
+    onTestCallerLookup: (String) -> Unit,
+    onShowRecoveryKey: () -> String?
 ) {
     val context = LocalContext.current
 
@@ -339,6 +362,7 @@ fun SecuritySettingsScreen(
     var standardPin by remember { mutableStateOf("") }
     var standardPinConfirm by remember { mutableStateOf("") }
     var standardUserMsg by remember { mutableStateOf<String?>(null) }
+    var shownRecoveryKey by remember { mutableStateOf<String?>(null) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -734,6 +758,38 @@ fun SecuritySettingsScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("إعادة تعيين الرمز")
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("مفتاح الاسترداد", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        "لا يظهر مفتاح الاسترداد تلقائياً عند تسجيل الدخول. يمكنك عرضه هنا عند الحاجة.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedButton(
+                        onClick = { shownRecoveryKey = onShowRecoveryKey() ?: "" },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("عرض مفتاح الاسترداد") }
+                    shownRecoveryKey?.let { key ->
+                        Text(
+                            text = key.ifBlank { "لا يوجد مفتاح محفوظ للعرض." },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedButton(
+                            onClick = { shownRecoveryKey = null },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("إخفاء المفتاح") }
                     }
                 }
             }

@@ -131,9 +131,15 @@ class BackupEngine(
     private val database: DaleelDatabase,
     private val userAccounts: UserAccountManager? = null
 ) {
-    private fun requireBackupPermission() {
+    private fun requireBackupExportPermission() {
+        if (userAccounts != null && !userAccounts.isAllowed(OwnerPermission.BACKUP_EXPORT)) {
+            throw SecurityException("إنشاء النسخ الاحتياطية متاح للمدير فقط")
+        }
+    }
+
+    private fun requireBackupRestorePermission() {
         if (userAccounts != null && !userAccounts.isAllowed(OwnerPermission.BACKUP_RESTORE)) {
-            throw SecurityException("النسخ الاحتياطي والاستعادة متاحان للمدير فقط")
+            throw SecurityException("لا تملك صلاحية استعادة النسخ الاحتياطية")
         }
     }
 
@@ -148,9 +154,10 @@ class BackupEngine(
     suspend fun createEncryptedBackup(
         outputStream: OutputStream,
         ownerPin: String,
-        recoveryKey: String
+        recoveryKey: String,
+        onProgress: (Long, Long) -> Unit = { _, _ -> }
     ): BackupManifest {
-        requireBackupPermission()
+        requireBackupExportPermission()
         cleanupStaleBackupTemps()
         val encryptedPayloadFile = createTempBackupFile(".payload.enc")
         val salt = ByteArray(32).also(rng::nextBytes)
@@ -179,7 +186,9 @@ class BackupEngine(
                 )
             }
             val maxEntryId = database.directoryDao().getMaxEntryIdSync()
+            val totalEntries = database.directoryDao().getTotalEntriesCountSync()
             var entriesCount = 0L
+            onProgress(0L, totalEntries)
             val digest = MessageDigest.getInstance("SHA-256")
             val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
                 init(
@@ -211,7 +220,8 @@ class BackupEngine(
                             entriesCount++
                             afterId = entry.id
                         }
-                        requireBackupPermission()
+                        onProgress(entriesCount, totalEntries)
+                        requireBackupExportPermission()
                     }
                 }
             }
@@ -250,6 +260,7 @@ class BackupEngine(
         ownerPin: String,
         recoveryKey: String
     ): BackupPreviewResult {
+        requireBackupRestorePermission()
         cleanupStaleBackupTemps()
         DataInputStream(BufferedInputStream(inputStream, IO_BUFFER_SIZE)).use { dis ->
             val magic = ByteArray(MAGIC_HEADER.size)
@@ -451,7 +462,7 @@ class BackupEngine(
     }
 
     suspend fun restoreVerifiedBackup(preview: BackupPreviewResult) {
-        requireBackupPermission()
+        requireBackupRestorePermission()
         val stagedPath = preview.stagedPayloadFile
         if (stagedPath.isNullOrBlank()) restoreLegacyPayload(preview)
         else restoreStreamingPayload(preview, File(stagedPath))
@@ -460,7 +471,7 @@ class BackupEngine(
     private suspend fun restoreLegacyPayload(preview: BackupPreviewResult) {
         val payload = preview.payload
         database.withTransaction {
-            requireBackupPermission()
+            requireBackupRestorePermission()
             database.directoryDao().deleteAll()
             database.importSourceDao().deleteAll()
             database.categoryDao().deleteAll()
@@ -468,7 +479,7 @@ class BackupEngine(
 
             val categoryIdMap = HashMap<Long, Long>()
             for (category in payload.categories) {
-                requireBackupPermission()
+                requireBackupRestorePermission()
                 val newId = database.categoryDao().insert(
                     CategoryEntity(
                         name = category.name,
@@ -483,7 +494,7 @@ class BackupEngine(
 
             val sourceIdMap = HashMap<Long, Long>()
             for (source in payload.sources) {
-                requireBackupPermission()
+                requireBackupRestorePermission()
                 sourceIdMap[source.id] = database.importSourceDao().insert(source.toEntity())
             }
 
@@ -492,16 +503,16 @@ class BackupEngine(
                 entry.toEntity(mappedSourceId, categoryIdMap[entry.categoryId])
             }
             restoredEntries.chunked(RESTORE_BATCH_SIZE).forEach { chunk ->
-                requireBackupPermission()
+                requireBackupRestorePermission()
                 database.directoryDao().insertAll(chunk)
             }
 
             val restoredExceptions = payload.exceptions.map { it.toEntity() }
             if (restoredExceptions.isNotEmpty()) {
-                requireBackupPermission()
+                requireBackupRestorePermission()
                 database.exceptionDao().insertAll(restoredExceptions)
             }
-            requireBackupPermission()
+            requireBackupRestorePermission()
         }
     }
 
@@ -514,7 +525,7 @@ class BackupEngine(
         var categoriesRestored = 0L
         var exceptionsRestored = 0L
         database.withTransaction {
-            requireBackupPermission()
+            requireBackupRestorePermission()
             database.directoryDao().deleteAll()
             database.importSourceDao().deleteAll()
             database.categoryDao().deleteAll()
@@ -554,7 +565,7 @@ class BackupEngine(
                                 ?: throw IllegalArgumentException("سجل مرتبط بمصدر غير موجود في النسخة")
                             entryBatch += entry.toEntity(sourceId, categoryIdMap[entry.categoryId])
                             if (entryBatch.size >= RESTORE_BATCH_SIZE) {
-                                requireBackupPermission()
+                                requireBackupRestorePermission()
                                 currentCoroutineContext().ensureActive()
                                 database.directoryDao().insertAll(entryBatch.toList())
                                 entriesRestored += entryBatch.size
@@ -565,7 +576,7 @@ class BackupEngine(
                             val item = json.decodeFromString<BackupExceptionDto>(recordJson)
                             exceptionBatch += item.toEntity()
                             if (exceptionBatch.size >= RESTORE_BATCH_SIZE) {
-                                requireBackupPermission()
+                                requireBackupRestorePermission()
                                 currentCoroutineContext().ensureActive()
                                 database.exceptionDao().insertAll(exceptionBatch.toList())
                                 exceptionsRestored += exceptionBatch.size
@@ -577,12 +588,12 @@ class BackupEngine(
                 }
             }
             if (entryBatch.isNotEmpty()) {
-                requireBackupPermission()
+                requireBackupRestorePermission()
                 database.directoryDao().insertAll(entryBatch)
                 entriesRestored += entryBatch.size
             }
             if (exceptionBatch.isNotEmpty()) {
-                requireBackupPermission()
+                requireBackupRestorePermission()
                 database.exceptionDao().insertAll(exceptionBatch)
                 exceptionsRestored += exceptionBatch.size
             }
@@ -590,7 +601,7 @@ class BackupEngine(
             require(categoriesRestored == preview.manifest.categoriesCount) { "عدد التصنيفات المستعادة غير مكتمل" }
             require(entriesRestored == preview.manifest.entriesCount) { "عدد السجلات المستعادة غير مكتمل" }
             require(exceptionsRestored == preview.manifest.exceptionsCount) { "عدد الاستثناءات المستعادة غير مكتمل" }
-            requireBackupPermission()
+            requireBackupRestorePermission()
         }
         disposePreview(preview)
     }

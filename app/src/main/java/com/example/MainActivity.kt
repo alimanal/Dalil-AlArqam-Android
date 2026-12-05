@@ -158,9 +158,8 @@ fun DaleelRootApp(
             return@DaleelTheme
         }
 
-        if (session == null || (session?.role == AppUserRole.OWNER && pendingRecoveryKey != null)) {
+        if (session == null) {
             InstallationAccessScreen(
-                pendingRecoveryKey = if (session?.role == AppUserRole.OWNER) pendingRecoveryKey else null,
                 onOwnerActivate = { pin ->
                     val result = mainVm.activateOwnerWithInstallationCode(pin)
                     if (result is OwnerInstallationActivationResult.Activated) {
@@ -172,10 +171,6 @@ fun DaleelRootApp(
                     val activated = mainVm.activateStandardWithInstallationCode(pin)
                     if (activated) pendingRecoveryKey = null
                     activated
-                },
-                onRecoveryKeyAcknowledged = {
-                    mainVm.acknowledgePendingOwnerRecoveryKey()
-                    pendingRecoveryKey = null
                 }
             )
             return@DaleelTheme
@@ -190,28 +185,12 @@ fun DaleelRootApp(
         val scope = rememberCoroutineScope()
         val snackbarHostState = remember { SnackbarHostState() }
 
-        val stats by mainVm.stats.collectAsStateWithLifecycle()
         val searchQuery by mainVm.searchQuery.collectAsStateWithLifecycle()
         val searchResponse by mainVm.searchResponse.collectAsStateWithLifecycle()
         val isSearching by mainVm.isSearching.collectAsStateWithLifecycle()
-        val allEntries by mainVm.allEntries.collectAsStateWithLifecycle()
-        val nameOnlyEntries by mainVm.nameOnlyEntries.collectAsStateWithLifecycle()
-        val invalidEntries by mainVm.invalidPhoneEntries.collectAsStateWithLifecycle()
-        val duplicates by mainVm.duplicateRecords.collectAsStateWithLifecycle()
-        val phonesMultiNames by mainVm.phonesWithMultipleNames.collectAsStateWithLifecycle()
-        val namesMultiPhones by mainVm.namesWithMultiplePhones.collectAsStateWithLifecycle()
-        val sources by mainVm.importSources.collectAsStateWithLifecycle()
-        val selectedSourceEntries by mainVm.selectedSourceEntries.collectAsStateWithLifecycle()
-        val categories by mainVm.categories.collectAsStateWithLifecycle()
-        val exceptions by mainVm.exceptions.collectAsStateWithLifecycle()
         val phoneDetailSheet by mainVm.phoneDetailSheet.collectAsStateWithLifecycle()
         val testLookupResult by mainVm.testLookupResult.collectAsStateWithLifecycle()
         val statusMsg by mainVm.statusMessage.collectAsStateWithLifecycle()
-
-        val sheetState by importVm.sheetState.collectAsStateWithLifecycle()
-        val dbState by importVm.dbState.collectAsStateWithLifecycle()
-        val externalSqliteSources by importVm.externalSqliteSources.collectAsStateWithLifecycle()
-        val backupState by backupVm.uiState.collectAsStateWithLifecycle()
 
         var callerStatus by remember { mutableStateOf(CallCapabilitiesHelper.getStatus(context)) }
         var pendingPinAction by remember { mutableStateOf<PendingPinAction?>(null) }
@@ -303,7 +282,8 @@ fun DaleelRootApp(
                             )
                         }
                         val visibleItems = if (isOwner) drawerSections else drawerSections.filter {
-                            it.route == AppRoute.Home || it.route == AppRoute.Search || it.route == AppRoute.AppInfo
+                            it.route == AppRoute.Home || it.route == AppRoute.Search ||
+                                it.route == AppRoute.BackupRestore || it.route == AppRoute.AppInfo
                         }
                         visibleItems.groupBy { it.section }.forEach { (section, sectionItems) ->
                             Text(
@@ -453,6 +433,7 @@ fun DaleelRootApp(
                                 .align(Alignment.Top)
                         ) {
                             composable<AppRoute.Home> {
+                                val stats by mainVm.stats.collectAsStateWithLifecycle()
                                 HomeDashboardScreen(
                                     stats = stats,
                                     callerStatus = callerStatus,
@@ -463,6 +444,9 @@ fun DaleelRootApp(
                             }
 
                             composable<AppRoute.Search> {
+                                val searchQuery by mainVm.searchQuery.collectAsStateWithLifecycle()
+                                val searchResponse by mainVm.searchResponse.collectAsStateWithLifecycle()
+                                val isSearching by mainVm.isSearching.collectAsStateWithLifecycle()
                                 SearchScreen(
                                     query = searchQuery,
                                     response = searchResponse,
@@ -474,6 +458,7 @@ fun DaleelRootApp(
                             }
 
                             composable<AppRoute.ImportSpreadsheet> {
+                                val sheetState by importVm.sheetState.collectAsStateWithLifecycle()
                                 ImportSpreadsheetScreen(
                                     state = sheetState,
                                     onFilesPicked = { importVm.loadSpreadsheetUris(it) },
@@ -502,6 +487,7 @@ fun DaleelRootApp(
                             }
 
                             composable<AppRoute.ImportDatabase> {
+                                val dbState by importVm.dbState.collectAsStateWithLifecycle()
                                 ImportDatabaseScreen(
                                     state = dbState,
                                     onPickDatabase = { importVm.loadDatabaseUri(it) },
@@ -539,6 +525,12 @@ fun DaleelRootApp(
 
                             composable<AppRoute.ManageDatabase> { backStack ->
                                 val route = backStack.toRoute<AppRoute.ManageDatabase>()
+                                val allEntries by mainVm.allEntries.collectAsStateWithLifecycle()
+                                val nameOnlyEntries by mainVm.nameOnlyEntries.collectAsStateWithLifecycle()
+                                val duplicates by mainVm.duplicateRecords.collectAsStateWithLifecycle()
+                                val phonesMultiNames by mainVm.phonesWithMultipleNames.collectAsStateWithLifecycle()
+                                val namesMultiPhones by mainVm.namesWithMultiplePhones.collectAsStateWithLifecycle()
+                                val categories by mainVm.categories.collectAsStateWithLifecycle()
                                 ManageDatabaseScreen(
                                     initialTab = route.initialTab,
                                     allEntries = allEntries,
@@ -570,6 +562,9 @@ fun DaleelRootApp(
                             }
 
                             composable<AppRoute.ManageSources> {
+                                val sources by mainVm.importSources.collectAsStateWithLifecycle()
+                                val selectedSourceEntries by mainVm.selectedSourceEntries.collectAsStateWithLifecycle()
+                                val externalSqliteSources by importVm.externalSqliteSources.collectAsStateWithLifecycle()
                                 ManageSourcesScreen(
                                     sources = sources,
                                     selectedSourceEntries = selectedSourceEntries,
@@ -597,6 +592,8 @@ fun DaleelRootApp(
                             }
 
                             composable<AppRoute.InvalidNumbers> {
+                                val invalidEntries by mainVm.invalidPhoneEntries.collectAsStateWithLifecycle()
+                                val categories by mainVm.categories.collectAsStateWithLifecycle()
                                 InvalidNumbersScreen(
                                     invalidEntries = invalidEntries,
                                     categories = categories,
@@ -616,6 +613,7 @@ fun DaleelRootApp(
                             }
 
                             composable<AppRoute.Exceptions> {
+                                val exceptions by mainVm.exceptions.collectAsStateWithLifecycle()
                                 ExceptionsScreen(
                                     exceptions = exceptions,
                                     onAddException = { phone, label, suppress ->
@@ -634,6 +632,7 @@ fun DaleelRootApp(
                             }
 
                             composable<AppRoute.Categories> {
+                                val categories by mainVm.categories.collectAsStateWithLifecycle()
                                 CategoriesScreen(
                                     categories = categories,
                                     onCreateCategory = { name, color, icon ->
@@ -658,8 +657,10 @@ fun DaleelRootApp(
                             }
 
                             composable<AppRoute.BackupRestore> {
+                                val backupState by backupVm.uiState.collectAsStateWithLifecycle()
                                 BackupRestoreScreen(
                                     state = backupState,
+                                    isOwner = isOwner,
                                     onVerifyPin = { mainVm.verifyPin(it) },
                                     onExportBackup = { uri, pin, rec -> backupVm.exportEncryptedBackup(uri, pin, rec) },
                                     onInspectBackup = { uri, pin, rec -> backupVm.inspectBackupForRestore(uri, pin, rec) },
@@ -687,7 +688,8 @@ fun DaleelRootApp(
                                     onOverlayToggle = { mainVm.setFloatingOverlayEnabled(it) },
                                     onLockScreenToggle = { mainVm.setShowOnLockScreen(it) },
                                     onSuppressExemptToggle = { mainVm.setSuppressExempted(it) },
-                                    onTestCallerLookup = { mainVm.runCallerTestLookup(it) }
+                                    onTestCallerLookup = { mainVm.runCallerTestLookup(it) },
+                                    onShowRecoveryKey = { pendingRecoveryKey ?: mainVm.pendingOwnerRecoveryKey() }
                                 )
                             }
 

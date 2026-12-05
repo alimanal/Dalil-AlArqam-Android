@@ -54,6 +54,9 @@ interface DirectoryDao {
     @Query("SELECT COALESCE(MAX(id), 0) FROM directory_entries")
     suspend fun getMaxEntryIdSync(): Long
 
+    @Query("SELECT COUNT(*) FROM directory_entries")
+    suspend fun getTotalEntriesCountSync(): Long
+
     /** Keyset page used by streaming backup; avoids OFFSET scans and full-table materialization. */
     @Query("SELECT * FROM directory_entries WHERE id > :afterId AND id <= :maxId ORDER BY id ASC LIMIT :limit")
     suspend fun getEntriesAfterId(afterId: Long, maxId: Long, limit: Int): List<DirectoryEntryEntity>

@@ -17,7 +17,7 @@ enum class AppUserRole { OWNER, STANDARD }
 enum class OwnerPermission {
     SEARCH, VIEW_DIRECTORY, CALLER_ID, ADD_RECORD, EDIT_RECORD, DELETE_RECORD,
     IMPORT_DATA, MANAGE_CATEGORIES, MANAGE_EXCEPTIONS, MANAGE_USERS,
-    BACKUP_RESTORE, SECURITY_SETTINGS
+    BACKUP_EXPORT, BACKUP_RESTORE, SECURITY_SETTINGS
 }
 data class UserSession(val role: AppUserRole, val lastActivityElapsedRealtime: Long)
 
@@ -156,7 +156,7 @@ class UserAccountManager(
     ): Boolean {
         val role = currentRole(nowElapsedRealtime) ?: return false
         return when (permission) {
-            OwnerPermission.SEARCH, OwnerPermission.VIEW_DIRECTORY, OwnerPermission.CALLER_ID -> true
+            OwnerPermission.SEARCH, OwnerPermission.VIEW_DIRECTORY, OwnerPermission.CALLER_ID, OwnerPermission.BACKUP_RESTORE -> true
             else -> role == AppUserRole.OWNER
         }
     }

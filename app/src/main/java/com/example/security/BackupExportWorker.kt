@@ -1,0 +1,129 @@
+package com.example.security
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.net.Uri
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.work.CoroutineWorker
+import androidx.work.ForegroundInfo
+import androidx.work.WorkerParameters
+import androidx.work.workDataOf
+import com.example.DaleelApplication
+import com.example.R
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+
+/**
+ * Runs backup export as foreground work so a large archive can finish while the
+ * user navigates away or the Activity is recreated. Credentials are loaded by ID
+ * from the Android-Keystore encrypted store, never from WorkManager Data.
+ */
+class BackupExportWorker(
+    appContext: Context,
+    params: WorkerParameters
+) : CoroutineWorker(appContext, params) {
+
+    override suspend fun doWork(): Result {
+        val uriText = inputData.getString(KEY_OUTPUT_URI)
+            ?: return Result.failure(workDataOf(KEY_ERROR to "مسار حفظ النسخة غير محدد"))
+        val secretId = inputData.getString(KEY_SECRET_ID)
+            ?: return Result.failure(workDataOf(KEY_ERROR to "بيانات الاعتماد المشفرة غير محددة"))
+        val app = applicationContext as? DaleelApplication
+            ?: return Result.failure(workDataOf(KEY_ERROR to "تعذر تهيئة التطبيق"))
+        val secretStore = BackupExportSecretStore(applicationContext)
+        var deleteSecret = false
+
+        return try {
+            setForeground(getForegroundInfo())
+            setProgress(workDataOf(KEY_STAGE to "جاري تجهيز النسخة الاحتياطية المشفرة..."))
+            val credentials = secretStore.read(secretId)
+            val uri = Uri.parse(uriText)
+            val manifest = applicationContext.contentResolver
+                .openOutputStream(uri, "wt")
+                ?.use { output ->
+                    app.container.backupEngine.createEncryptedBackup(
+                        outputStream = output,
+                        ownerPin = credentials.ownerPin,
+                        recoveryKey = credentials.recoveryKey,
+                        onProgress = { done, total ->
+                            setProgressAsync(
+                                workDataOf(
+                                    KEY_PROGRESS_DONE to done,
+                                    KEY_PROGRESS_TOTAL to total,
+                                    KEY_STAGE to "جاري تصدير السجلات وتشفيرها..."
+                                )
+                            )
+                        }
+                    )
+                } ?: throw IllegalStateException("تعذر فتح الملف المحدد للكتابة")
+            currentCoroutineContext().ensureActive()
+            deleteSecret = true
+            Result.success(
+                workDataOf(
+                    KEY_RESULT_ENTRIES to manifest.entriesCount,
+                    KEY_RESULT_CREATED_AT to manifest.createdAt
+                )
+            )
+        } catch (cancelled: CancellationException) {
+            // Keep the encrypted credential envelope; WorkManager may reschedule after a stop.
+            throw cancelled
+        } catch (error: Exception) {
+            if (runAttemptCount < MAX_RETRIES) {
+                setProgress(workDataOf(KEY_STAGE to "تعذرت المتابعة مؤقتاً؛ ستتم إعادة المحاولة تلقائياً."))
+                Result.retry()
+            } else {
+                deleteSecret = true
+                Result.failure(workDataOf(KEY_ERROR to (error.message ?: "فشل إنشاء النسخة الاحتياطية")))
+            }
+        } finally {
+            if (deleteSecret) secretStore.delete(secretId)
+        }
+    }
+
+    override suspend fun getForegroundInfo(): ForegroundInfo {
+        ensureNotificationChannel()
+        val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(applicationContext.getString(R.string.app_name))
+            .setContentText("جاري إنشاء النسخة الاحتياطية المشفرة...")
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .build()
+        return ForegroundInfo(NOTIFICATION_ID, notification)
+    }
+
+    private fun ensureNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = applicationContext.getSystemService(NotificationManager::class.java)
+            if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+                manager.createNotificationChannel(
+                    NotificationChannel(
+                        CHANNEL_ID,
+                        "مهام النسخ الاحتياطي",
+                        NotificationManager.IMPORTANCE_LOW
+                    )
+                )
+            }
+        }
+    }
+
+    companion object {
+        const val UNIQUE_WORK_NAME = "daleel_backup_export_singleton"
+        const val TAG = "daleel_backup_export"
+        const val CHANNEL_ID = "daleel_backup_export"
+        const val NOTIFICATION_ID = 2002
+        const val MAX_RETRIES = 2
+
+        const val KEY_OUTPUT_URI = "backup_output_uri"
+        const val KEY_SECRET_ID = "backup_credentials_secret_id"
+        const val KEY_PROGRESS_DONE = "backup_progress_done"
+        const val KEY_PROGRESS_TOTAL = "backup_progress_total"
+        const val KEY_STAGE = "backup_stage"
+        const val KEY_RESULT_ENTRIES = "backup_result_entries"
+        const val KEY_RESULT_CREATED_AT = "backup_result_created_at"
+        const val KEY_ERROR = "backup_error"
+    }
+}

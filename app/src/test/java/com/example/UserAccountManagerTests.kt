@@ -74,6 +74,8 @@ class UserAccountManagerTests {
         assertTrue(manager.isAllowed(OwnerPermission.SEARCH))
         assertTrue(manager.isAllowed(OwnerPermission.CALLER_ID))
         assertFalse(manager.isAllowed(OwnerPermission.IMPORT_DATA))
+        assertTrue(manager.isAllowed(OwnerPermission.BACKUP_RESTORE))
+        assertFalse(manager.isAllowed(OwnerPermission.BACKUP_EXPORT))
         assertFalse(manager.isAllowed(OwnerPermission.MANAGE_USERS))
     }
 
@@ -83,6 +85,7 @@ class UserAccountManagerTests {
         assertEquals(AppUserRole.OWNER, manager.currentRole(1_000L))
         assertTrue(manager.isAllowed(OwnerPermission.IMPORT_DATA, 1_000L))
         assertTrue(manager.isAllowed(OwnerPermission.BACKUP_RESTORE, 1_000L))
+        assertTrue(manager.isAllowed(OwnerPermission.BACKUP_EXPORT, 1_000L))
         manager.logout()
         assertNull(manager.currentRole())
         assertFalse(manager.isAllowed(OwnerPermission.IMPORT_DATA))
