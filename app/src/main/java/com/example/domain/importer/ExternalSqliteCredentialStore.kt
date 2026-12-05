@@ -84,8 +84,11 @@ internal class ExternalSqliteCredentialStore(context: Context) {
 
     fun delete(sourceId: Long) {
         if (sourceId <= 0L) return
-        File(root, "$sourceId.bin").delete()
-        File(root, "$sourceId.part").delete()
+        listOf(File(root, "$sourceId.bin"), File(root, "$sourceId.part")).forEach { file ->
+            check(!file.exists() || file.delete()) {
+                "تعذر حذف بيانات اعتماد قاعدة البيانات من التخزين الخاص."
+            }
+        }
     }
 
     private fun getOrCreateKey(): SecretKey {
