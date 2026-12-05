@@ -896,6 +896,14 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun cancelActiveImport() {
+        val spreadsheetWorkId = activeSpreadsheetWorkId
+        if (spreadsheetWorkId != null) {
+            workManager.cancelWorkById(spreadsheetWorkId)
+            _sheetState.value = _sheetState.value.copy(
+                infoMessage = "طلبنا إلغاء الاستيراد؛ سيُنظف العامل الملفات المرحلية بعد تأكيد التوقف."
+            )
+            return
+        }
         val workId = activeSqliteWorkId
         if (workId != null) {
             workManager.cancelWorkById(workId)
