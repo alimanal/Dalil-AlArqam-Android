@@ -131,14 +131,14 @@ jobs:
           test -x "$qemu_bin"
           # Emulator bundles private Qt and Android libraries in nested SDK directories.
           mapfile -t emulator_lib_dirs < <(find "$ANDROID_HOME/emulator" -type f -name '*.so*' -printf '%h\n' | sort -u)
-          test "\${#emulator_lib_dirs[@]}" -gt 0
-          emulator_libs="$(IFS=:; echo "\${emulator_lib_dirs[*]}")"
-          missing="$(LD_LIBRARY_PATH="$emulator_libs\${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd "$qemu_bin" | awk '/not found/{print $1}')"
+          test "${#emulator_lib_dirs[@]}" -gt 0
+          emulator_libs="$(IFS=:; echo "${emulator_lib_dirs[*]}")"
+          missing="$(LD_LIBRARY_PATH="$emulator_libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd "$qemu_bin" | awk '/not found/{print $1}')"
           if [ -n "$missing" ]; then
             echo "Android Emulator QEMU still has missing host libraries:"
             printf '%s\n' "$missing"
             echo "SDK library directories:"
-            printf '%s\n' "\${emulator_lib_dirs[@]}"
+            printf '%s\n' "${emulator_lib_dirs[@]}"
             exit 1
           fi
           echo "Android Emulator QEMU host dependencies are available."
