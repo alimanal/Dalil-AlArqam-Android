@@ -24,6 +24,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * SQLCipher sidecar search tests run on Android instrumentation because the SQLCipher
@@ -581,6 +586,92 @@ class SqliteSourceSearchEngineCipherTests {
             assertEquals("AUXILIARY_READY", stats.indexingState)
             room.externalSqliteSourceDao().deleteById(sourceId)
         } finally {
+            root.deleteRecursively()
+        }
+    }
+
+
+    @Test
+    fun phoneIndexCancellationInsideUncommittedBatchRollsBackAndResumes() = runBlocking {
+        val root = File(context.cacheDir, "external-index-cancel-${System.nanoTime()}").apply { mkdirs() }
+        val source = File(root, "cancel-source.sqlite")
+        var sourceId = -1L
+        try {
+            SQLiteDatabase.openOrCreateDatabase(source, null).use { db ->
+                db.execSQL("CREATE TABLE contacts (name TEXT NOT NULL, phone TEXT NOT NULL)")
+                db.beginTransaction()
+                try {
+                    for (i in 1..1250) {
+                        db.execSQL(
+                            "INSERT INTO contacts(name, phone) VALUES (?, ?)",
+                            arrayOf<Any>("جهة $i", "777${i.toString().padStart(6, '0')}")
+                        )
+                    }
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
+            }
+            val repository = ExternalSqliteSourceRepository(context.contentResolver, room, context, root)
+            sourceId = room.externalSqliteSourceDao().insert(
+                ExternalSqliteSourceEntity(
+                    displayName = "قاعدة اختبار الإلغاء داخل الدفعة",
+                    filePath = source.absolutePath,
+                    contentHash = "instrumented-index-cancel-${System.nanoTime()}",
+                    fileSizeBytes = source.length(),
+                    tableName = "contacts",
+                    nameColumn = "name",
+                    phoneColumn = "phone",
+                    indexingState = "INDEX_REQUIRED"
+                )
+            )
+            assertTrue(sourceId > 0L)
+
+            val cancelledOnce = AtomicBoolean(false)
+            val indexingJob = Job(coroutineContext[Job])
+            repository.phoneIndexRowObserver = {
+                if (cancelledOnce.compareAndSet(false, true)) indexingJob.cancel()
+            }
+            var cancellationObserved = false
+            try {
+                withContext(indexingJob) {
+                    repository.buildAuxiliaryIndex(sourceId)
+                }
+            } catch (_: CancellationException) {
+                cancellationObserved = true
+            }
+            assertTrue("Cancellation must occur after a row is inserted but before batch commit", cancelledOnce.get())
+            assertTrue("The in-flight index batch must propagate cancellation", cancellationObserved)
+
+            val sidecar = File(File(root, "sqlite-source-index"), "$sourceId.sqlite")
+            assertTrue(sidecar.isFile)
+            CipherSQLiteDatabase.openDatabase(sidecar, testSidecarKey, null, CipherSQLiteDatabase.OPEN_READONLY, null, null).use { indexDb ->
+                indexDb.rawQuery("SELECT COUNT(*) FROM phone_row_index", null).use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals(0L, cursor.getLong(0))
+                }
+                indexDb.rawQuery("SELECT last_scanned_rows FROM index_state WHERE id = 1", null).use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals(0L, cursor.getLong(0))
+                }
+            }
+
+            repository.phoneIndexRowObserver = null
+            repository.buildAuxiliaryIndex(sourceId)
+            val ready = room.externalSqliteSourceDao().getById(sourceId)!!
+            assertEquals("AUXILIARY_READY", ready.indexingState)
+            CipherSQLiteDatabase.openDatabase(sidecar, testSidecarKey, null, CipherSQLiteDatabase.OPEN_READONLY, null, null).use { indexDb ->
+                indexDb.rawQuery("SELECT COUNT(*) FROM phone_row_index", null).use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals(1250L, cursor.getLong(0))
+                }
+                indexDb.rawQuery("SELECT last_scanned_rows FROM index_state WHERE id = 1", null).use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals(1250L, cursor.getLong(0))
+                }
+            }
+        } finally {
+            if (sourceId > 0L) room.externalSqliteSourceDao().deleteById(sourceId)
             root.deleteRecursively()
         }
     }
