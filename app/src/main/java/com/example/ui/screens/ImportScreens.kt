@@ -89,6 +89,7 @@ fun ImportSpreadsheetScreen(
     var applyAdd by remember { mutableStateOf(true) }
     var applyMod by remember { mutableStateOf(true) }
     var applyDel by remember { mutableStateOf(false) }
+    var rememberExternalPassphrase by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -443,7 +444,7 @@ fun ImportDatabaseScreen(
     onUpdateMapping: (SqliteMappingConfig) -> Unit,
     onGeneratePreview: (String?) -> Unit,
     onCommitImportWithPin: () -> Unit,
-    onRegisterExternalSource: () -> Unit,
+    onRegisterExternalSource: (Boolean) -> Unit,
     onApplyReimportWithPin: (Boolean, Boolean, Boolean) -> Unit,
     onCancelImport: () -> Unit,
     onReset: () -> Unit
@@ -610,8 +611,27 @@ fun ImportDatabaseScreen(
                 state.mappingConfig?.phoneColumns?.size == 1
             ) {
                 item {
+                    if (state.needsPassphrase.not() && state.fileName != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = rememberExternalPassphrase,
+                                onCheckedChange = { rememberExternalPassphrase = it }
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("حفظ كلمة المرور لاستكمال العمل بالخلفية")
+                                Text(
+                                    "اختياري: تُشفّر بمفتاح Android Keystore وتُستثنى من النسخ الاحتياطي. لا تفعّله إلا إذا أردت أن يستأنف الفهرس بعد إغلاق التطبيق أو إعادة تشغيله.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
                     OutlinedButton(
-                        onClick = onRegisterExternalSource,
+                        onClick = { onRegisterExternalSource(rememberExternalPassphrase) },
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.Filled.Dataset, contentDescription = null)
