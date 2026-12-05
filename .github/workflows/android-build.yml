@@ -129,10 +129,11 @@ jobs:
           sudo apt-get install --no-install-recommends -y libpulse0
           qemu_bin="$ANDROID_HOME/emulator/qemu/linux-x86_64/qemu-system-x86_64"
           test -x "$qemu_bin"
-          missing="$(ldd "$qemu_bin" | awk '/not found/{print $1}')"
+          emulator_libs="$ANDROID_HOME/emulator/lib64:$ANDROID_HOME/emulator/lib64/qt/lib:$ANDROID_HOME/emulator/lib64/gles_swiftshader"
+          missing="$(LD_LIBRARY_PATH="$emulator_libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd "$qemu_bin" | awk '/not found/{print $1}')"
           if [ -n "$missing" ]; then
             echo "Android Emulator QEMU still has missing host libraries:"
-            printf '%s\\n' "$missing"
+            printf '%s\n' "$missing"
             exit 1
           fi
           echo "Android Emulator QEMU host dependencies are available."
