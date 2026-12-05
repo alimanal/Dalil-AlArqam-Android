@@ -482,7 +482,6 @@ class ExternalSqliteSourceRepository(
         }
 
         unlockedPassphrases.remove(id)
-        credentialStore.delete(id)
         val sourceFile = File(source.filePath)
         if (sourceFile.exists()) {
             check(store.delete(sourceFile)) {
@@ -493,6 +492,7 @@ class ExternalSqliteSourceRepository(
         deleteAuxiliarySidecar(nameAuxiliaryIndexFile(id))
         sidecarKeyStore.deleteKey("$id-phone")
         sidecarKeyStore.deleteKey("$id-names")
+        credentialStore.delete(id)
         dao.deleteById(id)
     }
 
