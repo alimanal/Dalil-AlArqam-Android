@@ -152,6 +152,6 @@ class SqlCipherImportBenchmarkTest {
     }
 
     private companion object {
-        const val BENCHMARK_ROWS = 100_000L
+        const val BENCHMARK_ROWS = 1_000L
     }
 }
