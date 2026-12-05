@@ -10,6 +10,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.zip.ZipInputStream
 
 /**
  * Copies a SAF-selected SQLite file to durable app-private storage using bounded memory.
@@ -94,6 +95,99 @@ class SqliteSourceFileStore(
         }
     }
 
+    /**
+     * Extracts the single .db entry from a SAF-selected ZIP into app-private storage.
+     * ZIP paths are validated even though entries are never written using their archive paths.
+     * Other archive entries are streamed past without being materialized.
+     */
+    suspend fun stageZip(
+        uri: Uri,
+        onProgress: (extractedBytes: Long) -> Unit = {}
+    ): StagedSource = withContext(Dispatchers.IO) {
+        val directory = File(filesDir, SOURCE_DIRECTORY)
+        check(directory.exists() || directory.mkdirs()) {
+            "تعذر إنشاء مساحة تخزين قاعدة البيانات."
+        }
+        check(directory.usableSpace > MIN_FREE_SPACE_AFTER_STAGING_BYTES) {
+            "مساحة التخزين غير كافية لبدء استخراج قاعدة البيانات."
+        }
+
+        val id = UUID.randomUUID().toString()
+        val partial = File(directory, "$id.db.part")
+        val completed = File(directory, "$id.db")
+        var extracted = 0L
+        var databaseEntryFound = false
+        val digest = MessageDigest.getInstance("SHA-256")
+        try {
+            val input = contentResolver.openInputStream(uri)
+                ?: throw IllegalStateException("تعذر فتح ملف ZIP المحدد.")
+            ZipInputStream(input).use { zip ->
+                val buffer = ByteArray(COPY_BUFFER_BYTES)
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val entry = zip.nextEntry ?: break
+                    require(isSafeZipEntryName(entry.name)) {
+                        "يحتوي الأرشيف على مسار غير آمن: ${entry.name}"
+                    }
+                    val isDatabase = !entry.isDirectory &&
+                        entry.name.substringAfterLast('/').endsWith(".db", ignoreCase = true)
+                    if (isDatabase) {
+                        require(!databaseEntryFound) {
+                            "يحتوي الأرشيف على أكثر من ملف قاعدة بيانات .db؛ اختر أرشيفًا يحتوي قاعدة واحدة."
+                        }
+                        databaseEntryFound = true
+                        FileOutputStream(partial).use { output ->
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val count = zip.read(buffer)
+                                if (count < 0) break
+                                if (count == 0) continue
+                                if (directory.usableSpace < count.toLong() + MIN_FREE_SPACE_AFTER_STAGING_BYTES) {
+                                    throw IllegalStateException(
+                                        "نفدت مساحة التخزين الآمنة أثناء استخراج القاعدة؛ أُلغيت العملية."
+                                    )
+                                }
+                                output.write(buffer, 0, count)
+                                digest.update(buffer, 0, count)
+                                extracted += count
+                                onProgress(extracted)
+                            }
+                            output.fd.sync()
+                        }
+                    } else {
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val count = zip.read(buffer)
+                            if (count < 0) break
+                        }
+                    }
+                    zip.closeEntry()
+                }
+            }
+            require(databaseEntryFound) {
+                "لم يُعثر داخل الأرشيف على ملف بامتداد .db."
+            }
+            require(extracted >= MIN_SQLITE_FILE_BYTES) {
+                "ملف قاعدة البيانات المستخرج أقصر من أن يكون صالحًا."
+            }
+            if (isPlaintextSqlite(partial)) {
+                require(partial.length() >= SQLITE_HEADER_BYTES) {
+                    "ترويسة SQLite في الملف المستخرج غير مكتملة."
+                }
+            }
+            currentCoroutineContext().ensureActive()
+            check(partial.renameTo(completed)) {
+                "تعذر تثبيت نسخة قاعدة البيانات المستخرجة في التخزين الداخلي."
+            }
+            val hash = digest.digest().joinToString("") { "%02x".format(it) }
+            StagedSource(completed, uri.toString(), extracted, hash)
+        } catch (error: Throwable) {
+            partial.delete()
+            completed.delete()
+            throw error
+        }
+    }
+
     fun delete(stagedFile: File): Boolean {
         val root = File(filesDir, SOURCE_DIRECTORY).canonicalFile
         val target = stagedFile.canonicalFile
@@ -135,6 +229,13 @@ class SqliteSourceFileStore(
     }
 
     companion object {
+        internal fun isSafeZipEntryName(name: String): Boolean {
+            if (name.isBlank() || name.indexOf('\u0000') >= 0) return false
+            val normalized = name.replace('\\', '/')
+            if (normalized.startsWith('/') || Regex("^[A-Za-z]:").containsMatchIn(normalized)) return false
+            return normalized.split('/').none { it == ".." }
+        }
+
         private const val SOURCE_DIRECTORY = "sqlite-sources"
         private const val COPY_BUFFER_BYTES = 1024 * 1024
         private const val MIN_SQLITE_FILE_BYTES = 16L
