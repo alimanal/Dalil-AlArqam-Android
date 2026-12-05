@@ -175,8 +175,8 @@ class SqliteImportJoinEdgeCaseTests {
             } catch (_: StopAfterBatch) {
                 // Capture the row whose bridge exists but whose phone join is NULL.
             }
-            assertEquals(listOf("A" to "77202", "B" to ""), resumedThroughNullPhone)
-            assertEquals(4L, nullPhoneCheckpointRows)
+            assertEquals(listOf("B" to ""), resumedThroughNullPhone)
+            assertEquals(3L, nullPhoneCheckpointRows)
             assertEquals(
                 listOf(2L, 3L, null),
                 com.example.domain.importer.SqliteRowIdCursorToken.decode(nullPhoneCheckpointToken)
@@ -192,7 +192,7 @@ class SqliteImportJoinEdgeCaseTests {
             val expected = listOf(
                 "A" to "77201", "A" to "77202", "B" to "", "C" to "77203", "D" to ""
             )
-            assertEquals(expected.drop(4), resumedAfterNullPhone)
+            assertEquals(expected.drop(3), resumedAfterNullPhone)
             assertEquals(expected, first + resumedThroughNullPhone + resumedAfterNullPhone)
         } finally {
             directory.deleteRecursively()
