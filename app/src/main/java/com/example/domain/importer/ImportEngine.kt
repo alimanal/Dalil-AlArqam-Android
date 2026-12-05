@@ -472,6 +472,7 @@ class ImportEngine(
             ?: throw IllegalStateException("تعذر إنشاء نقطة استئناف لاستيراد SQLite")
         var batchScannedRows = checkpoint.scannedRows
         var batchSourceCursorKey = checkpoint.sourceCursorKey
+        var batchSourceCursorToken = checkpoint.sourceCursorToken
         ensureSqliteImportStorageSpace(writableDb, tables, config, expectedTotalRows, checkpoint)
         val fingerprintDigest = MessageDigest.getInstance("SHA-256")
         val now = checkpoint.createdAt
@@ -498,9 +499,11 @@ class ImportEngine(
             batchSize = SQLITE_IMPORT_BATCH_SIZE,
             startAfterSourceRows = checkpoint.scannedRows,
             startAfterSourceKey = checkpoint.sourceCursorKey,
+            startAfterSourceCursorToken = checkpoint.sourceCursorToken,
             onRowsScanned = { rows -> onRowProgress(rows, totalRows) },
             onBatchScannedRows = { rows -> batchScannedRows = rows },
-            onBatchSourceKey = { key -> batchSourceCursorKey = key }
+            onBatchSourceKey = { key -> batchSourceCursorKey = key },
+            onBatchSourceCursorToken = { token -> batchSourceCursorToken = token }
         ) { candidates ->
             requireImportPermission()
             if (cancelFlag.get()) throw CancellationException("تم إيقاف الاستيراد؛ الدفعات المحفوظة مخفية ويمكن استئنافها.")
@@ -543,6 +546,7 @@ class ImportEngine(
                 checkpoint = old.copy(
                     scannedRows = batchScannedRows,
                     sourceCursorKey = batchSourceCursorKey,
+                    sourceCursorToken = batchSourceCursorToken,
                     stagedEntries = old.stagedEntries + entities.size,
                     validPhonesCount = old.validPhonesCount + batchValidPhones,
                     invalidPhonesCount = old.invalidPhonesCount + batchInvalidPhones,
