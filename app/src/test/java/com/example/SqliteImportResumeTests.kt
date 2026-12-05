@@ -112,6 +112,68 @@ class SqliteImportResumeTests {
         }
     }
 
+
+    @Test
+    fun keysetCheckpointAdvancesAcrossRowsWithoutUsableCandidates() = runBlocking {
+        val directory = Files.createTempDirectory("daleel-keyset-empty-rows").toFile()
+        try {
+            val source = File(directory, "source.sqlite")
+            SQLiteDatabase.openOrCreateDatabase(source, null).use { db ->
+                db.execSQL(
+                    "CREATE TABLE contacts (id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL)"
+                )
+                db.execSQL(
+                    "INSERT INTO contacts(id, name, phone) VALUES " +
+                        "(10, 'A', '77010'), (20, '', ''), (30, 'B', '77030'), " +
+                        "(40, 'C', ''), (50, 'D', '77050'), (60, 'E', '77060')"
+                )
+            }
+
+            val tables = SqliteDbImporter.inspectDatabase(source)
+            val mapping = requireNotNull(SqliteDbImporter.autoSuggestMapping(tables))
+            val first = mutableListOf<String>()
+            var checkpointRows = 0L
+            var checkpointKey: Long? = null
+            try {
+                SqliteDbImporter.forEachCandidateBatch(
+                    file = source,
+                    tables = tables,
+                    config = mapping,
+                    batchSize = 2,
+                    onBatchScannedRows = { checkpointRows = it },
+                    onBatchSourceKey = { checkpointKey = it }
+                ) { batch ->
+                    first += batch.map { it.rawName }
+                    throw StopAfterCheckpoint()
+                }
+            } catch (_: StopAfterCheckpoint) {
+                // Stop after the first complete candidate batch.
+            }
+
+            // The empty source row between A and B must still advance the source cursor.
+            assertEquals(3L, checkpointRows)
+            assertEquals(30L, checkpointKey)
+            assertEquals(listOf("A", "B"), first)
+
+            val resumed = mutableListOf<String>()
+            SqliteDbImporter.forEachCandidateBatch(
+                file = source,
+                tables = tables,
+                config = mapping,
+                batchSize = 2,
+                startAfterSourceRows = checkpointRows,
+                startAfterSourceKey = checkpointKey
+            ) { batch ->
+                resumed += batch.map { it.rawName }
+            }
+
+            assertEquals(listOf("C", "D", "E"), resumed)
+            assertEquals(listOf("A", "B", "C", "D", "E"), first + resumed)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     @Test
     fun withoutRowIdCompositePrimaryKeyResumeIsContinuous() = runBlocking {
         val directory = Files.createTempDirectory("daleel-without-rowid").toFile()
