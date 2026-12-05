@@ -593,6 +593,12 @@ class ImportEngine(
             )
             sourceId = database.importSourceDao().insert(source)
 
+            // The publication INSERT can run for a long time on very large sources.
+            // Re-check cancellation inside the transaction so a stop requested after source
+            // scanning cannot continue into the expensive publish/index phase.
+            if (cancelFlag.get()) throw CancellationException("تم إيقاف الاستيراد أثناء تجهيز النشر.")
+            coroutineContext.ensureActive()
+
             val deferredSchema = deferDirectoryIndexesAndFts(writableDb)
             val previousCacheSize = readPragmaInt(writableDb, "cache_size")
             writableDb.execSQL("PRAGMA cache_size = -32768")
@@ -621,7 +627,14 @@ class ImportEngine(
                 require(publishedCount == finalCheckpoint.stagedEntries) {
                     "عدد السجلات المنشورة لا يطابق العدد المرحلي؛ تم التراجع عن النشر"
                 }
+                // execSQL is synchronous; observe coroutine cancellation immediately after
+                // SQLite returns, before rebuilding indexes. Throwing here rolls back the
+                // entire publish transaction while preserving the previously committed staging.
+                if (cancelFlag.get()) throw CancellationException("تم إيقاف الاستيراد أثناء نشر السجلات.")
+                coroutineContext.ensureActive()
                 restoreDirectoryIndexesAndFts(writableDb, deferredSchema)
+                if (cancelFlag.get()) throw CancellationException("تم إيقاف الاستيراد أثناء فهرسة السجلات.")
+                coroutineContext.ensureActive()
             } finally {
                 writableDb.execSQL("PRAGMA cache_size = $previousCacheSize")
             }
