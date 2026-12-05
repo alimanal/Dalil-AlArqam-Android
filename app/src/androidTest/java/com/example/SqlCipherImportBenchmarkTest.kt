@@ -10,10 +10,9 @@ import kotlinx.coroutines.runBlocking
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.junit.runners.JUnit4
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
 import java.security.SecureRandom
 
@@ -21,13 +20,13 @@ import java.security.SecureRandom
  * Opt-in device benchmark for the production SQLCipher-backed Room import path.
  * Run on an Android emulator/device with DALEEL_SQLCIPHER_IMPORT_ROWS set.
  */
-@RunWith(JUnit4::class)
+@RunWith(AndroidJUnit4::class)
 class SqlCipherImportBenchmarkTest {
 
     @Test
     fun encryptedRoomDatabaseCanImportAndReopenWithoutPlaintextHeader() {
-        val rowCount = System.getenv("DALEEL_SQLCIPHER_IMPORT_ROWS")?.toLongOrNull() ?: 0L
-        assertTrue("Set DALEEL_SQLCIPHER_IMPORT_ROWS to opt in.", rowCount > 0L)
+        // This test is invoked only by the opt-in [sqlcipher-scale] CI workflow step.
+        val rowCount = BENCHMARK_ROWS
 
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val sourceFile = File(context.cacheDir, "sqlcipher-import-source-${System.nanoTime()}.sqlite")
@@ -150,5 +149,9 @@ class SqlCipherImportBenchmarkTest {
                 insert.close()
             }
         }
+    }
+
+    private companion object {
+        const val BENCHMARK_ROWS = 100_000L
     }
 }
