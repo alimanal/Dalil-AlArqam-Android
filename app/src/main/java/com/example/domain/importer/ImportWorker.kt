@@ -140,16 +140,18 @@ class ImportWorker(
                         val manifestRoot = file.parentFile.canonicalFile
                         val orderedSources = manifest.files.sortedBy { it.order }
                         require(orderedSources.isNotEmpty()) { "بيان مجموعة الاستيراد فارغ." }
-                        orderedSources.forEach { source ->
+                        val stagedSources = orderedSources.map { source ->
                             val sourceFile = File(source.filePath).canonicalFile
                             require(sourceFile.parentFile == manifestRoot) {
                                 "مسار ملف داخل بيان الاستيراد خارج مجلد المهمة."
                             }
-                            require(sourceFile.isFile) { "ملف مصدر مفقود من مجموعة الاستيراد: ${source.fileName}" }
                             additionalCleanupFiles.add(sourceFile)
+                            source to sourceFile
                         }
-                        orderedSources.flatMap { source ->
-                            val sourceFile = File(source.filePath).canonicalFile
+                        stagedSources.forEach { (source, sourceFile) ->
+                            require(sourceFile.isFile) { "ملف مصدر مفقود من مجموعة الاستيراد: ${source.fileName}" }
+                        }
+                        stagedSources.flatMap { (source, sourceFile) ->
                             val parsed = SpreadsheetImporter.parseFile(
                                 sourceFile,
                                 ImportSourceType.valueOf(source.sourceType)
