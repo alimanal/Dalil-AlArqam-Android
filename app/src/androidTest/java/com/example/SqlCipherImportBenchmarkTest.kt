@@ -69,6 +69,11 @@ class SqlCipherImportBenchmarkTest {
             ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
             assertEquals(rowCount, storedRows)
             assertEquals(rowCount.toInt(), result.insertedCount)
+            val distinctPhones = activeDatabase.openHelper.writableDatabase.query(
+                "SELECT COUNT(DISTINCT rawPhone) FROM directory_entries WHERE sourceId = ?",
+                arrayOf<Any>(result.sourceId)
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
+            assertEquals("Imported phone values must remain unique; no silent row collapse.", rowCount, distinctPhones)
 
             val header = dbFile.inputStream().use { input ->
                 ByteArray(16).also { buffer ->
@@ -152,6 +157,6 @@ class SqlCipherImportBenchmarkTest {
     }
 
     private companion object {
-        const val BENCHMARK_ROWS = 10_000L
+        const val BENCHMARK_ROWS = 100_000L
     }
 }
