@@ -266,4 +266,97 @@ class SqliteImportResumeTests {
         }
     }
 
+    @Test
+    fun manyToManyJoinResumePreservesBridgeAssociationsAndNameOnlyRows() = runBlocking {
+        val directory = Files.createTempDirectory("daleel-many-to-many").toFile()
+        try {
+            val source = File(directory, "source.sqlite")
+            SQLiteDatabase.openOrCreateDatabase(source, null).use { db ->
+                db.execSQL("CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT NOT NULL)")
+                db.execSQL("CREATE TABLE phones (id INTEGER PRIMARY KEY, phone TEXT NOT NULL)")
+                db.execSQL("CREATE TABLE person_phones (id INTEGER PRIMARY KEY, person_id INTEGER NOT NULL, phone_id INTEGER NOT NULL)")
+                db.beginTransaction()
+                try {
+                    val person = db.compileStatement("INSERT INTO people(id, name) VALUES (?, ?)")
+                    val phone = db.compileStatement("INSERT INTO phones(id, phone) VALUES (?, ?)")
+                    val bridge = db.compileStatement("INSERT INTO person_phones(id, person_id, phone_id) VALUES (?, ?, ?)")
+                    try {
+                        for (id in 1..3) {
+                            person.clearBindings()
+                            person.bindLong(1, id.toLong())
+                            person.bindString(2, "Person-" + id)
+                            person.executeInsert()
+                        }
+                        for (id in 1..3) {
+                            phone.clearBindings()
+                            phone.bindLong(1, id.toLong())
+                            phone.bindString(2, "770" + id.toString().padStart(6, '0'))
+                            phone.executeInsert()
+                        }
+                        val links = listOf(1 to 1, 1 to 2, 2 to 2, 2 to 3)
+                        links.forEachIndexed { index, pair ->
+                            bridge.clearBindings()
+                            bridge.bindLong(1, (index + 1).toLong())
+                            bridge.bindLong(2, pair.first.toLong())
+                            bridge.bindLong(3, pair.second.toLong())
+                            bridge.executeInsert()
+                        }
+                    } finally {
+                        person.close()
+                        phone.close()
+                        bridge.close()
+                    }
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
+            }
+
+            val tables = SqliteDbImporter.inspectDatabase(source)
+            val mapping = com.example.domain.importer.SqliteMappingConfig(
+                joinMode = com.example.domain.importer.SqliteJoinMode.MANY_TO_MANY,
+                namesTable = "people",
+                nameColumn = "name",
+                namesJoinKeyColumn = "id",
+                phonesTable = "phones",
+                phoneColumns = listOf("phone"),
+                phonesJoinKeyColumn = "id",
+                bridgeTable = "person_phones",
+                bridgeToNamesColumn = "person_id",
+                bridgeToPhonesColumn = "phone_id"
+            )
+            val first = mutableListOf<String>()
+            var checkpoint = 0L
+            var batches = 0
+            try {
+                SqliteDbImporter.forEachCandidateBatch(
+                    file = source, tables = tables, config = mapping, batchSize = 2,
+                    onBatchScannedRows = { checkpoint = it }
+                ) { batch ->
+                    first += batch.map { it.rawPhone }
+                    batches++
+                    if (batches == 2) throw StopAfterCheckpoint()
+                }
+            } catch (_: StopAfterCheckpoint) {
+                // Simulated interruption after two committed-sized batches.
+            }
+            assertEquals(4L, checkpoint)
+            assertEquals(listOf("7700001", "7700002", "7700002", "7700003"), first)
+
+            val resumed = mutableListOf<String>()
+            SqliteDbImporter.forEachCandidateBatch(
+                file = source, tables = tables, config = mapping, batchSize = 2,
+                startAfterSourceRows = checkpoint
+            ) { batch -> resumed += batch.map { it.rawPhone } }
+
+            assertEquals(listOf(""), resumed)
+            assertEquals(
+                listOf("7700001", "7700002", "7700002", "7700003", ""),
+                first + resumed
+            )
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
 }
