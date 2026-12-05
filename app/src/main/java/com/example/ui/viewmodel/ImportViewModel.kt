@@ -467,6 +467,12 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     logicalHashes.add(SpreadsheetImporter.computeContentHash(parsed))
                     rawHashes.add(ImportEngine.sha256(tempFile))
                     successfulFileNames.add(fileName)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    // A damaged or unreadable file must not discard valid files from the same
+                    // selected folder/batch. Keep the failure isolated to this source file.
+                    skippedFiles.add(fileName)
                 } finally {
                     tempFile.delete()
                 }
@@ -506,7 +512,10 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 "مجموعة ملفات (" + successfulFileNames.size + ")"
             }
             val skippedMessage = if (skippedFiles.isEmpty()) null else {
-                "تم تجاهل " + skippedFiles.size + " ملف غير مدعوم أو فارغ."
+                val sample = skippedFiles.take(5).joinToString("، ")
+                val remainder = skippedFiles.size - minOf(skippedFiles.size, 5)
+                "تم تجاوز " + skippedFiles.size + " ملف غير مدعوم أو فارغ أو تعذر قراءته: " +
+                    sample + if (remainder > 0) "، وملفات أخرى (" + remainder + ")" else ""
             }
 
             _sheetState.value = SpreadsheetImportUiState(
