@@ -35,7 +35,7 @@ class SqliteImportResumeTests {
                     try {
                         for (id in 1..25) {
                             insert.clearBindings()
-                            insert.bindLong(1, id.toLong())
+                            insert.bindLong(1, id.toLong() * 10L)
                             insert.bindString(2, "Name-" + id)
                             insert.bindString(3, "777" + id.toString().padStart(6, '0'))
                             insert.executeInsert()
@@ -74,7 +74,7 @@ class SqliteImportResumeTests {
             }
 
             assertEquals(20L, checkpointRows)
-            assertEquals(20L, checkpointKey)
+            assertEquals(200L, checkpointKey)
             assertEquals((1..20).toList(), firstPass)
 
             val resumedRows = mutableListOf<Int>()
