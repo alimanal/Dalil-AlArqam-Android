@@ -480,7 +480,7 @@ fun ImportDatabaseScreen(
                     ) {
                         Icon(Icons.Filled.Dataset, contentDescription = null)
                         Text(
-                            text = "استيراد قواعد بيانات SQLite (.db)",
+                            text = "استيراد قواعد بيانات SQLite (.db أو ZIP)",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold
                         )
@@ -498,7 +498,7 @@ fun ImportDatabaseScreen(
                         ) {
                             Icon(Icons.Filled.UploadFile, contentDescription = null)
                             Spacer(Modifier.size(6.dp))
-                            Text("اختيار ملف DB")
+                            Text("اختيار DB أو ZIP")
                         }
                         if (state.fileName != null || state.needsPassphrase) {
                             OutlinedButton(onClick = {
