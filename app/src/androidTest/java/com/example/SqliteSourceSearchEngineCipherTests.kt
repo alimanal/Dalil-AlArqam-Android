@@ -659,7 +659,7 @@ class SqliteSourceSearchEngineCipherTests {
             repository.buildAuxiliaryIndex(sourceId)
             val ready = room.externalSqliteSourceDao().getById(sourceId)!!
             assertEquals("AUXILIARY_READY", ready.indexingState)
-            CipherSQLiteDatabase.openDatabase(sidecar, testSidecarKey, null, CipherSQLiteDatabase.OPEN_READONLY, null, null).use { indexDb ->
+            CipherSQLiteDatabase.openOrCreateDatabase(sidecar, testSidecarKey, null, null).use { indexDb ->
                 indexDb.rawQuery("SELECT COUNT(*) FROM phone_row_index", null).use { cursor ->
                     assertTrue(cursor.moveToFirst())
                     assertEquals(1250L, cursor.getLong(0))
