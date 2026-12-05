@@ -1,0 +1,114 @@
+package com.example
+
+import android.database.sqlite.SQLiteDatabase
+import com.example.domain.importer.SqliteDbImporter
+import com.example.domain.importer.SqliteJoinMode
+import com.example.domain.importer.SqliteMappingConfig
+import kotlinx.coroutines.runBlocking
+import java.io.File
+import java.nio.file.Files
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class SqliteImportJoinEdgeCaseTests {
+
+    private class StopAfterBatch : RuntimeException()
+
+    @Test
+    fun oneToManyKeepsNameWhenParentHasNoPhoneRows() = runBlocking {
+        val directory = Files.createTempDirectory("daleel-one-to-many-orphan").toFile()
+        try {
+            val source = File(directory, "source.sqlite")
+            SQLiteDatabase.openOrCreateDatabase(source, null).use { db ->
+                db.execSQL("CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT NOT NULL)")
+                db.execSQL("CREATE TABLE phones (id INTEGER PRIMARY KEY, person_id INTEGER NOT NULL, phone TEXT NOT NULL)")
+                db.execSQL("INSERT INTO people VALUES (1, 'A'), (2, 'B'), (3, 'C')")
+                db.execSQL("INSERT INTO phones VALUES (1, 1, '77001'), (2, 1, '77002'), (3, 3, '77003')")
+            }
+
+            val tables = SqliteDbImporter.inspectDatabase(source)
+            val mapping = SqliteMappingConfig(
+                joinMode = SqliteJoinMode.ONE_TO_MANY,
+                namesTable = "people",
+                nameColumn = "name",
+                namesJoinKeyColumn = "id",
+                phonesTable = "phones",
+                phoneColumns = listOf("phone"),
+                phonesJoinKeyColumn = "person_id"
+            )
+            val actual = mutableListOf<Pair<String, String>>()
+            SqliteDbImporter.forEachCandidateBatch(
+                file = source, tables = tables, config = mapping, batchSize = 2
+            ) { batch -> actual += batch.map { it.rawName to it.rawPhone } }
+
+            assertEquals(
+                listOf("A" to "77001", "A" to "77002", "B" to "", "C" to "77003"),
+                actual
+            )
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun manyToManyResumeKeepsBridgeRowsAndUnmatchedNames() = runBlocking {
+        val directory = Files.createTempDirectory("daleel-many-to-many-resume").toFile()
+        try {
+            val source = File(directory, "source.sqlite")
+            SQLiteDatabase.openOrCreateDatabase(source, null).use { db ->
+                db.execSQL("CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT NOT NULL)")
+                db.execSQL("CREATE TABLE phones (id INTEGER PRIMARY KEY, phone TEXT NOT NULL)")
+                db.execSQL("CREATE TABLE links (person_id INTEGER NOT NULL, phone_id INTEGER NOT NULL, PRIMARY KEY(person_id, phone_id)) WITHOUT ROWID")
+                db.execSQL("INSERT INTO people VALUES (1, 'A'), (2, 'B'), (3, 'C')")
+                db.execSQL("INSERT INTO phones VALUES (1, '77101'), (2, '77102'), (3, '77103')")
+                db.execSQL("INSERT INTO links VALUES (1, 1), (1, 2), (3, 3)")
+            }
+
+            val tables = SqliteDbImporter.inspectDatabase(source)
+            val mapping = SqliteMappingConfig(
+                joinMode = SqliteJoinMode.MANY_TO_MANY,
+                namesTable = "people",
+                nameColumn = "name",
+                namesJoinKeyColumn = "id",
+                phonesTable = "phones",
+                phoneColumns = listOf("phone"),
+                phonesJoinKeyColumn = "id",
+                bridgeTable = "links",
+                bridgeToNamesColumn = "person_id",
+                bridgeToPhonesColumn = "phone_id"
+            )
+            val first = mutableListOf<Pair<String, String>>()
+            var checkpoint = 0L
+            try {
+                SqliteDbImporter.forEachCandidateBatch(
+                    file = source, tables = tables, config = mapping, batchSize = 2,
+                    onBatchScannedRows = { checkpoint = it }
+                ) { batch ->
+                    first += batch.map { it.rawName to it.rawPhone }
+                    throw StopAfterBatch()
+                }
+            } catch (_: StopAfterBatch) {
+                // Simulate interruption after the first committed-sized batch.
+            }
+
+            assertEquals(2L, checkpoint)
+            val resumed = mutableListOf<Pair<String, String>>()
+            SqliteDbImporter.forEachCandidateBatch(
+                file = source, tables = tables, config = mapping, batchSize = 2,
+                startAfterSourceRows = checkpoint
+            ) { batch -> resumed += batch.map { it.rawName to it.rawPhone } }
+
+            val expected = listOf("A" to "77101", "A" to "77102", "B" to "", "C" to "77103")
+            assertEquals(expected.take(2), first)
+            assertEquals(expected.drop(2), resumed)
+            assertEquals(expected, first + resumed)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+}
