@@ -115,6 +115,22 @@ jobs:
           set -euo pipefail
           gradle --no-daemon --stacktrace testDebugUnitTest assembleDebug
 
+      # Exercise the real SQLCipher-backed Room import on Android, not Robolectric.
+      - name: Run SQLCipher import instrumentation benchmark
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[sqlcipher-scale]')
+        timeout-minutes: 35
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          DALEEL_SQLCIPHER_IMPORT_ROWS: '100000'
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          emulator-options: '-no-window -no-audio -no-boot-anim -camera-back none'
+          script: gradle --no-daemon --stacktrace connectedDebugAndroidTest
+
       # Run the expensive 20M fixture only when explicitly requested in the commit title.
       - name: Run 20-million-row synthetic SQLite scale benchmark
         if: github.event_name == 'push' && contains(github.event.head_commit.message, '[sqlite-scale-20m]')
