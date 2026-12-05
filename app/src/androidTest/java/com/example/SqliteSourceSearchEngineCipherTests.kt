@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContentValues
 import androidx.room.Room
 import com.example.data.db.DaleelDatabase
+import com.example.data.db.entity.ExternalSqliteSourceEntity
 import com.example.domain.importer.ExternalSqliteSourceRepository
 import com.example.domain.search.SearchEngine
 import androidx.test.platform.app.InstrumentationRegistry
@@ -559,16 +560,26 @@ class SqliteSourceSearchEngineCipherTests {
                 db.execSQL("INSERT INTO contacts(name, phone) VALUES (?, ?)", arrayOf("جهة بلا رقم", null))
             }
             val repository = ExternalSqliteSourceRepository(context.contentResolver, room, context, root)
-            val registration = repository.registerStagedFile(
-                source, "instrumented-stats-${System.nanoTime()}", source.length(),
-                "قاعدة بلا فهرس", "contacts", "name", "phone"
+            val sourceId = room.externalSqliteSourceDao().insert(
+                ExternalSqliteSourceEntity(
+                    displayName = "قاعدة بلا فهرس",
+                    filePath = source.absolutePath,
+                    contentHash = "instrumented-stats-${System.nanoTime()}",
+                    fileSizeBytes = source.length(),
+                    tableName = "contacts",
+                    nameColumn = "name",
+                    phoneColumn = "phone",
+                    indexingState = "INDEX_REQUIRED"
+                )
             )
-            repository.prepareSource(registration.source.id)
-            val stats = room.externalSqliteSourceDao().getById(registration.source.id)!!
+            assertTrue(sourceId > 0L)
+            repository.prepareSource(sourceId)
+            val stats = room.externalSqliteSourceDao().getById(sourceId)!!
             assertEquals(3L, stats.sourceRowCount)
             assertEquals(2L, stats.nonEmptyNameCount)
             assertEquals(1L, stats.nonEmptyPhoneCount)
             assertEquals("AUXILIARY_READY", stats.indexingState)
+            room.externalSqliteSourceDao().deleteById(sourceId)
         } finally {
             root.deleteRecursively()
         }
@@ -588,14 +599,24 @@ class SqliteSourceSearchEngineCipherTests {
                 )
             }
             val repository = ExternalSqliteSourceRepository(context.contentResolver, room, context, root)
-            val registration = repository.registerStagedFile(
-                source, "instrumented-formatted-${System.nanoTime()}", source.length(),
-                "قاعدة أرقام منسقة", "contacts", "name", "phone"
+            val sourceId = room.externalSqliteSourceDao().insert(
+                ExternalSqliteSourceEntity(
+                    displayName = "قاعدة أرقام منسقة",
+                    filePath = source.absolutePath,
+                    contentHash = "instrumented-formatted-${System.nanoTime()}",
+                    fileSizeBytes = source.length(),
+                    tableName = "contacts",
+                    nameColumn = "name",
+                    phoneColumn = "phone",
+                    indexingState = "INDEX_REQUIRED"
+                )
             )
-            repository.buildAuxiliaryIndex(registration.source.id)
+            assertTrue(sourceId > 0L)
+            repository.buildAuxiliaryIndex(sourceId)
             val engine = SearchEngine(room.directoryDao(), room.exceptionDao(), repository)
             val response = engine.search("777123456", defaultRegion = "YE")
             assertTrue(response.externalPhoneResults.any { it.name == "جهة برقم منسق" })
+            room.externalSqliteSourceDao().deleteById(sourceId)
         } finally {
             root.deleteRecursively()
         }
