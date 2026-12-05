@@ -11,7 +11,7 @@ internal object SqliteRowIdCursorToken {
     private const val VERSION = "r1"
 
     fun encode(components: List<Long?>): String {
-        require(components.size in 2..5) { "A joined rowid cursor must contain two to five components" }
+        require(components.size in 2..3) { "A joined rowid cursor must contain two or three components" }
         return buildString {
             append(VERSION)
             append('|')
@@ -31,9 +31,9 @@ internal object SqliteRowIdCursorToken {
     fun decode(token: String?): List<Long?>? {
         if (token.isNullOrBlank()) return null
         val parts = token.split('|')
-        if (parts.size !in 4..7 || parts[0] != VERSION) return null
+        if (parts.size !in 4..5 || parts[0] != VERSION) return null
         val count = parts[1].toIntOrNull() ?: return null
-        if (count !in 2..5 || parts.size != count + 2) return null
+        if (count !in 2..3 || parts.size != count + 2) return null
         val values = ArrayList<Long?>(count)
         for (part in parts.drop(2)) {
             when {
