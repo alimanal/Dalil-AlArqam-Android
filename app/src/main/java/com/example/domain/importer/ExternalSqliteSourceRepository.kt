@@ -101,8 +101,7 @@ class ExternalSqliteSourceRepository(
             if (existing != null) {
                 store.delete(stagedFile)
                 if (!passphrase.isNullOrEmpty()) unlockedPassphrases[existing.id] = passphrase
-                val credentialSaved = rememberPassphraseForBackground && !passphrase.isNullOrEmpty() &&
-                    runCatching { credentialStore.store(existing.id, passphrase); true }.getOrDefault(false)
+                val credentialSaved = updateBackgroundCredential(existing.id, passphrase, rememberPassphraseForBackground)
                 scheduleAuxiliaryIndex(existing.id)
                 return Registration(existing, indexes, true, credentialSaved)
             }
@@ -124,14 +123,12 @@ class ExternalSqliteSourceRepository(
                 val duplicate = dao.findByContentHash(contentHash)
                     ?: throw IllegalStateException("تعذر تسجيل قاعدة البيانات.")
                 if (!passphrase.isNullOrEmpty()) unlockedPassphrases[duplicate.id] = passphrase
-                val credentialSaved = rememberPassphraseForBackground && !passphrase.isNullOrEmpty() &&
-                    runCatching { credentialStore.store(duplicate.id, passphrase); true }.getOrDefault(false)
+                val credentialSaved = updateBackgroundCredential(duplicate.id, passphrase, rememberPassphraseForBackground)
                 scheduleAuxiliaryIndex(duplicate.id)
                 return Registration(duplicate, indexes, true, credentialSaved)
             }
             if (!passphrase.isNullOrEmpty()) unlockedPassphrases[id] = passphrase
-            val credentialSaved = rememberPassphraseForBackground && !passphrase.isNullOrEmpty() &&
-                runCatching { credentialStore.store(id, passphrase); true }.getOrDefault(false)
+            val credentialSaved = updateBackgroundCredential(id, passphrase, rememberPassphraseForBackground)
             scheduleAuxiliaryIndex(id)
             return Registration(source.copy(id = id), indexes, false, credentialSaved)
         } catch (error: Throwable) {
@@ -423,6 +420,24 @@ class ExternalSqliteSourceRepository(
         }
         return matches
     }
+
+    /**
+     * The remember option is authoritative: opting out also removes a credential saved earlier.
+     * This prevents a stale Keystore-encrypted passphrase from silently surviving re-registration.
+     */
+    private fun updateBackgroundCredential(
+        sourceId: Long,
+        passphrase: String?,
+        remember: Boolean
+    ): Boolean = runCatching {
+        if (remember && !passphrase.isNullOrEmpty()) {
+            credentialStore.store(sourceId, passphrase)
+            true
+        } else {
+            credentialStore.delete(sourceId)
+            false
+        }
+    }.getOrDefault(false)
 
     /**
      * Re-opens an encrypted source after process restart. The passphrase is validated against
