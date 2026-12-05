@@ -1,6 +1,7 @@
 package com.example.domain.importer
 
 import android.content.Context
+import android.system.Os
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.io.DataInputStream
@@ -48,7 +49,8 @@ internal class ExternalSqliteCredentialStore(context: Context) {
                 output.write(encrypted)
                 output.fd.sync()
             }
-            check(temporary.renameTo(destination)) { "تعذر حفظ كلمة المرور المشفرة لقاعدة البيانات." }
+            // POSIX rename replaces an existing destination atomically on the same filesystem.
+            Os.rename(temporary.absolutePath, destination.absolutePath)
         } catch (error: Throwable) {
             temporary.delete()
             throw error
