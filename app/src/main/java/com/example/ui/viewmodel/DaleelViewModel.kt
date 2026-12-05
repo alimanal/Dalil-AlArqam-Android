@@ -282,9 +282,10 @@ class DaleelViewModel(application: Application) : AndroidViewModel(application) 
     fun activateStandardWithInstallationCode(pin: String): Boolean {
         val normalizedPin = InstallationCodeVerifier.normalizeDigits(pin)
         if (!InstallationCodeVerifier.matchesStandard(normalizedPin)) return false
+        // Keep the owner's recovery key sealed on this installation. It is no longer
+        // forced into the login flow and remains available to the owner from Security Settings.
         return runCatching {
             userAccounts.activateStandardUserFromInstallation(normalizedPin)
-            securityManager.acknowledgePendingRecoveryKey()
         }.isSuccess
     }
 
