@@ -38,10 +38,11 @@ class SqlCipherImportBenchmarkTest {
         try {
             createSyntheticSource(sourceFile, rowCount)
             System.loadLibrary("sqlcipher")
-            roomDatabase = Room.databaseBuilder(context, DaleelDatabase::class.java, databaseName)
+            val activeDatabase = Room.databaseBuilder(context, DaleelDatabase::class.java, databaseName)
                 .openHelperFactory(SupportOpenHelperFactory(passphrase))
                 .addCallback(DaleelDatabase.SEED_CALLBACK)
                 .build()
+            roomDatabase = activeDatabase
 
             val tables = SqliteDbImporter.inspectDatabase(sourceFile)
             val mapping = requireNotNull(SqliteDbImporter.autoSuggestMapping(tables)) {
@@ -49,7 +50,7 @@ class SqlCipherImportBenchmarkTest {
             }
             val started = System.nanoTime()
             val result = runBlocking {
-                ImportEngine(roomDatabase).commitStreamingSqliteImport(
+                ImportEngine(activeDatabase).commitStreamingSqliteImport(
                     fileName = sourceFile.name,
                     fileUriHash = "sqlcipher-instrumentation",
                     contentHash = ImportEngine.sha256(sourceFile),
