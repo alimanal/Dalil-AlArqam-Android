@@ -123,7 +123,11 @@ class ExternalSqliteSourceRepository(
                 store.delete(stagedFile)
                 val duplicate = dao.findByContentHash(contentHash)
                     ?: throw IllegalStateException("تعذر تسجيل قاعدة البيانات.")
-                return Registration(duplicate, indexes, true)
+                if (!passphrase.isNullOrEmpty()) unlockedPassphrases[duplicate.id] = passphrase
+                val credentialSaved = rememberPassphraseForBackground && !passphrase.isNullOrEmpty() &&
+                    runCatching { credentialStore.store(duplicate.id, passphrase); true }.getOrDefault(false)
+                scheduleAuxiliaryIndex(duplicate.id)
+                return Registration(duplicate, indexes, true, credentialSaved)
             }
             if (!passphrase.isNullOrEmpty()) unlockedPassphrases[id] = passphrase
             val credentialSaved = rememberPassphraseForBackground && !passphrase.isNullOrEmpty() &&
