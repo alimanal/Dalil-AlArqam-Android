@@ -92,6 +92,7 @@ data class DatabaseImportUiState(
     val tempFilePath: String? = null,
     val isStreamingImport: Boolean = false,
     val needsPassphrase: Boolean = false,
+    val encryptedDatabase: Boolean = false,
     val tables: List<SqliteTableInfo> = emptyList(),
     val mappingConfig: SqliteMappingConfig? = null,
     val previewSummary: ImportPreviewSummary? = null,
@@ -1028,6 +1029,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     tempFilePath = source.file.absolutePath,
                     isStreamingImport = streaming,
                     needsPassphrase = false,
+                    encryptedDatabase = !passphrase.isNullOrEmpty(),
                     tables = tables,
                     mappingConfig = suggested,
                     infoMessage = "تم فحص بنية القاعدة فقط دون عدّ الصفوف. بعد تحديد الجداول والأعمدة سيبدأ الاستيراد مباشرة على دفعات."
@@ -1067,6 +1069,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     isLoading = false,
                     isStreamingImport = true,
                     needsPassphrase = false,
+                    encryptedDatabase = true,
                     tables = tables,
                     mappingConfig = suggested,
                     errorMessage = null
