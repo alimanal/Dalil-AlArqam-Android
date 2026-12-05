@@ -29,6 +29,9 @@ internal object SqlitePrimaryKeyCursorToken {
                         "R" + number.toString()
                     }
                     Cursor.FIELD_TYPE_STRING -> "T" + cursor.getString(index).orEmpty()
+                        .toByteArray(Charsets.UTF_8).joinToString("") {
+                            "%02x".format(it.toInt() and 0xff)
+                        }
                     Cursor.FIELD_TYPE_BLOB -> "B" + cursor.getBlob(index).joinToString("") {
                         "%02x".format(it.toInt() and 0xff)
                     }
@@ -53,7 +56,11 @@ internal object SqlitePrimaryKeyCursorToken {
                 when (raw[0]) {
                     'I' -> raw.substring(1).toLong().toString()
                     'R' -> raw.substring(1).toDouble().also { require(it.isFinite()) }.toString()
-                    'T' -> "'" + raw.substring(1).replace("'", "''") + "'"
+                    'T' -> {
+                        val hex = raw.substring(1)
+                        require(hex.length % 2 == 0 && hex.all { it in "0123456789abcdefABCDEF" })
+                        "CAST(X'$hex' AS TEXT)"
+                    }
                     'B' -> {
                         val hex = raw.substring(1)
                         require(hex.length % 2 == 0 && hex.all { it in "0123456789abcdefABCDEF" })
