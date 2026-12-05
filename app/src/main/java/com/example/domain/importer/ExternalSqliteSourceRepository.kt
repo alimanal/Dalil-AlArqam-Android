@@ -37,6 +37,7 @@ class ExternalSqliteSourceRepository(
     private val store = SqliteSourceFileStore(contentResolver, filesDir)
     private val dao get() = database.externalSqliteSourceDao()
     private val unlockedPassphrases = ConcurrentHashMap<Long, String>()
+    private val credentialStore = ExternalSqliteCredentialStore(appContext)
     private val sidecarKeyStore by lazy {
         ExternalSqliteSidecarKeyStore(File(filesDir, "sqlite-source-index-keys"))
     }
@@ -44,7 +45,8 @@ class ExternalSqliteSourceRepository(
     data class Registration(
         val source: ExternalSqliteSourceEntity,
         val indexes: List<SqliteSourceSearchEngine.SourceIndexInfo>,
-        val alreadyRegistered: Boolean
+        val alreadyRegistered: Boolean,
+        val backgroundCredentialSaved: Boolean = false
     )
 
     suspend fun register(
@@ -53,7 +55,8 @@ class ExternalSqliteSourceRepository(
         tableName: String,
         nameColumn: String,
         phoneColumn: String,
-        passphrase: String? = null
+        passphrase: String? = null,
+        rememberPassphraseForBackground: Boolean = false
     ): Registration {
         val staged = store.stage(uri)
         return registerStagedFile(
@@ -64,7 +67,8 @@ class ExternalSqliteSourceRepository(
             tableName = tableName,
             nameColumn = nameColumn,
             phoneColumn = phoneColumn,
-            passphrase = passphrase
+            passphrase = passphrase,
+            rememberPassphraseForBackground = rememberPassphraseForBackground
         )
     }
 
@@ -80,7 +84,8 @@ class ExternalSqliteSourceRepository(
         tableName: String,
         nameColumn: String,
         phoneColumn: String,
-        passphrase: String? = null
+        passphrase: String? = null,
+        rememberPassphraseForBackground: Boolean = false
     ): Registration {
         require(tableName.isNotBlank() && nameColumn.isNotBlank() && phoneColumn.isNotBlank()) {
             "يجب تحديد الجدول وعمودي الاسم والرقم."
@@ -96,8 +101,10 @@ class ExternalSqliteSourceRepository(
             if (existing != null) {
                 store.delete(stagedFile)
                 if (!passphrase.isNullOrEmpty()) unlockedPassphrases[existing.id] = passphrase
+                val credentialSaved = rememberPassphraseForBackground && !passphrase.isNullOrEmpty() &&
+                    runCatching { credentialStore.store(existing.id, passphrase); true }.getOrDefault(false)
                 scheduleAuxiliaryIndex(existing.id)
-                return Registration(existing, indexes, true)
+                return Registration(existing, indexes, true, credentialSaved)
             }
             val source = ExternalSqliteSourceEntity(
                 displayName = displayName,
@@ -119,8 +126,10 @@ class ExternalSqliteSourceRepository(
                 return Registration(duplicate, indexes, true)
             }
             if (!passphrase.isNullOrEmpty()) unlockedPassphrases[id] = passphrase
+            val credentialSaved = rememberPassphraseForBackground && !passphrase.isNullOrEmpty() &&
+                runCatching { credentialStore.store(id, passphrase); true }.getOrDefault(false)
             scheduleAuxiliaryIndex(id)
-            return Registration(source.copy(id = id), indexes, false)
+            return Registration(source.copy(id = id), indexes, false, credentialSaved)
         } catch (error: Throwable) {
             // Do not replace the source inspection/registration exception with a cleanup exception.
             runCatching {
@@ -473,6 +482,7 @@ class ExternalSqliteSourceRepository(
         }
 
         unlockedPassphrases.remove(id)
+        credentialStore.delete(id)
         val sourceFile = File(source.filePath)
         if (sourceFile.exists()) {
             check(store.delete(sourceFile)) {
@@ -518,6 +528,10 @@ class ExternalSqliteSourceRepository(
     suspend fun prepareSource(sourceId: Long) {
         val source = dao.getById(sourceId) ?: throw IllegalArgumentException("مصدر قاعدة البيانات غير موجود.")
         val sourceFile = File(source.filePath)
+        if (source.encrypted && unlockedPassphrases[sourceId].isNullOrEmpty()) {
+            val savedPassphrase = runCatching { credentialStore.read(sourceId) }.getOrNull()
+            if (!savedPassphrase.isNullOrEmpty()) unlockedPassphrases[sourceId] = savedPassphrase
+        }
         if (source.encrypted && unlockedPassphrases[sourceId].isNullOrEmpty()) {
             val message = "قاعدة البيانات مشفرة ومقفلة. افتحها مجدداً لاستكمال الفهرسة."
             dao.updateIndexingState(
