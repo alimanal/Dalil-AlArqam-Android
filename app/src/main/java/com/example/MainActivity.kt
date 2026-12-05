@@ -494,12 +494,12 @@ fun DaleelRootApp(
                                     onSubmitPassphrase = { importVm.inspectTempDatabaseWithPassphrase(it) },
                                     onUpdateMapping = { importVm.updateDatabaseMapping(it) },
                                     onGeneratePreview = { importVm.generateDatabasePreview(it) },
-                                    onRegisterExternalSource = {
+                                    onRegisterExternalSource = { rememberPassphraseForBackground ->
                                         pendingPinAction = PendingPinAction(
                                             title = "تأكيد ربط قاعدة البيانات الخارجية",
                                             subtitle = "أدخل رمز المالك لإضافة مصدر SQLite للبحث المباشر"
                                         ) {
-                                            importVm.registerExternalSqliteSource()
+                                            importVm.registerExternalSqliteSource(rememberPassphraseForBackground)
                                         }
                                     },
                                     onCommitImportWithPin = {
