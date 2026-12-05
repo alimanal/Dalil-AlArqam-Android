@@ -111,6 +111,71 @@ class SqliteImportJoinEdgeCaseTests {
     }
 
     @Test
+    fun manyToManyRowIdKeysetResumeKeepsDuplicateParentsAndNullExtendedRows() = runBlocking {
+        val directory = Files.createTempDirectory("daleel-many-to-many-keyset").toFile()
+        try {
+            val source = File(directory, "source.sqlite")
+            SQLiteDatabase.openOrCreateDatabase(source, null).use { db ->
+                db.execSQL("CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT NOT NULL)")
+                db.execSQL("CREATE TABLE phones (id INTEGER PRIMARY KEY, phone TEXT NOT NULL)")
+                db.execSQL("CREATE TABLE links (person_id INTEGER NOT NULL, phone_id INTEGER NOT NULL)")
+                db.execSQL("INSERT INTO people VALUES (1, 'A'), (2, 'B'), (3, 'C'), (4, 'D')")
+                db.execSQL("INSERT INTO phones VALUES (1, '77201'), (2, '77202'), (3, '77203')")
+                db.execSQL("INSERT INTO links VALUES (1, 1), (1, 2), (2, 999), (3, 3)")
+            }
+            val tables = SqliteDbImporter.inspectDatabase(source)
+            val mapping = SqliteMappingConfig(
+                joinMode = SqliteJoinMode.MANY_TO_MANY,
+                namesTable = "people",
+                nameColumn = "name",
+                namesJoinKeyColumn = "id",
+                phonesTable = "phones",
+                phoneColumns = listOf("phone"),
+                phonesJoinKeyColumn = "id",
+                bridgeTable = "links",
+                bridgeToNamesColumn = "person_id",
+                bridgeToPhonesColumn = "phone_id"
+            )
+            val first = mutableListOf<Pair<String, String>>()
+            var checkpointRows = 0L
+            var checkpointToken: String? = null
+            try {
+                SqliteDbImporter.forEachCandidateBatch(
+                    file = source, tables = tables, config = mapping, batchSize = 2,
+                    onBatchScannedRows = { checkpointRows = it },
+                    onBatchSourceCursorToken = { checkpointToken = it }
+                ) { batch ->
+                    first += batch.map { it.rawName to it.rawPhone }
+                    throw StopAfterBatch()
+                }
+            } catch (_: StopAfterBatch) {
+                // Stop after the first committed-sized batch.
+            }
+            assertEquals(2L, checkpointRows)
+            assertEquals(
+                listOf(1L, 2L, 2L),
+                com.example.domain.importer.SqliteRowIdCursorToken.decode(checkpointToken)
+            )
+            assertEquals(listOf("A" to "77201", "A" to "77202"), first)
+
+            val resumed = mutableListOf<Pair<String, String>>()
+            SqliteDbImporter.forEachCandidateBatch(
+                file = source, tables = tables, config = mapping, batchSize = 2,
+                startAfterSourceRows = checkpointRows,
+                startAfterSourceCursorToken = checkpointToken
+            ) { batch -> resumed += batch.map { it.rawName to it.rawPhone } }
+
+            val expected = listOf(
+                "A" to "77201", "A" to "77202", "B" to "", "C" to "77203", "D" to ""
+            )
+            assertEquals(expected.drop(2), resumed)
+            assertEquals(expected, first + resumed)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun manyToManyResumeKeepsBridgeRowsAndUnmatchedNames() = runBlocking {
         val directory = Files.createTempDirectory("daleel-many-to-many-resume").toFile()
         try {
