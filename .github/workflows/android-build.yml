@@ -129,11 +129,19 @@ jobs:
           sudo apt-get install --no-install-recommends -y libpulse0 libabsl20220623 libqt6core6t64 libqt6gui6t64 libqt6widgets6t64
           qemu_bin="$ANDROID_HOME/emulator/qemu/linux-x86_64/qemu-system-x86_64"
           test -x "$qemu_bin"
+          # Android Emulator packages can place Qt runtime libraries in version-specific
+          # subdirectories. Add every directory that actually contains a shared library.
+          mapfile -t emulator_lib_dirs < <(find "$ANDROID_HOME/emulator" -type f \\( -name '*.so' -o -name '*.so.*' \\) -printf '%h\\n' | sort -u)
           emulator_libs="$ANDROID_HOME/emulator/lib64:$ANDROID_HOME/emulator/lib64/qt/lib:$ANDROID_HOME/emulator/lib64/gles_swiftshader"
+          for lib_dir in "${emulator_lib_dirs[@]}"; do
+            emulator_libs="$lib_dir:$emulator_libs"
+          done
           missing="$(LD_LIBRARY_PATH="$emulator_libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd "$qemu_bin" | awk '/not found/{print $1}')"
           if [ -n "$missing" ]; then
             echo "Android Emulator QEMU still has missing host libraries:"
-            printf '%s\n' "$missing"
+            printf '%s\\n' "$missing"
+            echo "Qt/shared-library directories discovered in the SDK:"
+            printf '%s\\n' "${emulator_lib_dirs[@]}"
             exit 1
           fi
           echo "Android Emulator QEMU host dependencies are available."
