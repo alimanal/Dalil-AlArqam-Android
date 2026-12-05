@@ -38,6 +38,7 @@ import com.example.domain.importer.SqliteTableInfo
 import com.example.domain.importer.ImportWorker
 import com.example.domain.importer.SqliteImportSecretStore
 import com.example.domain.importer.SqliteImportTaskJournal
+import com.example.domain.importer.SpreadsheetImportTaskJournal
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
