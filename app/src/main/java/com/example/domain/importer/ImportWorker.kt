@@ -71,19 +71,9 @@ class ImportWorker(
                     val contentHash = inputData.getString(KEY_CONTENT_HASH).orEmpty()
                     require(contentHash.isNotBlank()) { "بصمة قاعدة المصدر غير موجودة" }
                     val suppliedTotalRows = inputData.getLong(KEY_EXPECTED_TOTAL_ROWS, -1L)
-                    val expectedTotalRows = if (suppliedTotalRows >= 0L) {
-                        suppliedTotalRows
-                    } else {
-                        setProgress(
-                            workDataOf(
-                                KEY_STAGE to "حساب العدد الكلي لصفوف قاعدة المصدر لعرض نسبة تقدم دقيقة...",
-                                KEY_IS_INDEXING to false,
-                                KEY_ROW_PROGRESS_DONE to 0L,
-                                KEY_ROW_PROGRESS_TOTAL to 0L
-                            )
-                        )
-                        SqliteDbImporter.countSourceRows(file, tables, config, passphrase)
-                    }
+                    // Unknown totals stay unknown: never scan the full source just to calculate
+                    // a percentage before the actual bounded-batch import begins.
+                    val expectedTotalRows = resolveExpectedTotalRows(suppliedTotalRows)
 
                     var lastRowsDone = 0L
                     var lastProgressDone = 0
@@ -326,6 +316,13 @@ class ImportWorker(
     }
 
     companion object {
+        /**
+         * Keeps progress indeterminate when the user skips preview. A positive total is supplied
+         * only by an explicitly requested preview; negative legacy/missing values mean unknown.
+         */
+        internal fun resolveExpectedTotalRows(suppliedTotalRows: Long): Long =
+            suppliedTotalRows.takeIf { it >= 0L } ?: 0L
+
         /** True only for errors that indicate exhausted destination storage, not arbitrary SQL failures. */
         internal fun isStorageExhaustion(error: Throwable): Boolean {
             var current: Throwable? = error
