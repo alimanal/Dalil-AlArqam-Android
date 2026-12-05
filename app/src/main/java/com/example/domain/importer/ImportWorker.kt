@@ -56,6 +56,7 @@ class ImportWorker(
         }
 
         var cleanupResources = true
+        val additionalCleanupFiles = mutableListOf<File>()
         var lastKnownRowProgressDone = 0L
         var lastKnownRowProgressTotal = 0L
         return try {
@@ -134,8 +135,31 @@ class ImportWorker(
                 }
 
                 else -> {
-                    val sheets = SpreadsheetImporter.parseFile(file, sourceType)
+                    val sheets = if (sourceType == ImportSourceType.BATCH) {
+                        val manifest = decodeSpreadsheetBatchManifest(file.readText(Charsets.UTF_8))
+                        val manifestRoot = file.parentFile.canonicalFile
+                        manifest.files.sortedBy { it.order }.flatMap { source ->
+                            val sourceFile = File(source.filePath).canonicalFile
+                            require(sourceFile.parentFile == manifestRoot) {
+                                "مسار ملف داخل بيان الاستيراد خارج مجلد المهمة."
+                            }
+                            require(sourceFile.isFile) { "ملف مصدر مفقود من مجموعة الاستيراد: ${source.fileName}" }
+                            additionalCleanupFiles.add(sourceFile)
+                            val parsed = SpreadsheetImporter.parseFile(
+                                sourceFile,
+                                ImportSourceType.valueOf(source.sourceType)
+                            )
+                            parsed.map { sheet ->
+                                sheet.copy(
+                                    name = "${source.order} • ${source.fileName} • ${sheet.name}"
+                                )
+                            }
+                        }
+                    } else {
+                        SpreadsheetImporter.parseFile(file, sourceType)
+                    }
                     currentCoroutineContext().ensureActive()
+                    require(sheets.isNotEmpty()) { "لم يتم العثور على أوراق أو صفوف صالحة في الملفات المحددة." }
                     val mappings = if (!mappingsJson.isNullOrBlank()) {
                         Json.decodeFromString<List<SerializableSheetMapping>>(mappingsJson).map {
                             SheetColumnMapping(
@@ -164,23 +188,30 @@ class ImportWorker(
                         fileName = fileName,
                         fileUriHash = uriHash,
                         sourceType = sourceType,
-                        sheetOrTableCount = sheets.size,
+                        sheetOrTableCount = mappings.count { it.include },
                         candidates = candidates,
                         defaultRegion = defaultRegion
                     )
 
                     currentCoroutineContext().ensureActive()
-                    val contentHash = ImportEngine.sha256(file)
-                    currentCoroutineContext().ensureActive()
+                    val contentHash = inputData.getString(KEY_CONTENT_HASH)
+                        ?.takeIf { it.isNotBlank() }
+                        ?: ImportEngine.sha256(file)
                     val result = app.container.importEngine.commitImportTransaction(
                         fileName = fileName,
                         fileUriHash = uriHash,
                         contentHash = contentHash,
                         sourceType = sourceType,
-                        sheetOrTableCount = sheets.size,
+                        sheetOrTableCount = mappings.count { it.include },
                         preparedEntries = entities,
                         onProgress = { done, total ->
-                            setProgressAsync(workDataOf(KEY_PROGRESS_DONE to done, KEY_PROGRESS_TOTAL to total))
+                            setProgressAsync(
+                                workDataOf(
+                                    KEY_PROGRESS_DONE to done,
+                                    KEY_PROGRESS_TOTAL to total,
+                                    KEY_STAGE to "جاري حفظ السجلات: $done من $total"
+                                )
+                            )
                         }
                     )
                     Result.success(
@@ -246,6 +277,8 @@ class ImportWorker(
                     }
                 } else {
                     file.delete()
+                    additionalCleanupFiles.forEach { source -> source.delete() }
+                    file.parentFile?.delete()
                 }
                 secretStore.delete(secretId)
                 SqliteImportTaskJournal(applicationContext).delete(id.toString())
@@ -278,6 +311,26 @@ class ImportWorker(
             }
         }
     }
+
+    @Serializable
+    data class SerializableSpreadsheetBatchManifest(
+        val files: List<SerializableSpreadsheetSource>
+    )
+
+    @Serializable
+    data class SerializableSpreadsheetSource(
+        val order: Int,
+        val fileName: String,
+        val sourceType: String,
+        val filePath: String
+    )
+
+    internal fun decodeSpreadsheetBatchManifest(encoded: String): SerializableSpreadsheetBatchManifest =
+        Json.decodeFromString(encoded)
+
+    internal fun encodeSpreadsheetBatchManifest(
+        files: List<SerializableSpreadsheetSource>
+    ): String = Json.encodeToString(SerializableSpreadsheetBatchManifest(files))
 
     @Serializable
     data class SerializableSheetMapping(
