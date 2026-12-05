@@ -129,21 +129,20 @@ jobs:
           sudo apt-get install --no-install-recommends -y libpulse0
           qemu_bin="$ANDROID_HOME/emulator/qemu/linux-x86_64/qemu-system-x86_64"
           test -x "$qemu_bin"
-          # Resolve the SDK's private Qt/QEMU libraries from their actual locations.
-          emulator_libs="$(find "$ANDROID_HOME/emulator" -type f -name '*.so*' -printf '%h\n' | sort -u | paste -sd:)"
-          test -n "$emulator_libs"
-          missing="$(LD_LIBRARY_PATH="$emulator_libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd "$qemu_bin" | awk '/not found/{print $1}')"
+          # Emulator bundles private Qt and Android libraries in nested SDK directories.
+          mapfile -t emulator_lib_dirs < <(find "$ANDROID_HOME/emulator" -type f -name '*.so*' -printf '%h\n' | sort -u)
+          test "\${#emulator_lib_dirs[@]}" -gt 0
+          emulator_libs="$(IFS=:; echo "\${emulator_lib_dirs[*]}")"
+          missing="$(LD_LIBRARY_PATH="$emulator_libs\${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd "$qemu_bin" | awk '/not found/{print $1}')"
           if [ -n "$missing" ]; then
             echo "Android Emulator QEMU still has missing host libraries:"
             printf '%s\n' "$missing"
-            echo "Qt/shared-library directories discovered in the SDK:"
-            printf '%s\n' "${emulator_lib_dirs[@]}"
+            echo "SDK library directories:"
+            printf '%s\n' "\${emulator_lib_dirs[@]}"
             exit 1
           fi
           echo "Android Emulator QEMU host dependencies are available."
 
-      # Emulator 37.3.10 no longer starts x86_64 guests with implicit auto acceleration
-      # on runners without KVM. Enable KVM where available; otherwise request TCG explicitly.
       - name: Enable KVM for Android emulator when available
         if: github.event_name == 'push' && contains(github.event.head_commit.message, '[sqlcipher-scale]')
         id: enable-kvm
