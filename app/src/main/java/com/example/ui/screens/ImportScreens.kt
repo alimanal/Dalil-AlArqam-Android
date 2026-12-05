@@ -611,7 +611,7 @@ fun ImportDatabaseScreen(
                 state.mappingConfig?.phoneColumns?.size == 1
             ) {
                 item {
-                    if (state.needsPassphrase.not() && state.fileName != null) {
+                    if (state.encryptedDatabase && !state.needsPassphrase && state.fileName != null) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
