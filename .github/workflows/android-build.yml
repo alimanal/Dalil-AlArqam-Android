@@ -111,30 +111,8 @@ jobs:
           test -s "$jar"
           echo "Robolectric Android 15 runtime is ready."
 
-      - name: Prepare SQLCipher native library for Robolectric
-        shell: bash
-        run: |
-          set -euo pipefail
-          gradle --no-daemon :app:dependencies --configuration debugRuntimeClasspath
-          aar_root="$HOME/.gradle/caches/modules-2/files-2.1/net.zetetic/sqlcipher-android"
-          aar="$(find "$aar_root" -type f -name '*.aar' -print -quit)"
-          test -n "$aar"
-          entry="$(unzip -Z1 "$aar" | grep -E '^jni/x86_64/libsqlcipher[.]so$' | head -n 1 || true)"
-          if [ -z "$entry" ]; then
-            echo "SQLCipher AAR has no x86_64 native library: $aar"
-            unzip -Z1 "$aar" | grep -E '(^|/)libsqlcipher[.]so$' || true
-            exit 1
-          fi
-          mkdir -p .ci
-          unzip -p "$aar" "$entry" > "$GITHUB_WORKSPACE/.ci/libsqlcipher.so"
-          test -s "$GITHUB_WORKSPACE/.ci/libsqlcipher.so"
-          file "$GITHUB_WORKSPACE/.ci/libsqlcipher.so"
-          echo "Prepared SQLCipher JNI library for Robolectric."
-
       - name: Run unit tests and build debug APK
         id: build
-        env:
-          SQLCIPHER_NATIVE_PATH: ${{ github.workspace }}/.ci/libsqlcipher.so
         shell: bash
         run: |
           set -euo pipefail
