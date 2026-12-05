@@ -62,7 +62,9 @@ data class ImportPreviewSummary(
 data class SqliteColumnInfo(
     val name: String,
     val type: String,
-    val isPrimaryKey: Boolean
+    val isPrimaryKey: Boolean,
+    /** 1-based position in the declared composite PRIMARY KEY; zero means not a key. */
+    val primaryKeyPosition: Int = 0
 )
 
 data class SqliteForeignKeyInfo(
