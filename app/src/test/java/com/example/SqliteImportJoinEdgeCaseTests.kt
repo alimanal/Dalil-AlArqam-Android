@@ -263,6 +263,167 @@ class SqliteImportJoinEdgeCaseTests {
     }
 
     @Test
+    fun withoutRowIdManyToManyResumesAcrossMissingPhoneAndMissingBridge() = runBlocking {
+        val directory = Files.createTempDirectory("daleel-without-rowid-many-to-many").toFile()
+        try {
+            val source = File(directory, "source.sqlite")
+            SQLiteDatabase.openOrCreateDatabase(source, null).use { db ->
+                db.execSQL(
+                    "CREATE TABLE people (" +
+                        "region TEXT NOT NULL, person_id INTEGER NOT NULL, name TEXT NOT NULL, " +
+                        "PRIMARY KEY(region, person_id)) WITHOUT ROWID"
+                )
+                db.execSQL(
+                    "CREATE TABLE phones (" +
+                        "provider TEXT NOT NULL, phone_id INTEGER NOT NULL, phone TEXT NOT NULL, " +
+                        "PRIMARY KEY(provider, phone_id)) WITHOUT ROWID"
+                )
+                db.execSQL(
+                    "CREATE TABLE links (" +
+                        "link_region TEXT NOT NULL, person_id INTEGER NOT NULL, " +
+                        "provider TEXT NOT NULL, phone_id INTEGER NOT NULL, " +
+                        "PRIMARY KEY(link_region, person_id, provider, phone_id)) WITHOUT ROWID"
+                )
+                db.execSQL(
+                    "INSERT INTO people VALUES " +
+                        "('A', 1, 'A'), ('B', 2, 'B'), ('C', 3, 'C'), " +
+                        "('D', 4, 'D'), ('E', 5, 'E')"
+                )
+                db.execSQL(
+                    "INSERT INTO phones VALUES " +
+                        "('P', 1, '77301'), ('P', 2, '77302'), ('P', 3, '77303')"
+                )
+                db.execSQL(
+                    "INSERT INTO links VALUES " +
+                        "('L', 1, 'P', 1), ('L', 1, 'P', 2), " +
+                        "('L', 2, 'P', 999), ('L', 3, 'P', 3)"
+                )
+            }
+            val tables = SqliteDbImporter.inspectDatabase(source)
+            val mapping = SqliteMappingConfig(
+                joinMode = SqliteJoinMode.MANY_TO_MANY,
+                namesTable = "people",
+                nameColumn = "name",
+                namesJoinKeyColumn = "person_id",
+                phonesTable = "phones",
+                phoneColumns = listOf("phone"),
+                phonesJoinKeyColumn = "phone_id",
+                bridgeTable = "links",
+                bridgeToNamesColumn = "person_id",
+                bridgeToPhonesColumn = "phone_id"
+            )
+            val first = mutableListOf<Pair<String, String>>()
+            var checkpointRows = 0L
+            var checkpointToken: String? = null
+            try {
+                SqliteDbImporter.forEachCandidateBatch(
+                    file = source, tables = tables, config = mapping, batchSize = 2,
+                    onBatchScannedRows = { checkpointRows = it },
+                    onBatchSourceCursorToken = { checkpointToken = it }
+                ) { batch ->
+                    first += batch.map { it.rawName to it.rawPhone }
+                    throw StopAfterBatch()
+                }
+            } catch (_: StopAfterBatch) {
+                // Stop after the two phone rows belonging to the first parent.
+            }
+            assertEquals(2L, checkpointRows)
+            assertEquals(listOf("A" to "77301", "A" to "77302"), first)
+            assertEquals(
+                listOf(
+                    "CAST(X'41' AS TEXT)", "1", "1",
+                    "CAST(X'4c' AS TEXT)", "1", "CAST(X'50' AS TEXT)", "2",
+                    "1", "CAST(X'50' AS TEXT)", "2"
+                ),
+                com.example.domain.importer.SqlitePrimaryKeyCursorToken.decodeSqlLiterals(
+                    checkpointToken, 10
+                )
+            )
+
+            val resumedThroughMissingPhone = mutableListOf<Pair<String, String>>()
+            var missingPhoneRows = 0L
+            var missingPhoneToken: String? = null
+            try {
+                SqliteDbImporter.forEachCandidateBatch(
+                    file = source, tables = tables, config = mapping, batchSize = 1,
+                    startAfterSourceRows = checkpointRows,
+                    startAfterSourceCursorToken = checkpointToken,
+                    onBatchScannedRows = { missingPhoneRows = it },
+                    onBatchSourceCursorToken = { missingPhoneToken = it }
+                ) { batch ->
+                    resumedThroughMissingPhone += batch.map { it.rawName to it.rawPhone }
+                    if (batch.any { it.rawName == "B" }) throw StopAfterBatch()
+                }
+            } catch (_: StopAfterBatch) {
+                // Capture a bridge row whose phone target is absent.
+            }
+            assertEquals(listOf("B" to ""), resumedThroughMissingPhone)
+            assertEquals(3L, missingPhoneRows)
+            assertEquals(
+                listOf(
+                    "CAST(X'42' AS TEXT)", "2", "1",
+                    "CAST(X'4c' AS TEXT)", "2", "CAST(X'50' AS TEXT)", "999",
+                    "0", null, null
+                ),
+                com.example.domain.importer.SqlitePrimaryKeyCursorToken.decodeSqlLiterals(
+                    missingPhoneToken, 10
+                )
+            )
+
+            val resumedThroughMissingBridge = mutableListOf<Pair<String, String>>()
+            var missingBridgeRows = 0L
+            var missingBridgeToken: String? = null
+            try {
+                SqliteDbImporter.forEachCandidateBatch(
+                    file = source, tables = tables, config = mapping, batchSize = 2,
+                    startAfterSourceRows = missingPhoneRows,
+                    startAfterSourceCursorToken = missingPhoneToken,
+                    onBatchScannedRows = { missingBridgeRows = it },
+                    onBatchSourceCursorToken = { missingBridgeToken = it }
+                ) { batch ->
+                    resumedThroughMissingBridge += batch.map { it.rawName to it.rawPhone }
+                    if (batch.any { it.rawName == "D" }) throw StopAfterBatch()
+                }
+            } catch (_: StopAfterBatch) {
+                // Capture a parent with no bridge association.
+            }
+            assertEquals(listOf("C" to "77303", "D" to ""), resumedThroughMissingBridge)
+            assertEquals(5L, missingBridgeRows)
+            val nullBridgeValues =
+                com.example.domain.importer.SqlitePrimaryKeyCursorToken.decodeSqlLiterals(
+                    missingBridgeToken, 10
+                )
+            assertEquals("CAST(X'44' AS TEXT)", nullBridgeValues?.get(0))
+            assertEquals("4", nullBridgeValues?.get(1))
+            assertEquals("0", nullBridgeValues?.get(2))
+            assertEquals(null, nullBridgeValues?.get(3))
+            assertEquals(null, nullBridgeValues?.get(7))
+            assertEquals(null, nullBridgeValues?.get(8))
+            assertEquals(null, nullBridgeValues?.get(9))
+
+            val resumedAfterMissingBridge = mutableListOf<Pair<String, String>>()
+            SqliteDbImporter.forEachCandidateBatch(
+                file = source, tables = tables, config = mapping, batchSize = 2,
+                startAfterSourceRows = missingBridgeRows,
+                startAfterSourceCursorToken = missingBridgeToken
+            ) { batch -> resumedAfterMissingBridge += batch.map { it.rawName to it.rawPhone } }
+
+            val expected = listOf(
+                "A" to "77301", "A" to "77302", "B" to "",
+                "C" to "77303", "D" to "", "E" to ""
+            )
+            assertEquals(expected.drop(5), resumedAfterMissingBridge)
+            assertEquals(
+                expected,
+                first + resumedThroughMissingPhone + resumedThroughMissingBridge +
+                    resumedAfterMissingBridge
+            )
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun manyToManyRowIdKeysetResumeKeepsDuplicateParentsAndNullExtendedRows() = runBlocking {
         val directory = Files.createTempDirectory("daleel-many-to-many-keyset").toFile()
         try {
