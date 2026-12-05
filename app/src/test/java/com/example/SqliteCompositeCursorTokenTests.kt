@@ -20,11 +20,17 @@ class SqliteCompositeCursorTokenTests {
     }
 
     @Test
+    fun roundTripsFiveComponentManyToManyCursorWithNullExtendedJoins() {
+        val values = listOf<Long?>(42L, 17L, null, null, null)
+        assertEquals(values, SqliteRowIdCursorToken.decode(SqliteRowIdCursorToken.encode(values)))
+    }
+
+    @Test
     fun rejectsUnknownVersionsMalformedValuesAndWrongComponentCounts() {
         assertNull(SqliteRowIdCursorToken.decode("r2|2|V1|V2"))
         assertNull(SqliteRowIdCursorToken.decode("r1|2|V1"))
         assertNull(SqliteRowIdCursorToken.decode("r1|2|V1|Vnot-a-number"))
-        assertNull(SqliteRowIdCursorToken.decode("r1|4|V1|V2|V3|V4"))
+        assertNull(SqliteRowIdCursorToken.decode("r1|6|V1|V2|V3|V4|V5|V6"))
         assertNull(SqliteRowIdCursorToken.decode(null))
     }
 }
