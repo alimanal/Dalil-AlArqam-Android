@@ -313,6 +313,30 @@ class DaleelEngineUnitTests {
         }
     }
     @Test
+    fun `spreadsheet batch manifest round trips ordered source metadata`() {
+        val sources = listOf(
+            ImportWorker.SerializableSpreadsheetSource(
+                order = 2,
+                fileName = "دفعة.csv",
+                sourceType = ImportSourceType.CSV.name,
+                filePath = "/app/files/spreadsheet-task/2.csv"
+            ),
+            ImportWorker.SerializableSpreadsheetSource(
+                order = 1,
+                fileName = "جهات.vcf",
+                sourceType = ImportSourceType.VCF.name,
+                filePath = "/app/files/spreadsheet-task/1.vcf"
+            )
+        )
+
+        val encoded = ImportWorker.encodeSpreadsheetBatchManifest(sources)
+        val decoded = ImportWorker.decodeSpreadsheetBatchManifest(encoded)
+
+        assertEquals(sources, decoded.files)
+        assertEquals(listOf(1, 2), decoded.files.sortedBy { it.order }.map { it.order })
+    }
+
+    @Test
     fun `direct SQLite import keeps unknown row count instead of requiring a pre-count`() {
         assertEquals(0L, ImportWorker.resolveExpectedTotalRows(-1L))
         assertEquals(0L, ImportWorker.resolveExpectedTotalRows(0L))
