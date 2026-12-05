@@ -541,6 +541,70 @@ class SqliteImportJoinEdgeCaseTests {
     }
 
     @Test
+    fun mixedWithoutRowIdParentAndRowIdChildOneToManyResumesWithKeyset() = runBlocking {
+        val directory = Files.createTempDirectory("daleel-mixed-one-to-many-reverse").toFile()
+        try {
+            val source = File(directory, "source.sqlite")
+            SQLiteDatabase.openOrCreateDatabase(source, null).use { db ->
+                db.execSQL(
+                    "CREATE TABLE people (region TEXT NOT NULL, person_id INTEGER NOT NULL, " +
+                        "name TEXT NOT NULL, PRIMARY KEY(region, person_id)) WITHOUT ROWID"
+                )
+                db.execSQL(
+                    "CREATE TABLE phones (id INTEGER PRIMARY KEY, owner_id INTEGER NOT NULL, phone TEXT NOT NULL)"
+                )
+                db.execSQL(
+                    "INSERT INTO people VALUES ('A', 1, 'A'), ('B', 2, 'B'), ('C', 3, 'C')"
+                )
+                db.execSQL(
+                    "INSERT INTO phones VALUES (10, 1, '77601'), (20, 1, '77602'), (30, 3, '77603')"
+                )
+            }
+            val tables = SqliteDbImporter.inspectDatabase(source)
+            val mapping = SqliteMappingConfig(
+                joinMode = SqliteJoinMode.ONE_TO_MANY,
+                namesTable = "people",
+                nameColumn = "name",
+                namesJoinKeyColumn = "person_id",
+                phonesTable = "phones",
+                phoneColumns = listOf("phone"),
+                phonesJoinKeyColumn = "owner_id"
+            )
+            val first = mutableListOf<Pair<String, String>>()
+            var checkpointRows = 0L
+            var checkpointToken: String? = null
+            try {
+                SqliteDbImporter.forEachCandidateBatch(
+                    file = source, tables = tables, config = mapping, batchSize = 2,
+                    onBatchScannedRows = { checkpointRows = it },
+                    onBatchSourceCursorToken = { checkpointToken = it }
+                ) { batch ->
+                    first += batch.map { it.rawName to it.rawPhone }
+                    throw StopAfterBatch()
+                }
+            } catch (_: StopAfterBatch) {
+                // The WITHOUT ROWID parent / rowid child shape must resume from its typed keyset.
+            }
+            assertEquals(2L, checkpointRows)
+            assertTrue(!checkpointToken.isNullOrBlank())
+            assertEquals(listOf("A" to "77601", "A" to "77602"), first)
+
+            val resumed = mutableListOf<Pair<String, String>>()
+            SqliteDbImporter.forEachCandidateBatch(
+                file = source, tables = tables, config = mapping, batchSize = 2,
+                startAfterSourceRows = checkpointRows,
+                startAfterSourceCursorToken = checkpointToken
+            ) { batch -> resumed += batch.map { it.rawName to it.rawPhone } }
+
+            val expected = listOf("A" to "77601", "A" to "77602", "B" to "", "C" to "77603")
+            assertEquals(expected.drop(2), resumed)
+            assertEquals(expected, first + resumed)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun mixedRowIdParentAndWithoutRowIdChildOneToManyResumesWithKeyset() = runBlocking {
         val directory = Files.createTempDirectory("daleel-mixed-one-to-many").toFile()
         try {
