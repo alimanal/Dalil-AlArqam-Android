@@ -221,6 +221,96 @@ class SqlCipherImportBenchmarkTest {
     }
 
     @Test
+    fun encryptedExternalSqliteImportCanResumeWhenCancelledAtPublishBoundary() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val rowCount = 2_500L
+        val sourceFile = File(context.cacheDir, "encrypted-publish-boundary-${System.nanoTime()}.sqlite")
+        val databaseName = "encrypted-publish-boundary-${System.nanoTime()}.db"
+        val sourcePassphrase = "publish-secret-${SecureRandom().nextInt()}"
+        val destinationPassphrase = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        val taskId = "publish-boundary-${System.nanoTime()}"
+        val cancelAtPublishBoundary = AtomicBoolean(false)
+        var roomDatabase: DaleelDatabase? = null
+        System.loadLibrary("sqlcipher")
+
+        try {
+            createEncryptedSyntheticSource(sourceFile, rowCount, sourcePassphrase)
+            val tables = SqliteDbImporter.inspectDatabase(sourceFile, sourcePassphrase)
+            val mapping = requireNotNull(SqliteDbImporter.autoSuggestMapping(tables))
+            val activeDatabase = Room.databaseBuilder(context, DaleelDatabase::class.java, databaseName)
+                .openHelperFactory(SupportOpenHelperFactory(destinationPassphrase))
+                .addCallback(DaleelDatabase.SEED_CALLBACK)
+                .build()
+            roomDatabase = activeDatabase
+            val engine = ImportEngine(activeDatabase)
+
+            val interrupted = runCatching {
+                runBlocking {
+                    engine.commitStreamingSqliteImport(
+                        fileName = sourceFile.name,
+                        fileUriHash = "encrypted-publish-boundary",
+                        contentHash = ImportEngine.sha256(sourceFile),
+                        sourceFile = sourceFile,
+                        tables = tables,
+                        config = mapping,
+                        passphrase = sourcePassphrase,
+                        expectedTotalRows = rowCount,
+                        cancelFlag = cancelAtPublishBoundary,
+                        onStage = { stage ->
+                            if (stage.contains("اكتملت قراءة المصدر")) {
+                                cancelAtPublishBoundary.set(true)
+                            }
+                        },
+                        importTaskId = taskId
+                    )
+                }
+            }
+            assertTrue("Cancellation at the publication boundary must stop the import.", interrupted.isFailure)
+            assertTrue(
+                "Publication-boundary cancellation must be reported as coroutine cancellation.",
+                interrupted.exceptionOrNull() is CancellationException
+            )
+
+            val writable = activeDatabase.openHelper.writableDatabase
+            val stagedRows = writable.query(
+                "SELECT COUNT(*) FROM daleel_import_staging WHERE taskId = ?",
+                arrayOf<Any>(taskId)
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
+            assertEquals("All scanned rows must remain staged after boundary cancellation.", rowCount, stagedRows)
+            val visibleRows = writable.query(
+                "SELECT COUNT(*) FROM directory_entries WHERE sourceId IN " +
+                    "(SELECT id FROM import_sources WHERE importTaskId = ?)",
+                arrayOf<Any>(taskId)
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
+            assertEquals("No partially published records may become visible.", 0L, visibleRows)
+
+            val resumed = runBlocking {
+                engine.commitStreamingSqliteImport(
+                    fileName = sourceFile.name,
+                    fileUriHash = "encrypted-publish-boundary",
+                    contentHash = ImportEngine.sha256(sourceFile),
+                    sourceFile = sourceFile,
+                    tables = tables,
+                    config = mapping,
+                    passphrase = sourcePassphrase,
+                    expectedTotalRows = rowCount,
+                    importTaskId = taskId
+                )
+            }
+            assertEquals("Resuming after boundary cancellation must publish every record.", rowCount.toInt(), resumed.insertedCount)
+            val finalRows = writable.query(
+                "SELECT COUNT(*) FROM directory_entries WHERE sourceId = ?",
+                arrayOf<Any>(resumed.sourceId)
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
+            assertEquals(rowCount, finalRows)
+        } finally {
+            roomDatabase?.close()
+            sourceFile.delete()
+            context.deleteDatabase(databaseName)
+        }
+    }
+
+    @Test
     fun encryptedRoomDatabaseCanImportAndReopenWithoutPlaintextHeader() {
         // This test is invoked only by the opt-in [sqlcipher-scale] CI workflow step.
         val rowCount = BENCHMARK_ROWS
