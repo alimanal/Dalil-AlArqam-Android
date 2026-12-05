@@ -759,7 +759,8 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             activeDbPassphrase = passphrase
             try {
                 val fileName = resolveFileName(uri) ?: "external.db"
-                val source = openSqliteSource(uri)
+                val isZipArchive = fileName.endsWith(".zip", ignoreCase = true)
+                val source = openSqliteSource(uri, isZipArchive)
                 activeDbSource = source
                 val tables = SqliteDbImporter.inspectDatabase(source.file, passphrase)
                 val suggested = SqliteDbImporter.autoSuggestMapping(tables)
@@ -1118,15 +1119,22 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
      * Stage a private, seekable copy instead; SQLite and SQLCipher then receive a normal app-owned
      * path. The source document is opened read-only and is never modified.
      */
-    private suspend fun openSqliteSource(uri: Uri): OpenedSqliteSource {
-        val sourceSize = app.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
-            runCatching { Os.fstat(descriptor.fileDescriptor).st_size }.getOrDefault(-1L)
-        } ?: throw IllegalStateException("تعذر فتح ملف قاعدة البيانات من منتقي الملفات")
-
-        val staged = sqliteSourceFileStore.stage(uri, expectedSizeBytes = sourceSize) { copied ->
-            _dbState.value = _dbState.value.copy(
-                infoMessage = "تجهيز نسخة آمنة من قاعدة البيانات: ${formatSize(copied)}"
-            )
+    private suspend fun openSqliteSource(uri: Uri, isZipArchive: Boolean): OpenedSqliteSource {
+        val staged = if (isZipArchive) {
+            sqliteSourceFileStore.stageZip(uri) { extracted ->
+                _dbState.value = _dbState.value.copy(
+                    infoMessage = "استخراج قاعدة البيانات من ZIP: ${formatSize(extracted)}"
+                )
+            }
+        } else {
+            val sourceSize = app.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
+                runCatching { Os.fstat(descriptor.fileDescriptor).st_size }.getOrDefault(-1L)
+            } ?: throw IllegalStateException("تعذر فتح ملف قاعدة البيانات من منتقي الملفات")
+            sqliteSourceFileStore.stage(uri, expectedSizeBytes = sourceSize) { copied ->
+                _dbState.value = _dbState.value.copy(
+                    infoMessage = "تجهيز نسخة آمنة من قاعدة البيانات: ${formatSize(copied)}"
+                )
+            }
         }
         stagedDbFile = staged.file
         return OpenedSqliteSource(staged.file, staged.sha256, staged.sizeBytes)
