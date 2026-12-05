@@ -361,7 +361,23 @@ fun ManageSourcesScreen(
                             }
                             Switch(checked = source.enabled, onCheckedChange = { onToggleExternalSource(source.id, it) })
                         }
-                        Text((if (source.encrypted) "قاعدة مشفرة" else "قاعدة غير مشفرة") + " • فهرس الأرقام: ${source.indexingState}" + (source.lastError?.let { " • $it" } ?: ""), style = MaterialTheme.typography.bodySmall)
+                        val phoneIndexLabel = when (source.indexingState) {
+                            "READY", "AUXILIARY_READY" -> "جاهز"
+                            "INDEX_REQUIRED" -> "يتطلب بناء فهرس"
+                            "AUXILIARY_INDEXING" -> "جارٍ البناء"
+                            "AUXILIARY_FAILED", "SEARCH_FAILED" -> "تعذر الإكمال"
+                            "LOCKED_NEEDS_UNLOCK" -> "متوقف مؤقتاً؛ يلزم فتح القاعدة المشفرة"
+                            else -> source.indexingState
+                        }
+                        Text(
+                            (if (source.encrypted) "قاعدة مشفرة" else "قاعدة غير مشفرة") +
+                                " • فهرس الأرقام: $phoneIndexLabel" +
+                                (source.lastError?.let { " • $it" } ?: ""),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (source.indexingState == "LOCKED_NEEDS_UNLOCK" || source.indexingState == "AUXILIARY_FAILED") {
+                                MaterialTheme.colorScheme.error
+                            } else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         val nameIndexLabel = when (source.nameIndexState) {
                             "PENDING" -> "بانتظار البدء"
                             "REQUESTED" -> "مطلوب"
@@ -369,13 +385,14 @@ fun ManageSourcesScreen(
                             "READY" -> "جاهز"
                             "NATIVE_READY" -> "بحث مباشر بفهرس القاعدة"
                             "FAILED" -> "فشل"
+                            "LOCKED_NEEDS_UNLOCK" -> "متوقف مؤقتاً؛ يلزم فتح القاعدة المشفرة"
                             else -> source.nameIndexState
                         }
                         Text(
                             "فهرس الأسماء: $nameIndexLabel" +
                                 (source.nameIndexError?.let { " • $it" } ?: ""),
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (source.nameIndexState == "FAILED") MaterialTheme.colorScheme.error
+                            color = if (source.nameIndexState == "FAILED" || source.nameIndexState == "LOCKED_NEEDS_UNLOCK") MaterialTheme.colorScheme.error
                                 else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         if (source.nameIndexState == "BUILDING" || source.nameIndexState == "READY") {
