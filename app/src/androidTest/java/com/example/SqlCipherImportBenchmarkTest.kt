@@ -4,12 +4,17 @@ import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.data.db.DaleelDatabase
+import com.example.domain.importer.ExternalSqliteSidecarKeyStore
 import com.example.domain.importer.ImportEngine
 import com.example.domain.importer.SqliteDbImporter
 import kotlinx.coroutines.runBlocking
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
+import net.zetetic.database.sqlcipher.SQLiteDatabase as CipherSQLiteDatabase
+import com.example.security.AndroidKeystoreSealer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -117,6 +122,76 @@ class SqlCipherImportBenchmarkTest {
             roomDatabase?.close()
             sourceFile.delete()
             context.deleteDatabase(databaseName)
+        }
+    }
+
+    @Test
+    fun externalSidecarDatabaseAndKeystoreWrappedKeyRemainEncryptedAcrossRecreation() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val testId = "912345678"
+        val keyDirectory = File(context.filesDir, "sidecar-key-test-$testId")
+        val sidecar = File(context.cacheDir, "sidecar-encryption-test-$testId.sqlite")
+        keyDirectory.deleteRecursively()
+        sidecar.delete()
+        File(sidecar.parentFile, sidecar.name + "-wal").delete()
+        File(sidecar.parentFile, sidecar.name + "-shm").delete()
+        System.loadLibrary("sqlcipher")
+
+        try {
+            val keyStore = ExternalSqliteSidecarKeyStore(
+                keyDirectory,
+                AndroidKeystoreSealer("daleel_test_sidecar_keystore_v1")
+            )
+            val key = keyStore.getOrCreateKey("$testId-phone")
+            assertEquals(32, key.size)
+            CipherSQLiteDatabase.openOrCreateDatabase(sidecar, key, null, null).use { db ->
+                db.execSQL("PRAGMA journal_mode=WAL")
+                db.execSQL("CREATE TABLE private_index (phone TEXT NOT NULL, source_rowid INTEGER NOT NULL)")
+                db.execSQL(
+                    "INSERT INTO private_index(phone, source_rowid) VALUES (?, ?)",
+                    arrayOf<Any>("777123456", 1L)
+                )
+            }
+
+            val header = sidecar.inputStream().use { input -> ByteArray(16).also { input.read(it) } }
+            assertFalse(
+                "External sidecar must not expose a plaintext SQLite header.",
+                String(header, Charsets.US_ASCII).startsWith("SQLite format 3")
+            )
+            val wrappedKeyFile = File(keyDirectory, "$testId-phone.key")
+            assertTrue(wrappedKeyFile.isFile)
+            assertFalse(
+                "The persisted key envelope must not contain the raw SQLCipher key.",
+                wrappedKeyFile.readBytes().contentEquals(key)
+            )
+
+            val restoredKey = ExternalSqliteSidecarKeyStore(
+                keyDirectory,
+                AndroidKeystoreSealer("daleel_test_sidecar_keystore_v1")
+            ).getKeyOrNull("$testId-phone")
+            assertArrayEquals(key, restoredKey)
+            CipherSQLiteDatabase.openDatabase(
+                sidecar.absolutePath, requireNotNull(restoredKey), null,
+                CipherSQLiteDatabase.OPEN_READONLY, null
+            ).use { db ->
+                val value = db.rawQuery("SELECT phone FROM private_index LIMIT 1", null).use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    cursor.getString(0)
+                }
+                assertEquals("777123456", value)
+            }
+
+            val legacy = File(context.cacheDir, "legacy-plaintext-sidecar-$testId.sqlite")
+            android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(legacy, null).use { db ->
+                db.execSQL("CREATE TABLE legacy_private_data(value TEXT)")
+            }
+            assertTrue(ExternalSqliteSidecarKeyStore.isPlaintextSqlite(legacy))
+            legacy.delete()
+        } finally {
+            sidecar.delete()
+            File(sidecar.parentFile, sidecar.name + "-wal").delete()
+            File(sidecar.parentFile, sidecar.name + "-shm").delete()
+            keyDirectory.deleteRecursively()
         }
     }
 
