@@ -29,6 +29,9 @@ class ExternalSqliteIndexWorker(
                 ?: return Result.failure(workDataOf(KEY_ERROR to "تعذر تهيئة التطبيق"))
             app.container.externalSqliteSources.prepareSource(sourceId)
             Result.success(workDataOf(KEY_STAGE to "اكتمل إعداد فهرس البحث"))
+        } catch (error: ExternalSqliteCredentialRequiredException) {
+            setProgress(workDataOf(KEY_STAGE to error.message.orEmpty()))
+            Result.failure(workDataOf(KEY_ERROR to (error.message ?: "يلزم فتح قاعدة البيانات المشفرة مجدداً.")))
         } catch (error: CancellationException) {
             // WorkManager may stop this worker because of system limits. The sidecar builder
             // persists checkpoints; allow WorkManager to reschedule rather than deleting it.
