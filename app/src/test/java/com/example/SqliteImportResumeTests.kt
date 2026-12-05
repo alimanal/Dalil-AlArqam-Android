@@ -92,4 +92,159 @@ class SqliteImportResumeTests {
             directory.deleteRecursively()
         }
     }
+
+    @Test
+    fun withoutRowIdCompositePrimaryKeyResumeIsContinuous() = runBlocking {
+        val directory = Files.createTempDirectory("daleel-without-rowid").toFile()
+        try {
+            val source = File(directory, "source.sqlite")
+            SQLiteDatabase.openOrCreateDatabase(source, null).use { db ->
+                db.execSQL(
+                    "CREATE TABLE contacts (id INTEGER NOT NULL, region TEXT NOT NULL, name TEXT NOT NULL, phone TEXT NOT NULL, PRIMARY KEY(region, id)) WITHOUT ROWID"
+                )
+                db.beginTransaction()
+                try {
+                    val insert = db.compileStatement(
+                        "INSERT INTO contacts(id, region, name, phone) VALUES (?, ?, ?, ?)"
+                    )
+                    try {
+                        for (id in 1..23) {
+                            insert.clearBindings()
+                            insert.bindLong(1, id.toLong())
+                            insert.bindString(2, "YE")
+                            insert.bindString(3, "Composite-" + id)
+                            insert.bindString(4, "778" + id.toString().padStart(6, '0'))
+                            insert.executeInsert()
+                        }
+                    } finally {
+                        insert.close()
+                    }
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
+            }
+
+            val tables = SqliteDbImporter.inspectDatabase(source)
+            val table = tables.single { it.name == "contacts" }
+            assertTrue(!table.supportsRowId)
+            val mapping = com.example.domain.importer.SqliteMappingConfig(
+                joinMode = com.example.domain.importer.SqliteJoinMode.SINGLE_TABLE,
+                namesTable = "contacts",
+                nameColumn = "name",
+                phonesTable = "contacts",
+                phoneColumns = listOf("phone")
+            )
+            val first = mutableListOf<String>()
+            var checkpoint = 0L
+            var batchCount = 0
+            try {
+                SqliteDbImporter.forEachCandidateBatch(
+                    file = source, tables = tables, config = mapping, batchSize = 10,
+                    onBatchScannedRows = { checkpoint = it }
+                ) { batch ->
+                    first += batch.map { it.rawName }
+                    batchCount++
+                    if (batchCount == 2) throw StopAfterCheckpoint()
+                }
+            } catch (_: StopAfterCheckpoint) {
+                // Simulated process interruption after the second persisted-sized batch.
+            }
+            assertEquals(20L, checkpoint)
+            val resumed = mutableListOf<String>()
+            SqliteDbImporter.forEachCandidateBatch(
+                file = source, tables = tables, config = mapping, batchSize = 10,
+                startAfterSourceRows = checkpoint
+            ) { batch -> resumed += batch.map { it.rawName } }
+
+            assertEquals((1..20).map { "Composite-" + it }, first)
+            assertEquals((21..23).map { "Composite-" + it }, resumed)
+            assertEquals((1..23).map { "Composite-" + it }, first + resumed)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun oneToManyJoinResumeDoesNotSkipOrDuplicateJoinedRows() = runBlocking {
+        val directory = Files.createTempDirectory("daleel-one-to-many").toFile()
+        try {
+            val source = File(directory, "source.sqlite")
+            SQLiteDatabase.openOrCreateDatabase(source, null).use { db ->
+                db.execSQL("PRAGMA foreign_keys = ON")
+                db.execSQL("CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT NOT NULL)")
+                db.execSQL("CREATE TABLE phones (id INTEGER PRIMARY KEY, person_id INTEGER NOT NULL, phone TEXT NOT NULL, FOREIGN KEY(person_id) REFERENCES people(id))")
+                db.beginTransaction()
+                try {
+                    val person = db.compileStatement("INSERT INTO people(id, name) VALUES (?, ?)")
+                    val phone = db.compileStatement("INSERT INTO phones(id, person_id, phone) VALUES (?, ?, ?)")
+                    try {
+                        for (id in 1..5) {
+                            person.clearBindings()
+                            person.bindLong(1, id.toLong())
+                            person.bindString(2, "Person-" + id)
+                            person.executeInsert()
+                        }
+                        var phoneId = 1
+                        for (personId in 1..5) {
+                            for (n in 1..5) {
+                                phone.clearBindings()
+                                phone.bindLong(1, phoneId.toLong())
+                                phone.bindLong(2, personId.toLong())
+                                phone.bindString(3, "779" + phoneId.toString().padStart(6, '0'))
+                                phone.executeInsert()
+                                phoneId++
+                            }
+                        }
+                    } finally {
+                        person.close()
+                        phone.close()
+                    }
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
+            }
+
+            val tables = SqliteDbImporter.inspectDatabase(source)
+            val mapping = com.example.domain.importer.SqliteMappingConfig(
+                joinMode = com.example.domain.importer.SqliteJoinMode.ONE_TO_MANY,
+                namesTable = "people",
+                nameColumn = "name",
+                namesJoinKeyColumn = "id",
+                phonesTable = "phones",
+                phoneColumns = listOf("phone"),
+                phonesJoinKeyColumn = "person_id"
+            )
+            val first = mutableListOf<String>()
+            var checkpoint = 0L
+            var batchCount = 0
+            try {
+                SqliteDbImporter.forEachCandidateBatch(
+                    file = source, tables = tables, config = mapping, batchSize = 10,
+                    onBatchScannedRows = { checkpoint = it }
+                ) { batch ->
+                    first += batch.map { it.rawPhone }
+                    batchCount++
+                    if (batchCount == 2) throw StopAfterCheckpoint()
+                }
+            } catch (_: StopAfterCheckpoint) {
+                // Simulated interruption.
+            }
+            assertEquals(20L, checkpoint)
+            val resumed = mutableListOf<String>()
+            SqliteDbImporter.forEachCandidateBatch(
+                file = source, tables = tables, config = mapping, batchSize = 10,
+                startAfterSourceRows = checkpoint
+            ) { batch -> resumed += batch.map { it.rawPhone } }
+
+            val expected = (1..25).map { "779" + it.toString().padStart(6, '0') }
+            assertEquals(expected.take(20), first)
+            assertEquals(expected.drop(20), resumed)
+            assertEquals(expected, first + resumed)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
 }
