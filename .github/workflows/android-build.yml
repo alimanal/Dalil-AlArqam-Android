@@ -121,8 +121,6 @@ jobs:
         if: github.event_name == 'push' && contains(github.event.head_commit.message, '[sqlcipher-scale]')
         timeout-minutes: 35
         uses: reactivecircus/android-emulator-runner@v2
-        env:
-          DALEEL_SQLCIPHER_IMPORT_ROWS: '100000'
         with:
           api-level: 35
           target: google_apis
