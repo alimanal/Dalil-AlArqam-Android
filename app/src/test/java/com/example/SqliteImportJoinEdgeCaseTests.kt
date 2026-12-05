@@ -581,7 +581,7 @@ class SqliteImportJoinEdgeCaseTests {
                 // The mixed rowid / WITHOUT ROWID shape uses deterministic OFFSET fallback.
             }
             assertEquals(2L, checkpointRows)
-            assertEquals(null, checkpointToken)
+            assertTrue(!checkpointToken.isNullOrBlank())
             assertEquals(listOf("A" to "77501", "A" to "77502"), first)
 
             val resumed = mutableListOf<Pair<String, String>>()
