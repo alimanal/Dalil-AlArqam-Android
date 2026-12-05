@@ -148,10 +148,49 @@ jobs:
             kill "$emulator_pid" >/dev/null 2>&1 || true
           }
           trap cleanup EXIT
-          adb wait-for-device
+
+          # Do not let ADB wait forever if the emulator process starts but never registers.
+          echo "Waiting up to 4 minutes for the emulator to appear in ADB..."
+          emulator_serial=""
+          for attempt in $(seq 1 120); do
+            if ! kill -0 "$emulator_pid" 2>/dev/null; then
+              echo "Emulator process exited before registering with ADB."
+              tail -n 300 "$RUNNER_TEMP/daleel-emulator.log" || true
+              exit 1
+            fi
+            emulator_serial="$(timeout 10s adb devices 2>/dev/null | awk '/^emulator-[0-9]+[[:space:]]+device$/{print $1; exit}' || true)"
+            if [ -n "$emulator_serial" ]; then
+              echo "ADB detected emulator device: $emulator_serial"
+              break
+            fi
+            if (( attempt % 8 == 0 )); then
+              echo "Still waiting for emulator registration (attempt $attempt/120). ADB devices:"
+              timeout 10s adb devices -l || true
+              echo "Latest emulator log:"
+              tail -n 60 "$RUNNER_TEMP/daleel-emulator.log" || true
+            fi
+            sleep 2
+          done
+          if [ -z "$emulator_serial" ]; then
+            echo "Emulator did not register with ADB within 4 minutes."
+            timeout 10s adb devices -l || true
+            tail -n 300 "$RUNNER_TEMP/daleel-emulator.log" || true
+            exit 1
+          fi
+
+          echo "Waiting up to 60 seconds for ADB transport..."
+          if ! timeout 60s adb -s "$emulator_serial" wait-for-device; then
+            echo "ADB transport did not become ready within 60 seconds."
+            timeout 10s adb devices -l || true
+            tail -n 300 "$RUNNER_TEMP/daleel-emulator.log" || true
+            exit 1
+          fi
+
+          echo "Waiting up to 12 minutes for Android boot completion..."
           booted=false
           for second in $(seq 1 360); do
-            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
+            boot_state="$(timeout 15s adb -s "$emulator_serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+            if [ "$boot_state" = "1" ]; then
               booted=true
               break
             fi
@@ -160,26 +199,35 @@ jobs:
               tail -n 300 "$RUNNER_TEMP/daleel-emulator.log" || true
               exit 1
             fi
+            if (( second % 30 == 0 )); then
+              echo "Android is still booting ($((second / 2))/360 seconds); sys.boot_completed='$boot_state'."
+              timeout 10s adb devices -l || true
+              tail -n 40 "$RUNNER_TEMP/daleel-emulator.log" || true
+            fi
             sleep 2
           done
           if [ "$booted" != true ]; then
             echo "Emulator did not finish booting within 12 minutes."
+            timeout 10s adb -s "$emulator_serial" logcat -d -b all -t 5000 || true
             tail -n 300 "$RUNNER_TEMP/daleel-emulator.log" || true
-            adb logcat -d -b all -t 5000 || true
             exit 1
           fi
           echo "Emulator boot completed; waiting for Android package manager."
           package_ready=false
           for second in $(seq 1 120); do
-            if adb shell cmd package list packages >/dev/null 2>&1; then
+            if timeout 20s adb -s "$emulator_serial" shell cmd package list packages >/dev/null 2>&1; then
               package_ready=true
               break
+            fi
+            if (( second % 15 == 0 )); then
+              echo "Package manager is not ready yet (attempt $second/120)."
+              timeout 10s adb devices -l || true
             fi
             sleep 2
           done
           if [ "$package_ready" != true ]; then
-            echo "Package manager did not become ready."
-            adb logcat -d -b all -t 5000 || true
+            echo "Package manager did not become ready within 4 minutes."
+            timeout 20s adb -s "$emulator_serial" logcat -d -b all -t 5000 || true
             tail -n 300 "$RUNNER_TEMP/daleel-emulator.log" || true
             exit 1
           fi
@@ -195,6 +243,17 @@ jobs:
             exit 1
           fi
           echo "$metric"
+
+      - name: Upload SQLCipher emulator diagnostics
+        if: always() && github.event_name == 'push' && contains(github.event.head_commit.message, '[sqlcipher-scale]')
+        uses: actions/upload-artifact@v4
+        with:
+          name: sqlcipher-emulator-diagnostics
+          path: |
+            ${{ runner.temp }}/daleel-emulator.log
+            ${{ runner.temp }}/sqlcipher-instrumentation.log
+          if-no-files-found: ignore
+          retention-days: 7
 
       # Run the expensive 20M fixture only when explicitly requested in the commit title.
       - name: Run 20-million-row synthetic SQLite scale benchmark
