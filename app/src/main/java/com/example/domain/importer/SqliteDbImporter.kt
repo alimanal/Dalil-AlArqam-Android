@@ -339,7 +339,9 @@ object SqliteDbImporter {
         batchSize: Int = 500,
         onRowsScanned: (Long) -> Unit = {},
         startAfterSourceRows: Long = 0L,
+        startAfterSourceKey: Long? = null,
         onBatchScannedRows: (Long) -> Unit = {},
+        onBatchSourceKey: (Long?) -> Unit = {},
         onBatch: suspend (List<ParsedContactCandidate>) -> Unit
     ): Int {
         require(batchSize in 1..5000) { "حجم الدفعة غير صالح" }
@@ -351,10 +353,40 @@ object SqliteDbImporter {
             "عمود الاسم غير صالح"
         }
         val baseSelectQuery = buildValidatedSelectQuery(validTables, config)
-        // LIMIT/OFFSET resumes within a deterministic mapping-query order saved with each batch.
-        val selectQuery = if (startAfterSourceRows > 0L) {
-            "$baseSelectQuery LIMIT -1 OFFSET $startAfterSourceRows"
-        } else baseSelectQuery
+        // Single-table rowid-backed sources can resume by their unique integer B-tree key.
+        // Joined and WITHOUT ROWID mappings retain the deterministic OFFSET fallback.
+        val keysetExpression = if (
+            config.joinMode == SqliteJoinMode.SINGLE_TABLE && namesTableInfo.supportsRowId
+        ) stableOrder("n", namesTableInfo) else null
+        // Old checkpoints have no cursor key; preserve their OFFSET resume semantics.
+        val useKeyset = keysetExpression != null &&
+            (startAfterSourceRows == 0L || startAfterSourceKey != null)
+        val selectQuery: String
+        val queryArgs: Array<String>?
+        if (useKeyset) {
+            val phoneColumnsSql = config.phoneColumns.joinToString(", ") {
+                "n.${quoteIdentifier(it)}"
+            }
+            val selectList = if (phoneColumnsSql.isEmpty()) {
+                "n.${quoteIdentifier(config.nameColumn)}"
+            } else {
+                "n.${quoteIdentifier(config.nameColumn)}, $phoneColumnsSql"
+            }
+            val fromClause = "FROM ${quoteIdentifier(namesTableInfo.name)} n"
+            val keyExpression = keysetExpression!!
+            val projection = "$selectList, $keyExpression AS __daleel_source_cursor"
+            selectQuery = if (startAfterSourceKey != null) {
+                "SELECT $projection $fromClause WHERE $keyExpression > ? ORDER BY $keyExpression"
+            } else {
+                "SELECT $projection $fromClause ORDER BY $keyExpression"
+            }
+            queryArgs = startAfterSourceKey?.let { arrayOf(it.toString()) }
+        } else {
+            selectQuery = if (startAfterSourceRows > 0L) {
+                "$baseSelectQuery LIMIT -1 OFFSET $startAfterSourceRows"
+            } else baseSelectQuery
+            queryArgs = null
+        }
         val phoneCount = config.phoneColumns.size
         val isPlaintext = isPlaintextSqliteFile(file)
         var processed = 0
@@ -367,16 +399,19 @@ object SqliteDbImporter {
             // its backing contents with toList(). The producer allocates the next batch before
             // suspending, so the consumer can safely retain the delivered list.
             var batch = ArrayList<ParsedContactCandidate>(batchSize)
+            var lastSourceKey: Long? = startAfterSourceKey
             suspend fun flushBatch() {
                 val ready = batch
                 batch = ArrayList(batchSize)
                 processed += ready.size
                 onBatchScannedRows(scannedRows)
+                onBatchSourceKey(lastSourceKey)
                 onBatch(ready)
             }
             onRowsScanned(scannedRows)
             while (cursor.moveToNext()) {
                 if ((rowsSinceResume and 0x7f) == 0L) coroutineContext.ensureActive()
+                if (useKeyset) lastSourceKey = cursor.getLong(cursor.columnCount - 1)
                 // Keep the database's mapped values byte-for-byte at the text-value level:
                 // no trim, digit conversion, whitespace folding, or Arabic normalization here.
                 val rawName = safeCursorString(cursor, 0)
@@ -427,7 +462,7 @@ object SqliteDbImporter {
                 null,
                 SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
             ).use { db ->
-                db.rawQuery(selectQuery, null).use { cursor ->
+                db.rawQuery(selectQuery, queryArgs).use { cursor ->
                     streamCursor(cursor)
                 }
             }
@@ -440,7 +475,7 @@ object SqliteDbImporter {
                 CipherSQLiteDatabase.OPEN_READONLY,
                 null
             ).use { db ->
-                db.rawQuery(selectQuery, null).use { cursor ->
+                db.rawQuery(selectQuery, queryArgs).use { cursor ->
                     streamCursor(cursor)
                 }
             }
@@ -472,7 +507,7 @@ object SqliteDbImporter {
                 null,
                 SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
             ).use { db ->
-                db.rawQuery(selectQuery, null).use { cursor ->
+                db.rawQuery(selectQuery, queryArgs).use { cursor ->
                     collectCursorRows(cursor, config, phoneCount, results)
                 }
             }
@@ -485,7 +520,7 @@ object SqliteDbImporter {
                 CipherSQLiteDatabase.OPEN_READONLY,
                 null
             ).use { db ->
-                db.rawQuery(selectQuery, null).use { cursor ->
+                db.rawQuery(selectQuery, queryArgs).use { cursor ->
                     collectCursorRows(cursor, config, phoneCount, results)
                 }
             }
