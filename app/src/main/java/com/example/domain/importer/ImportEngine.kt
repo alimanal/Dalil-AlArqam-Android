@@ -326,7 +326,7 @@ class ImportEngine(
      */
     private data class SqliteImportCheckpoint(
         val scannedRows: Long,
-        val sourceCursorKey: Long?,
+        val sourceCursorKey: Long?,\n        val sourceCursorToken: String?,
         val stagedEntries: Long,
         val validPhonesCount: Long,
         val invalidPhonesCount: Long,
@@ -652,7 +652,7 @@ class ImportEngine(
 
     private fun readSqliteImportCheckpoint(db: SupportSQLiteDatabase, taskId: String): SqliteImportCheckpoint? {
         db.query(
-            "SELECT scannedRows, sourceCursorKey, stagedEntries, validPhonesCount, invalidPhonesCount, nameOnlyCount, createdAt " +
+            "SELECT scannedRows, sourceCursorKey, sourceCursorToken, stagedEntries, validPhonesCount, invalidPhonesCount, nameOnlyCount, createdAt " +
                 "FROM daleel_import_checkpoints WHERE taskId = ?",
             arrayOf<Any>(taskId)
         ).use { cursor ->
@@ -660,11 +660,12 @@ class ImportEngine(
             return SqliteImportCheckpoint(
                 scannedRows = cursor.getLong(0),
                 sourceCursorKey = if (cursor.isNull(1)) null else cursor.getLong(1),
-                stagedEntries = cursor.getLong(2),
-                validPhonesCount = cursor.getLong(3),
-                invalidPhonesCount = cursor.getLong(4),
-                nameOnlyCount = cursor.getLong(5),
-                createdAt = cursor.getLong(6)
+                sourceCursorToken = if (cursor.isNull(2)) null else cursor.getString(2),
+                stagedEntries = cursor.getLong(3),
+                validPhonesCount = cursor.getLong(4),
+                invalidPhonesCount = cursor.getLong(5),
+                nameOnlyCount = cursor.getLong(6),
+                createdAt = cursor.getLong(7)
             )
         }
     }
@@ -677,12 +678,12 @@ class ImportEngine(
         db.execSQL(
             """
             UPDATE daleel_import_checkpoints
-            SET scannedRows = ?, sourceCursorKey = ?, stagedEntries = ?, validPhonesCount = ?,
+            SET scannedRows = ?, sourceCursorKey = ?, sourceCursorToken = ?, stagedEntries = ?, validPhonesCount = ?,
                 invalidPhonesCount = ?, nameOnlyCount = ?, updatedAt = ?
             WHERE taskId = ?
             """.trimIndent(),
             arrayOf<Any?>(
-                checkpoint.scannedRows, checkpoint.sourceCursorKey, checkpoint.stagedEntries,
+                checkpoint.scannedRows, checkpoint.sourceCursorKey, checkpoint.sourceCursorToken, checkpoint.stagedEntries,
                 checkpoint.validPhonesCount, checkpoint.invalidPhonesCount, checkpoint.nameOnlyCount,
                 System.currentTimeMillis(), taskId
             )
