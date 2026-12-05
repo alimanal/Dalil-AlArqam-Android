@@ -61,6 +61,7 @@ class ImportWorker(
         var lastKnownRowProgressTotal = 0L
         return try {
             setForeground(getForegroundInfo())
+            setProgress(workDataOf(KEY_STAGE to "جاري تجهيز ملفات الاستيراد..."))
             when (sourceType) {
                 ImportSourceType.SQLITE_DB -> {
                     val configJson = inputData.getString(KEY_SQLITE_MAPPING_JSON)
@@ -408,6 +409,8 @@ class ImportWorker(
         const val TAG = "daleel_import"
         const val SQLITE_TAG = "daleel_sqlite_import"
         const val SQLITE_UNIQUE_WORK_NAME = "daleel_sqlite_import_singleton"
+        const val SPREADSHEET_TAG = "daleel_spreadsheet_import"
+        const val SPREADSHEET_UNIQUE_WORK_NAME = "daleel_spreadsheet_import_singleton"
 
         const val KEY_TEMP_FILE_PATH = "temp_file_path"
         const val KEY_FILE_NAME = "file_name"
