@@ -541,7 +541,7 @@ class SqliteImportJoinEdgeCaseTests {
     }
 
     @Test
-    fun mixedRowIdParentAndWithoutRowIdChildOneToManyResumesByOffset() = runBlocking {
+    fun mixedRowIdParentAndWithoutRowIdChildOneToManyResumesWithKeyset() = runBlocking {
         val directory = Files.createTempDirectory("daleel-mixed-one-to-many").toFile()
         try {
             val source = File(directory, "source.sqlite")
@@ -579,7 +579,7 @@ class SqliteImportJoinEdgeCaseTests {
                     throw StopAfterBatch()
                 }
             } catch (_: StopAfterBatch) {
-                // The mixed rowid / WITHOUT ROWID shape uses deterministic OFFSET fallback.
+                // The mixed rowid / WITHOUT ROWID shape resumes from its typed keyset token.
             }
             assertEquals(2L, checkpointRows)
             assertTrue(!checkpointToken.isNullOrBlank())
@@ -601,7 +601,7 @@ class SqliteImportJoinEdgeCaseTests {
     }
 
     @Test
-    fun mixedRowIdAndWithoutRowIdManyToManyUsesDeterministicOffsetResume() = runBlocking {
+    fun mixedRowIdAndWithoutRowIdManyToManyResumesWithKeyset() = runBlocking {
         val directory = Files.createTempDirectory("daleel-mixed-many-to-many").toFile()
         try {
             val source = File(directory, "source.sqlite")
@@ -646,7 +646,7 @@ class SqliteImportJoinEdgeCaseTests {
                     throw StopAfterBatch()
                 }
             } catch (_: StopAfterBatch) {
-                // Mixed storage modes intentionally use the stable OFFSET compatibility path.
+                // Mixed storage modes resume from the typed composite keyset token.
             }
             assertEquals(2L, checkpointRows)
             assertTrue(!checkpointToken.isNullOrBlank())
