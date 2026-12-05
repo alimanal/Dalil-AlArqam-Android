@@ -119,7 +119,7 @@ class SqliteImportJoinEdgeCaseTests {
                 db.execSQL("CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT NOT NULL)")
                 db.execSQL("CREATE TABLE phones (id INTEGER PRIMARY KEY, phone TEXT NOT NULL)")
                 db.execSQL("CREATE TABLE links (person_id INTEGER NOT NULL, phone_id INTEGER NOT NULL)")
-                db.execSQL("INSERT INTO people VALUES (1, 'A'), (2, 'B'), (3, 'C'), (4, 'D')")
+                db.execSQL("INSERT INTO people VALUES (1, 'A'), (2, 'B'), (3, 'C'), (4, 'D'), (5, 'E')")
                 db.execSQL("INSERT INTO phones VALUES (1, '77201'), (2, '77202'), (3, '77203')")
                 db.execSQL("INSERT INTO links VALUES (1, 1), (1, 2), (2, 999), (3, 3)")
             }
@@ -183,17 +183,44 @@ class SqliteImportJoinEdgeCaseTests {
             )
 
             val resumedAfterNullPhone = mutableListOf<Pair<String, String>>()
+            var nullBridgeCheckpointRows = 0L
+            var nullBridgeCheckpointToken: String? = null
+            try {
+                SqliteDbImporter.forEachCandidateBatch(
+                    file = source, tables = tables, config = mapping, batchSize = 2,
+                    startAfterSourceRows = nullPhoneCheckpointRows,
+                    startAfterSourceCursorToken = nullPhoneCheckpointToken,
+                    onBatchScannedRows = { nullBridgeCheckpointRows = it },
+                    onBatchSourceCursorToken = { nullBridgeCheckpointToken = it }
+                ) { batch ->
+                    resumedAfterNullPhone += batch.map { it.rawName to it.rawPhone }
+                    if (batch.any { it.rawName == "D" }) throw StopAfterBatch()
+                }
+            } catch (_: StopAfterBatch) {
+                // Capture the NULL-extended bridge row before resuming to the next parent.
+            }
+            assertEquals(listOf("C" to "77203", "D" to ""), resumedAfterNullPhone)
+            assertEquals(5L, nullBridgeCheckpointRows)
+            assertEquals(
+                listOf(4L, null, null),
+                com.example.domain.importer.SqliteRowIdCursorToken.decode(nullBridgeCheckpointToken)
+            )
+
+            val resumedAfterNullBridge = mutableListOf<Pair<String, String>>()
             SqliteDbImporter.forEachCandidateBatch(
                 file = source, tables = tables, config = mapping, batchSize = 2,
-                startAfterSourceRows = nullPhoneCheckpointRows,
-                startAfterSourceCursorToken = nullPhoneCheckpointToken
-            ) { batch -> resumedAfterNullPhone += batch.map { it.rawName to it.rawPhone } }
+                startAfterSourceRows = nullBridgeCheckpointRows,
+                startAfterSourceCursorToken = nullBridgeCheckpointToken
+            ) { batch -> resumedAfterNullBridge += batch.map { it.rawName to it.rawPhone } }
 
             val expected = listOf(
-                "A" to "77201", "A" to "77202", "B" to "", "C" to "77203", "D" to ""
+                "A" to "77201", "A" to "77202", "B" to "", "C" to "77203", "D" to "", "E" to ""
             )
-            assertEquals(expected.drop(3), resumedAfterNullPhone)
-            assertEquals(expected, first + resumedThroughNullPhone + resumedAfterNullPhone)
+            assertEquals(expected.drop(5), resumedAfterNullBridge)
+            assertEquals(
+                expected,
+                first + resumedThroughNullPhone + resumedAfterNullPhone + resumedAfterNullBridge
+            )
         } finally {
             directory.deleteRecursively()
         }
