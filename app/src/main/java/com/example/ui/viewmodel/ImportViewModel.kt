@@ -117,6 +117,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     private val workManager = WorkManager.getInstance(app)
     private val sqliteImportSecretStore = SqliteImportSecretStore(app)
     private val sqliteImportTaskJournal = SqliteImportTaskJournal(app)
+    private val spreadsheetImportTaskJournal = SpreadsheetImportTaskJournal(app)
     private var activeSqliteWorkId: UUID? = null
     private var activeSqliteWorkLiveData: LiveData<WorkInfo?>? = null
     private var activeSqliteWorkObserver: Observer<WorkInfo?>? = null
@@ -433,23 +434,32 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         val workInfos = runCatching {
             workManager.getWorkInfosForUniqueWork(ImportWorker.SPREADSHEET_UNIQUE_WORK_NAME).get()
         }.getOrDefault(emptyList())
+        val knownIds = workInfos.map { it.id.toString() }.toSet()
+        spreadsheetImportTaskJournal.list().filter { it.workId !in knownIds }.forEach { entry ->
+            runCatching { File(entry.directoryPath).deleteRecursively() }
+            spreadsheetImportTaskJournal.delete(entry.workId)
+        }
         val active = workInfos.firstOrNull { !it.state.isFinished }
         if (active == null) {
-            workInfos.filter { it.state.isFinished && it.state == WorkInfo.State.CANCELLED }
-                .forEach { info ->
-                    info.inputData.getString(ImportWorker.KEY_TEMP_FILE_PATH)?.let { path ->
-                        runCatching { File(path).parentFile?.deleteRecursively() }
-                    }
+            workInfos.filter { it.state.isFinished }.forEach { info ->
+                spreadsheetImportTaskJournal.get(info.id)?.let { entry ->
+                    runCatching { File(entry.directoryPath).deleteRecursively() }
+                    spreadsheetImportTaskJournal.delete(entry.workId)
                 }
+            }
+            return
+        }
+        val entry = spreadsheetImportTaskJournal.get(active.id)
+        if (entry == null) {
+            workManager.cancelWorkById(active.id)
             return
         }
         activeSpreadsheetWorkId = active.id
-        val input = active.inputData
         withContext(Dispatchers.Main.immediate) {
             _sheetState.value = SpreadsheetImportUiState(
-                fileName = input.getString(ImportWorker.KEY_FILE_NAME),
-                fileUriHash = input.getString(ImportWorker.KEY_URI_HASH).orEmpty(),
-                contentHash = input.getString(ImportWorker.KEY_CONTENT_HASH).orEmpty(),
+                fileName = entry.fileName,
+                fileUriHash = entry.fileUriHash,
+                contentHash = entry.contentHash,
                 isImporting = true,
                 importProgressDone = active.progress.getInt(ImportWorker.KEY_PROGRESS_DONE, 0),
                 importProgressTotal = active.progress.getInt(ImportWorker.KEY_PROGRESS_TOTAL, 0),
@@ -495,23 +505,33 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                         executionResult = result,
                         infoMessage = "اكتمل الاستيراد في الخلفية: ${result.insertedCount} سجل."
                     )
+                    spreadsheetImportTaskJournal.delete(workId.toString())
                     activeSpreadsheetWorkId = null
                     clearSpreadsheetWorkObservation()
                 }
                 WorkInfo.State.FAILED -> {
+                    val entry = spreadsheetImportTaskJournal.get(workId)
+                    if (entry != null) {
+                        viewModelScope.launch(Dispatchers.IO) {
+                            runCatching { File(entry.directoryPath).deleteRecursively() }
+                            spreadsheetImportTaskJournal.delete(entry.workId)
+                        }
+                    }
                     _sheetState.value = current.copy(
                         isImporting = false,
                         errorMessage = info.outputData.getString(ImportWorker.KEY_ERROR)
                             ?: "فشل استيراد الملفات بعد محاولات إعادة التنفيذ."
                     )
+                    spreadsheetImportTaskJournal.delete(workId.toString())
                     activeSpreadsheetWorkId = null
                     clearSpreadsheetWorkObservation()
                 }
                 WorkInfo.State.CANCELLED -> {
-                    val path = info.inputData.getString(ImportWorker.KEY_TEMP_FILE_PATH)
-                    if (!path.isNullOrBlank()) {
+                    val entry = spreadsheetImportTaskJournal.get(workId)
+                    if (entry != null) {
                         viewModelScope.launch(Dispatchers.IO) {
-                            runCatching { File(path).parentFile?.deleteRecursively() }
+                            runCatching { File(entry.directoryPath).deleteRecursively() }
+                            spreadsheetImportTaskJournal.delete(entry.workId)
                         }
                     }
                     _sheetState.value = current.copy(
@@ -792,6 +812,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
 
         viewModelScope.launch(Dispatchers.IO) {
             var transferredToWorker = false
+            var stagedWorkId: UUID? = null
             try {
                 val existing = workManager.getWorkInfosForUniqueWork(
                     ImportWorker.SPREADSHEET_UNIQUE_WORK_NAME
@@ -830,6 +851,15 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     .addTag(ImportWorker.SPREADSHEET_TAG)
                     .build()
                 currentCoroutineContext().ensureActive()
+                stagedWorkId = request.id
+                spreadsheetImportTaskJournal.put(
+                    workId = request.id,
+                    directoryPath = directory.absolutePath,
+                    filePath = inputFile.absolutePath,
+                    fileName = fileName,
+                    fileUriHash = s.fileUriHash,
+                    contentHash = s.contentHash
+                )
                 val operation = workManager.enqueueUniqueWork(
                     ImportWorker.SPREADSHEET_UNIQUE_WORK_NAME,
                     ExistingWorkPolicy.KEEP,
@@ -850,6 +880,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 operation.result.get()
             } catch (error: Throwable) {
                 if (!transferredToWorker) {
+                    stagedWorkId?.let { spreadsheetImportTaskJournal.delete(it.toString()) }
                     withContext(Dispatchers.Main.immediate) {
                         _sheetState.value = _sheetState.value.copy(
                             isImporting = false,
