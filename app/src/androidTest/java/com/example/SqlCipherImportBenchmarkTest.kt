@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.data.db.DaleelDatabase
 import com.example.domain.importer.ExternalSqliteSidecarKeyStore
+import com.example.domain.importer.ExternalSqliteCredentialStore
 import com.example.domain.importer.ImportEngine
 import com.example.domain.importer.SqliteDbImporter
 import kotlinx.coroutines.runBlocking
@@ -29,6 +30,41 @@ import java.security.SecureRandom
 class SqlCipherImportBenchmarkTest {
 
     // [sqlcipher-scale] Includes encrypted sidecar and Keystore recovery instrumentation; retain the marker in CI-triggering commits.
+
+    @Test
+    fun externalSqliteCredentialIsEncryptedAndSurvivesStoreRecreation() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val sourceId = System.currentTimeMillis().coerceAtLeast(1L)
+        val copiedId = sourceId + 1L
+        val passphrase = "external-source-secret-${SecureRandom().nextInt()}"
+        val root = File(context.noBackupFilesDir, "external-sqlite-credentials")
+        val envelope = File(root, "$sourceId.bin")
+        val copiedEnvelope = File(root, "$copiedId.bin")
+        val store = ExternalSqliteCredentialStore(context)
+
+        try {
+            store.store(sourceId, passphrase)
+            assertTrue("Encrypted credential envelope must exist", envelope.isFile)
+            assertFalse(
+                "Plaintext passphrase must not appear in the envelope",
+                String(envelope.readBytes(), Charsets.ISO_8859_1).contains(passphrase)
+            )
+            assertEquals(
+                "Credential must be recoverable by a fresh store instance",
+                passphrase,
+                ExternalSqliteCredentialStore(context).read(sourceId)
+            )
+
+            envelope.copyTo(copiedEnvelope, overwrite = true)
+            assertTrue(
+                "Credential envelope must be bound to its source ID",
+                runCatching { ExternalSqliteCredentialStore(context).read(copiedId) }.isFailure
+            )
+        } finally {
+            store.delete(sourceId)
+            store.delete(copiedId)
+        }
+    }
 
     @Test
     fun encryptedRoomDatabaseCanImportAndReopenWithoutPlaintextHeader() {
