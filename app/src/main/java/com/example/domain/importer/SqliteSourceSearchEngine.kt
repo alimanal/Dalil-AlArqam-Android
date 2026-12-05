@@ -630,7 +630,7 @@ object SqliteSourceSearchEngine {
                         }
                         val usesPhoneKeyIndex = plan.any { detail ->
                             Regex(
-                                """\\bUSING\\s+(?:COVERING\\s+)?(?:PRIMARY KEY|INDEX)\\b""",
+                                """\bUSING\s+(?:COVERING\s+)?(?:PRIMARY KEY|INDEX)\b""",
                                 RegexOption.IGNORE_CASE
                             ).containsMatchIn(detail)
                         }
