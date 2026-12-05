@@ -149,6 +149,7 @@ interface DirectoryDao {
            OR (e.nationalDigits = :nationalDigits AND :nationalDigits != '')
         GROUP BY e.normalizedName
         ORDER BY occurrenceCount DESC, e.rawName ASC
+        LIMIT 1000
         """
     )
     suspend fun lookupCallerNamesByPhone(
