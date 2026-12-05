@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.domain.importer.ColumnDetector
+import com.example.domain.importer.ImportWorker
 import com.example.domain.importer.ParsedSheetTable
 import com.example.domain.importer.SpreadsheetImporter
 import com.example.domain.normalization.ArabicNormalizer
@@ -311,4 +312,11 @@ class DaleelEngineUnitTests {
             zip.closeEntry()
         }
     }
+    @Test
+    fun `direct SQLite import keeps unknown row count instead of requiring a pre-count`() {
+        assertEquals(0L, ImportWorker.resolveExpectedTotalRows(-1L))
+        assertEquals(0L, ImportWorker.resolveExpectedTotalRows(0L))
+        assertEquals(123L, ImportWorker.resolveExpectedTotalRows(123L))
+    }
+
 }
