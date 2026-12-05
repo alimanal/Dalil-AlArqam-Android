@@ -71,15 +71,17 @@ class SpreadsheetImportTaskJournal(context: Context) {
         }.getOrNull()
     }
 
-    fun list(): List<Entry> =
-        (root.listFiles { file -> file.isFile && file.name.endsWith(".json") } ?: return emptyList())
-            .mapNotNull { file ->
-                runCatching {
-                    FileInputStream(file).bufferedReader(Charsets.UTF_8).use {
-                        json.decodeFromString<Entry>(it.readText())
-                    }.also { require(it.workId == file.name.removeSuffix(".json")) }
-                }.getOrNull()
-            }
+    fun list(): List<Entry> {
+        val files = root.listFiles { file -> file.isFile && file.name.endsWith(".json") }
+            ?: return emptyList()
+        return files.mapNotNull { file ->
+            runCatching {
+                FileInputStream(file).bufferedReader(Charsets.UTF_8).use {
+                    json.decodeFromString<Entry>(it.readText())
+                }.also { require(it.workId == file.name.removeSuffix(".json")) }
+            }.getOrNull()
+        }
+    }
 
     fun delete(workId: String) {
         val id = runCatching { UUID.fromString(workId) }.getOrNull() ?: return
