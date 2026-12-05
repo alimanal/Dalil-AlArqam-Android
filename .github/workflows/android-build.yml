@@ -119,6 +119,7 @@ jobs:
           gradle --no-daemon --stacktrace compileDebugAndroidTestKotlin
 
       # [sqlcipher-scale] Exercise the real SQLCipher-backed Room import on Android, not Robolectric.
+      # The commit message marker [sqlcipher-scale] opts into this emulator smoke test.
       - name: Run SQLCipher import instrumentation benchmark
         if: github.event_name == 'push' && contains(github.event.head_commit.message, '[sqlcipher-scale]')
         timeout-minutes: 45
