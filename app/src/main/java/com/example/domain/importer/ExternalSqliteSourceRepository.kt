@@ -2,6 +2,7 @@ package com.example.domain.importer
 
 import android.content.ContentResolver
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase as FrameworkSQLiteDatabase
 import net.zetetic.database.sqlcipher.SQLiteDatabase as CipherSQLiteDatabase
 import androidx.work.Data
 import androidx.work.BackoffPolicy
@@ -1155,6 +1156,35 @@ class ExternalSqliteSourceRepository(
          * composite index is not equivalent to the required UNIQUE(token) constraint.
          */
         internal fun hasUniqueTokenDictionaryIndex(db: CipherSQLiteDatabase): Boolean {
+            db.rawQuery("PRAGMA index_list(name_token_dictionary)", null).use { indexes ->
+                val nameColumn = indexes.getColumnIndexOrThrow("name")
+                val uniqueColumn = indexes.getColumnIndexOrThrow("unique")
+                while (indexes.moveToNext()) {
+                    if (indexes.getInt(uniqueColumn) != 1) continue
+                    val indexName = indexes.getString(nameColumn)
+                    val escapedName = indexName.replace("'", "''")
+                    var indexedTokenOnly = false
+                    db.rawQuery("PRAGMA index_info('$escapedName')", null).use { columns ->
+                        val columnName = columns.getColumnIndexOrThrow("name")
+                        val sequence = columns.getColumnIndexOrThrow("seqno")
+                        var count = 0
+                        while (columns.moveToNext()) {
+                            count++
+                            if (columns.getInt(sequence) != 0 || columns.getString(columnName) != "token") {
+                                count = -100
+                                break
+                            }
+                        }
+                        indexedTokenOnly = count == 1
+                    }
+                    if (indexedTokenOnly) return true
+                }
+            }
+            return false
+        }
+
+
+        internal fun hasUniqueTokenDictionaryIndex(db: FrameworkSQLiteDatabase): Boolean {
             db.rawQuery("PRAGMA index_list(name_token_dictionary)", null).use { indexes ->
                 val nameColumn = indexes.getColumnIndexOrThrow("name")
                 val uniqueColumn = indexes.getColumnIndexOrThrow("unique")

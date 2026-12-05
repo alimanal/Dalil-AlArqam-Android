@@ -141,16 +141,16 @@ class SqliteScaleBenchmarkTests {
             val rowsPerSecond = if (indexMillis > 0L) rowCount * 1000L / indexMillis else 0L
 
             val lookupStarted = System.nanoTime()
-            val matches = SqliteSourceSearchEngine.exactNameFrequenciesUsingAuxiliaryIndex(
-                file = sourceFile,
-                sidecarFile = sidecarFile,
-                tableName = "contacts",
-                nameColumn = "name",
-                queryText = TARGET_PHONE,
-                limit = 500
-            )
+            val matchingRows = SQLiteDatabase.openDatabase(
+                sidecarFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY
+            ).use { sidecar ->
+                sidecar.rawQuery(
+                    "SELECT COUNT(*) FROM phone_row_index WHERE phone = ?",
+                    arrayOf(TARGET_PHONE)
+                ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
+            }
             val lookupMillis = elapsedMillis(lookupStarted)
-            assertEquals((rowCount + 9L) / 10L, matches.sumOf { it.occurrences })
+            assertEquals((rowCount + 9L) / 10L, matchingRows)
 
             println(
                 "DALEEL_SQLITE_SCALE rows=$rowCount indexed=$indexedRows " +

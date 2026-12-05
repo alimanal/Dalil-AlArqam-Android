@@ -862,7 +862,7 @@ class SqliteSourceSearchEngineTests {
         }
     }
 
-    private fun dbInsertIndex(db: SQLiteDatabase, phone: String, rowId: Long, sourceKey: String) {
+    private fun dbInsertIndex(db: CipherSQLiteDatabase, phone: String, rowId: Long, sourceKey: String) {
         db.execSQL(
             "INSERT OR REPLACE INTO phone_row_index(phone, source_rowid, source_key) VALUES (?, ?, ?)",
             arrayOf<Any>(phone, rowId, sourceKey)
