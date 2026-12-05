@@ -93,7 +93,7 @@ class SqlCipherImportBenchmarkTest {
                     "elapsedMs=$elapsedMs recordsPerSecond=$rate"
             )
 
-            roomDatabase.close()
+            activeDatabase.close()
             roomDatabase = null
             val reopened = Room.databaseBuilder(context, DaleelDatabase::class.java, databaseName)
                 .openHelperFactory(SupportOpenHelperFactory(passphrase))
