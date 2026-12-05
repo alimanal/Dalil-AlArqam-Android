@@ -406,6 +406,44 @@ class SqliteSourceSearchEngineTests {
     }
 
     @Test
+    fun auxiliaryLookupIncludesMinimumLongSidecarCursorValue() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val source = File(context.cacheDir, "source-aux-min-rowid-test.db")
+        val sidecar = File(context.cacheDir, "source-aux-min-rowid-index-test.db")
+        source.delete()
+        sidecar.delete()
+        try {
+            SQLiteDatabase.openOrCreateDatabase(source, null).use { db ->
+                db.execSQL("CREATE TABLE contacts (id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL)")
+                db.execSQL("INSERT INTO contacts(id, name, phone) VALUES (1, 'اسم الحد الأدنى', '777123')")
+            }
+            SQLiteDatabase.openOrCreateDatabase(sidecar, null).use { db ->
+                db.execSQL(
+                    "CREATE TABLE phone_row_index (phone TEXT NOT NULL, source_rowid INTEGER NOT NULL, source_key TEXT NOT NULL, PRIMARY KEY(phone, source_rowid)) WITHOUT ROWID"
+                )
+                db.execSQL(
+                    "INSERT INTO phone_row_index(phone, source_rowid, source_key) VALUES (?, ?, ?)",
+                    arrayOf<Any>("777123", Long.MIN_VALUE, "r:1")
+                )
+            }
+
+            val rows = SqliteSourceSearchEngine.exactNameFrequenciesUsingAuxiliaryIndex(
+                file = source,
+                sidecarFile = sidecar,
+                tableName = "contacts",
+                nameColumn = "name",
+                queryText = "777123"
+            )
+            assertEquals(1, rows.size)
+            assertEquals("اسم الحد الأدنى", rows.single().name)
+            assertEquals(1L, rows.single().occurrences)
+        } finally {
+            source.delete()
+            sidecar.delete()
+        }
+    }
+
+    @Test
     fun auxiliaryIndexSupportsWithoutRowIdWithSingleIntegerPrimaryKey() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val source = File(context.cacheDir, "source-without-rowid-integer-pk.db")
