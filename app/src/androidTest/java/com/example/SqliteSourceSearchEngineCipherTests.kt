@@ -26,7 +26,6 @@ import java.io.File
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -645,7 +644,7 @@ class SqliteSourceSearchEngineCipherTests {
 
             val sidecar = File(File(root, "sqlite-source-index"), "$sourceId.sqlite")
             assertTrue(sidecar.isFile)
-            CipherSQLiteDatabase.openDatabase(sidecar, testSidecarKey, null, CipherSQLiteDatabase.OPEN_READONLY, null, null).use { indexDb ->
+            CipherSQLiteDatabase.openOrCreateDatabase(sidecar, testSidecarKey, null, null).use { indexDb ->
                 indexDb.rawQuery("SELECT COUNT(*) FROM phone_row_index", null).use { cursor ->
                     assertTrue(cursor.moveToFirst())
                     assertEquals(0L, cursor.getLong(0))
