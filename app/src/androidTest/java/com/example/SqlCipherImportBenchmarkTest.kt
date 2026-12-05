@@ -75,6 +75,29 @@ class SqlCipherImportBenchmarkTest {
     }
 
     @Test
+    fun optingOutOfRememberingExternalCredentialRemovesPreviouslySavedEnvelope() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val sourceId = (System.currentTimeMillis() + 17L).coerceAtLeast(1L)
+        val store = ExternalSqliteCredentialStore(context)
+        val envelope = File(context.noBackupFilesDir, "external-sqlite-credentials/$sourceId.bin")
+        try {
+            store.store(sourceId, "credential-that-must-not-persist")
+            assertTrue("Credential envelope should exist before opt-out cleanup", envelope.isFile)
+
+            // Mirrors re-registering a source with the remember-in-background option disabled.
+            store.delete(sourceId)
+
+            assertFalse("Opting out must remove the old credential envelope", envelope.exists())
+            assertTrue(
+                "A removed credential must no longer be readable",
+                runCatching { ExternalSqliteCredentialStore(context).read(sourceId) }.isFailure
+            )
+        } finally {
+            store.delete(sourceId)
+        }
+    }
+
+    @Test
     fun encryptedRoomDatabaseCanImportAndReopenWithoutPlaintextHeader() {
         // This test is invoked only by the opt-in [sqlcipher-scale] CI workflow step.
         val rowCount = BENCHMARK_ROWS
