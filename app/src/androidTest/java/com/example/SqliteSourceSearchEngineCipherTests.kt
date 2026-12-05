@@ -2,6 +2,7 @@ package com.example
 
 import android.database.sqlite.SQLiteDatabase
 import android.content.Context
+import android.content.ContentValues
 import androidx.room.Room
 import com.example.data.db.DaleelDatabase
 import com.example.domain.importer.ExternalSqliteSourceRepository
@@ -14,6 +15,7 @@ import com.example.domain.normalization.ArabicNormalizer
 import net.zetetic.database.sqlcipher.SQLiteDatabase as CipherSQLiteDatabase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.After
 import org.junit.Before
