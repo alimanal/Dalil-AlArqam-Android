@@ -406,7 +406,7 @@ class SqliteSourceSearchEngineTests {
     }
 
     @Test
-    fun auxiliaryLookupIncludesMinimumLongSidecarCursorValue() {
+    fun auxiliaryLookupIncludesMinimumLongSidecarCursorValueAcrossKeysetPages() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val source = File(context.cacheDir, "source-aux-min-rowid-test.db")
         val sidecar = File(context.cacheDir, "source-aux-min-rowid-index-test.db")
@@ -415,16 +415,39 @@ class SqliteSourceSearchEngineTests {
         try {
             SQLiteDatabase.openOrCreateDatabase(source, null).use { db ->
                 db.execSQL("CREATE TABLE contacts (id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL)")
-                db.execSQL("INSERT INTO contacts(id, name, phone) VALUES (1, 'اسم الحد الأدنى', '777123')")
+                db.beginTransaction()
+                try {
+                    for (id in 1..401) {
+                        db.execSQL(
+                            "INSERT INTO contacts(id, name, phone) VALUES (?, ?, ?)",
+                            arrayOf<Any>(id, "اسم الحد الأدنى", "777123")
+                        )
+                    }
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
             }
             SQLiteDatabase.openOrCreateDatabase(sidecar, null).use { db ->
                 db.execSQL(
                     "CREATE TABLE phone_row_index (phone TEXT NOT NULL, source_rowid INTEGER NOT NULL, source_key TEXT NOT NULL, PRIMARY KEY(phone, source_rowid)) WITHOUT ROWID"
                 )
-                db.execSQL(
-                    "INSERT INTO phone_row_index(phone, source_rowid, source_key) VALUES (?, ?, ?)",
-                    arrayOf<Any>("777123", Long.MIN_VALUE, "r:1")
-                )
+                db.beginTransaction()
+                try {
+                    db.execSQL(
+                        "INSERT INTO phone_row_index(phone, source_rowid, source_key) VALUES (?, ?, ?)",
+                        arrayOf<Any>("777123", Long.MIN_VALUE, "r:1")
+                    )
+                    for (id in 2..401) {
+                        db.execSQL(
+                            "INSERT INTO phone_row_index(phone, source_rowid, source_key) VALUES (?, ?, ?)",
+                            arrayOf<Any>("777123", (id - 1).toLong(), "r:$id")
+                        )
+                    }
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
             }
 
             val rows = SqliteSourceSearchEngine.exactNameFrequenciesUsingAuxiliaryIndex(
@@ -436,7 +459,7 @@ class SqliteSourceSearchEngineTests {
             )
             assertEquals(1, rows.size)
             assertEquals("اسم الحد الأدنى", rows.single().name)
-            assertEquals(1L, rows.single().occurrences)
+            assertEquals(401L, rows.single().occurrences)
         } finally {
             source.delete()
             sidecar.delete()
