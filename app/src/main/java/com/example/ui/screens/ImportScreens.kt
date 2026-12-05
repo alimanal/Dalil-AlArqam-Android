@@ -451,7 +451,12 @@ fun ImportDatabaseScreen(
     val pickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) onPickDatabase(uri)
+        if (uri != null) {
+            // A consent decision applies only to the currently selected database.
+            rememberExternalPassphrase = false
+            dbPassphrase = ""
+            onPickDatabase(uri)
+        }
     }
 
     var dbPassphrase by remember { mutableStateOf("") }
@@ -504,6 +509,7 @@ fun ImportDatabaseScreen(
                         if (state.fileName != null || state.needsPassphrase) {
                             OutlinedButton(onClick = {
                                 dbPassphrase = ""
+                                rememberExternalPassphrase = false
                                 onReset()
                             }) {
                                 Text("إعادة تعيين")
@@ -631,7 +637,11 @@ fun ImportDatabaseScreen(
                         }
                     }
                     OutlinedButton(
-                        onClick = { onRegisterExternalSource(rememberExternalPassphrase) },
+                        onClick = {
+                            val rememberForBackground = rememberExternalPassphrase
+                            rememberExternalPassphrase = false
+                            onRegisterExternalSource(rememberForBackground)
+                        },
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.Filled.Dataset, contentDescription = null)
