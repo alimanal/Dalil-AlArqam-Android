@@ -627,14 +627,18 @@ object SqliteSourceSearchEngine {
                         require(plan.any { it.contains("USING", true) }) {
                             "الفهرس المساعد لا يملك خطة بحث مفهرسة؛ أُوقف البحث."
                         }
-                        var after = Long.MIN_VALUE
+                        var after: Long? = null
                         while (true) {
                             val keys = ArrayList<Pair<Long, String>>(AUX_LOOKUP_BATCH)
-                            indexDb.rawQuery(
+                            val pageSql = if (after == null) {
                                 "SELECT source_rowid, source_key FROM phone_row_index " +
-                                    "WHERE phone = ? AND source_rowid > ? ORDER BY source_rowid LIMIT $AUX_LOOKUP_BATCH",
-                                arrayOf(lookupKey, after.toString())
-                            ).use { cursor ->
+                                    "WHERE phone = ? ORDER BY source_rowid LIMIT $AUX_LOOKUP_BATCH"
+                            } else {
+                                "SELECT source_rowid, source_key FROM phone_row_index " +
+                                    "WHERE phone = ? AND source_rowid > ? ORDER BY source_rowid LIMIT $AUX_LOOKUP_BATCH"
+                            }
+                            val pageArgs = if (after == null) arrayOf(lookupKey) else arrayOf(lookupKey, after.toString())
+                            indexDb.rawQuery(pageSql, pageArgs).use { cursor ->
                                 while (cursor.moveToNext()) keys += cursor.getLong(0) to cursor.getString(1)
                             }
                             if (keys.isEmpty()) break
