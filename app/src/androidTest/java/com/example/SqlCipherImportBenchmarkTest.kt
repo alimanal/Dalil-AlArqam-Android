@@ -28,7 +28,7 @@ import java.security.SecureRandom
 @RunWith(AndroidJUnit4::class)
 class SqlCipherImportBenchmarkTest {
 
-    // [sqlcipher-scale] Includes encrypted sidecar and Keystore recovery instrumentation.
+    // [sqlcipher-scale] Includes encrypted sidecar and Keystore recovery instrumentation; retain the marker in CI-triggering commits.
 
     @Test
     fun encryptedRoomDatabaseCanImportAndReopenWithoutPlaintextHeader() {
