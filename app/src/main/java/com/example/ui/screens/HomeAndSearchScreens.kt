@@ -739,7 +739,7 @@ private fun ExternalPhoneSearchCard(match: ExternalPhoneSearchResult) {
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
-            OperatorLogoForNumber(match.phone)
+            YemenOperatorLogoForNumber(match.phone)
             Text(
                 match.phone,
                 style = MaterialTheme.typography.bodyLarge,
@@ -786,7 +786,7 @@ private fun GroupedPhoneCard(
                 )
             }
 
-            OperatorLogoForNumber(group.displayPhone)
+            YemenOperatorLogoForNumber(group.displayPhone)
             Text(
                 text = "${group.displayPhone} (${ArabicNormalizer.formatCountryNameArabic(group.countryCode)})",
                 style = MaterialTheme.typography.bodyMedium,
@@ -867,7 +867,7 @@ private fun IndividualSearchCard(
             }
 
             if (e.hasPhone) {
-                OperatorLogoForNumber(e.rawPhone.ifBlank { e.normalizedPhone })
+                YemenOperatorLogoForNumber(e.rawPhone.ifBlank { e.normalizedPhone })
                 Text(
                     text = if (e.isValidPhone) PhoneNormalizer.cleanForDisplay(e.rawPhone).ifBlank { e.normalizedPhone } else "${PhoneNormalizer.cleanForDisplay(e.rawPhone)} — غير صالح",
                     style = MaterialTheme.typography.bodyMedium,
