@@ -576,16 +576,12 @@ object SqliteSourceSearchEngine {
                 SqliteJoinMode.MANY_TO_MANY -> {
                     val bridgeName = config.bridgeTable
                         ?: throw IllegalArgumentException("جدول الربط الوسيط غير محدد.")
-                    val bridgeNames = config.bridgeToNamesColumn
-                        ?: throw IllegalArgumentException("عمود ربط الأسماء في الجدول الوسيط غير محدد.")
                     val bridgePhones = config.bridgeToPhonesColumn
                         ?: throw IllegalArgumentException("عمود ربط الأرقام في الجدول الوسيط غير محدد.")
                     val bridgePhoneIndex = findLeadingIndex(reader, bridgeName, bridgePhones)
                         ?: throw IllegalStateException("لا يوجد فهرس أصلي لعمود الربط الوسيط بالأرقام.")
-                    val bridgeNameIndex = findLeadingIndex(reader, bridgeName, bridgeNames)
-                        ?: throw IllegalStateException("لا يوجد فهرس أصلي لعمود الربط الوسيط بالأسماء.")
-                    // The bridge table needs two indexes; use an indexed subquery to keep each
-                    // join edge explicit and let EXPLAIN reject plans that scan either side.
+                    // Phone lookup starts from the bridge phone-key index, then probes
+                    // the names table through its own indexed join key.
                     val bridge = quoteIdentifier(bridgeName)
                     val bridgePhoneCol = quoteIdentifier(bridgePhones)
                     val bridgeNameCol = quoteIdentifier(bridgeNames)
