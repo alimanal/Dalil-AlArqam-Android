@@ -9,6 +9,7 @@ import com.example.data.db.dao.CategoryDao
 import com.example.data.db.dao.DirectoryDao
 import com.example.data.db.dao.ExceptionDao
 import com.example.data.db.dao.ExternalSqliteSourceDao
+import com.example.data.db.dao.ExternalSqliteMappingDao
 import com.example.data.db.dao.ImportSourceDao
 import com.example.data.db.dao.InternalDirectoryDao
 import com.example.data.db.entity.AppMetaEntity
@@ -17,6 +18,7 @@ import com.example.data.db.entity.DirectoryEntryEntity
 import com.example.data.db.entity.DirectoryEntryFtsEntity
 import com.example.data.db.entity.ExceptionNumberEntity
 import com.example.data.db.entity.ExternalSqliteSourceEntity
+import com.example.data.db.entity.ExternalSqliteMappingEntity
 import com.example.data.db.entity.ImportSourceEntity
 import com.example.data.db.entity.InternalDirectoryPhoneEntity
 import com.example.data.db.entity.InternalDirectoryNameEntity
@@ -33,13 +35,14 @@ import com.example.data.db.entity.InternalDirectoryNameFtsEntity
         ExceptionNumberEntity::class,
         AppMetaEntity::class,
         ExternalSqliteSourceEntity::class,
+        ExternalSqliteMappingEntity::class,
         InternalDirectoryPhoneEntity::class,
         InternalDirectoryNameEntity::class,
         InternalDirectoryOriginEntity::class,
         InternalDirectoryNameOnlyEntity::class,
         InternalDirectoryNameFtsEntity::class
     ],
-    version = 13,
+    version = 14,
     exportSchema = true
 )
 abstract class DaleelDatabase : RoomDatabase() {
@@ -48,6 +51,7 @@ abstract class DaleelDatabase : RoomDatabase() {
     abstract fun categoryDao(): CategoryDao
     abstract fun exceptionDao(): ExceptionDao
     abstract fun externalSqliteSourceDao(): ExternalSqliteSourceDao
+    abstract fun externalSqliteMappingDao(): ExternalSqliteMappingDao
     abstract fun appMetaDao(): AppMetaDao
     abstract fun internalDirectoryDao(): InternalDirectoryDao
 
@@ -270,6 +274,63 @@ abstract class DaleelDatabase : RoomDatabase() {
             }
         }
 
+
+        private val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS external_sqlite_mappings (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        sourceId INTEGER NOT NULL,
+                        mappingKey TEXT NOT NULL,
+                        joinMode TEXT NOT NULL,
+                        namesTable TEXT NOT NULL,
+                        nameColumn TEXT NOT NULL,
+                        namesJoinKeyColumn TEXT,
+                        phonesTable TEXT,
+                        phoneColumnsJson TEXT NOT NULL DEFAULT '[]',
+                        phonesJoinKeyColumn TEXT,
+                        bridgeTable TEXT,
+                        bridgeToNamesColumn TEXT,
+                        bridgeToPhonesColumn TEXT,
+                        enabled INTEGER NOT NULL DEFAULT 1,
+                        createdAt INTEGER NOT NULL,
+                        FOREIGN KEY(sourceId) REFERENCES external_sqlite_sources(id)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                """.trimIndent())
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS index_external_sqlite_mappings_sourceId_mappingKey " +
+                        "ON external_sqlite_mappings(sourceId, mappingKey)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_external_sqlite_mappings_sourceId " +
+                        "ON external_sqlite_mappings(sourceId)"
+                )
+
+                // Preserve every existing source as a single-table mapping without touching
+                // the original SQLite file or creating a second physical copy.
+                db.execSQL("""
+                    INSERT OR IGNORE INTO external_sqlite_mappings (
+                        sourceId, mappingKey, joinMode, namesTable, nameColumn,
+                        phoneColumnsJson, enabled, createdAt
+                    )
+                    SELECT id,
+                           'legacy:' || id,
+                           'SINGLE_TABLE',
+                           tableName,
+                           nameColumn,
+                           CASE
+                             WHEN phoneColumnsJson IS NULL OR phoneColumnsJson = '[]'
+                             THEN json_array(phoneColumn)
+                             ELSE phoneColumnsJson
+                           END,
+                           enabled,
+                           createdAt
+                    FROM external_sqlite_sources
+                """.trimIndent())
+            }
+        }
+
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -282,7 +343,8 @@ abstract class DaleelDatabase : RoomDatabase() {
             MIGRATION_9_10,
             MIGRATION_10_11,
             MIGRATION_11_12,
-            MIGRATION_12_13
+            MIGRATION_12_13,
+            MIGRATION_13_14
         )
 
         private fun createSqliteImportStagingTables(db: SupportSQLiteDatabase) {
