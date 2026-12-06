@@ -95,13 +95,50 @@ class DaleelIntegrationRobolectricTests {
             .addCallback(DaleelDatabase.SEED_CALLBACK)
             .build()
         importEngine = ImportEngine(db)
-        searchEngine = SearchEngine(db.directoryDao(), db.exceptionDao())
+        searchEngine = SearchEngine(db.directoryDao(), db.exceptionDao(), internalDirectoryDao = db.internalDirectoryDao())
         backupEngine = BackupEngine(db)
     }
 
     @After
     fun tearDown() {
         db.close()
+    }
+
+    @Test
+    fun `compact import is searchable and caller lookup reads compact relations`() = runBlocking {
+        val candidates = listOf(
+            ParsedContactCandidate(" محمد أحمد ", "0777123456", "CSV", 2, "الهاتف"),
+            ParsedContactCandidate("محمد أحمد", "0777123456", "CSV", 3, "الهاتف"),
+            ParsedContactCandidate("محمد  أحمد ⭐", "0777123456", "CSV", 4, "الهاتف"),
+            ParsedContactCandidate("جهة بلا رقم", "", "CSV", 5, "الاسم")
+        )
+        val (_, entries) = importEngine.buildPreview(
+            "compact.csv", "compact-uri", ImportSourceType.CSV, 1, candidates
+        )
+        val result = importEngine.commitCompactImportTransaction(
+            "compact.csv", "compact-uri", "compact-content-hash",
+            ImportSourceType.CSV, 1, entries
+        )
+
+        assertEquals(1L, db.internalDirectoryDao().countPhones())
+        assertEquals(2L, db.internalDirectoryDao().countNames())
+        assertEquals(1L, db.internalDirectoryDao().countNameOnly())
+        assertTrue(db.directoryDao().getAllEntriesSync().isEmpty())
+
+        val phoneResults = searchEngine.search("0777123456").internalDirectoryResults
+        assertEquals(2, phoneResults.size)
+        assertTrue(phoneResults.any { it.rawName == "محمد أحمد" })
+        assertTrue(phoneResults.any { it.rawName == "محمد  أحمد ⭐" })
+        assertTrue(phoneResults.all { it.rawPhone == "0777123456" })
+
+        val nameOnlyResults = searchEngine.search("جهة بلا رقم").internalDirectoryResults
+        assertEquals(1, nameOnlyResults.size)
+        assertEquals("", nameOnlyResults.single().phoneKey)
+
+        val caller = searchEngine.lookupForCaller("0777123456")
+        assertEquals(2, caller.namesByFrequency.size)
+        assertTrue(caller.namesByFrequency.any { it.rawName == "محمد أحمد" })
+        assertEquals(result.sourceId, db.importSourceDao().getAllSync().single().id)
     }
 
     @Test
