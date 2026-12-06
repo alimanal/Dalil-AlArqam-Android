@@ -52,6 +52,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -421,6 +422,7 @@ fun SearchScreen(
     mode: SearchScreenMode = SearchScreenMode.BOTH
 ) {
     var groupedMode by remember { mutableStateOf(true) }
+    LaunchedEffect(mode) { if (mode != SearchScreenMode.BOTH) onQueryChange("") }
     val detectedNetwork = remember(query) {
         if (PhoneNormalizer.looksLikePhoneQuery(query)) {
             YemenOperatorDetector.detectPrefix(query).takeIf { it.lineType != YemenLineType.UNKNOWN }
@@ -483,7 +485,7 @@ fun SearchScreen(
                 val allowed = when (mode) {
                     SearchScreenMode.BOTH -> true
                     SearchScreenMode.NAME -> value.isBlank() || !PhoneNormalizer.looksLikePhoneQuery(value)
-                    SearchScreenMode.PHONE -> value.isBlank() || PhoneNormalizer.looksLikePhoneQuery(value)
+                    SearchScreenMode.PHONE -> value.isBlank() || value.all { it.isDigit() || it in "+()- ./" }
                 }
                 if (allowed) onQueryChange(value)
             },
