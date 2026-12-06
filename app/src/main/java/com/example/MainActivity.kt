@@ -462,6 +462,40 @@ fun DaleelRootApp(
                                 )
                             }
 
+                            composable<AppRoute.SearchByName> {
+                                val searchQuery by mainVm.searchQuery.collectAsStateWithLifecycle()
+                                val searchResponse by mainVm.searchResponse.collectAsStateWithLifecycle()
+                                val isSearching by mainVm.isSearching.collectAsStateWithLifecycle()
+                                SearchScreen(
+                                    query = searchQuery,
+                                    response = searchResponse,
+                                    isSearching = isSearching,
+                                    onQueryChange = { value ->
+                                        if (value.isBlank() || !com.example.domain.normalization.PhoneNormalizer.looksLikePhoneQuery(value)) mainVm.onSearchQueryChanged(value)
+                                    },
+                                    onInspectPhone = { norm, nat -> mainVm.openPhoneDetails(norm, nat) },
+                                    onNavigateToImport = { if (isOwner) navigateTo(AppRoute.ImportSpreadsheet) },
+                                    mode = SearchScreenMode.NAME
+                                )
+                            }
+
+                            composable<AppRoute.SearchByPhone> {
+                                val searchQuery by mainVm.searchQuery.collectAsStateWithLifecycle()
+                                val searchResponse by mainVm.searchResponse.collectAsStateWithLifecycle()
+                                val isSearching by mainVm.isSearching.collectAsStateWithLifecycle()
+                                SearchScreen(
+                                    query = searchQuery,
+                                    response = searchResponse,
+                                    isSearching = isSearching,
+                                    onQueryChange = { value ->
+                                        if (value.isBlank() || com.example.domain.normalization.PhoneNormalizer.looksLikePhoneQuery(value)) mainVm.onSearchQueryChanged(value)
+                                    },
+                                    onInspectPhone = { norm, nat -> mainVm.openPhoneDetails(norm, nat) },
+                                    onNavigateToImport = { if (isOwner) navigateTo(AppRoute.ImportSpreadsheet) },
+                                    mode = SearchScreenMode.PHONE
+                                )
+                            }
+
                             composable<AppRoute.ImportSpreadsheet> {
                                 val sheetState by importVm.sheetState.collectAsStateWithLifecycle()
                                 ImportSpreadsheetScreen(
