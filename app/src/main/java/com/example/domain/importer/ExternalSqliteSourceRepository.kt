@@ -95,7 +95,9 @@ class ExternalSqliteSourceRepository(
         phoneColumn: String,
         phoneColumns: List<String> = listOf(phoneColumn),
         passphrase: String? = null,
-        rememberPassphraseForBackground: Boolean = false
+        rememberPassphraseForBackground: Boolean = false,
+        validatePhoneColumnsInSourceTable: Boolean = true,
+        persistLegacySingleTableMapping: Boolean = true
     ): Registration {
         val selectedPhoneColumns = phoneColumns.filter { it.isNotBlank() }.distinct()
         require(tableName.isNotBlank() && nameColumn.isNotBlank() && selectedPhoneColumns.isNotEmpty()) {
@@ -105,8 +107,11 @@ class ExternalSqliteSourceRepository(
         try {
             val indexes = SqliteSourceSearchEngine.inspectIndexes(stagedFile, tableName, passphrase)
             val schema = SqliteSourceSearchEngine.inspectTableColumns(stagedFile, tableName, passphrase)
-            require(nameColumn in schema && selectedPhoneColumns.all { it in schema }) {
+            require(nameColumn in schema && (!validatePhoneColumnsInSourceTable || selectedPhoneColumns.all { it in schema })) {
                 "أحد الأعمدة المحددة غير موجود في جدول قاعدة البيانات."
+            }
+            val sourcePhoneColumnsIndexed = !validatePhoneColumnsInSourceTable || selectedPhoneColumns.all { selected ->
+                indexes.any { it.columns.firstOrNull().equals(selected, ignoreCase = true) }
             }
             val existing = dao.findByContentHash(contentHash)
             if (existing != null) {
@@ -116,13 +121,11 @@ class ExternalSqliteSourceRepository(
                     nameColumn = nameColumn,
                     phoneColumn = selectedPhoneColumns.first(),
                     phoneColumnsJson = JSONArray(selectedPhoneColumns).toString(),
-                    indexingState = if (selectedPhoneColumns.all { selected ->
-                        indexes.any { it.columns.firstOrNull().equals(selected, ignoreCase = true) }
-                    }) "READY" else "INDEX_REQUIRED",
+                    indexingState = if (sourcePhoneColumnsIndexed) "READY" else "INDEX_REQUIRED",
                     lastVerifiedAt = System.currentTimeMillis()
                 )
                 dao.update(updated)
-                persistLegacyMapping(updated)
+                if (persistLegacySingleTableMapping) persistLegacyMapping(updated)
                 if (!passphrase.isNullOrEmpty()) unlockedPassphrases[existing.id] = passphrase
                 val credentialSaved = updateBackgroundCredential(existing.id, passphrase, rememberPassphraseForBackground)
                 return Registration(updated, indexes, true, credentialSaved)
@@ -137,9 +140,7 @@ class ExternalSqliteSourceRepository(
                 phoneColumn = selectedPhoneColumns.first(),
                 phoneColumnsJson = JSONArray(selectedPhoneColumns).toString(),
                 encrypted = !passphrase.isNullOrEmpty(),
-                indexingState = if (selectedPhoneColumns.all { selected ->
-                    indexes.any { it.columns.firstOrNull().equals(selected, ignoreCase = true) }
-                }) "READY" else "INDEX_REQUIRED",
+                indexingState = if (sourcePhoneColumnsIndexed) "READY" else "INDEX_REQUIRED",
                 lastVerifiedAt = System.currentTimeMillis()
             )
             val id = dao.insert(source)
@@ -164,7 +165,7 @@ class ExternalSqliteSourceRepository(
                 return Registration(updated, indexes, true, credentialSaved)
             }
             val registeredSource = source.copy(id = id)
-            persistLegacyMapping(registeredSource)
+            if (persistLegacySingleTableMapping) persistLegacyMapping(registeredSource)
             if (!passphrase.isNullOrEmpty()) unlockedPassphrases[id] = passphrase
             val credentialSaved = updateBackgroundCredential(id, passphrase, rememberPassphraseForBackground)
 
