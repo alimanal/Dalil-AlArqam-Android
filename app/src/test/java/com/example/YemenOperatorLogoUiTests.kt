@@ -7,6 +7,10 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
+import com.example.caller.CallerOperatorBadge
+import com.example.domain.search.ExternalPhoneSearchResult
+import com.example.ui.screens.ExternalPhoneSearchCard
 import com.example.ui.screens.YemenOperatorLogoForNumber
 import com.example.ui.theme.DaleelTheme
 import org.junit.Rule
@@ -63,4 +67,50 @@ class YemenOperatorLogoUiTests {
 
         composeRule.onAllNodesWithTag("operator_logo_for_number").assertCountEquals(0)
     }
+    @Test
+    fun actualExternalPhoneSearchCardDisplaysDetectedOperatorLogo() {
+        composeRule.setContent {
+            DaleelTheme {
+                ExternalPhoneSearchCard(
+                    ExternalPhoneSearchResult(
+                        name = "اختبار الاسم",
+                        phone = "771234567",
+                        occurrences = 2L,
+                        sourceName = "قاعدة اختبار"
+                    )
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("operator_logo_for_number").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("يمن موبايل").assertIsDisplayed()
+    }
+
+    @Test
+    fun actualCallerScreenOperatorBadgeDisplaysDetectedOperatorLogo() {
+        composeRule.setContent {
+            DaleelTheme {
+                CallerOperatorBadge("731234567")
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("caller_operator_badge").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("يو").assertIsDisplayed()
+        composeRule.onNodeWithText("يو • محمول • حسب البادئة").assertIsDisplayed()
+    }
+
+    @Test
+    fun callerScreenDoesNotShowOperatorBadgeForUnknownPrefix() {
+        composeRule.setContent {
+            DaleelTheme {
+                CallerOperatorBadge("799123456")
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onAllNodesWithTag("caller_operator_badge").assertCountEquals(0)
+    }
+
 }
