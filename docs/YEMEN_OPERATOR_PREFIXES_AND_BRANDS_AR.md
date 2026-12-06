@@ -92,16 +92,17 @@
 أضيفت الثريا إلى قائمة الشبكات كخدمة اتصالات فضائية دولية، وليست مشغلاً خلوياً يمنياً ضمن خطة +967.
 
 - رمز الشبكة الدولي المشترك المخصص للثريا: `+882 16` وفق سجل ITU للرموز الدولية المشتركة.
-- صيغة رقم المشترك القياسية التي يعتمدها الكاشف: `+882 16 XXXX XXXX` (ثمانية أرقام للمشترك بعد الرمز).
+- صيغة أرقام شائعة موثقة لدى شريك خدمة للثريا: `+882 16 XXXX XXXX` (ثمانية أرقام للمشترك بعد الرمز). لا يفترض التطبيق أن كل شريك خدمة يستخدم النطاق الرقمي نفسه؛ الكاشف الحالي يدعم هذه الصيغة الموثقة تحديداً.
 - الصيغ المقبولة: `+8821612345678` و`008821612345678`، مع دعم الأرقام العربية.
 - نوع الخدمة في التطبيق: `SATELLITE` / اتصالات فضائية.
 - شعار THURAYA الأزرق مع العلامة الخضراء/الصفراء يضمّن داخل APK؛ وبعد التثبيت يظهر دون إنترنت. إذا تعذر تنزيل الصورة وقت البناء تظهر علامة نصية احتياطية.
 - لا نصنف أرقام GSM العادية على أنها ثريا لمجرد استخدام هاتف ثريا في وضع التجوال؛ التعرف هنا خاص بأرقام الاشتراك التي تبدأ بالرمز الدولي `+88216`.
 
 المراجع:
-- ITU: https://www.itu.int/net/ITU-T/inrdb/e164_intlsharedcc.aspx?cc=882
-- Thuraya official contact page: https://www.thuraya.com/en/contact-us/
-- Thuraya official FAQ and services: https://www.thuraya.com/ar/faq/
+- ITU E.164 — سجل الرمز الدولي المشترك +882 16 باسم Thuraya RMSS Network: https://www.itu.int/net/ITU-T/inrdb/e164_intlsharedcc.aspx?cc=882
+- PLDT Enterprise (شريك خدمة للثريا) — صيغة +882 16 XXXX XXXX، وينبه إلى اختلاف نطاقات الشركاء: https://pldtenterprise.com/faqs/sim-card-registration
+- Thuraya — الهوية المؤسسية في كتيب الشركة: https://www.thuraya.com/-/media/thuraya/downloads/solutions-partners-downloads/clipway.pdf
+- صورة شعار THURAYA الصادرة ضمن بيان الشركة: https://mma.prnewswire.com/media/1020878/Thuraya_Logo.jpg
 
 ## 8. حدود دقة التعرف
 
