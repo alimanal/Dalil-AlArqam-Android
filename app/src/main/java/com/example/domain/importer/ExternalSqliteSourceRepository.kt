@@ -307,7 +307,7 @@ class ExternalSqliteSourceRepository(
         val key = MessageDigest.getInstance("SHA-256")
             .digest(canonical.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
-        mappingDao.put(
+        mappingDao.replaceLegacyMapping(
             ExternalSqliteMappingEntity(
                 sourceId = source.id,
                 mappingKey = key,
