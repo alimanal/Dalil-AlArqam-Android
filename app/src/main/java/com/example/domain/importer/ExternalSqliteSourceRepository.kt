@@ -603,13 +603,25 @@ class ExternalSqliteSourceRepository(
             hasStructuralNameSidecar && nameSidecarHasLookupIndexes(nameSidecar)
         when {
             hasReadyNameSidecar -> Unit
-            !hasNameIndex || hasStructuralNameSidecar ||
-                latest.nameIndexState in setOf("REQUESTED", "BUILDING", "FAILED") ->
-                buildNameAuxiliaryIndex(sourceId)
-            else -> dao.updateNameIndexState(
+            shouldBuildNameAuxiliaryIndex(
+                hasReadySidecar = hasReadyNameSidecar,
+                hasStructuralSidecar = hasStructuralNameSidecar,
+                state = latest.nameIndexState
+            ) -> buildNameAuxiliaryIndex(sourceId)
+            hasNameIndex -> dao.updateNameIndexState(
                 sourceId, "NATIVE_READY", latest.nameLastIndexedRowId,
                 latest.nameLastIndexedKey, null
             )
+            else -> {
+                // Do not scan every source row to build a name sidecar during registration.
+                // Name indexing is requested lazily by searchEnabledName when it is actually needed.
+                if (latest.nameIndexState != "PENDING") {
+                    dao.updateNameIndexState(
+                        sourceId, "PENDING", latest.nameLastIndexedRowId,
+                        latest.nameLastIndexedKey, null
+                    )
+                }
+            }
         }
     }
 
@@ -1204,6 +1216,15 @@ class ExternalSqliteSourceRepository(
     companion object {
         internal fun checkpointForExistingIndex(sidecarExists: Boolean, savedCheckpoint: Long?): Long? =
             if (sidecarExists) savedCheckpoint else null
+
+        /** Build normalized name postings only when a search requested them or a partial build exists. */
+        internal fun shouldBuildNameAuxiliaryIndex(
+            hasReadySidecar: Boolean,
+            hasStructuralSidecar: Boolean,
+            state: String
+        ): Boolean = !hasReadySidecar && (
+            hasStructuralSidecar || state in setOf("REQUESTED", "BUILDING", "FAILED", "READY")
+        )
 
         /**
          * The dictionary is queried by exact token before fuzzy expansion. A non-unique or

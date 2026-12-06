@@ -53,6 +53,43 @@ class ExternalSqliteSourceRepositoryTests {
         )
     }
 
+
+    @Test
+    fun nameSidecarBuildIsLazyUntilNameSearchRequestsIt() {
+        assertEquals(
+            false,
+            ExternalSqliteSourceRepository.shouldBuildNameAuxiliaryIndex(
+                hasReadySidecar = false,
+                hasStructuralSidecar = false,
+                state = "PENDING"
+            )
+        )
+        assertEquals(
+            true,
+            ExternalSqliteSourceRepository.shouldBuildNameAuxiliaryIndex(
+                hasReadySidecar = false,
+                hasStructuralSidecar = false,
+                state = "REQUESTED"
+            )
+        )
+        assertEquals(
+            true,
+            ExternalSqliteSourceRepository.shouldBuildNameAuxiliaryIndex(
+                hasReadySidecar = false,
+                hasStructuralSidecar = true,
+                state = "PENDING"
+            )
+        )
+        assertEquals(
+            false,
+            ExternalSqliteSourceRepository.shouldBuildNameAuxiliaryIndex(
+                hasReadySidecar = true,
+                hasStructuralSidecar = true,
+                state = "BUILDING"
+            )
+        )
+    }
+
     @Test
     fun dictionaryLookupRequiresSingleColumnUniqueTokenIndex() {
         android.database.sqlite.SQLiteDatabase.create(null).use { db ->
