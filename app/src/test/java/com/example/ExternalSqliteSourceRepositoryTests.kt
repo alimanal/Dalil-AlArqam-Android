@@ -359,7 +359,7 @@ class ExternalSqliteSourceRepositoryTests {
                         phoneColumns = listOf("phone")
                     )
                 )
-                assertTrue(mappingId > 0L)
+                assertEquals(true, mappingId > 0L)
 
                 repository.prepareSource(sourceId)
                 val prepared = room.externalSqliteSourceDao().getById(sourceId)!!
@@ -371,7 +371,7 @@ class ExternalSqliteSourceRepositoryTests {
                 assertEquals("محمد", phoneMatches.single().name)
 
                 // Name-prefix search is intentionally unavailable without a native name index.
-                assertTrue(repository.searchEnabledName("محمد").isEmpty())
+                assertEquals(true, repository.searchEnabledName("محمد").isEmpty())
             } finally {
                 room.close()
             }
