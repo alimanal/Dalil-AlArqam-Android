@@ -660,21 +660,27 @@ fun ImportDatabaseScreen(
                 }
             }
 
-            if (state.executionResult == null) {
-                item {
-                    Button(
-                        enabled = state.mappingConfig != null &&
-                            state.mappingConfig.nameColumn.isNotBlank() &&
-                            state.tempFilePath != null &&
-                            !state.needsPassphrase,
-                        onClick = onCommitImportWithPin,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("commit_sqlite_button")
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(Icons.Filled.Lock, contentDescription = null)
-                        Spacer(Modifier.size(6.dp))
-                        Text("تحويل السجلات إلى الدليل الداخلي")
+                        Text(
+                            "قواعد SQLite الخارجية تُحفظ كما هي",
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Text(
+                            "لن تُنسخ صفوفها إلى الدليل الداخلي، ولن يُنشأ لها أي فهرس أو ملف جانبي. استخدم «ربط قاعدة DB كما هي» لإضافتها كمصدر مستقل، ويقتصر البحث على الفهارس الأصلية الموجودة داخلها.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
                     }
                 }
             }
