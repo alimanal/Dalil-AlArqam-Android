@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.domain.sms.SmsColumnDetector
 import com.example.domain.sms.SmsColumnMapping
 import com.example.domain.sms.SmsImportFilter
 import com.example.domain.sms.SmsImportPipeline
@@ -83,6 +84,54 @@ class SmsImportPipelineTests {
         assertNotNull(iso)
         assertEquals(iso, dmy)
         assertEquals(iso, excel)
+    }
+
+    @Test
+    fun detectsTheSmsBackupWorkbookTemplateColumns() {
+        val rows = listOf(
+            SmsRawSpreadsheetRow("SMS Backup", 1, listOf("SNo", "Name", "Phone", "Body", "Date", "Type", "")),
+            SmsRawSpreadsheetRow("SMS Backup", 2, listOf("1", "ابومرتضى الحمزي", "770250520", "رسالة", "الأحد ٣١/١٠/٢٠٢١ at ٠٩:٥٩:٣٥ ص", "inbox", ""))
+        )
+        val detection = SmsColumnDetector.detect(rows)
+        val mapping = detection.mapping
+        assertNotNull(mapping)
+        assertTrue(detection.hasHeaderRow)
+        assertEquals(1, mapping?.peerNameColumn)
+        assertEquals(2, mapping?.peerPhoneColumn)
+        assertEquals(3, mapping?.bodyColumn)
+        assertEquals(4, mapping?.dateColumn)
+        assertEquals(5, mapping?.directionColumn)
+        assertNull(mapping?.senderColumn)
+        assertNull(mapping?.receiverColumn)
+    }
+
+    @Test
+    fun convertsInboxAndSentRowsWithHandsetOwnerAndArabicTimestamp() {
+        val mapping = SmsColumnMapping(
+            bodyColumn = 3,
+            dateColumn = 4,
+            peerPhoneColumn = 2,
+            directionColumn = 5,
+            peerNameColumn = 1,
+            ownerPhone = "771234567"
+        )
+        val inbox = SmsImportPipeline.mapRow(
+            SmsRawSpreadsheetRow("SMS Backup", 12, listOf("11", "ابومرتضى الحمزي", "770250520", "رسالة واردة", "الأحد ٣١/١٠/٢٠٢١ at ٠٩:٥٩:٣٥ ص", "inbox", "")),
+            mapping, archiveId = 8, sourceFileId = 12, timeZone = TimeZone.getTimeZone("UTC")
+        )
+        assertNotNull(inbox.message)
+        assertEquals("+967770250520", inbox.message?.senderNormalized)
+        assertEquals("+967771234567", inbox.message?.receiverNormalized)
+        assertEquals("ابومرتضى الحمزي", inbox.message?.peerNameRaw)
+        assertNotNull(inbox.message?.timestampMs)
+
+        val sent = SmsImportPipeline.mapRow(
+            SmsRawSpreadsheetRow("SMS Backup", 13, listOf("12", "ابومرتضى الحمزي", "770250520", "رسالة صادرة", "الأحد ٣١/١٠/٢٠٢١ at ٠٩:٥٩:٣٥ ص", "sent", "")),
+            mapping, archiveId = 8, sourceFileId = 12, timeZone = TimeZone.getTimeZone("UTC")
+        )
+        assertNotNull(sent.message)
+        assertEquals("+967771234567", sent.message?.senderNormalized)
+        assertEquals("+967770250520", sent.message?.receiverNormalized)
     }
 
     @Test
