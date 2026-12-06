@@ -267,6 +267,10 @@ class ExternalSqliteSourceRepositoryTests {
                 assertEquals("people", mappings.single().namesTable)
                 assertEquals("numbers", mappings.single().phonesTable)
                 assertEquals(listOf("phone"), mappings.single().phoneColumns)
+                val lookup = repository.lookupEnabledExactPhone(listOf("777123"))
+                assertEquals(1, lookup.size)
+                assertEquals("محمد", lookup.single().name)
+                assertEquals(1L, lookup.single().occurrences)
                 assertEquals(originalSize, sourceFile.length())
                 assertEquals(listOf("numbers", "people"), SQLiteDatabase.openDatabase(
                     sourceFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY
@@ -285,4 +289,71 @@ class ExternalSqliteSourceRepositoryTests {
             sourceFile.delete()
         }
     }
+    @Test
+    fun manyToManyLookupUsesNativeIndexesAcrossAllThreeTables() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val sourceFile = File(context.cacheDir, "external-many-to-many-lookup.db")
+        sourceFile.delete()
+        try {
+            SQLiteDatabase.openOrCreateDatabase(sourceFile, null).use { db ->
+                db.execSQL("CREATE TABLE people(person_id INTEGER PRIMARY KEY, display_name TEXT NOT NULL)")
+                db.execSQL("CREATE TABLE numbers(number_id INTEGER PRIMARY KEY, phone TEXT NOT NULL)")
+                db.execSQL("CREATE TABLE person_number(person_ref INTEGER NOT NULL, number_ref INTEGER NOT NULL)")
+                db.execSQL("CREATE INDEX idx_numbers_phone ON numbers(phone)")
+                db.execSQL("CREATE INDEX idx_bridge_number ON person_number(number_ref)")
+                db.execSQL("CREATE INDEX idx_people_person ON people(person_id)")
+                db.execSQL("INSERT INTO people(person_id, display_name) VALUES(7, 'سالم')")
+                db.execSQL("INSERT INTO numbers(number_id, phone) VALUES(9, '771234567')")
+                db.execSQL("INSERT INTO person_number(person_ref, number_ref) VALUES(7, 9)")
+            }
+            val originalSize = sourceFile.length()
+            val room = Room.inMemoryDatabaseBuilder(context, DaleelDatabase::class.java)
+                .addCallback(DaleelDatabase.SEED_CALLBACK)
+                .build()
+            try {
+                val sourceId = room.externalSqliteSourceDao().insert(
+                    ExternalSqliteSourceEntity(
+                        displayName = "مصدر متعدد لمتعدد",
+                        filePath = sourceFile.absolutePath,
+                        contentHash = "many-to-many-lookup",
+                        fileSizeBytes = originalSize,
+                        tableName = "people",
+                        nameColumn = "display_name",
+                        phoneColumn = "phone"
+                    )
+                )
+                val repository = ExternalSqliteSourceRepository(
+                    context.contentResolver,
+                    room,
+                    context,
+                    File(context.cacheDir, "external-many-to-many-store").apply { mkdirs() }
+                )
+                repository.saveMappingConfig(
+                    sourceId,
+                    SqliteMappingConfig(
+                        joinMode = SqliteJoinMode.MANY_TO_MANY,
+                        namesTable = "people",
+                        nameColumn = "display_name",
+                        namesJoinKeyColumn = "person_id",
+                        phonesTable = "numbers",
+                        phoneColumns = listOf("phone"),
+                        phonesJoinKeyColumn = "number_id",
+                        bridgeTable = "person_number",
+                        bridgeToNamesColumn = "person_ref",
+                        bridgeToPhonesColumn = "number_ref"
+                    )
+                )
+                val lookup = repository.lookupEnabledExactPhone(listOf("771234567"))
+                assertEquals(1, lookup.size)
+                assertEquals("سالم", lookup.single().name)
+                assertEquals(1L, lookup.single().occurrences)
+                assertEquals(originalSize, sourceFile.length())
+            } finally {
+                room.close()
+            }
+        } finally {
+            sourceFile.delete()
+        }
+    }
+
 }
