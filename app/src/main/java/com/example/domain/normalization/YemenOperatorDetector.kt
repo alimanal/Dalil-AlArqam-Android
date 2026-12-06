@@ -117,5 +117,58 @@ object YemenOperatorDetector {
         return unknown()
     }
 
+    /**
+     * Identifies a carrier as soon as its distinguishing prefix has been typed.
+     * Unlike detect(), this intentionally accepts incomplete subscriber numbers.
+     * It is suitable for live search/dial input only; it never guesses from one digit.
+     */
+    fun detectPrefix(rawNumber: String): YemenNumberIdentity {
+        var digits = ArabicNormalizer.normalizeDigitsToAscii(rawNumber).filter { it.isDigit() }
+        if (digits.isBlank()) return unknown()
+
+        when {
+            digits.startsWith("00967") -> digits = digits.removePrefix("00967")
+            digits.startsWith("967") && digits.length >= 4 -> digits = digits.removePrefix("967")
+            digits.startsWith("0088216") -> digits = digits.removePrefix("00")
+            digits.startsWith("00") -> digits = digits.removePrefix("00")
+            digits.startsWith("0") && digits.length >= 3 -> digits = digits.removePrefix("0")
+        }
+
+        if (digits.startsWith("88216") && digits.length >= 5) {
+            return YemenNumberIdentity(
+                YemenOperator.THURAYA,
+                YemenLineType.SATELLITE,
+                evidence = YemenPrefixEvidence.ITU_E164_SHARED_CODE
+            )
+        }
+
+        if (digits.startsWith("101") && digits.length >= 3) {
+            return YemenNumberIdentity(
+                YemenOperator.TELEYEMEN_4G,
+                YemenLineType.FIXED_WIRELESS_4G,
+                evidence = YemenPrefixEvidence.LOCAL_REPORT
+            )
+        }
+
+        if (digits.length >= 2) {
+            val operator = when (digits.take(2)) {
+                "70" -> YemenOperator.Y_TELECOM
+                "71", "72" -> YemenOperator.SABAFON
+                "73" -> YemenOperator.YOU
+                "77", "78" -> YemenOperator.YEMEN_MOBILE
+                else -> null
+            }
+            if (operator != null) {
+                val evidence = if (digits.startsWith("78")) {
+                    YemenPrefixEvidence.OPERATOR_ANNOUNCEMENT
+                } else {
+                    YemenPrefixEvidence.ITU_NNP_2026
+                }
+                return YemenNumberIdentity(operator, YemenLineType.MOBILE, evidence = evidence)
+            }
+        }
+        return unknown()
+    }
+
     private fun unknown() = YemenNumberIdentity(YemenOperator.UNKNOWN, YemenLineType.UNKNOWN)
 }
