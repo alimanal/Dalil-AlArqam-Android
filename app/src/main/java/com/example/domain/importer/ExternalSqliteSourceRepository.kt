@@ -210,6 +210,17 @@ class ExternalSqliteSourceRepository(
             "يجب تحديد عمود رقم واحد على الأقل من جدول الأرقام."
         }
 
+        // Validate the source's own B-tree indexes before accepting a mapping. No index
+        // is ever created here: unsupported mappings are rejected rather than full-scanned.
+        config.phoneColumns.forEach { column ->
+            require(SqliteSourceSearchEngine.hasLeadingIndex(file, phoneTable, column, passphrase)) {
+                "عمود الرقم $column لا يملك فهرساً أصلياً مناسباً؛ لن ننشئ فهرساً مساعداً أو نفحص الجدول كاملاً."
+            }
+        }
+        require(SqliteSourceSearchEngine.hasLeadingIndex(file, config.namesTable, config.nameColumn, passphrase)) {
+            "عمود الاسم لا يملك فهرساً أصلياً للبحث بالبادئة."
+        }
+
         when (config.joinMode) {
             SqliteJoinMode.SINGLE_TABLE -> Unit
             SqliteJoinMode.ONE_TO_MANY -> {
@@ -219,6 +230,12 @@ class ExternalSqliteSourceRepository(
                     ?: throw IllegalArgumentException("حدد مفتاح الربط في جدول الأرقام.")
                 require(namesKey in namesColumns && phonesKey in phoneSchema) {
                     "أحد أعمدة الربط غير موجود."
+                }
+                require(SqliteSourceSearchEngine.hasLeadingIndex(file, config.namesTable, namesKey, passphrase)) {
+                    "مفتاح الربط في جدول الأسماء لا يملك فهرساً أصلياً."
+                }
+                require(SqliteSourceSearchEngine.hasLeadingIndex(file, phoneTable, phonesKey, passphrase)) {
+                    "مفتاح الربط في جدول الأرقام لا يملك فهرساً أصلياً."
                 }
             }
             SqliteJoinMode.MANY_TO_MANY -> {
@@ -238,6 +255,18 @@ class ExternalSqliteSourceRepository(
                     ?: throw IllegalArgumentException("حدد عمود الربط بجدول الأرقام.")
                 require(bridgeNamesKey in bridgeSchema && bridgePhonesKey in bridgeSchema) {
                     "أعمدة الربط الوسيط غير موجودة."
+                }
+                require(SqliteSourceSearchEngine.hasLeadingIndex(file, bridge, bridgeNamesKey, passphrase)) {
+                    "عمود الربط الوسيط بالأسماء لا يملك فهرساً أصلياً."
+                }
+                require(SqliteSourceSearchEngine.hasLeadingIndex(file, bridge, bridgePhonesKey, passphrase)) {
+                    "عمود الربط الوسيط بالأرقام لا يملك فهرساً أصلياً."
+                }
+                require(SqliteSourceSearchEngine.hasLeadingIndex(file, config.namesTable, namesKey, passphrase)) {
+                    "مفتاح جدول الأسماء لا يملك فهرساً أصلياً."
+                }
+                require(SqliteSourceSearchEngine.hasLeadingIndex(file, phoneTable, phonesKey, passphrase)) {
+                    "مفتاح جدول الأرقام لا يملك فهرساً أصلياً."
                 }
             }
         }
