@@ -37,8 +37,8 @@ interface ExternalSqliteMappingDao {
 
     /** Atomically replaces only the compatibility mapping; user-created mappings are preserved. */
     @Transaction
-    suspend fun replaceLegacyMapping(mapping: ExternalSqliteMappingEntity) {
+    suspend fun replaceLegacyMapping(mapping: ExternalSqliteMappingEntity): Long {
         deleteLegacyForSource(mapping.sourceId)
-        put(mapping)
+        return put(mapping)
     }
 }
