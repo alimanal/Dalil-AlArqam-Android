@@ -37,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.DaleelApplication
 import com.example.R
@@ -72,9 +73,6 @@ class CallerLockScreenActivity : ComponentActivity() {
 
         setContent {
             var lookup by remember { mutableStateOf<CallerLookupResult?>(null) }
-            val operatorIdentity = remember(phone) {
-                YemenOperatorDetector.detect(phone).takeIf { it.lineType != YemenLineType.UNKNOWN }
-            }
             LaunchedEffect(phone) {
                 lookup = app.container.searchEngine.lookupForCaller(
                     rawNumber = phone,
@@ -141,32 +139,8 @@ class CallerLockScreenActivity : ComponentActivity() {
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
 
-                                if (operatorIdentity != null) {
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
-                                        shape = MaterialTheme.shapes.medium
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            YemenOperatorLogo(operatorIdentity.operator)
-                                            Text(
-                                                text = "${operatorIdentity.operator.arabicName} • ${when (operatorIdentity.lineType) {
-                                                    YemenLineType.MOBILE -> "محمول"
-                                                    YemenLineType.FIXED_LANDLINE -> "هاتف ثابت"
-                                                    YemenLineType.FIXED_WIRELESS_4G -> "ثابت لاسلكي"
-                                                    YemenLineType.SATELLITE -> "اتصالات فضائية"
-                                                    YemenLineType.UNKNOWN -> ""
-                                                }} • حسب البادئة",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                        }
-                                    }
-                                }
+                                CallerOperatorBadge(phone)
+
                             }
                         }
 
@@ -225,5 +199,38 @@ class CallerLockScreenActivity : ComponentActivity() {
         const val EXTRA_PHONE = "extra_phone"
         const val EXTRA_DIRECTION = "extra_direction"
         const val EXTRA_SIM = "extra_sim"
+    }
+}
+
+
+@Composable
+internal fun CallerOperatorBadge(phone: String) {
+    val identity = remember(phone) {
+        YemenOperatorDetector.detect(phone).takeIf { it.lineType != YemenLineType.UNKNOWN }
+    } ?: return
+
+    Surface(
+        modifier = Modifier.testTag("caller_operator_badge"),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+        shape = MaterialTheme.shapes.medium
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            YemenOperatorLogo(identity.operator)
+            Text(
+                text = "${identity.operator.arabicName} • ${when (identity.lineType) {
+                    YemenLineType.MOBILE -> "محمول"
+                    YemenLineType.FIXED_LANDLINE -> "هاتف ثابت"
+                    YemenLineType.FIXED_WIRELESS_4G -> "ثابت لاسلكي"
+                    YemenLineType.SATELLITE -> "اتصالات فضائية"
+                    YemenLineType.UNKNOWN -> ""
+                }} • حسب البادئة",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
     }
 }
