@@ -735,33 +735,53 @@ object SqliteSourceSearchEngine {
         throw IllegalStateException("لا يوجد فهرس أصلي مناسب للعمود $columnName.")
     }
 
-    private fun isIntegerPrimaryKey(reader: Reader, tableName: String, columnName: String): Boolean =
+    /**
+     * Only a single-column INTEGER PRIMARY KEY on a rowid table aliases rowid.
+     * Composite primary keys and WITHOUT ROWID tables must use their real indexes.
+     */
+    private fun isIntegerPrimaryKey(reader: Reader, tableName: String, columnName: String): Boolean {
+        val createSql = reader.query(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name=? LIMIT 1",
+            arrayOf(tableName)
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0).orEmpty() else "" }
+        if (createSql.isEmpty() || createSql.contains("WITHOUT ROWID", ignoreCase = true)) return false
+
+        val primaryKeyColumns = mutableListOf<Pair<String, Int>>()
+        var targetType = ""
         reader.query("PRAGMA table_info(${quoteIdentifier(tableName)})", null).use { cursor ->
             val nameIndex = cursor.getColumnIndexOrThrow("name")
             val typeIndex = cursor.getColumnIndexOrThrow("type")
             val pkIndex = cursor.getColumnIndexOrThrow("pk")
-            var found = false
             while (cursor.moveToNext()) {
-                if (cursor.getString(nameIndex).equals(columnName, ignoreCase = true) &&
-                    cursor.getString(typeIndex).orEmpty().trim().equals("INTEGER", ignoreCase = true) &&
-                    cursor.getInt(pkIndex) == 1
-                ) {
-                    found = true
-                    break
+                val name = cursor.getString(nameIndex)
+                val pkOrder = cursor.getInt(pkIndex)
+                if (pkOrder > 0) primaryKeyColumns += name to pkOrder
+                if (name.equals(columnName, ignoreCase = true)) {
+                    targetType = cursor.getString(typeIndex).orEmpty().trim()
                 }
             }
-            found
         }
+        return primaryKeyColumns.size == 1 &&
+            primaryKeyColumns.single().first.equals(columnName, ignoreCase = true) &&
+            targetType.equals("INTEGER", ignoreCase = true)
+    }
 
+    /**
+     * Partial indexes are deliberately excluded: their WHERE predicate is unknown here,
+     * so they cannot guarantee coverage for arbitrary caller-ID searches.
+     * Expression indexes are also excluded because index_info reports a null column name.
+     */
     private fun findLeadingIndex(reader: Reader, tableName: String, columnName: String): String? {
         val indexes = mutableListOf<String>()
         reader.query("PRAGMA index_list(${quoteIdentifier(tableName)})", null).use { cursor ->
             val nameIndex = cursor.getColumnIndexOrThrow("name")
+            val partialIndex = cursor.getColumnIndex("partial")
             while (cursor.moveToNext()) {
                 val indexName = cursor.getString(nameIndex) ?: continue
+                if (partialIndex >= 0 && cursor.getInt(partialIndex) != 0) continue
                 reader.query("PRAGMA index_info(${quoteIdentifier(indexName)})", null).use { info ->
                     if (info.moveToFirst() &&
-                        info.getString(info.getColumnIndexOrThrow("name")).equals(columnName, ignoreCase = true)
+                        info.getString(info.getColumnIndexOrThrow("name"))?.equals(columnName, ignoreCase = true) == true
                     ) indexes += indexName
                 }
             }
