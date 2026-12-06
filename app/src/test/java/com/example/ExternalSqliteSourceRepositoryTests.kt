@@ -268,7 +268,7 @@ class ExternalSqliteSourceRepositoryTests {
                 assertEquals("numbers", mappings.single().phonesTable)
                 assertEquals(listOf("phone"), mappings.single().phoneColumns)
                 assertEquals(originalSize, sourceFile.length())
-                assertEquals(listOf("people", "numbers"), SQLiteDatabase.openDatabase(
+                assertEquals(listOf("numbers", "people"), SQLiteDatabase.openDatabase(
                     sourceFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY
                 ).use { db ->
                     db.rawQuery(
