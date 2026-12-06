@@ -130,6 +130,28 @@ interface InternalDirectoryDao {
     suspend fun findPhone(phoneKey: String): String?
 
     @Query("SELECT COUNT(*) FROM internal_directory_phones")
+    fun observeCompactPhoneCount(): kotlinx.coroutines.flow.Flow<Int>
+
+    @Query("""
+        SELECT
+            (SELECT COUNT(*) FROM internal_directory_names) +
+            (SELECT COUNT(*) FROM internal_directory_name_only)
+    """)
+    fun observeCompactRecordCount(): kotlinx.coroutines.flow.Flow<Int>
+
+    @Query("""
+        SELECT COUNT(*) FROM (
+            SELECT normalizedName FROM internal_directory_names
+            UNION
+            SELECT normalizedName FROM internal_directory_name_only
+        ) WHERE normalizedName != ''
+    """)
+    fun observeCompactDistinctNameCount(): kotlinx.coroutines.flow.Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM internal_directory_name_only")
+    fun observeCompactNameOnlyCount(): kotlinx.coroutines.flow.Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM internal_directory_phones")
     suspend fun countPhones(): Long
 
     @Query("SELECT COUNT(*) FROM internal_directory_names")
