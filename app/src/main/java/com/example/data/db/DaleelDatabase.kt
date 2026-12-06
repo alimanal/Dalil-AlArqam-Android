@@ -12,6 +12,7 @@ import com.example.data.db.dao.ExternalSqliteSourceDao
 import com.example.data.db.dao.ExternalSqliteMappingDao
 import com.example.data.db.dao.ImportSourceDao
 import com.example.data.db.dao.InternalDirectoryDao
+import com.example.data.db.dao.SmsArchiveDao
 import com.example.data.db.entity.AppMetaEntity
 import com.example.data.db.entity.CategoryEntity
 import com.example.data.db.entity.DirectoryEntryEntity
@@ -27,6 +28,9 @@ import com.example.data.db.entity.InternalDirectoryNameOnlyEntity
 import com.example.data.db.entity.InternalDirectoryOriginEntity
 import com.example.data.db.entity.InternalDirectoryNameFtsEntity
 import com.example.data.db.entity.InternalDirectoryNameOnlyFtsEntity
+import com.example.data.db.entity.SmsArchiveEntity
+import com.example.data.db.entity.SmsArchiveFileEntity
+import com.example.data.db.entity.SmsMessageEntity
 
 @Database(
     entities = [
@@ -44,9 +48,12 @@ import com.example.data.db.entity.InternalDirectoryNameOnlyFtsEntity
         InternalDirectoryOriginEntity::class,
         InternalDirectoryNameOnlyEntity::class,
         InternalDirectoryNameFtsEntity::class,
-        InternalDirectoryNameOnlyFtsEntity::class
+        InternalDirectoryNameOnlyFtsEntity::class,
+        SmsArchiveEntity::class,
+        SmsArchiveFileEntity::class,
+        SmsMessageEntity::class
     ],
-    version = 18,
+    version = 19,
     exportSchema = true
 )
 abstract class DaleelDatabase : RoomDatabase() {
@@ -58,6 +65,7 @@ abstract class DaleelDatabase : RoomDatabase() {
     abstract fun externalSqliteMappingDao(): ExternalSqliteMappingDao
     abstract fun appMetaDao(): AppMetaDao
     abstract fun internalDirectoryDao(): InternalDirectoryDao
+    abstract fun smsArchiveDao(): SmsArchiveDao
 
     companion object {
         const val DATABASE_NAME = "daleel_alarqam_encrypted.db"
@@ -421,6 +429,20 @@ abstract class DaleelDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_18_19 = object : Migration(18, 19) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS sms_archives (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, name TEXT NOT NULL, folderUri TEXT, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_sms_archives_name ON sms_archives(name)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS sms_archive_files (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, archiveId INTEGER NOT NULL, fileName TEXT NOT NULL, contentHash TEXT NOT NULL, importedAt INTEGER NOT NULL, totalRows INTEGER NOT NULL, importedRows INTEGER NOT NULL, excludedRows INTEGER NOT NULL, reviewRows INTEGER NOT NULL, status TEXT NOT NULL, FOREIGN KEY(archiveId) REFERENCES sms_archives(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_sms_archive_files_archiveId_importedAt ON sms_archive_files(archiveId, importedAt)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_sms_archive_files_archiveId_contentHash ON sms_archive_files(archiveId, contentHash)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS sms_messages (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, archiveId INTEGER NOT NULL, sourceFileId INTEGER NOT NULL, sheetName TEXT NOT NULL, rowNumber INTEGER NOT NULL, senderRaw TEXT NOT NULL, receiverRaw TEXT NOT NULL, senderNormalized TEXT NOT NULL, receiverNormalized TEXT NOT NULL, body TEXT NOT NULL, timestampMs INTEGER NOT NULL, importDecision TEXT NOT NULL, decisionReason TEXT NOT NULL, importedAt INTEGER NOT NULL, FOREIGN KEY(archiveId) REFERENCES sms_archives(id) ON UPDATE NO ACTION ON DELETE CASCADE, FOREIGN KEY(sourceFileId) REFERENCES sms_archive_files(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_sms_messages_archiveId_senderNormalized_timestampMs ON sms_messages(archiveId, senderNormalized, timestampMs)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_sms_messages_archiveId_receiverNormalized_timestampMs ON sms_messages(archiveId, receiverNormalized, timestampMs)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_sms_messages_sourceFileId_sheetName_rowNumber ON sms_messages(sourceFileId, sheetName, rowNumber)")
+            }
+        }
+
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -438,7 +460,8 @@ abstract class DaleelDatabase : RoomDatabase() {
             MIGRATION_14_15,
             MIGRATION_15_16,
             MIGRATION_16_17,
-            MIGRATION_17_18
+            MIGRATION_17_18,
+            MIGRATION_18_19
         )
 
         private fun createSqliteImportStagingTables(db: SupportSQLiteDatabase) {
