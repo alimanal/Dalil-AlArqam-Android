@@ -1,5 +1,6 @@
 package com.example.data.db.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -25,6 +26,7 @@ data class ExternalSqliteSourceEntity(
     val tableName: String,
     val nameColumn: String,
     val phoneColumn: String,
+    @ColumnInfo(defaultValue = "'[]'") val phoneColumnsJson: String = "[]",
     val encrypted: Boolean = false,
     val enabled: Boolean = true,
     val indexingState: String = "NOT_REQUIRED",
