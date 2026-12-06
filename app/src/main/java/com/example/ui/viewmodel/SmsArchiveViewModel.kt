@@ -91,9 +91,7 @@ data class SmsArchiveImportPreview(
     val fileName: String,
     val stagedFilePath: String,
     val contentHash: String,
-    val sheets: List<SmsSheetMappingDraft>,
-    val ownerNameSuggestion: String? = null,
-    val ownerPhoneSuggestion: String? = null
+    val sheets: List<SmsSheetMappingDraft>
 )
 
 data class SmsArchiveUiState(
@@ -274,7 +272,6 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         FileOutputStream(staged).use { output -> input.copyTo(output, 64 * 1024) }
                     } ?: throw IllegalArgumentException("تعذر فتح ملف Excel المحدد.")
                     val hash = sha256(staged)
-                    val ownerSuggestion = SmsArchiveFilenameParser.parse(name)
                     val drafts = SmsXlsxStreamingReader(staged, app.cacheDir).use { reader ->
                         val result = ArrayList<SmsSheetMappingDraft>()
                         for (sheet in reader.sheets()) {
@@ -297,14 +294,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         result
                     }
                     require(drafts.isNotEmpty()) { "لم يتم العثور على أوراق بيانات في الملف." }
-                    SmsArchiveImportPreview(
-                        fileName = name,
-                        stagedFilePath = staged.absolutePath,
-                        contentHash = hash,
-                        sheets = drafts,
-                        ownerNameSuggestion = ownerSuggestion.ownerName,
-                        ownerPhoneSuggestion = ownerSuggestion.ownerPhone
-                    )
+                    SmsArchiveImportPreview(name, staged.absolutePath, hash, drafts)
                 }
                 _state.update { it.copy(preview = preview, isInspectingFile = false, infoMessage = "تم تحليل الملف واكتشاف الأعمدة. راجع التعيين قبل الاستيراد.") }
             } catch (error: Exception) {

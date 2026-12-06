@@ -9,15 +9,21 @@ import java.util.Locale
 import java.util.TimeZone
 
 data class SmsColumnMapping(
-    val senderColumn: Int,
-    val receiverColumn: Int,
+    val senderColumn: Int? = null,
+    val receiverColumn: Int? = null,
     val bodyColumn: Int,
     val dateColumn: Int,
-    val timeColumn: Int? = null
+    val timeColumn: Int? = null,
+    val peerPhoneColumn: Int? = null,
+    val directionColumn: Int? = null,
+    val peerNameColumn: Int? = null,
+    val ownerPhone: String? = null
 ) {
     init {
-        require(listOf(senderColumn, receiverColumn, bodyColumn, dateColumn).all { it >= 0 })
-        require(timeColumn == null || timeColumn >= 0)
+        val direct = senderColumn != null && receiverColumn != null
+        val handsetDump = peerPhoneColumn != null && directionColumn != null && !ownerPhone.isNullOrBlank()
+        require(direct || handsetDump) { "حدد المرسل والمستقبل أو رقم الطرف الآخر والاتجاه ورقم صاحب الهاتف." }
+        require(listOfNotNull(senderColumn, receiverColumn, bodyColumn, dateColumn, timeColumn, peerPhoneColumn, directionColumn, peerNameColumn).all { it >= 0 })
     }
 }
 
@@ -52,41 +58,35 @@ object SmsImportPipeline {
     ): SmsRowImportResult {
         fun cell(index: Int): String = row.cells.getOrNull(index)?.trim().orEmpty()
 
-        val sender = cell(mapping.senderColumn)
-        val receiver = cell(mapping.receiverColumn)
         val body = cell(mapping.bodyColumn)
-        if (sender.isBlank() || receiver.isBlank()) {
-            return SmsRowImportResult(null, false, false, null, "رقم المرسل أو المستقبل فارغ.")
+        if (body.isBlank()) return SmsRowImportResult(null, false, false, null, "نص الرسالة فارغ.")
+        val peerName = mapping.peerNameColumn?.let(::cell).orEmpty()
+        val sender: String
+        val receiver: String
+        if (mapping.peerPhoneColumn != null && mapping.directionColumn != null) {
+            val ownerRaw = mapping.ownerPhone.orEmpty().trim()
+            val peerRaw = cell(mapping.peerPhoneColumn)
+            val owner = PhoneNormalizer.normalize(ownerRaw, "YE")
+            val peer = PhoneNormalizer.normalize(peerRaw, "YE")
+            if (!owner.isValid || !owner.isYemeni || !peer.isValid || !peer.isYemeni) {
+                return SmsRowImportResult(null, false, false, "INVALID_HANDSET_OR_PEER_PHONE", "رقم صاحب الهاتف أو الطرف الآخر ليس جوالاً يمنياً صالحاً.")
+            }
+            when (ArabicNormalizer.normalize(cell(mapping.directionColumn)).lowercase(Locale.ROOT)) {
+                "inbox", "incoming", "received", "receive", "وارد", "استلام" -> { sender = peerRaw; receiver = ownerRaw }
+                "sent", "outbox", "outgoing", "ارسال", "إرسال", "صادر" -> { sender = ownerRaw; receiver = peerRaw }
+                else -> return SmsRowImportResult(null, false, false, "UNKNOWN_MESSAGE_DIRECTION", "قيمة اتجاه الرسالة غير معروفة؛ لم يتم تخمين اتجاهها.")
+            }
+        } else {
+            sender = mapping.senderColumn?.let(::cell).orEmpty()
+            receiver = mapping.receiverColumn?.let(::cell).orEmpty()
         }
-        if (body.isBlank()) {
-            return SmsRowImportResult(null, false, false, null, "نص الرسالة فارغ.")
-        }
-
-        // Filter first: a carrier sender ID such as YOU or SabaFon is not a phone number,
-        // and must be counted as excluded rather than rejected as an invalid phone endpoint.
-        val decision = SmsImportFilter.classify(
-            SmsImportFilter.Message(sender = sender, receiver = receiver, body = body),
-            filterSettings
-        )
-        if (!decision.shouldImport) {
-            return SmsRowImportResult(
-                message = null,
-                excluded = true,
-                needsReview = false,
-                reason = decision.reason.name
-            )
-        }
-
+        if (sender.isBlank() || receiver.isBlank()) return SmsRowImportResult(null, false, false, null, "رقم المرسل أو المستقبل فارغ.")
+        val decision = SmsImportFilter.classify(SmsImportFilter.Message(sender, receiver, body), filterSettings)
+        if (!decision.shouldImport) return SmsRowImportResult(null, true, false, decision.reason.name)
         val senderPhone = PhoneNormalizer.normalize(sender, "YE")
         val receiverPhone = PhoneNormalizer.normalize(receiver, "YE")
-        if (!senderPhone.isValid || !receiverPhone.isValid) {
-            return SmsRowImportResult(
-                null,
-                false,
-                decision.decision == SmsImportFilter.Decision.REVIEW,
-                decision.reason.name,
-                "تعذر التحقق من رقم المرسل أو المستقبل."
-            )
+        if (!senderPhone.isValid || !receiverPhone.isValid || !senderPhone.isYemeni || !receiverPhone.isYemeni) {
+            return SmsRowImportResult(null, false, decision.decision == SmsImportFilter.Decision.REVIEW, decision.reason.name, "يجب أن يكون طرفا الرسالة رقمي جوال يمنيين.")
         }
 
         val timestamp = parseTimestamp(
@@ -115,7 +115,8 @@ object SmsImportPipeline {
                 timestampMs = timestamp,
                 importDecision = decision.decision.name,
                 decisionReason = decision.reason.name,
-                importedAt = importedAt
+                importedAt = importedAt,
+                peerNameRaw = peerName
             ),
             excluded = false,
             needsReview = decision.decision == SmsImportFilter.Decision.REVIEW,
@@ -128,8 +129,11 @@ object SmsImportPipeline {
         timeValue: String = "",
         timeZone: TimeZone = TimeZone.getDefault()
     ): Long? {
-        val date = ArabicNormalizer.normalizeDigitsToAscii(dateValue.trim())
+        var date = ArabicNormalizer.normalizeDigitsToAscii(dateValue.trim())
         if (date.isEmpty()) return null
+        // SMS Backup: "الأحد ٣١/١٠/٢٠٢١ at ٠٩:٥٩:٣٥ ص".
+        date = date.replace(Regex("""^\s*[\p{L}]+\s+"""), "")
+        date = date.replace(Regex("""\s+at\s+""", RegexOption.IGNORE_CASE), " ").trim()
         val time = normalizeArabicTime(ArabicNormalizer.normalizeDigitsToAscii(timeValue.trim()))
 
         // Excel's 1900 date system stores dates as day fractions. The 1899-12-30
@@ -190,6 +194,7 @@ object SmsImportPipeline {
         "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy/MM/dd HH:mm:ss", "yyyy/MM/dd HH:mm",
         "dd/MM/yyyy HH:mm:ss", "dd/MM/yyyy HH:mm", "d/M/yyyy H:mm", "dd-MM-yyyy HH:mm:ss",
         "dd-MM-yyyy HH:mm", "MM/dd/yyyy HH:mm:ss", "MM/dd/yyyy HH:mm",
+        "dd/MM/yyyy h:mm:ss a", "d/M/yyyy h:mm:ss a", "MM/dd/yyyy h:mm:ss a",
         "dd/MM/yyyy h:mm a", "MM/dd/yyyy h:mm a", "yyyy-MM-dd h:mm a"
     )
 
