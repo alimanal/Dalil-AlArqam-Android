@@ -324,53 +324,36 @@ class DaleelIntegrationRobolectricTests {
     }
 
     @Test
-    fun `cancelled streaming sqlite import rolls back rows and source metadata`() = runBlocking {
-        val sourceFile = tempFolder.newFile("cancelled_streaming_import.db")
+    fun `retired sqlite row conversion is rejected without changing internal directory`() = runBlocking {
+        val sourceFile = tempFolder.newFile("external-only.db")
         SQLiteDatabase.openOrCreateDatabase(sourceFile, null).use { external ->
+            external.execSQL("CREATE TABLE contacts (name TEXT, phone TEXT)")
+            external.execSQL("CREATE INDEX idx_contacts_phone ON contacts(phone)")
             external.execSQL(
-                "CREATE TABLE contacts (id INTEGER PRIMARY KEY, full_name TEXT NOT NULL, phone_number TEXT NOT NULL)"
+                "INSERT INTO contacts(name, phone) VALUES (?, ?)",
+                arrayOf("جهة خارجية", "777123456")
             )
-            val insert = external.compileStatement(
-                "INSERT INTO contacts(id, full_name, phone_number) VALUES (?, ?, ?)"
-            )
-            external.beginTransaction()
-            try {
-                for (index in 1..5_000) {
-                    insert.clearBindings()
-                    insert.bindLong(1, index.toLong())
-                    insert.bindString(2, "جهة اختبار $index")
-                    insert.bindString(3, "777" + index.toString().padStart(6, '0'))
-                    insert.executeInsert()
-                }
-                external.setTransactionSuccessful()
-            } finally {
-                insert.close()
-                external.endTransaction()
-            }
         }
-
         val tables = SqliteDbImporter.inspectDatabase(sourceFile)
         val mapping = requireNotNull(SqliteDbImporter.autoSuggestMapping(tables))
-        val cancelFlag = AtomicBoolean(false)
-        var cancellationObserved = false
+        var rejected = false
         try {
             importEngine.commitStreamingSqliteImport(
-                fileName = "cancelled_streaming_import.db",
-                fileUriHash = "cancelled-streaming-uri",
+                fileName = sourceFile.name,
+                fileUriHash = "external-only-uri",
                 contentHash = ImportEngine.sha256(sourceFile),
                 sourceFile = sourceFile,
                 tables = tables,
-                config = mapping,
-                cancelFlag = cancelFlag,
-                onProgress = { _, _ -> cancelFlag.set(true) }
+                config = mapping
             )
-        } catch (_: java.util.concurrent.CancellationException) {
-            cancellationObserved = true
+        } catch (expected: UnsupportedOperationException) {
+            rejected = expected.message?.contains("مصادر خارجية مستقلة") == true
         }
-
-        assertTrue("Streaming import should report cancellation", cancellationObserved)
-        assertTrue("No streamed rows may remain after rollback", db.directoryDao().getAllEntriesSync().isEmpty())
-        assertTrue("The import-source row must roll back with the imported data", db.importSourceDao().getAllSync().isEmpty())
+        assertTrue("SQLite-to-internal conversion must remain disabled", rejected)
+        assertTrue("External SQLite rows must never be copied into the internal directory",
+            db.directoryDao().getAllEntriesSync().isEmpty())
+        assertTrue("Rejected conversion must not create an internal import source",
+            db.importSourceDao().getAllSync().isEmpty())
     }
 
     @Test
@@ -583,78 +566,6 @@ class DaleelIntegrationRobolectricTests {
     }
 
     @Test
-    fun sqliteStreamingImportResumesFromCommittedBatchWithoutPublishingPartialRows() = runBlocking {
-        val sourceFile = tempFolder.newFile("resumable_contacts.db")
-        val expectedRecords = 4_097
-        SQLiteDatabase.openOrCreateDatabase(sourceFile, null).use { external ->
-            external.execSQL(
-                "CREATE TABLE contacts (id INTEGER PRIMARY KEY AUTOINCREMENT, full_name TEXT NOT NULL, phone_number TEXT NOT NULL)"
-            )
-            val insert = external.compileStatement(
-                "INSERT INTO contacts (full_name, phone_number) VALUES (?, ?)"
-            )
-            external.beginTransaction()
-            try {
-                for (index in 1..expectedRecords) {
-                    insert.clearBindings()
-                    insert.bindString(1, "جهة استئناف $index")
-                    insert.bindString(2, "777${200000 + index}")
-                    insert.executeInsert()
-                }
-                external.setTransactionSuccessful()
-            } finally {
-                insert.close()
-                external.endTransaction()
-            }
-        }
-
-        val tables = SqliteDbImporter.inspectDatabase(sourceFile)
-        val mapping = requireNotNull(SqliteDbImporter.autoSuggestMapping(tables))
-        val cancelAfterFirstPersistedBatch = AtomicBoolean(false)
-        var interrupted = false
-        try {
-            importEngine.commitStreamingSqliteImport(
-                fileName = "resumable_contacts.db",
-                fileUriHash = "resumable-uri",
-                contentHash = ImportEngine.sha256(sourceFile),
-                sourceFile = sourceFile,
-                tables = tables,
-                config = mapping,
-                expectedTotal = expectedRecords,
-                cancelFlag = cancelAfterFirstPersistedBatch,
-                importTaskId = "resumable-sqlite-worker-task",
-                onProgress = { done, _ ->
-                    if (done >= 2_048) cancelAfterFirstPersistedBatch.set(true)
-                }
-            )
-        } catch (_: CancellationException) {
-            interrupted = true
-        }
-
-        assertTrue("The first run should be interrupted after a committed staging batch", interrupted)
-        assertTrue(db.directoryDao().getAllEntriesSync().isEmpty())
-        assertTrue(db.importSourceDao().getAllSync().isEmpty())
-
-        val resumed = importEngine.commitStreamingSqliteImport(
-            fileName = "resumable_contacts.db",
-            fileUriHash = "resumable-uri",
-            contentHash = ImportEngine.sha256(sourceFile),
-            sourceFile = sourceFile,
-            tables = tables,
-            config = mapping,
-            expectedTotal = expectedRecords,
-            importTaskId = "resumable-sqlite-worker-task"
-        )
-
-        assertEquals(expectedRecords, resumed.insertedCount)
-        val published = db.directoryDao().getEntriesForSourceSync(resumed.sourceId)
-        assertEquals(expectedRecords, published.size)
-        assertEquals("جهة استئناف 1", published.minBy { it.rowNumber }.rawName)
-        assertEquals("جهة استئناف $expectedRecords", published.maxBy { it.rowNumber }.rawName)
-        assertEquals(1, db.importSourceDao().getAllSync().size)
-    }
-
-    @Test
     fun `storage estimate sums the widest sample from every selected phone column`() {
         val table = SqliteTableInfo(
             name = "contacts",
@@ -690,176 +601,6 @@ class DaleelIntegrationRobolectricTests {
             )
         )
         assertFalse(ImportWorker.isStorageExhaustion(IllegalStateException("database schema mismatch")))
-    }
-
-    @Test
-    fun sqliteStreamingPathUsesBoundedBatchesAndImportsAllRows() = runBlocking {
-        val sourceFile = tempFolder.newFile("streamed_contacts.db")
-        val expectedRecords = 10_000
-
-        SQLiteDatabase.openOrCreateDatabase(sourceFile, null).use { external ->
-            external.execSQL(
-                "CREATE TABLE contacts (id INTEGER PRIMARY KEY AUTOINCREMENT, full_name TEXT NOT NULL, phone_number TEXT NOT NULL)"
-            )
-            val insert = external.compileStatement(
-                "INSERT INTO contacts (full_name, phone_number) VALUES (?, ?)"
-            )
-            external.beginTransaction()
-            try {
-                for (index in 1..expectedRecords) {
-                    insert.clearBindings()
-                    insert.bindString(1, "جهة اتصال $index")
-                    insert.bindString(2, "777${100000 + index}")
-                    insert.executeInsert()
-                }
-                external.setTransactionSuccessful()
-            } finally {
-                insert.close()
-                external.endTransaction()
-            }
-        }
-
-        val tables = SqliteDbImporter.inspectDatabase(sourceFile)
-        val mapping = requireNotNull(SqliteDbImporter.autoSuggestMapping(tables))
-
-        var streamedCount = 0
-        var largestBatch = 0
-        var batchCount = 0
-        val readerCount = SqliteDbImporter.forEachCandidateBatch(
-            file = sourceFile,
-            tables = tables,
-            config = mapping,
-            batchSize = 73
-        ) { batch ->
-            streamedCount += batch.size
-            largestBatch = maxOf(largestBatch, batch.size)
-            batchCount++
-        }
-
-        assertEquals(expectedRecords, streamedCount)
-        assertEquals(expectedRecords, readerCount)
-        assertTrue("A batch exceeded the configured bound: $largestBatch", largestBatch <= 73)
-        assertTrue("The fixture should require multiple batches", batchCount > 1)
-
-        val preview = importEngine.buildStreamingSqlitePreview(
-            fileName = "streamed_contacts.db",
-            fileUriHash = "streamed-uri",
-            file = sourceFile,
-            tables = tables,
-            config = mapping
-        )
-        assertEquals(expectedRecords, preview.totalDetectedRecords)
-        assertEquals(-1, preview.duplicateRecordsCount)
-
-        val importStages = mutableListOf<String>()
-        val importStartedAt = System.nanoTime()
-        val result = importEngine.commitStreamingSqliteImport(
-            fileName = "streamed_contacts.db",
-            fileUriHash = "streamed-uri",
-            contentHash = ImportEngine.sha256(sourceFile),
-            sourceFile = sourceFile,
-            tables = tables,
-            config = mapping,
-            expectedTotal = expectedRecords,
-            onStage = { importStages += it },
-            importTaskId = "test-sqlite-worker-task"
-        )
-        assertTrue(importStages.any { it.contains("إعادة بناء فهارس البحث") })
-        assertEquals("اكتمل الاستيراد بنجاح.", importStages.last())
-        val importElapsedMs = (System.nanoTime() - importStartedAt) / 1_000_000L
-        val throughput = (expectedRecords * 1000L) / importElapsedMs.coerceAtLeast(1L)
-        println("SQLITE_IMPORT_BENCHMARK records=$expectedRecords elapsedMs=$importElapsedMs recordsPerSecond=$throughput")
-        assertEquals(expectedRecords, result.insertedCount)
-        // Simulate process death after Room commits but before WorkManager records success.
-        val retryResult = importEngine.commitStreamingSqliteImport(
-            fileName = "streamed_contacts.db",
-            fileUriHash = "streamed-uri",
-            contentHash = ImportEngine.sha256(sourceFile),
-            sourceFile = sourceFile,
-            tables = tables,
-            config = mapping,
-            expectedTotal = expectedRecords,
-            importTaskId = "test-sqlite-worker-task"
-        )
-        assertEquals(result.sourceId, retryResult.sourceId)
-        assertEquals(result.insertedCount, retryResult.insertedCount)
-        val importedRows = db.directoryDao().getEntriesForSourceSync(result.sourceId)
-        assertEquals(expectedRecords, importedRows.size)
-        // 10,000 is not divisible by the 48-row SQL statement size: the final
-        // partial statement must also be rebound and executed without stale values.
-        assertEquals(16, expectedRecords % 48)
-        val firstRow = importedRows.single { it.rowNumber == 1 }
-        val lastRow = importedRows.single { it.rowNumber == expectedRecords }
-        assertEquals("جهة اتصال 1", firstRow.rawName)
-        assertEquals("777100001", firstRow.rawPhone)
-        assertEquals("جهة اتصال $expectedRecords", lastRow.rawName)
-        assertEquals("777110000", lastRow.rawPhone)
-        assertEquals(1, db.importSourceDao().getAllSync().size)
-    }
-
-    @Test
-    fun `sqlite import preserves source text exactly and rebuilds search indexes`() = runBlocking {
-        val sourceFile = tempFolder.newFile("raw_values.db")
-        val originalName = "  أَحْمَد   علي  "
-        val originalPhone = " ٠٧٧٧١٢٣٤٥٦ "
-
-        SQLiteDatabase.openOrCreateDatabase(sourceFile, null).use { external ->
-            external.execSQL(
-                "CREATE TABLE contacts (id INTEGER PRIMARY KEY, full_name TEXT, phone_number TEXT)"
-            )
-            external.execSQL(
-                "INSERT INTO contacts (id, full_name, phone_number) VALUES (1, ?, ?)",
-                arrayOf(originalName, originalPhone)
-            )
-        }
-
-        val tables = SqliteDbImporter.inspectDatabase(sourceFile)
-        val mapping = com.example.domain.importer.SqliteMappingConfig(
-            joinMode = SqliteJoinMode.SINGLE_TABLE,
-            namesTable = "contacts",
-            nameColumn = "full_name",
-            phonesTable = "contacts",
-            phoneColumns = listOf("phone_number")
-        )
-
-        val result = importEngine.commitStreamingSqliteImport(
-            fileName = "raw_values.db",
-            fileUriHash = "raw-values-uri",
-            contentHash = ImportEngine.sha256(sourceFile),
-            sourceFile = sourceFile,
-            tables = tables,
-            config = mapping
-        )
-
-        assertEquals(1, result.insertedCount)
-        val imported = db.directoryDao().getEntriesForSourceSync(result.sourceId).single()
-        assertEquals("The imported raw name must not be trimmed or normalized", originalName, imported.rawName)
-        assertEquals("The imported raw phone must preserve Arabic digits and spaces", originalPhone, imported.rawPhone)
-        assertEquals("phone_number", imported.sourceColumnName)
-        assertEquals(
-            "Fingerprint must remain byte-for-byte compatible with the legacy pipe-delimited UTF-8 input",
-            "0eb4eda9294018439bde6d727d3162c28027e74fb7d71e2a25d7904063731069",
-            imported.recordFingerprint
-        )
-        assertEquals("احمد علي", imported.normalizedName)
-        assertEquals("+967777123456", imported.normalizedPhone)
-
-        val writable = db.openHelper.writableDatabase
-        writable.query(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND tbl_name='directory_entries' AND sql IS NOT NULL"
-        ).use { cursor ->
-            assertTrue("Room indexes must be restored after bulk import", cursor.moveToFirst() && cursor.getInt(0) > 0)
-        }
-        writable.query(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND tbl_name='directory_entries' AND name LIKE 'room_fts_content_sync_directory_entries_fts_%'"
-        ).use { cursor ->
-            assertTrue("Room FTS triggers must be restored after bulk import", cursor.moveToFirst() && cursor.getInt(0) > 0)
-        }
-
-        val search = searchEngine.search("احمد")
-        assertTrue("FTS must find rows after the one-time rebuild", search.individualResults.any {
-            it.details.entry.rawName == originalName
-        })
     }
 
     @Test
