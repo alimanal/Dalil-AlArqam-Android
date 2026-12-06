@@ -66,9 +66,16 @@ class ImportEngine(
                     rowPhones.map { it.second },
                     defaultRegion
                 )
-                val retainedPhoneValues = distinctRowPhones.iterator()
+                val retainedCounts = distinctRowPhones.groupingBy { it }.eachCount().toMutableMap()
                 val phoneValues = rowPhones.filter { (_, rawPhone) ->
-                    retainedPhoneValues.hasNext().also { retainedPhoneValues.next() }
+                    val remaining = retainedCounts[rawPhone] ?: 0
+                    if (remaining <= 0) {
+                        false
+                    } else {
+                        if (remaining == 1) retainedCounts.remove(rawPhone)
+                        else retainedCounts[rawPhone] = remaining - 1
+                        true
+                    }
                 }
 
                 if (phoneValues.isEmpty()) {
