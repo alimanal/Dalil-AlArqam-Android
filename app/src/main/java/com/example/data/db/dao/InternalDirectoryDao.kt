@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import com.example.data.db.entity.InternalDirectoryNameEntity
 import com.example.data.db.entity.InternalDirectoryNameOnlyEntity
 import com.example.data.db.entity.InternalDirectoryOriginEntity
@@ -60,6 +61,48 @@ interface InternalDirectoryDao {
 
     @Query("SELECT COUNT(*) FROM internal_directory_name_only")
     suspend fun countNameOnly(): Long
+
+    @Transaction
+    suspend fun addPhoneName(
+        sourceId: Long,
+        phoneKey: String,
+        nationalDigits: String,
+        countryCode: String,
+        isValid: Boolean,
+        rawName: String,
+        normalizedName: String,
+        condensedName: String,
+        createdAt: Long
+    ) {
+        val exactName = rawName.trim()
+        if (phoneKey.isBlank() || exactName.isEmpty()) return
+        insertPhone(InternalDirectoryPhoneEntity(phoneKey, nationalDigits, countryCode, isValid, createdAt))
+        insertName(InternalDirectoryNameEntity(
+            phoneKey = phoneKey,
+            rawName = exactName,
+            normalizedName = normalizedName,
+            condensedName = condensedName
+        ))
+        val nameId = findNameId(phoneKey, exactName) ?: return
+        insertOrigin(InternalDirectoryOriginEntity(sourceId = sourceId, nameId = nameId))
+    }
+
+    @Transaction
+    suspend fun addNameWithoutPhone(
+        sourceId: Long,
+        rawName: String,
+        normalizedName: String,
+        condensedName: String
+    ) {
+        val exactName = rawName.trim()
+        if (exactName.isEmpty()) return
+        insertNameOnly(InternalDirectoryNameOnlyEntity(
+            sourceId = sourceId,
+            rawName = exactName,
+            normalizedName = normalizedName,
+            condensedName = condensedName
+        ))
+    }
 
     @Query("DELETE FROM internal_directory_origins WHERE sourceId = :sourceId")
     suspend fun deleteOriginsForSource(sourceId: Long)
