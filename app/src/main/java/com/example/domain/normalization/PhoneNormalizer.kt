@@ -28,7 +28,7 @@ data class NormalizedPhoneResult(
 object PhoneNormalizer {
 
     private val phoneUtil: PhoneNumberUtil by lazy { PhoneNumberUtil.getInstance() }
-    private val YEMEN_MOBILE_PREFIXES = setOf("70", "71", "72", "73", "77")
+    private val YEMEN_MOBILE_PREFIXES = setOf("70", "71", "72", "73", "77", "78")
     private val YEMEN_LANDLINE_PREFIXES = setOf("01", "02", "03", "04", "05", "06", "07")
     private val STRIP_FORMATTING_REGEX = Regex("[\\s\\p{Z}\\-‐‑‒–—―()./\\u200E\\u200F\\u202A-\\u202E]")
 
@@ -185,8 +185,26 @@ object PhoneNormalizer {
             )
         }
 
-        // Fixed services: NSN is normally 7 digits; Sana'a includes an 8-digit
-        // range beginning 175. Do not apply mobile length/prefix rules to fixed lines.
+        // TeleYemen Yemen-4G fixed-wireless modem numbers are reported in the
+        // northern market as 9-digit NSNs beginning 101. They are not ordinary
+        // mobile SIM numbers and must not be confused with MCC/MNC 421-10.
+        val isYemen4gFixedWireless = nsn.length == 9 && nsn.startsWith("101")
+        if (isYemen4gFixedWireless) {
+            return NormalizedPhoneResult(
+                rawPhone = raw,
+                normalizedPhone = "+967$nsn",
+                nationalDigits = nsn,
+                countryCode = "YE",
+                isYemeni = true,
+                isInternational = false,
+                isValid = true,
+                hasPhone = true,
+                validationStatus = PhoneValidationStatus.VALID
+            )
+        }
+
+        // Conventional fixed services: NSN is normally 7 digits; Sana'a includes
+        // an 8-digit range beginning 175. Do not apply mobile rules to fixed lines.
         val isYemeniFixed = when {
             nsn.length == 7 -> nsn.firstOrNull() in '1'..'7'
             nsn.length == 8 -> nsn.startsWith("175")
