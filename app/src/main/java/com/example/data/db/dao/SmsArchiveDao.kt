@@ -1,0 +1,131 @@
+package com.example.data.db.dao
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import com.example.data.db.entity.SmsArchiveEntity
+import com.example.data.db.entity.SmsArchiveFileEntity
+import com.example.data.db.entity.SmsMessageEntity
+import kotlinx.coroutines.flow.Flow
+
+data class SmsArchiveOverview(
+    val id: Long,
+    val name: String,
+    val folderUri: String?,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val fileCount: Int,
+    val messageCount: Long
+)
+
+data class SmsConversationSummary(
+    val peerPhone: String,
+    val lastTimestamp: Long,
+    val messageCount: Long,
+    val lastMessageBody: String
+)
+
+@Dao
+interface SmsArchiveDao {
+
+    @Query("""
+        SELECT a.id, a.name, a.folderUri, a.createdAt, a.updatedAt,
+               (SELECT COUNT(*) FROM sms_archive_files f WHERE f.archiveId = a.id) AS fileCount,
+               (SELECT COUNT(*) FROM sms_messages m WHERE m.archiveId = a.id) AS messageCount
+        FROM sms_archives a
+        ORDER BY a.updatedAt DESC, a.id DESC
+    """)
+    fun observeArchives(): Flow<List<SmsArchiveOverview>>
+
+    @Query("SELECT * FROM sms_archives WHERE id = :archiveId LIMIT 1")
+    suspend fun getArchive(archiveId: Long): SmsArchiveEntity?
+
+    @Query("SELECT * FROM sms_archives WHERE folderUri = :folderUri LIMIT 1")
+    suspend fun findArchiveByFolderUri(folderUri: String): SmsArchiveEntity?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertArchive(archive: SmsArchiveEntity): Long
+
+    @Query("UPDATE sms_archives SET updatedAt = :updatedAt WHERE id = :archiveId")
+    suspend fun touchArchive(archiveId: Long, updatedAt: Long)
+
+    @Query("DELETE FROM sms_archives WHERE id = :archiveId")
+    suspend fun deleteArchive(archiveId: Long)
+
+    @Query("SELECT * FROM sms_archive_files WHERE archiveId = :archiveId ORDER BY importedAt DESC, id DESC")
+    fun observeFiles(archiveId: Long): Flow<List<SmsArchiveFileEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertArchiveFile(file: SmsArchiveFileEntity): Long
+
+    @Query("""
+        UPDATE sms_archive_files
+        SET totalRows = :totalRows, importedRows = :importedRows,
+            excludedRows = :excludedRows, reviewRows = :reviewRows, status = :status
+        WHERE id = :fileId
+    """)
+    suspend fun updateFileStats(
+        fileId: Long,
+        totalRows: Long,
+        importedRows: Long,
+        excludedRows: Long,
+        reviewRows: Long,
+        status: String
+    )
+
+    /** No DISTINCT/REPLACE: repeated source rows are deliberately retained as separate messages. */
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertMessages(messages: List<SmsMessageEntity>): List<Long>
+
+    @Query("""
+        WITH matching AS (
+            SELECT
+                CASE WHEN senderNormalized = :lookupPhone
+                     THEN receiverNormalized ELSE senderNormalized END AS peerPhone,
+                timestampMs, body, id
+            FROM sms_messages
+            WHERE archiveId = :archiveId
+              AND (senderNormalized = :lookupPhone OR receiverNormalized = :lookupPhone)
+        )
+        SELECT m.peerPhone AS peerPhone,
+               MAX(m.timestampMs) AS lastTimestamp,
+               COUNT(*) AS messageCount,
+               (SELECT latest.body FROM matching latest
+                WHERE latest.peerPhone = m.peerPhone
+                ORDER BY latest.timestampMs DESC, latest.id DESC LIMIT 1) AS lastMessageBody
+        FROM matching m
+        WHERE m.peerPhone != ''
+        GROUP BY m.peerPhone
+        ORDER BY lastTimestamp DESC, m.peerPhone
+    """)
+    suspend fun findConversations(archiveId: Long, lookupPhone: String): List<SmsConversationSummary>
+
+    @Query("""
+        SELECT * FROM sms_messages
+        WHERE archiveId = :archiveId
+          AND (
+              (senderNormalized = :lookupPhone AND receiverNormalized = :peerPhone)
+              OR (senderNormalized = :peerPhone AND receiverNormalized = :lookupPhone)
+          )
+        ORDER BY timestampMs ASC, id ASC
+        LIMIT :limit OFFSET :offset
+    """)
+    suspend fun getConversationMessages(
+        archiveId: Long,
+        lookupPhone: String,
+        peerPhone: String,
+        limit: Int = 500,
+        offset: Int = 0
+    ): List<SmsMessageEntity>
+
+    @Query("""
+        SELECT COUNT(*) FROM sms_messages
+        WHERE archiveId = :archiveId
+          AND (senderNormalized = :lookupPhone OR receiverNormalized = :lookupPhone)
+    """)
+    suspend fun countMessagesForPhone(archiveId: Long, lookupPhone: String): Long
+
+    @Query("SELECT COUNT(*) FROM sms_messages WHERE archiveId = :archiveId")
+    suspend fun countArchiveMessages(archiveId: Long): Long
+}
