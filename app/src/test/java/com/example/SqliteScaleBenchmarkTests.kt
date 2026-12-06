@@ -89,7 +89,7 @@ class SqliteScaleBenchmarkTests {
                         arrayOf(TARGET_PHONE)
                     ).use { cursor ->
                         buildString {
-                            while (cursor.moveToNext()) append(cursor.getString(3)).append('\\n')
+                            while (cursor.moveToNext()) append(cursor.getString(3)).append('\n')
                         }
                     }
                     assertTrue(
