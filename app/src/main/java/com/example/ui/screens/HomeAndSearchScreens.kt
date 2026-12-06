@@ -438,7 +438,7 @@ fun SearchScreen(
     var groupedMode by remember { mutableStateOf(true) }
     val detectedNetwork = remember(query) {
         if (PhoneNormalizer.looksLikePhoneQuery(query)) {
-            YemenOperatorDetector.detect(query).takeIf { it.lineType != YemenLineType.UNKNOWN }
+            YemenOperatorDetector.detectPrefix(query).takeIf { it.lineType != YemenLineType.UNKNOWN }
         } else {
             null
         }
