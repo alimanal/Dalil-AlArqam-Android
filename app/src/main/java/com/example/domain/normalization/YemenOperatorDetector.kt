@@ -49,7 +49,7 @@ object YemenOperatorDetector {
         when {
             digits.startsWith("00967") -> digits = digits.removePrefix("00967")
             digits.startsWith("967") && digits.length >= 10 -> digits = digits.removePrefix("967")
-            digits.startsWith("0") && digits.length == 10 -> digits = digits.removePrefix("0")
+            digits.startsWith("0") && digits.length in 8..10 -> digits = digits.removePrefix("0")
         }
 
         // Yemen-4G / TeleYemen fixed-wireless subscriber numbers are reported
