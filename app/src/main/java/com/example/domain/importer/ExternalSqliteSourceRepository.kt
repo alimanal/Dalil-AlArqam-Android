@@ -232,8 +232,11 @@ class ExternalSqliteSourceRepository(
                 require(namesKey in namesColumns && phonesKey in phoneSchema) {
                     "أحد أعمدة الربط في الجداول الأساسية غير موجود."
                 }
-                require(config.bridgeToNamesColumn in bridgeSchema &&
-                    config.bridgeToPhonesColumn in bridgeSchema) {
+                val bridgeNamesKey = config.bridgeToNamesColumn
+                    ?: throw IllegalArgumentException("حدد عمود الربط بجدول الأسماء.")
+                val bridgePhonesKey = config.bridgeToPhonesColumn
+                    ?: throw IllegalArgumentException("حدد عمود الربط بجدول الأرقام.")
+                require(bridgeNamesKey in bridgeSchema && bridgePhonesKey in bridgeSchema) {
                     "أعمدة الربط الوسيط غير موجودة."
                 }
             }
@@ -274,7 +277,7 @@ class ExternalSqliteSourceRepository(
             val phoneColumns = runCatching {
                 val json = JSONArray(mapping.phoneColumnsJson)
                 (0 until json.length()).mapNotNull { index ->
-                    json.optString(index).takeIf(String::isNotBlank)
+                    json.optString(index).takeIf { it.isNotBlank() }
                 }
             }.getOrDefault(emptyList())
             SqliteMappingConfig(
