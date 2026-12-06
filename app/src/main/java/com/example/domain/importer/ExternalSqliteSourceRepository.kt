@@ -299,15 +299,24 @@ class ExternalSqliteSourceRepository(
         )
     }
 
-    suspend fun getMappingConfigs(sourceId: Long): List<SqliteMappingConfig> =
-        mappingDao.getEnabledForSource(sourceId).mapNotNull { mapping ->
-            val mode = runCatching { SqliteJoinMode.valueOf(mapping.joinMode) }.getOrNull() ?: return@mapNotNull null
-            val phoneColumns = runCatching {
+    suspend fun getMappingConfigs(sourceId: Long): List<SqliteMappingConfig> {
+        // v13 legacy sources stored their original single phone column separately.
+        // Keep migration SQL independent of JSON1 and avoid manually escaping arbitrary
+        // SQLite identifiers into JSON; an empty legacy mapping resolves from this source row.
+        val legacyPhoneColumns = dao.getById(sourceId)?.let(::selectedPhoneColumns).orEmpty()
+        return mappingDao.getEnabledForSource(sourceId).mapNotNull { mapping ->
+            val mode = runCatching { SqliteJoinMode.valueOf(mapping.joinMode) }.getOrNull()
+                ?: return@mapNotNull null
+            val storedPhoneColumns = runCatching {
                 val json = JSONArray(mapping.phoneColumnsJson)
                 (0 until json.length()).mapNotNull { index ->
                     json.optString(index).takeIf { it.isNotBlank() }
-                }
+                }.distinct()
             }.getOrDefault(emptyList())
+            val phoneColumns = storedPhoneColumns.ifEmpty {
+                if (mode == SqliteJoinMode.SINGLE_TABLE) legacyPhoneColumns else emptyList()
+            }
+            if (phoneColumns.isEmpty()) return@mapNotNull null
             SqliteMappingConfig(
                 joinMode = mode,
                 namesTable = mapping.namesTable,
@@ -321,6 +330,7 @@ class ExternalSqliteSourceRepository(
                 bridgeToPhonesColumn = mapping.bridgeToPhonesColumn
             )
         }
+    }
 
     suspend fun removeMapping(sourceId: Long, mappingId: Long) {
         mappingDao.delete(sourceId, mappingId)
