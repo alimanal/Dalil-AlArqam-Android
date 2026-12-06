@@ -10,6 +10,7 @@ import com.example.data.db.dao.DirectoryDao
 import com.example.data.db.dao.ExceptionDao
 import com.example.data.db.dao.ExternalSqliteSourceDao
 import com.example.data.db.dao.ImportSourceDao
+import com.example.data.db.dao.InternalDirectoryDao
 import com.example.data.db.entity.AppMetaEntity
 import com.example.data.db.entity.CategoryEntity
 import com.example.data.db.entity.DirectoryEntryEntity
@@ -17,6 +18,11 @@ import com.example.data.db.entity.DirectoryEntryFtsEntity
 import com.example.data.db.entity.ExceptionNumberEntity
 import com.example.data.db.entity.ExternalSqliteSourceEntity
 import com.example.data.db.entity.ImportSourceEntity
+import com.example.data.db.entity.InternalDirectoryPhoneEntity
+import com.example.data.db.entity.InternalDirectoryNameEntity
+import com.example.data.db.entity.InternalDirectoryNameOnlyEntity
+import com.example.data.db.entity.InternalDirectoryOriginEntity
+import com.example.data.db.entity.InternalDirectoryNameFtsEntity
 
 @Database(
     entities = [
@@ -26,9 +32,14 @@ import com.example.data.db.entity.ImportSourceEntity
         CategoryEntity::class,
         ExceptionNumberEntity::class,
         AppMetaEntity::class,
-        ExternalSqliteSourceEntity::class
+        ExternalSqliteSourceEntity::class,
+        InternalDirectoryPhoneEntity::class,
+        InternalDirectoryNameEntity::class,
+        InternalDirectoryOriginEntity::class,
+        InternalDirectoryNameOnlyEntity::class,
+        InternalDirectoryNameFtsEntity::class
     ],
-    version = 10,
+    version = 11,
     exportSchema = true
 )
 abstract class DaleelDatabase : RoomDatabase() {
@@ -38,6 +49,7 @@ abstract class DaleelDatabase : RoomDatabase() {
     abstract fun exceptionDao(): ExceptionDao
     abstract fun externalSqliteSourceDao(): ExternalSqliteSourceDao
     abstract fun appMetaDao(): AppMetaDao
+    abstract fun internalDirectoryDao(): InternalDirectoryDao
 
     companion object {
         const val DATABASE_NAME = "daleel_alarqam_encrypted.db"
@@ -146,6 +158,93 @@ abstract class DaleelDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS internal_directory_phones (
+                        phoneKey TEXT NOT NULL PRIMARY KEY,
+                        nationalDigits TEXT NOT NULL,
+                        countryCode TEXT NOT NULL,
+                        isValid INTEGER NOT NULL,
+                        createdAt INTEGER NOT NULL
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_internal_directory_phones_nationalDigits ON internal_directory_phones(nationalDigits)")
+
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS internal_directory_names (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        phoneKey TEXT NOT NULL,
+                        rawName TEXT NOT NULL,
+                        normalizedName TEXT NOT NULL,
+                        condensedName TEXT NOT NULL,
+                        FOREIGN KEY(phoneKey) REFERENCES internal_directory_phones(phoneKey) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_internal_directory_names_phoneKey_rawName ON internal_directory_names(phoneKey, rawName)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_internal_directory_names_normalizedName ON internal_directory_names(normalizedName)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_internal_directory_names_condensedName ON internal_directory_names(condensedName)")
+
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS internal_directory_name_only (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        sourceId INTEGER NOT NULL,
+                        rawName TEXT NOT NULL,
+                        normalizedName TEXT NOT NULL,
+                        condensedName TEXT NOT NULL,
+                        FOREIGN KEY(sourceId) REFERENCES import_sources(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_internal_directory_name_only_normalizedName ON internal_directory_name_only(normalizedName)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_internal_directory_name_only_condensedName ON internal_directory_name_only(condensedName)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_internal_directory_name_only_sourceId ON internal_directory_name_only(sourceId)")
+
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS internal_directory_origins (
+                        sourceId INTEGER NOT NULL,
+                        nameId INTEGER NOT NULL,
+                        PRIMARY KEY(sourceId, nameId),
+                        FOREIGN KEY(sourceId) REFERENCES import_sources(id) ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(nameId) REFERENCES internal_directory_names(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_internal_directory_origins_nameId ON internal_directory_origins(nameId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_internal_directory_origins_sourceId ON internal_directory_origins(sourceId)")
+
+                db.execSQL("""
+                    CREATE VIRTUAL TABLE IF NOT EXISTS internal_directory_names_fts
+                    USING FTS4(rawName, normalizedName, condensedName, phoneKey,
+                        content='internal_directory_names', tokenize=unicode61)
+                """.trimIndent())
+                db.execSQL("""
+                    CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_internal_directory_names_fts_BEFORE_UPDATE
+                    BEFORE UPDATE ON internal_directory_names BEGIN
+                        DELETE FROM internal_directory_names_fts WHERE docid=old.rowid;
+                    END
+                """.trimIndent())
+                db.execSQL("""
+                    CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_internal_directory_names_fts_AFTER_UPDATE
+                    AFTER UPDATE ON internal_directory_names BEGIN
+                        INSERT INTO internal_directory_names_fts(docid, rawName, normalizedName, condensedName, phoneKey)
+                        VALUES (new.rowid, new.rawName, new.normalizedName, new.condensedName, new.phoneKey);
+                    END
+                """.trimIndent())
+                db.execSQL("""
+                    CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_internal_directory_names_fts_AFTER_DELETE
+                    AFTER DELETE ON internal_directory_names BEGIN
+                        DELETE FROM internal_directory_names_fts WHERE docid=old.rowid;
+                    END
+                """.trimIndent())
+                db.execSQL("""
+                    CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_internal_directory_names_fts_AFTER_INSERT
+                    AFTER INSERT ON internal_directory_names BEGIN
+                        INSERT INTO internal_directory_names_fts(docid, rawName, normalizedName, condensedName, phoneKey)
+                        VALUES (new.rowid, new.rawName, new.normalizedName, new.condensedName, new.phoneKey);
+                    END
+                """.trimIndent())
+            }
+        }
+
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -155,7 +254,8 @@ abstract class DaleelDatabase : RoomDatabase() {
             MIGRATION_6_7,
             MIGRATION_7_8,
             MIGRATION_8_9,
-            MIGRATION_9_10
+            MIGRATION_9_10,
+            MIGRATION_10_11
         )
 
         private fun createSqliteImportStagingTables(db: SupportSQLiteDatabase) {
