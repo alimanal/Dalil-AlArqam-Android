@@ -157,6 +157,27 @@ object CallerOverlayManager {
                         logo,
                         LinearLayout.LayoutParams(dp(32), dp(25)).apply { marginEnd = dp(8) }
                     )
+                } else {
+                    val fallbackMark = TextView(appCtx).apply {
+                        text = when (operatorIdentity.operator) {
+                            YemenOperator.Y_TELECOM -> "Y"
+                            YemenOperator.SABAFON -> "S"
+                            YemenOperator.YOU -> "YOU"
+                            YemenOperator.YEMEN_MOBILE -> "YM"
+                            YemenOperator.TELEYEMEN_4G -> "4G"
+                            YemenOperator.PUBLIC_TELECOM_FIXED -> "PTC"
+                            YemenOperator.THURAYA -> "THURAYA"
+                            YemenOperator.UNKNOWN -> "?"
+                        }
+                        setTextColor(Color.WHITE)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+                        setTypeface(null, Typeface.BOLD)
+                        gravity = Gravity.CENTER
+                    }
+                    operatorRow.addView(
+                        fallbackMark,
+                        LinearLayout.LayoutParams(dp(42), dp(25)).apply { marginEnd = dp(8) }
+                    )
                 }
                 val typeLabel = when (operatorIdentity.lineType) {
                     YemenLineType.MOBILE -> "محمول"
