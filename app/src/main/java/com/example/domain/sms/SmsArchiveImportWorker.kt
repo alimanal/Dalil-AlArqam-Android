@@ -35,10 +35,14 @@ class SmsArchiveImportWorker(
             ?: return Result.failure(workDataOf(KEY_ERROR to "بيانات مهمة أرشيف الرسائل غير موجودة."))
         val sourceFile = File(task.stagedFilePath)
         if (!sourceFile.isFile) {
+            journal.delete(taskId)
             return Result.failure(workDataOf(KEY_ERROR to "ملف Excel المؤقت غير موجود."))
         }
         val app = applicationContext as? DaleelApplication
-            ?: return Result.failure(workDataOf(KEY_ERROR to "تعذر تهيئة التطبيق."))
+            ?: run {
+                journal.delete(taskId)
+                return Result.failure(workDataOf(KEY_ERROR to "تعذر تهيئة التطبيق."))
+            }
         val dao = app.container.databaseManager.getDatabase().smsArchiveDao()
 
         var sourceFileId = task.sourceFileId
@@ -188,6 +192,7 @@ class SmsArchiveImportWorker(
                     dao.updateFileStats(failedFileId, 0, dao.countMessagesForSourceFile(failedFileId), 0, 0, 0, "FAILED")
                 }
             }
+            journal.delete(taskId)
             return Result.failure(workDataOf(KEY_ERROR to (error.message ?: "تعذر قراءة تعيين أعمدة الرسائل.")))
         } catch (error: Exception) {
             if (runAttemptCount < MAX_RETRIES) {
@@ -206,6 +211,7 @@ class SmsArchiveImportWorker(
                 }
                 return Result.retry()
             } else {
+                journal.delete(taskId)
                 return Result.failure(workDataOf(KEY_ERROR to (error.message ?: "فشل استيراد أرشيف الرسائل.")))
             }
         }
