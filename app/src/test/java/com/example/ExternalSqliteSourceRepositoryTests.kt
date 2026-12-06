@@ -388,7 +388,7 @@ class ExternalSqliteSourceRepositoryTests {
             .addCallback(DaleelDatabase.SEED_CALLBACK)
             .build()
         try {
-            val originalColumnName = "phone\\\\archive"
+            val originalColumnName = """phone\backup"""
             val sourceId = room.externalSqliteSourceDao().insert(
                 ExternalSqliteSourceEntity(
                     displayName = "مصدر قديم",
