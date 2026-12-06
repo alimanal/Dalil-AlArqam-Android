@@ -401,43 +401,49 @@ class ExternalSqliteSourceRepository(
             currentCoroutineContext().ensureActive()
             val passphrase = unlockedPassphrases[source.id]
             if (source.encrypted && passphrase.isNullOrEmpty()) return@sourceLoop
-            try {
-                val sourceFile = File(source.filePath)
-                if (!sourceFile.isFile || !sourceFile.canRead()) return@sourceLoop
-                val phoneColumns = selectedPhoneColumns(source)
-                val indexes = SqliteSourceSearchEngine.inspectIndexes(sourceFile, source.tableName, passphrase)
-                val indexedColumns = phoneColumns.filter { column ->
-                    indexes.any { it.columns.firstOrNull().equals(column, ignoreCase = true) }
-                }
-                if (indexedColumns.isEmpty()) {
-                    dao.updateIndexingState(source.id, "INDEX_REQUIRED", source.lastIndexedRowId,
-                        source.lastIndexedKey, "No native leading index on any selected phone column")
-                    return@sourceLoop
-                }
-                for (column in indexedColumns) {
+            val sourceFile = File(source.filePath)
+            if (!sourceFile.isFile || !sourceFile.canRead()) return@sourceLoop
+            val mappings = getMappingConfigs(source.id).ifEmpty {
+                listOf(
+                    SqliteMappingConfig(
+                        joinMode = SqliteJoinMode.SINGLE_TABLE,
+                        namesTable = source.tableName,
+                        nameColumn = source.nameColumn,
+                        phoneColumns = selectedPhoneColumns(source)
+                    )
+                )
+            }
+            for (mapping in mappings) {
+                for (column in mapping.phoneColumns) {
                     for (query in distinctQueries) {
                         currentCoroutineContext().ensureActive()
                         if (matches.size >= limit) break
-                        val rows = SqliteSourceSearchEngine.exactNameFrequencies(
-                            file = sourceFile, tableName = source.tableName,
-                            nameColumn = source.nameColumn, valueColumn = column,
-                            queryText = query, limit = limit - matches.size,
-                            passphrase = passphrase, requireIndex = true
-                        )
-                        rows.forEach { row ->
-                            matches += ExternalPhoneMatch(
-                                name = row.name.ifBlank { "بدون اسم" },
-                                phone = query, occurrences = row.occurrences,
-                                sourceName = source.displayName
+                        try {
+                            val rows = SqliteSourceSearchEngine.exactMappingNameFrequencies(
+                                file = sourceFile,
+                                config = mapping,
+                                phoneColumn = column,
+                                queryText = query,
+                                limit = limit - matches.size,
+                                passphrase = passphrase
                             )
+                            rows.forEach { row ->
+                                matches += ExternalPhoneMatch(
+                                    name = row.name.ifBlank { "بدون اسم" },
+                                    phone = query,
+                                    occurrences = row.occurrences,
+                                    sourceName = source.displayName
+                                )
+                            }
+                        } catch (error: Exception) {
+                            if (error is CancellationException) throw error
+                            // A mapping without the required native indexes is unsupported;
+                            // do not fall back to scanning it or block other valid mappings.
                         }
                     }
                     if (matches.size >= limit) break
                 }
-            } catch (error: Exception) {
-                if (error is CancellationException) throw error
-                dao.updateIndexingState(source.id, "SEARCH_FAILED", source.lastIndexedRowId,
-                    source.lastIndexedKey, error.message?.take(500) ?: error.javaClass.simpleName)
+                if (matches.size >= limit) break
             }
         }
         return matches.distinctBy { "${it.sourceName}|${it.phone}|${it.name}" }.take(limit)
@@ -510,37 +516,40 @@ class ExternalSqliteSourceRepository(
             currentCoroutineContext().ensureActive()
             val passphrase = unlockedPassphrases[source.id]
             if (source.encrypted && passphrase.isNullOrEmpty()) return@sourceLoop
-            try {
-                val sourceFile = File(source.filePath)
-                if (!sourceFile.isFile || !sourceFile.canRead()) return@sourceLoop
-                val phoneColumns = selectedPhoneColumns(source)
-                val indexes = SqliteSourceSearchEngine.inspectIndexes(sourceFile, source.tableName, passphrase)
-                val indexedColumns = phoneColumns.filter { column ->
-                    indexes.any { it.columns.firstOrNull().equals(column, ignoreCase = true) }
-                }
-                if (indexedColumns.isEmpty()) {
-                    dao.updateIndexingState(source.id, "INDEX_REQUIRED", source.lastIndexedRowId,
-                        source.lastIndexedKey, "No native leading index on any selected phone column")
-                    return@sourceLoop
-                }
-                for (column in indexedColumns) {
+            val sourceFile = File(source.filePath)
+            if (!sourceFile.isFile || !sourceFile.canRead()) return@sourceLoop
+            val mappings = getMappingConfigs(source.id).ifEmpty {
+                listOf(
+                    SqliteMappingConfig(
+                        joinMode = SqliteJoinMode.SINGLE_TABLE,
+                        namesTable = source.tableName,
+                        nameColumn = source.nameColumn,
+                        phoneColumns = selectedPhoneColumns(source)
+                    )
+                )
+            }
+            for (mapping in mappings) {
+                for (column in mapping.phoneColumns) {
                     for (query in distinctQueries) {
                         currentCoroutineContext().ensureActive()
-                        val rows = SqliteSourceSearchEngine.exactNameFrequencies(
-                            file = sourceFile, tableName = source.tableName,
-                            nameColumn = source.nameColumn, valueColumn = column,
-                            queryText = query, limit = Int.MAX_VALUE,
-                            passphrase = passphrase, requireIndex = true
-                        )
-                        rows.forEach { row ->
-                            matches += CallerNameMatch(row.name, row.occurrences, source.displayName)
+                        try {
+                            val rows = SqliteSourceSearchEngine.exactMappingNameFrequencies(
+                                file = sourceFile,
+                                config = mapping,
+                                phoneColumn = column,
+                                queryText = query,
+                                limit = 10_000,
+                                passphrase = passphrase
+                            )
+                            rows.forEach { row ->
+                                matches += CallerNameMatch(row.name, row.occurrences, source.displayName)
+                            }
+                        } catch (error: Exception) {
+                            if (error is CancellationException) throw error
+                            // Never scan an unindexed mapping; continue with the remaining mappings.
                         }
                     }
                 }
-            } catch (error: Exception) {
-                if (error is CancellationException) throw error
-                dao.updateIndexingState(source.id, "SEARCH_FAILED", source.lastIndexedRowId,
-                    source.lastIndexedKey, error.message?.take(500) ?: error.javaClass.simpleName)
             }
         }
         return matches.distinctBy { "${it.sourceName}|${it.name}" }
