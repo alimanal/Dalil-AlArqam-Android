@@ -488,7 +488,7 @@ fun DaleelRootApp(
                                     response = searchResponse,
                                     isSearching = isSearching,
                                     onQueryChange = { value ->
-                                        if (value.isBlank() || com.example.domain.normalization.PhoneNormalizer.looksLikePhoneQuery(value)) mainVm.onSearchQueryChanged(value)
+                                        if (value.isBlank() || value.all { it.isDigit() || it in "+()- ./" }) mainVm.onSearchQueryChanged(value)
                                     },
                                     onInspectPhone = { norm, nat -> mainVm.openPhoneDetails(norm, nat) },
                                     onNavigateToImport = { if (isOwner) navigateTo(AppRoute.ImportSpreadsheet) },
