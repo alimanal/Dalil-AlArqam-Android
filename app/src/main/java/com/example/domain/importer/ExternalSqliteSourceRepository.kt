@@ -200,14 +200,16 @@ class ExternalSqliteSourceRepository(
         val file = File(source.filePath)
         require(file.isFile && file.canRead()) { "ملف قاعدة البيانات المسجل غير موجود؛ أعد تحديده." }
         val indexes = SqliteSourceSearchEngine.inspectIndexes(file, source.tableName, passphrase)
-        val indexed = indexes.any { it.columns.firstOrNull() == source.phoneColumn }
-        if (!indexed) {
-            dao.updateIndexingState(sourceId, "INDEX_REQUIRED", source.lastIndexedRowId, source.lastIndexedKey, "No usable leading index on phone column")
-            throw IllegalStateException("لا يوجد فهرس مناسب لعمود الرقم. لن يتم إجراء بحث بطيء يفحص جميع السجلات.")
+        val selectedColumn = selectedPhoneColumns(source).firstOrNull { column ->
+            indexes.any { it.columns.firstOrNull().equals(column, ignoreCase = true) }
+        }
+        if (selectedColumn == null) {
+            dao.updateIndexingState(sourceId, "INDEX_REQUIRED", source.lastIndexedRowId, source.lastIndexedKey, "No usable leading index on selected phone columns")
+            throw IllegalStateException("لا يوجد فهرس أصلي مناسب لأي عمود رقم محدد. لن يتم إجراء بحث بطيء يفحص جميع السجلات.")
         }
         val page = SqliteSourceSearchEngine.searchPage(
             file = file, tableName = source.tableName, nameColumn = source.nameColumn,
-            valueColumn = source.phoneColumn, queryText = query, mode = mode,
+            valueColumn = selectedColumn, queryText = query, mode = mode,
             afterRowId = afterRowId, pageSize = pageSize, passphrase = passphrase, requireIndex = true
         )
         return page
@@ -232,8 +234,7 @@ class ExternalSqliteSourceRepository(
     )
 
     /**
-     * Search enabled external sources by exact phone variants. A native phone index is used
-     * when present; otherwise the resumable sidecar is queried. Full table scans are forbidden.
+     * Search enabled external sources by exact phone variants through original native indexes only.
      */
     /**
      * Searches enabled external sources by exact phone variants using only native source indexes.
@@ -426,12 +427,15 @@ class ExternalSqliteSourceRepository(
         require(file.isFile && file.canRead()) { "ملف قاعدة البيانات المسجل غير موجود؛ أعد ربطه." }
         // Opening the schema and reading its indexes validates SQLCipher authentication.
         val columns = SqliteSourceSearchEngine.inspectTableColumns(file, source.tableName, passphrase)
-        require(source.nameColumn in columns && source.phoneColumn in columns) {
+        val phoneColumns = selectedPhoneColumns(source)
+        require(source.nameColumn in columns && phoneColumns.all { it in columns }) {
             "مخطط قاعدة البيانات لا يطابق الإعدادات المسجلة."
         }
         val indexes = SqliteSourceSearchEngine.inspectIndexes(file, source.tableName, passphrase)
         unlockedPassphrases[id] = passphrase
-        if (indexes.none { it.columns.firstOrNull() == source.phoneColumn }) {
+        if (phoneColumns.any { selected ->
+                indexes.none { it.columns.firstOrNull().equals(selected, ignoreCase = true) }
+            }) {
             dao.updateIndexingState(
                 id,
                 "INDEX_REQUIRED",
