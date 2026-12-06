@@ -834,7 +834,7 @@ object SqliteSourceSearchEngine {
             // access path, but never accept AUTOMATIC INDEX or a table scan.
             val usesIndex = plan.any {
                 Regex(
-                    """\\bUSING\\s+(?:(?:COVERING\\s+)?INDEX|INTEGER PRIMARY KEY)\\b""",
+                    """\bUSING\s+(?:(?:COVERING\s+)?INDEX|INTEGER PRIMARY KEY)\b""",
                     RegexOption.IGNORE_CASE
                 ).containsMatchIn(it)
             }
