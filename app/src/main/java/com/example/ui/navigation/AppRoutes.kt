@@ -5,6 +5,8 @@ import kotlinx.serialization.Serializable
 sealed interface AppRoute {
     @Serializable data object Home : AppRoute
     @Serializable data object Search : AppRoute
+    @Serializable data object SearchByName : AppRoute
+    @Serializable data object SearchByPhone : AppRoute
     @Serializable data object ImportSpreadsheet : AppRoute
     @Serializable data object ImportDatabase : AppRoute
     @Serializable data class ManageDatabase(val initialTab: Int = 0) : AppRoute

@@ -167,35 +167,15 @@ fun HomeDashboardScreen(
         }
 
         item {
-            Card(
-                onClick = { onNavigate(AppRoute.Search) },
-                modifier = Modifier.fillMaxWidth().testTag("home_search_btn"),
-                shape = MaterialTheme.shapes.extraLarge,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 17.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(13.dp)
-                ) {
-                    Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = MaterialTheme.shapes.medium) {
-                        Icon(
-                            Icons.Filled.Search,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(12.dp).size(22.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("ابحث في دليل الأرقام", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text("اكتب اسماً أو رقماً كاملاً أو جزءاً منه", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Icon(Icons.Filled.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                DashboardActionCard("البحث بالاسم", "ابحث عن الأشخاص والأسماء", Icons.Filled.People, Modifier.weight(1f)) {
+                    onNavigate(AppRoute.SearchByName)
+                }
+                DashboardActionCard("البحث بالرقم", "ابحث عن رقم الهاتف", Icons.Filled.Phone, Modifier.weight(1f)) {
+                    onNavigate(AppRoute.SearchByPhone)
                 }
             }
         }
-
         item {
             Card(
                 shape = MaterialTheme.shapes.large,
@@ -428,13 +408,17 @@ private fun TextButton(onClick: () -> Unit, content: @Composable () -> Unit) {
 }
 
 @Composable
+enum class SearchScreenMode { BOTH, NAME, PHONE }
+
+@Composable
 fun SearchScreen(
     query: String,
     response: SearchResponse?,
     isSearching: Boolean,
     onQueryChange: (String) -> Unit,
     onInspectPhone: (normalizedPhone: String, nationalDigits: String) -> Unit,
-    onNavigateToImport: () -> Unit
+    onNavigateToImport: () -> Unit,
+    mode: SearchScreenMode = SearchScreenMode.BOTH
 ) {
     var groupedMode by remember { mutableStateOf(true) }
     val detectedNetwork = remember(query) {

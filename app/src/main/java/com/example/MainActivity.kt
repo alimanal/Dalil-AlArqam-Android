@@ -98,6 +98,7 @@ import com.example.ui.screens.InvalidNumbersScreen
 import com.example.ui.screens.ManageDatabaseScreen
 import com.example.ui.screens.ManageSourcesScreen
 import com.example.ui.screens.SearchScreen
+import com.example.ui.screens.SearchScreenMode
 import com.example.ui.screens.SecuritySettingsScreen
 import com.example.ui.theme.DaleelTheme
 import com.example.security.AppUserRole
@@ -218,7 +219,8 @@ fun DaleelRootApp(
         val drawerSections = remember {
             listOf(
                 DrawerNavItem("الرئيسية", Icons.Filled.Home, AppRoute.Home, "nav_home", "ابدأ"),
-                DrawerNavItem("البحث الذكي", Icons.Filled.Search, AppRoute.Search, "nav_search", "ابدأ"),
+                DrawerNavItem("البحث بالاسم", Icons.Filled.Search, AppRoute.SearchByName, "nav_search_name", "ابدأ"),
+                DrawerNavItem("البحث بالرقم", Icons.Filled.Search, AppRoute.SearchByPhone, "nav_search_phone", "ابدأ"),
                 DrawerNavItem("استيراد Excel وCSV", Icons.Filled.TableChart, AppRoute.ImportSpreadsheet, "nav_import_sheet", "إضافة البيانات"),
                 DrawerNavItem("استيراد قاعدة SQLite", Icons.Filled.Dataset, AppRoute.ImportDatabase, "nav_import_db", "إضافة البيانات"),
                 DrawerNavItem("إدارة الدليل", Icons.Filled.Storage, AppRoute.ManageDatabase(0), "nav_manage_db", "إدارة الدليل"),
@@ -234,6 +236,8 @@ fun DaleelRootApp(
 
         val screenTitle = when {
             currentDestination?.hasRoute<AppRoute.Home>() == true -> "دليل الأرقام"
+            currentDestination?.hasRoute<AppRoute.SearchByName>() == true -> "البحث بالاسم"
+            currentDestination?.hasRoute<AppRoute.SearchByPhone>() == true -> "البحث بالرقم"
             currentDestination?.hasRoute<AppRoute.Search>() == true -> "البحث"
             currentDestination?.hasRoute<AppRoute.ImportSpreadsheet>() == true -> "استيراد الجداول"
             currentDestination?.hasRoute<AppRoute.ImportDatabase>() == true -> "استيراد SQLite"
@@ -283,6 +287,7 @@ fun DaleelRootApp(
                         }
                         val visibleItems = if (isOwner) drawerSections else drawerSections.filter {
                             it.route == AppRoute.Home || it.route == AppRoute.Search ||
+                                it.route == AppRoute.SearchByName || it.route == AppRoute.SearchByPhone ||
                                 it.route == AppRoute.BackupRestore || it.route == AppRoute.AppInfo
                         }
                         visibleItems.groupBy { it.section }.forEach { (section, sectionItems) ->
@@ -438,7 +443,7 @@ fun DaleelRootApp(
                                     stats = stats,
                                     callerStatus = callerStatus,
                                     isOwner = isOwner,
-                                    onNavigate = { if (isOwner || it == AppRoute.Home || it == AppRoute.Search || it == AppRoute.AppInfo) navigateTo(it) },
+                                    onNavigate = { if (isOwner || it == AppRoute.Home || it == AppRoute.Search || it == AppRoute.SearchByName || it == AppRoute.SearchByPhone || it == AppRoute.AppInfo) navigateTo(it) },
                                     onManualLock = { if (isOwner) mainVm.lockAppManually() }
                                 )
                             }
