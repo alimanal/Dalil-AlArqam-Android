@@ -265,9 +265,8 @@ abstract class DaleelDatabase : RoomDatabase() {
 
         private val MIGRATION_12_13 = object : Migration(12, 13) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                // Preserve every existing single-column mapping as a one-item JSON list.
+                // Legacy rows keep phoneColumn as their fallback; new rows store the selected list.
                 db.execSQL("ALTER TABLE external_sqlite_sources ADD COLUMN phoneColumnsJson TEXT NOT NULL DEFAULT '[]'")
-                db.execSQL("UPDATE external_sqlite_sources SET phoneColumnsJson = '[\"' || replace(phoneColumn, '\"', '\\\"') || '\"]' WHERE phoneColumnsJson = '[]'")
             }
         }
 
