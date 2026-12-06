@@ -12,6 +12,7 @@ import com.example.data.db.entity.InternalDirectoryNameEntity
 import com.example.data.db.entity.InternalDirectoryNameOnlyEntity
 import com.example.data.db.entity.InternalDirectoryOriginEntity
 import com.example.data.db.entity.InternalDirectoryPhoneEntity
+import com.example.data.db.entity.InternalDirectoryPhoneOriginEntity
 
 @Dao
 interface InternalDirectoryDao {
@@ -23,6 +24,9 @@ interface InternalDirectoryDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertOrigins(origins: List<InternalDirectoryOriginEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertPhoneOrigins(origins: List<InternalDirectoryPhoneOriginEntity>)
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertNameOnlyEntries(entries: List<InternalDirectoryNameOnlyEntity>)
@@ -49,6 +53,15 @@ interface InternalDirectoryDao {
                 )
             }.toList()
         if (phones.isNotEmpty()) insertPhones(phones)
+        if (phones.isNotEmpty()) {
+            insertPhoneOrigins(phones.map {
+                InternalDirectoryPhoneOriginEntity(
+                    sourceId = sourceId,
+                    phoneKey = it.phoneKey,
+                    rawPhone = it.rawPhone
+                )
+            })
+        }
 
         val names = cleaned.asSequence()
             .filter { it.phoneKey.isNotBlank() && it.rawName.isNotEmpty() }
@@ -204,18 +217,20 @@ interface InternalDirectoryDao {
 
 
     @Query("""
-        SELECT n.rawName AS rawName, p.phoneKey AS phoneKey, p.rawPhone AS rawPhone,
+        SELECT COALESCE(n.rawName, '') AS rawName, p.phoneKey AS phoneKey,
+               COALESCE(MAX(po.rawPhone), p.rawPhone) AS rawPhone,
                p.nationalDigits AS nationalDigits, p.countryCode AS countryCode,
                COALESCE(GROUP_CONCAT(DISTINCT s.fileName), '') AS sourceNames,
-               COUNT(DISTINCT o.sourceId) AS occurrences
+               COUNT(DISTINCT COALESCE(o.sourceId, po.sourceId)) AS occurrences
         FROM internal_directory_phones p
-        JOIN internal_directory_names n ON n.phoneKey = p.phoneKey
+        LEFT JOIN internal_directory_names n ON n.phoneKey = p.phoneKey
         LEFT JOIN internal_directory_origins o ON o.nameId = n.id
-        LEFT JOIN import_sources s ON s.id = o.sourceId
+        LEFT JOIN internal_directory_phone_origins po ON po.phoneKey = p.phoneKey
+        LEFT JOIN import_sources s ON s.id = COALESCE(o.sourceId, po.sourceId)
         WHERE (:normalizedPhone != '' AND p.phoneKey = :normalizedPhone)
            OR (:nationalDigits != '' AND p.nationalDigits >= :nationalDigits
                AND p.nationalDigits < :digitsUpperBound)
-        GROUP BY n.id
+        GROUP BY p.phoneKey, n.id
         ORDER BY n.rawName
         LIMIT :limit
     """)
@@ -266,8 +281,11 @@ interface InternalDirectoryDao {
     @Query("DELETE FROM internal_directory_names WHERE id NOT IN (SELECT nameId FROM internal_directory_origins)")
     suspend fun deleteOrphanNames()
 
-    @Query("DELETE FROM internal_directory_phones WHERE phoneKey NOT IN (SELECT phoneKey FROM internal_directory_names)")
+    @Query("DELETE FROM internal_directory_phones WHERE phoneKey NOT IN (SELECT phoneKey FROM internal_directory_names) AND phoneKey NOT IN (SELECT phoneKey FROM internal_directory_phone_origins)")
     suspend fun deleteOrphanPhones()
+
+    @Query("DELETE FROM internal_directory_phone_origins WHERE sourceId = :sourceId")
+    suspend fun deletePhoneOriginsForSource(sourceId: Long)
 
     @Query("DELETE FROM internal_directory_origins WHERE sourceId = :sourceId")
     suspend fun deleteOriginsForSource(sourceId: Long)
