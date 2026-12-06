@@ -67,6 +67,7 @@ class YemenOperatorLogoUiTests {
 
         composeRule.onAllNodesWithTag("operator_logo_for_number").assertCountEquals(0)
     }
+
     @Test
     fun actualExternalPhoneSearchCardDisplaysDetectedOperatorLogo() {
         composeRule.setContent {
