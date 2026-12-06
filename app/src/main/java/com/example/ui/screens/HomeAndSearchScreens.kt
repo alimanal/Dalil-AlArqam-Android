@@ -495,7 +495,13 @@ fun SearchScreen(
             supportingText = {
                 Text("المسافات والشرطات والأقواس لا تؤثر في البحث.")
             },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            leadingIcon = {
+                if (detectedNetwork != null) {
+                    YemenOperatorMark(detectedNetwork.operator)
+                } else {
+                    Icon(Icons.Filled.Search, contentDescription = null)
+                }
+            },
             trailingIcon = {
                 if (query.isNotEmpty()) {
                     IconButton(onClick = { onQueryChange("") }) {
@@ -521,18 +527,7 @@ fun SearchScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surface,
-                        shape = MaterialTheme.shapes.small
-                    ) {
-                        Text(
-                            detectedNetwork.operator.englishName,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
+                    YemenOperatorMark(detectedNetwork.operator)
                     Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text(
                             detectedNetwork.operator.arabicName,
@@ -893,5 +888,32 @@ private fun IndividualSearchCard(
                 )
             }
         }
+    }
+}
+
+
+@Composable
+private fun YemenOperatorMark(operator: com.example.domain.normalization.YemenOperator) {
+    val mark = when (operator) {
+        com.example.domain.normalization.YemenOperator.Y_TELECOM -> "Y"
+        com.example.domain.normalization.YemenOperator.SABAFON -> "S"
+        com.example.domain.normalization.YemenOperator.YOU -> "YOU"
+        com.example.domain.normalization.YemenOperator.YEMEN_MOBILE -> "YM"
+        com.example.domain.normalization.YemenOperator.TELEYEMEN_4G -> "4G"
+        com.example.domain.normalization.YemenOperator.PUBLIC_TELECOM_FIXED -> "PTC"
+        com.example.domain.normalization.YemenOperator.UNKNOWN -> "?"
+    }
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = MaterialTheme.shapes.small,
+        tonalElevation = 2.dp
+    ) {
+        Text(
+            text = mark,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.ExtraBold,
+            color = MaterialTheme.colorScheme.primary
+        )
     }
 }
