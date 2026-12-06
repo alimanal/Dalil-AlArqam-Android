@@ -216,10 +216,9 @@ class ExternalSqliteSourceRepository(
                 "عمود الرقم $column لا يملك فهرساً أصلياً مناسباً؛ لن ننشئ فهرساً مساعداً أو نفحص الجدول كاملاً."
             }
         }
-        require(SqliteSourceSearchEngine.hasLeadingIndex(file, config.namesTable, config.nameColumn, passphrase)) {
-            "عمود الاسم لا يملك فهرساً أصلياً للبحث بالبادئة."
-        }
-
+        // A native name index is optional for registration. Its absence disables
+        // name-prefix search only; it must not block exact phone lookup through the
+        // selected phone column's original index. No source index is ever created.
         when (config.joinMode) {
             SqliteJoinMode.SINGLE_TABLE -> Unit
             SqliteJoinMode.ONE_TO_MANY -> {

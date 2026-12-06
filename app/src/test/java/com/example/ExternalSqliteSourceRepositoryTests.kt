@@ -319,6 +319,67 @@ class ExternalSqliteSourceRepositoryTests {
         }
     }
     @Test
+    fun singleTableMappingWithoutNameIndexStillAllowsIndexedPhoneLookup() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val sourceFile = File(context.cacheDir, "external-phone-index-only.db")
+        sourceFile.delete()
+        try {
+            SQLiteDatabase.openOrCreateDatabase(sourceFile, null).use { db ->
+                db.execSQL("CREATE TABLE nambers_thabeet(names TEXT, phone TEXT)")
+                db.execSQL("CREATE INDEX idx_nambers_phone ON nambers_thabeet(phone)")
+                db.execSQL("INSERT INTO nambers_thabeet(names, phone) VALUES('محمد', '777123456')")
+            }
+            val room = Room.inMemoryDatabaseBuilder(context, DaleelDatabase::class.java)
+                .addCallback(DaleelDatabase.SEED_CALLBACK)
+                .build()
+            try {
+                val sourceId = room.externalSqliteSourceDao().insert(
+                    ExternalSqliteSourceEntity(
+                        displayName = "قاعدة بلا فهرس أسماء",
+                        filePath = sourceFile.absolutePath,
+                        contentHash = "phone-index-only-test",
+                        fileSizeBytes = sourceFile.length(),
+                        tableName = "nambers_thabeet",
+                        nameColumn = "names",
+                        phoneColumn = "phone"
+                    )
+                )
+                val repository = ExternalSqliteSourceRepository(
+                    context.contentResolver,
+                    room,
+                    context,
+                    File(context.cacheDir, "external-phone-index-only-store").apply { mkdirs() }
+                )
+                val mappingId = repository.saveMappingConfig(
+                    sourceId,
+                    SqliteMappingConfig(
+                        joinMode = SqliteJoinMode.SINGLE_TABLE,
+                        namesTable = "nambers_thabeet",
+                        nameColumn = "names",
+                        phoneColumns = listOf("phone")
+                    )
+                )
+                assertTrue(mappingId > 0L)
+
+                repository.prepareSource(sourceId)
+                val prepared = room.externalSqliteSourceDao().getById(sourceId)!!
+                assertEquals("READY", prepared.indexingState)
+                assertEquals("NO_NATIVE_INDEX", prepared.nameIndexState)
+
+                val phoneMatches = repository.lookupEnabledExactPhone(listOf("777123456"))
+                assertEquals(1, phoneMatches.size)
+                assertEquals("محمد", phoneMatches.single().name)
+
+                // Name-prefix search is intentionally unavailable without a native name index.
+                assertTrue(repository.searchEnabledName("محمد").isEmpty())
+            } finally {
+                room.close()
+            }
+        } finally {
+            sourceFile.delete()
+        }
+    }
+    @Test
     fun manyToManyLookupUsesNativeIndexesAcrossAllThreeTables() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val sourceFile = File(context.cacheDir, "external-many-to-many-lookup.db")
