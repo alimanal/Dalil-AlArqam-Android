@@ -705,6 +705,7 @@ private fun ExternalNameSearchCard(match: com.example.domain.search.ExternalName
                 fontWeight = FontWeight.Bold
             )
             if (match.phone.isNotBlank()) {
+                OperatorLogoForNumber(match.phone)
                 Text(
                     match.phone,
                     style = MaterialTheme.typography.bodyLarge,
@@ -738,6 +739,7 @@ private fun ExternalPhoneSearchCard(match: ExternalPhoneSearchResult) {
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
+            OperatorLogoForNumber(match.phone)
             Text(
                 match.phone,
                 style = MaterialTheme.typography.bodyLarge,
@@ -784,6 +786,7 @@ private fun GroupedPhoneCard(
                 )
             }
 
+            OperatorLogoForNumber(group.displayPhone)
             Text(
                 text = "${group.displayPhone} (${ArabicNormalizer.formatCountryNameArabic(group.countryCode)})",
                 style = MaterialTheme.typography.bodyMedium,
@@ -864,6 +867,7 @@ private fun IndividualSearchCard(
             }
 
             if (e.hasPhone) {
+                OperatorLogoForNumber(e.rawPhone.ifBlank { e.normalizedPhone })
                 Text(
                     text = if (e.isValidPhone) PhoneNormalizer.cleanForDisplay(e.rawPhone).ifBlank { e.normalizedPhone } else "${PhoneNormalizer.cleanForDisplay(e.rawPhone)} — غير صالح",
                     style = MaterialTheme.typography.bodyMedium,
@@ -895,6 +899,32 @@ private fun IndividualSearchCard(
 
 
 
+
+@Composable
+private fun OperatorLogoForNumber(rawNumber: String) {
+    val identity = remember(rawNumber) {
+        YemenOperatorDetector.detect(rawNumber)
+            .takeIf { it.lineType != YemenLineType.UNKNOWN }
+    } ?: return
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        YemenOperatorLogo(identity.operator)
+        Text(
+            text = "${identity.operator.arabicName} • ${when (identity.lineType) {
+                YemenLineType.MOBILE -> "محمول"
+                YemenLineType.FIXED_LANDLINE -> "هاتف ثابت"
+                YemenLineType.FIXED_WIRELESS_4G -> "ثابت لاسلكي"
+                YemenLineType.SATELLITE -> "اتصالات فضائية"
+                YemenLineType.UNKNOWN -> ""
+            }} • حسب البادئة",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
 
 private fun operatorEvidenceLabel(evidence: com.example.domain.normalization.YemenPrefixEvidence): String =
     when (evidence) {
