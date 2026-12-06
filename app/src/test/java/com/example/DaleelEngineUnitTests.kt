@@ -95,6 +95,18 @@ class DaleelEngineUnitTests {
         assertTrue(fixedArea7.isYemeni)
         assertEquals("+9677234567", fixedArea7.normalizedPhone)
 
+        val ye72IntlAccess = PhoneNormalizer.normalize("00967 721 234 567", "YE")
+        assertTrue(ye72IntlAccess.isValid)
+        assertEquals("+967721234567", ye72IntlAccess.normalizedPhone)
+
+        val fixedSanaaExtended = PhoneNormalizer.normalize("017512345", "YE")
+        assertTrue(fixedSanaaExtended.isValid)
+        assertEquals("+96717512345", fixedSanaaExtended.normalizedPhone)
+
+        val fixedSanaaExtendedIntl = PhoneNormalizer.normalize("+96717512345", "YE")
+        assertTrue(fixedSanaaExtendedIntl.isValid)
+        assertEquals("+96717512345", fixedSanaaExtendedIntl.normalizedPhone)
+
         val saIntl = PhoneNormalizer.normalize("+966501234567", "YE")
         assertTrue(saIntl.isValid)
         assertTrue(saIntl.isInternational)
