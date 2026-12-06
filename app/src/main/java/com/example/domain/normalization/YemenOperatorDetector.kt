@@ -70,8 +70,8 @@ object YemenOperatorDetector {
         }
 
         // Conventional fixed N(S)N: 7 digits, or Sana'a extended range 175 + 5 digits.
-        if (digits.length == 7 && digits.firstOrNull() in '1'..'7' ||
-            digits.length == 8 && digits.startsWith("175")
+        if ((digits.length == 7 && digits.firstOrNull()?.let { it in '1'..'7' } == true) ||
+            (digits.length == 8 && digits.startsWith("175"))
         ) {
             return YemenNumberIdentity(YemenOperator.PUBLIC_TELECOM_FIXED, YemenLineType.FIXED_LANDLINE)
         }
