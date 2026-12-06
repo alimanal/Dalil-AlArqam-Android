@@ -78,7 +78,7 @@ class DaleelEngineUnitTests {
         val thurayaInternational = YemenOperatorDetector.detect("+882 16 1234 5678")
         assertEquals(YemenOperator.THURAYA, thurayaInternational.operator)
         assertEquals(YemenLineType.SATELLITE, thurayaInternational.lineType)
-        assertEquals(YemenPrefixEvidence.ITU_NNP_2026, thurayaInternational.evidence)
+        assertEquals(YemenPrefixEvidence.ITU_E164_SHARED_CODE, thurayaInternational.evidence)
 
         val thurayaInternational00 = YemenOperatorDetector.detect("008821612345678")
         assertEquals(YemenOperator.THURAYA, thurayaInternational00.operator)
