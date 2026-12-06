@@ -224,7 +224,7 @@ fun SmsArchiveScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(onClick = onCloseConversation) { Icon(Icons.Filled.ArrowBack, "العودة للمحادثات") }
                             Column(Modifier.weight(1f)) {
-                                Text(state.selectedPeerNames.takeIf { it.isNotEmpty() }?.joinToString("، ") ?: peer, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(state.selectedPeerNames.takeIf { it.isNotEmpty() }?.joinToString("، ") ?: state.messages.firstOrNull()?.peerNameRaw?.takeIf(String::isNotBlank) ?: peer, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                 if (state.selectedPeerNames.isNotEmpty()) {
                                     Text(peer, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }

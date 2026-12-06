@@ -21,7 +21,7 @@ data class SmsColumnMapping(
 ) {
     init {
         val direct = senderColumn != null && receiverColumn != null
-        val handsetDump = peerPhoneColumn != null && directionColumn != null && !ownerPhone.isNullOrBlank()
+        val handsetDump = peerPhoneColumn != null && directionColumn != null
         require(direct || handsetDump) { "حدد طرفي الرسالة أو رقم الطرف الآخر والاتجاه ورقم صاحب الهاتف." }
         require(listOfNotNull(senderColumn, receiverColumn, bodyColumn, dateColumn, timeColumn, peerPhoneColumn, directionColumn, peerNameColumn).all { it >= 0 })
     }

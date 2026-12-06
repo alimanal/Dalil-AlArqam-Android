@@ -59,6 +59,9 @@ interface SmsArchiveDao {
     @Query("DELETE FROM sms_archives WHERE id = :archiveId")
     suspend fun deleteArchive(archiveId: Long)
 
+    @Query("SELECT * FROM sms_archive_files WHERE archiveId = :archiveId AND contentHash = :contentHash AND status = 'COMPLETED' LIMIT 1")
+    suspend fun findCompletedFileByHash(archiveId: Long, contentHash: String): SmsArchiveFileEntity?
+
     @Query("SELECT * FROM sms_archive_files WHERE archiveId = :archiveId ORDER BY importedAt DESC, id DESC")
     fun observeFiles(archiveId: Long): Flow<List<SmsArchiveFileEntity>>
 

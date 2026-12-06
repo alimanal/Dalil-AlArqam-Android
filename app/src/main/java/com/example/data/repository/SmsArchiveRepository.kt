@@ -42,6 +42,9 @@ class SmsArchiveRepository(
         smsDao.updateArchiveOwnerIdentity(archiveId, ownerName, ownerPhone, System.currentTimeMillis())
     }
 
+    suspend fun hasCompletedSourceFile(archiveId: Long, contentHash: String): Boolean =
+        smsDao.findCompletedFileByHash(archiveId, contentHash) != null
+
     suspend fun registerSourceFile(
         archiveId: Long,
         fileName: String,

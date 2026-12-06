@@ -490,9 +490,13 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
 
         viewModelScope.launch(Dispatchers.IO) {
             try {
+                if (repository.hasCompletedSourceFile(archiveId, preview.contentHash)) {
+                    _state.update { it.copy(errorMessage = "هذا الملف سبق استيراده إلى الأرشيف نفسه؛ تم منع تكرار استيراده.") }
+                    return@launch
+                }
                 val taskId = UUID.randomUUID().toString()
                 val mappings = included.mapNotNull { it.toSerializable(preview.ownerPhone) }
-                repository.updateArchiveOwnerIdentity(archiveId, preview.ownerName?.trim()?.takeIf(String::isNotBlank), ownerNormalized.normalizedPhone.takeIf { needsHandsetIdentity })
+                repository.updateArchiveOwnerIdentity(archiveId, preview.ownerName?.trim()?.takeIf(String::isNotBlank), ownerNormalized.normalizedPhone.takeIf { ownerNormalized.isValid && ownerNormalized.isYemeni })
                 val task = SmsArchiveImportTask(
                     taskId = taskId,
                     archiveId = archiveId,
