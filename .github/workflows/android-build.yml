@@ -298,7 +298,7 @@ jobs:
           adb shell settings put global window_animation_scale 0 || true
           adb shell settings put global transition_animation_scale 0 || true
           adb shell settings put global animator_duration_scale 0 || true
-          gradle --no-daemon --stacktrace connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.example.SqlCipherImportBenchmarkTest,com.example.SqliteSourceSearchEngineCipherTests 2>&1 | tee "$RUNNER_TEMP/sqlcipher-instrumentation.log"
+          gradle --no-daemon --stacktrace connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.example.SqlCipherImportBenchmarkTest,com.example.SqliteSourceSearchEngineCipherTests,com.example.BackupStreamingSafetyTests 2>&1 | tee "$RUNNER_TEMP/sqlcipher-instrumentation.log"
           adb logcat -d -v time | tee -a "$RUNNER_TEMP/sqlcipher-instrumentation.log" >/dev/null
           metric="$(grep -E 'DALEEL_SQLCIPHER_IMPORT_SCALE rows=100000 .*recordsPerSecond=[0-9]+' "$RUNNER_TEMP/sqlcipher-instrumentation.log" | tail -n 1 || true)"
           if [ -z "$metric" ]; then
