@@ -65,8 +65,8 @@ object YemenOperatorDetector {
             digits.startsWith("0") && digits.length in 8..10 -> digits = digits.removePrefix("0")
         }
 
-        // Thuraya is assigned the international shared code +882 16 by ITU.
-        // Standard subscriber format: +882 16 followed by 8 subscriber digits.
+        // ITU assigns +882 16 to Thuraya. A documented partner format is
+        // +882 16 followed by 8 subscriber digits (E.164 total: 13 digits).
         if (digits.length == 13 && digits.startsWith("88216")) {
             return YemenNumberIdentity(
                 YemenOperator.THURAYA,
