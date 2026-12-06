@@ -528,7 +528,7 @@ fun SearchScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
-                    YemenOperatorMark(detectedNetwork.operator)
+                    YemenOperatorLogo(detectedNetwork.operator)
                     Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text(
                             detectedNetwork.operator.arabicName,
