@@ -162,6 +162,7 @@ object CallerOverlayManager {
                     YemenLineType.MOBILE -> "محمول"
                     YemenLineType.FIXED_LANDLINE -> "ثابت"
                     YemenLineType.FIXED_WIRELESS_4G -> "ثابت لاسلكي"
+                    YemenLineType.SATELLITE -> "اتصالات فضائية"
                     YemenLineType.UNKNOWN -> ""
                 }
                 val operatorText = TextView(appCtx).apply {
