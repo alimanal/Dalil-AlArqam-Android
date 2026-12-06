@@ -60,6 +60,8 @@ class DaleelEngineUnitTests {
         assertEquals(YemenOperator.YOU, YemenOperatorDetector.detect("0731234567").operator)
         assertEquals(YemenOperator.YEMEN_MOBILE, YemenOperatorDetector.detect("0771234567").operator)
         assertEquals(YemenOperator.YEMEN_MOBILE, YemenOperatorDetector.detect("0781234567").operator)
+        val fixedWirelessLocal = YemenOperatorDetector.detect("0101234567")
+        assertEquals(YemenOperator.TELEYEMEN_4G, fixedWirelessLocal.operator)
         val fixedWireless = YemenOperatorDetector.detect("101234567")
         assertEquals(YemenOperator.TELEYEMEN_4G, fixedWireless.operator)
         assertEquals(YemenLineType.FIXED_WIRELESS_4G, fixedWireless.lineType)
@@ -128,6 +130,10 @@ class DaleelEngineUnitTests {
         assertTrue(yemenMobile78.isValid)
         assertTrue(yemenMobile78.isYemeni)
         assertEquals("+967781234567", yemenMobile78.normalizedPhone)
+
+        val yemen4g101Local = PhoneNormalizer.normalize("0101234567", "YE")
+        assertTrue(yemen4g101Local.isValid)
+        assertEquals("+967101234567", yemen4g101Local.normalizedPhone)
 
         val yemen4g101 = PhoneNormalizer.normalize("101234567", "YE")
         assertTrue(yemen4g101.isValid)
