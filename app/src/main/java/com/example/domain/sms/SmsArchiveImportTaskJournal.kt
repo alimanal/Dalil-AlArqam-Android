@@ -1,0 +1,77 @@
+package com.example.domain.sms
+
+import android.content.Context
+import android.util.AtomicFile
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.File
+
+@Serializable
+data class SmsSheetImportMapping(
+    val sheetName: String,
+    val senderColumn: Int,
+    val receiverColumn: Int,
+    val bodyColumn: Int,
+    val dateColumn: Int,
+    val timeColumn: Int? = null,
+    val hasHeaderRow: Boolean = false,
+    val headerRowNumber: Long = 1L
+) {
+    fun toDomain(): SmsColumnMapping = SmsColumnMapping(
+        senderColumn = senderColumn,
+        receiverColumn = receiverColumn,
+        bodyColumn = bodyColumn,
+        dateColumn = dateColumn,
+        timeColumn = timeColumn
+    )
+}
+
+@Serializable
+data class SmsArchiveImportTask(
+    val taskId: String,
+    val archiveId: Long,
+    val fileName: String,
+    val stagedFilePath: String,
+    val contentHash: String,
+    val mappingsJson: String,
+    val sourceFileId: Long? = null
+)
+
+/** Persists larger import metadata outside WorkManager Data, whose serialized payload is limited. */
+class SmsArchiveImportTaskJournal(context: Context) {
+    private val directory = File(context.filesDir, "sms-archive-import-journal").apply { mkdirs() }
+    private val json = Json { ignoreUnknownKeys = true }
+
+    fun save(task: SmsArchiveImportTask) {
+        require(task.taskId.matches(Regex("[A-Za-z0-9-]{1,80}"))) { "معرّف مهمة الاستيراد غير صالح." }
+        val atomic = AtomicFile(File(directory, "${task.taskId}.json"))
+        var stream: java.io.FileOutputStream? = null
+        try {
+            stream = atomic.startWrite()
+            stream.write(json.encodeToString(task).toByteArray(Charsets.UTF_8))
+            atomic.finishWrite(stream)
+        } catch (error: Exception) {
+            if (stream != null) atomic.failWrite(stream)
+            throw error
+        }
+    }
+
+    fun get(taskId: String): SmsArchiveImportTask? {
+        if (!taskId.matches(Regex("[A-Za-z0-9-]{1,80}"))) return null
+        val file = File(directory, "${taskId}.json")
+        if (!file.isFile) return null
+        return runCatching {
+            val atomic = AtomicFile(file)
+            atomic.openRead().use { input ->
+                json.decodeFromString<SmsArchiveImportTask>(input.readBytes().toString(Charsets.UTF_8))
+            }
+        }.getOrNull()
+    }
+
+    fun delete(taskId: String) {
+        if (!taskId.matches(Regex("[A-Za-z0-9-]{1,80}"))) return
+        AtomicFile(File(directory, "${taskId}.json")).delete()
+    }
+}

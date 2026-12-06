@@ -24,7 +24,7 @@ import androidx.room.PrimaryKey
     indices = [
         Index(value = ["archiveId", "senderNormalized", "timestampMs"]),
         Index(value = ["archiveId", "receiverNormalized", "timestampMs"]),
-        Index(value = ["sourceFileId", "sheetName", "rowNumber"])
+        Index(value = ["sourceFileId", "sheetName", "rowNumber"], unique = true)
     ]
 )
 data class SmsMessageEntity(

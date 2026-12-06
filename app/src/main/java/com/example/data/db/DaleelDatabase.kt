@@ -433,13 +433,13 @@ abstract class DaleelDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("CREATE TABLE IF NOT EXISTS sms_archives (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, name TEXT NOT NULL, folderUri TEXT, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_sms_archives_name ON sms_archives(name)")
-                db.execSQL("CREATE TABLE IF NOT EXISTS sms_archive_files (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, archiveId INTEGER NOT NULL, fileName TEXT NOT NULL, contentHash TEXT NOT NULL, importedAt INTEGER NOT NULL, totalRows INTEGER NOT NULL, importedRows INTEGER NOT NULL, excludedRows INTEGER NOT NULL, reviewRows INTEGER NOT NULL, status TEXT NOT NULL, FOREIGN KEY(archiveId) REFERENCES sms_archives(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS sms_archive_files (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, archiveId INTEGER NOT NULL, fileName TEXT NOT NULL, contentHash TEXT NOT NULL, importedAt INTEGER NOT NULL, totalRows INTEGER NOT NULL, importedRows INTEGER NOT NULL, excludedRows INTEGER NOT NULL, invalidRows INTEGER NOT NULL, reviewRows INTEGER NOT NULL, status TEXT NOT NULL, FOREIGN KEY(archiveId) REFERENCES sms_archives(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_sms_archive_files_archiveId_importedAt ON sms_archive_files(archiveId, importedAt)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_sms_archive_files_archiveId_contentHash ON sms_archive_files(archiveId, contentHash)")
                 db.execSQL("CREATE TABLE IF NOT EXISTS sms_messages (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, archiveId INTEGER NOT NULL, sourceFileId INTEGER NOT NULL, sheetName TEXT NOT NULL, rowNumber INTEGER NOT NULL, senderRaw TEXT NOT NULL, receiverRaw TEXT NOT NULL, senderNormalized TEXT NOT NULL, receiverNormalized TEXT NOT NULL, body TEXT NOT NULL, timestampMs INTEGER NOT NULL, importDecision TEXT NOT NULL, decisionReason TEXT NOT NULL, importedAt INTEGER NOT NULL, FOREIGN KEY(archiveId) REFERENCES sms_archives(id) ON UPDATE NO ACTION ON DELETE CASCADE, FOREIGN KEY(sourceFileId) REFERENCES sms_archive_files(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_sms_messages_archiveId_senderNormalized_timestampMs ON sms_messages(archiveId, senderNormalized, timestampMs)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_sms_messages_archiveId_receiverNormalized_timestampMs ON sms_messages(archiveId, receiverNormalized, timestampMs)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS index_sms_messages_sourceFileId_sheetName_rowNumber ON sms_messages(sourceFileId, sheetName, rowNumber)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_sms_messages_sourceFileId_sheetName_rowNumber ON sms_messages(sourceFileId, sheetName, rowNumber)")
             }
         }
 

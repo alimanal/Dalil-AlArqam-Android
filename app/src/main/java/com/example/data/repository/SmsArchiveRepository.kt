@@ -61,7 +61,7 @@ class SmsArchiveRepository(
         archiveId: Long,
         messages: Sequence<SmsMessageEntity>,
         batchSize: Int = 40,
-        onBatchCommitted: suspend (Int) -> Unit = {}
+        onBatchCommitted: suspend (Long) -> Unit = {}
     ): Long {
         require(batchSize in 1..100) { "حجم دفعة الرسائل خارج النطاق الآمن." }
         var inserted = 0L
@@ -70,16 +70,14 @@ class SmsArchiveRepository(
             require(message.archiveId == archiveId) { "لا يجوز خلط رسائل أرشيفات مختلفة." }
             batch.add(message)
             if (batch.size >= batchSize) {
-                smsDao.insertMessages(batch.toList())
-                inserted += batch.size
+                inserted += smsDao.insertMessages(batch.toList()).count { it != -1L }
                 batch.clear()
-                onBatchCommitted(inserted.toInt())
+                onBatchCommitted(inserted)
             }
         }
         if (batch.isNotEmpty()) {
-            smsDao.insertMessages(batch.toList())
-            inserted += batch.size
-            onBatchCommitted(inserted.toInt())
+            inserted += smsDao.insertMessages(batch.toList()).count { it != -1L }
+            onBatchCommitted(inserted)
         }
         smsDao.touchArchive(archiveId, System.currentTimeMillis())
         return inserted

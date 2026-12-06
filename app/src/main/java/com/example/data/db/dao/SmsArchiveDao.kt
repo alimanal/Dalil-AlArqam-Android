@@ -62,7 +62,7 @@ interface SmsArchiveDao {
     @Query("""
         UPDATE sms_archive_files
         SET totalRows = :totalRows, importedRows = :importedRows,
-            excludedRows = :excludedRows, reviewRows = :reviewRows, status = :status
+            excludedRows = :excludedRows, invalidRows = :invalidRows, reviewRows = :reviewRows, status = :status
         WHERE id = :fileId
     """)
     suspend fun updateFileStats(
@@ -70,12 +70,13 @@ interface SmsArchiveDao {
         totalRows: Long,
         importedRows: Long,
         excludedRows: Long,
+        invalidRows: Long,
         reviewRows: Long,
         status: String
     )
 
     /** No DISTINCT/REPLACE: repeated source rows are deliberately retained as separate messages. */
-    @Insert(onConflict = OnConflictStrategy.ABORT)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertMessages(messages: List<SmsMessageEntity>): List<Long>
 
     @Query("""
@@ -125,6 +126,9 @@ interface SmsArchiveDao {
           AND (senderNormalized = :lookupPhone OR receiverNormalized = :lookupPhone)
     """)
     suspend fun countMessagesForPhone(archiveId: Long, lookupPhone: String): Long
+
+    @Query("SELECT COUNT(*) FROM sms_messages WHERE sourceFileId = :sourceFileId")
+    suspend fun countMessagesForSourceFile(sourceFileId: Long): Long
 
     @Query("SELECT COUNT(*) FROM sms_messages WHERE archiveId = :archiveId")
     suspend fun countArchiveMessages(archiveId: Long): Long

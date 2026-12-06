@@ -29,6 +29,7 @@ data class SmsArchiveFileEntity(
     val totalRows: Long = 0,
     val importedRows: Long = 0,
     val excludedRows: Long = 0,
+    val invalidRows: Long = 0,
     val reviewRows: Long = 0,
     val status: String = "IMPORTED"
 )
