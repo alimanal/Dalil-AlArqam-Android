@@ -110,8 +110,10 @@ class ExternalSqliteSourceRepository(
             require(nameColumn in schema && (!validatePhoneColumnsInSourceTable || selectedPhoneColumns.all { it in schema })) {
                 "أحد الأعمدة المحددة غير موجود في جدول قاعدة البيانات."
             }
+            // Use the same native-index detector as mapping validation and query planning.
+            // INTEGER PRIMARY KEY aliases rowid and is searchable without a separate index_list row.
             val sourcePhoneColumnsIndexed = !validatePhoneColumnsInSourceTable || selectedPhoneColumns.all { selected ->
-                indexes.any { it.columns.firstOrNull().equals(selected, ignoreCase = true) }
+                SqliteSourceSearchEngine.hasLeadingIndex(stagedFile, tableName, selected, passphrase)
             }
             val existing = dao.findByContentHash(contentHash)
             if (existing != null) {
@@ -400,9 +402,8 @@ class ExternalSqliteSourceRepository(
         require(!source.encrypted || !passphrase.isNullOrEmpty()) { "هذه القاعدة مشفرة وتتطلب كلمة المرور." }
         val file = File(source.filePath)
         require(file.isFile && file.canRead()) { "ملف قاعدة البيانات المسجل غير موجود؛ أعد تحديده." }
-        val indexes = SqliteSourceSearchEngine.inspectIndexes(file, source.tableName, passphrase)
         val selectedColumn = selectedPhoneColumns(source).firstOrNull { column ->
-            indexes.any { it.columns.firstOrNull().equals(column, ignoreCase = true) }
+            SqliteSourceSearchEngine.hasLeadingIndex(file, source.tableName, column, passphrase)
         }
         if (selectedColumn == null) {
             dao.updateIndexingState(sourceId, "INDEX_REQUIRED", source.lastIndexedRowId, source.lastIndexedKey, "No usable leading index on selected phone columns")

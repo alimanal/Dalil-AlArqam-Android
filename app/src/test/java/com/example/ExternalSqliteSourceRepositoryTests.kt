@@ -319,6 +319,48 @@ class ExternalSqliteSourceRepositoryTests {
         }
     }
     @Test
+    fun integerPrimaryKeyPhoneColumnIsRecognizedAsNativeLookupIndex() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val sourceFile = File(context.cacheDir, "external-integer-primary-phone.db")
+        sourceFile.delete()
+        try {
+            SQLiteDatabase.openOrCreateDatabase(sourceFile, null).use { db ->
+                db.execSQL("CREATE TABLE contacts(phone_id INTEGER PRIMARY KEY, name TEXT NOT NULL)")
+                db.execSQL("INSERT INTO contacts(phone_id, name) VALUES(777123456, 'سالم')")
+            }
+            val room = Room.inMemoryDatabaseBuilder(context, DaleelDatabase::class.java)
+                .addCallback(DaleelDatabase.SEED_CALLBACK)
+                .build()
+            try {
+                val repository = ExternalSqliteSourceRepository(
+                    context.contentResolver,
+                    room,
+                    context,
+                    File(context.cacheDir, "external-integer-primary-store").apply { mkdirs() }
+                )
+                val registration = repository.registerStagedFile(
+                    stagedFile = sourceFile,
+                    contentHash = sha256(sourceFile),
+                    sizeBytes = sourceFile.length(),
+                    displayName = "قاعدة مفتاح رقم أساسي",
+                    tableName = "contacts",
+                    nameColumn = "name",
+                    phoneColumn = "phone_id"
+                )
+                assertEquals("READY", registration.source.indexingState)
+                repository.prepareSource(registration.source.id)
+                val page = repository.searchPage(registration.source.id, "777123456")
+                assertEquals(1, page.rows.size)
+                assertEquals("سالم", page.rows.single().name)
+            } finally {
+                room.close()
+            }
+        } finally {
+            sourceFile.delete()
+        }
+    }
+
+    @Test
     fun singleTableMappingWithoutNameIndexStillAllowsIndexedPhoneLookup() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val sourceFile = File(context.cacheDir, "external-phone-index-only.db")
