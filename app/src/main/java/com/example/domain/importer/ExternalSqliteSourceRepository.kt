@@ -153,13 +153,11 @@ class ExternalSqliteSourceRepository(
                     nameColumn = nameColumn,
                     phoneColumn = selectedPhoneColumns.first(),
                     phoneColumnsJson = JSONArray(selectedPhoneColumns).toString(),
-                    indexingState = if (selectedPhoneColumns.all { selected ->
-                        indexes.any { it.columns.firstOrNull().equals(selected, ignoreCase = true) }
-                    }) "READY" else "INDEX_REQUIRED",
+                    indexingState = if (sourcePhoneColumnsIndexed) "READY" else "INDEX_REQUIRED",
                     lastVerifiedAt = System.currentTimeMillis()
                 )
                 dao.update(updated)
-                persistLegacyMapping(updated)
+                if (persistLegacySingleTableMapping) persistLegacyMapping(updated)
                 if (!passphrase.isNullOrEmpty()) unlockedPassphrases[duplicate.id] = passphrase
                 val credentialSaved = updateBackgroundCredential(duplicate.id, passphrase, rememberPassphraseForBackground)
                 return Registration(updated, indexes, true, credentialSaved)
