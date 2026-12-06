@@ -253,7 +253,7 @@ class ExternalSqliteSourceRepository(
             .digest(canonical.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
 
-        return mappingDao.put(
+        return mappingDao.replaceLegacyMapping(
             ExternalSqliteMappingEntity(
                 sourceId = sourceId,
                 mappingKey = key,
