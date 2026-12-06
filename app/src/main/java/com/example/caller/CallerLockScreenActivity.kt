@@ -154,7 +154,13 @@ class CallerLockScreenActivity : ComponentActivity() {
                                         ) {
                                             YemenOperatorLogo(operatorIdentity.operator)
                                             Text(
-                                                text = "${operatorIdentity.operator.arabicName} • حسب بادئة الرقم",
+                                                text = "${operatorIdentity.operator.arabicName} • ${when (operatorIdentity.lineType) {
+                                                    YemenLineType.MOBILE -> "محمول"
+                                                    YemenLineType.FIXED_LANDLINE -> "هاتف ثابت"
+                                                    YemenLineType.FIXED_WIRELESS_4G -> "ثابت لاسلكي"
+                                                    YemenLineType.SATELLITE -> "اتصالات فضائية"
+                                                    YemenLineType.UNKNOWN -> ""
+                                                }} • حسب البادئة",
                                                 style = MaterialTheme.typography.labelMedium,
                                                 color = MaterialTheme.colorScheme.onSurface
                                             )
