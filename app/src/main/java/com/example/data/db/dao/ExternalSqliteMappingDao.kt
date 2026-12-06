@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
+import androidx.room.Transaction
 import com.example.data.db.entity.ExternalSqliteMappingEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -30,4 +31,14 @@ interface ExternalSqliteMappingDao {
 
     @Query("DELETE FROM external_sqlite_mappings WHERE sourceId = :sourceId")
     suspend fun deleteForSource(sourceId: Long)
+
+    @Query("DELETE FROM external_sqlite_mappings WHERE sourceId = :sourceId AND mappingKey LIKE 'legacy:%'")
+    suspend fun deleteLegacyForSource(sourceId: Long)
+
+    /** Atomically replaces only the compatibility mapping; user-created mappings are preserved. */
+    @Transaction
+    suspend fun replaceLegacyMapping(mapping: ExternalSqliteMappingEntity) {
+        deleteLegacyForSource(mapping.sourceId)
+        put(mapping)
+    }
 }
