@@ -42,5 +42,6 @@ data class SmsMessageEntity(
     /** KEEP or REVIEW; excluded messages are counted but not stored in this table. */
     val importDecision: String = "KEEP",
     val decisionReason: String = "PERSONAL_OR_UNCLASSIFIED",
-    val importedAt: Long
+    val importedAt: Long,
+    val peerNameRaw: String = ""
 )

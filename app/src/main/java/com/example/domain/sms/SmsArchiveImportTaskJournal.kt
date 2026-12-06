@@ -11,15 +11,11 @@ import java.io.File
 @Serializable
 data class SmsSheetImportMapping(
     val sheetName: String,
-    val senderColumn: Int? = null,
-    val receiverColumn: Int? = null,
+    val senderColumn: Int,
+    val receiverColumn: Int,
     val bodyColumn: Int,
     val dateColumn: Int,
     val timeColumn: Int? = null,
-    val peerPhoneColumn: Int? = null,
-    val directionColumn: Int? = null,
-    val peerNameColumn: Int? = null,
-    val ownerPhone: String? = null,
     val hasHeaderRow: Boolean = false,
     val headerRowNumber: Long = 1L
 ) {
@@ -28,11 +24,7 @@ data class SmsSheetImportMapping(
         receiverColumn = receiverColumn,
         bodyColumn = bodyColumn,
         dateColumn = dateColumn,
-        timeColumn = timeColumn,
-        peerPhoneColumn = peerPhoneColumn,
-        directionColumn = directionColumn,
-        peerNameColumn = peerNameColumn,
-        ownerPhone = ownerPhone
+        timeColumn = timeColumn
     )
 }
 

@@ -10,10 +10,7 @@ data class SmsColumnDetection(
     val receiverCandidates: List<Int>,
     val bodyCandidates: List<Int>,
     val dateCandidates: List<Int>,
-    val timeCandidates: List<Int>,
-    val peerPhoneCandidates: List<Int> = emptyList(),
-    val directionCandidates: List<Int> = emptyList(),
-    val peerNameCandidates: List<Int> = emptyList()
+    val timeCandidates: List<Int>
 )
 
 object SmsColumnDetector {
@@ -30,9 +27,6 @@ object SmsColumnDetector {
     private val dateHeaders = listOf(
         "التاريخ والوقت", "تاريخ الرسالة", "تاريخ", "التاريخ", "timestamp", "datetime", "date", "sent at"
     )
-    private val peerPhoneHeaders = listOf("phone", "رقم الهاتف", "الهاتف", "phone number")
-    private val directionHeaders = listOf("type", "نوع", "الاتجاه", "direction", "folder")
-    private val peerNameHeaders = listOf("name", "الاسم", "اسم الطرف", "contact name")
     private val timeHeaders = listOf(
         "وقت الرسالة", "وقت الارسال", "الوقت", "الساعة", "time", "sent time"
     )
@@ -49,8 +43,7 @@ object SmsColumnDetector {
             val header = normalizeHeader(cell)
             header.isNotEmpty() && (
                 matches(header, senderHeaders) || matches(header, receiverHeaders) ||
-                    matches(header, bodyHeaders) || matches(header, dateHeaders) || matches(header, timeHeaders) ||
-                    matches(header, peerPhoneHeaders) || matches(header, directionHeaders) || matches(header, peerNameHeaders)
+                    matches(header, bodyHeaders) || matches(header, dateHeaders) || matches(header, timeHeaders)
                 )
         } >= 2
 
@@ -65,9 +58,6 @@ object SmsColumnDetector {
         val bodyCandidates = rankedHeaderCandidates(headers, bodyHeaders)
         val dateCandidates = rankedHeaderCandidates(headers, dateHeaders)
         val timeCandidates = rankedHeaderCandidates(headers, timeHeaders)
-        val peerPhoneCandidates = rankedHeaderCandidates(headers, peerPhoneHeaders)
-        val directionCandidates = rankedHeaderCandidates(headers, directionHeaders)
-        val peerNameCandidates = rankedHeaderCandidates(headers, peerNameHeaders)
 
         val phoneColumnsByContent = (0 until maxColumns).mapNotNull { column ->
             val values = dataRows.mapNotNull { it.cells.getOrNull(column)?.trim()?.takeIf(String::isNotEmpty) }
@@ -99,12 +89,7 @@ object SmsColumnDetector {
             }
         val time = timeCandidates.firstOrNull()?.takeIf { it != date }
 
-        val peerPhone = peerPhoneCandidates.firstOrNull()
-        val direction = directionCandidates.firstOrNull()
-        val peerName = peerNameCandidates.firstOrNull()
-        val mapping = if (peerPhone != null && direction != null && body != null && date != null) {
-            SmsColumnMapping(bodyColumn = body, dateColumn = date, timeColumn = time, peerPhoneColumn = peerPhone, directionColumn = direction, peerNameColumn = peerName)
-        } else if (sender != null && receiver != null && body != null && date != null &&
+        val mapping = if (sender != null && receiver != null && body != null && date != null &&
             sender != receiver && sender != body && receiver != body &&
             time != sender && time != receiver && time != body) {
             SmsColumnMapping(sender, receiver, body, date, time)
@@ -118,10 +103,7 @@ object SmsColumnDetector {
             receiverCandidates = (receiverCandidates + phoneColumnsByContent).distinct(),
             bodyCandidates = (bodyCandidates + textColumnsByContent).distinct(),
             dateCandidates = dateCandidates.ifEmpty { listOfNotNull(date) },
-            timeCandidates = timeCandidates,
-            peerPhoneCandidates = peerPhoneCandidates,
-            directionCandidates = directionCandidates,
-            peerNameCandidates = peerNameCandidates
+            timeCandidates = timeCandidates
         )
     }
 
