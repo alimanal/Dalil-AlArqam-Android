@@ -54,9 +54,11 @@ class DaleelEngineUnitTests {
 
     @Test
     fun `Yemeni operator detector identifies allocated prefixes and fixed wireless 101`() {
-        assertEquals(YemenOperator.Y_TELECOM, YemenOperatorDetector.detect("0701234567").operator)
+        assertEquals(YemenOperator.Y_TELECOM, YemenOperatorDetector.detect("٠٧٠١٢٣٤٥٦٧").operator)
+        assertEquals(YemenOperator.SABAFON, YemenOperatorDetector.detect("0711234567").operator)
         assertEquals(YemenOperator.SABAFON, YemenOperatorDetector.detect("+967721234567").operator)
         assertEquals(YemenOperator.YOU, YemenOperatorDetector.detect("0731234567").operator)
+        assertEquals(YemenOperator.YEMEN_MOBILE, YemenOperatorDetector.detect("0771234567").operator)
         assertEquals(YemenOperator.YEMEN_MOBILE, YemenOperatorDetector.detect("0781234567").operator)
         val fixedWireless = YemenOperatorDetector.detect("101234567")
         assertEquals(YemenOperator.TELEYEMEN_4G, fixedWireless.operator)
