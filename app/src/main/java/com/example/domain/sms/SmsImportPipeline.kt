@@ -128,8 +128,12 @@ object SmsImportPipeline {
         timeValue: String = "",
         timeZone: TimeZone = TimeZone.getDefault()
     ): Long? {
-        val date = ArabicNormalizer.normalizeDigitsToAscii(dateValue.trim())
+        var date = ArabicNormalizer.normalizeDigitsToAscii(dateValue.trim())
         if (date.isEmpty()) return null
+        // SMS Backup: "الأحد ٣١/١٠/٢٠٢١ at ٠٩:٥٩:٣٥ ص".
+        date = date.replace(Regex("""^\s*[\p{L}]+\s+"""), "")
+        date = date.replace(Regex("""\s+at\s+""", RegexOption.IGNORE_CASE), " ").trim()
+        date = normalizeArabicTime(date)
         val time = normalizeArabicTime(ArabicNormalizer.normalizeDigitsToAscii(timeValue.trim()))
 
         // Excel's 1900 date system stores dates as day fractions. The 1899-12-30
@@ -183,6 +187,7 @@ object SmsImportPipeline {
         "dd/MM/yyyy HH:mm:ss", "dd/MM/yyyy HH:mm", "d/M/yyyy H:mm", "dd-MM-yyyy HH:mm:ss",
         "dd-MM-yyyy HH:mm", "MM/dd/yyyy HH:mm:ss", "MM/dd/yyyy HH:mm",
         "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss.SSS",
+        "dd/MM/yyyy h:mm:ss a", "d/M/yyyy h:mm:ss a", "MM/dd/yyyy h:mm:ss a",
         "yyyy-MM-dd", "yyyy/MM/dd", "dd/MM/yyyy", "d/M/yyyy", "dd-MM-yyyy", "MM/dd/yyyy"
     )
 

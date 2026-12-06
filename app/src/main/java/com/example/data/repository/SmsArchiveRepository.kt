@@ -37,11 +37,6 @@ class SmsArchiveRepository(
 
     suspend fun getArchive(archiveId: Long): SmsArchiveEntity? = smsDao.getArchive(archiveId)
 
-    suspend fun updateArchiveOwnerIdentity(archiveId: Long, ownerName: String?, ownerPhone: String?) {
-        require(smsDao.getArchive(archiveId) != null) { "الأرشيف المحدد غير موجود." }
-        smsDao.updateArchiveOwnerIdentity(archiveId, ownerName, ownerPhone, System.currentTimeMillis())
-    }
-
     suspend fun registerSourceFile(
         archiveId: Long,
         fileName: String,
