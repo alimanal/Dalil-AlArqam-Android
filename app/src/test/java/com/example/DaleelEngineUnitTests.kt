@@ -8,6 +8,9 @@ import com.example.domain.importer.ParsedSheetTable
 import com.example.domain.importer.SpreadsheetImporter
 import com.example.domain.normalization.ArabicNormalizer
 import com.example.domain.normalization.PhoneNormalizer
+import com.example.domain.normalization.YemenOperator
+import com.example.domain.normalization.YemenOperatorDetector
+import com.example.domain.normalization.YemenLineType
 import com.example.domain.normalization.PhoneValidationStatus
 import jxl.Workbook
 import jxl.write.Label
@@ -47,6 +50,18 @@ class DaleelEngineUnitTests {
         val (hamza1, _) = ArabicNormalizer.normalizeAndCondense("فؤاد رئيس")
         val (hamza2, _) = ArabicNormalizer.normalizeAndCondense("فواد رييس")
         assertEquals(hamza2, hamza1)
+    }
+
+    @Test
+    fun `Yemeni operator detector identifies allocated prefixes and fixed wireless 101`() {
+        assertEquals(YemenOperator.Y_TELECOM, YemenOperatorDetector.detect("0701234567").operator)
+        assertEquals(YemenOperator.SABAFON, YemenOperatorDetector.detect("+967721234567").operator)
+        assertEquals(YemenOperator.YOU, YemenOperatorDetector.detect("0731234567").operator)
+        assertEquals(YemenOperator.YEMEN_MOBILE, YemenOperatorDetector.detect("0781234567").operator)
+        val fixedWireless = YemenOperatorDetector.detect("101234567")
+        assertEquals(YemenOperator.TELEYEMEN_4G, fixedWireless.operator)
+        assertEquals(YemenLineType.FIXED_WIRELESS_4G, fixedWireless.lineType)
+        assertEquals(YemenOperator.PUBLIC_TELECOM_FIXED, YemenOperatorDetector.detect("01234567").operator)
     }
 
     @Test
