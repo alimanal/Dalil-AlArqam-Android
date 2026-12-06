@@ -722,7 +722,7 @@ private fun ExternalNameSearchCard(match: com.example.domain.search.ExternalName
 }
 
 @Composable
-private fun ExternalPhoneSearchCard(match: ExternalPhoneSearchResult) {
+internal fun ExternalPhoneSearchCard(match: ExternalPhoneSearchResult) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
