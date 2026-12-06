@@ -1234,115 +1234,32 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
 
     fun executeDatabaseImport() {
         if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_DATA)) return
-        val d = _dbState.value
-        val fileName = d.fileName ?: return
-
-        // SQLite databases are immutable external sources by product design.
-        // Never route a SQLite import through commitStreamingSqliteImport or Room directory_entries.
-        val externalConfig = d.mappingConfig
-        val externalSource = activeDbSource
-        if (externalConfig == null || externalSource == null || d.needsPassphrase) {
-            _dbState.value = d.copy(
+        val state = _dbState.value
+        val config = state.mappingConfig
+        val source = activeDbSource
+        val fileName = state.fileName
+        if (config == null || source == null || fileName.isNullOrBlank() || state.needsPassphrase) {
+            _dbState.value = state.copy(
                 isImporting = false,
                 errorMessage = "تعذر تسجيل قاعدة SQLite كمصدر خارجي؛ أكمل تحديد الجداول والأعمدة وافتح القاعدة أولاً."
             )
             return
         }
-        if (externalConfig.joinMode != SqliteJoinMode.SINGLE_TABLE ||
-            externalConfig.namesTable != externalConfig.phonesTable ||
-            externalConfig.phoneColumns.size != 1
+
+        // SQLite databases are immutable external sources. They must never be published
+        // into Room's file-fed internal directory, regardless of file size or preview mode.
+        if (config.joinMode != SqliteJoinMode.SINGLE_TABLE ||
+            config.namesTable != config.phonesTable ||
+            config.phoneColumns.size != 1
         ) {
-            _dbState.value = d.copy(
+            _dbState.value = state.copy(
                 isImporting = false,
                 errorMessage = "لن تُحوّل قاعدة SQLite إلى الدليل الداخلي. الربط الخارجي الحالي يدعم جدولاً واحداً وعمود رقم واحد فقط؛ يلزم استكمال دعم تعدد الجداول قبل تسجيل هذه القاعدة."
             )
             return
         }
+
         registerExternalSqliteSource()
-        return
-
-        if (d.isStreamingImport) {
-            if (d.mappingConfig == null || d.tempFilePath == null || d.needsPassphrase) return
-        } else if (d.preparedEntries.isEmpty()) return
-
-        cancelFlag = AtomicBoolean(false)
-        if (d.isStreamingImport) {
-            activeImportJob = viewModelScope.launch(Dispatchers.IO) {
-                _dbState.value = _dbState.value.copy(isImporting = true, errorMessage = null, infoMessage = "تجهيز مهمة استيراد SQLite الخلفية...")
-                try {
-                    enqueueSqliteBackgroundImport(d, fileName)
-                } catch (error: Exception) {
-                    _dbState.value = _dbState.value.copy(
-                        isImporting = false,
-                        errorMessage = "تعذر جدولة الاستيراد الخلفي: ${error.message ?: "خطأ غير متوقع"}"
-                    )
-                }
-            }
-            return
-        }
-        activeImportJob = viewModelScope.launch(Dispatchers.IO) {
-            _dbState.value = _dbState.value.copy(
-                isImporting = true,
-                importProgressDone = 0,
-                importProgressTotal = 0,
-                progressDoneRows = 0L,
-                progressTotalRows = 0L,
-                isIndexing = false,
-                errorMessage = null,
-                infoMessage = "بدأ الاستيراد المباشر على دفعات دون مرحلة معاينة."
-            )
-            try {
-                val region = prefs.preferencesFlow.first().defaultRegionCode
-                val result = importEngine.commitStreamingSqliteImport(
-                    fileName = fileName,
-                    fileUriHash = d.fileUriHash,
-                    contentHash = d.contentHash,
-                    sourceFile = File(d.tempFilePath!!),
-                    tables = d.tables,
-                    config = d.mappingConfig!!,
-                    passphrase = activeDbPassphrase,
-                    expectedTotal = d.previewSummary?.totalDetectedRecords ?: 0,
-                    expectedTotalRows = d.previewSummary?.sourceRowsCount?.takeIf { it > 0L } ?: 0L,
-                    defaultRegion = region,
-                    cancelFlag = cancelFlag,
-                    onProgress = { done, total ->
-                        _dbState.value = _dbState.value.copy(
-                            importProgressDone = done,
-                            importProgressTotal = total
-                        )
-                    },
-                    onRowProgress = { done, total ->
-                        _dbState.value = _dbState.value.copy(progressDoneRows = done, progressTotalRows = total)
-                    },
-                    onStage = { stage ->
-                        _dbState.value = _dbState.value.copy(
-                            infoMessage = stage,
-                            isIndexing = stage.contains("فهارس") || stage.contains("الفهرس النصي")
-                        )
-                    }
-                )
-                check(cleanupDbTempFile()) {
-                    "تعذر حذف النسخة المؤقتة من قاعدة البيانات بعد الاستيراد؛ أعد المحاولة لتحرير المساحة."
-                }
-                activeDbPassphrase = null
-                _dbState.value = _dbState.value.copy(
-                    isImporting = false,
-                    tempFilePath = null,
-                    executionResult = result,
-                    infoMessage = "تم استيراد ${result.insertedCount} سجل من قاعدة البيانات بنجاح، مع حفظ جميع التغييرات داخل معاملة واحدة."
-                )
-            } catch (_: CancellationException) {
-                _dbState.value = _dbState.value.copy(
-                    isImporting = false,
-                    infoMessage = "تم إلغاء الاستيراد والتراجع الكامل عن كافة السجلات."
-                )
-            } catch (e: Exception) {
-                _dbState.value = _dbState.value.copy(
-                    isImporting = false,
-                    errorMessage = "فشل الاستيراد (تم التراجع التلقائي): ${e.message ?: "خطأ غير متوقع"}"
-                )
-            }
-        }
     }
 
     fun applyDatabaseReimportDiff(
