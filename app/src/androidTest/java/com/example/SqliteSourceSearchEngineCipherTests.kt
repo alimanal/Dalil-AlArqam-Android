@@ -680,6 +680,105 @@ class SqliteSourceSearchEngineCipherTests {
     }
 
     @Test
+    fun nameIndexCancellationInsideUncommittedBatchRollsBackAndResumes() = runBlocking {
+        val root = File(context.cacheDir, "external-name-index-cancel-${System.nanoTime()}").apply { mkdirs() }
+        val source = File(root, "name-cancel-source.sqlite")
+        var sourceId = -1L
+        try {
+            SQLiteDatabase.openOrCreateDatabase(source, null).use { db ->
+                db.execSQL("CREATE TABLE contacts (name TEXT NOT NULL, phone TEXT NOT NULL)")
+                db.beginTransaction()
+                try {
+                    for (i in 1..1250) {
+                        db.execSQL(
+                            "INSERT INTO contacts(name, phone) VALUES (?, ?)",
+                            arrayOf<Any>("جهة اختبار $i", "777${i.toString().padStart(6, '0')}")
+                        )
+                    }
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
+            }
+            val repository = ExternalSqliteSourceRepository(context.contentResolver, room, context, root)
+            sourceId = room.externalSqliteSourceDao().insert(
+                ExternalSqliteSourceEntity(
+                    displayName = "قاعدة اختبار استئناف فهرس الأسماء",
+                    filePath = source.absolutePath,
+                    contentHash = "instrumented-name-index-cancel-${System.nanoTime()}",
+                    fileSizeBytes = source.length(),
+                    tableName = "contacts",
+                    nameColumn = "name",
+                    phoneColumn = "phone",
+                    indexingState = "INDEX_REQUIRED"
+                )
+            )
+            assertTrue(sourceId > 0L)
+
+            val cancelledOnce = AtomicBoolean(false)
+            val indexingJob = Job(coroutineContext[Job])
+            repository.nameIndexRowObserver = {
+                if (cancelledOnce.compareAndSet(false, true)) indexingJob.cancel()
+            }
+            var cancellationObserved = false
+            try {
+                withContext(indexingJob) {
+                    repository.prepareSource(sourceId)
+                }
+            } catch (_: CancellationException) {
+                cancellationObserved = true
+            }
+            assertTrue("Cancellation must occur after a name row insert but before batch commit", cancelledOnce.get())
+            assertTrue("The in-flight name-index batch must propagate cancellation", cancellationObserved)
+
+            val sidecar = File(File(root, "sqlite-source-index"), "$sourceId-names.sqlite")
+            assertTrue(sidecar.isFile)
+            val sidecarKey = ExternalSqliteSidecarKeyStore(
+                File(root, "sqlite-source-index-keys")
+            ).getKeyOrNull("${sourceId}-names") ?: throw AssertionError("Missing name sidecar key")
+            CipherSQLiteDatabase.openOrCreateDatabase(sidecar, sidecarKey, null, null).use { indexDb ->
+                listOf(
+                    "name_row_index",
+                    "name_token_index",
+                    "name_token_dictionary",
+                    "name_token_trigram"
+                ).forEach { table ->
+                    indexDb.rawQuery("SELECT COUNT(*) FROM $table", null).use { cursor ->
+                        assertTrue(cursor.moveToFirst())
+                        assertEquals("Uncommitted $table rows must roll back", 0L, cursor.getLong(0))
+                    }
+                }
+                indexDb.rawQuery("SELECT last_scanned_rows FROM index_state WHERE id = 1", null).use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals(0L, cursor.getLong(0))
+                }
+            }
+
+            repository.nameIndexRowObserver = null
+            repository.prepareSource(sourceId)
+            val ready = room.externalSqliteSourceDao().getById(sourceId)!!
+            assertEquals("READY", ready.nameIndexState)
+            CipherSQLiteDatabase.openOrCreateDatabase(sidecar, sidecarKey, null, null).use { indexDb ->
+                indexDb.rawQuery("SELECT COUNT(*) FROM name_row_index", null).use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals(1250L, cursor.getLong(0))
+                }
+                indexDb.rawQuery("SELECT COUNT(*) FROM name_token_index", null).use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertTrue("Resumed name index must contain token postings", cursor.getLong(0) > 0L)
+                }
+                indexDb.rawQuery("SELECT last_scanned_rows FROM index_state WHERE id = 1", null).use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals(1250L, cursor.getLong(0))
+                }
+            }
+        } finally {
+            if (sourceId > 0L) room.externalSqliteSourceDao().deleteById(sourceId)
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun externalNormalizedSidecarMatchesFormattedArabicIndicPhoneValues() = runBlocking {
         val root = File(context.cacheDir, "external-normalized-${System.nanoTime()}").apply { mkdirs() }
         val source = File(root, "formatted-source.sqlite")
