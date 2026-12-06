@@ -576,6 +576,8 @@ object SqliteSourceSearchEngine {
                 SqliteJoinMode.MANY_TO_MANY -> {
                     val bridgeName = config.bridgeTable
                         ?: throw IllegalArgumentException("جدول الربط الوسيط غير محدد.")
+                    val bridgeNames = config.bridgeToNamesColumn
+                        ?: throw IllegalArgumentException("عمود ربط الأسماء في الجدول الوسيط غير محدد.")
                     val bridgePhones = config.bridgeToPhonesColumn
                         ?: throw IllegalArgumentException("عمود ربط الأرقام في الجدول الوسيط غير محدد.")
                     val bridgePhoneIndex = findLeadingIndex(reader, bridgeName, bridgePhones)
