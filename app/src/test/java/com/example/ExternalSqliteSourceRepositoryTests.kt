@@ -296,6 +296,9 @@ class ExternalSqliteSourceRepositoryTests {
                 assertEquals(1, lookup.size)
                 assertEquals("محمد", lookup.single().name)
                 assertEquals(1L, lookup.single().occurrences)
+                val nameMatches = repository.searchEnabledName("محمد")
+                assertEquals(1, nameMatches.size)
+                assertEquals("777123", nameMatches.single().phone)
                 assertEquals(originalSize, sourceFile.length())
                 assertEquals(originalHash, sha256(sourceFile))
                 assertEquals(listOf("numbers", "people"), SQLiteDatabase.openDatabase(
@@ -376,6 +379,9 @@ class ExternalSqliteSourceRepositoryTests {
                 assertEquals(1, lookup.size)
                 assertEquals("سالم", lookup.single().name)
                 assertEquals(1L, lookup.single().occurrences)
+                val nameMatches = repository.searchEnabledName("سالم")
+                assertEquals(1, nameMatches.size)
+                assertEquals("771234567", nameMatches.single().phone)
                 assertEquals(originalSize, sourceFile.length())
                 assertEquals(originalHash, sha256(sourceFile))
             } finally {
