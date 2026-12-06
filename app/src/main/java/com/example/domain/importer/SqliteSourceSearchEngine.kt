@@ -702,7 +702,7 @@ object SqliteSourceSearchEngine {
                 else setOf("n", "b", "p")
             aliases.forEach { alias ->
                 require(plan.any { detail ->
-                    Regex("""\bSEARCH\s+$alias\s+USING\s+(?:COVERING\s+)?INDEX\b""", RegexOption.IGNORE_CASE)
+                    Regex("""\bSEARCH\s+$alias\s+USING\s+(?:(?:COVERING\s+)?INDEX|INTEGER PRIMARY KEY)\b""", RegexOption.IGNORE_CASE)
                         .containsMatchIn(detail)
                 }) {
                     "أوقف البحث لأن SQLite لم يستخدم فهرساً أصلياً في مسار الاسم والربط ($alias)."
