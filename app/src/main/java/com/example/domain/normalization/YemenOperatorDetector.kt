@@ -29,11 +29,19 @@ enum class YemenLineType {
     UNKNOWN
 }
 
+enum class YemenPrefixEvidence {
+    ITU_NNP_2026,
+    OPERATOR_ANNOUNCEMENT,
+    LOCAL_REPORT,
+    UNKNOWN
+}
+
 data class YemenNumberIdentity(
     val operator: YemenOperator,
     val lineType: YemenLineType,
     /** True means prefix allocation only; it is not a live-network lookup. */
-    val isPrefixBased: Boolean = true
+    val isPrefixBased: Boolean = true,
+    val evidence: YemenPrefixEvidence = YemenPrefixEvidence.UNKNOWN
 )
 
 object YemenOperatorDetector {
@@ -55,7 +63,11 @@ object YemenOperatorDetector {
         // Yemen-4G / TeleYemen fixed-wireless subscriber numbers are reported
         // as 9 digits beginning 101 (e.g. modem telephone line), not 10 as MNC.
         if (digits.length == 9 && digits.startsWith("101")) {
-            return YemenNumberIdentity(YemenOperator.TELEYEMEN_4G, YemenLineType.FIXED_WIRELESS_4G)
+            return YemenNumberIdentity(
+                YemenOperator.TELEYEMEN_4G,
+                YemenLineType.FIXED_WIRELESS_4G,
+                evidence = YemenPrefixEvidence.LOCAL_REPORT
+            )
         }
 
         if (digits.length == 9) {
@@ -66,14 +78,25 @@ object YemenOperatorDetector {
                 "77", "78" -> YemenOperator.YEMEN_MOBILE
                 else -> null
             }
-            if (operator != null) return YemenNumberIdentity(operator, YemenLineType.MOBILE)
+            if (operator != null) {
+                val evidence = if (digits.startsWith("78")) {
+                    YemenPrefixEvidence.OPERATOR_ANNOUNCEMENT
+                } else {
+                    YemenPrefixEvidence.ITU_NNP_2026
+                }
+                return YemenNumberIdentity(operator, YemenLineType.MOBILE, evidence = evidence)
+            }
         }
 
         // Conventional fixed N(S)N: 7 digits, or Sana'a extended range 175 + 5 digits.
         if ((digits.length == 7 && digits.firstOrNull()?.let { it in '1'..'7' } == true) ||
             (digits.length == 8 && digits.startsWith("175"))
         ) {
-            return YemenNumberIdentity(YemenOperator.PUBLIC_TELECOM_FIXED, YemenLineType.FIXED_LANDLINE)
+            return YemenNumberIdentity(
+                YemenOperator.PUBLIC_TELECOM_FIXED,
+                YemenLineType.FIXED_LANDLINE,
+                evidence = YemenPrefixEvidence.ITU_NNP_2026
+            )
         }
 
         return unknown()
