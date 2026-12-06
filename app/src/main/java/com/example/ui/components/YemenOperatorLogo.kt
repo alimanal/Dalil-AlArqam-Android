@@ -55,6 +55,7 @@ fun YemenOperatorLogo(
                     YemenOperator.YEMEN_MOBILE -> "YM"
                     YemenOperator.TELEYEMEN_4G -> "4G"
                     YemenOperator.PUBLIC_TELECOM_FIXED -> "PTC"
+                    YemenOperator.THURAYA -> "THURAYA"
                     YemenOperator.UNKNOWN -> "?"
                 },
                 color = MaterialTheme.colorScheme.primary,
