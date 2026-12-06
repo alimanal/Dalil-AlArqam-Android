@@ -1,0 +1,83 @@
+package com.example.domain.normalization
+
+/**
+ * Prefix-based operator identification for Yemeni numbers.
+ *
+ * This identifies the originally allocated numbering range, not guaranteed
+ * current serving network: number portability/reassignment can invalidate
+ * prefix-only carrier guesses. A SIM/network identity (MCC/MNC) is required
+ * to know the live serving operator.
+ */
+enum class YemenOperator(
+    val arabicName: String,
+    val englishName: String,
+    val logoAssetKey: String
+) {
+    Y_TELECOM("واي", "Y", "operator_y"),
+    SABAFON("سبأفون", "SabaFon", "operator_sabafon"),
+    YOU("يو", "YOU", "operator_you"),
+    YEMEN_MOBILE("يمن موبايل", "Yemen Mobile", "operator_yemen_mobile"),
+    TELEYEMEN_4G("يمن 4G", "TeleYemen / Yemen 4G", "operator_yemen_4g"),
+    PUBLIC_TELECOM_FIXED("الاتصالات اليمنية", "Public Telecommunication Corporation", "operator_ptc"),
+    UNKNOWN("غير محدد", "Unknown", "operator_unknown")
+}
+
+enum class YemenLineType {
+    MOBILE,
+    FIXED_LANDLINE,
+    FIXED_WIRELESS_4G,
+    UNKNOWN
+}
+
+data class YemenNumberIdentity(
+    val operator: YemenOperator,
+    val lineType: YemenLineType,
+    /** True means prefix allocation only; it is not a live-network lookup. */
+    val isPrefixBased: Boolean = true
+)
+
+object YemenOperatorDetector {
+
+    /**
+     * Accepts local, national or international text, including Arabic-Indic digits.
+     * Recognized examples: 077..., 77..., +96777..., 0096777..., 101......
+     */
+    fun detect(rawNumber: String): YemenNumberIdentity {
+        var digits = ArabicNormalizer.normalizeDigitsToAscii(rawNumber).filter { it.isDigit() }
+        if (digits.isBlank()) return unknown()
+
+        when {
+            digits.startsWith("00967") -> digits = digits.removePrefix("00967")
+            digits.startsWith("967") && digits.length >= 10 -> digits = digits.removePrefix("967")
+            digits.startsWith("0") && digits.length == 10 -> digits = digits.removePrefix("0")
+        }
+
+        // Yemen-4G / TeleYemen fixed-wireless subscriber numbers are reported
+        // as 9 digits beginning 101 (e.g. modem telephone line), not 10 as MNC.
+        if (digits.length == 9 && digits.startsWith("101")) {
+            return YemenNumberIdentity(YemenOperator.TELEYEMEN_4G, YemenLineType.FIXED_WIRELESS_4G)
+        }
+
+        if (digits.length == 9) {
+            val operator = when (digits.take(2)) {
+                "70" -> YemenOperator.Y_TELECOM
+                "71", "72" -> YemenOperator.SABAFON
+                "73" -> YemenOperator.YOU
+                "77", "78" -> YemenOperator.YEMEN_MOBILE
+                else -> null
+            }
+            if (operator != null) return YemenNumberIdentity(operator, YemenLineType.MOBILE)
+        }
+
+        // Conventional fixed N(S)N: 7 digits, or Sana'a extended range 175 + 5 digits.
+        if (digits.length == 7 && digits.firstOrNull() in '1'..'7' ||
+            digits.length == 8 && digits.startsWith("175")
+        ) {
+            return YemenNumberIdentity(YemenOperator.PUBLIC_TELECOM_FIXED, YemenLineType.FIXED_LANDLINE)
+        }
+
+        return unknown()
+    }
+
+    private fun unknown() = YemenNumberIdentity(YemenOperator.UNKNOWN, YemenLineType.UNKNOWN)
+}
