@@ -146,6 +146,21 @@ jobs:
 
       # GitHub's minimal Ubuntu 24.04 runner image may omit PulseAudio's runtime
       # library, which the Android Emulator's x86_64 QEMU binary links at startup.
+      - name: Verify all operator logos are packaged in the APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$apk"
+          entries="$(unzip -Z1 "$apk")"
+          for logo in operator_ptc operator_sabafon operator_you operator_yemen_mobile operator_y operator_thuraya; do
+            if ! grep -Eq "res/drawable[^/]*/${logo}\\.jpg$" <<< "$entries"; then
+              echo "::error::Missing bundled logo resource in APK: $logo"
+              exit 1
+            fi
+            echo "APK contains $logo"
+          done
+
       - name: Install Android Emulator host runtime libraries
         if: github.event_name == 'push' && contains(github.event.head_commit.message, '[sqlcipher-scale]')
         shell: bash
