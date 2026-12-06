@@ -693,7 +693,9 @@ class ExternalSqliteSourceRepository(
         val source = dao.getById(sourceId) ?: throw IllegalArgumentException("مصدر قاعدة البيانات غير موجود.")
         val passphrase = unlockedPassphrases[sourceId]
         val mappings = effectiveMappingConfigs(source)
-        if (mappings.any { it.joinMode != SqliteJoinMode.SINGLE_TABLE }) {
+        if (mappings.size != 1 || mappings.single().joinMode != SqliteJoinMode.SINGLE_TABLE ||
+            mappings.single().phoneColumns.size != 1
+        ) {
             // Legacy counters describe one physical table only. Do not publish misleading
             // counts for multi-table joins or run an unbounded aggregation over huge sources.
             dao.updateStatistics(
