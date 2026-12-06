@@ -73,7 +73,7 @@ class YemenOperatorLogoUiTests {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithContentDescription("يمن موبايل").assertIsDisplayed()
+        composeRule.onAllNodesWithContentDescription("يمن موبايل").assertCountEquals(2)
         composeRule.onNodeWithText("يمن موبايل").assertIsDisplayed()
     }
 

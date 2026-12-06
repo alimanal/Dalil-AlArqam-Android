@@ -419,7 +419,7 @@ class SearchEngine(
         } else emptyList()
 
         val names = (localNames + compactNames + externalNames)
-            .groupBy { it.normalizedName }
+            .groupBy { it.normalizedName to it.rawName.trim() }
             .map { (_, group) ->
                 val representative = group.maxByOrNull { it.occurrenceCount } ?: group.first()
                 NameFrequency(
