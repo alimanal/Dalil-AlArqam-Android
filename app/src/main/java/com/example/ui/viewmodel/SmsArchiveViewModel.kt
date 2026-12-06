@@ -120,6 +120,7 @@ data class SmsArchiveUiState(
     val allowedSendersText: String = "",
     val allowedPhrasesText: String = "",
     val preview: SmsArchiveImportPreview? = null,
+    val queuedPreviews: List<SmsArchiveImportPreview> = emptyList(),
     val isInspectingFile: Boolean = false,
     val isImporting: Boolean = false,
     val importProgressDone: Long = 0,
@@ -219,27 +220,81 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
-                val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                app.contentResolver.takePersistableUriPermission(uri, flags)
+                app.contentResolver.takePersistableUriPermission(
+                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
                 val folderName = app.contentResolver.query(
-                    uri,
-                    arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
-                    null,
-                    null,
-                    null
-                )?.use { cursor ->
-                    if (cursor.moveToFirst()) cursor.getString(0) else null
-                }?.trim().orEmpty()
+                    uri, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null
+                )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }?.trim().orEmpty()
                 val fallbackName = DocumentsContract.getTreeDocumentId(uri).substringAfterLast(':')
                 val name = folderName.ifBlank { fallbackName.ifBlank { "أرشيف هاتف" } }
-                repository.createArchive(name, uri.toString())
-            }.onSuccess { id ->
+                val archiveId = repository.createArchive(name, uri.toString())
+                archiveId to findXlsxFilesInTree(uri)
+            }.onSuccess { (id, files) ->
                 selectArchive(id)
-                _state.update { it.copy(infoMessage = "تم إنشاء الأرشيف باسم المجلد المحدد.") }
+                if (files.isEmpty()) {
+                    _state.update { it.copy(infoMessage = "تم إنشاء الأرشيف، لكن لم يُعثر على ملفات XLSX داخل المجلد أو مجلداته الفرعية.") }
+                } else {
+                    inspectImports(files, id)
+                    _state.update { it.copy(infoMessage = "تم إنشاء الأرشيف واكتشاف ${files.size} ملف Excel داخل المجلد ومجلداته الفرعية.") }
+                }
             }.onFailure { error ->
                 _state.update { it.copy(errorMessage = error.message ?: "تعذر إنشاء أرشيف من المجلد.") }
             }
         }
+    }
+
+    fun inspectImportTree(uri: Uri) {
+        if (!userAccounts.isAllowed(OwnerPermission.IMPORT_DATA)) return
+        val archiveId = _state.value.selectedArchiveId ?: run {
+            _state.update { it.copy(errorMessage = "اختر أرشيفاً أولاً لإضافة محتويات المجلد إليه.") }
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                app.contentResolver.takePersistableUriPermission(
+                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+                findXlsxFilesInTree(uri)
+            }.onSuccess { files ->
+                if (files.isEmpty()) _state.update { it.copy(errorMessage = "لم يُعثر على ملفات XLSX في المجلد المحدد.") }
+                else inspectImports(files, archiveId)
+            }.onFailure { error ->
+                _state.update { it.copy(errorMessage = error.message ?: "تعذر قراءة محتويات المجلد.") }
+            }
+        }
+    }
+
+    private fun findXlsxFilesInTree(treeUri: Uri): List<Uri> {
+        val result = ArrayList<Uri>()
+        val pending = ArrayDeque<String>()
+        val visited = HashSet<String>()
+        pending.addLast(DocumentsContract.getTreeDocumentId(treeUri))
+        while (pending.isNotEmpty() && visited.size < 5000) {
+            val parentId = pending.removeFirst()
+            if (!visited.add(parentId)) continue
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId)
+            app.contentResolver.query(
+                childrenUri,
+                arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE),
+                null, null, null
+            )?.use { cursor ->
+                val idIndex = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameIndex = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeIndex = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                while (cursor.moveToNext()) {
+                    val id = cursor.getString(idIndex) ?: continue
+                    val name = cursor.getString(nameIndex).orEmpty()
+                    val mime = cursor.getString(mimeIndex).orEmpty()
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        if (visited.size + pending.size < 5000) pending.addLast(id)
+                    } else if (name.endsWith(".xlsx", ignoreCase = true)) {
+                        result += DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
+                    }
+                }
+            }
+        }
+        return result
     }
 
     fun deleteArchive(archiveId: Long) {
@@ -266,63 +321,86 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun inspectImport(uri: Uri) {
+    fun inspectImport(uri: Uri) = inspectImports(listOf(uri))
+
+    fun inspectImports(uris: List<Uri>, archiveIdOverride: Long? = null) {
         if (!userAccounts.isAllowed(OwnerPermission.IMPORT_DATA)) {
             _state.update { it.copy(errorMessage = "استيراد أرشيف الرسائل متاح للمالك فقط.") }
             return
         }
-        val archiveId = _state.value.selectedArchiveId
-        if (archiveId == null) {
-            _state.update { it.copy(errorMessage = "أنشئ أرشيفاً أو اختر أرشيفاً أولاً.") }
+        val archiveId = archiveIdOverride ?: _state.value.selectedArchiveId
+        if (archiveId == null || uris.isEmpty()) {
+            _state.update { it.copy(errorMessage = "اختر أرشيفاً وملف Excel واحداً على الأقل.") }
             return
         }
         viewModelScope.launch {
-            _state.update { it.copy(isInspectingFile = true, errorMessage = null, infoMessage = null, preview = null) }
+            _state.update { it.copy(isInspectingFile = true, errorMessage = null, infoMessage = null, preview = null, queuedPreviews = emptyList()) }
             try {
-                val preview = withContext(Dispatchers.IO) {
-                    val name = queryDisplayName(uri) ?: "sms-export.xlsx"
-                    require(name.endsWith(".xlsx", ignoreCase = true)) {
-                        "صيغة الاستيراد المتدفقة الحالية هي XLSX. احفظ ملف Excel بصيغة .xlsx ثم أعد اختياره."
-                    }
-                    val stagingDirectory = File(app.filesDir, "sms-archive-staging").apply { mkdirs() }
-                    val staged = File(stagingDirectory, "${UUID.randomUUID()}-${safeFileName(name)}")
-                    app.contentResolver.openInputStream(uri)?.use { input ->
-                        FileOutputStream(staged).use { output -> input.copyTo(output, 64 * 1024) }
-                    } ?: throw IllegalArgumentException("تعذر فتح ملف Excel المحدد.")
-                    val hash = sha256(staged)
-                    val ownerSuggestion = SmsArchiveFilenameParser.parse(name)
-                    val drafts = SmsXlsxStreamingReader(staged, app.cacheDir).use { reader ->
-                        val result = ArrayList<SmsSheetMappingDraft>()
-                        for (sheet in reader.sheets()) {
-                            val sample = reader.readSampleRows(sheet, 40)
-                            val detected = SmsColumnDetector.detect(sample)
-                            val auto = detected.mapping
-                            result += SmsSheetMappingDraft(
-                                sheetName = sheet.name,
-                                headers = detected.headers,
-                                include = sample.isNotEmpty(),
-                                hasHeaderRow = detected.hasHeaderRow,
-                                headerRowNumber = sample.firstOrNull()?.rowNumber ?: 1L,
-                                senderColumn = auto?.senderColumn,
-                                receiverColumn = auto?.receiverColumn,
-                                bodyColumn = auto?.bodyColumn,
-                                dateColumn = auto?.dateColumn,
-                                timeColumn = auto?.timeColumn,
-                                peerPhoneColumn = auto?.peerPhoneColumn,
-                                directionColumn = auto?.directionColumn,
-                                peerNameColumn = auto?.peerNameColumn
-                            )
-                        }
-                        result
-                    }
-                    require(drafts.isNotEmpty()) { "لم يتم العثور على أوراق بيانات في الملف." }
-                    SmsArchiveImportPreview(name, staged.absolutePath, hash, drafts, ownerSuggestion.ownerName ?: _state.value.archiveOwnerName.takeIf(String::isNotBlank), ownerSuggestion.ownerPhone ?: _state.value.archiveOwnerPhone.takeIf(String::isNotBlank))
+                val previews = withContext(Dispatchers.IO) {
+                    uris.distinct().map { uri -> stageAndInspect(uri, archiveId) }
                 }
-                _state.update { it.copy(preview = preview, isInspectingFile = false, infoMessage = "تم تحليل الملف واكتشاف الأعمدة. راجع التعيين قبل الاستيراد.") }
+                _state.update {
+                    it.copy(
+                        preview = previews.firstOrNull(),
+                        queuedPreviews = previews.drop(1),
+                        isInspectingFile = false,
+                        infoMessage = if (previews.size == 1) "تم تحليل الملف واكتشاف الأعمدة. راجع التعيين قبل الاستيراد."
+                            else "تم تحليل ${previews.size} ملفات. ستراجعها وتستوردها بالتتابع داخل الأرشيف نفسه."
+                    )
+                }
             } catch (error: Exception) {
-                _state.update { it.copy(isInspectingFile = false, errorMessage = error.message ?: "تعذر تحليل ملف Excel.") }
+                _state.update { it.copy(isInspectingFile = false, errorMessage = error.message ?: "تعذر تحليل ملفات Excel المحددة.") }
             }
         }
+    }
+
+    private suspend fun stageAndInspect(uri: Uri, archiveId: Long): SmsArchiveImportPreview {
+        val name = queryDisplayName(uri) ?: "sms-export.xlsx"
+        require(name.endsWith(".xlsx", ignoreCase = true)) {
+            "صيغة الاستيراد المتدفقة الحالية هي XLSX. احفظ الملف بصيغة .xlsx ثم أعد اختياره."
+        }
+        runCatching {
+            app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val stagingDirectory = File(app.filesDir, "sms-archive-staging").apply { mkdirs() }
+        val staged = File(stagingDirectory, "${UUID.randomUUID()}-${safeFileName(name)}")
+        app.contentResolver.openInputStream(uri)?.use { input ->
+            FileOutputStream(staged).use { output -> input.copyTo(output, 64 * 1024) }
+        } ?: throw IllegalArgumentException("تعذر فتح ملف Excel المحدد: $name")
+        val hash = sha256(staged)
+        val ownerSuggestion = SmsArchiveFilenameParser.parse(name)
+        val archive = repository.getArchive(archiveId)
+        val drafts = SmsXlsxStreamingReader(staged, app.cacheDir).use { reader ->
+            reader.sheets().map { sheet ->
+                val sample = reader.readSampleRows(sheet, 40)
+                val detected = SmsColumnDetector.detect(sample)
+                val auto = detected.mapping
+                SmsSheetMappingDraft(
+                    sheetName = sheet.name,
+                    headers = detected.headers,
+                    include = sample.isNotEmpty(),
+                    hasHeaderRow = detected.hasHeaderRow,
+                    headerRowNumber = sample.firstOrNull()?.rowNumber ?: 1L,
+                    senderColumn = auto?.senderColumn,
+                    receiverColumn = auto?.receiverColumn,
+                    bodyColumn = auto?.bodyColumn,
+                    dateColumn = auto?.dateColumn,
+                    timeColumn = auto?.timeColumn,
+                    peerPhoneColumn = auto?.peerPhoneColumn,
+                    directionColumn = auto?.directionColumn,
+                    peerNameColumn = auto?.peerNameColumn
+                )
+            }
+        }
+        require(drafts.isNotEmpty()) { "لم يتم العثور على أوراق بيانات في الملف: $name" }
+        return SmsArchiveImportPreview(
+            fileName = name,
+            stagedFilePath = staged.absolutePath,
+            contentHash = hash,
+            sheets = drafts,
+            ownerName = ownerSuggestion.ownerName ?: archive?.ownerName,
+            ownerPhone = ownerSuggestion.ownerPhone ?: archive?.ownerPhone
+        )
     }
 
     fun updateOwnerIdentity(name: String, phone: String) {
@@ -479,7 +557,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         _state.update {
                             it.copy(
                                 isImporting = false,
-                                preview = null,
+                                preview = it.queuedPreviews.firstOrNull(),
+                                queuedPreviews = it.queuedPreviews.drop(1),
                                 importStage = null,
                                 infoMessage = "اكتمل الاستيراد: ${output.getLong(SmsArchiveImportWorker.KEY_IMPORTED_ROWS, 0L)} رسالة محفوظة، ${output.getLong(SmsArchiveImportWorker.KEY_EXCLUDED_ROWS, 0L)} مستبعدة، ${output.getLong(SmsArchiveImportWorker.KEY_INVALID_ROWS, 0L)} غير صالحة، ${output.getLong(SmsArchiveImportWorker.KEY_REVIEW_ROWS, 0L)} للمراجعة."
                             )
