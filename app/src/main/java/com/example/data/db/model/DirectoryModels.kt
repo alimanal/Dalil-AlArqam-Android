@@ -3,6 +3,16 @@ package com.example.data.db.model
 import androidx.room.Embedded
 import com.example.data.db.entity.DirectoryEntryEntity
 
+data class InternalDirectorySearchHit(
+    val rawName: String,
+    val phoneKey: String,
+    val rawPhone: String,
+    val nationalDigits: String,
+    val countryCode: String,
+    val sourceNames: String,
+    val occurrences: Int
+)
+
 data class DirectoryEntryWithDetails(
     @Embedded val entry: DirectoryEntryEntity,
     val sourceFileName: String,
