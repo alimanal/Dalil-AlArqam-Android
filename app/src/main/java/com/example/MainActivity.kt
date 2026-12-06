@@ -151,8 +151,8 @@ fun DaleelRootApp(
     smsVm: SmsArchiveViewModel = viewModel()
 ) {
     val context = LocalContext.current
-    val smsExcelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let(smsVm::inspectImport)
+    val smsExcelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) smsVm.inspectImports(uris)
     }
     val securityState by mainVm.securityState.collectAsStateWithLifecycle()
     val accountManager = (context.applicationContext as DaleelApplication).container.userAccounts
@@ -207,10 +207,17 @@ fun DaleelRootApp(
         var pendingPinAction by remember { mutableStateOf<PendingPinAction?>(null) }
         val smsFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
             uri?.let { selectedUri ->
-                pendingPinAction = PendingPinAction(
-                    title = "تأكيد إنشاء أرشيف رسائل",
-                    subtitle = "أدخل رمز المالك لاعتماد مجلد الهاتف كأرشيف مستقل"
-                ) { smsVm.createArchiveFromFolder(selectedUri) }
+                if (smsVm.state.value.selectedArchiveId != null) {
+                    pendingPinAction = PendingPinAction(
+                        title = "تأكيد إضافة مجلد رسائل",
+                        subtitle = "أدخل رمز المالك لإضافة ملفات المجلد إلى الأرشيف الحالي"
+                    ) { smsVm.inspectImportTree(selectedUri) }
+                } else {
+                    pendingPinAction = PendingPinAction(
+                        title = "تأكيد إنشاء أرشيف رسائل",
+                        subtitle = "أدخل رمز المالك لاعتماد مجلد الهاتف كأرشيف مستقل"
+                    ) { smsVm.createArchiveFromFolder(selectedUri) }
+                }
             }
         }
 

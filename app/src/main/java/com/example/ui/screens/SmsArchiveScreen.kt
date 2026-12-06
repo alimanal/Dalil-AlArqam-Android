@@ -43,6 +43,7 @@ fun SmsArchiveScreen(
     onDeleteArchive: (Long) -> Unit,
     onSelectArchive: (Long) -> Unit,
     onPickExcel: () -> Unit,
+    onPickExcelFolder: () -> Unit,
     onStartImport: () -> Unit,
     onUpdateColumn: (String, SmsColumnRole, Int?) -> Unit,
     onOwnerIdentityChange: (String, String) -> Unit,
@@ -148,7 +149,14 @@ fun SmsArchiveScreen(
                         ) {
                             Icon(Icons.Filled.UploadFile, null)
                             Spacer(Modifier.width(8.dp))
-                            Text("إضافة ملف Excel إلى الأرشيف")
+                            Text("إضافة ملف أو ملفات Excel")
+                        }
+                        if (isOwner) {
+                            OutlinedButton(onClick = onPickExcelFolder, modifier = Modifier.fillMaxWidth(), enabled = !state.isImporting && !state.isInspectingFile) {
+                                Icon(Icons.Filled.Folder, null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("إضافة مجلد بكل ملفات Excel داخله")
+                            }
                         }
                     }
                 }
