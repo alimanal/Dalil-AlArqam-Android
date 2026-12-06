@@ -328,6 +328,8 @@ private fun ArchiveCard(archive: SmsArchiveOverview, isOwner: Boolean, onOpen: (
             }
             Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(archive.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                archive.ownerName?.takeIf(String::isNotBlank)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                archive.ownerPhone?.takeIf(String::isNotBlank)?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 Text(archive.fileCount.toString() + " ملف • " + archive.messageCount + " رسالة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (isOwner) {

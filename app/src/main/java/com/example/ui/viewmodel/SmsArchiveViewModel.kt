@@ -404,7 +404,17 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun updateOwnerIdentity(name: String, phone: String) {
-        _state.update { current -> current.copy(preview = current.preview?.copy(ownerName = name, ownerPhone = phone)) }
+        _state.update { current ->
+            current.copy(
+                preview = current.preview?.copy(ownerName = name, ownerPhone = phone),
+                queuedPreviews = current.queuedPreviews.map { queued ->
+                    queued.copy(
+                        ownerName = queued.ownerName ?: name.takeIf(String::isNotBlank),
+                        ownerPhone = queued.ownerPhone ?: phone.takeIf(String::isNotBlank)
+                    )
+                }
+            )
+        }
     }
 
     fun updateSheetColumn(sheetName: String, role: SmsColumnRole, index: Int?) {
@@ -497,6 +507,16 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 val taskId = UUID.randomUUID().toString()
                 val mappings = included.mapNotNull { it.toSerializable(preview.ownerPhone) }
                 repository.updateArchiveOwnerIdentity(archiveId, preview.ownerName?.trim()?.takeIf(String::isNotBlank), ownerNormalized.normalizedPhone.takeIf { ownerNormalized.isValid && ownerNormalized.isYemeni })
+                _state.update { state ->
+                    state.copy(
+                        queuedPreviews = state.queuedPreviews.map { queued ->
+                            queued.copy(
+                                ownerName = queued.ownerName ?: preview.ownerName,
+                                ownerPhone = queued.ownerPhone ?: preview.ownerPhone
+                            )
+                        }
+                    )
+                }
                 val task = SmsArchiveImportTask(
                     taskId = taskId,
                     archiveId = archiveId,
