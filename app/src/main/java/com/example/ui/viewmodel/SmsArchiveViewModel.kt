@@ -2,6 +2,8 @@ package com.example.ui.viewmodel
 
 import android.app.Application
 import android.net.Uri
+import android.content.Intent
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LiveData
@@ -97,6 +99,10 @@ data class SmsArchiveUiState(
     val selectedArchiveId: Long? = null,
     val selectedArchiveName: String? = null,
     val files: List<SmsArchiveFileEntity> = emptyList(),
+    val excludeKnownCarriers: Boolean = true,
+    val excludeAdvertisements: Boolean = true,
+    val allowedSendersText: String = "",
+    val allowedPhrasesText: String = "",
     val preview: SmsArchiveImportPreview? = null,
     val isInspectingFile: Boolean = false,
     val isImporting: Boolean = false,
@@ -106,6 +112,7 @@ data class SmsArchiveUiState(
     val searchPhone: String = "",
     val normalizedLookupPhone: String = "",
     val conversations: List<SmsConversationSummary> = emptyList(),
+    val conversationNames: Map<String, List<String>> = emptyMap(),
     val selectedPeerPhone: String? = null,
     val selectedPeerNames: List<String> = emptyList(),
     val messages: List<SmsMessageEntity> = emptyList(),
@@ -128,6 +135,15 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     private var activeWorkObserver: Observer<WorkInfo?>? = null
 
     init {
+        val filterPrefs = app.getSharedPreferences(FILTER_PREFS, android.content.Context.MODE_PRIVATE)
+        _state.update {
+            it.copy(
+                excludeKnownCarriers = filterPrefs.getBoolean(KEY_EXCLUDE_CARRIERS, true),
+                excludeAdvertisements = filterPrefs.getBoolean(KEY_EXCLUDE_ADVERTISEMENTS, true),
+                allowedSendersText = filterPrefs.getString(KEY_ALLOWED_SENDERS, "").orEmpty(),
+                allowedPhrasesText = filterPrefs.getString(KEY_ALLOWED_PHRASES, "").orEmpty()
+            )
+        }
         viewModelScope.launch {
             repository.observeArchives().collect { archives ->
                 _state.update { it.copy(archives = archives) }
@@ -170,9 +186,39 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             runCatching { repository.createArchive(name) }
                 .onSuccess { id ->
                     selectArchive(id)
-                    _state.update { it.copy(infoMessage = "تم إنشاء أرشيف مستقل باسم \${name.trim()}") }
+                    _state.update { it.copy(infoMessage = "تم إنشاء أرشيف مستقل باسم ${name.trim()}") }
                 }
                 .onFailure { error -> _state.update { it.copy(errorMessage = error.message ?: "تعذر إنشاء الأرشيف.") } }
+        }
+    }
+
+    fun createArchiveFromFolder(uri: Uri) {
+        if (!userAccounts.isAllowed(OwnerPermission.IMPORT_DATA)) {
+            _state.update { it.copy(errorMessage = "إنشاء الأرشيف متاح للمالك فقط.") }
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                app.contentResolver.takePersistableUriPermission(uri, flags)
+                val folderName = app.contentResolver.query(
+                    uri,
+                    arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                    null,
+                    null,
+                    null
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0) else null
+                }?.trim().orEmpty()
+                val fallbackName = DocumentsContract.getTreeDocumentId(uri).substringAfterLast(':')
+                val name = folderName.ifBlank { fallbackName.ifBlank { "أرشيف هاتف" } }
+                repository.createArchive(name, uri.toString())
+            }.onSuccess { id ->
+                selectArchive(id)
+                _state.update { it.copy(infoMessage = "تم إنشاء الأرشيف باسم المجلد المحدد.") }
+            }.onFailure { error ->
+                _state.update { it.copy(errorMessage = error.message ?: "تعذر إنشاء أرشيف من المجلد.") }
+            }
         }
     }
 
@@ -219,7 +265,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         "صيغة الاستيراد المتدفقة الحالية هي XLSX. احفظ ملف Excel بصيغة .xlsx ثم أعد اختياره."
                     }
                     val stagingDirectory = File(app.filesDir, "sms-archive-staging").apply { mkdirs() }
-                    val staged = File(stagingDirectory, "\${UUID.randomUUID()}-\${safeFileName(name)}")
+                    val staged = File(stagingDirectory, "${UUID.randomUUID()}-${safeFileName(name)}")
                     app.contentResolver.openInputStream(uri)?.use { input ->
                         FileOutputStream(staged).use { output -> input.copyTo(output, 64 * 1024) }
                     } ?: throw IllegalArgumentException("تعذر فتح ملف Excel المحدد.")
@@ -281,6 +327,37 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun setExcludeKnownCarriers(value: Boolean) {
+        _state.update { it.copy(excludeKnownCarriers = value) }
+        app.getSharedPreferences(FILTER_PREFS, android.content.Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_EXCLUDE_CARRIERS, value).apply()
+    }
+
+    fun setExcludeAdvertisements(value: Boolean) {
+        _state.update { it.copy(excludeAdvertisements = value) }
+        app.getSharedPreferences(FILTER_PREFS, android.content.Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_EXCLUDE_ADVERTISEMENTS, value).apply()
+    }
+
+    fun setAllowedSendersText(value: String) {
+        _state.update { it.copy(allowedSendersText = value) }
+        app.getSharedPreferences(FILTER_PREFS, android.content.Context.MODE_PRIVATE)
+            .edit().putString(KEY_ALLOWED_SENDERS, value).apply()
+    }
+
+    fun setAllowedPhrasesText(value: String) {
+        _state.update { it.copy(allowedPhrasesText = value) }
+        app.getSharedPreferences(FILTER_PREFS, android.content.Context.MODE_PRIVATE)
+            .edit().putString(KEY_ALLOWED_PHRASES, value).apply()
+    }
+
+    private fun splitFilterList(value: String): List<String> =
+        value.lines()
+            .flatMap { line -> line.split(',', ';') }
+            .map(String::trim)
+            .filter(String::isNotEmpty)
+            .distinct()
+
     fun startImport() {
         if (!userAccounts.isAllowed(OwnerPermission.IMPORT_DATA)) {
             _state.update { it.copy(errorMessage = "تنفيذ الاستيراد متاح للمالك فقط.") }
@@ -309,7 +386,11 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     fileName = preview.fileName,
                     stagedFilePath = preview.stagedFilePath,
                     contentHash = preview.contentHash,
-                    mappingsJson = Json.encodeToString(mappings)
+                    mappingsJson = Json.encodeToString(mappings),
+                    excludeKnownCarriers = current.excludeKnownCarriers,
+                    excludeAdvertisements = current.excludeAdvertisements,
+                    allowedSenders = splitFilterList(current.allowedSendersText),
+                    allowedPhrases = splitFilterList(current.allowedPhrasesText)
                 )
                 journal.save(task)
                 val request = OneTimeWorkRequestBuilder<SmsArchiveImportWorker>()
@@ -317,7 +398,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     .setInputData(workDataOf(SmsArchiveImportWorker.KEY_TASK_ID to taskId))
                     .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                     .build()
-                workManager.enqueueUniqueWork("sms-archive-\$taskId", ExistingWorkPolicy.KEEP, request)
+                workManager.enqueueUniqueWork("sms-archive-$taskId", ExistingWorkPolicy.KEEP, request)
                 _state.update {
                     it.copy(
                         isImporting = true,
@@ -365,7 +446,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                                 isImporting = false,
                                 preview = null,
                                 importStage = null,
-                                infoMessage = "اكتمل الاستيراد: \${output.getLong(SmsArchiveImportWorker.KEY_IMPORTED_ROWS, 0L)} رسالة محفوظة، \${output.getLong(SmsArchiveImportWorker.KEY_EXCLUDED_ROWS, 0L)} مستبعدة، \${output.getLong(SmsArchiveImportWorker.KEY_INVALID_ROWS, 0L)} غير صالحة، \${output.getLong(SmsArchiveImportWorker.KEY_REVIEW_ROWS, 0L)} للمراجعة."
+                                infoMessage = "اكتمل الاستيراد: ${output.getLong(SmsArchiveImportWorker.KEY_IMPORTED_ROWS, 0L)} رسالة محفوظة، ${output.getLong(SmsArchiveImportWorker.KEY_EXCLUDED_ROWS, 0L)} مستبعدة، ${output.getLong(SmsArchiveImportWorker.KEY_INVALID_ROWS, 0L)} غير صالحة، ${output.getLong(SmsArchiveImportWorker.KEY_REVIEW_ROWS, 0L)} للمراجعة."
                             )
                         }
                     }
@@ -393,12 +474,16 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             runCatching { repository.findConversations(archiveId, value) }
                 .onSuccess { conversations ->
                     val normalized = PhoneNormalizer.normalize(value, "YE")
+                    val names = conversations.associate { conversation ->
+                        conversation.peerPhone to repository.namesForPhone(conversation.peerPhone)
+                    }
                     _state.update {
                         it.copy(
                             conversations = conversations,
+                            conversationNames = names,
                             normalizedLookupPhone = normalized.normalizedPhone,
                             isSearching = false,
-                            infoMessage = if (conversations.isEmpty()) "لا توجد محادثات لهذا الرقم في هذا الأرشيف." else "تم العثور على \${conversations.size} محادثة."
+                            infoMessage = if (conversations.isEmpty()) "لا توجد محادثات لهذا الرقم في هذا الأرشيف." else "تم العثور على ${conversations.size} محادثة."
                         )
                     }
                 }
@@ -447,6 +532,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 selectedArchiveName = null,
                 files = emptyList(),
                 conversations = emptyList(),
+                conversationNames = emptyMap(),
                 messages = emptyList(),
                 selectedPeerPhone = null,
                 selectedPeerNames = emptyList(),
@@ -481,5 +567,13 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         activeWorkLiveData?.let { live -> activeWorkObserver?.let(live::removeObserver) }
         filesJob?.cancel()
         super.onCleared()
+    }
+
+    companion object {
+        private const val FILTER_PREFS = "sms_archive_filter_preferences"
+        private const val KEY_EXCLUDE_CARRIERS = "exclude_carrier_messages"
+        private const val KEY_EXCLUDE_ADVERTISEMENTS = "exclude_advertisements"
+        private const val KEY_ALLOWED_SENDERS = "allowed_sender_ids"
+        private const val KEY_ALLOWED_PHRASES = "allowed_message_phrases"
     }
 }

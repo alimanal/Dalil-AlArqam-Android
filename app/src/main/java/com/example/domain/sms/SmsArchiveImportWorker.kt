@@ -97,7 +97,13 @@ class SmsArchiveImportWorker(
                                 mapping = mapping.toDomain(),
                                 archiveId = task.archiveId,
                                 sourceFileId = resolvedSourceFileId,
-                                importedAt = importedAt
+                                importedAt = importedAt,
+                                filterSettings = SmsImportFilter.Settings(
+                                    allowedSenders = task.allowedSenders.toSet(),
+                                    allowedPhrases = task.allowedPhrases.toSet(),
+                                    excludeKnownCarriers = task.excludeKnownCarriers,
+                                    excludeAdvertisements = task.excludeAdvertisements
+                                )
                             )
                             when {
                                 result.excluded -> excludedRows++

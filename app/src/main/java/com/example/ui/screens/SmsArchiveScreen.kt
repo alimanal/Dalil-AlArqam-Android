@@ -39,12 +39,17 @@ fun SmsArchiveScreen(
     state: SmsArchiveUiState,
     isOwner: Boolean,
     onCreateArchive: (String) -> Unit,
+    onPickArchiveFolder: () -> Unit,
     onDeleteArchive: (Long) -> Unit,
     onSelectArchive: (Long) -> Unit,
     onPickExcel: () -> Unit,
     onStartImport: () -> Unit,
     onUpdateColumn: (String, SmsColumnRole, Int?) -> Unit,
     onIncludeSheet: (String, Boolean) -> Unit,
+    onExcludeCarriersChange: (Boolean) -> Unit,
+    onExcludeAdvertisementsChange: (Boolean) -> Unit,
+    onAllowedSendersChange: (String) -> Unit,
+    onAllowedPhrasesChange: (String) -> Unit,
     onSearchPhone: (String) -> Unit,
     onOpenConversation: (String) -> Unit,
     onCloseConversation: () -> Unit,
@@ -66,7 +71,10 @@ fun SmsArchiveScreen(
                         Text("أرشيفات مستقلة لكل هاتف، مع عرض المحادثات زمنياً.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (isOwner && state.selectedArchiveId == null) {
-                        Button(onClick = { showCreateDialog = true }) { Text("أرشيف جديد") }
+                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Button(onClick = onPickArchiveFolder) { Text("اختيار مجلد الهاتف") }
+                            TextButton(onClick = { showCreateDialog = true }) { Text("إنشاء باسم يدوي") }
+                        }
                     }
                 }
             }
@@ -145,7 +153,21 @@ fun SmsArchiveScreen(
 
                 state.preview?.let { preview ->
                     item {
-                        ImportPreviewCard(preview, onUpdateColumn, onIncludeSheet, onStartImport, isOwner && !state.isImporting)
+                        ImportPreviewCard(
+                            preview = preview,
+                            excludeKnownCarriers = state.excludeKnownCarriers,
+                            excludeAdvertisements = state.excludeAdvertisements,
+                            allowedSendersText = state.allowedSendersText,
+                            allowedPhrasesText = state.allowedPhrasesText,
+                            onUpdateColumn = onUpdateColumn,
+                            onIncludeSheet = onIncludeSheet,
+                            onExcludeCarriersChange = onExcludeCarriersChange,
+                            onExcludeAdvertisementsChange = onExcludeAdvertisementsChange,
+                            onAllowedSendersChange = onAllowedSendersChange,
+                            onAllowedPhrasesChange = onAllowedPhrasesChange,
+                            onStartImport = onStartImport,
+                            enabled = isOwner && !state.isImporting
+                        )
                     }
                 }
 
@@ -175,7 +197,11 @@ fun SmsArchiveScreen(
                 if (state.conversations.isNotEmpty()) {
                     item { SectionHeading("المحادثات المرتبطة", state.conversations.size.toString() + " محادثة في هذا الأرشيف") }
                     items(state.conversations, key = { it.peerPhone }) { conversation ->
-                        ConversationCard(conversation, state.selectedPeerPhone == conversation.peerPhone) {
+                        ConversationCard(
+                            conversation = conversation,
+                            savedName = state.conversationNames[conversation.peerPhone]?.firstOrNull(),
+                            selected = state.selectedPeerPhone == conversation.peerPhone
+                        ) {
                             onOpenConversation(conversation.peerPhone)
                         }
                     }
@@ -187,7 +213,7 @@ fun SmsArchiveScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(onClick = onCloseConversation) { Icon(Icons.Filled.ArrowBack, "العودة للمحادثات") }
                             Column(Modifier.weight(1f)) {
-                                Text(state.selectedPeerNames.firstOrNull() ?: peer, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(state.selectedPeerNames.takeIf { it.isNotEmpty() }?.joinToString("، ") ?: peer, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                 if (state.selectedPeerNames.isNotEmpty()) {
                                     Text(peer, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
@@ -308,8 +334,16 @@ private fun ArchiveFileRow(file: SmsArchiveFileEntity) {
 @Composable
 private fun ImportPreviewCard(
     preview: SmsArchiveImportPreview,
+    excludeKnownCarriers: Boolean,
+    excludeAdvertisements: Boolean,
+    allowedSendersText: String,
+    allowedPhrasesText: String,
     onUpdateColumn: (String, SmsColumnRole, Int?) -> Unit,
     onIncludeSheet: (String, Boolean) -> Unit,
+    onExcludeCarriersChange: (Boolean) -> Unit,
+    onExcludeAdvertisementsChange: (Boolean) -> Unit,
+    onAllowedSendersChange: (String) -> Unit,
+    onAllowedPhrasesChange: (String) -> Unit,
     onStartImport: () -> Unit,
     enabled: Boolean
 ) {
@@ -317,6 +351,40 @@ private fun ImportPreviewCard(
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("مراجعة ملف الاستيراد", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Text(preview.fileName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("تنقية الرسائل", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = excludeKnownCarriers, onCheckedChange = onExcludeCarriersChange)
+                Column(Modifier.weight(1f)) {
+                    Text("استبعاد رسائل شركات الاتصالات")
+                    Text("مثل YOU وسبأفون ويمن موبايل وY Telecom", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = excludeAdvertisements, onCheckedChange = onExcludeAdvertisementsChange)
+                Column(Modifier.weight(1f)) {
+                    Text("استبعاد الإعلانات والعروض الواضحة")
+                    Text("الرسائل الملتبسة تبقى محفوظة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            OutlinedTextField(
+                value = allowedSendersText,
+                onValueChange = onAllowedSendersChange,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("مرسلون مستثنون من الحذف") },
+                supportingText = { Text("اكتب معرّفات المرسلين مفصولة بفواصل أو أسطر.") },
+                minLines = 1,
+                maxLines = 3
+            )
+            OutlinedTextField(
+                value = allowedPhrasesText,
+                onValueChange = onAllowedPhrasesChange,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("عبارات يجب الاحتفاظ برسائلها") },
+                supportingText = { Text("أي رسالة تحتوي إحدى هذه العبارات ستُحفظ.") },
+                minLines = 1,
+                maxLines = 3
+            )
+            Divider()
             preview.sheets.forEach { sheet ->
                 Divider()
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -394,7 +462,7 @@ private fun ColumnIndexField(
 }
 
 @Composable
-private fun ConversationCard(conversation: SmsConversationSummary, selected: Boolean, onClick: () -> Unit) {
+private fun ConversationCard(conversation: SmsConversationSummary, savedName: String?, selected: Boolean, onClick: () -> Unit) {
     Card(
         Modifier.fillMaxWidth().clickable(onClick = onClick),
         colors = CardDefaults.cardColors(containerColor = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant)
@@ -404,7 +472,8 @@ private fun ConversationCard(conversation: SmsConversationSummary, selected: Boo
                 Icon(Icons.Filled.Message, null, Modifier.padding(11.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
             }
             Column(Modifier.weight(1f).padding(horizontal = 11.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(conversation.peerPhone, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Text(savedName ?: conversation.peerPhone, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                if (savedName != null) Text(conversation.peerPhone, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(conversation.lastMessageBody, style = MaterialTheme.typography.bodySmall, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Column(horizontalAlignment = Alignment.End) {

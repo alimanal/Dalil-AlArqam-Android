@@ -112,6 +112,21 @@ class SmsImportFilterTests {
     }
 
     @Test
+    fun allowlistedPhraseOverridesAdvertisementFiltering() {
+        val result = SmsImportFilter.classify(
+            SmsImportFilter.Message(
+                sender = "PromoCenter",
+                receiver = "777123456",
+                body = "عرض خاص لفترة محدودة - احتفظ بهذه الرسالة المهمة"
+            ),
+            SmsImportFilter.Settings(allowedPhrases = setOf("هذه الرسالة المهمة"))
+        )
+
+        assertEquals(SmsImportFilter.Decision.KEEP, result.decision)
+        assertEquals(SmsImportFilter.Reason.ALLOWLISTED_CONTENT, result.reason)
+    }
+
+    @Test
     fun carrierAndAdvertisementFiltersCanBeDisabledIndependently() {
         val carrier = SmsImportFilter.classify(
             SmsImportFilter.Message("YOU", "777123456", "رسالة شبكة"),

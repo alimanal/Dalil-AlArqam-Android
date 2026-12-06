@@ -18,6 +18,7 @@ object SmsImportFilter {
 
     enum class Reason {
         ALLOWLISTED_SENDER,
+        ALLOWLISTED_CONTENT,
         KNOWN_CARRIER_SENDER,
         CLEAR_ADVERTISEMENT,
         POSSIBLE_ADVERTISEMENT,
@@ -33,6 +34,8 @@ object SmsImportFilter {
     data class Settings(
         /** Exact sender IDs that must always be kept, even if they match a carrier alias. */
         val allowedSenders: Set<String> = emptySet(),
+        /** Phrases whose presence explicitly overrides all automatic exclusion rules. */
+        val allowedPhrases: Set<String> = emptySet(),
         /** Set false to retain carrier-originated messages in the archive. */
         val excludeKnownCarriers: Boolean = true,
         /** Set false to retain messages classified as clear advertisements. */
@@ -87,6 +90,13 @@ object SmsImportFilter {
 
         if (sender.isNotEmpty() && settings.allowedSenders.any { normalizeToken(it) == sender }) {
             return Result(Decision.KEEP, Reason.ALLOWLISTED_SENDER, "المرسل موجود في قائمة الاحتفاظ.")
+        }
+
+        if (settings.allowedPhrases.any { phrase ->
+                val normalizedPhrase = normalizeBody(phrase)
+                normalizedPhrase.isNotEmpty() && body.contains(normalizedPhrase)
+            }) {
+            return Result(Decision.KEEP, Reason.ALLOWLISTED_CONTENT, "الرسالة تحتوي على عبارة موجودة في قائمة الاحتفاظ.")
         }
 
         if (settings.excludeKnownCarriers && sender in carrierSenderAliases) {

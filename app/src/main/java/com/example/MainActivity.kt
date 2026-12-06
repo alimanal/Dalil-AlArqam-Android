@@ -205,6 +205,14 @@ fun DaleelRootApp(
 
         var callerStatus by remember { mutableStateOf(CallCapabilitiesHelper.getStatus(context)) }
         var pendingPinAction by remember { mutableStateOf<PendingPinAction?>(null) }
+        val smsFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            uri?.let { selectedUri ->
+                pendingPinAction = PendingPinAction(
+                    title = "تأكيد إنشاء أرشيف رسائل",
+                    subtitle = "أدخل رمز المالك لاعتماد مجلد الهاتف كأرشيف مستقل"
+                ) { smsVm.createArchiveFromFolder(selectedUri) }
+            }
+        }
 
         LaunchedEffect(initialLookupPhone) {
             if (!initialLookupPhone.isNullOrBlank()) {
@@ -560,6 +568,9 @@ fun DaleelRootApp(
                                             subtitle = "أدخل رمز المالك لإنشاء أرشيف هاتف جديد"
                                         ) { smsVm.createArchive(name) }
                                     },
+                                    onPickArchiveFolder = {
+                                        if (isOwner) smsFolderPicker.launch(null)
+                                    },
                                     onDeleteArchive = { id ->
                                         pendingPinAction = PendingPinAction(
                                             title = "تأكيد حذف أرشيف الرسائل",
@@ -580,6 +591,10 @@ fun DaleelRootApp(
                                     },
                                     onUpdateColumn = { sheet, role, index -> smsVm.updateSheetColumn(sheet, role, index) },
                                     onIncludeSheet = { sheet, include -> smsVm.setSheetIncluded(sheet, include) },
+                                    onExcludeCarriersChange = { smsVm.setExcludeKnownCarriers(it) },
+                                    onExcludeAdvertisementsChange = { smsVm.setExcludeAdvertisements(it) },
+                                    onAllowedSendersChange = { smsVm.setAllowedSendersText(it) },
+                                    onAllowedPhrasesChange = { smsVm.setAllowedPhrasesText(it) },
                                     onSearchPhone = { smsVm.searchPhone(it) },
                                     onOpenConversation = { smsVm.openConversation(it) },
                                     onCloseConversation = { smsVm.closeConversation() },
