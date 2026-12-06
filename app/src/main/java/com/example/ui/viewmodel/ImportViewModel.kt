@@ -1099,16 +1099,6 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         val source = activeDbSource
         val fileName = state.fileName
         if (config == null || source == null || fileName.isNullOrBlank() || state.needsPassphrase) return
-        if (config.joinMode != SqliteJoinMode.SINGLE_TABLE ||
-            config.namesTable != config.phonesTable ||
-            config.phoneColumns.isEmpty()
-        ) {
-            _dbState.value = state.copy(
-                errorMessage = "الربط الخارجي المباشر يدعم حالياً جدولاً واحداً مع عمود رقم واحد أو أكثر. اختر أعمدة الأرقام من الجدول نفسه."
-            )
-            return
-        }
-
         viewModelScope.launch(Dispatchers.IO) {
             _dbState.value = state.copy(isLoading = true, errorMessage = null)
             try {
@@ -1123,6 +1113,10 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     phoneColumns = config.phoneColumns,
                     passphrase = activeDbPassphrase,
                     rememberPassphraseForBackground = rememberPassphraseForBackground
+                )
+                app.container.externalSqliteSources.saveMappingConfig(
+                    sourceId = registration.source.id,
+                    config = config
                 )
                 // Ownership has moved to the registry, or the duplicate staging copy was removed.
                 stagedDbFile = null
@@ -1249,17 +1243,6 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
 
         // SQLite databases are immutable external sources. They must never be published
         // into Room's file-fed internal directory, regardless of file size or preview mode.
-        if (config.joinMode != SqliteJoinMode.SINGLE_TABLE ||
-            config.namesTable != config.phonesTable ||
-            config.phoneColumns.size != 1
-        ) {
-            _dbState.value = state.copy(
-                isImporting = false,
-                errorMessage = "لن تُحوّل قاعدة SQLite إلى الدليل الداخلي. الربط الخارجي الحالي يدعم جدولاً واحداً وعمود رقم واحد فقط؛ يلزم استكمال دعم تعدد الجداول قبل تسجيل هذه القاعدة."
-            )
-            return
-        }
-
         registerExternalSqliteSource()
     }
 
