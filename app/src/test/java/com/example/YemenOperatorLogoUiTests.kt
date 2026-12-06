@@ -1,5 +1,6 @@
 package com.example
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -21,18 +22,33 @@ class YemenOperatorLogoUiTests {
     val composeRule = createComposeRule()
 
     @Test
-    fun searchResultCarrierRowDisplaysTheBundledCompanyLogo() {
+    fun allOfficialOperatorDrawablesRenderAndYemen4gHasItsTextFallback() {
+        val logoCases = listOf(
+            "707123456" to "واي",
+            "711234567" to "سبأفون",
+            "731234567" to "يو",
+            "771234567" to "يمن موبايل",
+            "1234567" to "الاتصالات اليمنية",
+            "+8821612345678" to "الثريا"
+        )
         composeRule.setContent {
             DaleelTheme {
-                YemenOperatorLogoForNumber("777123456")
+                Column {
+                    logoCases.forEach { (number, _) ->
+                        YemenOperatorLogoForNumber(number)
+                    }
+                    YemenOperatorLogoForNumber("101123456")
+                }
             }
         }
         composeRule.waitForIdle()
 
+        logoCases.forEach { (_, operatorName) ->
+            // The description is supplied by Image only when the real bundled drawable is loaded.
+            composeRule.onNodeWithContentDescription(operatorName).assertIsDisplayed()
+        }
+        composeRule.onNodeWithText("4G").assertIsDisplayed()
         composeRule.onNodeWithTag("operator_logo_for_number").assertIsDisplayed()
-        composeRule.onNodeWithText("يمن موبايل").assertIsDisplayed()
-        // This content description exists only when the real drawable was resolved and rendered.
-        composeRule.onNodeWithContentDescription("يمن موبايل").assertIsDisplayed()
     }
 
     @Test
