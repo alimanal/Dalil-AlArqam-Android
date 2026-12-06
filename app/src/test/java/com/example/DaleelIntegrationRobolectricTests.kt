@@ -142,6 +142,49 @@ class DaleelIntegrationRobolectricTests {
     }
 
     @Test
+    fun compactImportPreservesMultipleRawPhoneSpellingsForOneCanonicalPhone() = runBlocking {
+        val sourceId = db.importSourceDao().insert(
+            ImportSourceEntity(
+                fileName = "raw-phone-variants.csv",
+                fileUriHash = "raw-phone-variants-uri",
+                contentHash = "raw-phone-variants-hash",
+                sourceType = "CSV",
+                sheetOrTableCount = 1,
+                totalRecordsImported = 2,
+                validPhoneCount = 2,
+                invalidPhoneCount = 0,
+                nameOnlyCount = 0
+            )
+        )
+        val canonical = "+967777123456"
+        db.internalDirectoryDao().insertImportBatch(
+            sourceId,
+            listOf(
+                com.example.data.db.entity.InternalDirectoryImportRow(
+                    phoneKey = canonical, rawPhone = "0777123456",
+                    nationalDigits = "777123456", countryCode = "YE", isValid = true,
+                    rawName = "جهة", normalizedName = "جهة", condensedName = "جهة",
+                    createdAt = 1L
+                ),
+                com.example.data.db.entity.InternalDirectoryImportRow(
+                    phoneKey = canonical, rawPhone = "+967 77 712 3456",
+                    nationalDigits = "777123456", countryCode = "YE", isValid = true,
+                    rawName = "جهة", normalizedName = "جهة", condensedName = "جهة",
+                    createdAt = 1L
+                )
+            )
+        )
+        val variants = db.openHelper.readableDatabase.query(
+            "SELECT rawPhone FROM internal_directory_phone_origins WHERE sourceId = ? AND phoneKey = ? ORDER BY rawPhone",
+            arrayOf(sourceId.toString(), canonical)
+        ).use { cursor ->
+            buildList { while (cursor.moveToNext()) add(cursor.getString(0)) }
+        }
+        assertEquals(listOf("+967 77 712 3456", "0777123456"), variants)
+        assertEquals(1L, db.internalDirectoryDao().countPhones())
+    }
+
+    @Test
     fun `phone search prefers indexed prefixes and retains embedded digit fallback`() = runBlocking {
         val candidates = listOf(
             ParsedContactCandidate("جهة البداية", "777123456", "Sheet1", 2, "الهاتف"),

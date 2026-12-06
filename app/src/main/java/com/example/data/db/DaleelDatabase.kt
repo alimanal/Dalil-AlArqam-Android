@@ -46,7 +46,7 @@ import com.example.data.db.entity.InternalDirectoryNameOnlyFtsEntity
         InternalDirectoryNameFtsEntity::class,
         InternalDirectoryNameOnlyFtsEntity::class
     ],
-    version = 17,
+    version = 18,
     exportSchema = true
 )
 abstract class DaleelDatabase : RoomDatabase() {
@@ -393,6 +393,34 @@ abstract class DaleelDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_17_18 = object : Migration(17, 18) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Preserve existing provenance while allowing multiple raw spellings
+                // for the same canonical phone and source.
+                db.execSQL("""
+                    CREATE TABLE internal_directory_phone_origins_v18 (
+                        sourceId INTEGER NOT NULL,
+                        phoneKey TEXT NOT NULL,
+                        rawPhone TEXT NOT NULL,
+                        PRIMARY KEY(sourceId, phoneKey, rawPhone),
+                        FOREIGN KEY(sourceId) REFERENCES import_sources(id)
+                            ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(phoneKey) REFERENCES internal_directory_phones(phoneKey)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                """.trimIndent())
+                db.execSQL("""
+                    INSERT OR IGNORE INTO internal_directory_phone_origins_v18
+                        (sourceId, phoneKey, rawPhone)
+                    SELECT sourceId, phoneKey, rawPhone FROM internal_directory_phone_origins
+                """.trimIndent())
+                db.execSQL("DROP TABLE internal_directory_phone_origins")
+                db.execSQL("ALTER TABLE internal_directory_phone_origins_v18 RENAME TO internal_directory_phone_origins")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_internal_directory_phone_origins_phoneKey ON internal_directory_phone_origins(phoneKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_internal_directory_phone_origins_sourceId ON internal_directory_phone_origins(sourceId)")
+            }
+        }
+
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -409,7 +437,8 @@ abstract class DaleelDatabase : RoomDatabase() {
             MIGRATION_13_14,
             MIGRATION_14_15,
             MIGRATION_15_16,
-            MIGRATION_16_17
+            MIGRATION_16_17,
+            MIGRATION_17_18
         )
 
         private fun createSqliteImportStagingTables(db: SupportSQLiteDatabase) {

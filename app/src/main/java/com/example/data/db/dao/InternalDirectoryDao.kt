@@ -52,15 +52,18 @@ interface InternalDirectoryDao {
                 )
             }.toList()
         if (phones.isNotEmpty()) insertPhones(phones)
-        if (phones.isNotEmpty()) {
-            insertPhoneOrigins(phones.map {
+        // Retain every original spelling that maps to the same canonical phone.
+        val phoneOrigins = cleaned.asSequence()
+            .filter { it.phoneKey.isNotBlank() }
+            .distinctBy { it.phoneKey to it.rawPhone }
+            .map {
                 InternalDirectoryPhoneOriginEntity(
                     sourceId = sourceId,
                     phoneKey = it.phoneKey,
                     rawPhone = it.rawPhone
                 )
-            })
-        }
+            }.toList()
+        if (phoneOrigins.isNotEmpty()) insertPhoneOrigins(phoneOrigins)
 
         val names = cleaned.asSequence()
             .filter { it.phoneKey.isNotBlank() && it.rawName.isNotEmpty() }
@@ -225,6 +228,7 @@ interface InternalDirectoryDao {
         ))
         val nameId = findNameId(phoneKey, exactName) ?: return
         insertOrigin(InternalDirectoryOriginEntity(sourceId = sourceId, nameId = nameId))
+        insertPhoneOrigins(listOf(InternalDirectoryPhoneOriginEntity(sourceId, phoneKey, phoneKey)))
     }
 
     @Transaction
