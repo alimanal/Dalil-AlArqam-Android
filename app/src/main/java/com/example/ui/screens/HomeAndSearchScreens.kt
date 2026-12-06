@@ -818,36 +818,26 @@ private fun InternalDirectorySearchCard(
 
 @Composable
 private fun ExternalNameSearchCard(match: com.example.domain.search.ExternalNameSearchResult) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Text(
-                match.name.ifBlank { "بدون اسم" },
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-            if (match.phone.isNotBlank()) {
-                YemenOperatorLogoForNumber(match.phone)
-                Text(
-                    match.phone,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.primary
-                )
+    Card(modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)) {
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
+            Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = MaterialTheme.shapes.large) {
+                Icon(Icons.Filled.People, null, tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(12.dp).size(23.dp))
             }
-            Text(
-                "المصدر: ${match.sourceName} • مطابقة بداية الاسم",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(match.name.ifBlank { "بدون اسم" }, style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                if (match.phone.isNotBlank()) {
+                    Text(match.phone, style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                    YemenOperatorLogoForNumber(match.phone)
+                }
+                Text("المصدر: \${match.sourceName}  •  مطابقة بداية الاسم",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }
@@ -886,152 +876,128 @@ internal fun ExternalPhoneSearchCard(match: ExternalPhoneSearchResult) {
 }
 
 @Composable
-private fun GroupedPhoneCard(
-    group: GroupedPhoneResult,
-    onClick: () -> Unit
-) {
-    Card(
-        onClick = onClick,
+private fun GroupedPhoneCard(group: GroupedPhoneResult, onClick: () -> Unit) {
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        shape = MaterialTheme.shapes.large
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = group.primaryName,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f)
-                )
-                AssistChip(
-                    onClick = onClick,
-                    label = { Text("${group.entries.size} نسخة") }
-                )
-            }
-
-            YemenOperatorLogoForNumber(group.displayPhone)
-            Text(
-                text = "${group.displayPhone} (${ArabicNormalizer.formatCountryNameArabic(group.countryCode)})",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.SemiBold
-            )
-
-            if (group.namesByFrequency.size > 1) {
-                Text(
-                    text = "جميع الأسماء المرتبطة (${group.namesByFrequency.size}):",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                group.namesByFrequency.take(5).forEach { nf ->
-                    Text(
-                        text = "• ${nf.rawName} (${nf.occurrenceCount}×) — ${nf.sourcesSummary}",
-                        style = MaterialTheme.typography.bodySmall
-                    )
+        shape = MaterialTheme.shapes.extraLarge) {
+        Column(modifier = Modifier.fillMaxWidth().padding(15.dp),
+            verticalArrangement = Arrangement.spacedBy(11.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("الاسم الأبرز", style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(group.primaryName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 }
-                if (group.namesByFrequency.size > 5) {
-                    Text(
-                        text = "اضغط لعرض +${group.namesByFrequency.size - 5} أسماء أخرى...",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.secondary
-                    )
+                Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = MaterialTheme.shapes.large) {
+                    Text("\${group.entries.size} سجل", modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        fontWeight = FontWeight.Bold)
+                }
+            }
+            Surface(modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.48f),
+                shape = MaterialTheme.shapes.large) {
+                Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(group.displayPhone, style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                        Text(ArabicNormalizer.formatCountryNameArabic(group.countryCode),
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    YemenOperatorLogoForNumber(group.displayPhone)
+                    Icon(Icons.Filled.Phone, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                }
+            }
+            if (group.namesByFrequency.size > 1) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text("الأسماء المرتبطة", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("\${group.namesByFrequency.size} اسم", style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary)
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    group.namesByFrequency.forEachIndexed { index, nf ->
+                        Surface(modifier = Modifier.fillMaxWidth(),
+                            color = if (index == 0) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f),
+                            shape = MaterialTheme.shapes.large) {
+                            Row(modifier = Modifier.padding(horizontal = 11.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Surface(color = MaterialTheme.colorScheme.surface, shape = MaterialTheme.shapes.medium) {
+                                    Text("\${index + 1}", modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                        style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary)
+                                }
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(nf.rawName.ifBlank { "بدون اسم" }, style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.SemiBold)
+                                    if (nf.sourcesSummary.isNotBlank()) Text(nf.sourcesSummary,
+                                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Surface(color = MaterialTheme.colorScheme.surface, shape = MaterialTheme.shapes.large) {
+                                    Text("\${nf.occurrenceCount}×", modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
                 }
             } else {
-                val first = group.entries.first()
-                Text(
-                    text = "المصدر: ${first.sourceFileName} • ${first.entry.sheetOrTableName} • صف ${first.entry.rowNumber}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                val first = group.entries.firstOrNull()
+                if (first != null) Text("المصدر: \${first.sourceFileName} • \${first.entry.sheetOrTableName} • الصف \${first.entry.rowNumber}",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            Text("اضغط لعرض تفاصيل الرقم والسجلات المرتبطة",
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
         }
     }
 }
 
 @Composable
-private fun IndividualSearchCard(
-    item: SearchResultItem,
-    onClick: () -> Unit
-) {
+private fun IndividualSearchCard(item: SearchResultItem, onClick: () -> Unit) {
     val d = item.details
     val e = d.entry
-    Card(
-        onClick = onClick,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = e.rawName.ifBlank { "بدون اسم" },
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f)
-                )
-                Surface(
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    shape = MaterialTheme.shapes.extraSmall
-                ) {
-                    Text(
-                        text = item.matchLabel,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                    )
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        shape = MaterialTheme.shapes.extraLarge) {
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = MaterialTheme.shapes.large) {
+                Icon(if (e.hasPhone) Icons.Filled.Phone else Icons.Filled.People, null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(11.dp).size(22.dp))
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(e.rawName.ifBlank { "بدون اسم" }, style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.large) {
+                        Text(item.matchLabel, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                    }
                 }
-            }
-
-            if (e.hasPhone) {
-                YemenOperatorLogoForNumber(e.rawPhone.ifBlank { e.normalizedPhone })
-                Text(
-                    text = if (e.isValidPhone) PhoneNormalizer.cleanForDisplay(e.rawPhone).ifBlank { e.normalizedPhone } else "${PhoneNormalizer.cleanForDisplay(e.rawPhone)} — غير صالح",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (e.isValidPhone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-                )
-            } else {
-                Text(
-                    text = "سجل باسم فقط (بدون رقم)",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.tertiary
-                )
-            }
-
-            Text(
-                text = "المصدر: ${d.sourceFileName} | ${e.sheetOrTableName} | صف ${e.rowNumber} | عمود: ${e.sourceColumnName}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            d.categoryName?.let {
-                Text(
-                    text = "التصنيف: $it",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.secondary
-                )
+                if (e.hasPhone) {
+                    Text(if (e.isValidPhone) PhoneNormalizer.cleanForDisplay(e.rawPhone).ifBlank { e.normalizedPhone }
+                        else "\${PhoneNormalizer.cleanForDisplay(e.rawPhone)} — غير صالح",
+                        style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold,
+                        color = if (e.isValidPhone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+                    YemenOperatorLogoForNumber(e.rawPhone.ifBlank { e.normalizedPhone })
+                } else Text("سجل باسم فقط • لا يوجد رقم هاتف", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.tertiary)
+                Text("\${d.sourceFileName}  •  \${e.sheetOrTableName}  •  صف \${e.rowNumber}",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                d.categoryName?.let { Text("التصنيف: \$it", style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary) }
             }
         }
     }
 }
-
-
-
 
 @Composable
 internal fun YemenOperatorLogoForNumber(rawNumber: String) {
