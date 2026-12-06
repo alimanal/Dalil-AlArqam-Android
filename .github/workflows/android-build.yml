@@ -31,7 +31,7 @@ jobs:
       - name: Checkout repository source
         uses: actions/checkout@v4
 
-      # Fetch and validate the exact offline logo resources used by Compose and the call UI.
+      # Fetch official artwork, retain its real image format, and bundle it offline.
       - name: Bundle and verify official Yemen operator logos
         shell: bash
         run: |
@@ -39,20 +39,32 @@ jobs:
           target="app/src/main/res/drawable-nodpi"
           mkdir -p "$target"
           base="https://www.teleyemen.com.ye/images/Partners_logos/Domestic_Partners"
-          download_jpeg() {
+          download_image() {
             local url="$1"
-            local destination="$2"
-            curl --fail --silent --show-error --location --retry 3 --connect-timeout 20 "$url" --output "$target/$destination"
-            test -s "$target/$destination"
-            file "$target/$destination" | grep -Eqi 'JPEG image data'
-            echo "Verified bundled logo $destination ($(stat -c '%s bytes' "$target/$destination"))"
+            local resource="$2"
+            local raw="$target/${resource}.download"
+            curl --fail --silent --show-error --location --retry 3 --connect-timeout 20 "$url" --output "$raw"
+            test -s "$raw"
+            local mime
+            mime="$(file --mime-type -b "$raw")"
+            local extension
+            case "$mime" in
+              image/jpeg) extension="jpg" ;;
+              image/png) extension="png" ;;
+              image/webp) extension="webp" ;;
+              *) echo "::error::Unsupported or invalid image for $resource: $mime"; exit 1 ;;
+            esac
+            local destination="$target/${resource}.${extension}"
+            rm -f "$target/${resource}".jpg "$target/${resource}".png "$target/${resource}".webp
+            mv "$raw" "$destination"
+            echo "Verified bundled logo $resource ($mime, $(stat -c '%s bytes' "$destination"))"
           }
-          download_jpeg "$base/PTC.jpg" "operator_ptc.jpg"
-          download_jpeg "$base/SAB.jpg" "operator_sabafon.jpg"
-          download_jpeg "$base/you.jpg" "operator_you.jpg"
-          download_jpeg "$base/YMM.jpg" "operator_yemen_mobile.jpg"
-          download_jpeg "$base/YHU.jpg" "operator_y.jpg"
-          download_jpeg "https://mma.prnewswire.com/media/1020878/Thuraya_Logo.jpg" "operator_thuraya.jpg"
+          download_image "$base/PTC.jpg" "operator_ptc"
+          download_image "$base/SAB.jpg" "operator_sabafon"
+          download_image "$base/you.jpg" "operator_you"
+          download_image "$base/YMM.jpg" "operator_yemen_mobile"
+          download_image "$base/YHU.jpg" "operator_y"
+          download_image "https://mma.prnewswire.com/media/1020878/Thuraya_Logo.jpg" "operator_thuraya"
           echo "All six company logo resources are present and verified before APK compilation."
 
       - name: Set up Java 17
@@ -154,7 +166,7 @@ jobs:
           test -s "$apk"
           entries="$(unzip -Z1 "$apk")"
           for logo in operator_ptc operator_sabafon operator_you operator_yemen_mobile operator_y operator_thuraya; do
-            if ! grep -Eq "res/drawable[^/]*/${logo}\\.jpg$" <<< "$entries"; then
+            if ! grep -Eq "res/drawable[^/]*/${logo}\\.(jpg|png|webp)$" <<< "$entries"; then
               echo "::error::Missing bundled logo resource in APK: $logo"
               exit 1
             fi
