@@ -724,6 +724,15 @@ object SqliteSourceSearchEngine {
         }
     }
 
+    fun hasLeadingIndex(
+        file: File,
+        tableName: String,
+        columnName: String,
+        passphrase: String? = null
+    ): Boolean = withReader(file, passphrase) { reader ->
+        findLeadingIndex(reader, tableName, columnName) != null
+    }
+
     private fun findLeadingIndex(reader: Reader, tableName: String, columnName: String): String? {
         val indexes = mutableListOf<String>()
         reader.query("PRAGMA index_list(${quoteIdentifier(tableName)})", null).use { cursor ->
