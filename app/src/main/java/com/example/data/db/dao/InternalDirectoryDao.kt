@@ -5,6 +5,9 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import com.example.data.db.entity.InternalDirectoryImportRow
+import com.example.data.db.model.InternalDirectorySearchHit
+import com.example.data.db.model.NameFrequency
 import com.example.data.db.entity.InternalDirectoryNameEntity
 import com.example.data.db.entity.InternalDirectoryNameOnlyEntity
 import com.example.data.db.entity.InternalDirectoryOriginEntity
@@ -12,6 +15,79 @@ import com.example.data.db.entity.InternalDirectoryPhoneEntity
 
 @Dao
 interface InternalDirectoryDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertPhones(phones: List<InternalDirectoryPhoneEntity>): List<Long>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertNames(names: List<InternalDirectoryNameEntity>): List<Long>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertOrigins(origins: List<InternalDirectoryOriginEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertNameOnlyEntries(entries: List<InternalDirectoryNameOnlyEntity>)
+
+    @Query("SELECT * FROM internal_directory_names WHERE phoneKey IN (:phoneKeys)")
+    suspend fun namesForPhones(phoneKeys: List<String>): List<InternalDirectoryNameEntity>
+
+    /** One Room transaction per bounded import chunk, not one transaction per row. */
+    @Transaction
+    suspend fun insertImportBatch(sourceId: Long, rows: List<InternalDirectoryImportRow>) {
+        if (rows.isEmpty()) return
+        val cleaned = rows.map { it.copy(rawName = it.rawName.trim()) }
+        val phones = cleaned.asSequence()
+            .filter { it.phoneKey.isNotBlank() }
+            .distinctBy { it.phoneKey }
+            .map {
+                InternalDirectoryPhoneEntity(
+                    phoneKey = it.phoneKey,
+                    rawPhone = it.rawPhone,
+                    nationalDigits = it.nationalDigits,
+                    countryCode = it.countryCode,
+                    isValid = it.isValid,
+                    createdAt = it.createdAt
+                )
+            }.toList()
+        if (phones.isNotEmpty()) insertPhones(phones)
+
+        val names = cleaned.asSequence()
+            .filter { it.phoneKey.isNotBlank() && it.rawName.isNotEmpty() }
+            .distinctBy { it.phoneKey to it.rawName }
+            .map {
+                InternalDirectoryNameEntity(
+                    phoneKey = it.phoneKey,
+                    rawName = it.rawName,
+                    normalizedName = it.normalizedName,
+                    condensedName = it.condensedName
+                )
+            }.toList()
+        if (names.isNotEmpty()) insertNames(names)
+
+        val nameOnly = cleaned.asSequence()
+            .filter { it.phoneKey.isBlank() && it.rawName.isNotEmpty() }
+            .distinctBy { it.rawName }
+            .map {
+                InternalDirectoryNameOnlyEntity(
+                    sourceId = sourceId,
+                    rawName = it.rawName,
+                    normalizedName = it.normalizedName,
+                    condensedName = it.condensedName
+                )
+            }.toList()
+        if (nameOnly.isNotEmpty()) insertNameOnlyEntries(nameOnly)
+
+        if (phones.isNotEmpty() && names.isNotEmpty()) {
+            val ids = namesForPhones(phones.map { it.phoneKey }.distinct())
+                .associateBy { it.phoneKey to it.rawName }
+            val origins = names.mapNotNull { name ->
+                ids[name.phoneKey to name.rawName]?.id?.let { nameId ->
+                    InternalDirectoryOriginEntity(sourceId = sourceId, nameId = nameId)
+                }
+            }.distinctBy { it.nameId }
+            if (origins.isNotEmpty()) insertOrigins(origins)
+        }
+    }
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertPhone(phone: InternalDirectoryPhoneEntity): Long
 
@@ -103,6 +179,73 @@ interface InternalDirectoryDao {
             condensedName = condensedName
         ))
     }
+
+
+    @Query("""
+        SELECT n.rawName AS rawName, p.phoneKey AS phoneKey, p.rawPhone AS rawPhone,
+               p.nationalDigits AS nationalDigits, p.countryCode AS countryCode,
+               COALESCE(GROUP_CONCAT(DISTINCT s.fileName), '') AS sourceNames,
+               COUNT(DISTINCT o.sourceId) AS occurrences
+        FROM internal_directory_phones p
+        JOIN internal_directory_names n ON n.phoneKey = p.phoneKey
+        LEFT JOIN internal_directory_origins o ON o.nameId = n.id
+        LEFT JOIN import_sources s ON s.id = o.sourceId
+        WHERE (:normalizedPhone != '' AND p.phoneKey = :normalizedPhone)
+           OR (:nationalDigits != '' AND p.nationalDigits >= :nationalDigits
+               AND p.nationalDigits < :digitsUpperBound)
+        GROUP BY n.id
+        ORDER BY n.rawName
+        LIMIT :limit
+    """)
+    suspend fun searchPhonePrefix(
+        normalizedPhone: String,
+        nationalDigits: String,
+        digitsUpperBound: String,
+        limit: Int = 250
+    ): List<InternalDirectorySearchHit>
+
+    @Query("""
+        SELECT n.rawName AS rawName, p.phoneKey AS phoneKey, p.rawPhone AS rawPhone,
+               p.nationalDigits AS nationalDigits, p.countryCode AS countryCode,
+               COALESCE(GROUP_CONCAT(DISTINCT s.fileName), '') AS sourceNames,
+               COUNT(DISTINCT o.sourceId) AS occurrences
+        FROM internal_directory_names_fts f
+        JOIN internal_directory_names n ON n.id = f.rowid
+        JOIN internal_directory_phones p ON p.phoneKey = n.phoneKey
+        LEFT JOIN internal_directory_origins o ON o.nameId = n.id
+        LEFT JOIN import_sources s ON s.id = o.sourceId
+        WHERE internal_directory_names_fts MATCH :query
+        GROUP BY n.id
+        LIMIT :limit
+    """)
+    suspend fun searchNameHitsFts(query: String, limit: Int = 300): List<InternalDirectorySearchHit>
+
+    @Query("""
+        SELECT n.rawName AS rawName,
+               n.normalizedName AS normalizedName,
+               COUNT(DISTINCT o.sourceId) AS occurrenceCount,
+               COALESCE(GROUP_CONCAT(DISTINCT s.fileName), '') AS sourcesSummary,
+               NULL AS categoryName
+        FROM internal_directory_names n
+        JOIN internal_directory_phones p ON p.phoneKey = n.phoneKey
+        LEFT JOIN internal_directory_origins o ON o.nameId = n.id
+        LEFT JOIN import_sources s ON s.id = o.sourceId
+        WHERE (:normalizedPhone != '' AND p.phoneKey = :normalizedPhone)
+           OR (:nationalDigits != '' AND p.nationalDigits = :nationalDigits)
+        GROUP BY n.normalizedName, n.rawName
+        ORDER BY occurrenceCount DESC, n.rawName
+        LIMIT 1000
+    """)
+    suspend fun lookupCallerNames(
+        normalizedPhone: String,
+        nationalDigits: String
+    ): List<NameFrequency>
+
+    @Query("DELETE FROM internal_directory_names WHERE id NOT IN (SELECT nameId FROM internal_directory_origins)")
+    suspend fun deleteOrphanNames()
+
+    @Query("DELETE FROM internal_directory_phones WHERE phoneKey NOT IN (SELECT phoneKey FROM internal_directory_names)")
+    suspend fun deleteOrphanPhones()
 
     @Query("DELETE FROM internal_directory_origins WHERE sourceId = :sourceId")
     suspend fun deleteOriginsForSource(sourceId: Long)
