@@ -53,7 +53,7 @@ import com.example.data.db.entity.SmsMessageEntity
         SmsArchiveFileEntity::class,
         SmsMessageEntity::class
     ],
-    version = 19,
+    version = 20,
     exportSchema = true
 )
 abstract class DaleelDatabase : RoomDatabase() {
@@ -443,6 +443,23 @@ abstract class DaleelDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_19_20 = object : Migration(19, 20) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Replace the single-endpoint indexes with pair-aware covering indexes.
+                // Their leading archive/endpoint columns also serve one-sided conversation lookup.
+                db.execSQL("DROP INDEX IF EXISTS index_sms_messages_archiveId_senderNormalized_timestampMs")
+                db.execSQL("DROP INDEX IF EXISTS index_sms_messages_archiveId_receiverNormalized_timestampMs")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_sms_messages_archiveId_senderNormalized_receiverNormalized_timestampMs_id " +
+                        "ON sms_messages(archiveId, senderNormalized, receiverNormalized, timestampMs, id)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_sms_messages_archiveId_receiverNormalized_senderNormalized_timestampMs_id " +
+                        "ON sms_messages(archiveId, receiverNormalized, senderNormalized, timestampMs, id)"
+                )
+            }
+        }
+
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -461,7 +478,8 @@ abstract class DaleelDatabase : RoomDatabase() {
             MIGRATION_15_16,
             MIGRATION_16_17,
             MIGRATION_17_18,
-            MIGRATION_18_19
+            MIGRATION_18_19,
+            MIGRATION_19_20
         )
 
         private fun createSqliteImportStagingTables(db: SupportSQLiteDatabase) {

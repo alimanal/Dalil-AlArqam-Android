@@ -22,8 +22,8 @@ import androidx.room.PrimaryKey
         )
     ],
     indices = [
-        Index(value = ["archiveId", "senderNormalized", "timestampMs"]),
-        Index(value = ["archiveId", "receiverNormalized", "timestampMs"]),
+        Index(value = ["archiveId", "senderNormalized", "receiverNormalized", "timestampMs", "id"]),
+        Index(value = ["archiveId", "receiverNormalized", "senderNormalized", "timestampMs", "id"]),
         Index(value = ["sourceFileId", "sheetName", "rowNumber"], unique = true)
     ]
 )

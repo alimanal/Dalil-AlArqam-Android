@@ -831,4 +831,45 @@ class DaleelIntegrationRobolectricTests {
         assertTrue(fuzzySearch.individualResults.isNotEmpty())
         assertTrue("Fuzzy search took ${fuzzySearch.elapsedMillis}ms (>1000ms)", fuzzySearch.elapsedMillis < 1000L)
     }
+    @Test
+    fun smsArchiveUsesNativePairIndexesForBothConversationDirections() {
+        val senderFirst = db.openHelper.readableDatabase.query(
+            """
+            EXPLAIN QUERY PLAN
+            SELECT id FROM sms_messages
+            WHERE archiveId = 1 AND senderNormalized = 'A' AND receiverNormalized = 'B'
+            ORDER BY timestampMs ASC, id ASC
+            """.trimIndent()
+        ).use { cursor ->
+            buildList {
+                val detail = cursor.getColumnIndexOrThrow("detail")
+                while (cursor.moveToNext()) add(cursor.getString(detail))
+            }
+        }.joinToString(" ")
+
+        val receiverFirst = db.openHelper.readableDatabase.query(
+            """
+            EXPLAIN QUERY PLAN
+            SELECT id FROM sms_messages
+            WHERE archiveId = 1 AND receiverNormalized = 'A' AND senderNormalized = 'B'
+            ORDER BY timestampMs ASC, id ASC
+            """.trimIndent()
+        ).use { cursor ->
+            buildList {
+                val detail = cursor.getColumnIndexOrThrow("detail")
+                while (cursor.moveToNext()) add(cursor.getString(detail))
+            }
+        }.joinToString(" ")
+
+        assertTrue(
+            "Sender-to-receiver conversation must use its native composite index: $senderFirst",
+            senderFirst.contains("index_sms_messages_archiveId_senderNormalized_receiverNormalized_timestampMs_id")
+        )
+        assertTrue(
+            "Receiver-to-sender conversation must use its native composite index: $receiverFirst",
+            receiverFirst.contains("index_sms_messages_archiveId_receiverNormalized_senderNormalized_timestampMs_id")
+        )
+    }
+
+
 }
