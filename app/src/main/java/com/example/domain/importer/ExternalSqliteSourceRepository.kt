@@ -14,7 +14,9 @@ import android.net.Uri
 import org.json.JSONArray
 import com.example.data.db.DaleelDatabase
 import com.example.data.db.entity.ExternalSqliteSourceEntity
+import com.example.data.db.entity.ExternalSqliteMappingEntity
 import java.io.File
+import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import com.example.domain.normalization.PhoneNormalizer
 import com.example.domain.normalization.ArabicNormalizer
@@ -40,6 +42,7 @@ class ExternalSqliteSourceRepository(
     internal var nameIndexRowObserver: (() -> Unit)? = null
     private val store = SqliteSourceFileStore(contentResolver, filesDir)
     private val dao get() = database.externalSqliteSourceDao()
+    private val mappingDao get() = database.externalSqliteMappingDao()
     private val unlockedPassphrases = ConcurrentHashMap<Long, String>()
     private val credentialStore = ExternalSqliteCredentialStore(appContext)
     private val sidecarKeyStore by lazy {
@@ -119,6 +122,7 @@ class ExternalSqliteSourceRepository(
                     lastVerifiedAt = System.currentTimeMillis()
                 )
                 dao.update(updated)
+                persistLegacyMapping(updated)
                 if (!passphrase.isNullOrEmpty()) unlockedPassphrases[existing.id] = passphrase
                 val credentialSaved = updateBackgroundCredential(existing.id, passphrase, rememberPassphraseForBackground)
                 return Registration(updated, indexes, true, credentialSaved)
@@ -154,14 +158,17 @@ class ExternalSqliteSourceRepository(
                     lastVerifiedAt = System.currentTimeMillis()
                 )
                 dao.update(updated)
+                persistLegacyMapping(updated)
                 if (!passphrase.isNullOrEmpty()) unlockedPassphrases[duplicate.id] = passphrase
                 val credentialSaved = updateBackgroundCredential(duplicate.id, passphrase, rememberPassphraseForBackground)
                 return Registration(updated, indexes, true, credentialSaved)
             }
+            val registeredSource = source.copy(id = id)
+            persistLegacyMapping(registeredSource)
             if (!passphrase.isNullOrEmpty()) unlockedPassphrases[id] = passphrase
             val credentialSaved = updateBackgroundCredential(id, passphrase, rememberPassphraseForBackground)
 
-            return Registration(source.copy(id = id), indexes, false, credentialSaved)
+            return Registration(registeredSource, indexes, false, credentialSaved)
         } catch (error: Throwable) {
             // Do not replace the source inspection/registration exception with a cleanup exception.
             runCatching {
@@ -169,6 +176,144 @@ class ExternalSqliteSourceRepository(
             }.exceptionOrNull()?.let(error::addSuppressed)
             throw error
         }
+    }
+
+
+    /**
+     * Persists one logical mapping without copying or modifying the external SQLite file.
+     * The source remains a single physical file; mappings are small Room metadata rows.
+     */
+    suspend fun saveMappingConfig(sourceId: Long, config: SqliteMappingConfig): Long {
+        val source = dao.getById(sourceId)
+            ?: throw IllegalArgumentException("مصدر قاعدة البيانات غير موجود.")
+        val passphrase = unlockedPassphrases[sourceId]
+        require(!source.encrypted || !passphrase.isNullOrEmpty()) {
+            "افتح قاعدة البيانات المشفرة قبل تعديل الربط."
+        }
+        val file = File(source.filePath)
+        require(file.isFile && file.canRead()) { "ملف قاعدة البيانات المسجل غير موجود." }
+        require(config.nameColumn.isNotBlank() && config.namesTable.isNotBlank()) {
+            "حدد جدول الأسماء وعمود الاسم."
+        }
+        val namesColumns = SqliteSourceSearchEngine.inspectTableColumns(file, config.namesTable, passphrase)
+        require(config.nameColumn in namesColumns) { "عمود الاسم غير موجود في جدول الأسماء." }
+
+        val phoneTable = if (config.joinMode == SqliteJoinMode.SINGLE_TABLE) {
+            config.namesTable
+        } else {
+            config.phonesTable?.takeIf { it.isNotBlank() }
+                ?: throw IllegalArgumentException("حدد جدول الأرقام.")
+        }
+        val phoneSchema = if (phoneTable == config.namesTable) namesColumns
+            else SqliteSourceSearchEngine.inspectTableColumns(file, phoneTable, passphrase)
+        require(config.phoneColumns.isNotEmpty() && config.phoneColumns.all { it in phoneSchema }) {
+            "يجب تحديد عمود رقم واحد على الأقل من جدول الأرقام."
+        }
+
+        when (config.joinMode) {
+            SqliteJoinMode.SINGLE_TABLE -> Unit
+            SqliteJoinMode.ONE_TO_MANY -> {
+                val namesKey = config.namesJoinKeyColumn
+                    ?: throw IllegalArgumentException("حدد مفتاح الربط في جدول الأسماء.")
+                val phonesKey = config.phonesJoinKeyColumn
+                    ?: throw IllegalArgumentException("حدد مفتاح الربط في جدول الأرقام.")
+                require(namesKey in namesColumns && phonesKey in phoneSchema) {
+                    "أحد أعمدة الربط غير موجود."
+                }
+            }
+            SqliteJoinMode.MANY_TO_MANY -> {
+                val namesKey = config.namesJoinKeyColumn
+                    ?: throw IllegalArgumentException("حدد مفتاح جدول الأسماء.")
+                val phonesKey = config.phonesJoinKeyColumn
+                    ?: throw IllegalArgumentException("حدد مفتاح جدول الأرقام.")
+                val bridge = config.bridgeTable?.takeIf { it.isNotBlank() }
+                    ?: throw IllegalArgumentException("حدد جدول الربط الوسيط.")
+                val bridgeSchema = SqliteSourceSearchEngine.inspectTableColumns(file, bridge, passphrase)
+                require(namesKey in namesColumns && phonesKey in phoneSchema) {
+                    "أحد أعمدة الربط في الجداول الأساسية غير موجود."
+                }
+                require(config.bridgeToNamesColumn in bridgeSchema &&
+                    config.bridgeToPhonesColumn in bridgeSchema) {
+                    "أعمدة الربط الوسيط غير موجودة."
+                }
+            }
+        }
+
+        val canonical = listOf(
+            config.joinMode.name, config.namesTable, config.nameColumn,
+            config.namesJoinKeyColumn.orEmpty(), phoneTable,
+            config.phoneColumns.joinToString("\u001f"), config.phonesJoinKeyColumn.orEmpty(),
+            config.bridgeTable.orEmpty(), config.bridgeToNamesColumn.orEmpty(),
+            config.bridgeToPhonesColumn.orEmpty()
+        ).joinToString("\u001e")
+        val key = MessageDigest.getInstance("SHA-256")
+            .digest(canonical.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+
+        return mappingDao.put(
+            ExternalSqliteMappingEntity(
+                sourceId = sourceId,
+                mappingKey = key,
+                joinMode = config.joinMode.name,
+                namesTable = config.namesTable,
+                nameColumn = config.nameColumn,
+                namesJoinKeyColumn = config.namesJoinKeyColumn,
+                phonesTable = if (config.joinMode == SqliteJoinMode.SINGLE_TABLE) null else phoneTable,
+                phoneColumnsJson = JSONArray(config.phoneColumns).toString(),
+                phonesJoinKeyColumn = config.phonesJoinKeyColumn,
+                bridgeTable = config.bridgeTable,
+                bridgeToNamesColumn = config.bridgeToNamesColumn,
+                bridgeToPhonesColumn = config.bridgeToPhonesColumn
+            )
+        )
+    }
+
+    suspend fun getMappingConfigs(sourceId: Long): List<SqliteMappingConfig> =
+        mappingDao.getEnabledForSource(sourceId).mapNotNull { mapping ->
+            val mode = runCatching { SqliteJoinMode.valueOf(mapping.joinMode) }.getOrNull() ?: return@mapNotNull null
+            val phoneColumns = runCatching {
+                val json = JSONArray(mapping.phoneColumnsJson)
+                (0 until json.length()).mapNotNull { index ->
+                    json.optString(index).takeIf(String::isNotBlank)
+                }
+            }.getOrDefault(emptyList())
+            SqliteMappingConfig(
+                joinMode = mode,
+                namesTable = mapping.namesTable,
+                nameColumn = mapping.nameColumn,
+                namesJoinKeyColumn = mapping.namesJoinKeyColumn,
+                phonesTable = mapping.phonesTable,
+                phoneColumns = phoneColumns,
+                phonesJoinKeyColumn = mapping.phonesJoinKeyColumn,
+                bridgeTable = mapping.bridgeTable,
+                bridgeToNamesColumn = mapping.bridgeToNamesColumn,
+                bridgeToPhonesColumn = mapping.bridgeToPhonesColumn
+            )
+        }
+
+    suspend fun removeMapping(sourceId: Long, mappingId: Long) {
+        mappingDao.delete(sourceId, mappingId)
+    }
+
+    private suspend fun persistLegacyMapping(source: ExternalSqliteSourceEntity) {
+        val phoneColumns = selectedPhoneColumns(source)
+        val canonical = listOf(
+            "SINGLE_TABLE", source.tableName, source.nameColumn,
+            phoneColumns.joinToString("\u001f")
+        ).joinToString("\u001e")
+        val key = MessageDigest.getInstance("SHA-256")
+            .digest(canonical.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        mappingDao.put(
+            ExternalSqliteMappingEntity(
+                sourceId = source.id,
+                mappingKey = key,
+                joinMode = SqliteJoinMode.SINGLE_TABLE.name,
+                namesTable = source.tableName,
+                nameColumn = source.nameColumn,
+                phoneColumnsJson = JSONArray(phoneColumns).toString()
+            )
+        )
     }
 
     /** Returns selected phone columns, retaining compatibility with pre-v13 source rows. */
