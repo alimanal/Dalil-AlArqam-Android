@@ -7,6 +7,7 @@ import androidx.sqlite.db.SupportSQLiteStatement
 import com.example.data.db.DaleelDatabase
 import com.example.data.db.entity.DirectoryEntryEntity
 import com.example.data.db.entity.ImportSourceEntity
+import com.example.data.db.entity.InternalDirectoryImportRow
 import com.example.domain.normalization.ArabicNormalizer
 import com.example.domain.normalization.PhoneNormalizer
 import kotlinx.coroutines.CancellationException
@@ -748,6 +749,92 @@ class ImportEngine(
             recordFingerprint = fingerprint,
             createdAt = now,
             updatedAt = now
+        )
+    }
+
+    /**
+     * Writes spreadsheet imports into the compact phone/name relation schema.
+     * Source creation and all bounded chunks are atomic: a cancelled/failed import
+     * cannot leave a partially visible source in the internal directory.
+     */
+    suspend fun commitCompactImportTransaction(
+        fileName: String,
+        fileUriHash: String,
+        contentHash: String,
+        sourceType: ImportSourceType,
+        sheetOrTableCount: Int,
+        preparedEntries: List<DirectoryEntryEntity>,
+        cancelFlag: AtomicBoolean = AtomicBoolean(false),
+        onProgress: (Int, Int) -> Unit = { _, _ -> }
+    ): ImportExecutionResult {
+        requireImportPermission()
+        val total = preparedEntries.size
+        val validPhones = preparedEntries.count { it.hasPhone && it.isValidPhone }
+        val invalidPhones = preparedEntries.count { it.hasPhone && !it.isValidPhone }
+        val nameOnly = preparedEntries.count { !it.hasPhone }
+        var insertedSourceId = 0L
+
+        database.withTransaction {
+            requireImportPermission()
+            if (cancelFlag.get()) throw CancellationException("تم إلغاء الاستيراد")
+            coroutineContext.ensureActive()
+
+            val sourceId = database.importSourceDao().insert(
+                ImportSourceEntity(
+                    fileName = fileName,
+                    fileUriHash = fileUriHash,
+                    contentHash = contentHash,
+                    sourceType = sourceType.name,
+                    sheetOrTableCount = sheetOrTableCount,
+                    totalRecordsImported = total,
+                    validPhoneCount = validPhones,
+                    invalidPhoneCount = invalidPhones,
+                    nameOnlyCount = nameOnly,
+                    importedAt = System.currentTimeMillis()
+                )
+            )
+            insertedSourceId = sourceId
+
+            var processed = 0
+            preparedEntries.chunked(SQLITE_IMPORT_BATCH_SIZE).forEach { chunk ->
+                requireImportPermission()
+                if (cancelFlag.get()) throw CancellationException("تم إلغاء الاستيراد والتراجع عن العملية")
+                coroutineContext.ensureActive()
+                val rows = chunk.map { entry ->
+                    val phoneKey = if (entry.hasPhone) {
+                        entry.normalizedPhone.ifBlank {
+                            entry.nationalDigits.ifBlank {
+                                PhoneNormalizer.extractDigitsQuery(entry.rawPhone)
+                            }
+                        }
+                    } else ""
+                    InternalDirectoryImportRow(
+                        phoneKey = phoneKey,
+                        rawPhone = entry.rawPhone,
+                        nationalDigits = entry.nationalDigits,
+                        countryCode = entry.countryCode,
+                        isValid = entry.isValidPhone,
+                        rawName = entry.rawName,
+                        normalizedName = entry.normalizedName,
+                        condensedName = entry.condensedName,
+                        createdAt = entry.createdAt
+                    )
+                }
+                database.internalDirectoryDao().insertImportBatch(sourceId, rows)
+                processed += chunk.size
+                onProgress(processed, total)
+            }
+            if (cancelFlag.get()) throw CancellationException("تم إلغاء الاستيراد والتراجع عن العملية")
+            coroutineContext.ensureActive()
+        }
+
+        return ImportExecutionResult(
+            sourceId = insertedSourceId,
+            fileName = fileName,
+            insertedCount = total,
+            validPhonesCount = validPhones,
+            invalidPhonesCount = invalidPhones,
+            nameOnlyCount = nameOnly
         )
     }
 
