@@ -41,6 +41,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.util.ArrayDeque
 import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.UUID
@@ -337,7 +338,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             _state.update { it.copy(isInspectingFile = true, errorMessage = null, infoMessage = null, preview = null, queuedPreviews = emptyList()) }
             try {
                 val previews = withContext(Dispatchers.IO) {
-                    uris.distinct().map { uri -> stageAndInspect(uri, archiveId) }
+                    val stagedPreviews = ArrayList<SmsArchiveImportPreview>(uris.distinct().size)
+                    for (uri in uris.distinct()) stagedPreviews += stageAndInspect(uri, archiveId)
+                    stagedPreviews
                 }
                 _state.update {
                     it.copy(
@@ -371,11 +374,12 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         val ownerSuggestion = SmsArchiveFilenameParser.parse(name)
         val archive = repository.getArchive(archiveId)
         val drafts = SmsXlsxStreamingReader(staged, app.cacheDir).use { reader ->
-            reader.sheets().map { sheet ->
+            val result = ArrayList<SmsSheetMappingDraft>()
+            for (sheet in reader.sheets()) {
                 val sample = reader.readSampleRows(sheet, 40)
                 val detected = SmsColumnDetector.detect(sample)
                 val auto = detected.mapping
-                SmsSheetMappingDraft(
+                result += SmsSheetMappingDraft(
                     sheetName = sheet.name,
                     headers = detected.headers,
                     include = sample.isNotEmpty(),
@@ -391,6 +395,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     peerNameColumn = auto?.peerNameColumn
                 )
             }
+            result
         }
         require(drafts.isNotEmpty()) { "لم يتم العثور على أوراق بيانات في الملف: $name" }
         return SmsArchiveImportPreview(
@@ -511,7 +516,13 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 val taskId = UUID.randomUUID().toString()
                 val mappings = included.mapNotNull { it.toSerializable(preview.ownerPhone) }
-                repository.updateArchiveOwnerIdentity(archiveId, preview.ownerName?.trim()?.takeIf(String::isNotBlank) ?: current.archiveOwnerName.takeIf(String::isNotBlank), ownerNormalized.normalizedPhone.takeIf { ownerNormalized.isValid && ownerNormalized.isYemeni })
+                val persistedOwnerPhone = ownerNormalized.normalizedPhone.takeIf { ownerNormalized.isValid && ownerNormalized.isYemeni }
+                    ?: current.archiveOwnerPhone.takeIf(String::isNotBlank)
+                repository.updateArchiveOwnerIdentity(
+                    archiveId,
+                    preview.ownerName?.trim()?.takeIf(String::isNotBlank) ?: current.archiveOwnerName.takeIf(String::isNotBlank),
+                    persistedOwnerPhone
+                )
                 _state.update { state ->
                     state.copy(
                         archiveOwnerName = preview.ownerName?.trim()?.takeIf(String::isNotBlank) ?: state.archiveOwnerName,
