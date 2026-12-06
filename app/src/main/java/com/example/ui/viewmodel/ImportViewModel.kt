@@ -876,8 +876,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     ImportWorker.KEY_URI_HASH to s.fileUriHash,
                     ImportWorker.KEY_CONTENT_HASH to s.contentHash,
                     ImportWorker.KEY_SOURCE_TYPE to sourceType.name,
-                    ImportWorker.KEY_DEFAULT_REGION to region,
-                    ImportWorker.KEY_MAPPINGS_JSON to ImportWorker.encodeMappings(s.mappings)
+                    ImportWorker.KEY_DEFAULT_REGION to region
                 )
                 val request = OneTimeWorkRequestBuilder<ImportWorker>()
                     .setInputData(input)
@@ -893,7 +892,8 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     filePath = inputFile.absolutePath,
                     fileName = fileName,
                     fileUriHash = s.fileUriHash,
-                    contentHash = s.contentHash
+                    contentHash = s.contentHash,
+                    mappingsJson = ImportWorker.encodeMappings(s.mappings)
                 )
                 val operation = workManager.enqueueUniqueWork(
                     ImportWorker.SPREADSHEET_UNIQUE_WORK_NAME,

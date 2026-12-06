@@ -1049,8 +1049,11 @@ object SqliteSourceSearchEngine {
                 FROM $table WHERE $where ORDER BY $rowId LIMIT ${pageSize + 1}
             """.trimIndent()
             val plan = explain(reader, sql, args)
+            // INTEGER PRIMARY KEY is SQLite's native rowid B-tree lookup.
             val usesIndex = plan.any {
-                it.contains("USING INDEX", true) || it.contains("USING COVERING INDEX", true)
+                it.contains("USING INDEX", true) ||
+                    it.contains("USING COVERING INDEX", true) ||
+                    Regex("""\bUSING\s+INTEGER PRIMARY KEY\b""", RegexOption.IGNORE_CASE).containsMatchIn(it)
             }
             require(!requireIndex || usesIndex) {
                 "أُوقف البحث الآمن لأن SQLite لم يختر فهرساً لهذا الاستعلام؛ لن يتم فحص الجدول كاملاً."

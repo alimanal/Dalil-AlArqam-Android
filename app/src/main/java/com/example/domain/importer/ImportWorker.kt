@@ -39,6 +39,7 @@ class ImportWorker(
         val sourceTypeName = inputData.getString(KEY_SOURCE_TYPE) ?: return Result.failure()
         val defaultRegion = inputData.getString(KEY_DEFAULT_REGION) ?: "YE"
         val mappingsJson = inputData.getString(KEY_MAPPINGS_JSON)
+            ?: SpreadsheetImportTaskJournal(applicationContext).get(id)?.mappingsJson
         val file = File(tempFilePath)
         val sourceType = runCatching { ImportSourceType.valueOf(sourceTypeName) }.getOrNull()
             ?: return Result.failure(workDataOf(KEY_ERROR to "نوع ملف غير مدعوم"))

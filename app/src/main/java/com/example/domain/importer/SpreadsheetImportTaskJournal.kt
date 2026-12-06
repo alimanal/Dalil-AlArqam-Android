@@ -26,6 +26,7 @@ class SpreadsheetImportTaskJournal(context: Context) {
         val fileName: String,
         val fileUriHash: String,
         val contentHash: String,
+        val mappingsJson: String? = null,
         val createdAt: Long
     )
 
@@ -35,7 +36,8 @@ class SpreadsheetImportTaskJournal(context: Context) {
         filePath: String,
         fileName: String,
         fileUriHash: String,
-        contentHash: String
+        contentHash: String,
+        mappingsJson: String? = null
     ) {
         check(root.exists() || root.mkdirs()) { "تعذر إنشاء سجل مهام استيراد الملفات" }
         val entry = Entry(
@@ -45,6 +47,7 @@ class SpreadsheetImportTaskJournal(context: Context) {
             fileName = fileName,
             fileUriHash = fileUriHash,
             contentHash = contentHash,
+            mappingsJson = mappingsJson,
             createdAt = System.currentTimeMillis()
         )
         val temporary = File(root, "${entry.workId}.part")
@@ -90,6 +93,6 @@ class SpreadsheetImportTaskJournal(context: Context) {
     }
 
     companion object {
-        private const val MAX_ENTRY_BYTES = 16_384L
+        private const val MAX_ENTRY_BYTES = 1_048_576L
     }
 }
