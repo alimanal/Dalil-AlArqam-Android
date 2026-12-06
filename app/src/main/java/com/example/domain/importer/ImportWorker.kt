@@ -147,7 +147,7 @@ class ImportWorker(
                     val contentHash = inputData.getString(KEY_CONTENT_HASH)
                         ?.takeIf { it.isNotBlank() }
                         ?: ImportEngine.sha256(file)
-                    val result = app.container.importEngine.commitImportTransaction(
+                    val result = app.container.importEngine.commitCompactImportTransaction(
                         fileName = fileName,
                         fileUriHash = uriHash,
                         contentHash = contentHash,
