@@ -286,6 +286,12 @@ class ExternalSqliteSourceRepositoryTests {
                 assertEquals("people", mappings.single().namesTable)
                 assertEquals("numbers", mappings.single().phonesTable)
                 assertEquals(listOf("phone"), mappings.single().phoneColumns)
+                // The legacy source row deliberately points at a phone column absent from
+                // the names table. Preparation must validate the logical mapping instead.
+                repository.prepareSource(sourceId)
+                val prepared = room.externalSqliteSourceDao().getById(sourceId)!!
+                assertEquals("READY", prepared.indexingState)
+                assertEquals("NATIVE_READY", prepared.nameIndexState)
                 val lookup = repository.lookupEnabledExactPhone(listOf("777123"))
                 assertEquals(1, lookup.size)
                 assertEquals("محمد", lookup.single().name)
