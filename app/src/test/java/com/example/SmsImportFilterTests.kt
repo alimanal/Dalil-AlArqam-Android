@@ -44,8 +44,8 @@ class SmsImportFilterTests {
     fun clearArabicAdvertisementIsExcluded() {
         val result = SmsImportFilter.classify(
             SmsImportFilter.Message(
-                sender = "PromoCenter",
-                receiver = "777123456",
+                sender = "777123456",
+                receiver = "711234567",
                 body = "عرض خاص لفترة محدودة! اشترك الآن واحصل على هدية مجانية"
             )
         )
@@ -58,8 +58,8 @@ class SmsImportFilterTests {
     fun automatedBundleRenewalNoticeIsExcluded() {
         val result = SmsImportFilter.classify(
             SmsImportFilter.Message(
-                sender = "ServiceCenter",
-                receiver = "777123456",
+                sender = "777123456",
+                receiver = "711234567",
                 body = "تم تجديد الباقة بنجاح. رصيدك المتبقي 500"
             )
         )
@@ -99,8 +99,8 @@ class SmsImportFilterTests {
     fun verificationCodeIsNeverDroppedAsAnAdvertisement() {
         val result = SmsImportFilter.classify(
             SmsImportFilter.Message(
-                sender = "UnknownSender",
-                receiver = "777123456",
+                sender = "777123456",
+                receiver = "711234567",
                 body = "Your verification code is 123456"
             )
         )
@@ -115,8 +115,8 @@ class SmsImportFilterTests {
             SmsImportFilter.Settings(allowedSenders = setOf("you"))
         )
 
-        assertEquals(SmsImportFilter.Decision.KEEP, result.decision)
-        assertEquals(SmsImportFilter.Reason.ALLOWLISTED_SENDER, result.reason)
+        assertEquals(SmsImportFilter.Decision.EXCLUDE, result.decision)
+        assertEquals(SmsImportFilter.Reason.KNOWN_CARRIER_SENDER, result.reason)
     }
 
     @Test
@@ -145,7 +145,19 @@ class SmsImportFilterTests {
             SmsImportFilter.Settings(excludeAdvertisements = false)
         )
 
-        assertEquals(SmsImportFilter.Decision.KEEP, carrier.decision)
+        assertEquals(SmsImportFilter.Decision.EXCLUDE, carrier.decision)
         assertEquals(SmsImportFilter.Decision.KEEP, ad.decision)
     }
+    @Test
+    fun onlyYemeniMobileToYemeniMobileMessagesAreEligible() {
+        val accepted = SmsImportFilter.classify(SmsImportFilter.Message("+967771234567", "00967711234567", "مرحبا"))
+        val landline = SmsImportFilter.classify(SmsImportFilter.Message("01345678", "777123456", "رسالة"))
+        val foreign = SmsImportFilter.classify(SmsImportFilter.Message("777123456", "+966501234567", "رسالة"))
+        val service = SmsImportFilter.classify(SmsImportFilter.Message("101", "777123456", "رسالة خدمة"))
+        assertEquals(SmsImportFilter.Decision.KEEP, accepted.decision)
+        assertEquals(SmsImportFilter.Reason.NON_PERSONAL_ENDPOINT, landline.reason)
+        assertEquals(SmsImportFilter.Reason.NON_PERSONAL_ENDPOINT, foreign.reason)
+        assertEquals(SmsImportFilter.Reason.NON_PERSONAL_ENDPOINT, service.reason)
+    }
+
 }

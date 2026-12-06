@@ -20,6 +20,7 @@ object SmsImportFilter {
         ALLOWLISTED_SENDER,
         ALLOWLISTED_CONTENT,
         KNOWN_CARRIER_SENDER,
+        NON_PERSONAL_ENDPOINT,
         CLEAR_ADVERTISEMENT,
         POSSIBLE_ADVERTISEMENT,
         PERSONAL_OR_UNCLASSIFIED
@@ -88,6 +89,15 @@ object SmsImportFilter {
         val sender = normalizeToken(message.sender)
         val body = normalizeBody(message.body)
 
+        if (settings.excludeKnownCarriers && isKnownCarrierSender(sender)) {
+            return Result(Decision.EXCLUDE, Reason.KNOWN_CARRIER_SENDER, "رسالة واردة من معرّف معروف لشركة اتصالات.")
+        }
+
+        if (!isYemeniMobileNumber(message.sender) || !isYemeniMobileNumber(message.receiver)) {
+            return Result(Decision.EXCLUDE, Reason.NON_PERSONAL_ENDPOINT,
+                "يجب أن يكون المرسل والمستقبل رقمَي جوال يمنيين شخصيين.")
+        }
+
         if (sender.isNotEmpty() && settings.allowedSenders.any { normalizeToken(it) == sender }) {
             return Result(Decision.KEEP, Reason.ALLOWLISTED_SENDER, "المرسل موجود في قائمة الاحتفاظ.")
         }
@@ -97,10 +107,6 @@ object SmsImportFilter {
                 normalizedPhrase.isNotEmpty() && body.contains(normalizedPhrase)
             }) {
             return Result(Decision.KEEP, Reason.ALLOWLISTED_CONTENT, "الرسالة تحتوي على عبارة موجودة في قائمة الاحتفاظ.")
-        }
-
-        if (settings.excludeKnownCarriers && isKnownCarrierSender(sender)) {
-            return Result(Decision.EXCLUDE, Reason.KNOWN_CARRIER_SENDER, "رسالة واردة من معرّف معروف لشركة اتصالات.")
         }
 
         // Security codes are not advertisements. Preserve them even when the body contains
@@ -153,6 +159,21 @@ object SmsImportFilter {
             .replace(Regex("""[\u064B-\u065F\u0670]"""), "")
             .replace(Regex("""[\p{Punct}\p{Z}\s]+"""), " ")
             .trim()
+    }
+
+    fun isYemeniMobileNumber(value: String): Boolean {
+        val ascii = value.map { ch ->
+            when (ch) {
+                in '٠'..'٩' -> ('0'.code + ch.code - '٠'.code).toChar()
+                in '۰'..'۹' -> ('0'.code + ch.code - '۰'.code).toChar()
+                else -> ch
+            }
+        }.joinToString("")
+        var digits = ascii.filter(Char::isDigit)
+        if (digits.startsWith("00967")) digits = digits.removePrefix("00967")
+        else if (digits.startsWith("967") && digits.length == 12) digits = digits.removePrefix("967")
+        if (digits.length == 10 && digits.startsWith("0")) digits = digits.drop(1)
+        return digits.length == 9 && listOf("70", "71", "72", "73", "77", "78").any(digits::startsWith)
     }
 
     private fun looksLikePhoneNumber(value: String): Boolean {

@@ -129,7 +129,6 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     private val userAccounts = app.container.userAccounts
     private val workManager = WorkManager.getInstance(app)
     private val journal = SmsArchiveImportTaskJournal(app)
-    private companion object { const val MESSAGE_PAGE_SIZE = 1000 }
     private val _state = MutableStateFlow(SmsArchiveUiState())
     val state: StateFlow<SmsArchiveUiState> = _state.asStateFlow()
 
@@ -601,6 +600,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     companion object {
+        private const val MESSAGE_PAGE_SIZE = 1000
         private const val FILTER_PREFS = "sms_archive_filter_preferences"
         private const val KEY_EXCLUDE_CARRIERS = "exclude_carrier_messages"
         private const val KEY_EXCLUDE_ADVERTISEMENTS = "exclude_advertisements"
