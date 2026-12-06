@@ -1,0 +1,147 @@
+package com.example.domain.sms
+
+import java.util.Locale
+
+/**
+ * Conservative import-time SMS archive filter.
+ *
+ * Only high-confidence carrier/advertising messages are excluded. Ambiguous messages
+ * remain importable so that personal conversations are never silently lost.
+ */
+object SmsImportFilter {
+
+    enum class Decision {
+        KEEP,
+        EXCLUDE,
+        REVIEW
+    }
+
+    enum class Reason {
+        ALLOWLISTED_SENDER,
+        KNOWN_CARRIER_SENDER,
+        CLEAR_ADVERTISEMENT,
+        POSSIBLE_ADVERTISEMENT,
+        PERSONAL_OR_UNCLASSIFIED
+    }
+
+    data class Message(
+        val sender: String,
+        val receiver: String,
+        val body: String
+    )
+
+    data class Settings(
+        /** Exact sender IDs that must always be kept, even if they match a carrier alias. */
+        val allowedSenders: Set<String> = emptySet(),
+        /** Set false to retain carrier-originated messages in the archive. */
+        val excludeKnownCarriers: Boolean = true,
+        /** Set false to retain messages classified as clear advertisements. */
+        val excludeAdvertisements: Boolean = true
+    )
+
+    data class Result(
+        val decision: Decision,
+        val reason: Reason,
+        val explanation: String
+    ) {
+        val shouldImport: Boolean
+            get() = decision != Decision.EXCLUDE
+    }
+
+    private val carrierSenderAliases = setOf(
+        "you", "you telecom", "youtel", "you tel", "يو", "يو تيليكوم",
+        "سبأفون", "سبافون", "saba", "sabafon", "saba fon",
+        "يمن موبايل", "yemen mobile", "yemenmobile", "ymobile",
+        "y telecom", "ytelecom", "y telecom company", "تيليكوم",
+        "يمن 4g", "yemen 4g", "yemen4g", "tele yemen", "teleyemen", "تليمن"
+    ).map(::normalizeToken).toSet()
+
+    private val otpOrSecurityPatterns = listOf(
+        Regex("""(?iu)\\b(?:otp|one[ -]?time password|verification code|security code)\\b"""),
+        Regex("""(?iu)(رمز|كود)\\s*(التحقق|التأكيد|الدخول|الأمان)"""),
+        Regex("""(?iu)(رمزك|كودك)\\s*(هو|:)""")
+    )
+
+    private val promotionalSignals = listOf(
+        Regex("""(?iu)(عرض حصري|عروضنا|عرض خاص|لفترة محدودة|خصم يصل|تخفيضات|تسوق الآن|اشترك الآن|اطلب الآن|اربح معنا|اربح جائزة|فرصة للفوز|هدية مجانية|مجانا لفترة|كود خصم)"""),
+        Regex("""(?iu)\\b(?:special offer|limited time|exclusive offer|discount|sale|buy now|subscribe now|claim your|free gift|win a prize|promo code)\\b"""),
+        Regex("""(?iu)(للاشتراك|للتفعيل|للطلب|للاستفادة)\\s*(أرسل|ارسل|اضغط|اتصل|زر|أدخل|ادخل)"""),
+        Regex("""(?iu)(أرسل|ارسل)\\s+\\d{1,5}\\s+(إلى|الى|لـ|على)"""),
+        Regex("""(?iu)(اضغط هنا|الرابط التالي|زوروا موقع|تابع العرض|سارع بالحجز)""")
+    )
+
+    private val weakPromotionalSignals = listOf(
+        Regex("""(?iu)(رصيدك|باقتك|اشترك|اشتراك|باقة|خصم|عرض|تخفيض|إعلان|اعلان|تسويق)"""),
+        Regex("""(?iu)\\b(?:offer|subscribe|promotion|advertisement|bundle|package)\\b""")
+    )
+
+    private val clearServiceNoticePatterns = listOf(
+        Regex("""(?iu)(تم تفعيل|تم تجديد|تم إيقاف|تم ايقاف|تم خصم|تم إضافة|تم اضافة)\\s*.{0,35}(الباقة|الخدمة|الاشتراك|الرصيد)"""),
+        Regex("""(?iu)(استهلاكك|المتبقي من رصيدك|رصيدك المتبقي|صلاحية باقتك|موعد تجديد باقتك)"""),
+        Regex("""(?iu)(فاتورتك المستحقة|تم استلام طلبك|رقم طلبك|تم تنفيذ العملية بنجاح)""")
+    )
+
+    fun classify(message: Message, settings: Settings = Settings()): Result {
+        val sender = normalizeToken(message.sender)
+        val body = normalizeBody(message.body)
+
+        if (sender.isNotEmpty() && settings.allowedSenders.any { normalizeToken(it) == sender }) {
+            return Result(Decision.KEEP, Reason.ALLOWLISTED_SENDER, "المرسل موجود في قائمة الاحتفاظ.")
+        }
+
+        if (settings.excludeKnownCarriers && sender in carrierSenderAliases) {
+            return Result(Decision.EXCLUDE, Reason.KNOWN_CARRIER_SENDER, "رسالة واردة من معرّف معروف لشركة اتصالات.")
+        }
+
+        // Security codes are not advertisements. Preserve them even when the body contains
+        // generic marketing vocabulary or a link.
+        if (otpOrSecurityPatterns.any { it.containsMatchIn(body) }) {
+            return Result(Decision.KEEP, Reason.PERSONAL_OR_UNCLASSIFIED, "رسالة تحقق أو رمز أمان؛ تم الاحتفاظ بها.")
+        }
+
+        val strongSignals = promotionalSignals.count { it.containsMatchIn(body) }
+        val hasWeakSignal = weakPromotionalSignals.any { it.containsMatchIn(body) }
+        val hasClearServiceNotice = clearServiceNoticePatterns.any { it.containsMatchIn(body) }
+        val senderIsAlphaId = !looksLikePhoneNumber(message.sender)
+
+        if (settings.excludeAdvertisements && (strongSignals >= 1 || (hasWeakSignal && senderIsAlphaId && hasClearServiceNotice))) {
+            return Result(Decision.EXCLUDE, Reason.CLEAR_ADVERTISEMENT, "محتوى ترويجي أو إشعار خدمة آلي واضح.")
+        }
+
+        if (strongSignals == 0 && hasWeakSignal) {
+            return Result(Decision.REVIEW, Reason.POSSIBLE_ADVERTISEMENT, "توجد كلمة قد تكون ترويجية؛ احتُفظ بالرسالة لتجنب حذف رسالة شخصية.")
+        }
+
+        return Result(Decision.KEEP, Reason.PERSONAL_OR_UNCLASSIFIED, "لا توجد مؤشرات كافية للاستبعاد؛ تم الاحتفاظ بالرسالة.")
+    }
+
+    fun shouldImport(message: Message, settings: Settings = Settings()): Boolean =
+        classify(message, settings).shouldImport
+
+    private fun normalizeBody(value: String): String =
+        normalizeToken(value).replace(Regex("""\\s+"""), " ")
+
+    private fun normalizeToken(value: String): String {
+        val asciiDigits = value.map { ch ->
+            when (ch) {
+                in '٠'..'٩' -> ('0'.code + (ch.code - '٠'.code)).toChar()
+                in '۰'..'۹' -> ('0'.code + (ch.code - '۰'.code)).toChar()
+                else -> ch
+            }
+        }.joinToString("")
+        return asciiDigits
+            .lowercase(Locale.ROOT)
+            .replace('أ', 'ا')
+            .replace('إ', 'ا')
+            .replace('آ', 'ا')
+            .replace('ى', 'ي')
+            .replace(Regex("""[\\u064B-\\u065F\\u0670]"""), "")
+            .replace(Regex("""[\\p{Punct}\\p{Z}\\s]+"""), " ")
+            .trim()
+    }
+
+    private fun looksLikePhoneNumber(value: String): Boolean {
+        val compact = value.filterNot { it.isWhitespace() || it in "+()-./" }
+        return compact.length in 6..16 && compact.all(Char::isDigit)
+    }
+}
