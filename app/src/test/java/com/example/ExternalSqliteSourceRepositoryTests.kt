@@ -328,6 +328,7 @@ class ExternalSqliteSourceRepositoryTests {
                 db.execSQL("INSERT INTO person_number(person_ref, number_ref) VALUES(7, 9)")
             }
             val originalSize = sourceFile.length()
+            val originalHash = sha256(sourceFile)
             val room = Room.inMemoryDatabaseBuilder(context, DaleelDatabase::class.java)
                 .addCallback(DaleelDatabase.SEED_CALLBACK)
                 .build()
@@ -369,6 +370,7 @@ class ExternalSqliteSourceRepositoryTests {
                 assertEquals("سالم", lookup.single().name)
                 assertEquals(1L, lookup.single().occurrences)
                 assertEquals(originalSize, sourceFile.length())
+                assertEquals(originalHash, sha256(sourceFile))
             } finally {
                 room.close()
             }
