@@ -540,6 +540,7 @@ fun SearchScreen(
                                 YemenLineType.MOBILE -> "محمول • ${operatorEvidenceLabel(detectedNetwork.evidence)}"
                                 YemenLineType.FIXED_LANDLINE -> "هاتف ثابت • ${operatorEvidenceLabel(detectedNetwork.evidence)}"
                                 YemenLineType.FIXED_WIRELESS_4G -> "ثابت لاسلكي • ${operatorEvidenceLabel(detectedNetwork.evidence)}"
+                                YemenLineType.SATELLITE -> "اتصالات فضائية • ${operatorEvidenceLabel(detectedNetwork.evidence)}"
                                 YemenLineType.UNKNOWN -> ""
                             },
                             style = MaterialTheme.typography.labelSmall,
