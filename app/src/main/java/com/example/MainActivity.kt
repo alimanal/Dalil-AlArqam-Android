@@ -590,6 +590,7 @@ fun DaleelRootApp(
                                             arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
                                         )
                                     },
+                                    onPickExcelFolder = { if (isOwner) smsFolderPicker.launch(null) },
                                     onStartImport = {
                                         pendingPinAction = PendingPinAction(
                                             title = "تأكيد استيراد رسائل SMS",
