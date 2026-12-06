@@ -19,7 +19,7 @@ object SmsArchiveFilenameParser {
     )
 
     fun parse(fileName: String): SmsArchiveOwnerSuggestion {
-        val stem = fileName.substringAfterLast('/').substringAfterLast('\')
+        val stem = fileName.substringAfterLast('/').substringAfterLast('/')
             .replace(Regex("""\.(xlsx|xlsm|xls)$""", RegexOption.IGNORE_CASE), "")
             .trim()
         if (stem.isBlank() || stem.startsWith("SMS_", ignoreCase = true)) {
