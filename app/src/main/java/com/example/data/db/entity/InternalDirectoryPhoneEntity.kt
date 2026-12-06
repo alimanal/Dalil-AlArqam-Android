@@ -1,6 +1,7 @@
 package com.example.data.db.entity
 
 import androidx.room.Entity
+import androidx.room.ColumnInfo
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
@@ -11,7 +12,7 @@ import androidx.room.PrimaryKey
 )
 data class InternalDirectoryPhoneEntity(
     @PrimaryKey val phoneKey: String,
-    val rawPhone: String,
+    @ColumnInfo(defaultValue = "''") val rawPhone: String,
     val nationalDigits: String,
     val countryCode: String,
     val isValid: Boolean,
