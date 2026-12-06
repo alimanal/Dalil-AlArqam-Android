@@ -31,6 +31,7 @@ class DirectoryRepository(
     }
     private val db: DaleelDatabase get() = databaseManager.getDatabase()
     private val directoryDao get() = db.directoryDao()
+    private val internalDirectoryDao get() = db.internalDirectoryDao()
     private val sourceDao get() = db.importSourceDao()
     private val categoryDao get() = db.categoryDao()
     private val exceptionDao get() = db.exceptionDao()
@@ -41,9 +42,12 @@ class DirectoryRepository(
             directoryDao.observeTotalDistinctNames(),
             directoryDao.observeTotalDistinctNumbers(),
             directoryDao.observeNumbersWithMultipleNamesCount(),
-            directoryDao.observeNamesWithMultipleNumbersCount()
-        ) { total, names, numbers, multiNames, multiPhones ->
-            arrayOf(total, names, numbers, multiNames, multiPhones)
+            directoryDao.observeNamesWithMultipleNumbersCount(),
+            internalDirectoryDao.observeCompactRecordCount(),
+            internalDirectoryDao.observeCompactDistinctNameCount(),
+            internalDirectoryDao.observeCompactPhoneCount()
+        ) { total, names, numbers, multiNames, multiPhones, compactRecords, compactNames, compactPhones ->
+            arrayOf(total + compactRecords, names + compactNames, numbers + compactPhones, multiNames, multiPhones)
         }
 
         val regionAndQuality = combine(
@@ -51,9 +55,10 @@ class DirectoryRepository(
             directoryDao.observeInternationalNumbersCount(),
             directoryDao.observeDuplicateCopiesCount(),
             directoryDao.observeInvalidNumbersCount(),
-            directoryDao.observeNameOnlyRecordsCount()
-        ) { yemeni, intl, dups, invalid, nameOnly ->
-            arrayOf(yemeni, intl, dups, invalid, nameOnly)
+            directoryDao.observeNameOnlyRecordsCount(),
+            internalDirectoryDao.observeCompactNameOnlyCount()
+        ) { yemeni, intl, dups, invalid, nameOnly, compactNameOnly ->
+            arrayOf(yemeni, intl, dups, invalid, nameOnly + compactNameOnly)
         }
 
         val sourcesFlow = combine(
@@ -222,6 +227,10 @@ class DirectoryRepository(
     suspend fun deleteSource(sourceId: Long) {
         requireOwner(OwnerPermission.DELETE_RECORD)
         sourceDao.deleteById(sourceId)
+        internalDirectoryDao.deleteOriginsForSource(sourceId)
+        internalDirectoryDao.deleteNameOnlyForSource(sourceId)
+        internalDirectoryDao.deleteOrphanNames()
+        internalDirectoryDao.deleteOrphanPhones()
     }
 
     suspend fun assignCategory(entryId: Long, categoryId: Long?) {
