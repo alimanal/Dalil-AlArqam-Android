@@ -537,9 +537,9 @@ fun SearchScreen(
                         )
                         Text(
                             when (detectedNetwork.lineType) {
-                                YemenLineType.MOBILE -> "محمول • تعرف حسب بادئة الرقم"
-                                YemenLineType.FIXED_LANDLINE -> "هاتف ثابت • الاتصالات اليمنية"
-                                YemenLineType.FIXED_WIRELESS_4G -> "ثابت لاسلكي • يمن 4G"
+                                YemenLineType.MOBILE -> "محمول • ${operatorEvidenceLabel(detectedNetwork.evidence)}"
+                                YemenLineType.FIXED_LANDLINE -> "هاتف ثابت • ${operatorEvidenceLabel(detectedNetwork.evidence)}"
+                                YemenLineType.FIXED_WIRELESS_4G -> "ثابت لاسلكي • ${operatorEvidenceLabel(detectedNetwork.evidence)}"
                                 YemenLineType.UNKNOWN -> ""
                             },
                             style = MaterialTheme.typography.labelSmall,
@@ -893,3 +893,12 @@ private fun IndividualSearchCard(
 }
 
 
+
+
+private fun operatorEvidenceLabel(evidence: com.example.domain.normalization.YemenPrefixEvidence): String =
+    when (evidence) {
+        com.example.domain.normalization.YemenPrefixEvidence.ITU_NNP_2026 -> "وفق خطة ITU 2026"
+        com.example.domain.normalization.YemenPrefixEvidence.OPERATOR_ANNOUNCEMENT -> "وفق إعلان الشركة"
+        com.example.domain.normalization.YemenPrefixEvidence.LOCAL_REPORT -> "معلومة محلية أولية"
+        com.example.domain.normalization.YemenPrefixEvidence.UNKNOWN -> "حسب بادئة الرقم"
+    }
