@@ -127,8 +127,7 @@ class ExternalSqliteSourceRepository(
                     ?: throw IllegalStateException("تعذر تسجيل قاعدة البيانات.")
                 if (!passphrase.isNullOrEmpty()) unlockedPassphrases[duplicate.id] = passphrase
                 val credentialSaved = updateBackgroundCredential(duplicate.id, passphrase, rememberPassphraseForBackground)
-                scheduleAuxiliaryIndex(duplicate.id)
-                return Registration(duplicate, indexes, true, credentialSaved)
+                                return Registration(duplicate, indexes, true, credentialSaved)
             }
             if (!passphrase.isNullOrEmpty()) unlockedPassphrases[id] = passphrase
             val credentialSaved = updateBackgroundCredential(id, passphrase, rememberPassphraseForBackground)
@@ -326,7 +325,6 @@ class ExternalSqliteSourceRepository(
     }
 
     /** Returns exact, index-backed name aggregates from all enabled, unlocked sources. */
-    /** Returns exact, index-backed name aggregates from all enabled, unlocked sources. */
     suspend fun lookupEnabledExactPhone(queries: List<String>): List<CallerNameMatch> {
         val distinctQueries = queries.filter { it.isNotBlank() }.distinct()
         if (distinctQueries.isEmpty()) return emptyList()
@@ -471,12 +469,6 @@ class ExternalSqliteSourceRepository(
         credentialStore.delete(id)
         dao.deleteById(id)
     }
-
-    /**
-     * Deliberately does nothing. External SQLite databases must be queried in place
-     * through their original indexes; no secondary database or index worker is allowed.
-     */
-    fun scheduleAuxiliaryIndex(sourceId: Long) = Unit
 
     private fun indexWorkName(sourceId: Long): String = "external-sqlite-index-$sourceId"
 
