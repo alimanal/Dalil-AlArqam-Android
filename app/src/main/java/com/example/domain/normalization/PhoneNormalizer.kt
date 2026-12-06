@@ -206,7 +206,7 @@ object PhoneNormalizer {
         // Conventional fixed services: NSN is normally 7 digits; Sana'a includes
         // an 8-digit range beginning 175. Do not apply mobile rules to fixed lines.
         val isYemeniFixed = when {
-            nsn.length == 7 -> nsn.firstOrNull() in '1'..'7'
+            nsn.length == 7 -> nsn.firstOrNull()?.let { it in '1'..'7' } == true
             nsn.length == 8 -> nsn.startsWith("175")
             else -> false
         }
