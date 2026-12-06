@@ -15,8 +15,6 @@ data class SmsArchiveOverview(
     val folderUri: String?,
     val createdAt: Long,
     val updatedAt: Long,
-    val ownerName: String?,
-    val ownerPhone: String?,
     val fileCount: Int,
     val messageCount: Long
 )
@@ -25,15 +23,14 @@ data class SmsConversationSummary(
     val peerPhone: String,
     val lastTimestamp: Long,
     val messageCount: Long,
-    val lastMessageBody: String,
-    val peerName: String? = null
+    val lastMessageBody: String
 )
 
 @Dao
 interface SmsArchiveDao {
 
     @Query("""
-        SELECT a.id, a.name, a.folderUri, a.createdAt, a.updatedAt, a.ownerName, a.ownerPhone,
+        SELECT a.id, a.name, a.folderUri, a.createdAt, a.updatedAt,
                (SELECT COUNT(*) FROM sms_archive_files f WHERE f.archiveId = a.id) AS fileCount,
                (SELECT COUNT(*) FROM sms_messages m WHERE m.archiveId = a.id) AS messageCount
         FROM sms_archives a
@@ -49,9 +46,6 @@ interface SmsArchiveDao {
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertArchive(archive: SmsArchiveEntity): Long
-
-    @Query("UPDATE sms_archives SET ownerName = :ownerName, ownerPhone = :ownerPhone, updatedAt = :updatedAt WHERE id = :archiveId")
-    suspend fun updateArchiveOwnerIdentity(archiveId: Long, ownerName: String?, ownerPhone: String?, updatedAt: Long)
 
     @Query("UPDATE sms_archives SET updatedAt = :updatedAt WHERE id = :archiveId")
     suspend fun touchArchive(archiveId: Long, updatedAt: Long)
@@ -90,7 +84,7 @@ interface SmsArchiveDao {
             SELECT
                 CASE WHEN senderNormalized = :lookupPhone
                      THEN receiverNormalized ELSE senderNormalized END AS peerPhone,
-                timestampMs, body, peerNameRaw, id
+                timestampMs, body, id
             FROM sms_messages
             WHERE archiveId = :archiveId
               AND (senderNormalized = :lookupPhone OR receiverNormalized = :lookupPhone)
@@ -100,10 +94,7 @@ interface SmsArchiveDao {
                COUNT(*) AS messageCount,
                (SELECT latest.body FROM matching latest
                 WHERE latest.peerPhone = m.peerPhone
-                ORDER BY latest.timestampMs DESC, latest.id DESC LIMIT 1) AS lastMessageBody,
-               (SELECT latest.peerNameRaw FROM matching latest
-                WHERE latest.peerPhone = m.peerPhone AND latest.peerNameRaw != ''
-                ORDER BY latest.timestampMs DESC, latest.id DESC LIMIT 1) AS peerName
+                ORDER BY latest.timestampMs DESC, latest.id DESC LIMIT 1) AS lastMessageBody
         FROM matching m
         WHERE m.peerPhone != ''
         GROUP BY m.peerPhone

@@ -590,6 +590,7 @@ fun DaleelRootApp(
                                         ) { smsVm.startImport() }
                                     },
                                     onUpdateColumn = { sheet, role, index -> smsVm.updateSheetColumn(sheet, role, index) },
+                                    onOwnerIdentityChange = { name, phone -> smsVm.updateOwnerIdentity(name, phone) },
                                     onIncludeSheet = { sheet, include -> smsVm.setSheetIncluded(sheet, include) },
                                     onExcludeCarriersChange = { smsVm.setExcludeKnownCarriers(it) },
                                     onExcludeAdvertisementsChange = { smsVm.setExcludeAdvertisements(it) },

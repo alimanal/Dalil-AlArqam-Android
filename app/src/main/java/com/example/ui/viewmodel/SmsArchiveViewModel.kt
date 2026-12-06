@@ -45,7 +45,7 @@ import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
-enum class SmsColumnRole { SENDER, RECEIVER, BODY, DATE, TIME }
+enum class SmsColumnRole { SENDER, RECEIVER, PEER_PHONE, DIRECTION, PEER_NAME, BODY, DATE, TIME }
 
 data class SmsSheetMappingDraft(
     val sheetName: String,
@@ -57,22 +57,30 @@ data class SmsSheetMappingDraft(
     val receiverColumn: Int?,
     val bodyColumn: Int?,
     val dateColumn: Int?,
-    val timeColumn: Int?
+    val timeColumn: Int?,
+    val peerPhoneColumn: Int? = null,
+    val directionColumn: Int? = null,
+    val peerNameColumn: Int? = null
 ) {
     val isComplete: Boolean
-        get() = senderColumn != null && receiverColumn != null && bodyColumn != null && dateColumn != null &&
-            listOfNotNull(senderColumn, receiverColumn, bodyColumn, dateColumn, timeColumn).distinct().size ==
-            listOfNotNull(senderColumn, receiverColumn, bodyColumn, dateColumn, timeColumn).size
+        get() = bodyColumn != null && dateColumn != null &&
+            ((senderColumn != null && receiverColumn != null) || (peerPhoneColumn != null && directionColumn != null)) &&
+            listOfNotNull(senderColumn, receiverColumn, peerPhoneColumn, directionColumn, peerNameColumn, bodyColumn, dateColumn, timeColumn).distinct().size ==
+            listOfNotNull(senderColumn, receiverColumn, peerPhoneColumn, directionColumn, peerNameColumn, bodyColumn, dateColumn, timeColumn).size
 
-    fun toSerializable(): SmsSheetImportMapping? {
+    fun toSerializable(ownerPhone: String?): SmsSheetImportMapping? {
         if (!include || !isComplete) return null
         return SmsSheetImportMapping(
             sheetName = sheetName,
-            senderColumn = senderColumn!!,
-            receiverColumn = receiverColumn!!,
+            senderColumn = senderColumn,
+            receiverColumn = receiverColumn,
             bodyColumn = bodyColumn!!,
             dateColumn = dateColumn!!,
             timeColumn = timeColumn,
+            peerPhoneColumn = peerPhoneColumn,
+            directionColumn = directionColumn,
+            peerNameColumn = peerNameColumn,
+            ownerPhone = ownerPhone,
             hasHeaderRow = hasHeaderRow,
             headerRowNumber = headerRowNumber
         )
@@ -81,6 +89,9 @@ data class SmsSheetMappingDraft(
     fun withColumn(role: SmsColumnRole, index: Int?): SmsSheetMappingDraft = when (role) {
         SmsColumnRole.SENDER -> copy(senderColumn = index)
         SmsColumnRole.RECEIVER -> copy(receiverColumn = index)
+        SmsColumnRole.PEER_PHONE -> copy(peerPhoneColumn = index)
+        SmsColumnRole.DIRECTION -> copy(directionColumn = index)
+        SmsColumnRole.PEER_NAME -> copy(peerNameColumn = index)
         SmsColumnRole.BODY -> copy(bodyColumn = index)
         SmsColumnRole.DATE -> copy(dateColumn = index)
         SmsColumnRole.TIME -> copy(timeColumn = index)
@@ -98,6 +109,8 @@ data class SmsArchiveUiState(
     val archives: List<SmsArchiveOverview> = emptyList(),
     val selectedArchiveId: Long? = null,
     val selectedArchiveName: String? = null,
+    val archiveOwnerName: String = "",
+    val archiveOwnerPhone: String = "",
     val files: List<SmsArchiveFileEntity> = emptyList(),
     val excludeKnownCarriers: Boolean = true,
     val excludeAdvertisements: Boolean = true,
@@ -160,6 +173,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 it.copy(
                     selectedArchiveId = archiveId,
                     selectedArchiveName = archive.name,
+                    archiveOwnerName = archive.ownerName.orEmpty(),
+                    archiveOwnerPhone = archive.ownerPhone.orEmpty(),
                     files = emptyList(),
                     conversations = emptyList(),
                     messages = emptyList(),
@@ -288,7 +303,10 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                                 receiverColumn = auto?.receiverColumn,
                                 bodyColumn = auto?.bodyColumn,
                                 dateColumn = auto?.dateColumn,
-                                timeColumn = auto?.timeColumn
+                                timeColumn = auto?.timeColumn,
+                                peerPhoneColumn = auto?.peerPhoneColumn,
+                                directionColumn = auto?.directionColumn,
+                                peerNameColumn = auto?.peerNameColumn
                             )
                         }
                         result
@@ -301,6 +319,10 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 _state.update { it.copy(isInspectingFile = false, errorMessage = error.message ?: "تعذر تحليل ملف Excel.") }
             }
         }
+    }
+
+    fun updateOwnerIdentity(name: String, phone: String) {
+        _state.update { current -> current.copy(preview = current.preview?.copy(ownerName = name, ownerPhone = phone)) }
     }
 
     fun updateSheetColumn(sheetName: String, role: SmsColumnRole, index: Int?) {
@@ -373,6 +395,12 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         val included = preview.sheets.filter { it.include }
+        val needsHandsetIdentity = included.any { it.peerPhoneColumn != null }
+        val ownerNormalized = PhoneNormalizer.normalize(preview.ownerPhone.orEmpty(), "YE")
+        if (needsHandsetIdentity && (!ownerNormalized.isValid || !ownerNormalized.isYemeni)) {
+            _state.update { it.copy(errorMessage = "أدخل رقم صاحب الهاتف اليمني لتحديد اتجاه inbox وsent بدقة.") }
+            return
+        }
         if (included.isEmpty() || included.any { !it.isComplete }) {
             _state.update { it.copy(errorMessage = "أكمل تعيين المرسل والمستقبل ونص الرسالة والتاريخ لكل ورقة محددة.") }
             return
@@ -381,7 +409,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val taskId = UUID.randomUUID().toString()
-                val mappings = included.mapNotNull { it.toSerializable() }
+                val mappings = included.mapNotNull { it.toSerializable(preview.ownerPhone) }
+                repository.updateArchiveOwnerIdentity(archiveId, preview.ownerName?.trim()?.takeIf(String::isNotBlank), ownerNormalized.normalizedPhone.takeIf { needsHandsetIdentity })
                 val task = SmsArchiveImportTask(
                     taskId = taskId,
                     archiveId = archiveId,
