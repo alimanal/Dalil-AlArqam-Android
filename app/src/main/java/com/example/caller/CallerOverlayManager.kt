@@ -20,6 +20,8 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.example.R
 import com.example.data.db.model.CallerLookupResult
+import com.example.domain.normalization.YemenOperatorDetector
+import com.example.domain.normalization.YemenLineType
 import java.lang.ref.WeakReference
 
 object CallerOverlayManager {
@@ -129,6 +131,25 @@ object CallerOverlayManager {
                 textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             }
             container.addView(phoneText)
+
+            // Operator identification is a prefix-based estimate, not live network verification.
+            val operatorIdentity = YemenOperatorDetector.detect(result.queriedRawNumber)
+            if (operatorIdentity.lineType != YemenLineType.UNKNOWN) {
+                val operatorText = TextView(appCtx).apply {
+                    val typeLabel = when (operatorIdentity.lineType) {
+                        YemenLineType.MOBILE -> "محمول"
+                        YemenLineType.FIXED_LANDLINE -> "ثابت"
+                        YemenLineType.FIXED_WIRELESS_4G -> "ثابت لاسلكي"
+                        YemenLineType.UNKNOWN -> ""
+                    }
+                    text = "${operatorIdentity.operator.arabicName} • $typeLabel • حسب بادئة الرقم"
+                    setTextColor(Color.parseColor("#FFE6C77A"))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    setTypeface(null, Typeface.BOLD)
+                    setPadding(0, dp(5), 0, dp(2))
+                }
+                container.addView(operatorText)
+            }
 
             val othersCount = (result.namesByFrequency.size - 1).coerceAtLeast(0)
             if (result.namesByFrequency.size > 1) {
