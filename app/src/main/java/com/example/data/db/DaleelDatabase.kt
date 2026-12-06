@@ -26,6 +26,7 @@ import com.example.data.db.entity.InternalDirectoryNameEntity
 import com.example.data.db.entity.InternalDirectoryNameOnlyEntity
 import com.example.data.db.entity.InternalDirectoryOriginEntity
 import com.example.data.db.entity.InternalDirectoryNameFtsEntity
+import com.example.data.db.entity.InternalDirectoryNameOnlyFtsEntity
 
 @Database(
     entities = [
@@ -42,9 +43,10 @@ import com.example.data.db.entity.InternalDirectoryNameFtsEntity
         InternalDirectoryNameEntity::class,
         InternalDirectoryOriginEntity::class,
         InternalDirectoryNameOnlyEntity::class,
-        InternalDirectoryNameFtsEntity::class
+        InternalDirectoryNameFtsEntity::class,
+        InternalDirectoryNameOnlyFtsEntity::class
     ],
-    version = 16,
+    version = 17,
     exportSchema = true
 )
 abstract class DaleelDatabase : RoomDatabase() {
@@ -354,6 +356,42 @@ abstract class DaleelDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE VIRTUAL TABLE IF NOT EXISTS internal_directory_name_only_fts
+                    USING FTS4(rawName, normalizedName, condensedName,
+                        content='internal_directory_name_only', tokenize=unicode61)
+                """.trimIndent())
+                db.execSQL("""
+                    CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_internal_directory_name_only_fts_BEFORE_UPDATE
+                    BEFORE UPDATE ON internal_directory_name_only BEGIN
+                        DELETE FROM internal_directory_name_only_fts WHERE docid=old.rowid;
+                    END
+                """.trimIndent())
+                db.execSQL("""
+                    CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_internal_directory_name_only_fts_AFTER_UPDATE
+                    AFTER UPDATE ON internal_directory_name_only BEGIN
+                        INSERT INTO internal_directory_name_only_fts(docid, rawName, normalizedName, condensedName)
+                        VALUES (new.rowid, new.rawName, new.normalizedName, new.condensedName);
+                    END
+                """.trimIndent())
+                db.execSQL("""
+                    CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_internal_directory_name_only_fts_AFTER_DELETE
+                    AFTER DELETE ON internal_directory_name_only BEGIN
+                        DELETE FROM internal_directory_name_only_fts WHERE docid=old.rowid;
+                    END
+                """.trimIndent())
+                db.execSQL("""
+                    CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_internal_directory_name_only_fts_AFTER_INSERT
+                    AFTER INSERT ON internal_directory_name_only BEGIN
+                        INSERT INTO internal_directory_name_only_fts(docid, rawName, normalizedName, condensedName)
+                        VALUES (new.rowid, new.rawName, new.normalizedName, new.condensedName);
+                    END
+                """.trimIndent())
+            }
+        }
+
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -369,7 +407,8 @@ abstract class DaleelDatabase : RoomDatabase() {
             MIGRATION_12_13,
             MIGRATION_13_14,
             MIGRATION_14_15,
-            MIGRATION_15_16
+            MIGRATION_15_16,
+            MIGRATION_16_17
         )
 
         private fun createSqliteImportStagingTables(db: SupportSQLiteDatabase) {
