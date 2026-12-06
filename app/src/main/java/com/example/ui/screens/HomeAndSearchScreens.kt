@@ -408,7 +408,6 @@ private fun TextButton(onClick: () -> Unit, content: @Composable () -> Unit) {
     androidx.compose.material3.TextButton(onClick = onClick) { content() }
 }
 
-@Composable
 enum class SearchScreenMode { BOTH, NAME, PHONE }
 
 @Composable
