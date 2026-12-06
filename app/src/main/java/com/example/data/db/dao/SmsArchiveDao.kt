@@ -142,6 +142,9 @@ interface SmsArchiveDao {
     @Query("SELECT COUNT(*) FROM sms_messages WHERE sourceFileId = :sourceFileId")
     suspend fun countMessagesForSourceFile(sourceFileId: Long): Long
 
+    @Query("DELETE FROM sms_messages WHERE sourceFileId = :sourceFileId")
+    suspend fun deleteMessagesForSourceFile(sourceFileId: Long)
+
     @Query("SELECT COUNT(*) FROM sms_messages WHERE archiveId = :archiveId")
     suspend fun countArchiveMessages(archiveId: Long): Long
 }

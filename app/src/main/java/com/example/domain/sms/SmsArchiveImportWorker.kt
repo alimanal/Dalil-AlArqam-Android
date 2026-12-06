@@ -189,7 +189,8 @@ class SmsArchiveImportWorker(
         } catch (error: IllegalArgumentException) {
             sourceFileId?.let { failedFileId ->
                 runCatching {
-                    dao.updateFileStats(failedFileId, 0, dao.countMessagesForSourceFile(failedFileId), 0, 0, 0, "FAILED")
+                    dao.deleteMessagesForSourceFile(failedFileId)
+                    dao.updateFileStats(failedFileId, 0, 0, 0, 0, 0, "FAILED")
                 }
             }
             journal.delete(taskId)
@@ -211,6 +212,12 @@ class SmsArchiveImportWorker(
                 }
                 return Result.retry()
             } else {
+                sourceFileId?.let { failedFileId ->
+                    runCatching {
+                        dao.deleteMessagesForSourceFile(failedFileId)
+                        dao.updateFileStats(failedFileId, 0, 0, 0, 0, 0, "FAILED")
+                    }
+                }
                 journal.delete(taskId)
                 return Result.failure(workDataOf(KEY_ERROR to (error.message ?: "فشل استيراد أرشيف الرسائل.")))
             }
