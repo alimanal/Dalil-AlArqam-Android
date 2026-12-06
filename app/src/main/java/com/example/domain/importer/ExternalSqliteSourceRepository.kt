@@ -223,58 +223,49 @@ class ExternalSqliteSourceRepository(
         require(limit in 1..500)
         val distinctQueries = queries.filter { it.isNotBlank() }.distinct()
         if (distinctQueries.isEmpty()) return emptyList()
-
         val matches = mutableListOf<ExternalPhoneMatch>()
+
         dao.getEnabled().forEach sourceLoop@{ source ->
             currentCoroutineContext().ensureActive()
             val passphrase = unlockedPassphrases[source.id]
             if (source.encrypted && passphrase.isNullOrEmpty()) return@sourceLoop
-
             try {
                 val sourceFile = File(source.filePath)
                 if (!sourceFile.isFile || !sourceFile.canRead()) return@sourceLoop
-                val indexes = SqliteSourceSearchEngine.inspectIndexes(
-                    sourceFile, source.tableName, passphrase
-                )
-                val hasPhoneIndex = indexes.any {
-                    it.columns.firstOrNull().equals(source.phoneColumn, ignoreCase = true)
+                val phoneColumns = selectedPhoneColumns(source)
+                val indexes = SqliteSourceSearchEngine.inspectIndexes(sourceFile, source.tableName, passphrase)
+                val indexedColumns = phoneColumns.filter { column ->
+                    indexes.any { it.columns.firstOrNull().equals(column, ignoreCase = true) }
                 }
-                if (!hasPhoneIndex) {
-                    dao.updateIndexingState(
-                        source.id, "INDEX_REQUIRED", source.lastIndexedRowId,
-                        source.lastIndexedKey, "No native leading index on the selected phone column"
-                    )
+                if (indexedColumns.isEmpty()) {
+                    dao.updateIndexingState(source.id, "INDEX_REQUIRED", source.lastIndexedRowId,
+                        source.lastIndexedKey, "No native leading index on any selected phone column")
                     return@sourceLoop
                 }
-
-                for (query in distinctQueries) {
-                    currentCoroutineContext().ensureActive()
-                    if (matches.size >= limit) break
-                    val rows = SqliteSourceSearchEngine.exactNameFrequencies(
-                        file = sourceFile,
-                        tableName = source.tableName,
-                        nameColumn = source.nameColumn,
-                        valueColumn = source.phoneColumn,
-                        queryText = query,
-                        limit = limit - matches.size,
-                        passphrase = passphrase,
-                        requireIndex = true
-                    )
-                    rows.forEach { row ->
-                        matches += ExternalPhoneMatch(
-                            name = row.name.ifBlank { "بدون اسم" },
-                            phone = query,
-                            occurrences = row.occurrences,
-                            sourceName = source.displayName
+                for (column in indexedColumns) {
+                    for (query in distinctQueries) {
+                        currentCoroutineContext().ensureActive()
+                        if (matches.size >= limit) break
+                        val rows = SqliteSourceSearchEngine.exactNameFrequencies(
+                            file = sourceFile, tableName = source.tableName,
+                            nameColumn = source.nameColumn, valueColumn = column,
+                            queryText = query, limit = limit - matches.size,
+                            passphrase = passphrase, requireIndex = true
                         )
+                        rows.forEach { row ->
+                            matches += ExternalPhoneMatch(
+                                name = row.name.ifBlank { "بدون اسم" },
+                                phone = query, occurrences = row.occurrences,
+                                sourceName = source.displayName
+                            )
+                        }
                     }
+                    if (matches.size >= limit) break
                 }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
-                dao.updateIndexingState(
-                    source.id, "SEARCH_FAILED", source.lastIndexedRowId,
-                    source.lastIndexedKey, error.message?.take(500) ?: error.javaClass.simpleName
-                )
+                dao.updateIndexingState(source.id, "SEARCH_FAILED", source.lastIndexedRowId,
+                    source.lastIndexedKey, error.message?.take(500) ?: error.javaClass.simpleName)
             }
         }
         return matches.distinctBy { "${it.sourceName}|${it.phone}|${it.name}" }.take(limit)
@@ -300,45 +291,41 @@ class ExternalSqliteSourceRepository(
             try {
                 val sourceFile = File(source.filePath)
                 if (!sourceFile.isFile || !sourceFile.canRead()) return@sourceLoop
-                val indexes = SqliteSourceSearchEngine.inspectIndexes(
-                    sourceFile, source.tableName, passphrase
-                )
+                val indexes = SqliteSourceSearchEngine.inspectIndexes(sourceFile, source.tableName, passphrase)
                 val nameIndexes = indexes.filter {
                     it.columns.firstOrNull().equals(source.nameColumn, ignoreCase = true)
                 }
                 if (nameIndexes.isEmpty()) {
-                    dao.updateNameIndexState(
-                        source.id, "NO_NATIVE_INDEX", source.nameLastIndexedRowId,
-                        source.nameLastIndexedKey, "No native leading index on the selected name column"
-                    )
+                    dao.updateNameIndexState(source.id, "NO_NATIVE_INDEX",
+                        source.nameLastIndexedRowId, source.nameLastIndexedKey,
+                        "No native leading index on the selected name column")
                     return@sourceLoop
                 }
-
-                val page = SqliteSourceSearchEngine.searchPrefixValues(
-                    file = sourceFile,
-                    tableName = source.tableName,
-                    matchColumn = source.nameColumn,
-                    nameColumn = source.nameColumn,
-                    valueColumn = source.phoneColumn,
-                    queryText = trimmed,
-                    limit = (limit - matches.size).coerceIn(1, 250),
-                    expectedIndexNames = nameIndexes.map { it.name }.toSet(),
-                    passphrase = passphrase
-                )
-                page.rows.forEach { row ->
-                    matches += ExternalNameMatch(
-                        name = row.name.ifBlank { "بدون اسم" },
-                        phone = row.value,
-                        sourceName = source.displayName
+                for (column in selectedPhoneColumns(source)) {
+                    currentCoroutineContext().ensureActive()
+                    val phoneIndex = indexes.any { it.columns.firstOrNull().equals(column, ignoreCase = true) }
+                    if (!phoneIndex) continue
+                    val page = SqliteSourceSearchEngine.searchPrefixValues(
+                        file = sourceFile, tableName = source.tableName,
+                        matchColumn = source.nameColumn, nameColumn = source.nameColumn,
+                        valueColumn = column, queryText = trimmed,
+                        limit = (limit - matches.size).coerceIn(1, 250),
+                        expectedIndexNames = nameIndexes.map { it.name }.toSet(),
+                        passphrase = passphrase
                     )
+                    page.rows.forEach { row ->
+                        matches += ExternalNameMatch(
+                            name = row.name.ifBlank { "بدون اسم" },
+                            phone = row.value, sourceName = source.displayName
+                        )
+                    }
+                    if (matches.size >= limit) break
                 }
-                if (matches.size >= limit) return matches.take(limit)
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
-                // Isolate a malformed or unavailable source; do not create fallback indexes.
             }
         }
-        return matches.take(limit)
+        return matches.distinctBy { "${it.sourceName}|${it.name}|${it.phone}" }.take(limit)
     }
 
     /** Returns exact, index-backed name aggregates from all enabled, unlocked sources. */
@@ -353,44 +340,37 @@ class ExternalSqliteSourceRepository(
             try {
                 val sourceFile = File(source.filePath)
                 if (!sourceFile.isFile || !sourceFile.canRead()) return@sourceLoop
-                val indexes = SqliteSourceSearchEngine.inspectIndexes(
-                    sourceFile, source.tableName, passphrase
-                )
-                val hasPhoneIndex = indexes.any {
-                    it.columns.firstOrNull().equals(source.phoneColumn, ignoreCase = true)
+                val phoneColumns = selectedPhoneColumns(source)
+                val indexes = SqliteSourceSearchEngine.inspectIndexes(sourceFile, source.tableName, passphrase)
+                val indexedColumns = phoneColumns.filter { column ->
+                    indexes.any { it.columns.firstOrNull().equals(column, ignoreCase = true) }
                 }
-                if (!hasPhoneIndex) {
-                    dao.updateIndexingState(
-                        source.id, "INDEX_REQUIRED", source.lastIndexedRowId,
-                        source.lastIndexedKey, "No native leading index on the selected phone column"
-                    )
+                if (indexedColumns.isEmpty()) {
+                    dao.updateIndexingState(source.id, "INDEX_REQUIRED", source.lastIndexedRowId,
+                        source.lastIndexedKey, "No native leading index on any selected phone column")
                     return@sourceLoop
                 }
-                distinctQueries.forEach { query ->
-                    currentCoroutineContext().ensureActive()
-                    val rows = SqliteSourceSearchEngine.exactNameFrequencies(
-                        file = sourceFile,
-                        tableName = source.tableName,
-                        nameColumn = source.nameColumn,
-                        valueColumn = source.phoneColumn,
-                        queryText = query,
-                        limit = Int.MAX_VALUE,
-                        passphrase = passphrase,
-                        requireIndex = true
-                    )
-                    rows.forEach { row ->
-                        matches += CallerNameMatch(row.name, row.occurrences, source.displayName)
+                for (column in indexedColumns) {
+                    for (query in distinctQueries) {
+                        currentCoroutineContext().ensureActive()
+                        val rows = SqliteSourceSearchEngine.exactNameFrequencies(
+                            file = sourceFile, tableName = source.tableName,
+                            nameColumn = source.nameColumn, valueColumn = column,
+                            queryText = query, limit = Int.MAX_VALUE,
+                            passphrase = passphrase, requireIndex = true
+                        )
+                        rows.forEach { row ->
+                            matches += CallerNameMatch(row.name, row.occurrences, source.displayName)
+                        }
                     }
                 }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
-                dao.updateIndexingState(
-                    source.id, "SEARCH_FAILED", source.lastIndexedRowId,
-                    source.lastIndexedKey, error.message?.take(500) ?: error.javaClass.simpleName
-                )
+                dao.updateIndexingState(source.id, "SEARCH_FAILED", source.lastIndexedRowId,
+                    source.lastIndexedKey, error.message?.take(500) ?: error.javaClass.simpleName)
             }
         }
-        return matches
+        return matches.distinctBy { "${it.sourceName}|${it.name}|${it.occurrences}" }
     }
 
     /**
