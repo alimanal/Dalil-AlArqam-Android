@@ -3,9 +3,11 @@ package com.example.domain.search
 import com.example.data.db.dao.DirectoryDao
 import com.example.domain.importer.ExternalSqliteSourceRepository
 import com.example.data.db.dao.ExceptionDao
+import com.example.data.db.dao.InternalDirectoryDao
 import com.example.data.db.model.CallerLookupResult
 import com.example.data.db.model.DirectoryEntryWithDetails
 import com.example.data.db.model.NameFrequency
+import com.example.data.db.model.InternalDirectorySearchHit
 import com.example.domain.normalization.ArabicNormalizer
 import com.example.domain.normalization.PhoneNormalizer
 import kotlin.math.max
@@ -47,13 +49,15 @@ data class SearchResponse(
     val groupedByPhone: List<GroupedPhoneResult>,
     val elapsedMillis: Long,
     val externalPhoneResults: List<ExternalPhoneSearchResult> = emptyList(),
-    val externalNameResults: List<ExternalNameSearchResult> = emptyList()
+    val externalNameResults: List<ExternalNameSearchResult> = emptyList(),
+    val internalDirectoryResults: List<InternalDirectorySearchHit> = emptyList()
 )
 
 class SearchEngine(
     private val directoryDao: DirectoryDao,
     private val exceptionDao: ExceptionDao,
-    private val externalSqliteSources: ExternalSqliteSourceRepository? = null
+    private val externalSqliteSources: ExternalSqliteSourceRepository? = null,
+    private val internalDirectoryDao: InternalDirectoryDao? = null
 ) {
     suspend fun search(
         query: String,
@@ -126,6 +130,39 @@ class SearchEngine(
             emptyList()
         }
 
+        val internalResults = try {
+            val internalDao = internalDirectoryDao
+            if (internalDao == null) {
+                emptyList()
+            } else if (isPhone) {
+                val normalized = PhoneNormalizer.normalize(trimmed, defaultRegion)
+                val rawDigits = PhoneNormalizer.extractDigitsQuery(trimmed)
+                val nationalDigits = normalized.nationalDigits.ifBlank {
+                    when {
+                        rawDigits.startsWith("00967") -> rawDigits.removePrefix("00967")
+                        rawDigits.startsWith("967") && rawDigits.length > 3 -> rawDigits.removePrefix("967")
+                        rawDigits.startsWith("0") && rawDigits.length > 1 -> rawDigits.removePrefix("0")
+                        else -> rawDigits
+                    }
+                }
+                internalDao.searchPhonePrefix(
+                    normalizedPhone = normalized.normalizedPhone,
+                    nationalDigits = nationalDigits,
+                    digitsUpperBound = digitPrefixUpperBound(nationalDigits),
+                    limit = limit.coerceIn(1, 500)
+                )
+            } else {
+                val normalizedName = ArabicNormalizer.normalizeAndCondense(trimmed).first
+                val ftsQuery = ArabicNormalizer.buildFtsQuery(normalizedName)
+                if (ftsQuery.isBlank()) emptyList()
+                else internalDao.searchNameHitsFts(ftsQuery, limit.coerceIn(1, 500))
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            emptyList()
+        }
+
         val grouped = buildGroupedByPhone(scoredResults)
         val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
         return SearchResponse(
@@ -135,7 +172,8 @@ class SearchEngine(
             groupedByPhone = grouped,
             elapsedMillis = elapsedMs,
             externalPhoneResults = externalPhoneResults,
-            externalNameResults = externalNameResults
+            externalNameResults = externalNameResults,
+            internalDirectoryResults = internalResults
         )
     }
 
@@ -375,7 +413,11 @@ class SearchEngine(
             )
         }
 
-        val names = (localNames + externalNames)
+        val compactNames = if (normPhone.isNotEmpty() || natDigits.isNotEmpty()) {
+            internalDirectoryDao?.lookupCallerNames(normPhone, natDigits).orEmpty()
+        } else emptyList()
+
+        val names = (localNames + compactNames + externalNames)
             .groupBy { it.normalizedName }
             .map { (_, group) ->
                 val representative = group.maxByOrNull { it.occurrenceCount } ?: group.first()
