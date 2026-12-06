@@ -615,7 +615,7 @@ fun ImportDatabaseScreen(
             }
 
             if (state.mappingConfig?.joinMode == SqliteJoinMode.SINGLE_TABLE &&
-                state.mappingConfig?.phoneColumns?.size == 1
+                !state.mappingConfig?.phoneColumns.isNullOrEmpty()
             ) {
                 item {
                     if (state.encryptedDatabase && !state.needsPassphrase && state.fileName != null) {
@@ -653,7 +653,7 @@ fun ImportDatabaseScreen(
             } else {
                 item {
                     Text(
-                        "للربط الخارجي المباشر يلزم جدول واحد وعمود رقم واحد حالياً. قواعد العلاقات متعددة الجداول تبقى متاحة عبر الاستيراد المعتاد.",
+                        "الربط الخارجي يدعم عدة أعمدة أرقام داخل الجدول الواحد. دعم ربط عدة جداول سيضاف لاحقاً مع الحفاظ على ملف قاعدة البيانات الأصلي دون نسخ أو فهارس جانبية.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
