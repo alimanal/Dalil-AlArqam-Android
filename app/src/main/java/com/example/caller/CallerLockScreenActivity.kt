@@ -41,6 +41,8 @@ import androidx.compose.ui.unit.dp
 import com.example.DaleelApplication
 import com.example.R
 import com.example.data.db.model.CallerLookupResult
+import com.example.domain.normalization.YemenOperatorDetector
+import com.example.domain.normalization.YemenLineType
 import com.example.ui.theme.DaleelTheme
 
 class CallerLockScreenActivity : ComponentActivity() {
@@ -69,6 +71,9 @@ class CallerLockScreenActivity : ComponentActivity() {
 
         setContent {
             var lookup by remember { mutableStateOf<CallerLookupResult?>(null) }
+            val operatorIdentity = remember(phone) {
+                YemenOperatorDetector.detect(phone).takeIf { it.lineType != YemenLineType.UNKNOWN }
+            }
             LaunchedEffect(phone) {
                 lookup = app.container.searchEngine.lookupForCaller(
                     rawNumber = phone,
@@ -134,6 +139,36 @@ class CallerLockScreenActivity : ComponentActivity() {
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
+
+                                if (operatorIdentity != null) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                                        shape = MaterialTheme.shapes.medium
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            val mark = when (operatorIdentity.operator) {
+                                                com.example.domain.normalization.YemenOperator.Y_TELECOM -> "Y"
+                                                com.example.domain.normalization.YemenOperator.SABAFON -> "S"
+                                                com.example.domain.normalization.YemenOperator.YOU -> "YOU"
+                                                com.example.domain.normalization.YemenOperator.YEMEN_MOBILE -> "YM"
+                                                com.example.domain.normalization.YemenOperator.TELEYEMEN_4G -> "4G"
+                                                com.example.domain.normalization.YemenOperator.PUBLIC_TELECOM_FIXED -> "PTC"
+                                                com.example.domain.normalization.YemenOperator.UNKNOWN -> "?"
+                                            }
+                                            Text(mark, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
+                                            Text(
+                                                text = "${operatorIdentity.operator.arabicName} • حسب بادئة الرقم",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
 
