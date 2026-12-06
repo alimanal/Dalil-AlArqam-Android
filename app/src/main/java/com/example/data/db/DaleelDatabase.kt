@@ -319,11 +319,7 @@ abstract class DaleelDatabase : RoomDatabase() {
                            'SINGLE_TABLE',
                            tableName,
                            nameColumn,
-                           CASE
-                             WHEN phoneColumnsJson IS NULL OR phoneColumnsJson = '[]'
-                             THEN '["' || replace(phoneColumn, '"', char(92) || '"') || '"]'
-                             ELSE phoneColumnsJson
-                           END,
+                           COALESCE(NULLIF(phoneColumnsJson, ''), '[]'),
                            enabled,
                            createdAt
                     FROM external_sqlite_sources
