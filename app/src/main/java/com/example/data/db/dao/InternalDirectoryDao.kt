@@ -34,8 +34,7 @@ interface InternalDirectoryDao {
     @Query("SELECT * FROM internal_directory_names WHERE phoneKey IN (:phoneKeys)")
     suspend fun namesForPhones(phoneKeys: List<String>): List<InternalDirectoryNameEntity>
 
-    /** Inserts one bounded chunk; the importer wraps all chunks in one atomic source transaction. */
-    @Transaction
+    /** Inserts one bounded chunk inside the importer's outer atomic source transaction. */
     suspend fun insertImportBatch(sourceId: Long, rows: List<InternalDirectoryImportRow>) {
         if (rows.isEmpty()) return
         val cleaned = rows.map { it.copy(rawName = it.rawName.trim()) }
