@@ -258,6 +258,20 @@ interface InternalDirectoryDao {
     suspend fun searchNameHitsFts(query: String, limit: Int = 300): List<InternalDirectorySearchHit>
 
     @Query("""
+        SELECT n.rawName AS rawName, '' AS phoneKey, '' AS rawPhone,
+               '' AS nationalDigits, '' AS countryCode,
+               COALESCE(GROUP_CONCAT(DISTINCT s.fileName), '') AS sourceNames,
+               COUNT(DISTINCT n.sourceId) AS occurrences
+        FROM internal_directory_name_only_fts f
+        JOIN internal_directory_name_only n ON n.id = f.rowid
+        LEFT JOIN import_sources s ON s.id = n.sourceId
+        WHERE internal_directory_name_only_fts MATCH :query
+        GROUP BY n.id
+        LIMIT :limit
+    """)
+    suspend fun searchNameOnlyHitsFts(query: String, limit: Int = 300): List<InternalDirectorySearchHit>
+
+    @Query("""
         SELECT n.rawName AS rawName,
                n.normalizedName AS normalizedName,
                COUNT(DISTINCT o.sourceId) AS occurrenceCount,
