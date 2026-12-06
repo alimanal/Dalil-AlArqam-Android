@@ -327,8 +327,9 @@ class ExternalSqliteSourceRepository(
                 }
                 for (column in selectedPhoneColumns(source)) {
                     currentCoroutineContext().ensureActive()
-                    val phoneIndex = indexes.any { it.columns.firstOrNull().equals(column, ignoreCase = true) }
-                    if (!phoneIndex) continue
+                    // Name lookup is driven by the native name index. The selected phone
+                    // column is only projected from matching rows, so it does not need
+                    // its own index and must not suppress otherwise-valid name results.
                     val page = SqliteSourceSearchEngine.searchPrefixValues(
                         file = sourceFile, tableName = source.tableName,
                         matchColumn = source.nameColumn, nameColumn = source.nameColumn,
