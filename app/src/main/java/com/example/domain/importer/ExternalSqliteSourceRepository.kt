@@ -106,10 +106,20 @@ class ExternalSqliteSourceRepository(
             val existing = dao.findByContentHash(contentHash)
             if (existing != null) {
                 store.delete(stagedFile)
+                val updated = existing.copy(
+                    tableName = tableName,
+                    nameColumn = nameColumn,
+                    phoneColumn = selectedPhoneColumns.first(),
+                    phoneColumnsJson = JSONArray(selectedPhoneColumns).toString(),
+                    indexingState = if (selectedPhoneColumns.all { selected ->
+                        indexes.any { it.columns.firstOrNull().equals(selected, ignoreCase = true) }
+                    }) "READY" else "INDEX_REQUIRED",
+                    lastVerifiedAt = System.currentTimeMillis()
+                )
+                dao.update(updated)
                 if (!passphrase.isNullOrEmpty()) unlockedPassphrases[existing.id] = passphrase
                 val credentialSaved = updateBackgroundCredential(existing.id, passphrase, rememberPassphraseForBackground)
-
-                return Registration(existing, indexes, true, credentialSaved)
+                return Registration(updated, indexes, true, credentialSaved)
             }
             val source = ExternalSqliteSourceEntity(
                 displayName = displayName,
@@ -131,9 +141,20 @@ class ExternalSqliteSourceRepository(
                 store.delete(stagedFile)
                 val duplicate = dao.findByContentHash(contentHash)
                     ?: throw IllegalStateException("تعذر تسجيل قاعدة البيانات.")
+                val updated = duplicate.copy(
+                    tableName = tableName,
+                    nameColumn = nameColumn,
+                    phoneColumn = selectedPhoneColumns.first(),
+                    phoneColumnsJson = JSONArray(selectedPhoneColumns).toString(),
+                    indexingState = if (selectedPhoneColumns.all { selected ->
+                        indexes.any { it.columns.firstOrNull().equals(selected, ignoreCase = true) }
+                    }) "READY" else "INDEX_REQUIRED",
+                    lastVerifiedAt = System.currentTimeMillis()
+                )
+                dao.update(updated)
                 if (!passphrase.isNullOrEmpty()) unlockedPassphrases[duplicate.id] = passphrase
                 val credentialSaved = updateBackgroundCredential(duplicate.id, passphrase, rememberPassphraseForBackground)
-                                return Registration(duplicate, indexes, true, credentialSaved)
+                return Registration(updated, indexes, true, credentialSaved)
             }
             if (!passphrase.isNullOrEmpty()) unlockedPassphrases[id] = passphrase
             val credentialSaved = updateBackgroundCredential(id, passphrase, rememberPassphraseForBackground)
@@ -370,7 +391,7 @@ class ExternalSqliteSourceRepository(
                     source.lastIndexedKey, error.message?.take(500) ?: error.javaClass.simpleName)
             }
         }
-        return matches.distinctBy { "${it.sourceName}|${it.name}|${it.occurrences}" }
+        return matches.distinctBy { "${it.sourceName}|${it.name}" }
     }
 
     /**
