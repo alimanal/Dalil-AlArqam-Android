@@ -152,7 +152,7 @@ interface InternalDirectoryDao {
     ) {
         val exactName = rawName.trim()
         if (phoneKey.isBlank() || exactName.isEmpty()) return
-        insertPhone(InternalDirectoryPhoneEntity(phoneKey, nationalDigits, countryCode, isValid, createdAt))
+        insertPhone(InternalDirectoryPhoneEntity(phoneKey = phoneKey, rawPhone = phoneKey, nationalDigits = nationalDigits, countryCode = countryCode, isValid = isValid, createdAt = createdAt))
         insertName(InternalDirectoryNameEntity(
             phoneKey = phoneKey,
             rawName = exactName,
