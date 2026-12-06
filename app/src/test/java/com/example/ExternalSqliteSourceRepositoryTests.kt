@@ -11,6 +11,8 @@ import com.example.data.db.DaleelDatabase
 import com.example.data.db.entity.ExternalSqliteSourceEntity
 import kotlinx.coroutines.runBlocking
 import java.io.File
+import java.io.FileInputStream
+import java.security.MessageDigest
 import com.example.domain.normalization.PhoneNormalizer
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -21,6 +23,20 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class ExternalSqliteSourceRepositoryTests {
+
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        FileInputStream(file).use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
 
     @Test
     fun externalLookupKeysIncludeDigitsOnlyFormForFormattedArabicPhone() {
@@ -228,6 +244,7 @@ class ExternalSqliteSourceRepositoryTests {
                 db.execSQL("INSERT INTO numbers(number_id, person_ref, phone) VALUES(1, 1, '777123')")
             }
             val originalSize = sourceFile.length()
+            val originalHash = sha256(sourceFile)
             val room = Room.inMemoryDatabaseBuilder(context, DaleelDatabase::class.java)
                 .addCallback(DaleelDatabase.SEED_CALLBACK)
                 .build()
@@ -273,6 +290,7 @@ class ExternalSqliteSourceRepositoryTests {
                 assertEquals("محمد", lookup.single().name)
                 assertEquals(1L, lookup.single().occurrences)
                 assertEquals(originalSize, sourceFile.length())
+                assertEquals(originalHash, sha256(sourceFile))
                 assertEquals(listOf("numbers", "people"), SQLiteDatabase.openDatabase(
                     sourceFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY
                 ).use { db ->
