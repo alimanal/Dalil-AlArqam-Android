@@ -8,7 +8,6 @@ import com.example.data.db.DaleelDatabase
 import com.example.domain.importer.ImportEngine
 import com.example.domain.importer.SqliteDbImporter
 import kotlinx.coroutines.runBlocking
-import com.example.domain.importer.SqliteSourceSearchEngine
 import java.io.File
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
@@ -33,14 +32,13 @@ import org.robolectric.annotation.Config
 class SqliteScaleBenchmarkTests {
 
     @Test
-    fun syntheticSourceCanBeScannedAndIndexedInBoundedPages() {
+    fun twentyMillionSyntheticRowsAreQueriedThroughTheOriginalNativeIndex() {
         val rowCount = System.getenv("DALEEL_SQLITE_BENCHMARK_ROWS")?.toLongOrNull() ?: 0L
         assumeTrue("Set DALEEL_SQLITE_BENCHMARK_ROWS to opt in to the scale benchmark.", rowCount > 0L)
 
         val directory = Files.createTempDirectory("daleel-sqlite-scale").toFile()
         try {
             val sourceFile = File(directory, "synthetic-source.sqlite")
-            val sidecarFile = File(directory, "synthetic-sidecar.sqlite")
             val createStarted = System.nanoTime()
 
             SQLiteDatabase.openOrCreateDatabase(sourceFile, null).use { source ->
@@ -113,7 +111,7 @@ class SqliteScaleBenchmarkTests {
             }
 
             // Exercise the actual internal Room staging -> atomic publish -> FTS rebuild path.
-            // CI runs a bounded 5M internal import while the external sidecar fixture uses 20M.
+            // CI runs a bounded 5M internal-directory import against the synthetic source.
             val importRows = System.getenv("DALEEL_SQLITE_IMPORT_BENCHMARK_ROWS")?.toLongOrNull() ?: 0L
             if (importRows > 0L) {
                 require(importRows <= rowCount) {
