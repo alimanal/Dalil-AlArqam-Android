@@ -208,7 +208,7 @@ jobs:
           echo "Android Emulator QEMU host dependencies are available."
 
       - name: Enable KVM for Android emulator when available
-        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[sqlcipher-scale]')
+        if: github.event_name == 'push' || inputs.run_sqlcipher
         id: enable-kvm
         shell: bash
         run: |
@@ -233,7 +233,7 @@ jobs:
 
       # Exercise the real SQLCipher-backed Room import on Android, not Robolectric. This is a required CI gate.
       - name: Run SQLCipher import instrumentation benchmark
-        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[sqlcipher-scale]')
+        if: github.event_name == 'push' || inputs.run_sqlcipher
         timeout-minutes: 45
         shell: bash
         run: |
@@ -394,7 +394,7 @@ jobs:
           gradle --no-daemon --stacktrace testDebugUnitTest --tests '*SqliteScaleBenchmarkTests'
 
       - name: Report 20-million-row SQLite benchmark metrics
-        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[sqlite-scale-20m]')
+        if: github.event_name == 'push' || inputs.run_sqlite_20m
         shell: bash
         run: |
           set -euo pipefail
