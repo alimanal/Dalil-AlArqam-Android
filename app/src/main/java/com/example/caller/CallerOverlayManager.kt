@@ -15,6 +15,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -135,20 +136,42 @@ object CallerOverlayManager {
             // Operator identification is a prefix-based estimate, not live network verification.
             val operatorIdentity = YemenOperatorDetector.detect(result.queriedRawNumber)
             if (operatorIdentity.lineType != YemenLineType.UNKNOWN) {
-                val operatorText = TextView(appCtx).apply {
-                    val typeLabel = when (operatorIdentity.lineType) {
-                        YemenLineType.MOBILE -> "محمول"
-                        YemenLineType.FIXED_LANDLINE -> "ثابت"
-                        YemenLineType.FIXED_WIRELESS_4G -> "ثابت لاسلكي"
-                        YemenLineType.UNKNOWN -> ""
+                val operatorRow = LinearLayout(appCtx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    layoutDirection = View.LAYOUT_DIRECTION_RTL
+                    setPadding(0, dp(5), 0, dp(2))
+                }
+                val logoId = appCtx.resources.getIdentifier(
+                    operatorIdentity.operator.logoAssetKey,
+                    "drawable",
+                    appCtx.packageName
+                )
+                if (logoId != 0) {
+                    val logo = ImageView(appCtx).apply {
+                        setImageResource(logoId)
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                        contentDescription = operatorIdentity.operator.arabicName
                     }
+                    operatorRow.addView(
+                        logo,
+                        LinearLayout.LayoutParams(dp(32), dp(25)).apply { marginEnd = dp(8) }
+                    )
+                }
+                val typeLabel = when (operatorIdentity.lineType) {
+                    YemenLineType.MOBILE -> "محمول"
+                    YemenLineType.FIXED_LANDLINE -> "ثابت"
+                    YemenLineType.FIXED_WIRELESS_4G -> "ثابت لاسلكي"
+                    YemenLineType.UNKNOWN -> ""
+                }
+                val operatorText = TextView(appCtx).apply {
                     text = "${operatorIdentity.operator.arabicName} • $typeLabel • حسب بادئة الرقم"
                     setTextColor(Color.parseColor("#FFE6C77A"))
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                     setTypeface(null, Typeface.BOLD)
-                    setPadding(0, dp(5), 0, dp(2))
                 }
-                container.addView(operatorText)
+                operatorRow.addView(operatorText)
+                container.addView(operatorRow)
             }
 
             val othersCount = (result.namesByFrequency.size - 1).coerceAtLeast(0)
