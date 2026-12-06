@@ -465,7 +465,11 @@ fun SearchScreen(
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                     Text(
-                        "بالاسم أو الرقم، حتى مع اختلاف تنسيق الهاتف",
+                        when (mode) {
+                            SearchScreenMode.NAME -> "ابحث عن اسم أو جزء منه"
+                            SearchScreenMode.PHONE -> "ابحث عن رقم هاتف بأي تنسيق"
+                            SearchScreenMode.BOTH -> "بالاسم أو الرقم، حتى مع اختلاف تنسيق الهاتف"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f)
                     )
@@ -475,9 +479,28 @@ fun SearchScreen(
 
         OutlinedTextField(
             value = query,
-            onValueChange = onQueryChange,
-            label = { Text("اكتب اسماً أو رقماً هاتفياً") },
-            placeholder = { Text("مثال: محمد علي أو 0777 123 456") },
+            onValueChange = { value ->
+                val allowed = when (mode) {
+                    SearchScreenMode.BOTH -> true
+                    SearchScreenMode.NAME -> value.isBlank() || !PhoneNormalizer.looksLikePhoneQuery(value)
+                    SearchScreenMode.PHONE -> value.isBlank() || PhoneNormalizer.looksLikePhoneQuery(value)
+                }
+                if (allowed) onQueryChange(value)
+            },
+            label = {
+                Text(when (mode) {
+                    SearchScreenMode.NAME -> "اكتب الاسم"
+                    SearchScreenMode.PHONE -> "اكتب رقم الهاتف"
+                    SearchScreenMode.BOTH -> "اكتب اسماً أو رقماً هاتفياً"
+                })
+            },
+            placeholder = {
+                Text(when (mode) {
+                    SearchScreenMode.NAME -> "مثال: محمد علي"
+                    SearchScreenMode.PHONE -> "مثال: 0777 123 456"
+                    SearchScreenMode.BOTH -> "مثال: محمد علي أو 0777 123 456"
+                })
+            },
             supportingText = {
                 Text("المسافات والشرطات والأقواس لا تؤثر في البحث.")
             },
@@ -567,7 +590,11 @@ fun SearchScreen(
             EmptyStateCard(
                 icon = Icons.Filled.Search,
                 title = "بحث محلي ذكي",
-                subtitle = "ابحث بالاسم الكامل أو جزء منه، أو أدخل الرقم بأي تنسيق. تبقى صيغة الرقم الأصلية محفوظة، ويُوحّد التنسيق للمطابقة والعرض.",
+                subtitle = when (mode) {
+                    SearchScreenMode.NAME -> "اكتب الاسم كاملاً أو جزءاً منه للبحث في الأسماء."
+                    SearchScreenMode.PHONE -> "أدخل رقم الهاتف بأي تنسيق؛ ستتم مطابقة صيغ الأرقام المعروفة."
+                    SearchScreenMode.BOTH -> "ابحث بالاسم الكامل أو جزء منه، أو أدخل الرقم بأي تنسيق. تبقى صيغة الرقم الأصلية محفوظة، ويُوحّد التنسيق للمطابقة والعرض."
+                },
                 actionLabel = "استيراد ملفات للبحث",
                 onAction = onNavigateToImport
             )
