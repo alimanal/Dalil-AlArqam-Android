@@ -7,6 +7,7 @@ import androidx.sqlite.db.SupportSQLiteOpenHelper
 import com.example.data.db.DatabaseManager
 import com.example.data.preferences.AppPreferences
 import com.example.data.repository.DirectoryRepository
+import com.example.data.repository.SmsArchiveRepository
 import com.example.domain.importer.ImportEngine
 import com.example.domain.importer.ExternalSqliteSourceRepository
 import com.example.domain.search.SearchEngine
@@ -40,6 +41,11 @@ class AppContainer(
 
     val preferences: AppPreferences = AppPreferences(context)
     val repository: DirectoryRepository = DirectoryRepository(databaseManager, userAccounts)
+
+    val smsArchives: SmsArchiveRepository by lazy {
+        val db = databaseManager.getDatabase()
+        SmsArchiveRepository(db.smsArchiveDao(), db.internalDirectoryDao())
+    }
 
     /** Registry for read-only external SQLite databases; no source rows are copied into Room. */
     val externalSqliteSources: ExternalSqliteSourceRepository by lazy {
