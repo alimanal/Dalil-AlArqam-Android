@@ -528,6 +528,125 @@ object SqliteSourceSearchEngine {
     data class SourceNameFrequency(val name: String, val occurrences: Long)
 
     /**
+     * Exact lookup for logical multi-table mappings. Every participating join edge must have
+     * a native leading B-tree index in the source database. INDEXED BY plus EXPLAIN checks
+     * prevents SQLite from silently falling back to a table scan or an automatic index.
+     */
+    fun exactMappingNameFrequencies(
+        file: File,
+        config: SqliteMappingConfig,
+        phoneColumn: String,
+        queryText: String,
+        limit: Int = 100,
+        passphrase: String? = null
+    ): List<SourceNameFrequency> {
+        require(queryText.isNotEmpty())
+        require(limit > 0)
+        require(phoneColumn in config.phoneColumns)
+        if (config.joinMode == SqliteJoinMode.SINGLE_TABLE) {
+            return exactNameFrequencies(
+                file, config.namesTable, config.nameColumn, phoneColumn,
+                queryText, limit, passphrase, requireIndex = true
+            )
+        }
+        return withReader(file, passphrase) { reader ->
+            val namesTable = quoteIdentifier(config.namesTable)
+            val nameColumn = quoteIdentifier(config.nameColumn)
+            val phonesTableName = config.phonesTable
+                ?: throw IllegalArgumentException("جدول الأرقام غير محدد.")
+            val phonesTable = quoteIdentifier(phonesTableName)
+            val phone = quoteIdentifier(phoneColumn)
+            val phoneIndex = findLeadingIndex(reader, phonesTableName, phoneColumn)
+                ?: throw IllegalStateException("لا يوجد فهرس أصلي يبدأ بعمود الرقم $phoneColumn.")
+            val namesKey = config.namesJoinKeyColumn
+                ?: throw IllegalArgumentException("مفتاح ربط الأسماء غير محدد.")
+            val phonesKey = config.phonesJoinKeyColumn
+                ?: throw IllegalArgumentException("مفتاح ربط الأرقام غير محدد.")
+            val namesKeyIndex = findLeadingIndex(reader, config.namesTable, namesKey)
+                ?: throw IllegalStateException("لا يوجد فهرس أصلي لمفتاح ربط الأسماء $namesKey.")
+            val phonesKeyColumn = quoteIdentifier(phonesKey)
+
+            val fromAndJoins = when (config.joinMode) {
+                SqliteJoinMode.SINGLE_TABLE -> error("handled above")
+                SqliteJoinMode.ONE_TO_MANY -> {
+                    "FROM $phonesTable AS p INDEXED BY ${quoteIdentifier(phoneIndex)} " +
+                    "JOIN $namesTable AS n INDEXED BY ${quoteIdentifier(namesKeyIndex)} " +
+                    "ON p.$phonesKeyColumn = n.${quoteIdentifier(namesKey)}"
+                }
+                SqliteJoinMode.MANY_TO_MANY -> {
+                    val bridgeName = config.bridgeTable
+                        ?: throw IllegalArgumentException("جدول الربط الوسيط غير محدد.")
+                    val bridgeNames = config.bridgeToNamesColumn
+                        ?: throw IllegalArgumentException("عمود ربط الأسماء في الجدول الوسيط غير محدد.")
+                    val bridgePhones = config.bridgeToPhonesColumn
+                        ?: throw IllegalArgumentException("عمود ربط الأرقام في الجدول الوسيط غير محدد.")
+                    val bridgePhoneIndex = findLeadingIndex(reader, bridgeName, bridgePhones)
+                        ?: throw IllegalStateException("لا يوجد فهرس أصلي لعمود الربط الوسيط بالأرقام.")
+                    val bridgeNameIndex = findLeadingIndex(reader, bridgeName, bridgeNames)
+                        ?: throw IllegalStateException("لا يوجد فهرس أصلي لعمود الربط الوسيط بالأسماء.")
+                    // The bridge table needs two indexes; use an indexed subquery to keep each
+                    // join edge explicit and let EXPLAIN reject plans that scan either side.
+                    val bridge = quoteIdentifier(bridgeName)
+                    val bridgePhoneCol = quoteIdentifier(bridgePhones)
+                    val bridgeNameCol = quoteIdentifier(bridgeNames)
+                    "FROM $phonesTable AS p INDEXED BY ${quoteIdentifier(phoneIndex)} " +
+                    "JOIN $bridge AS b INDEXED BY ${quoteIdentifier(bridgePhoneIndex)} " +
+                    "ON p.$phonesKeyColumn = b.$bridgePhoneCol " +
+                    "JOIN $namesTable AS n INDEXED BY ${quoteIdentifier(namesKeyIndex)} " +
+                    "ON b.$bridgeNameCol = n.${quoteIdentifier(namesKey)}"
+                }
+            }
+            val sql = """
+                SELECT CAST(n.$nameColumn AS TEXT) AS __daleel_name, COUNT(*) AS __daleel_count
+                $fromAndJoins
+                WHERE p.$phone = ?
+                GROUP BY n.$nameColumn
+                ORDER BY __daleel_count DESC, __daleel_name COLLATE BINARY
+                LIMIT $limit
+            """.trimIndent()
+            val plan = explain(reader, sql, arrayOf(queryText))
+            val requiredAliases = if (config.joinMode == SqliteJoinMode.ONE_TO_MANY) {
+                setOf("p", "n")
+            } else {
+                setOf("p", "b", "n")
+            }
+            requiredAliases.forEach { alias ->
+                require(plan.any { detail ->
+                    Regex("""\\bSEARCH\\s+$alias\\s+USING\\s+(?:COVERING\\s+)?INDEX\\b""", RegexOption.IGNORE_CASE)
+                        .containsMatchIn(detail)
+                }) {
+                    "أوقف البحث لأن SQLite لم يستخدم فهرساً أصلياً في مسار الربط ($alias)؛ لن يتم فحص جدول كامل."
+                }
+            }
+            val rows = mutableListOf<SourceNameFrequency>()
+            reader.query(sql, arrayOf(queryText)).use { cursor ->
+                val nameIndex = cursor.getColumnIndexOrThrow("__daleel_name")
+                val countIndex = cursor.getColumnIndexOrThrow("__daleel_count")
+                while (cursor.moveToNext()) {
+                    rows += SourceNameFrequency(cursor.getString(nameIndex).orEmpty(), cursor.getLong(countIndex))
+                }
+            }
+            rows
+        }
+    }
+
+    private fun findLeadingIndex(reader: Reader, tableName: String, columnName: String): String? {
+        val indexes = mutableListOf<String>()
+        reader.query("PRAGMA index_list(${quoteIdentifier(tableName)})", null).use { cursor ->
+            val nameIndex = cursor.getColumnIndexOrThrow("name")
+            while (cursor.moveToNext()) {
+                val indexName = cursor.getString(nameIndex) ?: continue
+                reader.query("PRAGMA index_info(${quoteIdentifier(indexName)})", null).use { info ->
+                    if (info.moveToFirst() &&
+                        info.getString(info.getColumnIndexOrThrow("name")).equals(columnName, ignoreCase = true)
+                    ) indexes += indexName
+                }
+            }
+        }
+        return indexes.firstOrNull()
+    }
+
+    /**
      * Exact caller-ID aggregation. SQLite uses the phone-column index to isolate matching
      * rows and aggregates names in the source DB, so duplicate rows are not copied to memory.
      * Works for WITHOUT ROWID tables as well.
