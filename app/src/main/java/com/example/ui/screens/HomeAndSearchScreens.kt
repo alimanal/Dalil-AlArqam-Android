@@ -73,6 +73,7 @@ import com.example.domain.search.ExternalPhoneSearchResult
 import com.example.domain.search.GroupedPhoneResult
 import com.example.domain.search.SearchResponse
 import com.example.domain.search.SearchResultItem
+import com.example.data.db.model.InternalDirectorySearchHit
 import com.example.ui.components.ArabicFormatters
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.StatMetricCard
@@ -588,7 +589,8 @@ fun SearchScreen(
             )
         } else {
             val count = (if (groupedMode) response.groupedByPhone.size else response.individualResults.size) +
-                response.externalPhoneResults.size + response.externalNameResults.size
+                response.externalPhoneResults.size + response.externalNameResults.size +
+                response.internalDirectoryResults.size
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -625,6 +627,26 @@ fun SearchScreen(
                     contentPadding = PaddingValues(bottom = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(11.dp)
                 ) {
+                    if (response.internalDirectoryResults.isNotEmpty()) {
+                        item {
+                            Text(
+                                "نتائج الدليل الداخلي المضغوط",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        items(
+                            response.internalDirectoryResults,
+                            key = { "internal|${it.phoneKey}|${it.rawName}" }
+                        ) { hit ->
+                            InternalDirectorySearchCard(hit) {
+                                if (hit.phoneKey.isNotBlank() || hit.nationalDigits.isNotBlank()) {
+                                    onInspectPhone(hit.phoneKey, hit.nationalDigits)
+                                }
+                            }
+                        }
+                    }
                     if (response.externalNameResults.isNotEmpty()) {
                         item {
                             Text(
@@ -681,6 +703,47 @@ fun SearchScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InternalDirectorySearchCard(
+    hit: InternalDirectorySearchHit,
+    onClick: () -> Unit
+) {
+    Card(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+        )
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                hit.rawName.ifBlank { "بدون اسم" },
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            if (hit.rawPhone.isNotBlank()) {
+                YemenOperatorLogoForNumber(hit.rawPhone)
+                Text(
+                    hit.rawPhone,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            if (hit.sourceNames.isNotBlank()) {
+                Text(
+                    "المصدر: ${hit.sourceNames}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }
