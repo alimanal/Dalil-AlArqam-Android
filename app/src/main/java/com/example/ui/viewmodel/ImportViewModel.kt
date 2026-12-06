@@ -1099,6 +1099,10 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         val source = activeDbSource
         val fileName = state.fileName
         if (config == null || source == null || fileName.isNullOrBlank() || state.needsPassphrase) return
+        if (config.phoneColumns.isEmpty()) {
+            _dbState.value = state.copy(errorMessage = "حدد عمود رقم واحداً على الأقل قبل تسجيل قاعدة SQLite.")
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
             _dbState.value = state.copy(isLoading = true, errorMessage = null)
             try {
@@ -1112,7 +1116,9 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     phoneColumn = config.phoneColumns.first(),
                     phoneColumns = config.phoneColumns,
                     passphrase = activeDbPassphrase,
-                    rememberPassphraseForBackground = rememberPassphraseForBackground
+                    rememberPassphraseForBackground = rememberPassphraseForBackground,
+                    validatePhoneColumnsInSourceTable = config.joinMode == SqliteJoinMode.SINGLE_TABLE,
+                    persistLegacySingleTableMapping = config.joinMode == SqliteJoinMode.SINGLE_TABLE
                 )
                 app.container.externalSqliteSources.saveMappingConfig(
                     sourceId = registration.source.id,
