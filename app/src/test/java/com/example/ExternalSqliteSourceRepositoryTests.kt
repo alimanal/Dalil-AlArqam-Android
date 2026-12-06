@@ -352,6 +352,11 @@ class ExternalSqliteSourceRepositoryTests {
                 val page = repository.searchPage(registration.source.id, "777123456")
                 assertEquals(1, page.rows.size)
                 assertEquals("سالم", page.rows.single().name)
+
+                // Caller-ID lookup must accept SQLite's native INTEGER PRIMARY KEY path too.
+                val exactMatches = repository.lookupEnabledExactPhone(listOf("777123456"))
+                assertEquals(1, exactMatches.size)
+                assertEquals("سالم", exactMatches.single().name)
             } finally {
                 room.close()
             }

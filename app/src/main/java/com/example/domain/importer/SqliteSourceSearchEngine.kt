@@ -829,8 +829,14 @@ object SqliteSourceSearchEngine {
             """.trimIndent()
             val args = arrayOf(queryText)
             val plan = explain(reader, sql, args)
+            // INTEGER PRIMARY KEY aliases rowid and appears in EXPLAIN as
+            // "USING INTEGER PRIMARY KEY", not "USING INDEX". Accept that native B-tree
+            // access path, but never accept AUTOMATIC INDEX or a table scan.
             val usesIndex = plan.any {
-                it.contains("USING INDEX", true) || it.contains("USING COVERING INDEX", true)
+                Regex(
+                    """\\bUSING\\s+(?:(?:COVERING\\s+)?INDEX|INTEGER PRIMARY KEY)\\b""",
+                    RegexOption.IGNORE_CASE
+                ).containsMatchIn(it)
             }
             require(!requireIndex || usesIndex) {
                 "أُوقف البحث الآمن لأن SQLite لم يختر فهرساً لعمود الرقم؛ لن يتم فحص الجدول كاملاً."
