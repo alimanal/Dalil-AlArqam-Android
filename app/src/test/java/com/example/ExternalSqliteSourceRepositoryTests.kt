@@ -9,7 +9,6 @@ import com.example.data.db.DaleelDatabase
 import com.example.data.db.entity.ExternalSqliteSourceEntity
 import kotlinx.coroutines.runBlocking
 import java.io.File
-import org.junit.Assert.assertEquals
 import com.example.domain.normalization.PhoneNormalizer
 import org.junit.Assert.assertEquals
 import org.junit.Test
