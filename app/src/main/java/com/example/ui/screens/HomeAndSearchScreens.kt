@@ -76,6 +76,7 @@ import com.example.domain.search.SearchResultItem
 import com.example.ui.components.ArabicFormatters
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.StatMetricCard
+import com.example.ui.components.YemenOperatorLogo
 import com.example.ui.navigation.AppRoute
 
 @Composable
@@ -497,7 +498,7 @@ fun SearchScreen(
             },
             leadingIcon = {
                 if (detectedNetwork != null) {
-                    YemenOperatorMark(detectedNetwork.operator)
+                    YemenOperatorLogo(detectedNetwork.operator)
                 } else {
                     Icon(Icons.Filled.Search, contentDescription = null)
                 }
@@ -892,28 +893,3 @@ private fun IndividualSearchCard(
 }
 
 
-@Composable
-private fun YemenOperatorMark(operator: com.example.domain.normalization.YemenOperator) {
-    val mark = when (operator) {
-        com.example.domain.normalization.YemenOperator.Y_TELECOM -> "Y"
-        com.example.domain.normalization.YemenOperator.SABAFON -> "S"
-        com.example.domain.normalization.YemenOperator.YOU -> "YOU"
-        com.example.domain.normalization.YemenOperator.YEMEN_MOBILE -> "YM"
-        com.example.domain.normalization.YemenOperator.TELEYEMEN_4G -> "4G"
-        com.example.domain.normalization.YemenOperator.PUBLIC_TELECOM_FIXED -> "PTC"
-        com.example.domain.normalization.YemenOperator.UNKNOWN -> "?"
-    }
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        shape = MaterialTheme.shapes.small,
-        tonalElevation = 2.dp
-    ) {
-        Text(
-            text = mark,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.ExtraBold,
-            color = MaterialTheme.colorScheme.primary
-        )
-    }
-}
