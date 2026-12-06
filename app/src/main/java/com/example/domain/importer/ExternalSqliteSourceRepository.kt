@@ -105,7 +105,7 @@ class ExternalSqliteSourceRepository(
                 store.delete(stagedFile)
                 if (!passphrase.isNullOrEmpty()) unlockedPassphrases[existing.id] = passphrase
                 val credentialSaved = updateBackgroundCredential(existing.id, passphrase, rememberPassphraseForBackground)
-                scheduleAuxiliaryIndex(existing.id)
+
                 return Registration(existing, indexes, true, credentialSaved)
             }
             val source = ExternalSqliteSourceEntity(
@@ -132,7 +132,7 @@ class ExternalSqliteSourceRepository(
             }
             if (!passphrase.isNullOrEmpty()) unlockedPassphrases[id] = passphrase
             val credentialSaved = updateBackgroundCredential(id, passphrase, rememberPassphraseForBackground)
-            scheduleAuxiliaryIndex(id)
+
             return Registration(source.copy(id = id), indexes, false, credentialSaved)
         } catch (error: Throwable) {
             // Do not replace the source inspection/registration exception with a cleanup exception.
@@ -196,6 +196,10 @@ class ExternalSqliteSourceRepository(
      * Search enabled external sources by exact phone variants. A native phone index is used
      * when present; otherwise the resumable sidecar is queried. Full table scans are forbidden.
      */
+    /**
+     * Searches enabled external sources by exact phone variants using only native source indexes.
+     * No auxiliary database, sidecar, background index job, or full-table scan is permitted.
+     */
     suspend fun searchEnabledPhone(
         queries: List<String>,
         limit: Int = 100
@@ -206,58 +210,40 @@ class ExternalSqliteSourceRepository(
 
         val matches = mutableListOf<ExternalPhoneMatch>()
         dao.getEnabled().forEach sourceLoop@{ source ->
+            currentCoroutineContext().ensureActive()
             val passphrase = unlockedPassphrases[source.id]
             if (source.encrypted && passphrase.isNullOrEmpty()) return@sourceLoop
 
             try {
                 val sourceFile = File(source.filePath)
                 if (!sourceFile.isFile || !sourceFile.canRead()) return@sourceLoop
-
                 val indexes = SqliteSourceSearchEngine.inspectIndexes(
                     sourceFile, source.tableName, passphrase
                 )
-                val hasPhoneIndex = indexes.any { it.columns.firstOrNull() == source.phoneColumn }
-                val sidecar = auxiliaryIndexFile(source.id)
-                // External SQLite sources are searched only through their own native indexes.
-                // Sidecar indexes are intentionally disabled to avoid duplicate storage.
-                val hasReadySidecar = false
-
-                if (!hasPhoneIndex && !hasReadySidecar) {
-                    if (source.indexingState == "INDEX_REQUIRED" ||
-                        source.indexingState == "AUXILIARY_FAILED" ||
-                        (source.indexingState == "AUXILIARY_READY" && !hasReadySidecar)
-                    ) scheduleAuxiliaryIndex(source.id)
+                val hasPhoneIndex = indexes.any {
+                    it.columns.firstOrNull().equals(source.phoneColumn, ignoreCase = true)
+                }
+                if (!hasPhoneIndex) {
+                    dao.updateIndexingState(
+                        source.id, "INDEX_REQUIRED", source.lastIndexedRowId,
+                        source.lastIndexedKey, "No native leading index on the selected phone column"
+                    )
                     return@sourceLoop
                 }
 
                 for (query in distinctQueries) {
+                    currentCoroutineContext().ensureActive()
                     if (matches.size >= limit) break
-                    val nativeRows = if (hasPhoneIndex) SqliteSourceSearchEngine.exactNameFrequencies(
-                        file = sourceFile, tableName = source.tableName, nameColumn = source.nameColumn,
-                        valueColumn = source.phoneColumn, queryText = query, limit = limit,
-                        passphrase = passphrase, requireIndex = true
-                    ) else emptyList()
-                    val rows = if (hasReadySidecar) {
-                        // The sidecar stores normalized digit keys. Prefer it once ready so
-                        // formatted and Arabic-Indic source values are not hidden by a partial
-                        // raw-text match from the source database's native index.
-                        SqliteSourceSearchEngine.exactNameFrequenciesUsingAuxiliaryIndex(
-                            file = sourceFile, sidecarFile = sidecar, tableName = source.tableName,
-                            nameColumn = source.nameColumn, queryText = query, limit = limit,
-                            passphrase = passphrase,
-                            sidecarPassphrase = readSidecarKey(sidecar)
-                                ?: throw IllegalStateException("مفتاح فهرس الأرقام غير متاح.")
-                        )
-                    } else if (nativeRows.isNotEmpty()) {
-                        nativeRows
-                    } else {
-                        // Build normalized keys only when the native exact lookup cannot match.
-                        if (hasPhoneIndex && source.indexingState == "READY") {
-                            dao.updateIndexingState(source.id, "INDEX_REQUIRED", source.lastIndexedRowId, source.lastIndexedKey, null)
-                        }
-                        scheduleAuxiliaryIndex(source.id)
-                        emptyList()
-                    }
+                    val rows = SqliteSourceSearchEngine.exactNameFrequencies(
+                        file = sourceFile,
+                        tableName = source.tableName,
+                        nameColumn = source.nameColumn,
+                        valueColumn = source.phoneColumn,
+                        queryText = query,
+                        limit = limit - matches.size,
+                        passphrase = passphrase,
+                        requireIndex = true
+                    )
                     rows.forEach { row ->
                         matches += ExternalPhoneMatch(
                             name = row.name.ifBlank { "بدون اسم" },
@@ -268,24 +254,23 @@ class ExternalSqliteSourceRepository(
                     }
                 }
             } catch (error: Exception) {
-                // Coroutine cancellation is control flow, not a source failure. Propagate it
-                // immediately so a cancelled search does not continue opening other databases.
                 if (error is CancellationException) throw error
-                // Never hide source failures: persist a visible diagnostic while isolating
-                // this database so other enabled sources can still return results.
                 dao.updateIndexingState(
                     source.id, "SEARCH_FAILED", source.lastIndexedRowId,
                     source.lastIndexedKey, error.message?.take(500) ?: error.javaClass.simpleName
                 )
             }
         }
-
         return matches.distinctBy { "${it.sourceName}|${it.phone}|${it.name}" }.take(limit)
     }
 
     /**
      * Searches name prefixes only when the configured name column has a leading SQLite index.
      * Unindexed external tables are skipped rather than scanned on every search.
+     */
+    /**
+     * Searches name prefixes only through a native leading index in the original source.
+     * Unindexed columns are skipped; the source is never scanned or copied to a sidecar.
      */
     suspend fun searchEnabledName(query: String, limit: Int = 100): List<ExternalNameMatch> {
         val trimmed = query.trim()
@@ -299,63 +284,32 @@ class ExternalSqliteSourceRepository(
             try {
                 val sourceFile = File(source.filePath)
                 if (!sourceFile.isFile || !sourceFile.canRead()) return@sourceLoop
-                val nameSidecar = nameAuxiliaryIndexFile(source.id)
-                // Never create or consult a secondary name index for external databases.
-                val hasReadyNameSidecar = false
-                val rows = if (hasReadyNameSidecar) {
-                    SqliteSourceSearchEngine.searchNamesUsingAuxiliaryIndex(
-                        file = sourceFile,
-                        sidecarFile = nameSidecar,
-                        tableName = source.tableName,
-                        nameColumn = source.nameColumn,
-                        valueColumn = source.phoneColumn,
-                        queryText = trimmed,
-                        limit = (limit - matches.size).coerceIn(1, 250),
-                        passphrase = passphrase,
-                        sidecarPassphrase = readSidecarKey(nameSidecar)
-                            ?: throw IllegalStateException("مفتاح فهرس الأسماء غير متاح.")
-                    ).rows
-                } else {
-                    val indexes = SqliteSourceSearchEngine.inspectIndexes(sourceFile, source.tableName, passphrase)
-                    val nameIndexes = indexes.filter {
-                        it.columns.firstOrNull().equals(source.nameColumn, ignoreCase = true)
-                    }
-                    if (nameIndexes.isEmpty()) {
-                        if (source.nameIndexState != "BUILDING" && source.nameIndexState != "REQUESTED") {
-                            dao.updateNameIndexState(
-                                source.id, "REQUESTED", source.nameLastIndexedRowId,
-                                source.nameLastIndexedKey, null
-                            )
-                        }
-                        scheduleAuxiliaryIndex(source.id)
-                        emptyList()
-                    } else {
-                        val page = SqliteSourceSearchEngine.searchPrefixValues(
-                            file = sourceFile,
-                            tableName = source.tableName,
-                            matchColumn = source.nameColumn,
-                            nameColumn = source.nameColumn,
-                            valueColumn = source.phoneColumn,
-                            queryText = trimmed,
-                            limit = (limit - matches.size).coerceIn(1, 250),
-                            expectedIndexNames = nameIndexes.map { it.name }.toSet(),
-                            passphrase = passphrase
-                        )
-                        if (page.rows.isEmpty() && source.nameIndexState != "BUILDING" &&
-                            source.nameIndexState != "REQUESTED"
-                        ) {
-                            // A normalized sidecar is built lazily when a native prefix index
-                            // cannot find a spelling variant (e.g. hamza/diacritics).
-                            dao.updateNameIndexState(
-                                source.id, "REQUESTED", source.nameLastIndexedRowId,
-                                source.nameLastIndexedKey, null
-                            )
-                            scheduleAuxiliaryIndex(source.id)
-                        }
-                        page.rows
-                    }
+                val indexes = SqliteSourceSearchEngine.inspectIndexes(
+                    sourceFile, source.tableName, passphrase
+                )
+                val nameIndexes = indexes.filter {
+                    it.columns.firstOrNull().equals(source.nameColumn, ignoreCase = true)
                 }
-                rows.forEach { row ->
+                if (nameIndexes.isEmpty()) {
+                    dao.updateNameIndexState(
+                        source.id, "NO_NATIVE_INDEX", source.nameLastIndexedRowId,
+                        source.nameLastIndexedKey, "No native leading index on the selected name column"
+                    )
+                    return@sourceLoop
+                }
+
+                val page = SqliteSourceSearchEngine.searchPrefixValues(
+                    file = sourceFile,
+                    tableName = source.tableName,
+                    matchColumn = source.nameColumn,
+                    nameColumn = source.nameColumn,
+                    valueColumn = source.phoneColumn,
+                    queryText = trimmed,
+                    limit = (limit - matches.size).coerceIn(1, 250),
+                    expectedIndexNames = nameIndexes.map { it.name }.toSet(),
+                    passphrase = passphrase
+                )
+                page.rows.forEach { row ->
                     matches += ExternalNameMatch(
                         name = row.name.ifBlank { "بدون اسم" },
                         phone = row.value,
@@ -365,61 +319,60 @@ class ExternalSqliteSourceRepository(
                 if (matches.size >= limit) return matches.take(limit)
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
-                // Isolate an unavailable or malformed source; continue with other databases.
+                // Isolate a malformed or unavailable source; do not create fallback indexes.
             }
         }
-        // Preserve distinct source rows even when name and phone values are identical.
         return matches.take(limit)
     }
 
+    /** Returns exact, index-backed name aggregates from all enabled, unlocked sources. */
     /** Returns exact, index-backed name aggregates from all enabled, unlocked sources. */
     suspend fun lookupEnabledExactPhone(queries: List<String>): List<CallerNameMatch> {
         val distinctQueries = queries.filter { it.isNotBlank() }.distinct()
         if (distinctQueries.isEmpty()) return emptyList()
         val matches = mutableListOf<CallerNameMatch>()
-        dao.getEnabled().forEach { source ->
+        dao.getEnabled().forEach sourceLoop@{ source ->
+            currentCoroutineContext().ensureActive()
             val passphrase = unlockedPassphrases[source.id]
-            if (source.encrypted && passphrase.isNullOrEmpty()) return@forEach
-            distinctQueries.forEach { query ->
-                try {
-                    val sourceFile = File(source.filePath)
-                    val indexes = SqliteSourceSearchEngine.inspectIndexes(sourceFile, source.tableName, passphrase)
-                    val hasPhoneIndex = indexes.any { it.columns.firstOrNull() == source.phoneColumn }
-                    val sidecar = auxiliaryIndexFile(source.id)
-                    // Native source indexes only; external data is never copied into a sidecar.
-                    val sidecarReady = false
-                    val nativeRows = if (hasPhoneIndex) SqliteSourceSearchEngine.exactNameFrequencies(
-                        file = sourceFile, tableName = source.tableName, nameColumn = source.nameColumn,
-                        valueColumn = source.phoneColumn, queryText = query, limit = Int.MAX_VALUE,
-                        passphrase = passphrase, requireIndex = true
-                    ) else emptyList()
-                    val rows = if (sidecarReady) {
-                        // Once normalized indexing is complete, use it as the authoritative
-                        // lookup to include every source representation of the same phone.
-                        SqliteSourceSearchEngine.exactNameFrequenciesUsingAuxiliaryIndex(
-                            file = sourceFile, sidecarFile = sidecar, tableName = source.tableName,
-                            nameColumn = source.nameColumn, queryText = query, limit = Int.MAX_VALUE,
-                            passphrase = passphrase,
-                            sidecarPassphrase = readSidecarKey(sidecar)
-                                ?: throw IllegalStateException("مفتاح فهرس الأرقام غير متاح.")
-                        )
-                    } else if (nativeRows.isNotEmpty()) {
-                        nativeRows
-                    } else {
-                        if (hasPhoneIndex && source.indexingState == "READY") {
-                            dao.updateIndexingState(source.id, "INDEX_REQUIRED", source.lastIndexedRowId, source.lastIndexedKey, null)
-                        }
-                        scheduleAuxiliaryIndex(source.id)
-                        emptyList()
-                    }
+            if (source.encrypted && passphrase.isNullOrEmpty()) return@sourceLoop
+            try {
+                val sourceFile = File(source.filePath)
+                if (!sourceFile.isFile || !sourceFile.canRead()) return@sourceLoop
+                val indexes = SqliteSourceSearchEngine.inspectIndexes(
+                    sourceFile, source.tableName, passphrase
+                )
+                val hasPhoneIndex = indexes.any {
+                    it.columns.firstOrNull().equals(source.phoneColumn, ignoreCase = true)
+                }
+                if (!hasPhoneIndex) {
+                    dao.updateIndexingState(
+                        source.id, "INDEX_REQUIRED", source.lastIndexedRowId,
+                        source.lastIndexedKey, "No native leading index on the selected phone column"
+                    )
+                    return@sourceLoop
+                }
+                distinctQueries.forEach { query ->
+                    currentCoroutineContext().ensureActive()
+                    val rows = SqliteSourceSearchEngine.exactNameFrequencies(
+                        file = sourceFile,
+                        tableName = source.tableName,
+                        nameColumn = source.nameColumn,
+                        valueColumn = source.phoneColumn,
+                        queryText = query,
+                        limit = Int.MAX_VALUE,
+                        passphrase = passphrase,
+                        requireIndex = true
+                    )
                     rows.forEach { row ->
                         matches += CallerNameMatch(row.name, row.occurrences, source.displayName)
                     }
-                } catch (error: Exception) {
-                    // Preserve cancellation semantics; only isolate genuine source failures.
-                    if (error is CancellationException) throw error
-                    // A broken/unavailable external source must not disrupt native call handling.
                 }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                dao.updateIndexingState(
+                    source.id, "SEARCH_FAILED", source.lastIndexedRowId,
+                    source.lastIndexedKey, error.message?.take(500) ?: error.javaClass.simpleName
+                )
             }
         }
         return matches
@@ -472,7 +425,7 @@ class ExternalSqliteSourceRepository(
             dao.updateIndexingState(id, "READY", source.lastIndexedRowId, null, null)
         }
         // Unlocking also retries cached statistics that could not be calculated while locked.
-        scheduleAuxiliaryIndex(id)
+
     }
 
     fun lockSource(id: Long) {
