@@ -899,6 +899,7 @@ private fun IndividualSearchCard(
 private fun operatorEvidenceLabel(evidence: com.example.domain.normalization.YemenPrefixEvidence): String =
     when (evidence) {
         com.example.domain.normalization.YemenPrefixEvidence.ITU_NNP_2026 -> "حسب البادئة • خطة ITU 2026"
+        com.example.domain.normalization.YemenPrefixEvidence.ITU_E164_SHARED_CODE -> "رمز دولي مشترك • سجل ITU E.164"
         com.example.domain.normalization.YemenPrefixEvidence.OPERATOR_ANNOUNCEMENT -> "حسب البادئة • إعلان الشركة"
         com.example.domain.normalization.YemenPrefixEvidence.LOCAL_REPORT -> "حسب البادئة • معلومة محلية أولية"
         com.example.domain.normalization.YemenPrefixEvidence.UNKNOWN -> "حسب البادئة • غير موثق رسمياً"
