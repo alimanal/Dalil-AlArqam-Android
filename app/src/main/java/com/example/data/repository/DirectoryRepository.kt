@@ -37,28 +37,44 @@ class DirectoryRepository(
     private val exceptionDao get() = db.exceptionDao()
 
     fun observeStats(): Flow<DatabaseStats> {
-        val coreCounts = combine(
+        val legacyCoreCounts = combine(
             directoryDao.observeTotalRecords(),
             directoryDao.observeTotalDistinctNames(),
             directoryDao.observeTotalDistinctNumbers(),
             directoryDao.observeNumbersWithMultipleNamesCount(),
-            directoryDao.observeNamesWithMultipleNumbersCount(),
+            directoryDao.observeNamesWithMultipleNumbersCount()
+        ) { total, names, numbers, multiNames, multiPhones ->
+            intArrayOf(total, names, numbers, multiNames, multiPhones)
+        }
+        val compactCoreCounts = combine(
             internalDirectoryDao.observeCompactRecordCount(),
             internalDirectoryDao.observeCompactDistinctNameCount(),
             internalDirectoryDao.observeCompactPhoneCount()
-        ) { total, names, numbers, multiNames, multiPhones, compactRecords, compactNames, compactPhones ->
-            arrayOf(total + compactRecords, names + compactNames, numbers + compactPhones, multiNames, multiPhones)
+        ) { records, names, phones -> intArrayOf(records, names, phones) }
+        val coreCounts = combine(legacyCoreCounts, compactCoreCounts) { legacy, compact ->
+            intArrayOf(
+                legacy[0] + compact[0],
+                legacy[1] + compact[1],
+                legacy[2] + compact[2],
+                legacy[3],
+                legacy[4]
+            )
         }
 
-        val regionAndQuality = combine(
+        val legacyRegionAndQuality = combine(
             directoryDao.observeYemeniNumbersCount(),
             directoryDao.observeInternationalNumbersCount(),
             directoryDao.observeDuplicateCopiesCount(),
             directoryDao.observeInvalidNumbersCount(),
-            directoryDao.observeNameOnlyRecordsCount(),
+            directoryDao.observeNameOnlyRecordsCount()
+        ) { yemeni, intl, dups, invalid, nameOnly ->
+            intArrayOf(yemeni, intl, dups, invalid, nameOnly)
+        }
+        val regionAndQuality = combine(
+            legacyRegionAndQuality,
             internalDirectoryDao.observeCompactNameOnlyCount()
-        ) { yemeni, intl, dups, invalid, nameOnly, compactNameOnly ->
-            arrayOf(yemeni, intl, dups, invalid, nameOnly + compactNameOnly)
+        ) { legacy, compactNameOnly ->
+            intArrayOf(legacy[0], legacy[1], legacy[2], legacy[3], legacy[4] + compactNameOnly)
         }
 
         val sourcesFlow = combine(
