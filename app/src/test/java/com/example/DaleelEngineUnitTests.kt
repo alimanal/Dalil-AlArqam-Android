@@ -11,6 +11,7 @@ import com.example.domain.normalization.PhoneNormalizer
 import com.example.domain.normalization.YemenOperator
 import com.example.domain.normalization.YemenOperatorDetector
 import com.example.domain.normalization.YemenLineType
+import com.example.domain.normalization.YemenPrefixEvidence
 import com.example.domain.normalization.PhoneValidationStatus
 import jxl.Workbook
 import jxl.write.Label
@@ -56,13 +57,18 @@ class DaleelEngineUnitTests {
     fun `Yemeni operator detector identifies allocated prefixes and fixed wireless 101`() {
         assertEquals(YemenOperator.Y_TELECOM, YemenOperatorDetector.detect("٠٧٠١٢٣٤٥٦٧").operator)
         assertEquals(YemenOperator.SABAFON, YemenOperatorDetector.detect("0711234567").operator)
-        assertEquals(YemenOperator.SABAFON, YemenOperatorDetector.detect("+967721234567").operator)
+        val sabafon72 = YemenOperatorDetector.detect("+967721234567")
+        assertEquals(YemenOperator.SABAFON, sabafon72.operator)
+        assertEquals(YemenPrefixEvidence.ITU_NNP_2026, sabafon72.evidence)
         assertEquals(YemenOperator.YOU, YemenOperatorDetector.detect("0731234567").operator)
         assertEquals(YemenOperator.YEMEN_MOBILE, YemenOperatorDetector.detect("0771234567").operator)
-        assertEquals(YemenOperator.YEMEN_MOBILE, YemenOperatorDetector.detect("0781234567").operator)
+        val yemenMobile78 = YemenOperatorDetector.detect("0781234567")
+        assertEquals(YemenOperator.YEMEN_MOBILE, yemenMobile78.operator)
+        assertEquals(YemenPrefixEvidence.OPERATOR_ANNOUNCEMENT, yemenMobile78.evidence)
         val fixedWirelessLocal = YemenOperatorDetector.detect("0101234567")
         assertEquals(YemenOperator.TELEYEMEN_4G, fixedWirelessLocal.operator)
         val fixedWireless = YemenOperatorDetector.detect("101234567")
+        assertEquals(YemenPrefixEvidence.LOCAL_REPORT, fixedWireless.evidence)
         assertEquals(YemenOperator.TELEYEMEN_4G, fixedWireless.operator)
         assertEquals(YemenLineType.FIXED_WIRELESS_4G, fixedWireless.lineType)
         assertEquals(YemenOperator.PUBLIC_TELECOM_FIXED, YemenOperatorDetector.detect("01234567").operator)
