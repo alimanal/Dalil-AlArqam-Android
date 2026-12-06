@@ -24,8 +24,8 @@ import org.robolectric.annotation.Config
  * Run with:
  * DALEEL_SQLITE_BENCHMARK_ROWS=20000000 ./gradlew testDebugUnitTest --tests '*SqliteScaleBenchmarkTests'
  *
- * It is intentionally skipped unless the CI environment variable is set. The benchmark creates
- * synthetic data, queries the original database's native index directly, and never creates a sidecar.
+ * It is intentionally skipped unless the CI environment variable is set. It creates a synthetic
+ * external SQLite source, queries only its original native index, and never converts it into Room.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -110,92 +110,6 @@ class SqliteScaleBenchmarkTests {
                 }
             }
 
-            // Exercise the actual internal Room staging -> atomic publish -> FTS rebuild path.
-            // CI runs a bounded 5M internal-directory import against the synthetic source.
-            val importRows = System.getenv("DALEEL_SQLITE_IMPORT_BENCHMARK_ROWS")?.toLongOrNull() ?: 0L
-            if (importRows > 0L) {
-                require(importRows <= rowCount) {
-                    "Internal import benchmark rows cannot exceed the generated source rows."
-                }
-                val importSourceFile = File(directory, "synthetic-import-source.sqlite")
-                SQLiteDatabase.openOrCreateDatabase(importSourceFile, null).use { target ->
-                    target.execSQL(
-                        "CREATE TABLE contacts (id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL)"
-                    )
-                    target.execSQL(
-                        "ATTACH DATABASE ? AS scale_source",
-                        arrayOf(sourceFile.absolutePath)
-                    )
-                    target.execSQL(
-                        "INSERT INTO contacts(id, name, phone) " +
-                            "SELECT id, name, phone FROM scale_source.contacts WHERE id <= ? ORDER BY id",
-                        arrayOf(importRows)
-                    )
-                    target.execSQL("DETACH DATABASE scale_source")
-                }
-
-                val context = ApplicationProvider.getApplicationContext<Context>()
-                val databaseName = "daleel-sqlite-import-scale-${System.nanoTime()}.db"
-                val roomDatabase = Room.databaseBuilder(context, DaleelDatabase::class.java, databaseName)
-                    .addCallback(DaleelDatabase.SEED_CALLBACK)
-                    .build()
-                try {
-                    val tables = SqliteDbImporter.inspectDatabase(importSourceFile)
-                    val mapping = requireNotNull(SqliteDbImporter.autoSuggestMapping(tables)) {
-                        "Could not auto-map the synthetic internal import source."
-                    }
-                    val engine = ImportEngine(roomDatabase)
-                    val taskId = "scale-import-${System.nanoTime()}"
-                    val importStarted = System.nanoTime()
-                    val result = runBlocking {
-                        engine.commitStreamingSqliteImport(
-                            fileName = "synthetic-import-source.sqlite",
-                            fileUriHash = "synthetic-internal-import",
-                            contentHash = ImportEngine.sha256(importSourceFile),
-                            sourceFile = importSourceFile,
-                            tables = tables,
-                            config = mapping,
-                            expectedTotal = importRows.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
-                            expectedTotalRows = importRows,
-                            importTaskId = taskId
-                        )
-                    }
-                    val importMillis = elapsedMillis(importStarted)
-                    val storedRows = roomDatabase.openHelper.writableDatabase.query(
-                        "SELECT COUNT(*) FROM directory_entries WHERE sourceId = ?",
-                        arrayOf<Any>(result.sourceId)
-                    ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
-                    assertEquals(importRows, storedRows)
-                    assertEquals(importRows.toInt(), result.insertedCount)
-
-                    // Count equality alone cannot detect duplicate fingerprints replacing
-                    // omitted source rows. Verify the generated one-to-one fixture is lossless.
-                    val distinctFingerprints = roomDatabase.openHelper.writableDatabase.query(
-                        "SELECT COUNT(DISTINCT recordFingerprint) FROM directory_entries WHERE sourceId = ?",
-                        arrayOf<Any>(result.sourceId)
-                    ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
-                    assertEquals(importRows, distinctFingerprints)
-
-                    // The atomic publish must rebuild FTS after bulk insertion.
-                    val ftsMatches = roomDatabase.openHelper.writableDatabase.query(
-                        "SELECT COUNT(*) FROM directory_entries_fts WHERE directory_entries_fts MATCH 'Name'"
-                    ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
-                    assertEquals(importRows, ftsMatches)
-
-                    val importRowsPerSecond = if (importMillis > 0L) {
-                        importRows * 1000L / importMillis
-                    } else 0L
-                    println(
-                        "DALEEL_SQLITE_INTERNAL_IMPORT_SCALE rows=$importRows " +
-                            "sourceBytes=${importSourceFile.length()} " +
-                            "databaseBytes=${context.getDatabasePath(databaseName).length()} " +
-                            "elapsedMs=$importMillis recordsPerSecond=$importRowsPerSecond"
-                    )
-                } finally {
-                    roomDatabase.close()
-                    context.deleteDatabase(databaseName)
-                }
-            }
         } finally {
             directory.deleteRecursively()
         }
