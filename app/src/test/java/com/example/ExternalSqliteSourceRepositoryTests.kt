@@ -1,6 +1,8 @@
 package com.example
 
 import com.example.domain.importer.ExternalSqliteSourceRepository
+import com.example.domain.importer.SqliteMappingConfig
+import com.example.domain.importer.SqliteJoinMode
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
@@ -200,6 +202,82 @@ class ExternalSqliteSourceRepositoryTests {
                 assertEquals(1, results.size)
                 assertEquals("محمد", results.single().name)
                 assertEquals(1L, results.single().occurrences)
+            } finally {
+                room.close()
+            }
+        } finally {
+            sourceFile.delete()
+        }
+    }
+
+
+    @Test
+    fun storesMultipleLogicalMappingsForOneExternalDatabaseFile() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val sourceFile = File(context.cacheDir, "external-multi-table-mappings.db")
+        sourceFile.delete()
+        try {
+            SQLiteDatabase.openOrCreateDatabase(sourceFile, null).use { db ->
+                db.execSQL("CREATE TABLE people(person_id INTEGER PRIMARY KEY, display_name TEXT NOT NULL)")
+                db.execSQL("CREATE TABLE numbers(number_id INTEGER PRIMARY KEY, person_ref INTEGER NOT NULL, phone TEXT NOT NULL)")
+                db.execSQL("CREATE INDEX idx_numbers_phone ON numbers(phone)")
+                db.execSQL("CREATE INDEX idx_numbers_person_ref ON numbers(person_ref)")
+                db.execSQL("CREATE INDEX idx_people_person_id ON people(person_id)")
+                db.execSQL("INSERT INTO people(person_id, display_name) VALUES(1, 'محمد')")
+                db.execSQL("INSERT INTO numbers(number_id, person_ref, phone) VALUES(1, 1, '777123')")
+            }
+            val originalSize = sourceFile.length()
+            val room = Room.inMemoryDatabaseBuilder(context, DaleelDatabase::class.java)
+                .addCallback(DaleelDatabase.SEED_CALLBACK)
+                .build()
+            try {
+                val sourceId = room.externalSqliteSourceDao().insert(
+                    ExternalSqliteSourceEntity(
+                        displayName = "قاعدة متعددة الجداول",
+                        filePath = sourceFile.absolutePath,
+                        contentHash = "multi-table-mapping-test",
+                        fileSizeBytes = originalSize,
+                        tableName = "people",
+                        nameColumn = "display_name",
+                        phoneColumn = "phone"
+                    )
+                )
+                val repository = ExternalSqliteSourceRepository(
+                    context.contentResolver,
+                    room,
+                    context,
+                    File(context.cacheDir, "external-multi-table-mapping-store").apply { mkdirs() }
+                )
+                val mappingId = repository.saveMappingConfig(
+                    sourceId,
+                    SqliteMappingConfig(
+                        joinMode = SqliteJoinMode.ONE_TO_MANY,
+                        namesTable = "people",
+                        nameColumn = "display_name",
+                        namesJoinKeyColumn = "person_id",
+                        phonesTable = "numbers",
+                        phoneColumns = listOf("phone"),
+                        phonesJoinKeyColumn = "person_ref"
+                    )
+                )
+                val mappings = repository.getMappingConfigs(sourceId)
+                assertEquals(true, mappingId > 0L)
+                assertEquals(1, mappings.size)
+                assertEquals(SqliteJoinMode.ONE_TO_MANY, mappings.single().joinMode)
+                assertEquals("people", mappings.single().namesTable)
+                assertEquals("numbers", mappings.single().phonesTable)
+                assertEquals(listOf("phone"), mappings.single().phoneColumns)
+                assertEquals(originalSize, sourceFile.length())
+                assertEquals(listOf("people", "numbers"), SQLiteDatabase.openDatabase(
+                    sourceFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY
+                ).use { db ->
+                    db.rawQuery(
+                        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('people','numbers') ORDER BY name",
+                        null
+                    ).use { cursor ->
+                        buildList { while (cursor.moveToNext()) add(cursor.getString(0)) }
+                    }
+                })
             } finally {
                 room.close()
             }
