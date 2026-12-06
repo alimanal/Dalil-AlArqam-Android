@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.domain.importer.ExcelRowPhoneDeduplicator
 import com.example.domain.importer.ColumnDetector
 import com.example.domain.importer.ImportWorker
 import com.example.domain.importer.ImportSourceType
@@ -342,6 +343,22 @@ class DaleelEngineUnitTests {
         assertEquals(0L, ImportWorker.resolveExpectedTotalRows(-1L))
         assertEquals(0L, ImportWorker.resolveExpectedTotalRows(0L))
         assertEquals(123L, ImportWorker.resolveExpectedTotalRows(123L))
+    }
+
+    @Test
+    fun `excel row removes only repeated valid Yemeni numbers and preserves original cells`() {
+        val raw = listOf(
+            " 0777123456 ",
+            "00967 777 123 456",
+            "711222333",
+            "+966501234567",
+            "1234"
+        )
+        val kept = ExcelRowPhoneDeduplicator.keepDistinctValidYemeniNumbers(raw)
+        assertEquals(
+            listOf(" 0777123456 ", "711222333", "+966501234567", "1234"),
+            kept
+        )
     }
 
 }
