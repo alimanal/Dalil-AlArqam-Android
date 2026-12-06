@@ -44,6 +44,7 @@ import com.example.data.db.model.CallerLookupResult
 import com.example.domain.normalization.YemenOperatorDetector
 import com.example.domain.normalization.YemenLineType
 import com.example.ui.theme.DaleelTheme
+import com.example.ui.components.YemenOperatorLogo
 
 class CallerLockScreenActivity : ComponentActivity() {
 
@@ -151,16 +152,7 @@ class CallerLockScreenActivity : ComponentActivity() {
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            val mark = when (operatorIdentity.operator) {
-                                                com.example.domain.normalization.YemenOperator.Y_TELECOM -> "Y"
-                                                com.example.domain.normalization.YemenOperator.SABAFON -> "S"
-                                                com.example.domain.normalization.YemenOperator.YOU -> "YOU"
-                                                com.example.domain.normalization.YemenOperator.YEMEN_MOBILE -> "YM"
-                                                com.example.domain.normalization.YemenOperator.TELEYEMEN_4G -> "4G"
-                                                com.example.domain.normalization.YemenOperator.PUBLIC_TELECOM_FIXED -> "PTC"
-                                                com.example.domain.normalization.YemenOperator.UNKNOWN -> "?"
-                                            }
-                                            Text(mark, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
+                                            YemenOperatorLogo(operatorIdentity.operator)
                                             Text(
                                                 text = "${operatorIdentity.operator.arabicName} • حسب بادئة الرقم",
                                                 style = MaterialTheme.typography.labelMedium,
