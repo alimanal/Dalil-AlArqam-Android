@@ -11,7 +11,12 @@ import androidx.room.PrimaryKey
     foreignKeys = [
         ForeignKey(entity = ImportSourceEntity::class, parentColumns = ["id"], childColumns = ["sourceId"], onDelete = ForeignKey.CASCADE)
     ],
-    indices = [Index(value = ["normalizedName"]), Index(value = ["condensedName"]), Index(value = ["sourceId"])]
+    indices = [
+        Index(value = ["sourceId", "rawName"], unique = true),
+        Index(value = ["normalizedName"]),
+        Index(value = ["condensedName"]),
+        Index(value = ["sourceId"])
+    ]
 )
 data class InternalDirectoryNameOnlyEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
