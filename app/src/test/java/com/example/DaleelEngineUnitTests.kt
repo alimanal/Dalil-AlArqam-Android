@@ -67,6 +67,10 @@ class DaleelEngineUnitTests {
         assertEquals(YemenPrefixEvidence.OPERATOR_ANNOUNCEMENT, yemenMobile78.evidence)
         val fixedWirelessLocal = YemenOperatorDetector.detect("0101234567")
         assertEquals(YemenOperator.TELEYEMEN_4G, fixedWirelessLocal.operator)
+        assertEquals(
+            YemenOperator.TELEYEMEN_4G,
+            YemenOperatorDetector.detect("101182283").operator
+        )
         val fixedWireless = YemenOperatorDetector.detect("101234567")
         assertEquals(YemenPrefixEvidence.LOCAL_REPORT, fixedWireless.evidence)
         assertEquals(YemenOperator.TELEYEMEN_4G, fixedWireless.operator)
