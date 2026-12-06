@@ -155,25 +155,48 @@ object PhoneNormalizer {
         if (!defaultRegion.equals("YE", ignoreCase = true) && !digitsOnly.startsWith("967")) {
             return null
         }
-        val national = when {
-            digitsOnly.startsWith("967") && digitsOnly.length == 12 -> digitsOnly.substring(3)
-            digitsOnly.startsWith("0") && digitsOnly.length == 10 -> digitsOnly.substring(1)
-            digitsOnly.length == 9 -> digitsOnly
-            digitsOnly.length == 8 && YEMEN_LANDLINE_PREFIXES.contains(digitsOnly.substring(0, 2)) ->
-                digitsOnly.substring(1)
-            else -> null
-        } ?: return null
 
-        val isYemeniMobile = national.length == 9 && YEMEN_MOBILE_PREFIXES.contains(national.substring(0, 2))
-        val isYemeniLandline = national.length == 7 && national.first() in '1'..'7'
-        if (!isYemeniMobile && !isYemeniLandline) {
-            return null
+        // First resolve the national significant number (NSN), removing only a
+        // recognized Yemen country code or domestic trunk prefix.
+        val nsn = when {
+            digitsOnly.startsWith("967") && digitsOnly.length in 10..12 ->
+                digitsOnly.substring(3)
+            digitsOnly.startsWith("0") && digitsOnly.length in 8..10 ->
+                digitsOnly.substring(1)
+            digitsOnly.length in 7..9 -> digitsOnly
+            else -> return null
         }
+
+        // Mobile ranges in the latest ITU Yemen NNP notice (20 Sep 2026).
+        val isYemeniMobile = nsn.length == 9 &&
+            YEMEN_MOBILE_PREFIXES.contains(nsn.substring(0, 2))
+        if (isYemeniMobile) {
+            return NormalizedPhoneResult(
+                rawPhone = raw,
+                normalizedPhone = "+967$nsn",
+                nationalDigits = nsn,
+                countryCode = "YE",
+                isYemeni = true,
+                isInternational = false,
+                isValid = true,
+                hasPhone = true,
+                validationStatus = PhoneValidationStatus.VALID
+            )
+        }
+
+        // Fixed services: NSN is normally 7 digits; Sana'a includes an 8-digit
+        // range beginning 175. Do not apply mobile length/prefix rules to fixed lines.
+        val isYemeniFixed = when {
+            nsn.length == 7 -> nsn.firstOrNull() in '1'..'7'
+            nsn.length == 8 -> nsn.startsWith("175")
+            else -> false
+        }
+        if (!isYemeniFixed) return null
 
         return NormalizedPhoneResult(
             rawPhone = raw,
-            normalizedPhone = "+967$national",
-            nationalDigits = national,
+            normalizedPhone = "+967$nsn",
+            nationalDigits = nsn,
             countryCode = "YE",
             isYemeni = true,
             isInternational = false,
