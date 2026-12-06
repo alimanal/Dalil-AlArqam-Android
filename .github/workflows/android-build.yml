@@ -53,6 +53,10 @@ jobs:
           download_logo "you.jpg" "operator_you.jpg"
           download_logo "YMM.jpg" "operator_yemen_mobile.jpg"
           download_logo "YHU.jpg" "operator_y.jpg"
+          if ! curl --fail --silent --show-error --location --retry 3 --connect-timeout 20 "https://cdn.shopify.com/s/files/1/0922/5594/5046/files/thuraya_logo.png?v=1750150926" --output "$target/operator_thuraya.png"; then
+            echo "::warning::Could not fetch Thuraya brand logo; the in-app text fallback will be used."
+            rm -f "$target/operator_thuraya.png"
+          fi
           echo "Bundled official partner logo assets when available."
 
       - name: Set up Java 17
