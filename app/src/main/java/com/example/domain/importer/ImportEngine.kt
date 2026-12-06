@@ -30,7 +30,8 @@ class ImportEngine(
 
     fun extractCandidatesFromSheets(
         sheets: List<ParsedSheetTable>,
-        mappings: List<SheetColumnMapping>
+        mappings: List<SheetColumnMapping>,
+        defaultRegion: String = "YE"
     ): List<ParsedContactCandidate> {
         val mappingByName = mappings.associateBy { it.sheetOrTableName }
         val candidates = ArrayList<ParsedContactCandidate>()
@@ -55,11 +56,22 @@ class ImportEngine(
                 val rowNum = idx + (if (map.hasHeaderRow) 2 else 1)
                 val rawName = map.nameColumnIndex?.let { row.getOrNull(it)?.trim() }.orEmpty()
 
+                // A contact export may spread one person's numbers over many columns.
+                // Preserve each cell's original text, but collapse repeated valid Yemeni
+                // numbers within this row using the canonical normalized identity.
+                val seenValidYemeniNumbers = HashSet<String>()
                 val phoneValues = map.phoneColumnIndices.mapNotNull { colIdx ->
-                    val rawPhone = row.getOrNull(colIdx)?.trim().orEmpty()
-                    if (rawPhone.isNotEmpty()) {
-                        val colHeader = sheet.headers.getOrNull(colIdx) ?: "عمود ${colIdx + 1}"
-                        colHeader to rawPhone
+                    val rawPhone = row.getOrNull(colIdx).orEmpty()
+                    if (rawPhone.isNotBlank()) {
+                        val normalized = PhoneNormalizer.normalize(rawPhone, defaultRegion)
+                        val isRepeatedValidYemeni = normalized.isYemeni && normalized.isValid &&
+                            !seenValidYemeniNumbers.add(normalized.normalizedPhone)
+                        if (isRepeatedValidYemeni) {
+                            null
+                        } else {
+                            val colHeader = sheet.headers.getOrNull(colIdx) ?: "عمود ${colIdx + 1}"
+                            colHeader to rawPhone
+                        }
                     } else null
                 }
 
@@ -217,7 +229,7 @@ class ImportEngine(
                         rawName = candidate.rawName,
                         normalizedName = normName,
                         condensedName = condensedName,
-                        rawPhone = phoneRes.rawPhone,
+                        rawPhone = candidate.rawPhone,
                         normalizedPhone = phoneRes.normalizedPhone,
                         nationalDigits = phoneRes.nationalDigits,
                         countryCode = phoneRes.countryCode,
