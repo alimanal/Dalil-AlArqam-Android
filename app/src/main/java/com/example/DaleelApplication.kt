@@ -53,7 +53,7 @@ class AppContainer(
 
     val searchEngine: SearchEngine by lazy {
         val db = databaseManager.getDatabase()
-        SearchEngine(db.directoryDao(), db.exceptionDao(), externalSqliteSources)
+        SearchEngine(db.directoryDao(), db.exceptionDao(), externalSqliteSources, db.internalDirectoryDao())
     }
 
     val importEngine: ImportEngine by lazy {
