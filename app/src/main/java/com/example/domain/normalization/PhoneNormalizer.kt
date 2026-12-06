@@ -28,7 +28,7 @@ data class NormalizedPhoneResult(
 object PhoneNormalizer {
 
     private val phoneUtil: PhoneNumberUtil by lazy { PhoneNumberUtil.getInstance() }
-    private val YEMEN_MOBILE_PREFIXES = setOf("70", "71", "73", "77", "78", "79")
+    private val YEMEN_MOBILE_PREFIXES = setOf("70", "71", "72", "73", "77")
     private val YEMEN_LANDLINE_PREFIXES = setOf("01", "02", "03", "04", "05", "06", "07")
     private val STRIP_FORMATTING_REGEX = Regex("[\\s\\p{Z}\\-‐‑‒–—―()./\\u200E\\u200F\\u202A-\\u202E]")
 
