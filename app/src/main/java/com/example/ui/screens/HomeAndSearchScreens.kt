@@ -705,7 +705,7 @@ private fun ExternalNameSearchCard(match: com.example.domain.search.ExternalName
                 fontWeight = FontWeight.Bold
             )
             if (match.phone.isNotBlank()) {
-                OperatorLogoForNumber(match.phone)
+                YemenOperatorLogoForNumber(match.phone)
                 Text(
                     match.phone,
                     style = MaterialTheme.typography.bodyLarge,
@@ -901,13 +901,14 @@ private fun IndividualSearchCard(
 
 
 @Composable
-private fun OperatorLogoForNumber(rawNumber: String) {
+internal fun YemenOperatorLogoForNumber(rawNumber: String) {
     val identity = remember(rawNumber) {
         YemenOperatorDetector.detect(rawNumber)
             .takeIf { it.lineType != YemenLineType.UNKNOWN }
     } ?: return
 
     Row(
+        modifier = Modifier.testTag("operator_logo_for_number"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp)
     ) {
