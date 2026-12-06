@@ -59,9 +59,9 @@ class ExternalSqliteSourceRepository(
         tableName: String,
         nameColumn: String,
         phoneColumn: String,
-        phoneColumns: List<String> = listOf(phoneColumn),
         passphrase: String? = null,
-        rememberPassphraseForBackground: Boolean = false
+        rememberPassphraseForBackground: Boolean = false,
+        phoneColumns: List<String> = listOf(phoneColumn)
     ): Registration {
         val staged = store.stage(uri)
         return registerStagedFile(
