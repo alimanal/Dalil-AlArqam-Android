@@ -413,6 +413,13 @@ class ExternalSqliteSourceRepositoryTests {
                 assertEquals("READY", prepared.indexingState)
                 assertEquals("NO_NATIVE_INDEX", prepared.nameIndexState)
 
+                repository.refreshSourceStatistics(sourceId)
+                val withStats = room.externalSqliteSourceDao().getById(sourceId)!!
+                assertEquals("READY", withStats.statisticsState)
+                assertEquals(1L, withStats.sourceRowCount)
+                assertEquals(1L, withStats.nonEmptyNameCount)
+                assertEquals(1L, withStats.nonEmptyPhoneCount)
+
                 val phoneMatches = repository.lookupEnabledExactPhone(listOf("777123456"))
                 assertEquals(1, phoneMatches.size)
                 assertEquals("محمد", phoneMatches.single().name)

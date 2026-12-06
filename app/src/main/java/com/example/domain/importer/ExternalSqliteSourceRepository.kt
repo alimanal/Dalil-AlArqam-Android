@@ -688,6 +688,27 @@ class ExternalSqliteSourceRepository(
 
     private fun indexWorkName(sourceId: Long): String = "external-sqlite-index-$sourceId"
 
+    /**
+     * Recovers registered sources left in the initial PENDING state by older app builds.
+     * It validates native indexes without scanning, then calculates one-time exact statistics
+     * only for sources that have never completed that aggregate.
+     */
+    suspend fun refreshPendingSources() = withContext(Dispatchers.IO) {
+        dao.getAll().forEach { source ->
+            currentCoroutineContext().ensureActive()
+            if (!File(source.filePath).isFile) return@forEach
+            val needsPreparation = source.indexingState == "NOT_REQUIRED" ||
+                source.nameIndexState == "PENDING"
+            val needsStatistics = source.statisticsState == "PENDING" ||
+                source.statisticsState == "CALCULATING"
+            if (!needsPreparation && !needsStatistics) return@forEach
+            runCatching {
+                if (needsPreparation) prepareSource(source.id)
+                if (needsStatistics) refreshSourceStatistics(source.id)
+            }
+        }
+    }
+
     /** Calculates cached source counts asynchronously while keeping the source read-only. */
     suspend fun refreshSourceStatistics(sourceId: Long) {
         val source = dao.getById(sourceId) ?: throw IllegalArgumentException("مصدر قاعدة البيانات غير موجود.")

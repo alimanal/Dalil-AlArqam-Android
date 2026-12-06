@@ -19,6 +19,9 @@ interface ExternalSqliteSourceDao {
     @Query("SELECT * FROM external_sqlite_sources ORDER BY createdAt DESC")
     fun observeAll(): Flow<List<ExternalSqliteSourceEntity>>
 
+    @Query("SELECT * FROM external_sqlite_sources ORDER BY createdAt DESC")
+    suspend fun getAll(): List<ExternalSqliteSourceEntity>
+
     @Query("SELECT * FROM external_sqlite_sources WHERE enabled = 1 ORDER BY createdAt DESC")
     suspend fun getEnabled(): List<ExternalSqliteSourceEntity>
 

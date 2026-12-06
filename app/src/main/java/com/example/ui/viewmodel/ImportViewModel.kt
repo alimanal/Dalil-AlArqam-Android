@@ -183,6 +183,11 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     )
 
     init {
+        // Recover older external sources whose metadata/statistics were left PENDING by
+        // previous builds. This runs off the UI thread and does not create indexes or alter DBs.
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { app.container.externalSqliteSources.refreshPendingSources() }
+        }
         // WorkInfo does not expose inputData. The local journal maps its UUID to staged input
         // metadata and the encrypted one-time secret handle after process recreation.
         viewModelScope.launch(Dispatchers.IO) {
