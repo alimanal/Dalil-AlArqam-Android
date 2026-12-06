@@ -3,6 +3,8 @@ package com.example
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.DrawerValue
@@ -99,6 +102,7 @@ import com.example.ui.screens.ManageDatabaseScreen
 import com.example.ui.screens.ManageSourcesScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SearchScreenMode
+import com.example.ui.screens.SmsArchiveScreen
 import com.example.ui.screens.SecuritySettingsScreen
 import com.example.ui.theme.DaleelTheme
 import com.example.security.AppUserRole
@@ -107,6 +111,8 @@ import com.example.security.UserAccountManager
 import com.example.ui.viewmodel.BackupViewModel
 import com.example.ui.viewmodel.DaleelViewModel
 import com.example.ui.viewmodel.ImportViewModel
+import com.example.ui.viewmodel.SmsArchiveViewModel
+import com.example.ui.viewmodel.SmsColumnRole
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 
@@ -141,9 +147,13 @@ fun DaleelRootApp(
     initialLookupPhone: String? = null,
     mainVm: DaleelViewModel = viewModel(),
     importVm: ImportViewModel = viewModel(),
-    backupVm: BackupViewModel = viewModel()
+    backupVm: BackupViewModel = viewModel(),
+    smsVm: SmsArchiveViewModel = viewModel()
 ) {
     val context = LocalContext.current
+    val smsExcelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(smsVm::inspectImport)
+    }
     val securityState by mainVm.securityState.collectAsStateWithLifecycle()
     val accountManager = (context.applicationContext as DaleelApplication).container.userAccounts
     val session by accountManager.session.collectAsStateWithLifecycle()
@@ -222,6 +232,7 @@ fun DaleelRootApp(
                 DrawerNavItem("البحث بالاسم", Icons.Filled.Search, AppRoute.SearchByName, "nav_search_name", "ابدأ"),
                 DrawerNavItem("البحث بالرقم", Icons.Filled.Search, AppRoute.SearchByPhone, "nav_search_phone", "ابدأ"),
                 DrawerNavItem("استيراد Excel وCSV", Icons.Filled.TableChart, AppRoute.ImportSpreadsheet, "nav_import_sheet", "إضافة البيانات"),
+                DrawerNavItem("أرشيف رسائل SMS", Icons.Filled.Sms, AppRoute.SmsArchives, "nav_sms_archive", "الرسائل"),
                 DrawerNavItem("استيراد قاعدة SQLite", Icons.Filled.Dataset, AppRoute.ImportDatabase, "nav_import_db", "إضافة البيانات"),
                 DrawerNavItem("إدارة الدليل", Icons.Filled.Storage, AppRoute.ManageDatabase(0), "nav_manage_db", "إدارة الدليل"),
                 DrawerNavItem("المصادر المستوردة", Icons.Filled.FolderOpen, AppRoute.ManageSources, "nav_sources", "إدارة الدليل"),
@@ -240,6 +251,7 @@ fun DaleelRootApp(
             currentDestination?.hasRoute<AppRoute.SearchByPhone>() == true -> "البحث بالرقم"
             currentDestination?.hasRoute<AppRoute.Search>() == true -> "البحث"
             currentDestination?.hasRoute<AppRoute.ImportSpreadsheet>() == true -> "استيراد الجداول"
+            currentDestination?.hasRoute<AppRoute.SmsArchives>() == true -> "أرشيف رسائل SMS"
             currentDestination?.hasRoute<AppRoute.ImportDatabase>() == true -> "استيراد SQLite"
             currentDestination?.hasRoute<AppRoute.ManageDatabase>() == true -> "إدارة قاعدة البيانات"
             currentDestination?.hasRoute<AppRoute.ManageSources>() == true -> "الملفات المستوردة"
@@ -288,7 +300,8 @@ fun DaleelRootApp(
                         val visibleItems = if (isOwner) drawerSections else drawerSections.filter {
                             it.route == AppRoute.Home || it.route == AppRoute.Search ||
                                 it.route == AppRoute.SearchByName || it.route == AppRoute.SearchByPhone ||
-                                it.route == AppRoute.BackupRestore || it.route == AppRoute.AppInfo
+                                it.route == AppRoute.BackupRestore || it.route == AppRoute.AppInfo ||
+                                it.route == AppRoute.SmsArchives
                         }
                         visibleItems.groupBy { it.section }.forEach { (section, sectionItems) ->
                             Text(
@@ -307,6 +320,7 @@ fun DaleelRootApp(
                                         "nav_search" -> currentDestination?.hasRoute<AppRoute.Search>() == true
                                         "nav_search_name" -> currentDestination?.hasRoute<AppRoute.SearchByName>() == true
                                         "nav_search_phone" -> currentDestination?.hasRoute<AppRoute.SearchByPhone>() == true
+                                        "nav_sms_archive" -> currentDestination?.hasRoute<AppRoute.SmsArchives>() == true
                                         else -> false
                                     },
                                     onClick = {
@@ -532,6 +546,44 @@ fun DaleelRootApp(
                                     },
                                     onCancelImport = { importVm.cancelActiveImport() },
                                     onReset = { importVm.resetSpreadsheetImport() }
+                                )
+                            }
+
+                            composable<AppRoute.SmsArchives> {
+                                val smsState by smsVm.state.collectAsStateWithLifecycle()
+                                SmsArchiveScreen(
+                                    state = smsState,
+                                    isOwner = isOwner,
+                                    onCreateArchive = { name ->
+                                        pendingPinAction = PendingPinAction(
+                                            title = "تأكيد إنشاء أرشيف رسائل",
+                                            subtitle = "أدخل رمز المالك لإنشاء أرشيف هاتف جديد"
+                                        ) { smsVm.createArchive(name) }
+                                    },
+                                    onDeleteArchive = { id ->
+                                        pendingPinAction = PendingPinAction(
+                                            title = "تأكيد حذف أرشيف الرسائل",
+                                            subtitle = "أدخل رمز المالك لحذف الأرشيف وجميع محادثاته"
+                                        ) { smsVm.deleteArchive(id) }
+                                    },
+                                    onSelectArchive = { smsVm.selectArchive(it) },
+                                    onPickExcel = {
+                                        if (isOwner) smsExcelPicker.launch(
+                                            arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                                        )
+                                    },
+                                    onStartImport = {
+                                        pendingPinAction = PendingPinAction(
+                                            title = "تأكيد استيراد رسائل SMS",
+                                            subtitle = "أدخل رمز المالك لحفظ الرسائل في الأرشيف المحدد"
+                                        ) { smsVm.startImport() }
+                                    },
+                                    onUpdateColumn = { sheet, role, index -> smsVm.updateSheetColumn(sheet, role, index) },
+                                    onIncludeSheet = { sheet, include -> smsVm.setSheetIncluded(sheet, include) },
+                                    onSearchPhone = { smsVm.searchPhone(it) },
+                                    onOpenConversation = { smsVm.openConversation(it) },
+                                    onCloseConversation = { smsVm.closeConversation() },
+                                    onBackToArchives = { smsVm.clearSelectedArchive() }
                                 )
                             }
 

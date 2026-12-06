@@ -198,9 +198,9 @@ class SmsArchiveImportWorker(
                         )
                     }
                 }
-                Result.retry()
+                return Result.retry()
             } else {
-                Result.failure(workDataOf(KEY_ERROR to (error.message ?: "فشل استيراد أرشيف الرسائل.")))
+                return Result.failure(workDataOf(KEY_ERROR to (error.message ?: "فشل استيراد أرشيف الرسائل.")))
             }
         }
     }

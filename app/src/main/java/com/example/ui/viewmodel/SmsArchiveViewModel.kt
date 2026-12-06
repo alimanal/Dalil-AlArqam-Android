@@ -1,0 +1,485 @@
+package com.example.ui.viewmodel
+
+import android.app.Application
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.LiveData
+import androidx.lifecycle.Observer
+import androidx.lifecycle.viewModelScope
+import androidx.work.BackoffPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.workDataOf
+import com.example.DaleelApplication
+import com.example.data.db.dao.SmsArchiveOverview
+import com.example.data.db.dao.SmsConversationSummary
+import com.example.data.db.entity.SmsArchiveFileEntity
+import com.example.data.db.entity.SmsMessageEntity
+import com.example.domain.normalization.PhoneNormalizer
+import com.example.domain.sms.SmsArchiveImportTask
+import com.example.domain.sms.SmsArchiveImportTaskJournal
+import com.example.domain.sms.SmsArchiveImportWorker
+import com.example.domain.sms.SmsColumnDetector
+import com.example.domain.sms.SmsSheetImportMapping
+import com.example.domain.sms.SmsXlsxStreamingReader
+import com.example.security.OwnerPermission
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.io.FileOutputStream
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+
+enum class SmsColumnRole { SENDER, RECEIVER, BODY, DATE, TIME }
+
+data class SmsSheetMappingDraft(
+    val sheetName: String,
+    val headers: List<String>,
+    val include: Boolean,
+    val hasHeaderRow: Boolean,
+    val headerRowNumber: Long,
+    val senderColumn: Int?,
+    val receiverColumn: Int?,
+    val bodyColumn: Int?,
+    val dateColumn: Int?,
+    val timeColumn: Int?
+) {
+    val isComplete: Boolean
+        get() = senderColumn != null && receiverColumn != null && bodyColumn != null && dateColumn != null &&
+            listOfNotNull(senderColumn, receiverColumn, bodyColumn, dateColumn, timeColumn).distinct().size ==
+            listOfNotNull(senderColumn, receiverColumn, bodyColumn, dateColumn, timeColumn).size
+
+    fun toSerializable(): SmsSheetImportMapping? {
+        if (!include || !isComplete) return null
+        return SmsSheetImportMapping(
+            sheetName = sheetName,
+            senderColumn = senderColumn!!,
+            receiverColumn = receiverColumn!!,
+            bodyColumn = bodyColumn!!,
+            dateColumn = dateColumn!!,
+            timeColumn = timeColumn,
+            hasHeaderRow = hasHeaderRow,
+            headerRowNumber = headerRowNumber
+        )
+    }
+
+    fun withColumn(role: SmsColumnRole, index: Int?): SmsSheetMappingDraft = when (role) {
+        SmsColumnRole.SENDER -> copy(senderColumn = index)
+        SmsColumnRole.RECEIVER -> copy(receiverColumn = index)
+        SmsColumnRole.BODY -> copy(bodyColumn = index)
+        SmsColumnRole.DATE -> copy(dateColumn = index)
+        SmsColumnRole.TIME -> copy(timeColumn = index)
+    }
+}
+
+data class SmsArchiveImportPreview(
+    val fileName: String,
+    val stagedFilePath: String,
+    val contentHash: String,
+    val sheets: List<SmsSheetMappingDraft>
+)
+
+data class SmsArchiveUiState(
+    val archives: List<SmsArchiveOverview> = emptyList(),
+    val selectedArchiveId: Long? = null,
+    val selectedArchiveName: String? = null,
+    val files: List<SmsArchiveFileEntity> = emptyList(),
+    val preview: SmsArchiveImportPreview? = null,
+    val isInspectingFile: Boolean = false,
+    val isImporting: Boolean = false,
+    val importProgressDone: Long = 0,
+    val importProgressTotal: Long = 0,
+    val importStage: String? = null,
+    val searchPhone: String = "",
+    val normalizedLookupPhone: String = "",
+    val conversations: List<SmsConversationSummary> = emptyList(),
+    val selectedPeerPhone: String? = null,
+    val selectedPeerNames: List<String> = emptyList(),
+    val messages: List<SmsMessageEntity> = emptyList(),
+    val isSearching: Boolean = false,
+    val errorMessage: String? = null,
+    val infoMessage: String? = null
+)
+
+class SmsArchiveViewModel(application: Application) : AndroidViewModel(application) {
+    private val app = application as DaleelApplication
+    private val repository = app.container.smsArchives
+    private val userAccounts = app.container.userAccounts
+    private val workManager = WorkManager.getInstance(app)
+    private val journal = SmsArchiveImportTaskJournal(app)
+    private val _state = MutableStateFlow(SmsArchiveUiState())
+    val state: StateFlow<SmsArchiveUiState> = _state.asStateFlow()
+
+    private var filesJob: Job? = null
+    private var activeWorkLiveData: LiveData<WorkInfo?>? = null
+    private var activeWorkObserver: Observer<WorkInfo?>? = null
+
+    init {
+        viewModelScope.launch {
+            repository.observeArchives().collect { archives ->
+                _state.update { it.copy(archives = archives) }
+            }
+        }
+    }
+
+    fun selectArchive(archiveId: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val archive = repository.getArchive(archiveId) ?: return@launch
+            _state.update {
+                it.copy(
+                    selectedArchiveId = archiveId,
+                    selectedArchiveName = archive.name,
+                    files = emptyList(),
+                    conversations = emptyList(),
+                    messages = emptyList(),
+                    selectedPeerPhone = null,
+                    errorMessage = null,
+                    infoMessage = null
+                )
+            }
+            filesJob?.cancel()
+            filesJob = viewModelScope.launch {
+                repository.observeFiles(archiveId).collect { files ->
+                    _state.update { current ->
+                        if (current.selectedArchiveId == archiveId) current.copy(files = files) else current
+                    }
+                }
+            }
+        }
+    }
+
+    fun createArchive(name: String) {
+        if (!userAccounts.isAllowed(OwnerPermission.IMPORT_DATA)) {
+            _state.update { it.copy(errorMessage = "إنشاء الأرشيف متاح للمالك فقط.") }
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repository.createArchive(name) }
+                .onSuccess { id ->
+                    selectArchive(id)
+                    _state.update { it.copy(infoMessage = "تم إنشاء أرشيف مستقل باسم \${name.trim()}") }
+                }
+                .onFailure { error -> _state.update { it.copy(errorMessage = error.message ?: "تعذر إنشاء الأرشيف.") } }
+        }
+    }
+
+    fun deleteArchive(archiveId: Long) {
+        if (!userAccounts.isAllowed(OwnerPermission.IMPORT_DATA)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repository.deleteArchive(archiveId) }
+                .onSuccess {
+                    if (_state.value.selectedArchiveId == archiveId) {
+                        filesJob?.cancel()
+                        _state.update {
+                            it.copy(
+                                selectedArchiveId = null,
+                                selectedArchiveName = null,
+                                files = emptyList(),
+                                conversations = emptyList(),
+                                messages = emptyList(),
+                                selectedPeerPhone = null
+                            )
+                        }
+                    }
+                    _state.update { it.copy(infoMessage = "تم حذف الأرشيف ورسائله وملفاته المسجلة.") }
+                }
+                .onFailure { error -> _state.update { it.copy(errorMessage = error.message ?: "تعذر حذف الأرشيف.") } }
+        }
+    }
+
+    fun inspectImport(uri: Uri) {
+        if (!userAccounts.isAllowed(OwnerPermission.IMPORT_DATA)) {
+            _state.update { it.copy(errorMessage = "استيراد أرشيف الرسائل متاح للمالك فقط.") }
+            return
+        }
+        val archiveId = _state.value.selectedArchiveId
+        if (archiveId == null) {
+            _state.update { it.copy(errorMessage = "أنشئ أرشيفاً أو اختر أرشيفاً أولاً.") }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(isInspectingFile = true, errorMessage = null, infoMessage = null, preview = null) }
+            try {
+                val preview = withContext(Dispatchers.IO) {
+                    val name = queryDisplayName(uri) ?: "sms-export.xlsx"
+                    require(name.endsWith(".xlsx", ignoreCase = true)) {
+                        "صيغة الاستيراد المتدفقة الحالية هي XLSX. احفظ ملف Excel بصيغة .xlsx ثم أعد اختياره."
+                    }
+                    val stagingDirectory = File(app.filesDir, "sms-archive-staging").apply { mkdirs() }
+                    val staged = File(stagingDirectory, "\${UUID.randomUUID()}-\${safeFileName(name)}")
+                    app.contentResolver.openInputStream(uri)?.use { input ->
+                        FileOutputStream(staged).use { output -> input.copyTo(output, 64 * 1024) }
+                    } ?: throw IllegalArgumentException("تعذر فتح ملف Excel المحدد.")
+                    val hash = sha256(staged)
+                    val drafts = SmsXlsxStreamingReader(staged, app.cacheDir).use { reader ->
+                        val result = ArrayList<SmsSheetMappingDraft>()
+                        for (sheet in reader.sheets()) {
+                            val sample = reader.readSampleRows(sheet, 40)
+                            val detected = SmsColumnDetector.detect(sample)
+                            val auto = detected.mapping
+                            result += SmsSheetMappingDraft(
+                                sheetName = sheet.name,
+                                headers = detected.headers,
+                                include = sample.isNotEmpty(),
+                                hasHeaderRow = detected.hasHeaderRow,
+                                headerRowNumber = sample.firstOrNull()?.rowNumber ?: 1L,
+                                senderColumn = auto?.senderColumn,
+                                receiverColumn = auto?.receiverColumn,
+                                bodyColumn = auto?.bodyColumn,
+                                dateColumn = auto?.dateColumn,
+                                timeColumn = auto?.timeColumn
+                            )
+                        }
+                        result
+                    }
+                    require(drafts.isNotEmpty()) { "لم يتم العثور على أوراق بيانات في الملف." }
+                    SmsArchiveImportPreview(name, staged.absolutePath, hash, drafts)
+                }
+                _state.update { it.copy(preview = preview, isInspectingFile = false, infoMessage = "تم تحليل الملف واكتشاف الأعمدة. راجع التعيين قبل الاستيراد.") }
+            } catch (error: Exception) {
+                _state.update { it.copy(isInspectingFile = false, errorMessage = error.message ?: "تعذر تحليل ملف Excel.") }
+            }
+        }
+    }
+
+    fun updateSheetColumn(sheetName: String, role: SmsColumnRole, index: Int?) {
+        _state.update { current ->
+            val preview = current.preview ?: return@update current
+            current.copy(
+                preview = preview.copy(
+                    sheets = preview.sheets.map { sheet ->
+                        if (sheet.sheetName == sheetName) sheet.withColumn(role, index) else sheet
+                    }
+                )
+            )
+        }
+    }
+
+    fun setSheetIncluded(sheetName: String, included: Boolean) {
+        _state.update { current ->
+            val preview = current.preview ?: return@update current
+            current.copy(
+                preview = preview.copy(
+                    sheets = preview.sheets.map { sheet ->
+                        if (sheet.sheetName == sheetName) sheet.copy(include = included) else sheet
+                    }
+                )
+            )
+        }
+    }
+
+    fun startImport() {
+        if (!userAccounts.isAllowed(OwnerPermission.IMPORT_DATA)) {
+            _state.update { it.copy(errorMessage = "تنفيذ الاستيراد متاح للمالك فقط.") }
+            return
+        }
+        val current = _state.value
+        val archiveId = current.selectedArchiveId
+        val preview = current.preview
+        if (archiveId == null || preview == null) {
+            _state.update { it.copy(errorMessage = "اختر أرشيفاً وملف Excel أولاً.") }
+            return
+        }
+        val included = preview.sheets.filter { it.include }
+        if (included.isEmpty() || included.any { !it.isComplete }) {
+            _state.update { it.copy(errorMessage = "أكمل تعيين المرسل والمستقبل ونص الرسالة والتاريخ لكل ورقة محددة.") }
+            return
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val taskId = UUID.randomUUID().toString()
+                val mappings = included.mapNotNull { it.toSerializable() }
+                val task = SmsArchiveImportTask(
+                    taskId = taskId,
+                    archiveId = archiveId,
+                    fileName = preview.fileName,
+                    stagedFilePath = preview.stagedFilePath,
+                    contentHash = preview.contentHash,
+                    mappingsJson = Json.encodeToString(mappings)
+                )
+                journal.save(task)
+                val request = OneTimeWorkRequestBuilder<SmsArchiveImportWorker>()
+                    .setId(UUID.fromString(taskId))
+                    .setInputData(workDataOf(SmsArchiveImportWorker.KEY_TASK_ID to taskId))
+                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                    .build()
+                workManager.enqueueUniqueWork("sms-archive-\$taskId", ExistingWorkPolicy.KEEP, request)
+                _state.update {
+                    it.copy(
+                        isImporting = true,
+                        importProgressDone = 0,
+                        importProgressTotal = 0,
+                        importStage = "تمت جدولة الاستيراد في الخلفية.",
+                        errorMessage = null,
+                        infoMessage = null
+                    )
+                }
+                withContext(Dispatchers.Main.immediate) { observeWork(request.id) }
+            } catch (error: Exception) {
+                _state.update { it.copy(errorMessage = error.message ?: "تعذر جدولة استيراد الرسائل.") }
+            }
+        }
+    }
+
+    private fun observeWork(id: UUID) {
+        activeWorkLiveData?.let { live ->
+            activeWorkObserver?.let(live::removeObserver)
+        }
+        val live = workManager.getWorkInfoByIdLiveData(id)
+        val observer = Observer<WorkInfo?> { info ->
+            if (info == null) return@Observer
+            val done = info.progress.getLong(SmsArchiveImportWorker.KEY_TOTAL_ROWS, 0L)
+            val imported = info.progress.getLong(SmsArchiveImportWorker.KEY_IMPORTED_ROWS, 0L)
+            val stage = info.progress.getString(SmsArchiveImportWorker.KEY_STAGE)
+            _state.update {
+                it.copy(
+                    isImporting = !info.state.isFinished,
+                    importProgressDone = done,
+                    importProgressTotal = imported,
+                    importStage = stage ?: it.importStage
+                )
+            }
+            if (info.state.isFinished) {
+                activeWorkObserver?.let(live::removeObserver)
+                activeWorkLiveData = null
+                activeWorkObserver = null
+                when (info.state) {
+                    WorkInfo.State.SUCCEEDED -> {
+                        val output = info.outputData
+                        _state.update {
+                            it.copy(
+                                isImporting = false,
+                                preview = null,
+                                importStage = null,
+                                infoMessage = "اكتمل الاستيراد: \${output.getLong(SmsArchiveImportWorker.KEY_IMPORTED_ROWS, 0L)} رسالة محفوظة، \${output.getLong(SmsArchiveImportWorker.KEY_EXCLUDED_ROWS, 0L)} مستبعدة، \${output.getLong(SmsArchiveImportWorker.KEY_INVALID_ROWS, 0L)} غير صالحة، \${output.getLong(SmsArchiveImportWorker.KEY_REVIEW_ROWS, 0L)} للمراجعة."
+                            )
+                        }
+                    }
+                    WorkInfo.State.FAILED -> _state.update {
+                        it.copy(
+                            isImporting = false,
+                            importStage = null,
+                            errorMessage = info.outputData.getString(SmsArchiveImportWorker.KEY_ERROR) ?: "فشل استيراد أرشيف الرسائل."
+                        )
+                    }
+                    WorkInfo.State.CANCELLED -> _state.update { it.copy(isImporting = false, importStage = null, infoMessage = "تم إلغاء مهمة استيراد الرسائل.") }
+                    else -> Unit
+                }
+            }
+        }
+        activeWorkLiveData = live
+        activeWorkObserver = observer
+        live.observeForever(observer)
+    }
+
+    fun searchPhone(value: String) {
+        val archiveId = _state.value.selectedArchiveId ?: return
+        _state.update { it.copy(searchPhone = value, isSearching = true, errorMessage = null, messages = emptyList(), selectedPeerPhone = null) }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repository.findConversations(archiveId, value) }
+                .onSuccess { conversations ->
+                    val normalized = PhoneNormalizer.normalize(value, "YE")
+                    _state.update {
+                        it.copy(
+                            conversations = conversations,
+                            normalizedLookupPhone = normalized.normalizedPhone,
+                            isSearching = false,
+                            infoMessage = if (conversations.isEmpty()) "لا توجد محادثات لهذا الرقم في هذا الأرشيف." else "تم العثور على \${conversations.size} محادثة."
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    _state.update { it.copy(isSearching = false, errorMessage = error.message ?: "تعذر البحث عن الرقم.") }
+                }
+        }
+    }
+
+    fun openConversation(peerPhone: String) {
+        val current = _state.value
+        val archiveId = current.selectedArchiveId ?: return
+        val lookup = current.searchPhone
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                repository.getConversation(archiveId, lookup, peerPhone, limit = 1000, offset = 0)
+            }.onSuccess { messages ->
+                val names = repository.namesForPhone(peerPhone)
+                _state.update {
+                    it.copy(
+                        selectedPeerPhone = peerPhone,
+                        selectedPeerNames = names,
+                        messages = messages,
+                        errorMessage = null
+                    )
+                }
+            }.onFailure { error ->
+                _state.update { it.copy(errorMessage = error.message ?: "تعذر فتح المحادثة.") }
+            }
+        }
+    }
+
+    fun closeConversation() {
+        _state.update { it.copy(selectedPeerPhone = null, selectedPeerNames = emptyList(), messages = emptyList()) }
+    }
+
+    fun clearMessages() {
+        _state.update { it.copy(searchPhone = "", normalizedLookupPhone = "", conversations = emptyList(), messages = emptyList(), selectedPeerPhone = null) }
+    }
+
+    fun clearSelectedArchive() {
+        filesJob?.cancel()
+        _state.update {
+            it.copy(
+                selectedArchiveId = null,
+                selectedArchiveName = null,
+                files = emptyList(),
+                conversations = emptyList(),
+                messages = emptyList(),
+                selectedPeerPhone = null,
+                selectedPeerNames = emptyList(),
+                searchPhone = "",
+                normalizedLookupPhone = ""
+            )
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String? =
+        app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun safeFileName(name: String): String =
+        name.substringAfterLast('/').replace(Regex("[^\\p{L}\\p{N}._-]"), "_").take(100)
+
+    override fun onCleared() {
+        activeWorkLiveData?.let { live -> activeWorkObserver?.let(live::removeObserver) }
+        filesJob?.cancel()
+        super.onCleared()
+    }
+}

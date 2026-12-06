@@ -8,6 +8,7 @@ sealed interface AppRoute {
     @Serializable data object SearchByName : AppRoute
     @Serializable data object SearchByPhone : AppRoute
     @Serializable data object ImportSpreadsheet : AppRoute
+    @Serializable data object SmsArchives : AppRoute
     @Serializable data object ImportDatabase : AppRoute
     @Serializable data class ManageDatabase(val initialTab: Int = 0) : AppRoute
     @Serializable data object ManageSources : AppRoute
