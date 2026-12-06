@@ -168,7 +168,7 @@ object PhoneNormalizer {
             else -> return null
         }
 
-        // Mobile ranges in the latest ITU Yemen NNP notice (20 Sep 2026).
+        // ITU 2026 mobile ranges plus Yemen Mobile's separately announced 78 allocation (Dec 2022).
         val isYemeniMobile = nsn.length == 9 &&
             YEMEN_MOBILE_PREFIXES.contains(nsn.substring(0, 2))
         if (isYemeniMobile) {
