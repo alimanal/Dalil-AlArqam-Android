@@ -11,6 +11,7 @@ import androidx.room.PrimaryKey
 )
 data class InternalDirectoryPhoneEntity(
     @PrimaryKey val phoneKey: String,
+    val rawPhone: String,
     val nationalDigits: String,
     val countryCode: String,
     val isValid: Boolean,
