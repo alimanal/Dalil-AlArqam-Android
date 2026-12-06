@@ -31,38 +31,29 @@ jobs:
       - name: Checkout repository source
         uses: actions/checkout@v4
 
-      # Download official domestic partner logos at build time and bundle them locally.
-      # The installed APK displays them offline; if a logo host is unavailable, the UI keeps its text fallback.
-      - name: Bundle official Yemen operator logos
+      # Fetch and validate the exact offline logo resources used by Compose and the call UI.
+      - name: Bundle and verify official Yemen operator logos
         shell: bash
         run: |
           set -euo pipefail
           target="app/src/main/res/drawable-nodpi"
           mkdir -p "$target"
           base="https://www.teleyemen.com.ye/images/Partners_logos/Domestic_Partners"
-          download_logo() {
-            local source="$1"
+          download_jpeg() {
+            local url="$1"
             local destination="$2"
-            if ! curl --fail --silent --show-error --location --retry 3 --connect-timeout 20 "$base/$source" --output "$target/$destination"; then
-              echo "::warning::Could not fetch official logo $source; the in-app fallback mark will be used."
-              rm -f "$target/$destination"
-            fi
+            curl --fail --silent --show-error --location --retry 3 --connect-timeout 20 "$url" --output "$target/$destination"
+            test -s "$target/$destination"
+            file "$target/$destination" | grep -Eqi 'JPEG image data'
+            echo "Verified bundled logo $destination ($(stat -c '%s bytes' "$target/$destination"))"
           }
-          download_logo "PTC.jpg" "operator_ptc.jpg"
-          download_logo "SAB.jpg" "operator_sabafon.jpg"
-          download_logo "you.jpg" "operator_you.jpg"
-          download_logo "YMM.jpg" "operator_yemen_mobile.jpg"
-          download_logo "YHU.jpg" "operator_y.jpg"
-          if ! curl --fail --silent --show-error --location --retry 3 --connect-timeout 20 "https://mma.prnewswire.com/media/1020878/Thuraya_Logo.jpg" --output "$target/operator_thuraya.jpg"; then
-            echo "::warning::Could not fetch Thuraya company-issued logo; the in-app text fallback will be used."
-            rm -f "$target/operator_thuraya.jpg"
-          elif [ ! -s "$target/operator_thuraya.jpg" ] || ! file "$target/operator_thuraya.jpg" | grep -Eqi 'JPEG image data'; then
-            echo "::warning::Thuraya logo download was not a valid JPEG; the in-app text fallback will be used."
-            rm -f "$target/operator_thuraya.jpg"
-          else
-            echo "Verified Thuraya company-issued logo: $(stat -c '%s bytes' "$target/operator_thuraya.jpg")"
-          fi
-          echo "Bundled official partner logo assets when available."
+          download_jpeg "$base/PTC.jpg" "operator_ptc.jpg"
+          download_jpeg "$base/SAB.jpg" "operator_sabafon.jpg"
+          download_jpeg "$base/you.jpg" "operator_you.jpg"
+          download_jpeg "$base/YMM.jpg" "operator_yemen_mobile.jpg"
+          download_jpeg "$base/YHU.jpg" "operator_y.jpg"
+          download_jpeg "https://mma.prnewswire.com/media/1020878/Thuraya_Logo.jpg" "operator_thuraya.jpg"
+          echo "All six company logo resources are present and verified before APK compilation."
 
       - name: Set up Java 17
         uses: actions/setup-java@v5
