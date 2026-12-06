@@ -14,6 +14,8 @@ data class SmsArchiveEntity(
     val name: String,
     /** Persistable SAF tree URI string, when the archive was created from a folder. */
     val folderUri: String? = null,
+    val ownerName: String? = null,
+    val ownerPhone: String? = null,
     val createdAt: Long,
     val updatedAt: Long
 )
