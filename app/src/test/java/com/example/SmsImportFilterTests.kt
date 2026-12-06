@@ -64,7 +64,7 @@ class SmsImportFilterTests {
             )
         )
 
-        assertEquals(SmsImportFilter.Decision.EXCLUDE, result.decision)
+        assertEquals(SmsImportFilter.Decision.REVIEW, result.decision)
     }
 
     @Test
@@ -123,8 +123,8 @@ class SmsImportFilterTests {
     fun allowlistedPhraseOverridesAdvertisementFiltering() {
         val result = SmsImportFilter.classify(
             SmsImportFilter.Message(
-                sender = "PromoCenter",
-                receiver = "777123456",
+                sender = "777123456",
+                receiver = "711234567",
                 body = "عرض خاص لفترة محدودة - احتفظ بهذه الرسالة المهمة"
             ),
             SmsImportFilter.Settings(allowedPhrases = setOf("هذه الرسالة المهمة"))
@@ -141,11 +141,12 @@ class SmsImportFilterTests {
             SmsImportFilter.Settings(excludeKnownCarriers = false)
         )
         val ad = SmsImportFilter.classify(
-            SmsImportFilter.Message("PromoCenter", "777123456", "عرض خاص لفترة محدودة"),
+            SmsImportFilter.Message("777123456", "711234567", "عرض خاص لفترة محدودة"),
             SmsImportFilter.Settings(excludeAdvertisements = false)
         )
 
         assertEquals(SmsImportFilter.Decision.EXCLUDE, carrier.decision)
+        assertEquals(SmsImportFilter.Reason.NON_PERSONAL_ENDPOINT, carrier.reason)
         assertEquals(SmsImportFilter.Decision.KEEP, ad.decision)
     }
     @Test

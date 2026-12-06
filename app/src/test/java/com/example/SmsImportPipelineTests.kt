@@ -93,7 +93,7 @@ class SmsImportPipelineTests {
     @Test
     fun preservesOtpEvenIfOtherAdvertisementWordsAppear() {
         val result = SmsImportFilter.classify(
-            SmsImportFilter.Message("UnknownSender", "777123456", "Your verification code is 123456. Do not share it.")
+            SmsImportFilter.Message("777123456", "711234567", "Your verification code is 123456. Do not share it.")
         )
         assertEquals(SmsImportFilter.Decision.KEEP, result.decision)
     }
