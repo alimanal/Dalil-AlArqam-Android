@@ -543,7 +543,7 @@ object SqliteSourceSearchEngine {
         requireIndex: Boolean = true
     ): List<SourceNameFrequency> {
         require(queryText.isNotEmpty()) { "نص البحث فارغ" }
-        require(limit in 1..500) { "حد التجميع يجب أن يكون بين 1 و 500" }
+        require(limit > 0) { "حد التجميع يجب أن يكون موجباً" }
         return withReader(file, passphrase) { reader ->
             val table = quoteIdentifier(tableName)
             val name = quoteIdentifier(nameColumn)
@@ -594,7 +594,7 @@ object SqliteSourceSearchEngine {
         passphrase: String? = null
     ): List<SourceNameFrequency> {
         require(queryText.isNotEmpty())
-        require(limit in 1..500)
+        require(limit > 0)
         require(sidecarFile.isFile && sidecarFile.canRead()) { "الفهرس المساعد غير موجود." }
         val lookupKey = queryText.trim()
         val aggregationFile = File.createTempFile(

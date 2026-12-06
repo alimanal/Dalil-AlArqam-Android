@@ -815,4 +815,55 @@ class SqliteSourceSearchEngineCipherTests {
         }
     }
 
+
+    @Test
+    fun externalCallerLookupReturnsMoreThanFiveHundredConflictingNames() = runBlocking {
+        val root = File(context.cacheDir, "external-all-conflicts-${System.nanoTime()}").apply { mkdirs() }
+        val source = File(root, "many-conflicts.sqlite")
+        var sourceId = -1L
+        try {
+            SQLiteDatabase.openOrCreateDatabase(source, null).use { db ->
+                db.execSQL("CREATE TABLE contacts (name TEXT NOT NULL, phone TEXT NOT NULL)")
+                db.beginTransaction()
+                try {
+                    for (i in 1..620) {
+                        db.execSQL(
+                            "INSERT INTO contacts(name, phone) VALUES (?, ?)",
+                            arrayOf<Any>("اسم جهة متعارضة $i", "777123456")
+                        )
+                    }
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
+            }
+            val repository = ExternalSqliteSourceRepository(context.contentResolver, room, context, root)
+            sourceId = room.externalSqliteSourceDao().insert(
+                ExternalSqliteSourceEntity(
+                    displayName = "مصدر الأسماء المتعارضة",
+                    filePath = source.absolutePath,
+                    contentHash = "instrumented-all-conflicts-${System.nanoTime()}",
+                    fileSizeBytes = source.length(),
+                    tableName = "contacts",
+                    nameColumn = "name",
+                    phoneColumn = "phone",
+                    indexingState = "INDEX_REQUIRED"
+                )
+            )
+            assertTrue(sourceId > 0L)
+            repository.buildAuxiliaryIndex(sourceId)
+
+            val engine = SearchEngine(room.directoryDao(), room.exceptionDao(), repository)
+            val result = engine.lookupForCaller("777123456", defaultRegion = "YE")
+
+            assertEquals("Every distinct source name must be returned, not truncated at 100 or 500", 620,
+                result.namesByFrequency.size)
+            assertEquals(620, result.totalMatchingEntries)
+            assertEquals(620, result.namesByFrequency.map { it.rawName }.distinct().size)
+        } finally {
+            if (sourceId > 0L) room.externalSqliteSourceDao().deleteById(sourceId)
+            root.deleteRecursively()
+        }
+    }
+
 }

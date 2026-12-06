@@ -389,7 +389,7 @@ class ExternalSqliteSourceRepository(
                         sidecarHasSourceKey(sidecar) && sidecarHasLookupIndex(sidecar)
                     val nativeRows = if (hasPhoneIndex) SqliteSourceSearchEngine.exactNameFrequencies(
                         file = sourceFile, tableName = source.tableName, nameColumn = source.nameColumn,
-                        valueColumn = source.phoneColumn, queryText = query, limit = 100,
+                        valueColumn = source.phoneColumn, queryText = query, limit = Int.MAX_VALUE,
                         passphrase = passphrase, requireIndex = true
                     ) else emptyList()
                     val rows = if (sidecarReady) {
@@ -397,7 +397,7 @@ class ExternalSqliteSourceRepository(
                         // lookup to include every source representation of the same phone.
                         SqliteSourceSearchEngine.exactNameFrequenciesUsingAuxiliaryIndex(
                             file = sourceFile, sidecarFile = sidecar, tableName = source.tableName,
-                            nameColumn = source.nameColumn, queryText = query, limit = 100,
+                            nameColumn = source.nameColumn, queryText = query, limit = Int.MAX_VALUE,
                             passphrase = passphrase,
                             sidecarPassphrase = readSidecarKey(sidecar)
                                 ?: throw IllegalStateException("مفتاح فهرس الأرقام غير متاح.")
