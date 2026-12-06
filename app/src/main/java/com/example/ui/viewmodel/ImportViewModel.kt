@@ -1236,6 +1236,31 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_DATA)) return
         val d = _dbState.value
         val fileName = d.fileName ?: return
+
+        // SQLite databases are immutable external sources by product design.
+        // Never route a SQLite import through commitStreamingSqliteImport or Room directory_entries.
+        val externalConfig = d.mappingConfig
+        val externalSource = activeDbSource
+        if (externalConfig == null || externalSource == null || d.needsPassphrase) {
+            _dbState.value = d.copy(
+                isImporting = false,
+                errorMessage = "تعذر تسجيل قاعدة SQLite كمصدر خارجي؛ أكمل تحديد الجداول والأعمدة وافتح القاعدة أولاً."
+            )
+            return
+        }
+        if (externalConfig.joinMode != SqliteJoinMode.SINGLE_TABLE ||
+            externalConfig.namesTable != externalConfig.phonesTable ||
+            externalConfig.phoneColumns.size != 1
+        ) {
+            _dbState.value = d.copy(
+                isImporting = false,
+                errorMessage = "لن تُحوّل قاعدة SQLite إلى الدليل الداخلي. الربط الخارجي الحالي يدعم جدولاً واحداً وعمود رقم واحد فقط؛ يلزم استكمال دعم تعدد الجداول قبل تسجيل هذه القاعدة."
+            )
+            return
+        }
+        registerExternalSqliteSource()
+        return
+
         if (d.isStreamingImport) {
             if (d.mappingConfig == null || d.tempFilePath == null || d.needsPassphrase) return
         } else if (d.preparedEntries.isEmpty()) return
