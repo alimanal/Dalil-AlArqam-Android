@@ -86,6 +86,11 @@ class SqliteSourceFileStore(
             check(partial.renameTo(completed)) {
                 "تعذر تثبيت نسخة قاعدة البيانات في التخزين الداخلي."
             }
+            // Verify the durable file, not only the number of bytes read from SAF.
+            // A source DB is stored byte-for-byte: no rewrite, compression or row conversion.
+            check(completed.length() == copied) {
+                "حجم النسخة المحفوظة لا يطابق عدد البايتات المنسوخة؛ أُلغيت عملية التسجيل."
+            }
             val hash = digest.digest().joinToString("") { "%02x".format(it) }
             StagedSource(completed, uri.toString(), copied, hash)
         } catch (error: Throwable) {
@@ -178,6 +183,10 @@ class SqliteSourceFileStore(
             currentCoroutineContext().ensureActive()
             check(partial.renameTo(completed)) {
                 "تعذر تثبيت نسخة قاعدة البيانات المستخرجة في التخزين الداخلي."
+            }
+            // For ZIP imports, compare against the extracted .db entry size (not ZIP size).
+            check(completed.length() == extracted) {
+                "حجم قاعدة البيانات المستخرجة لا يطابق عدد البايتات المستخرجة؛ أُلغيت عملية التسجيل."
             }
             val hash = digest.digest().joinToString("") { "%02x".format(it) }
             StagedSource(completed, uri.toString(), extracted, hash)
