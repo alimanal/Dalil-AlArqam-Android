@@ -542,83 +542,51 @@ class ExternalSqliteSourceRepository(
         }
     }
 
-    /** Computes source statistics and prepares independent phone/name sidecars when needed. */
+    /**
+     * Validates native indexes and source statistics only.
+     * No scan, copy, sidecar, or auxiliary index is created for an external database.
+     */
     suspend fun prepareSource(sourceId: Long) {
-        val source = dao.getById(sourceId) ?: throw IllegalArgumentException("مصدر قاعدة البيانات غير موجود.")
-        val sourceFile = File(source.filePath)
+        val source = dao.getById(sourceId)
+            ?: throw IllegalArgumentException("مصدر قاعدة البيانات غير موجود.")
         if (source.encrypted && unlockedPassphrases[sourceId].isNullOrEmpty()) {
             val savedPassphrase = runCatching { credentialStore.read(sourceId) }.getOrNull()
             if (!savedPassphrase.isNullOrEmpty()) unlockedPassphrases[sourceId] = savedPassphrase
         }
-        if (source.encrypted && unlockedPassphrases[sourceId].isNullOrEmpty()) {
-            val message = "قاعدة البيانات مشفرة ومقفلة. افتحها مجدداً لاستكمال الفهرسة."
-            dao.updateIndexingState(
-                sourceId, "LOCKED_NEEDS_UNLOCK", source.lastIndexedRowId,
-                source.lastIndexedKey, message
-            )
-            dao.updateNameIndexState(
-                sourceId, "LOCKED_NEEDS_UNLOCK", source.nameLastIndexedRowId,
-                source.nameLastIndexedKey, message
-            )
+        val passphrase = unlockedPassphrases[sourceId]
+        if (source.encrypted && passphrase.isNullOrEmpty()) {
+            val message = "قاعدة البيانات مشفرة ومقفلة. افتحها مجدداً."
+            dao.updateIndexingState(sourceId, "LOCKED_NEEDS_UNLOCK",
+                source.lastIndexedRowId, source.lastIndexedKey, message)
+            dao.updateNameIndexState(sourceId, "LOCKED_NEEDS_UNLOCK",
+                source.nameLastIndexedRowId, source.nameLastIndexedKey, message)
             throw ExternalSqliteCredentialRequiredException(message)
         }
-        val phoneSidecar = auxiliaryIndexFile(sourceId)
-        val nameSidecar = nameAuxiliaryIndexFile(sourceId)
-        migrateLegacySidecar(phoneSidecar, sourceId, "phone")
-        migrateLegacySidecar(nameSidecar, sourceId, "names")
-        val indexes = SqliteSourceSearchEngine.inspectIndexes(sourceFile, source.tableName, unlockedPassphrases[sourceId])
-        val hasPhoneIndex = indexes.any { it.columns.firstOrNull() == source.phoneColumn }
-        // A partial sidecar is resumable even when Room state was reset after unlock/restart.
-        val hasStructuralPhoneSidecar = phoneSidecar.isFile && sidecarHasSourceKey(phoneSidecar)
-        val hasValidPhoneSidecar = hasStructuralPhoneSidecar && sidecarHasLookupIndex(phoneSidecar)
-        when {
-            hasValidPhoneSidecar -> {
-                if (source.indexingState != "AUXILIARY_READY") {
-                    dao.updateIndexingState(
-                        sourceId, "AUXILIARY_READY", source.lastIndexedRowId,
-                        source.lastIndexedKey, null
-                    )
-                }
-            }
-            !hasPhoneIndex || hasStructuralPhoneSidecar || source.indexingState in setOf(
-                "INDEX_REQUIRED", "AUXILIARY_INDEXING", "AUXILIARY_FAILED", "AUXILIARY_READY"
-            ) -> buildAuxiliaryIndex(sourceId)
-            else -> {
-                refreshSourceStatistics(sourceId)
-                val latest = dao.getById(sourceId) ?: source
-                dao.updateIndexingState(sourceId, "READY", latest.lastIndexedRowId, latest.lastIndexedKey, null)
-            }
-        }
 
-        val latest = dao.getById(sourceId) ?: source
+        val file = File(source.filePath)
+        require(file.isFile && file.canRead()) { "ملف قاعدة البيانات المسجل غير موجود." }
+        val indexes = SqliteSourceSearchEngine.inspectIndexes(file, source.tableName, passphrase)
+        val hasPhoneIndex = indexes.any {
+            it.columns.firstOrNull().equals(source.phoneColumn, ignoreCase = true)
+        }
         val hasNameIndex = indexes.any {
             it.columns.firstOrNull().equals(source.nameColumn, ignoreCase = true)
         }
-        val hasStructuralNameSidecar = nameSidecar.isFile && nameSidecarHasSchema(nameSidecar)
-        val hasReadyNameSidecar = latest.nameIndexState == "READY" &&
-            hasStructuralNameSidecar && nameSidecarHasLookupIndexes(nameSidecar)
-        when {
-            hasReadyNameSidecar -> Unit
-            shouldBuildNameAuxiliaryIndex(
-                hasReadySidecar = hasReadyNameSidecar,
-                hasStructuralSidecar = hasStructuralNameSidecar,
-                state = latest.nameIndexState
-            ) -> buildNameAuxiliaryIndex(sourceId)
-            hasNameIndex -> dao.updateNameIndexState(
-                sourceId, "NATIVE_READY", latest.nameLastIndexedRowId,
-                latest.nameLastIndexedKey, null
-            )
-            else -> {
-                // Do not scan every source row to build a name sidecar during registration.
-                // Name indexing is requested lazily by searchEnabledName when it is actually needed.
-                if (latest.nameIndexState != "PENDING") {
-                    dao.updateNameIndexState(
-                        sourceId, "PENDING", latest.nameLastIndexedRowId,
-                        latest.nameLastIndexedKey, null
-                    )
-                }
-            }
-        }
+
+        dao.updateIndexingState(
+            sourceId,
+            if (hasPhoneIndex) "READY" else "INDEX_REQUIRED",
+            source.lastIndexedRowId,
+            source.lastIndexedKey,
+            if (hasPhoneIndex) null else "No native index on the selected phone column"
+        )
+        dao.updateNameIndexState(
+            sourceId,
+            if (hasNameIndex) "NATIVE_READY" else "NO_NATIVE_INDEX",
+            source.nameLastIndexedRowId,
+            source.nameLastIndexedKey,
+            if (hasNameIndex) null else "No native index on the selected name column"
+        )
     }
 
     /** Builds a resumable sidecar B-tree containing only (phone key, source rowid) pairs. */
