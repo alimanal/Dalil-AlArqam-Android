@@ -155,7 +155,8 @@ class SearchEngine(
                 val normalizedName = ArabicNormalizer.normalizeAndCondense(trimmed).first
                 val ftsQuery = ArabicNormalizer.buildFtsQuery(normalizedName)
                 if (ftsQuery.isBlank()) emptyList()
-                else internalDao.searchNameHitsFts(ftsQuery, limit.coerceIn(1, 500))
+                else internalDao.searchNameHitsFts(ftsQuery, limit.coerceIn(1, 500)) +
+                    internalDao.searchNameOnlyHitsFts(ftsQuery, limit.coerceIn(1, 500))
             }
         } catch (error: CancellationException) {
             throw error
