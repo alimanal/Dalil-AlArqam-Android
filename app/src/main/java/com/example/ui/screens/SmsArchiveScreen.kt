@@ -363,6 +363,19 @@ private fun ImportPreviewCard(
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("مراجعة ملف الاستيراد", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Text(preview.fileName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (preview.ownerNameSuggestion != null || preview.ownerPhoneSuggestion != null) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = MaterialTheme.shapes.medium
+                ) {
+                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("بيانات مقترحة من اسم الملف — تحتاج إلى مراجعتك", fontWeight = FontWeight.SemiBold)
+                        preview.ownerNameSuggestion?.let { Text("صاحب الهاتف: $it", style = MaterialTheme.typography.bodySmall) }
+                        preview.ownerPhoneSuggestion?.let { Text("رقم الهاتف المفرغ: $it", style = MaterialTheme.typography.bodySmall) }
+                    }
+                }
+            }
             Text("تنقية الرسائل", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = excludeKnownCarriers, onCheckedChange = onExcludeCarriersChange)
