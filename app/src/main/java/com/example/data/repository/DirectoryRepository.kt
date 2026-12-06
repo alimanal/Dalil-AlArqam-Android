@@ -49,15 +49,19 @@ class DirectoryRepository(
         val compactCoreCounts = combine(
             internalDirectoryDao.observeCompactRecordCount(),
             internalDirectoryDao.observeCompactDistinctNameCount(),
-            internalDirectoryDao.observeCompactPhoneCount()
-        ) { records, names, phones -> intArrayOf(records, names, phones) }
+            internalDirectoryDao.observeCompactPhoneCount(),
+            internalDirectoryDao.observeCompactPhonesWithMultipleNames(),
+            internalDirectoryDao.observeCompactNamesWithMultiplePhones()
+        ) { records, names, phones, multiNames, multiPhones ->
+            intArrayOf(records, names, phones, multiNames, multiPhones)
+        }
         val coreCounts = combine(legacyCoreCounts, compactCoreCounts) { legacy, compact ->
             intArrayOf(
                 legacy[0] + compact[0],
                 legacy[1] + compact[1],
                 legacy[2] + compact[2],
-                legacy[3],
-                legacy[4]
+                legacy[3] + compact[3],
+                legacy[4] + compact[4]
             )
         }
 
@@ -70,11 +74,22 @@ class DirectoryRepository(
         ) { yemeni, intl, dups, invalid, nameOnly ->
             intArrayOf(yemeni, intl, dups, invalid, nameOnly)
         }
-        val regionAndQuality = combine(
-            legacyRegionAndQuality,
+        val compactRegionQuality = combine(
+            internalDirectoryDao.observeCompactYemeniPhoneCount(),
+            internalDirectoryDao.observeCompactInternationalPhoneCount(),
+            internalDirectoryDao.observeCompactInvalidPhoneCount(),
             internalDirectoryDao.observeCompactNameOnlyCount()
-        ) { legacy, compactNameOnly ->
-            intArrayOf(legacy[0], legacy[1], legacy[2], legacy[3], legacy[4] + compactNameOnly)
+        ) { yemeni, international, invalid, nameOnly ->
+            intArrayOf(yemeni, international, invalid, nameOnly)
+        }
+        val regionAndQuality = combine(legacyRegionAndQuality, compactRegionQuality) { legacy, compact ->
+            intArrayOf(
+                legacy[0] + compact[0],
+                legacy[1] + compact[1],
+                legacy[2],
+                legacy[3] + compact[2],
+                legacy[4] + compact[3]
+            )
         }
 
         val sourcesFlow = combine(
