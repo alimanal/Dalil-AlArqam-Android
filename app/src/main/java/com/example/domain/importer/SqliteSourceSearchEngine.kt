@@ -59,13 +59,22 @@ object SqliteSourceSearchEngine {
                 val ni = cursor.getColumnIndex("name")
                 val ui = cursor.getColumnIndex("unique")
                 val oi = cursor.getColumnIndex("origin")
+                val pi = cursor.getColumnIndex("partial")
                 while (cursor.moveToNext()) {
+                    // Partial indexes are not general-purpose lookup indexes unless the
+                    // query proves their WHERE predicate. This engine deliberately does not.
+                    if (pi >= 0 && cursor.getInt(pi) != 0) continue
                     val indexName = cursor.getString(ni) ?: continue
                     val columns = mutableListOf<String>()
+                    var expressionIndex = false
                     reader.query("PRAGMA index_info(${quoteIdentifier(indexName)})", null).use { c ->
                         val ci = c.getColumnIndex("name")
-                        while (c.moveToNext()) c.getString(ci)?.let(columns::add)
+                        while (c.moveToNext()) {
+                            val column = c.getString(ci)
+                            if (column == null) expressionIndex = true else columns += column
+                        }
                     }
+                    if (expressionIndex || columns.isEmpty()) continue
                     result += SourceIndexInfo(indexName, ui >= 0 && cursor.getInt(ui) != 0, columns,
                         if (oi >= 0) cursor.getString(oi).orEmpty() else "")
                 }
