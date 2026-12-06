@@ -475,8 +475,8 @@ fun SearchScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 18.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(13.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
@@ -502,16 +502,20 @@ fun SearchScreen(
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
-                        "ابحث في دليلك",
+                        when (mode) {
+                            SearchScreenMode.NAME -> "البحث بالاسم"
+                            SearchScreenMode.PHONE -> "البحث برقم الهاتف"
+                            SearchScreenMode.BOTH -> "البحث في الدليل"
+                        },
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                     Text(
                         when (mode) {
-                            SearchScreenMode.NAME -> "ابحث عن اسم أو جزء منه"
-                            SearchScreenMode.PHONE -> "ابحث عن رقم هاتف بأي تنسيق"
-                            SearchScreenMode.BOTH -> "بالاسم أو الرقم، حتى مع اختلاف تنسيق الهاتف"
+                            SearchScreenMode.NAME -> "اعثر على الاسم حتى لو كتبت جزءاً منه"
+                            SearchScreenMode.PHONE -> "مطابقة الرقم مع اختلاف المسافات والرموز"
+                            SearchScreenMode.BOTH -> "بياناتك المحلية في مكان واحد وبخصوصية تامة"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f)
@@ -526,7 +530,7 @@ fun SearchScreen(
                 val allowed = when (mode) {
                     SearchScreenMode.BOTH -> true
                     SearchScreenMode.NAME -> value.isBlank() || !PhoneNormalizer.looksLikePhoneQuery(value)
-                    SearchScreenMode.PHONE -> value.isBlank() || value.all { it.isDigit() || it in "+()- ./" }
+                    SearchScreenMode.PHONE -> value.isBlank() || value.all { it.isDigit() || it in "+()- ./٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹" }
                 }
                 if (allowed) onQueryChange(value)
             },
@@ -563,6 +567,12 @@ fun SearchScreen(
             },
             singleLine = true,
             shape = MaterialTheme.shapes.large,
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                keyboardType = if (mode == SearchScreenMode.PHONE)
+                    androidx.compose.ui.text.input.KeyboardType.Phone
+                else androidx.compose.ui.text.input.KeyboardType.Text,
+                imeAction = androidx.compose.ui.text.input.ImeAction.Search
+            ),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("search_query_input")
@@ -630,6 +640,7 @@ fun SearchScreen(
         }
 
         if (response == null) {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             EmptyStateCard(
                 icon = Icons.Filled.Search,
                 title = "بحث محلي ذكي",
@@ -641,6 +652,7 @@ fun SearchScreen(
                 actionLabel = "استيراد ملفات للبحث",
                 onAction = onNavigateToImport
             )
+            }
         } else {
             val count = (if (groupedMode) response.groupedByPhone.size else response.individualResults.size) +
                 response.externalPhoneResults.size + response.externalNameResults.size +
@@ -677,7 +689,7 @@ fun SearchScreen(
                 )
             } else {
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentPadding = PaddingValues(bottom = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(11.dp)
                 ) {
@@ -772,11 +784,12 @@ private fun InternalDirectorySearchCard(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
-        )
+            containerColor = MaterialTheme.colorScheme.surface
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
@@ -809,11 +822,12 @@ private fun ExternalNameSearchCard(match: com.example.domain.search.ExternalName
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
-        )
+            containerColor = MaterialTheme.colorScheme.surface
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Column(
-            modifier = Modifier.padding(15.dp),
+            modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Text(
@@ -878,12 +892,14 @@ private fun GroupedPhoneCard(
 ) {
     Card(
         onClick = onClick,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        shape = MaterialTheme.shapes.large
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
