@@ -420,14 +420,18 @@ fun DaleelRootApp(
                                     label = { Text("الرئيسية") }
                                 )
                                 NavigationRailItem(
-                                    selected = currentDestination?.hasRoute<AppRoute.Search>() == true,
+                                    selected = currentDestination?.hasRoute<AppRoute.Search>() == true ||
+                                        currentDestination?.hasRoute<AppRoute.SearchByName>() == true ||
+                                        currentDestination?.hasRoute<AppRoute.SearchByPhone>() == true,
                                     onClick = { navigateTo(AppRoute.Search) },
                                     icon = { Icon(Icons.Filled.Search, contentDescription = null) },
                                     label = { Text("البحث") }
                                 )
                                 NavigationRailItem(
                                     selected = currentDestination?.hasRoute<AppRoute.Home>() != true &&
-                                        currentDestination?.hasRoute<AppRoute.Search>() != true,
+                                        currentDestination?.hasRoute<AppRoute.Search>() != true &&
+                                        currentDestination?.hasRoute<AppRoute.SearchByName>() != true &&
+                                        currentDestination?.hasRoute<AppRoute.SearchByPhone>() != true,
                                     onClick = { scope.launch { drawerState.open() } },
                                     icon = { Icon(Icons.Filled.MoreHoriz, contentDescription = null) },
                                     label = { Text("المزيد") }
