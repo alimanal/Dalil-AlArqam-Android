@@ -9,6 +9,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.db.DaleelDatabase
 import com.example.data.db.entity.ExternalSqliteSourceEntity
+import com.example.data.db.entity.ExternalSqliteMappingEntity
 import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.io.FileInputStream
@@ -378,5 +379,51 @@ class ExternalSqliteSourceRepositoryTests {
             sourceFile.delete()
         }
     }
+
+
+    @Test
+    fun legacyMappingFallsBackToOriginalPhoneColumnWithoutJsonEscaping() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val room = Room.inMemoryDatabaseBuilder(context, DaleelDatabase::class.java)
+            .addCallback(DaleelDatabase.SEED_CALLBACK)
+            .build()
+        try {
+            val originalColumnName = "phone\\\\archive"
+            val sourceId = room.externalSqliteSourceDao().insert(
+                ExternalSqliteSourceEntity(
+                    displayName = "مصدر قديم",
+                    filePath = File(context.cacheDir, "legacy-mapping-placeholder.db").absolutePath,
+                    contentHash = "legacy-empty-phone-json",
+                    fileSizeBytes = 0L,
+                    tableName = "contacts",
+                    nameColumn = "name",
+                    phoneColumn = originalColumnName,
+                    phoneColumnsJson = "[]"
+                )
+            )
+            room.externalSqliteMappingDao().put(
+                ExternalSqliteMappingEntity(
+                    sourceId = sourceId,
+                    mappingKey = "legacy:$sourceId",
+                    joinMode = SqliteJoinMode.SINGLE_TABLE.name,
+                    namesTable = "contacts",
+                    nameColumn = "name",
+                    phoneColumnsJson = "[]"
+                )
+            )
+            val repository = ExternalSqliteSourceRepository(
+                context.contentResolver,
+                room,
+                context,
+                File(context.cacheDir, "legacy-mapping-fallback-store").apply { mkdirs() }
+            )
+            val mappings = repository.getMappingConfigs(sourceId)
+            assertEquals(1, mappings.size)
+            assertEquals(listOf(originalColumnName), mappings.single().phoneColumns)
+        } finally {
+            room.close()
+        }
+    }
+
 
 }
