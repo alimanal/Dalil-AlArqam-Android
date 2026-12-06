@@ -57,22 +57,18 @@ class ImportEngine(
                 val rawName = map.nameColumnIndex?.let { row.getOrNull(it)?.trim() }.orEmpty()
 
                 // A contact export may spread one person's numbers over many columns.
-                // Preserve each cell's original text, but collapse repeated valid Yemeni
-                // numbers within this row using the canonical normalized identity.
-                val seenValidYemeniNumbers = HashSet<String>()
-                val phoneValues = map.phoneColumnIndices.mapNotNull { colIdx ->
-                    val rawPhone = row.getOrNull(colIdx).orEmpty()
-                    if (rawPhone.isNotBlank()) {
-                        val normalized = PhoneNormalizer.normalize(rawPhone, defaultRegion)
-                        val isRepeatedValidYemeni = normalized.isYemeni && normalized.isValid &&
-                            !seenValidYemeniNumbers.add(normalized.normalizedPhone)
-                        if (isRepeatedValidYemeni) {
-                            null
-                        } else {
-                            val colHeader = sheet.headers.getOrNull(colIdx) ?: "عمود ${colIdx + 1}"
-                            colHeader to rawPhone
-                        }
-                    } else null
+                // Keep each source-cell value verbatim and collapse only repeated valid
+                // Yemeni identities within this row.
+                val rowPhones = map.phoneColumnIndices.mapNotNull { colIdx ->
+                    row.getOrNull(colIdx)?.takeIf { it.isNotBlank() }?.let { colIdx to it }
+                }
+                val distinctRowPhones = ExcelRowPhoneDeduplicator.keepDistinctValidYemeniNumbers(
+                    rowPhones.map { it.second },
+                    defaultRegion
+                )
+                val retainedPhoneValues = distinctRowPhones.iterator()
+                val phoneValues = rowPhones.filter { (_, rawPhone) ->
+                    retainedPhoneValues.hasNext().also { retainedPhoneValues.next() }
                 }
 
                 if (phoneValues.isEmpty()) {
