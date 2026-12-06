@@ -1267,36 +1267,11 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         applyModifications: Boolean,
         applyDeletions: Boolean
     ) {
-        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_DATA)) return
-        val d = _dbState.value
-        val diff = d.reimportDiff ?: return
-        viewModelScope.launch(Dispatchers.IO) {
-            _dbState.value = d.copy(isImporting = true, errorMessage = null)
-            try {
-                importEngine.applyApprovedReimportDiff(
-                    report = diff,
-                    newContentHash = d.contentHash,
-                    newSheetCount = d.tables.size,
-                    applyAdditions = applyAdditions,
-                    applyModifications = applyModifications,
-                    applyDeletions = applyDeletions
-                )
-                check(cleanupDbTempFile()) {
-                    "تعذر حذف النسخة المؤقتة من قاعدة البيانات بعد التحديث؛ أعد المحاولة لتحرير المساحة."
-                }
-                _dbState.value = _dbState.value.copy(
-                    isImporting = false,
-                    reimportDiff = null,
-                    previewSummary = null,
-                    infoMessage = "تم تطبيق التغييرات المعتمدة على قاعدة المصدر بنجاح."
-                )
-            } catch (e: Exception) {
-                _dbState.value = _dbState.value.copy(
-                    isImporting = false,
-                    errorMessage = "تعذر تطبيق التحديث: ${e.message}"
-                )
-            }
-        }
+        // External SQLite sources are immutable; re-import diff application is forbidden.
+        _dbState.value = _dbState.value.copy(
+            isImporting = false,
+            errorMessage = "قواعد SQLite الخارجية للقراءة والبحث فقط؛ لا يمكن تطبيق إضافات أو تعديلات أو حذف على بياناتها."
+        )
     }
 
     fun resetDatabaseImport() {
