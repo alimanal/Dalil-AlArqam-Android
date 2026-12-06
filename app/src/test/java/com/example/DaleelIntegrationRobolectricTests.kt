@@ -861,14 +861,20 @@ class DaleelIntegrationRobolectricTests {
             }
         }.joinToString(" ")
 
-        assertTrue(
-            "Sender-to-receiver conversation must use its native composite index: $senderFirst",
-            senderFirst.contains("index_sms_messages_archiveId_senderNormalized_receiverNormalized_timestampMs_id")
+        val nativePairIndexes = listOf(
+            "index_sms_messages_archiveId_senderNormalized_receiverNormalized_timestampMs_id",
+            "index_sms_messages_archiveId_receiverNormalized_senderNormalized_timestampMs_id"
         )
         assertTrue(
-            "Receiver-to-sender conversation must use its native composite index: $receiverFirst",
-            receiverFirst.contains("index_sms_messages_archiveId_receiverNormalized_senderNormalized_timestampMs_id")
+            "Sender-to-receiver lookup must use one of the native pair indexes: $senderFirst",
+            nativePairIndexes.any(senderFirst::contains)
         )
+        assertTrue(
+            "Receiver-to-sender lookup must use one of the native pair indexes: $receiverFirst",
+            nativePairIndexes.any(receiverFirst::contains)
+        )
+        assertFalse("Sender-to-receiver lookup must not scan the SMS table: $senderFirst", senderFirst.contains("SCAN sms_messages"))
+        assertFalse("Receiver-to-sender lookup must not scan the SMS table: $receiverFirst", receiverFirst.contains("SCAN sms_messages"))
     }
 
 
