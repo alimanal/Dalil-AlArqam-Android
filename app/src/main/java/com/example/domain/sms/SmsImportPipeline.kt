@@ -1,6 +1,7 @@
 package com.example.domain.sms
 
 import com.example.data.db.entity.SmsMessageEntity
+import com.example.domain.normalization.ArabicNormalizer
 import com.example.domain.normalization.PhoneNormalizer
 import java.text.ParsePosition
 import java.text.SimpleDateFormat
@@ -61,12 +62,8 @@ object SmsImportPipeline {
             return SmsRowImportResult(null, false, false, null, "نص الرسالة فارغ.")
         }
 
-        val senderPhone = PhoneNormalizer.normalize(sender, "YE")
-        val receiverPhone = PhoneNormalizer.normalize(receiver, "YE")
-        if (!senderPhone.isValid || !receiverPhone.isValid) {
-            return SmsRowImportResult(null, false, false, null, "تعذر التحقق من رقم المرسل أو المستقبل.")
-        }
-
+        // Filter first: a carrier sender ID such as YOU or SabaFon is not a phone number,
+        // and must be counted as excluded rather than rejected as an invalid phone endpoint.
         val decision = SmsImportFilter.classify(
             SmsImportFilter.Message(sender = sender, receiver = receiver, body = body),
             filterSettings
@@ -80,12 +77,29 @@ object SmsImportPipeline {
             )
         }
 
+        val senderPhone = PhoneNormalizer.normalize(sender, "YE")
+        val receiverPhone = PhoneNormalizer.normalize(receiver, "YE")
+        if (!senderPhone.isValid || !receiverPhone.isValid) {
+            return SmsRowImportResult(
+                null,
+                false,
+                decision.decision == SmsImportFilter.Decision.REVIEW,
+                decision.reason.name,
+                "تعذر التحقق من رقم المرسل أو المستقبل."
+            )
+        }
+
         val timestamp = parseTimestamp(
             dateValue = cell(mapping.dateColumn),
             timeValue = mapping.timeColumn?.let(::cell).orEmpty(),
             timeZone = timeZone
-        ) ?: return SmsRowImportResult(null, false, decision.decision == SmsImportFilter.Decision.REVIEW,
-            decision.reason.name, "صيغة التاريخ أو الوقت غير مفهومة.")
+        ) ?: return SmsRowImportResult(
+            null,
+            false,
+            decision.decision == SmsImportFilter.Decision.REVIEW,
+            decision.reason.name,
+            "صيغة التاريخ أو الوقت غير مفهومة."
+        )
 
         return SmsRowImportResult(
             message = SmsMessageEntity(
@@ -114,24 +128,22 @@ object SmsImportPipeline {
         timeValue: String = "",
         timeZone: TimeZone = TimeZone.getDefault()
     ): Long? {
-        val date = dateValue.trim()
+        val date = ArabicNormalizer.normalizeDigitsToAscii(dateValue.trim())
         if (date.isEmpty()) return null
+        val time = normalizeArabicTime(ArabicNormalizer.normalizeDigitsToAscii(timeValue.trim()))
 
         // Excel's 1900 date system stores dates as day fractions. The 1899-12-30
         // epoch accounts for Excel's historical leap-year compatibility behavior.
         val serial = date.toDoubleOrNull()
         if (serial != null && serial in 1.0..2_958_465.0) {
             val millis = ((serial - 25_569.0) * MILLIS_PER_DAY).toLong()
-            val timeMillis = parseTimeFraction(timeValue)
-            return millis + timeMillis
+            val embeddedTime = serial % 1.0
+            val explicitTime = if (time.isNotBlank()) parseTimeFraction(time) ?: return null else 0L
+            return millis + if (embeddedTime > 0.0000001) 0L else explicitTime
         }
 
-        val combined = if (timeValue.isBlank()) date else "$date $timeValue"
-        val patterns = if (timeValue.isBlank()) {
-            DATE_TIME_PATTERNS
-        } else {
-            DATE_AND_TIME_PATTERNS
-        }
+        val combined = if (time.isBlank()) date else "$date $time"
+        val patterns = if (time.isBlank()) DATE_ONLY_OR_TIME_PATTERNS else DATE_AND_TIME_PATTERNS
         for (pattern in patterns) {
             val formatter = SimpleDateFormat(pattern, Locale.US).apply {
                 isLenient = false
@@ -144,25 +156,34 @@ object SmsImportPipeline {
         return null
     }
 
-    private fun parseTimeFraction(value: String): Long {
+    private fun normalizeArabicTime(value: String): String =
+        value.replace("صباحا", "AM").replace("صباحًا", "AM")
+            .replace("مساء", "PM").replace("مساءً", "PM")
+            .replace("ص", "AM").replace("م", "PM").trim()
+
+    private fun parseTimeFraction(value: String): Long? {
         if (value.isBlank()) return 0L
         val formats = listOf("H:mm:ss", "H:mm", "h:mm a", "hh:mm a")
         for (pattern in formats) {
             val formatter = SimpleDateFormat(pattern, Locale.US).apply { isLenient = false }
-            val parsed = formatter.parse(value) ?: continue
-            val calendar = java.util.Calendar.getInstance().apply { time = parsed }
-            return ((calendar.get(java.util.Calendar.HOUR_OF_DAY) * 3600L +
-                calendar.get(java.util.Calendar.MINUTE) * 60L +
-                calendar.get(java.util.Calendar.SECOND)) * 1000L)
+            val position = ParsePosition(0)
+            val parsed = formatter.parse(value, position)
+            if (parsed != null && position.index == value.length) {
+                val calendar = java.util.Calendar.getInstance().apply { time = parsed }
+                return ((calendar.get(java.util.Calendar.HOUR_OF_DAY) * 3600L +
+                    calendar.get(java.util.Calendar.MINUTE) * 60L +
+                    calendar.get(java.util.Calendar.SECOND)) * 1000L)
+            }
         }
-        return 0L
+        return null
     }
 
-    private val DATE_TIME_PATTERNS = listOf(
+    private val DATE_ONLY_OR_TIME_PATTERNS = listOf(
         "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy/MM/dd HH:mm:ss", "yyyy/MM/dd HH:mm",
         "dd/MM/yyyy HH:mm:ss", "dd/MM/yyyy HH:mm", "d/M/yyyy H:mm", "dd-MM-yyyy HH:mm:ss",
         "dd-MM-yyyy HH:mm", "MM/dd/yyyy HH:mm:ss", "MM/dd/yyyy HH:mm",
-        "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss.SSS"
+        "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss.SSS",
+        "yyyy-MM-dd", "yyyy/MM/dd", "dd/MM/yyyy", "d/M/yyyy", "dd-MM-yyyy", "MM/dd/yyyy"
     )
 
     private val DATE_AND_TIME_PATTERNS = listOf(

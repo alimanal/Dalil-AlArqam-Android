@@ -9,7 +9,8 @@ data class SmsColumnDetection(
     val senderCandidates: List<Int>,
     val receiverCandidates: List<Int>,
     val bodyCandidates: List<Int>,
-    val dateCandidates: List<Int>
+    val dateCandidates: List<Int>,
+    val timeCandidates: List<Int>
 )
 
 object SmsColumnDetector {
@@ -24,12 +25,15 @@ object SmsColumnDetector {
         "نص الرسالة", "محتوى الرسالة", "الرسالة", "نص", "message body", "message", "body", "content", "text"
     )
     private val dateHeaders = listOf(
-        "التاريخ والوقت", "تاريخ الرسالة", "تاريخ", "وقت الارسال", "التاريخ", "timestamp", "datetime", "date", "sent at"
+        "التاريخ والوقت", "تاريخ الرسالة", "تاريخ", "التاريخ", "timestamp", "datetime", "date", "sent at"
+    )
+    private val timeHeaders = listOf(
+        "وقت الرسالة", "وقت الارسال", "الوقت", "الساعة", "time", "sent time"
     )
 
     fun detect(sampleRows: List<SmsRawSpreadsheetRow>): SmsColumnDetection {
         if (sampleRows.isEmpty()) {
-            return SmsColumnDetection(emptyList(), false, null, emptyList(), emptyList(), emptyList(), emptyList())
+            return SmsColumnDetection(emptyList(), false, null, emptyList(), emptyList(), emptyList(), emptyList(), emptyList())
         }
 
         val ordered = sampleRows.sortedBy { it.rowNumber }
@@ -39,7 +43,7 @@ object SmsColumnDetector {
             val header = normalizeHeader(cell)
             header.isNotEmpty() && (
                 matches(header, senderHeaders) || matches(header, receiverHeaders) ||
-                    matches(header, bodyHeaders) || matches(header, dateHeaders)
+                    matches(header, bodyHeaders) || matches(header, dateHeaders) || matches(header, timeHeaders)
                 )
         } >= 2
 
@@ -53,6 +57,7 @@ object SmsColumnDetector {
         val receiverCandidates = rankedHeaderCandidates(headers, receiverHeaders)
         val bodyCandidates = rankedHeaderCandidates(headers, bodyHeaders)
         val dateCandidates = rankedHeaderCandidates(headers, dateHeaders)
+        val timeCandidates = rankedHeaderCandidates(headers, timeHeaders)
 
         val phoneColumnsByContent = (0 until maxColumns).mapNotNull { column ->
             val values = dataRows.mapNotNull { it.cells.getOrNull(column)?.trim()?.takeIf(String::isNotEmpty) }
@@ -82,10 +87,12 @@ object SmsColumnDetector {
                     value.isNotBlank() && SmsImportPipeline.parseTimestamp(value) != null
                 }
             }
+        val time = timeCandidates.firstOrNull()?.takeIf { it != date }
 
         val mapping = if (sender != null && receiver != null && body != null && date != null &&
-            sender != receiver && sender != body && receiver != body) {
-            SmsColumnMapping(sender, receiver, body, date)
+            sender != receiver && sender != body && receiver != body &&
+            time != sender && time != receiver && time != body) {
+            SmsColumnMapping(sender, receiver, body, date, time)
         } else null
 
         return SmsColumnDetection(
@@ -95,7 +102,8 @@ object SmsColumnDetector {
             senderCandidates = (senderCandidates + phoneColumnsByContent).distinct(),
             receiverCandidates = (receiverCandidates + phoneColumnsByContent).distinct(),
             bodyCandidates = (bodyCandidates + textColumnsByContent).distinct(),
-            dateCandidates = dateCandidates.ifEmpty { listOfNotNull(date) }
+            dateCandidates = dateCandidates.ifEmpty { listOfNotNull(date) },
+            timeCandidates = timeCandidates
         )
     }
 
@@ -106,7 +114,10 @@ object SmsColumnDetector {
         }
 
     private fun matches(normalized: String, keywords: List<String>): Boolean =
-        keywords.any { normalizeHeader(it).let { key -> key.isNotEmpty() && normalized == key || normalized.contains(key) } }
+        keywords.any { keyword ->
+            val key = normalizeHeader(keyword)
+            key.isNotEmpty() && (normalized == key || normalized.contains(key))
+        }
 
     private fun normalizeHeader(value: String): String =
         ArabicNormalizer.normalize(value).replace(" ", "")

@@ -72,7 +72,7 @@ class SmsXlsxStreamingReader(
         return result
     }
 
-    fun readSampleRows(sheet: SmsWorkbookSheet, maxRows: Int = 30): List<SmsRawSpreadsheetRow> {
+    suspend fun readSampleRows(sheet: SmsWorkbookSheet, maxRows: Int = 30): List<SmsRawSpreadsheetRow> {
         val sample = ArrayList<SmsRawSpreadsheetRow>(maxRows)
         forEachRow(sheet) { row ->
             sample += row
@@ -82,9 +82,9 @@ class SmsXlsxStreamingReader(
     }
 
     /** Returns the number of non-empty worksheet rows delivered to the callback. */
-    fun forEachRow(
+    suspend fun forEachRow(
         sheet: SmsWorkbookSheet,
-        onRow: (SmsRawSpreadsheetRow) -> Boolean
+        onRow: suspend (SmsRawSpreadsheetRow) -> Boolean
     ): Long {
         val entry = zip.getEntry(sheet.entryPath)
             ?: throw IllegalArgumentException("ورقة Excel غير موجودة: ${sheet.name}")
