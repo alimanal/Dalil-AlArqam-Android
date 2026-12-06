@@ -75,6 +75,17 @@ class DaleelEngineUnitTests {
         assertEquals(YemenPrefixEvidence.LOCAL_REPORT, fixedWireless.evidence)
         assertEquals(YemenOperator.TELEYEMEN_4G, fixedWireless.operator)
         assertEquals(YemenLineType.FIXED_WIRELESS_4G, fixedWireless.lineType)
+        val thurayaInternational = YemenOperatorDetector.detect("+882 16 1234 5678")
+        assertEquals(YemenOperator.THURAYA, thurayaInternational.operator)
+        assertEquals(YemenLineType.SATELLITE, thurayaInternational.lineType)
+        assertEquals(YemenPrefixEvidence.ITU_NNP_2026, thurayaInternational.evidence)
+
+        val thurayaInternational00 = YemenOperatorDetector.detect("008821612345678")
+        assertEquals(YemenOperator.THURAYA, thurayaInternational00.operator)
+
+        val thurayaArabicDigits = YemenOperatorDetector.detect("٠٠٨٨٢١٦١٢٣٤٥٦٧٨")
+        assertEquals(YemenOperator.THURAYA, thurayaArabicDigits.operator)
+
         assertEquals(YemenOperator.PUBLIC_TELECOM_FIXED, YemenOperatorDetector.detect("01234567").operator)
     }
 
