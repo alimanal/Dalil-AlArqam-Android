@@ -169,6 +169,30 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 _state.update { it.copy(archives = archives) }
             }
         }
+        // Reattach to a durable WorkManager task after process recreation.
+        viewModelScope.launch(Dispatchers.IO) {
+            val task = journal.getAllTasks().firstOrNull() ?: return@launch
+            val id = runCatching { UUID.fromString(task.taskId) }.getOrNull() ?: return@launch
+            val existing = runCatching { workManager.getWorkInfoById(id).get() }.getOrNull()
+            if (existing == null) {
+                val request = OneTimeWorkRequestBuilder<SmsArchiveImportWorker>()
+                    .setId(id)
+                    .setInputData(workDataOf(SmsArchiveImportWorker.KEY_TASK_ID to task.taskId))
+                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                    .build()
+                workManager.enqueueUniqueWork("sms-archive-${task.taskId}", ExistingWorkPolicy.KEEP, request)
+            }
+            withContext(Dispatchers.Main.immediate) {
+                _state.update {
+                    it.copy(
+                        selectedArchiveId = task.archiveId,
+                        isImporting = true,
+                        importStage = "استعادة متابعة استيراد الرسائل في الخلفية…"
+                    )
+                }
+                observeWork(id)
+            }
+        }
     }
 
     fun selectArchive(archiveId: Long) {

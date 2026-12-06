@@ -82,6 +82,11 @@ class SmsArchiveImportTaskJournal(context: Context) {
         }.getOrNull()
     }
 
+    fun getAllTasks(): List<SmsArchiveImportTask> =
+        directory.listFiles { file -> file.isFile && file.extension.equals("json", ignoreCase = true) }
+            ?.mapNotNull { get(it.nameWithoutExtension) }
+            .orEmpty()
+
     fun delete(taskId: String) {
         if (!taskId.matches(Regex("[A-Za-z0-9-]{1,80}"))) return
         AtomicFile(File(directory, "${taskId}.json")).delete()
