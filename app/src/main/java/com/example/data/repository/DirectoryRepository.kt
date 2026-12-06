@@ -228,6 +228,7 @@ class DirectoryRepository(
         requireOwner(OwnerPermission.DELETE_RECORD)
         sourceDao.deleteById(sourceId)
         internalDirectoryDao.deleteOriginsForSource(sourceId)
+        internalDirectoryDao.deletePhoneOriginsForSource(sourceId)
         internalDirectoryDao.deleteNameOnlyForSource(sourceId)
         internalDirectoryDao.deleteOrphanNames()
         internalDirectoryDao.deleteOrphanPhones()
