@@ -72,6 +72,7 @@ class ExternalSqliteSourceRepository(
             tableName = tableName,
             nameColumn = nameColumn,
             phoneColumn = phoneColumn,
+            phoneColumns = phoneColumns,
             passphrase = passphrase,
             rememberPassphraseForBackground = rememberPassphraseForBackground
         )
@@ -89,6 +90,7 @@ class ExternalSqliteSourceRepository(
         tableName: String,
         nameColumn: String,
         phoneColumn: String,
+        phoneColumns: List<String> = listOf(phoneColumn),
         passphrase: String? = null,
         rememberPassphraseForBackground: Boolean = false
     ): Registration {
