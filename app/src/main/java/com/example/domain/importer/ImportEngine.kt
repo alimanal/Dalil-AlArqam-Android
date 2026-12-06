@@ -93,14 +93,17 @@ class ImportEngine(
                         )
                     }
                 } else {
-                    for ((colHeader, rawPhone) in phoneValues) {
+                    for ((columnIndex, rawPhone) in phoneValues) {
+                        val phoneColumnHeader = sheet.headers.getOrNull(columnIndex)
+                            ?.takeIf { it.isNotBlank() }
+                            ?: "العمود ${columnIndex + 1}"
                         candidates.add(
                             ParsedContactCandidate(
                                 rawName = rawName,
                                 rawPhone = rawPhone,
                                 sheetOrTableName = sheet.name,
                                 rowNumber = rowNum,
-                                sourceColumnName = colHeader
+                                sourceColumnName = phoneColumnHeader
                             )
                         )
                     }
