@@ -19,6 +19,7 @@ enum class YemenOperator(
     YEMEN_MOBILE("يمن موبايل", "Yemen Mobile", "operator_yemen_mobile"),
     TELEYEMEN_4G("يمن 4G", "TeleYemen / Yemen 4G", "operator_yemen_4g"),
     PUBLIC_TELECOM_FIXED("الاتصالات اليمنية", "Public Telecommunication Corporation", "operator_ptc"),
+    THURAYA("الثريا", "Thuraya", "operator_thuraya"),
     UNKNOWN("غير محدد", "Unknown", "operator_unknown")
 }
 
@@ -26,6 +27,7 @@ enum class YemenLineType {
     MOBILE,
     FIXED_LANDLINE,
     FIXED_WIRELESS_4G,
+    SATELLITE,
     UNKNOWN
 }
 
@@ -56,8 +58,20 @@ object YemenOperatorDetector {
 
         when {
             digits.startsWith("00967") -> digits = digits.removePrefix("00967")
+            digits.startsWith("0088216") -> digits = digits.removePrefix("00")
+            digits.startsWith("00") -> digits = digits.removePrefix("00")
             digits.startsWith("967") && digits.length >= 10 -> digits = digits.removePrefix("967")
             digits.startsWith("0") && digits.length in 8..10 -> digits = digits.removePrefix("0")
+        }
+
+        // Thuraya is assigned the international shared code +882 16 by ITU.
+        // Standard subscriber format: +882 16 followed by 8 subscriber digits.
+        if (digits.length == 13 && digits.startsWith("88216")) {
+            return YemenNumberIdentity(
+                YemenOperator.THURAYA,
+                YemenLineType.SATELLITE,
+                evidence = YemenPrefixEvidence.ITU_NNP_2026
+            )
         }
 
         // Yemen-4G / TeleYemen fixed-wireless subscriber numbers are reported
