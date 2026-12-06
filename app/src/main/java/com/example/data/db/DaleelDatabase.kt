@@ -21,6 +21,7 @@ import com.example.data.db.entity.ExternalSqliteSourceEntity
 import com.example.data.db.entity.ExternalSqliteMappingEntity
 import com.example.data.db.entity.ImportSourceEntity
 import com.example.data.db.entity.InternalDirectoryPhoneEntity
+import com.example.data.db.entity.InternalDirectoryPhoneOriginEntity
 import com.example.data.db.entity.InternalDirectoryNameEntity
 import com.example.data.db.entity.InternalDirectoryNameOnlyEntity
 import com.example.data.db.entity.InternalDirectoryOriginEntity
@@ -37,12 +38,13 @@ import com.example.data.db.entity.InternalDirectoryNameFtsEntity
         ExternalSqliteSourceEntity::class,
         ExternalSqliteMappingEntity::class,
         InternalDirectoryPhoneEntity::class,
+        InternalDirectoryPhoneOriginEntity::class,
         InternalDirectoryNameEntity::class,
         InternalDirectoryOriginEntity::class,
         InternalDirectoryNameOnlyEntity::class,
         InternalDirectoryNameFtsEntity::class
     ],
-    version = 15,
+    version = 16,
     exportSchema = true
 )
 abstract class DaleelDatabase : RoomDatabase() {
@@ -333,6 +335,25 @@ abstract class DaleelDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS internal_directory_phone_origins (
+                        sourceId INTEGER NOT NULL,
+                        phoneKey TEXT NOT NULL,
+                        rawPhone TEXT NOT NULL,
+                        PRIMARY KEY(sourceId, phoneKey),
+                        FOREIGN KEY(sourceId) REFERENCES import_sources(id)
+                            ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(phoneKey) REFERENCES internal_directory_phones(phoneKey)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_internal_directory_phone_origins_phoneKey ON internal_directory_phone_origins(phoneKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_internal_directory_phone_origins_sourceId ON internal_directory_phone_origins(sourceId)")
+            }
+        }
+
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -347,7 +368,8 @@ abstract class DaleelDatabase : RoomDatabase() {
             MIGRATION_11_12,
             MIGRATION_12_13,
             MIGRATION_13_14,
-            MIGRATION_14_15
+            MIGRATION_14_15,
+            MIGRATION_15_16
         )
 
         private fun createSqliteImportStagingTables(db: SupportSQLiteDatabase) {
