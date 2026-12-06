@@ -84,8 +84,8 @@ class SearchEngine(
         }
 
         // External SQLite sources are part of the normal search screen, not caller-ID only.
-        // The repository uses an existing source index or its resumable sidecar and never
-        // materializes the entire external database in Room or memory.
+        // The repository queries only native indexes in the original source file; it never
+        // creates a sidecar, scans an unindexed table, or materializes the database in Room.
         val externalPhoneResults = if (isPhone) {
             val matches = try {
                 val normalized = PhoneNormalizer.normalize(trimmed, defaultRegion)
