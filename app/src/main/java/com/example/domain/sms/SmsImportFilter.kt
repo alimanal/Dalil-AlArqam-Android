@@ -57,26 +57,26 @@ object SmsImportFilter {
     ).map(::normalizeToken).toSet()
 
     private val otpOrSecurityPatterns = listOf(
-        Regex("""(?iu)\\b(?:otp|one[ -]?time password|verification code|security code)\\b"""),
-        Regex("""(?iu)(رمز|كود)\\s*(التحقق|التاكيد|الدخول|الامان)"""),
-        Regex("""(?iu)(رمزك|كودك)\\s*(هو|:)""")
+        Regex("""(?iu)\b(?:otp|one[ -]?time password|verification code|security code)\b"""),
+        Regex("""(?iu)(رمز|كود)\s*(التحقق|التاكيد|الدخول|الامان)"""),
+        Regex("""(?iu)(رمزك|كودك)\s*(هو|:)""")
     )
 
     private val promotionalSignals = listOf(
         Regex("""(?iu)(عرض حصري|عروضنا|عرض خاص|لفترة محدودة|خصم يصل|تخفيضات|تسوق الآن|اشترك الآن|اطلب الآن|اربح معنا|اربح جائزة|فرصة للفوز|هدية مجانية|مجانا لفترة|كود خصم)"""),
-        Regex("""(?iu)\\b(?:special offer|limited time|exclusive offer|discount|sale|buy now|subscribe now|claim your|free gift|win a prize|promo code)\\b"""),
-        Regex("""(?iu)(للاشتراك|للتفعيل|للطلب|للاستفادة)\\s*(ارسل|ارسل|اضغط|اتصل|زر|ادخل|ادخل)"""),
-        Regex("""(?iu)(ارسل|ارسل)\\s+\\d{1,5}\\s+(الي|الى|لـ|على)"""),
+        Regex("""(?iu)\b(?:special offer|limited time|exclusive offer|discount|sale|buy now|subscribe now|claim your|free gift|win a prize|promo code)\b"""),
+        Regex("""(?iu)(للاشتراك|للتفعيل|للطلب|للاستفادة)\s*(ارسل|ارسل|اضغط|اتصل|زر|ادخل|ادخل)"""),
+        Regex("""(?iu)(ارسل|ارسل)\s+\d{1,5}\s+(الي|الى|لـ|على)"""),
         Regex("""(?iu)(اضغط هنا|الرابط التالي|زوروا موقع|تابع العرض|سارع بالحجز)""")
     )
 
     private val weakPromotionalSignals = listOf(
         Regex("""(?iu)(رصيدك|باقتك|اشترك|اشتراك|باقة|خصم|عرض|تخفيض|إعلان|اعلان|تسويق)"""),
-        Regex("""(?iu)\\b(?:offer|subscribe|promotion|advertisement|bundle|package)\\b""")
+        Regex("""(?iu)\b(?:offer|subscribe|promotion|advertisement|bundle|package)\b""")
     )
 
     private val clearServiceNoticePatterns = listOf(
-        Regex("""(?iu)(تم تفعيل|تم تجديد|تم ايقاف|تم ايقاف|تم خصم|تم اضافة|تم اضافة)\\s*.{0,35}(الباقة|الخدمة|الاشتراك|الرصيد)"""),
+        Regex("""(?iu)(تم تفعيل|تم تجديد|تم ايقاف|تم ايقاف|تم خصم|تم اضافة|تم اضافة)\s*.{0,35}(الباقة|الخدمة|الاشتراك|الرصيد)"""),
         Regex("""(?iu)(استهلاكك|المتبقي من رصيدك|رصيدك المتبقي|صلاحية باقتك|موعد تجديد باقتك)"""),
         Regex("""(?iu)(فاتورتك المستحقة|تم استلام طلبك|رقم طلبك|تم تنفيذ العملية بنجاح)""")
     )
@@ -119,7 +119,7 @@ object SmsImportFilter {
         classify(message, settings).shouldImport
 
     private fun normalizeBody(value: String): String =
-        normalizeToken(value).replace(Regex("""\\s+"""), " ")
+        normalizeToken(value).replace(Regex("""\s+"""), " ")
 
     private fun normalizeToken(value: String): String {
         val asciiDigits = value.map { ch ->
@@ -135,8 +135,8 @@ object SmsImportFilter {
             .replace('إ', 'ا')
             .replace('آ', 'ا')
             .replace('ى', 'ي')
-            .replace(Regex("""[\\u064B-\\u065F\\u0670]"""), "")
-            .replace(Regex("""[\\p{Punct}\\p{Z}\\s]+"""), " ")
+            .replace(Regex("""[\u064B-\u065F\u0670]"""), "")
+            .replace(Regex("""[\p{Punct}\p{Z}\s]+"""), " ")
             .trim()
     }
 
