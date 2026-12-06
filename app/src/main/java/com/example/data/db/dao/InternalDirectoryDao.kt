@@ -142,13 +142,15 @@ interface InternalDirectoryDao {
     """)
     suspend fun findPhone(phoneKey: String): String?
 
-    @Query("SELECT COUNT(*) FROM internal_directory_phones")
+    @Query("SELECT COUNT(*) FROM internal_directory_phones WHERE isValid = 1")
     fun observeCompactPhoneCount(): kotlinx.coroutines.flow.Flow<Int>
 
     @Query("""
         SELECT
             (SELECT COUNT(*) FROM internal_directory_names) +
-            (SELECT COUNT(*) FROM internal_directory_name_only)
+            (SELECT COUNT(*) FROM internal_directory_name_only) +
+            (SELECT COUNT(*) FROM internal_directory_phones p
+             WHERE NOT EXISTS (SELECT 1 FROM internal_directory_names n WHERE n.phoneKey = p.phoneKey))
     """)
     fun observeCompactRecordCount(): kotlinx.coroutines.flow.Flow<Int>
 
@@ -160,6 +162,32 @@ interface InternalDirectoryDao {
         ) WHERE normalizedName != ''
     """)
     fun observeCompactDistinctNameCount(): kotlinx.coroutines.flow.Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM internal_directory_phones WHERE isValid = 1 AND countryCode = 'YE'")
+    fun observeCompactYemeniPhoneCount(): kotlinx.coroutines.flow.Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM internal_directory_phones WHERE isValid = 1 AND countryCode != '' AND countryCode != 'YE'")
+    fun observeCompactInternationalPhoneCount(): kotlinx.coroutines.flow.Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM internal_directory_phones WHERE isValid = 0")
+    fun observeCompactInvalidPhoneCount(): kotlinx.coroutines.flow.Flow<Int>
+
+    @Query("""
+        SELECT COUNT(*) FROM (
+            SELECT phoneKey FROM internal_directory_names
+            GROUP BY phoneKey HAVING COUNT(DISTINCT rawName) > 1
+        )
+    """)
+    fun observeCompactPhonesWithMultipleNames(): kotlinx.coroutines.flow.Flow<Int>
+
+    @Query("""
+        SELECT COUNT(*) FROM (
+            SELECT normalizedName FROM internal_directory_names
+            WHERE normalizedName != ''
+            GROUP BY normalizedName HAVING COUNT(DISTINCT phoneKey) > 1
+        )
+    """)
+    fun observeCompactNamesWithMultiplePhones(): kotlinx.coroutines.flow.Flow<Int>
 
     @Query("SELECT COUNT(*) FROM internal_directory_name_only")
     fun observeCompactNameOnlyCount(): kotlinx.coroutines.flow.Flow<Int>
