@@ -223,6 +223,7 @@ class ExternalSqliteSourceRepositoryTests {
                 db.execSQL("CREATE INDEX idx_numbers_phone ON numbers(phone)")
                 db.execSQL("CREATE INDEX idx_numbers_person_ref ON numbers(person_ref)")
                 db.execSQL("CREATE INDEX idx_people_person_id ON people(person_id)")
+                db.execSQL("CREATE INDEX idx_people_display_name ON people(display_name)")
                 db.execSQL("INSERT INTO people(person_id, display_name) VALUES(1, 'محمد')")
                 db.execSQL("INSERT INTO numbers(number_id, person_ref, phone) VALUES(1, 1, '777123')")
             }
@@ -302,6 +303,8 @@ class ExternalSqliteSourceRepositoryTests {
                 db.execSQL("CREATE INDEX idx_numbers_phone ON numbers(phone)")
                 db.execSQL("CREATE INDEX idx_bridge_number ON person_number(number_ref)")
                 db.execSQL("CREATE INDEX idx_people_person ON people(person_id)")
+                db.execSQL("CREATE INDEX idx_people_display_name ON people(display_name)")
+                db.execSQL("CREATE INDEX idx_bridge_person ON person_number(person_ref)")
                 db.execSQL("INSERT INTO people(person_id, display_name) VALUES(7, 'سالم')")
                 db.execSQL("INSERT INTO numbers(number_id, phone) VALUES(9, '771234567')")
                 db.execSQL("INSERT INTO person_number(person_ref, number_ref) VALUES(7, 9)")
