@@ -15,11 +15,11 @@ data class SmsArchiveOwnerSuggestion(
 
 object SmsArchiveFilenameParser {
     private val mobileCandidate = Regex(
-        """(?<![\p{L}\p{N}])(?:\+?967|00967)?[\s().-]*0?7[0-9٠-٩۰-۹](?:[\s().-]*[0-9٠-٩۰-۹]){6}(?![\p{L}\p{N}])"""
+        """(?<![\p{L}\p{N}])(?:\+?967|00967)?[\s().-]*0?7[0-9٠-٩۰-۹](?:[\s().-]*[0-9٠-٩۰-۹]){7}(?![\p{L}\p{N}])"""
     )
 
     fun parse(fileName: String): SmsArchiveOwnerSuggestion {
-        val stem = fileName.substringAfterLast('/').substringAfterLast('/')
+        val stem = fileName.substringAfterLast('/')
             .replace(Regex("""\.(xlsx|xlsm|xls)$""", RegexOption.IGNORE_CASE), "")
             .trim()
         if (stem.isBlank() || stem.startsWith("SMS_", ignoreCase = true)) {
