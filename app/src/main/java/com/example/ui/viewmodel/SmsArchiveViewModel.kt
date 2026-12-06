@@ -489,6 +489,11 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         val included = preview.sheets.filter { it.include }
         val needsHandsetIdentity = included.any { it.peerPhoneColumn != null }
         val ownerNormalized = PhoneNormalizer.normalize(preview.ownerPhone.orEmpty(), "YE")
+        val existingOwnerNormalized = PhoneNormalizer.normalize(current.archiveOwnerPhone, "YE")
+        if (existingOwnerNormalized.isValid && ownerNormalized.isValid && existingOwnerNormalized.normalizedPhone != ownerNormalized.normalizedPhone) {
+            _state.update { it.copy(errorMessage = "رقم صاحب الهاتف في هذا الملف يختلف عن رقم الأرشيف الحالي؛ لن نخلط تفريغ هاتف آخر في الأرشيف نفسه.") }
+            return
+        }
         if (needsHandsetIdentity && (!ownerNormalized.isValid || !ownerNormalized.isYemeni)) {
             _state.update { it.copy(errorMessage = "أدخل رقم صاحب الهاتف اليمني لتحديد اتجاه inbox وsent بدقة.") }
             return
@@ -506,7 +511,13 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 val taskId = UUID.randomUUID().toString()
                 val mappings = included.mapNotNull { it.toSerializable(preview.ownerPhone) }
-                repository.updateArchiveOwnerIdentity(archiveId, preview.ownerName?.trim()?.takeIf(String::isNotBlank), ownerNormalized.normalizedPhone.takeIf { ownerNormalized.isValid && ownerNormalized.isYemeni })
+                repository.updateArchiveOwnerIdentity(archiveId, preview.ownerName?.trim()?.takeIf(String::isNotBlank) ?: current.archiveOwnerName.takeIf(String::isNotBlank), ownerNormalized.normalizedPhone.takeIf { ownerNormalized.isValid && ownerNormalized.isYemeni })
+                _state.update { state ->
+                    state.copy(
+                        archiveOwnerName = preview.ownerName?.trim()?.takeIf(String::isNotBlank) ?: state.archiveOwnerName,
+                        archiveOwnerPhone = ownerNormalized.normalizedPhone.takeIf { ownerNormalized.isValid && ownerNormalized.isYemeni } ?: state.archiveOwnerPhone
+                    )
+                }
                 _state.update { state ->
                     state.copy(
                         queuedPreviews = state.queuedPreviews.map { queued ->
@@ -696,6 +707,10 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             it.copy(
                 selectedArchiveId = null,
                 selectedArchiveName = null,
+                archiveOwnerName = "",
+                archiveOwnerPhone = "",
+                preview = null,
+                queuedPreviews = emptyList(),
                 files = emptyList(),
                 conversations = emptyList(),
                 conversationNames = emptyMap(),
