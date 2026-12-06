@@ -608,7 +608,7 @@ object SqliteSourceSearchEngine {
             }
             requiredAliases.forEach { alias ->
                 require(plan.any { detail ->
-                    Regex("""\\bSEARCH\\s+$alias\\s+USING\\s+(?:COVERING\\s+)?INDEX\\b""", RegexOption.IGNORE_CASE)
+                    Regex("""\bSEARCH\s+$alias\s+USING\s+(?:COVERING\s+)?INDEX\b""", RegexOption.IGNORE_CASE)
                         .containsMatchIn(detail)
                 }) {
                     "أوقف البحث لأن SQLite لم يستخدم فهرساً أصلياً في مسار الربط ($alias)؛ لن يتم فحص جدول كامل."
