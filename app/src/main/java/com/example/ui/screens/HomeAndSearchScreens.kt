@@ -67,6 +67,8 @@ import com.example.caller.CallerPermissionsStatus
 import com.example.data.db.model.DatabaseStats
 import com.example.domain.normalization.ArabicNormalizer
 import com.example.domain.normalization.PhoneNormalizer
+import com.example.domain.normalization.YemenOperatorDetector
+import com.example.domain.normalization.YemenLineType
 import com.example.domain.search.ExternalPhoneSearchResult
 import com.example.domain.search.GroupedPhoneResult
 import com.example.domain.search.SearchResponse
@@ -433,6 +435,13 @@ fun SearchScreen(
     onNavigateToImport: () -> Unit
 ) {
     var groupedMode by remember { mutableStateOf(true) }
+    val detectedNetwork = remember(query) {
+        if (PhoneNormalizer.looksLikePhoneQuery(query)) {
+            YemenOperatorDetector.detect(query).takeIf { it.lineType != YemenLineType.UNKNOWN }
+        } else {
+            null
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -500,6 +509,50 @@ fun SearchScreen(
                 .fillMaxWidth()
                 .testTag("search_query_input")
         )
+
+        if (detectedNetwork != null) {
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                shape = MaterialTheme.shapes.large,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = MaterialTheme.shapes.small
+                    ) {
+                        Text(
+                            detectedNetwork.operator.englishName,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            detectedNetwork.operator.arabicName,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            when (detectedNetwork.lineType) {
+                                YemenLineType.MOBILE -> "محمول • تعرف حسب بادئة الرقم"
+                                YemenLineType.FIXED_LANDLINE -> "هاتف ثابت • الاتصالات اليمنية"
+                                YemenLineType.FIXED_WIRELESS_4G -> "ثابت لاسلكي • يمن 4G"
+                                YemenLineType.UNKNOWN -> ""
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
