@@ -6,7 +6,6 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import com.example.ui.screens.YemenOperatorLogoForNumber
 import com.example.ui.theme.DaleelTheme
@@ -50,7 +49,7 @@ class YemenOperatorLogoUiTests {
             composeRule.onNodeWithContentDescription(operatorName).assertIsDisplayed()
         }
         composeRule.onNodeWithText("4G").assertIsDisplayed()
-        composeRule.onNodeWithTag("operator_logo_for_number").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("operator_logo_for_number").assertCountEquals(7)
     }
 
     @Test
