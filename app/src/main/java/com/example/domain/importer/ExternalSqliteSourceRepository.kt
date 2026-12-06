@@ -466,42 +466,44 @@ class ExternalSqliteSourceRepository(
             currentCoroutineContext().ensureActive()
             val passphrase = unlockedPassphrases[source.id]
             if (source.encrypted && passphrase.isNullOrEmpty()) return@sourceLoop
-            try {
-                val sourceFile = File(source.filePath)
-                if (!sourceFile.isFile || !sourceFile.canRead()) return@sourceLoop
-                val indexes = SqliteSourceSearchEngine.inspectIndexes(sourceFile, source.tableName, passphrase)
-                val nameIndexes = indexes.filter {
-                    it.columns.firstOrNull().equals(source.nameColumn, ignoreCase = true)
-                }
-                if (nameIndexes.isEmpty()) {
-                    dao.updateNameIndexState(source.id, "NO_NATIVE_INDEX",
-                        source.nameLastIndexedRowId, source.nameLastIndexedKey,
-                        "No native leading index on the selected name column")
-                    return@sourceLoop
-                }
-                for (column in selectedPhoneColumns(source)) {
-                    currentCoroutineContext().ensureActive()
-                    // Name lookup is driven by the native name index. The selected phone
-                    // column is only projected from matching rows, so it does not need
-                    // its own index and must not suppress otherwise-valid name results.
-                    val page = SqliteSourceSearchEngine.searchPrefixValues(
-                        file = sourceFile, tableName = source.tableName,
-                        matchColumn = source.nameColumn, nameColumn = source.nameColumn,
-                        valueColumn = column, queryText = trimmed,
-                        limit = (limit - matches.size).coerceIn(1, 250),
-                        expectedIndexNames = nameIndexes.map { it.name }.toSet(),
-                        passphrase = passphrase
+            val sourceFile = File(source.filePath)
+            if (!sourceFile.isFile || !sourceFile.canRead()) return@sourceLoop
+            val mappings = getMappingConfigs(source.id).ifEmpty {
+                listOf(
+                    SqliteMappingConfig(
+                        joinMode = SqliteJoinMode.SINGLE_TABLE,
+                        namesTable = source.tableName,
+                        nameColumn = source.nameColumn,
+                        phoneColumns = selectedPhoneColumns(source)
                     )
-                    page.rows.forEach { row ->
-                        matches += ExternalNameMatch(
-                            name = row.name.ifBlank { "بدون اسم" },
-                            phone = row.value, sourceName = source.displayName
-                        )
-                    }
+                )
+            }
+            for (mapping in mappings) {
+                for (column in mapping.phoneColumns) {
+                    currentCoroutineContext().ensureActive()
                     if (matches.size >= limit) break
+                    try {
+                        val page = SqliteSourceSearchEngine.searchMappingNamePrefixValues(
+                            file = sourceFile,
+                            config = mapping,
+                            phoneColumn = column,
+                            queryText = trimmed,
+                            limit = (limit - matches.size).coerceIn(1, 500),
+                            passphrase = passphrase
+                        )
+                        page.rows.forEach { row ->
+                            matches += ExternalNameMatch(
+                                name = row.name.ifBlank { "بدون اسم" },
+                                phone = row.value,
+                                sourceName = source.displayName
+                            )
+                        }
+                    } catch (error: Exception) {
+                        if (error is CancellationException) throw error
+                        // An unindexed mapping is unsupported; never scan it or block other mappings.
+                    }
                 }
-            } catch (error: Exception) {
-                if (error is CancellationException) throw error
+                if (matches.size >= limit) break
             }
         }
         return matches.distinctBy { "${it.sourceName}|${it.name}|${it.phone}" }.take(limit)
