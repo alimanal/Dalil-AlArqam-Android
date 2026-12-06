@@ -152,18 +152,19 @@ object PhoneNormalizer {
         digitsOnly: String,
         defaultRegion: String
     ): NormalizedPhoneResult? {
-        if (!defaultRegion.equals("YE", ignoreCase = true) && !digitsOnly.startsWith("967")) {
+        val candidateDigits = if (digitsOnly.startsWith("00")) digitsOnly.substring(2) else digitsOnly
+        if (!defaultRegion.equals("YE", ignoreCase = true) && !candidateDigits.startsWith("967")) {
             return null
         }
 
         // First resolve the national significant number (NSN), removing only a
-        // recognized Yemen country code or domestic trunk prefix.
+        // recognized Yemen international or domestic access prefix.
         val nsn = when {
-            digitsOnly.startsWith("967") && digitsOnly.length in 10..12 ->
-                digitsOnly.substring(3)
-            digitsOnly.startsWith("0") && digitsOnly.length in 8..10 ->
-                digitsOnly.substring(1)
-            digitsOnly.length in 7..9 -> digitsOnly
+            candidateDigits.startsWith("967") && candidateDigits.length in 10..12 ->
+                candidateDigits.substring(3)
+            candidateDigits.startsWith("0") && candidateDigits.length in 8..10 ->
+                candidateDigits.substring(1)
+            candidateDigits.length in 7..9 -> candidateDigits
             else -> return null
         }
 
