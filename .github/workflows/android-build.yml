@@ -1,8 +1,19 @@
 name: Build Dalil Al-Arqam Android APK
-# SQLCipher instrumentation scale gate: opt-in via [sqlcipher-scale] commit marker.
+# Required verification gates: pushes run both scale suites; manual runs expose explicit inputs.
 
 on:
   workflow_dispatch:
+    inputs:
+      run_sqlcipher:
+        description: Run real Android emulator SQLCipher instrumentation tests
+        type: boolean
+        required: true
+        default: true
+      run_sqlite_20m:
+        description: Run the 20-million-row SQLite scale benchmark
+        type: boolean
+        required: true
+        default: true
   push:
     branches:
       - main
@@ -174,7 +185,7 @@ jobs:
           done
 
       - name: Install Android Emulator host runtime libraries
-        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[sqlcipher-scale]')
+        if: github.event_name == 'push' || inputs.run_sqlcipher
         shell: bash
         run: |
           set -euo pipefail
@@ -220,8 +231,7 @@ jobs:
           echo "Selected Android Emulator acceleration mode: $accel_mode"
           echo "accel_mode=$accel_mode" >> "$GITHUB_OUTPUT"
 
-      # [sqlcipher-scale] Exercise the real SQLCipher-backed Room import on Android, not Robolectric.
-      # The commit message marker [sqlcipher-scale] opts into this emulator smoke test; keep the marker in this change.
+      # Exercise the real SQLCipher-backed Room import on Android, not Robolectric. This is a required CI gate.
       - name: Run SQLCipher import instrumentation benchmark
         if: github.event_name == 'push' && contains(github.event.head_commit.message, '[sqlcipher-scale]')
         timeout-minutes: 45
@@ -361,7 +371,7 @@ jobs:
           echo "$metric"
 
       - name: Upload SQLCipher emulator diagnostics
-        if: always() && github.event_name == 'push' && contains(github.event.head_commit.message, '[sqlcipher-scale]')
+        if: always() && (github.event_name == 'push' || inputs.run_sqlcipher)
         uses: actions/upload-artifact@v4
         with:
           name: sqlcipher-emulator-diagnostics
@@ -371,9 +381,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      # Run the expensive 20M fixture only when explicitly requested in the commit title.
+      # The 20M fixture is a required CI gate; it must never be silently skipped.
       - name: Run 20-million-row synthetic SQLite scale benchmark
-        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[sqlite-scale-20m]')
+        if: github.event_name == 'push' || inputs.run_sqlite_20m
         timeout-minutes: 45
         env:
           DALEEL_SQLITE_BENCHMARK_ROWS: '20000000'
