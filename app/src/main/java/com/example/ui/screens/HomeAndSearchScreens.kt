@@ -835,7 +835,7 @@ private fun ExternalNameSearchCard(match: com.example.domain.search.ExternalName
                         fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
                     YemenOperatorLogoForNumber(match.phone)
                 }
-                Text("المصدر: \${match.sourceName}  •  مطابقة بداية الاسم",
+                Text("المصدر: ${match.sourceName}  •  مطابقة بداية الاسم",
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -891,7 +891,7 @@ private fun GroupedPhoneCard(group: GroupedPhoneResult, onClick: () -> Unit) {
                     Text(group.primaryName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 }
                 Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = MaterialTheme.shapes.large) {
-                    Text("\${group.entries.size} سجل", modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                    Text("${group.entries.size} سجل", modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer,
                         fontWeight = FontWeight.Bold)
                 }
@@ -915,7 +915,7 @@ private fun GroupedPhoneCard(group: GroupedPhoneResult, onClick: () -> Unit) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {
                     Text("الأسماء المرتبطة", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    Text("\${group.namesByFrequency.size} اسم", style = MaterialTheme.typography.labelMedium,
+                    Text("${group.namesByFrequency.size} اسم", style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary)
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -927,7 +927,7 @@ private fun GroupedPhoneCard(group: GroupedPhoneResult, onClick: () -> Unit) {
                             Row(modifier = Modifier.padding(horizontal = 11.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Surface(color = MaterialTheme.colorScheme.surface, shape = MaterialTheme.shapes.medium) {
-                                    Text("\${index + 1}", modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                    Text("${index + 1}", modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
                                         style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.primary)
                                 }
@@ -938,7 +938,7 @@ private fun GroupedPhoneCard(group: GroupedPhoneResult, onClick: () -> Unit) {
                                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 Surface(color = MaterialTheme.colorScheme.surface, shape = MaterialTheme.shapes.large) {
-                                    Text("\${nf.occurrenceCount}×", modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                    Text("${nf.occurrenceCount}×", modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
                                         fontWeight = FontWeight.Bold)
                                 }
@@ -948,7 +948,7 @@ private fun GroupedPhoneCard(group: GroupedPhoneResult, onClick: () -> Unit) {
                 }
             } else {
                 val first = group.entries.firstOrNull()
-                if (first != null) Text("المصدر: \${first.sourceFileName} • \${first.entry.sheetOrTableName} • الصف \${first.entry.rowNumber}",
+                if (first != null) Text("المصدر: ${first.sourceFileName} • ${first.entry.sheetOrTableName} • الصف ${first.entry.rowNumber}",
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Text("اضغط لعرض تفاصيل الرقم والسجلات المرتبطة",
@@ -984,15 +984,15 @@ private fun IndividualSearchCard(item: SearchResultItem, onClick: () -> Unit) {
                 }
                 if (e.hasPhone) {
                     Text(if (e.isValidPhone) PhoneNormalizer.cleanForDisplay(e.rawPhone).ifBlank { e.normalizedPhone }
-                        else "\${PhoneNormalizer.cleanForDisplay(e.rawPhone)} — غير صالح",
+                        else "${PhoneNormalizer.cleanForDisplay(e.rawPhone)} — غير صالح",
                         style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold,
                         color = if (e.isValidPhone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
                     YemenOperatorLogoForNumber(e.rawPhone.ifBlank { e.normalizedPhone })
                 } else Text("سجل باسم فقط • لا يوجد رقم هاتف", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.tertiary)
-                Text("\${d.sourceFileName}  •  \${e.sheetOrTableName}  •  صف \${e.rowNumber}",
+                Text("${d.sourceFileName}  •  ${e.sheetOrTableName}  •  صف ${e.rowNumber}",
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                d.categoryName?.let { Text("التصنيف: \$it", style = MaterialTheme.typography.labelSmall,
+                d.categoryName?.let { Text("التصنيف: $it", style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.secondary) }
             }
         }
