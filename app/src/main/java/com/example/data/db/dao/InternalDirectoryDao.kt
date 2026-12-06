@@ -90,7 +90,9 @@ interface InternalDirectoryDao {
         if (nameOnly.isNotEmpty()) insertNameOnlyEntries(nameOnly)
 
         if (phones.isNotEmpty() && names.isNotEmpty()) {
-            val ids = namesForPhones(phones.map { it.phoneKey }.distinct())
+            // Keep the IN-list below SQLite's conservative 999 bind-variable limit.
+            val ids = phones.map { it.phoneKey }.distinct().chunked(400)
+                .flatMap { keys -> namesForPhones(keys) }
                 .associateBy { it.phoneKey to it.rawName }
             val origins = names.mapNotNull { name ->
                 ids[name.phoneKey to name.rawName]?.id?.let { nameId ->
