@@ -24,6 +24,14 @@ class SmsImportFilterTests {
     }
 
     @Test
+    fun carrierSenderWithServiceSuffixIsExcluded() {
+        val result = SmsImportFilter.classify(
+            SmsImportFilter.Message("YOU Service", "777123456", "تم تفعيل الخدمة")
+        )
+        assertEquals(SmsImportFilter.Decision.EXCLUDE, result.decision)
+    }
+
+    @Test
     fun carrierAliasMatchingIgnoresArabicDiacriticsAndSpacing() {
         val result = SmsImportFilter.classify(
             SmsImportFilter.Message("Yemen Mobile", "777123456", "تنبيه من الشبكة")

@@ -116,6 +116,8 @@ data class SmsArchiveUiState(
     val selectedPeerPhone: String? = null,
     val selectedPeerNames: List<String> = emptyList(),
     val messages: List<SmsMessageEntity> = emptyList(),
+    val isLoadingMoreMessages: Boolean = false,
+    val hasMoreMessages: Boolean = false,
     val isSearching: Boolean = false,
     val errorMessage: String? = null,
     val infoMessage: String? = null
@@ -127,6 +129,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     private val userAccounts = app.container.userAccounts
     private val workManager = WorkManager.getInstance(app)
     private val journal = SmsArchiveImportTaskJournal(app)
+    private companion object { const val MESSAGE_PAGE_SIZE = 1000 }
     private val _state = MutableStateFlow(SmsArchiveUiState())
     val state: StateFlow<SmsArchiveUiState> = _state.asStateFlow()
 
@@ -507,11 +510,39 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         selectedPeerPhone = peerPhone,
                         selectedPeerNames = names,
                         messages = messages,
+                        isLoadingMoreMessages = false,
+                        hasMoreMessages = messages.size >= MESSAGE_PAGE_SIZE,
                         errorMessage = null
                     )
                 }
             }.onFailure { error ->
                 _state.update { it.copy(errorMessage = error.message ?: "تعذر فتح المحادثة.") }
+            }
+        }
+    }
+
+    fun loadMoreConversationMessages() {
+        val current = _state.value
+        val archiveId = current.selectedArchiveId ?: return
+        val peer = current.selectedPeerPhone ?: return
+        if (current.isLoadingMoreMessages || !current.hasMoreMessages) return
+        val lookup = current.searchPhone
+        val offset = current.messages.size
+        viewModelScope.launch(Dispatchers.IO) {
+            _state.update { it.copy(isLoadingMoreMessages = true) }
+            runCatching {
+                repository.getConversation(archiveId, lookup, peer, limit = MESSAGE_PAGE_SIZE, offset = offset)
+            }.onSuccess { page ->
+                _state.update { state ->
+                    if (state.selectedPeerPhone != peer || state.selectedArchiveId != archiveId) state
+                    else state.copy(
+                        messages = state.messages + page,
+                        isLoadingMoreMessages = false,
+                        hasMoreMessages = page.size >= MESSAGE_PAGE_SIZE
+                    )
+                }
+            }.onFailure { error ->
+                _state.update { it.copy(isLoadingMoreMessages = false, errorMessage = error.message ?: "تعذر تحميل بقية الرسائل.") }
             }
         }
     }

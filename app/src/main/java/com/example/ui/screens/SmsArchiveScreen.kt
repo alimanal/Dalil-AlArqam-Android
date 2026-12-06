@@ -52,6 +52,7 @@ fun SmsArchiveScreen(
     onAllowedPhrasesChange: (String) -> Unit,
     onSearchPhone: (String) -> Unit,
     onOpenConversation: (String) -> Unit,
+    onLoadMoreMessages: () -> Unit,
     onCloseConversation: () -> Unit,
     onBackToArchives: () -> Unit
 ) {
@@ -224,6 +225,17 @@ fun SmsArchiveScreen(
                     if (state.messages.isEmpty()) item { Text("لا توجد رسائل في هذه المحادثة.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     items(state.messages, key = { it.id }) { message ->
                         SmsMessageBubble(message, state.normalizedLookupPhone)
+                    }
+                    if (state.hasMoreMessages || state.isLoadingMoreMessages) {
+                        item {
+                            OutlinedButton(
+                                onClick = onLoadMoreMessages,
+                                enabled = !state.isLoadingMoreMessages,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(if (state.isLoadingMoreMessages) "جارٍ تحميل بقية الرسائل…" else "تحميل رسائل أقدم")
+                            }
+                        }
                     }
                 }
             }

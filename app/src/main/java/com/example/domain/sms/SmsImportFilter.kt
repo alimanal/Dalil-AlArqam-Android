@@ -99,7 +99,7 @@ object SmsImportFilter {
             return Result(Decision.KEEP, Reason.ALLOWLISTED_CONTENT, "الرسالة تحتوي على عبارة موجودة في قائمة الاحتفاظ.")
         }
 
-        if (settings.excludeKnownCarriers && sender in carrierSenderAliases) {
+        if (settings.excludeKnownCarriers && isKnownCarrierSender(sender)) {
             return Result(Decision.EXCLUDE, Reason.KNOWN_CARRIER_SENDER, "رسالة واردة من معرّف معروف لشركة اتصالات.")
         }
 
@@ -124,6 +124,11 @@ object SmsImportFilter {
 
         return Result(Decision.KEEP, Reason.PERSONAL_OR_UNCLASSIFIED, "لا توجد مؤشرات كافية للاستبعاد؛ تم الاحتفاظ بالرسالة.")
     }
+
+    private fun isKnownCarrierSender(sender: String): Boolean =
+        carrierSenderAliases.any { alias ->
+            sender == alias || sender.startsWith("$alias ") || sender.endsWith(" $alias")
+        }
 
     fun shouldImport(message: Message, settings: Settings = Settings()): Boolean =
         classify(message, settings).shouldImport

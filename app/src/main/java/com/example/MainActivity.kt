@@ -597,6 +597,7 @@ fun DaleelRootApp(
                                     onAllowedPhrasesChange = { smsVm.setAllowedPhrasesText(it) },
                                     onSearchPhone = { smsVm.searchPhone(it) },
                                     onOpenConversation = { smsVm.openConversation(it) },
+                                    onLoadMoreMessages = { smsVm.loadMoreConversationMessages() },
                                     onCloseConversation = { smsVm.closeConversation() },
                                     onBackToArchives = { smsVm.clearSelectedArchive() }
                                 )
