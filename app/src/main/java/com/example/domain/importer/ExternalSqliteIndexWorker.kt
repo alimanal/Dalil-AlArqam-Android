@@ -21,31 +21,9 @@ class ExternalSqliteIndexWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        val sourceId = inputData.getLong(KEY_SOURCE_ID, -1L)
-        if (sourceId <= 0L) return Result.failure()
-        return try {
-            setForeground(getForegroundInfo())
-            setProgress(workDataOf(KEY_STAGE to "جارٍ فحص قاعدة المصدر وإعداد فهرس البحث..."))
-            val app = applicationContext as? DaleelApplication
-                ?: return Result.failure(workDataOf(KEY_ERROR to "تعذر تهيئة التطبيق"))
-            app.container.externalSqliteSources.prepareSource(sourceId)
-            Result.success(workDataOf(KEY_STAGE to "اكتمل إعداد فهرس البحث"))
-        } catch (error: ExternalSqliteCredentialRequiredException) {
-            setProgress(workDataOf(KEY_STAGE to error.message.orEmpty()))
-            Result.failure(workDataOf(KEY_ERROR to (error.message ?: "يلزم فتح قاعدة البيانات المشفرة مجدداً.")))
-        } catch (error: CancellationException) {
-            // WorkManager may stop this worker because of system limits. The sidecar builder
-            // persists checkpoints; allow WorkManager to reschedule rather than deleting it.
-            throw error
-        } catch (error: Exception) {
-            if (runAttemptCount < MAX_RETRIES) {
-                Result.retry()
-            } else {
-                Result.failure(
-                    workDataOf(KEY_ERROR to (error.message ?: "فشل بناء الفهرس المساعد"))
-                )
-            }
-        }
+        // External SQLite sources are read directly through their original indexes.
+        // This legacy worker is intentionally inert: it must never build sidecar indexes.
+        return Result.success(workDataOf(KEY_STAGE to "البحث المباشر بفهرس قاعدة البيانات الأصلي"))
     }
 
     override suspend fun getForegroundInfo(): ForegroundInfo {
