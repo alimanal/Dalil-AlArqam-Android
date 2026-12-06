@@ -33,6 +33,7 @@ enum class YemenLineType {
 
 enum class YemenPrefixEvidence {
     ITU_NNP_2026,
+    ITU_E164_SHARED_CODE,
     OPERATOR_ANNOUNCEMENT,
     LOCAL_REPORT,
     UNKNOWN
@@ -70,7 +71,7 @@ object YemenOperatorDetector {
             return YemenNumberIdentity(
                 YemenOperator.THURAYA,
                 YemenLineType.SATELLITE,
-                evidence = YemenPrefixEvidence.ITU_NNP_2026
+                evidence = YemenPrefixEvidence.ITU_E164_SHARED_CODE
             )
         }
 
