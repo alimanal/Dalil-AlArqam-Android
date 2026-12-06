@@ -709,6 +709,16 @@ class ExternalSqliteSourceRepository(
             return
         }
         try {
+            // Make the in-progress state explicit so a registered source cannot remain
+            // indefinitely labelled PENDING while an aggregate is running.
+            dao.updateStatistics(
+                sourceId,
+                source.sourceRowCount,
+                source.nonEmptyNameCount,
+                source.nonEmptyPhoneCount,
+                "CALCULATING",
+                source.statisticsUpdatedAt
+            )
             val mapping = mappings.firstOrNull()
                 ?: throw IllegalStateException("لا يوجد ربط مفعّل لحساب إحصاءات المصدر.")
             val phoneColumn = mapping.phoneColumns.first()

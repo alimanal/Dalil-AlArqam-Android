@@ -1124,6 +1124,9 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     sourceId = registration.source.id,
                     config = config
                 )
+                // Re-check the final saved mapping so the UI reports the actual native
+                // phone/name index states (rather than leaving the default PENDING label).
+                app.container.externalSqliteSources.prepareSource(registration.source.id)
                 // Ownership has moved to the registry, or the duplicate staging copy was removed.
                 stagedDbFile = null
                 activeDbSource = null
@@ -1151,6 +1154,11 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     },
                     errorMessage = null
                 )
+                // Exact aggregate statistics are calculated separately from search/indexing.
+                // This may read the source table once, but never writes to the external DB.
+                runCatching {
+                    app.container.externalSqliteSources.refreshSourceStatistics(registration.source.id)
+                }
             } catch (error: Exception) {
                 _dbState.value = _dbState.value.copy(
                     isLoading = false,

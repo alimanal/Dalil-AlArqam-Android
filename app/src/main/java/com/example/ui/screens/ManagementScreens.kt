@@ -384,6 +384,7 @@ fun ManageSourcesScreen(
                             "BUILDING" -> "جارٍ البناء"
                             "READY" -> "جاهز"
                             "NATIVE_READY" -> "بحث مباشر بفهرس القاعدة"
+                            "NO_NATIVE_INDEX" -> "لا يوجد فهرس أسماء أصلي؛ البحث بالاسم غير متاح"
                             "FAILED" -> "فشل"
                             "LOCKED_NEEDS_UNLOCK" -> "متوقف مؤقتاً؛ يلزم فتح القاعدة المشفرة"
                             else -> source.nameIndexState
@@ -414,10 +415,27 @@ fun ManageSourcesScreen(
                                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                             }
                         }
-                        if (source.statisticsState == "READY") {
-                            Text("الإحصاءات: ${source.sourceRowCount} صف • ${source.nonEmptyNameCount} صفًا يحتوي اسمًا • ${source.nonEmptyPhoneCount} صفًا يحتوي رقمًا", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        } else {
-                            Text(if (source.statisticsState == "FAILED") "تعذر حساب إحصاءات المصدر؛ إذا كانت القاعدة مشفرة فافتحها، وإلا فأعد ربطها للمحاولة مجدداً." else "إحصاءات المصدر قيد الحساب...", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        when (source.statisticsState) {
+                            "READY" -> Text(
+                                "الإحصاءات: ${source.sourceRowCount} صف • ${source.nonEmptyNameCount} صفًا يحتوي اسمًا • ${source.nonEmptyPhoneCount} صفًا يحتوي رقمًا",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            "MAPPING_STATS_UNAVAILABLE" -> Text(
+                                "إحصاءات العدد غير متاحة لهذا النوع من ربط الجداول؛ لم يُجرَ مسح شامل لتجنب تحميل القاعدة.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            "FAILED" -> Text(
+                                "تعذر حساب إحصاءات المصدر. افتح القاعدة المشفرة إن كانت مشفرة، أو أعد المحاولة.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                            else -> Text(
+                                if (source.statisticsState == "CALCULATING") "جارٍ حساب الإحصاءات من قراءة القاعدة مرة واحدة..." else "إحصاءات المصدر بانتظار الحساب.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                         if (source.indexingState == "AUXILIARY_INDEXING" || source.indexingState == "AUXILIARY_READY") {
                             val indexPercent = if (source.indexingProgressTotal > 0L) ((source.indexingProgressDone * 100L) / source.indexingProgressTotal).coerceIn(0L, 100L).toInt() else 0
