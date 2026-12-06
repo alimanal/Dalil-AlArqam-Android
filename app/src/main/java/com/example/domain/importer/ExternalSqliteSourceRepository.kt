@@ -218,8 +218,9 @@ class ExternalSqliteSourceRepository(
                 )
                 val hasPhoneIndex = indexes.any { it.columns.firstOrNull() == source.phoneColumn }
                 val sidecar = auxiliaryIndexFile(source.id)
-                val hasReadySidecar = source.indexingState == "AUXILIARY_READY" &&
-                    sidecar.isFile && sidecarHasSourceKey(sidecar) && sidecarHasLookupIndex(sidecar)
+                // External SQLite sources are searched only through their own native indexes.
+                // Sidecar indexes are intentionally disabled to avoid duplicate storage.
+                val hasReadySidecar = false
 
                 if (!hasPhoneIndex && !hasReadySidecar) {
                     if (source.indexingState == "INDEX_REQUIRED" ||
@@ -299,8 +300,8 @@ class ExternalSqliteSourceRepository(
                 val sourceFile = File(source.filePath)
                 if (!sourceFile.isFile || !sourceFile.canRead()) return@sourceLoop
                 val nameSidecar = nameAuxiliaryIndexFile(source.id)
-                val hasReadyNameSidecar = source.nameIndexState == "READY" &&
-                    nameSidecar.isFile && nameSidecarHasSchema(nameSidecar) && nameSidecarHasLookupIndexes(nameSidecar)
+                // Never create or consult a secondary name index for external databases.
+                val hasReadyNameSidecar = false
                 val rows = if (hasReadyNameSidecar) {
                     SqliteSourceSearchEngine.searchNamesUsingAuxiliaryIndex(
                         file = sourceFile,
@@ -385,8 +386,8 @@ class ExternalSqliteSourceRepository(
                     val indexes = SqliteSourceSearchEngine.inspectIndexes(sourceFile, source.tableName, passphrase)
                     val hasPhoneIndex = indexes.any { it.columns.firstOrNull() == source.phoneColumn }
                     val sidecar = auxiliaryIndexFile(source.id)
-                    val sidecarReady = source.indexingState == "AUXILIARY_READY" && sidecar.isFile &&
-                        sidecarHasSourceKey(sidecar) && sidecarHasLookupIndex(sidecar)
+                    // Native source indexes only; external data is never copied into a sidecar.
+                    val sidecarReady = false
                     val nativeRows = if (hasPhoneIndex) SqliteSourceSearchEngine.exactNameFrequencies(
                         file = sourceFile, tableName = source.tableName, nameColumn = source.nameColumn,
                         valueColumn = source.phoneColumn, queryText = query, limit = Int.MAX_VALUE,
@@ -518,16 +519,11 @@ class ExternalSqliteSourceRepository(
         dao.deleteById(id)
     }
 
-    fun scheduleAuxiliaryIndex(sourceId: Long) {
-        val request = OneTimeWorkRequestBuilder<ExternalSqliteIndexWorker>()
-            .setInputData(Data.Builder().putLong(ExternalSqliteIndexWorker.KEY_SOURCE_ID, sourceId).build())
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, java.util.concurrent.TimeUnit.SECONDS)
-            .addTag(ExternalSqliteIndexWorker.TAG)
-            .build()
-        WorkManager.getInstance(appContext).enqueueUniqueWork(
-            indexWorkName(sourceId), ExistingWorkPolicy.KEEP, request
-        )
-    }
+    /**
+     * Deliberately does nothing. External SQLite databases must be queried in place
+     * through their original indexes; no secondary database or index worker is allowed.
+     */
+    fun scheduleAuxiliaryIndex(sourceId: Long) = Unit
 
     private fun indexWorkName(sourceId: Long): String = "external-sqlite-index-$sourceId"
 
