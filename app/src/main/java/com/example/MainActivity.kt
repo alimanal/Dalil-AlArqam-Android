@@ -305,6 +305,8 @@ fun DaleelRootApp(
                                     selected = when (item.testTag) {
                                         "nav_home" -> currentDestination?.hasRoute<AppRoute.Home>() == true
                                         "nav_search" -> currentDestination?.hasRoute<AppRoute.Search>() == true
+                                        "nav_search_name" -> currentDestination?.hasRoute<AppRoute.SearchByName>() == true
+                                        "nav_search_phone" -> currentDestination?.hasRoute<AppRoute.SearchByPhone>() == true
                                         else -> false
                                     },
                                     onClick = {
@@ -374,14 +376,18 @@ fun DaleelRootApp(
                                     label = { Text("الرئيسية") }
                                 )
                                 NavigationBarItem(
-                                    selected = currentDestination?.hasRoute<AppRoute.Search>() == true,
+                                    selected = currentDestination?.hasRoute<AppRoute.Search>() == true ||
+                                        currentDestination?.hasRoute<AppRoute.SearchByName>() == true ||
+                                        currentDestination?.hasRoute<AppRoute.SearchByPhone>() == true,
                                     onClick = { navigateTo(AppRoute.Search) },
                                     icon = { Icon(Icons.Filled.Search, contentDescription = null) },
                                     label = { Text("البحث") }
                                 )
                                 NavigationBarItem(
                                     selected = currentDestination?.hasRoute<AppRoute.Home>() != true &&
-                                        currentDestination?.hasRoute<AppRoute.Search>() != true,
+                                        currentDestination?.hasRoute<AppRoute.Search>() != true &&
+                                        currentDestination?.hasRoute<AppRoute.SearchByName>() != true &&
+                                        currentDestination?.hasRoute<AppRoute.SearchByPhone>() != true,
                                     onClick = { scope.launch { drawerState.open() } },
                                     icon = { Icon(Icons.Filled.MoreHoriz, contentDescription = null) },
                                     label = { Text("المزيد") }
@@ -488,7 +494,7 @@ fun DaleelRootApp(
                                     response = searchResponse,
                                     isSearching = isSearching,
                                     onQueryChange = { value ->
-                                        if (value.isBlank() || value.all { it.isDigit() || it in "+()- ./" }) mainVm.onSearchQueryChanged(value)
+                                        if (value.isBlank() || value.all { it.isDigit() || it in "+()- ./٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹" }) mainVm.onSearchQueryChanged(value)
                                     },
                                     onInspectPhone = { norm, nat -> mainVm.openPhoneDetails(norm, nat) },
                                     onNavigateToImport = { if (isOwner) navigateTo(AppRoute.ImportSpreadsheet) },
