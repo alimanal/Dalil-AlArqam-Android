@@ -386,7 +386,7 @@ class SqliteSourceSearchEngineTests {
     }
 
     @Test
-    fun compositeAndWithoutRowIdPrimaryKeysAreNotMistakenForRowIdAliases() {
+    fun compositeAndWithoutRowIdPrimaryKeysAreRecognizedOnlyThroughNativePrimaryKeyIndexes() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val file = File(context.cacheDir, "source-primary-key-shape-test.db")
         file.delete()
@@ -400,9 +400,11 @@ class SqliteSourceSearchEngineTests {
                     "CREATE TABLE without_rowid_contacts (id INTEGER PRIMARY KEY, name TEXT) WITHOUT ROWID"
                 )
             }
-            assertFalse(SqliteSourceSearchEngine.hasLeadingIndex(file, "composite_contacts", "part_a"))
+            // The first column of the composite PK is natively indexed; the second is not
+            // a leading key. WITHOUT ROWID primary keys are also native SQLite indexes.
+            assertTrue(SqliteSourceSearchEngine.hasLeadingIndex(file, "composite_contacts", "part_a"))
             assertFalse(SqliteSourceSearchEngine.hasLeadingIndex(file, "composite_contacts", "part_b"))
-            assertFalse(SqliteSourceSearchEngine.hasLeadingIndex(file, "without_rowid_contacts", "id"))
+            assertTrue(SqliteSourceSearchEngine.hasLeadingIndex(file, "without_rowid_contacts", "id"))
         } finally {
             file.delete()
         }
