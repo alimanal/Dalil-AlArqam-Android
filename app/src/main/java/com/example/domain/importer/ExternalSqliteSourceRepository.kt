@@ -11,6 +11,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkInfo
 import android.net.Uri
+import org.json.JSONArray
 import com.example.data.db.DaleelDatabase
 import com.example.data.db.entity.ExternalSqliteSourceEntity
 import java.io.File
@@ -58,6 +59,7 @@ class ExternalSqliteSourceRepository(
         tableName: String,
         nameColumn: String,
         phoneColumn: String,
+        phoneColumns: List<String> = listOf(phoneColumn),
         passphrase: String? = null,
         rememberPassphraseForBackground: Boolean = false
     ): Registration {
@@ -90,14 +92,15 @@ class ExternalSqliteSourceRepository(
         passphrase: String? = null,
         rememberPassphraseForBackground: Boolean = false
     ): Registration {
-        require(tableName.isNotBlank() && nameColumn.isNotBlank() && phoneColumn.isNotBlank()) {
-            "يجب تحديد الجدول وعمودي الاسم والرقم."
+        val selectedPhoneColumns = phoneColumns.filter { it.isNotBlank() }.distinct()
+        require(tableName.isNotBlank() && nameColumn.isNotBlank() && selectedPhoneColumns.isNotEmpty()) {
+            "يجب تحديد الجدول وعمود الاسم وعمود رقم واحد على الأقل."
         }
         require(stagedFile.isFile && stagedFile.canRead()) { "نسخة قاعدة البيانات المجهزة غير موجودة." }
         try {
             val indexes = SqliteSourceSearchEngine.inspectIndexes(stagedFile, tableName, passphrase)
             val schema = SqliteSourceSearchEngine.inspectTableColumns(stagedFile, tableName, passphrase)
-            require(nameColumn in schema && phoneColumn in schema) {
+            require(nameColumn in schema && selectedPhoneColumns.all { it in schema }) {
                 "أحد الأعمدة المحددة غير موجود في جدول قاعدة البيانات."
             }
             val existing = dao.findByContentHash(contentHash)
@@ -115,9 +118,12 @@ class ExternalSqliteSourceRepository(
                 fileSizeBytes = sizeBytes,
                 tableName = tableName,
                 nameColumn = nameColumn,
-                phoneColumn = phoneColumn,
+                phoneColumn = selectedPhoneColumns.first(),
+                phoneColumnsJson = JSONArray(selectedPhoneColumns).toString(),
                 encrypted = !passphrase.isNullOrEmpty(),
-                indexingState = if (indexes.any { it.columns.firstOrNull() == phoneColumn }) "READY" else "INDEX_REQUIRED",
+                indexingState = if (selectedPhoneColumns.all { selected ->
+                    indexes.any { it.columns.firstOrNull().equals(selected, ignoreCase = true) }
+                }) "READY" else "INDEX_REQUIRED",
                 lastVerifiedAt = System.currentTimeMillis()
             )
             val id = dao.insert(source)
@@ -140,6 +146,17 @@ class ExternalSqliteSourceRepository(
             }.exceptionOrNull()?.let(error::addSuppressed)
             throw error
         }
+    }
+
+    /** Returns selected phone columns, retaining compatibility with pre-v13 source rows. */
+    private fun selectedPhoneColumns(source: ExternalSqliteSourceEntity): List<String> {
+        val decoded = runCatching {
+            val json = JSONArray(source.phoneColumnsJson)
+            (0 until json.length()).mapNotNull { index ->
+                json.optString(index).takeIf { it.isNotBlank() }
+            }.distinct()
+        }.getOrDefault(emptyList())
+        return decoded.ifEmpty { listOf(source.phoneColumn) }
     }
 
     /**
