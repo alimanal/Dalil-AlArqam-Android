@@ -39,7 +39,7 @@ import com.example.data.db.entity.InternalDirectoryNameFtsEntity
         InternalDirectoryNameOnlyEntity::class,
         InternalDirectoryNameFtsEntity::class
     ],
-    version = 12,
+    version = 13,
     exportSchema = true
 )
 abstract class DaleelDatabase : RoomDatabase() {
@@ -263,6 +263,14 @@ abstract class DaleelDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Preserve every existing single-column mapping as a one-item JSON list.
+                db.execSQL("ALTER TABLE external_sqlite_sources ADD COLUMN phoneColumnsJson TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("UPDATE external_sqlite_sources SET phoneColumnsJson = '[\"' || replace(phoneColumn, '\"', '\\\"') || '\"]' WHERE phoneColumnsJson = '[]'")
+            }
+        }
+
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -274,7 +282,8 @@ abstract class DaleelDatabase : RoomDatabase() {
             MIGRATION_8_9,
             MIGRATION_9_10,
             MIGRATION_10_11,
-            MIGRATION_11_12
+            MIGRATION_11_12,
+            MIGRATION_12_13
         )
 
         private fun createSqliteImportStagingTables(db: SupportSQLiteDatabase) {
