@@ -20,13 +20,13 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * Opt-in scale benchmark for the external SQLite sidecar pipeline.
+ * Scale benchmark for direct queries through the synthetic source database's own native SQLite index.
  *
  * Run with:
  * DALEEL_SQLITE_BENCHMARK_ROWS=20000000 ./gradlew testDebugUnitTest --tests '*SqliteScaleBenchmarkTests'
  *
- * It is intentionally skipped unless the environment variable is set. The benchmark creates
- * synthetic data and never needs a user's private database.
+ * It is intentionally skipped unless the CI environment variable is set. The benchmark creates
+ * synthetic data, queries the original database's native index directly, and never creates a sidecar.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -81,83 +81,36 @@ class SqliteScaleBenchmarkTests {
             }
             val createMillis = elapsedMillis(createStarted)
 
-            var indexedRows = 0L
-            val indexStarted = System.nanoTime()
-            SqliteSourceSearchEngine.openIndexBuildScanner(
-                file = sourceFile,
-                tableName = "contacts",
-                valueColumn = "phone"
-            ).use { scanner ->
-                SQLiteDatabase.openOrCreateDatabase(sidecarFile, null).use { sidecar ->
-                    sidecar.rawQuery("PRAGMA journal_mode=WAL", null).use { while (it.moveToNext()) Unit }
-                    sidecar.rawQuery("PRAGMA synchronous=NORMAL", null).use { while (it.moveToNext()) Unit }
-                    sidecar.rawQuery("PRAGMA cache_size=-32768", null).use { while (it.moveToNext()) Unit }
-                    sidecar.rawQuery("PRAGMA temp_store=MEMORY", null).use { while (it.moveToNext()) Unit }
-                    sidecar.execSQL(
-                        "CREATE TABLE phone_row_index (" +
-                            "source_rowid INTEGER PRIMARY KEY, phone TEXT NOT NULL, source_key TEXT NOT NULL)"
-                    )
-                    val insert = sidecar.compileStatement(
-                        "INSERT OR REPLACE INTO phone_row_index(source_rowid, phone, source_key) VALUES (?, ?, ?)"
-                    )
-                    try {
-                        var after: Long? = null
-                        while (true) {
-                            val batch = scanner.nextPage(after, SCAN_BATCH_SIZE)
-                            if (batch.isEmpty()) break
-                            sidecar.beginTransaction()
-                            try {
-                                batch.forEach { row ->
-                                    val phone = row.phoneValue?.trim()
-                                    if (!phone.isNullOrEmpty()) {
-                                        insert.clearBindings()
-                                        insert.bindLong(1, row.rowId)
-                                        insert.bindString(2, phone)
-                                        insert.bindString(3, row.sourceKey)
-                                        insert.executeInsert()
-                                    }
-                                }
-                                sidecar.setTransactionSuccessful()
-                            } finally {
-                                sidecar.endTransaction()
-                            }
-                            indexedRows += batch.size
-                            after = batch.last().rowId
-                            if (batch.size < SCAN_BATCH_SIZE) break
+            // Build a native index inside the synthetic source fixture only. Production imports
+            // never create or modify indexes in user-supplied external databases.
+            sourceFile.let { file ->
+                SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READWRITE).use { source ->
+                    source.execSQL("CREATE INDEX idx_contacts_phone_native ON contacts(phone)")
+                    val plan = source.rawQuery(
+                        "EXPLAIN QUERY PLAN SELECT id, name, phone FROM contacts WHERE phone = ?",
+                        arrayOf(TARGET_PHONE)
+                    ).use { cursor ->
+                        buildString {
+                            while (cursor.moveToNext()) append(cursor.getString(3)).append('\\n')
                         }
-                    } finally {
-                        insert.close()
                     }
-                    sidecar.execSQL(
-                        "CREATE INDEX idx_phone_row_index_phone_rowid ON phone_row_index(phone, source_rowid)"
+                    assertTrue(
+                        "Exact-phone lookup must use the source DB's native index, not a sidecar or table scan: $plan",
+                        plan.contains("idx_contacts_phone_native", ignoreCase = true)
                     )
-                    sidecar.rawQuery("SELECT COUNT(*) FROM phone_row_index", null).use { cursor ->
-                        assertTrue(cursor.moveToFirst())
-                        assertEquals(rowCount, cursor.getLong(0))
-                    }
+                    val lookupStarted = System.nanoTime()
+                    val matchingRows = source.rawQuery(
+                        "SELECT COUNT(*) FROM contacts WHERE phone = ?",
+                        arrayOf(TARGET_PHONE)
+                    ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
+                    val lookupMillis = elapsedMillis(lookupStarted)
+                    assertEquals((rowCount + 9L) / 10L, matchingRows)
+                    println(
+                        "DALEEL_SQLITE_SCALE rows=$rowCount sourceBytes=${file.length()} " +
+                            "nativeIndex=idx_contacts_phone_native lookupMs=$lookupMillis"
+                    )
                 }
             }
-            val indexMillis = elapsedMillis(indexStarted)
-            val rowsPerSecond = if (indexMillis > 0L) rowCount * 1000L / indexMillis else 0L
-
-            val lookupStarted = System.nanoTime()
-            val matchingRows = SQLiteDatabase.openDatabase(
-                sidecarFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY
-            ).use { sidecar ->
-                sidecar.rawQuery(
-                    "SELECT COUNT(*) FROM phone_row_index WHERE phone = ?",
-                    arrayOf(TARGET_PHONE)
-                ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
-            }
-            val lookupMillis = elapsedMillis(lookupStarted)
-            assertEquals((rowCount + 9L) / 10L, matchingRows)
-
-            println(
-                "DALEEL_SQLITE_SCALE rows=$rowCount indexed=$indexedRows " +
-                    "sourceBytes=${sourceFile.length()} sidecarBytes=${sidecarFile.length()} " +
-                    "createMs=$createMillis indexMs=$indexMillis rowsPerSecond=$rowsPerSecond " +
-                    "lookupMs=$lookupMillis"
-            )
 
             // Exercise the actual internal Room staging -> atomic publish -> FTS rebuild path.
             // CI runs a bounded 5M internal import while the external sidecar fixture uses 20M.
