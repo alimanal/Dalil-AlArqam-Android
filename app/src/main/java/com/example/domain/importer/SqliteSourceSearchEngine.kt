@@ -556,21 +556,19 @@ object SqliteSourceSearchEngine {
                 ?: throw IllegalArgumentException("جدول الأرقام غير محدد.")
             val phonesTable = quoteIdentifier(phonesTableName)
             val phone = quoteIdentifier(phoneColumn)
-            val phoneIndex = findLeadingIndex(reader, phonesTableName, phoneColumn)
-                ?: throw IllegalStateException("لا يوجد فهرس أصلي يبدأ بعمود الرقم $phoneColumn.")
+            val phoneIndexHint = indexHint(reader, phonesTableName, phoneColumn)
             val namesKey = config.namesJoinKeyColumn
                 ?: throw IllegalArgumentException("مفتاح ربط الأسماء غير محدد.")
             val phonesKey = config.phonesJoinKeyColumn
                 ?: throw IllegalArgumentException("مفتاح ربط الأرقام غير محدد.")
-            val namesKeyIndex = findLeadingIndex(reader, config.namesTable, namesKey)
-                ?: throw IllegalStateException("لا يوجد فهرس أصلي لمفتاح ربط الأسماء $namesKey.")
+            val namesKeyIndexHint = indexHint(reader, config.namesTable, namesKey)
             val phonesKeyColumn = quoteIdentifier(phonesKey)
 
             val fromAndJoins = when (config.joinMode) {
                 SqliteJoinMode.SINGLE_TABLE -> error("handled above")
                 SqliteJoinMode.ONE_TO_MANY -> {
-                    "FROM $phonesTable AS p INDEXED BY ${quoteIdentifier(phoneIndex)} " +
-                    "JOIN $namesTable AS n INDEXED BY ${quoteIdentifier(namesKeyIndex)} " +
+                    "FROM $phonesTable AS p$phoneIndexHint " +
+                    "JOIN $namesTable AS n$namesKeyIndexHint " +
                     "ON p.$phonesKeyColumn = n.${quoteIdentifier(namesKey)}"
                 }
                 SqliteJoinMode.MANY_TO_MANY -> {
@@ -580,17 +578,16 @@ object SqliteSourceSearchEngine {
                         ?: throw IllegalArgumentException("عمود ربط الأسماء في الجدول الوسيط غير محدد.")
                     val bridgePhones = config.bridgeToPhonesColumn
                         ?: throw IllegalArgumentException("عمود ربط الأرقام في الجدول الوسيط غير محدد.")
-                    val bridgePhoneIndex = findLeadingIndex(reader, bridgeName, bridgePhones)
-                        ?: throw IllegalStateException("لا يوجد فهرس أصلي لعمود الربط الوسيط بالأرقام.")
+                    val bridgePhoneIndexHint = indexHint(reader, bridgeName, bridgePhones)
                     // Phone lookup starts from the bridge phone-key index, then probes
                     // the names table through its own indexed join key.
                     val bridge = quoteIdentifier(bridgeName)
                     val bridgePhoneCol = quoteIdentifier(bridgePhones)
                     val bridgeNameCol = quoteIdentifier(bridgeNames)
-                    "FROM $phonesTable AS p INDEXED BY ${quoteIdentifier(phoneIndex)} " +
-                    "JOIN $bridge AS b INDEXED BY ${quoteIdentifier(bridgePhoneIndex)} " +
+                    "FROM $phonesTable AS p$phoneIndexHint " +
+                    "JOIN $bridge AS b$bridgePhoneIndexHint " +
                     "ON p.$phonesKeyColumn = b.$bridgePhoneCol " +
-                    "JOIN $namesTable AS n INDEXED BY ${quoteIdentifier(namesKeyIndex)} " +
+                    "JOIN $namesTable AS n$namesKeyIndexHint " +
                     "ON b.$bridgeNameCol = n.${quoteIdentifier(namesKey)}"
                 }
             }
@@ -610,7 +607,7 @@ object SqliteSourceSearchEngine {
             }
             requiredAliases.forEach { alias ->
                 require(plan.any { detail ->
-                    Regex("""\bSEARCH\s+$alias\s+USING\s+(?:COVERING\s+)?INDEX\b""", RegexOption.IGNORE_CASE)
+                    Regex("""\bSEARCH\s+$alias\s+USING\s+(?:(?:COVERING\s+)?INDEX|INTEGER PRIMARY KEY)\b""", RegexOption.IGNORE_CASE)
                         .containsMatchIn(detail)
                 }) {
                     "أوقف البحث لأن SQLite لم يستخدم فهرساً أصلياً في مسار الربط ($alias)؛ لن يتم فحص جدول كامل."
@@ -657,8 +654,7 @@ object SqliteSourceSearchEngine {
         return withReader(file, passphrase) { reader ->
             val namesTable = quoteIdentifier(config.namesTable)
             val nameColumn = quoteIdentifier(config.nameColumn)
-            val nameIndex = findLeadingIndex(reader, config.namesTable, config.nameColumn)
-                ?: throw IllegalStateException("لا يوجد فهرس أصلي يبدأ بعمود الاسم.")
+            val nameIndexHint = indexHint(reader, config.namesTable, config.nameColumn)
             val namesKey = config.namesJoinKeyColumn
                 ?: throw IllegalArgumentException("مفتاح ربط الأسماء غير محدد.")
             val phonesTableName = config.phonesTable
@@ -666,15 +662,14 @@ object SqliteSourceSearchEngine {
             val phonesTable = quoteIdentifier(phonesTableName)
             val phonesKey = config.phonesJoinKeyColumn
                 ?: throw IllegalArgumentException("مفتاح ربط الأرقام غير محدد.")
-            val phonesKeyIndex = findLeadingIndex(reader, phonesTableName, phonesKey)
-                ?: throw IllegalStateException("لا يوجد فهرس أصلي لمفتاح ربط الأرقام.")
+            val phonesKeyIndexHint = indexHint(reader, phonesTableName, phonesKey)
             val phone = quoteIdentifier(phoneColumn)
             val namesKeyColumn = quoteIdentifier(namesKey)
             val fromAndJoins = when (config.joinMode) {
                 SqliteJoinMode.SINGLE_TABLE -> error("handled above")
                 SqliteJoinMode.ONE_TO_MANY ->
-                    "FROM $namesTable AS n INDEXED BY ${quoteIdentifier(nameIndex)} " +
-                    "JOIN $phonesTable AS p INDEXED BY ${quoteIdentifier(phonesKeyIndex)} " +
+                    "FROM $namesTable AS n$nameIndexHint " +
+                    "JOIN $phonesTable AS p$phonesKeyIndexHint " +
                     "ON n.$namesKeyColumn = p.${quoteIdentifier(phonesKey)}"
                 SqliteJoinMode.MANY_TO_MANY -> {
                     val bridgeName = config.bridgeTable
@@ -683,15 +678,14 @@ object SqliteSourceSearchEngine {
                         ?: throw IllegalArgumentException("عمود ربط الأسماء غير محدد.")
                     val bridgePhones = config.bridgeToPhonesColumn
                         ?: throw IllegalArgumentException("عمود ربط الأرقام غير محدد.")
-                    val bridgeNameIndex = findLeadingIndex(reader, bridgeName, bridgeNames)
-                        ?: throw IllegalStateException("لا يوجد فهرس أصلي لعمود ربط الأسماء في الجدول الوسيط.")
+                    val bridgeNameIndexHint = indexHint(reader, bridgeName, bridgeNames)
                     val bridge = quoteIdentifier(bridgeName)
                     val bridgeNameColumn = quoteIdentifier(bridgeNames)
                     val bridgePhoneColumn = quoteIdentifier(bridgePhones)
-                    "FROM $namesTable AS n INDEXED BY ${quoteIdentifier(nameIndex)} " +
-                    "JOIN $bridge AS b INDEXED BY ${quoteIdentifier(bridgeNameIndex)} " +
+                    "FROM $namesTable AS n$nameIndexHint " +
+                    "JOIN $bridge AS b$bridgeNameIndexHint " +
                     "ON n.$namesKeyColumn = b.$bridgeNameColumn " +
-                    "JOIN $phonesTable AS p INDEXED BY ${quoteIdentifier(phonesKeyIndex)} " +
+                    "JOIN $phonesTable AS p$phonesKeyIndexHint " +
                     "ON b.$bridgePhoneColumn = p.${quoteIdentifier(phonesKey)}"
                 }
             }
@@ -730,8 +724,34 @@ object SqliteSourceSearchEngine {
         columnName: String,
         passphrase: String? = null
     ): Boolean = withReader(file, passphrase) { reader ->
-        findLeadingIndex(reader, tableName, columnName) != null
+        findLeadingIndex(reader, tableName, columnName) != null ||
+            isIntegerPrimaryKey(reader, tableName, columnName)
     }
+
+    private fun indexHint(reader: Reader, tableName: String, columnName: String): String {
+        val index = findLeadingIndex(reader, tableName, columnName)
+        if (index != null) return " INDEXED BY ${quoteIdentifier(index)}"
+        if (isIntegerPrimaryKey(reader, tableName, columnName)) return ""
+        throw IllegalStateException("لا يوجد فهرس أصلي مناسب للعمود $columnName.")
+    }
+
+    private fun isIntegerPrimaryKey(reader: Reader, tableName: String, columnName: String): Boolean =
+        reader.query("PRAGMA table_info(${quoteIdentifier(tableName)})", null).use { cursor ->
+            val nameIndex = cursor.getColumnIndexOrThrow("name")
+            val typeIndex = cursor.getColumnIndexOrThrow("type")
+            val pkIndex = cursor.getColumnIndexOrThrow("pk")
+            var found = false
+            while (cursor.moveToNext()) {
+                if (cursor.getString(nameIndex).equals(columnName, ignoreCase = true) &&
+                    cursor.getString(typeIndex).orEmpty().trim().equals("INTEGER", ignoreCase = true) &&
+                    cursor.getInt(pkIndex) == 1
+                ) {
+                    found = true
+                    break
+                }
+            }
+            found
+        }
 
     private fun findLeadingIndex(reader: Reader, tableName: String, columnName: String): String? {
         val indexes = mutableListOf<String>()
