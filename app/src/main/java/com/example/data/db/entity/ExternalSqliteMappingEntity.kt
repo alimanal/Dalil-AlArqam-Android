@@ -1,5 +1,6 @@
 package com.example.data.db.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -33,11 +34,11 @@ data class ExternalSqliteMappingEntity(
     val nameColumn: String,
     val namesJoinKeyColumn: String? = null,
     val phonesTable: String? = null,
-    val phoneColumnsJson: String = "[]",
+    @ColumnInfo(defaultValue = "'[]'") val phoneColumnsJson: String = "[]",
     val phonesJoinKeyColumn: String? = null,
     val bridgeTable: String? = null,
     val bridgeToNamesColumn: String? = null,
     val bridgeToPhonesColumn: String? = null,
-    val enabled: Boolean = true,
+    @ColumnInfo(defaultValue = "1") val enabled: Boolean = true,
     val createdAt: Long = System.currentTimeMillis()
 )
