@@ -74,6 +74,35 @@ class YemenOperatorDetectorTests {
     }
 
     @Test
+    fun detectsCarrierAsSoonAsItsPrefixIsTyped() {
+        val cases = listOf(
+            "70" to YemenOperator.Y_TELECOM,
+            "077" to YemenOperator.YEMEN_MOBILE,
+            "71" to YemenOperator.SABAFON,
+            "72" to YemenOperator.SABAFON,
+            "73" to YemenOperator.YOU,
+            "77" to YemenOperator.YEMEN_MOBILE,
+            "78" to YemenOperator.YEMEN_MOBILE,
+            "0101" to YemenOperator.TELEYEMEN_4G,
+            "+96770" to YemenOperator.Y_TELECOM,
+            "0096771" to YemenOperator.SABAFON,
+            "+88216" to YemenOperator.THURAYA
+        )
+        cases.forEach { (prefix, expected) ->
+            assertEquals("Wrong early carrier for $prefix", expected,
+                YemenOperatorDetector.detectPrefix(prefix).operator)
+        }
+    }
+
+    @Test
+    fun doesNotGuessFromIncompleteOrUnknownPrefix() {
+        listOf("", "0", "07", "9", "79", "+967", "00967").forEach { prefix ->
+            assertEquals(YemenOperator.UNKNOWN,
+                YemenOperatorDetector.detectPrefix(prefix).operator)
+        }
+    }
+
+    @Test
     fun doesNotGuessUnknownPrefixes() {
         val result = YemenOperatorDetector.detect("799123456")
         assertEquals(YemenOperator.UNKNOWN, result.operator)
