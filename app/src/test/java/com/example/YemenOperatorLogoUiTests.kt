@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import com.example.caller.CallerOperatorBadge
 import com.example.domain.search.ExternalPhoneSearchResult
 import com.example.ui.screens.ExternalPhoneSearchCard
+import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.YemenOperatorLogoForNumber
 import com.example.ui.theme.DaleelTheme
 import org.junit.Rule
@@ -54,6 +55,26 @@ class YemenOperatorLogoUiTests {
         }
         composeRule.onNodeWithText("4G").assertIsDisplayed()
         composeRule.onAllNodesWithTag("operator_logo_for_number").assertCountEquals(7)
+    }
+
+    @Test
+    fun searchInputShowsOperatorLogoBeforeTheFullNumberIsTyped() {
+        composeRule.setContent {
+            DaleelTheme {
+                SearchScreen(
+                    query = "077",
+                    response = null,
+                    isSearching = false,
+                    onQueryChange = {},
+                    onInspectPhone = { _, _ -> },
+                    onNavigateToImport = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription("يمن موبايل").assertIsDisplayed()
+        composeRule.onNodeWithText("يمن موبايل").assertIsDisplayed()
     }
 
     @Test
