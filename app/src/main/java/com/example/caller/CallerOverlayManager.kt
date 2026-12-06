@@ -22,6 +22,7 @@ import android.widget.TextView
 import com.example.R
 import com.example.data.db.model.CallerLookupResult
 import com.example.domain.normalization.YemenOperatorDetector
+import com.example.domain.normalization.YemenOperator
 import com.example.domain.normalization.YemenLineType
 import java.lang.ref.WeakReference
 
