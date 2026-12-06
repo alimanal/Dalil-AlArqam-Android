@@ -368,4 +368,59 @@ class SqliteSourceSearchEngineTests {
 
 
 
+
+    @Test
+    fun partialIndexesAreNotAcceptedAsGeneralNativeLookupIndexes() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val file = File(context.cacheDir, "source-partial-index-test.db")
+        file.delete()
+        try {
+            SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+                db.execSQL("CREATE TABLE contacts (name TEXT NOT NULL, active INTEGER NOT NULL)")
+                db.execSQL("CREATE INDEX idx_contacts_name_active ON contacts(name) WHERE active = 1")
+            }
+            assertFalse(SqliteSourceSearchEngine.hasLeadingIndex(file, "contacts", "name"))
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun compositeAndWithoutRowIdPrimaryKeysAreNotMistakenForRowIdAliases() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val file = File(context.cacheDir, "source-primary-key-shape-test.db")
+        file.delete()
+        try {
+            SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+                db.execSQL(
+                    "CREATE TABLE composite_contacts (part_a INTEGER, part_b INTEGER, name TEXT, " +
+                        "PRIMARY KEY(part_a, part_b))"
+                )
+                db.execSQL(
+                    "CREATE TABLE without_rowid_contacts (id INTEGER PRIMARY KEY, name TEXT) WITHOUT ROWID"
+                )
+            }
+            assertFalse(SqliteSourceSearchEngine.hasLeadingIndex(file, "composite_contacts", "part_a"))
+            assertFalse(SqliteSourceSearchEngine.hasLeadingIndex(file, "composite_contacts", "part_b"))
+            assertFalse(SqliteSourceSearchEngine.hasLeadingIndex(file, "without_rowid_contacts", "id"))
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun ordinarySingleIntegerPrimaryKeyIsAcceptedAsNativeRowIdIndex() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val file = File(context.cacheDir, "source-integer-primary-key-test.db")
+        file.delete()
+        try {
+            SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+                db.execSQL("CREATE TABLE contacts (id INTEGER PRIMARY KEY, name TEXT)")
+            }
+            assertTrue(SqliteSourceSearchEngine.hasLeadingIndex(file, "contacts", "id"))
+        } finally {
+            file.delete()
+        }
+    }
+
 }
