@@ -1101,10 +1101,10 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         if (config == null || source == null || fileName.isNullOrBlank() || state.needsPassphrase) return
         if (config.joinMode != SqliteJoinMode.SINGLE_TABLE ||
             config.namesTable != config.phonesTable ||
-            config.phoneColumns.size != 1
+            config.phoneColumns.isEmpty()
         ) {
             _dbState.value = state.copy(
-                errorMessage = "الربط الخارجي المباشر يتطلب حالياً جدولاً واحداً وعمود رقم واحد؛ استخدم الاستيراد العادي للعلاقات متعددة الجداول."
+                errorMessage = "الربط الخارجي المباشر يدعم حالياً جدولاً واحداً مع عمود رقم واحد أو أكثر. اختر أعمدة الأرقام من الجدول نفسه."
             )
             return
         }
@@ -1119,7 +1119,8 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     displayName = fileName,
                     tableName = config.namesTable,
                     nameColumn = config.nameColumn,
-                    phoneColumn = config.phoneColumns.single(),
+                    phoneColumn = config.phoneColumns.first(),
+                    phoneColumns = config.phoneColumns,
                     passphrase = activeDbPassphrase,
                     rememberPassphraseForBackground = rememberPassphraseForBackground
                 )
