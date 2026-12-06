@@ -45,6 +45,7 @@ fun SmsArchiveScreen(
     onPickExcel: () -> Unit,
     onStartImport: () -> Unit,
     onUpdateColumn: (String, SmsColumnRole, Int?) -> Unit,
+    onOwnerIdentityChange: (String, String) -> Unit,
     onIncludeSheet: (String, Boolean) -> Unit,
     onExcludeCarriersChange: (Boolean) -> Unit,
     onExcludeAdvertisementsChange: (Boolean) -> Unit,
@@ -161,6 +162,7 @@ fun SmsArchiveScreen(
                             allowedSendersText = state.allowedSendersText,
                             allowedPhrasesText = state.allowedPhrasesText,
                             onUpdateColumn = onUpdateColumn,
+                            onOwnerIdentityChange = onOwnerIdentityChange,
                             onIncludeSheet = onIncludeSheet,
                             onExcludeCarriersChange = onExcludeCarriersChange,
                             onExcludeAdvertisementsChange = onExcludeAdvertisementsChange,
@@ -351,6 +353,7 @@ private fun ImportPreviewCard(
     allowedSendersText: String,
     allowedPhrasesText: String,
     onUpdateColumn: (String, SmsColumnRole, Int?) -> Unit,
+    onOwnerIdentityChange: (String, String) -> Unit,
     onIncludeSheet: (String, Boolean) -> Unit,
     onExcludeCarriersChange: (Boolean) -> Unit,
     onExcludeAdvertisementsChange: (Boolean) -> Unit,
@@ -363,6 +366,8 @@ private fun ImportPreviewCard(
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("مراجعة ملف الاستيراد", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Text(preview.fileName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            OutlinedTextField(value = preview.ownerName.orEmpty(), onValueChange = { onOwnerIdentityChange(it, preview.ownerPhone.orEmpty()) }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("اسم صاحب الهاتف (اختياري)") })
+            OutlinedTextField(value = preview.ownerPhone.orEmpty(), onValueChange = { onOwnerIdentityChange(preview.ownerName.orEmpty(), it) }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("رقم الهاتف المفرغ — مطلوب لهذا القالب") }, supportingText = { Text("لا يُستنتج الرقم من التاريخ أو أرقام الرسائل.") })
             Text("تنقية الرسائل", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = excludeKnownCarriers, onCheckedChange = onExcludeCarriersChange)
@@ -422,8 +427,13 @@ private fun ImportPreviewCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        ColumnIndexField("المرسل", sheet.senderColumn, sheet.headers.size) { onUpdateColumn(sheet.sheetName, SmsColumnRole.SENDER, it) }
-                        ColumnIndexField("المستقبل", sheet.receiverColumn, sheet.headers.size) { onUpdateColumn(sheet.sheetName, SmsColumnRole.RECEIVER, it) }
+                        ColumnIndexField("المرسل", sheet.senderColumn, sheet.headers.size, true) { onUpdateColumn(sheet.sheetName, SmsColumnRole.SENDER, it) }
+                        ColumnIndexField("المستقبل", sheet.receiverColumn, sheet.headers.size, true) { onUpdateColumn(sheet.sheetName, SmsColumnRole.RECEIVER, it) }
+                        ColumnIndexField("رقم الطرف", sheet.peerPhoneColumn, sheet.headers.size, true) { onUpdateColumn(sheet.sheetName, SmsColumnRole.PEER_PHONE, it) }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        ColumnIndexField("الاتجاه", sheet.directionColumn, sheet.headers.size, true) { onUpdateColumn(sheet.sheetName, SmsColumnRole.DIRECTION, it) }
+                        ColumnIndexField("اسم الطرف", sheet.peerNameColumn, sheet.headers.size, true) { onUpdateColumn(sheet.sheetName, SmsColumnRole.PEER_NAME, it) }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         ColumnIndexField("نص الرسالة", sheet.bodyColumn, sheet.headers.size) { onUpdateColumn(sheet.sheetName, SmsColumnRole.BODY, it) }
@@ -484,8 +494,8 @@ private fun ConversationCard(conversation: SmsConversationSummary, savedName: St
                 Icon(Icons.Filled.Message, null, Modifier.padding(11.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
             }
             Column(Modifier.weight(1f).padding(horizontal = 11.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(savedName ?: conversation.peerPhone, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                if (savedName != null) Text(conversation.peerPhone, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(savedName ?: conversation.peerName?.takeIf(String::isNotBlank) ?: conversation.peerPhone, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                if (savedName != null || !conversation.peerName.isNullOrBlank()) Text(conversation.peerPhone, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(conversation.lastMessageBody, style = MaterialTheme.typography.bodySmall, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Column(horizontalAlignment = Alignment.End) {
