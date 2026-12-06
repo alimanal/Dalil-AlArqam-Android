@@ -389,6 +389,7 @@ abstract class DaleelDatabase : RoomDatabase() {
                         VALUES (new.rowid, new.rawName, new.normalizedName, new.condensedName);
                     END
                 """.trimIndent())
+                db.execSQL("INSERT INTO internal_directory_name_only_fts(internal_directory_name_only_fts) VALUES('rebuild')")
             }
         }
 
