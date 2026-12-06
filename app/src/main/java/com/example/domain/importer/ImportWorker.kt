@@ -65,73 +65,12 @@ class ImportWorker(
             setProgress(workDataOf(KEY_STAGE to "جاري تجهيز ملفات الاستيراد..."))
             when (sourceType) {
                 ImportSourceType.SQLITE_DB -> {
-                    val configJson = inputData.getString(KEY_SQLITE_MAPPING_JSON)
-                        ?: throw IllegalArgumentException("إعدادات ربط جداول SQLite غير موجودة")
-                    val config = decodeSqliteMapping(configJson)
-                    val passphrase = secretId?.let(secretStore::read)
-                    val tables = SqliteDbImporter.inspectDatabase(file, passphrase)
-                    currentCoroutineContext().ensureActive()
-                    val contentHash = inputData.getString(KEY_CONTENT_HASH).orEmpty()
-                    require(contentHash.isNotBlank()) { "بصمة قاعدة المصدر غير موجودة" }
-                    val suppliedTotalRows = inputData.getLong(KEY_EXPECTED_TOTAL_ROWS, -1L)
-                    // Unknown totals stay unknown: never scan the full source just to calculate
-                    // a percentage before the actual bounded-batch import begins.
-                    val expectedTotalRows = resolveExpectedTotalRows(suppliedTotalRows)
-
-                    var lastRowsDone = 0L
-                    var lastProgressDone = 0
-                    var lastProgressTotal = 0
-                    var lastStage = "جاري قراءة قاعدة البيانات..."
-                    var indexingInProgress = false
-                    fun progressData(): Data = Data.Builder()
-                        .putInt(KEY_PROGRESS_DONE, lastProgressDone)
-                        .putInt(KEY_PROGRESS_TOTAL, lastProgressTotal)
-                        .putLong(KEY_ROW_PROGRESS_DONE, lastRowsDone)
-                        .putLong(KEY_ROW_PROGRESS_TOTAL, expectedTotalRows)
-                        .putString(KEY_STAGE, lastStage)
-                        .putBoolean(KEY_IS_INDEXING, indexingInProgress)
-                        .build()
-
-                    val result = app.container.importEngine.commitStreamingSqliteImport(
-                        fileName = fileName,
-                        fileUriHash = uriHash,
-                        contentHash = contentHash,
-                        sourceFile = file,
-                        tables = tables,
-                        config = config,
-                        passphrase = passphrase,
-                        expectedTotal = 0,
-                        expectedTotalRows = expectedTotalRows,
-                        defaultRegion = defaultRegion,
-                        cancelFlag = AtomicBoolean(false),
-                        onProgress = { done, total ->
-                            lastProgressDone = done
-                            lastProgressTotal = total
-                            setProgressAsync(progressData())
-                        },
-                        onRowProgress = { done, total ->
-                            lastKnownRowProgressDone = done
-                            lastKnownRowProgressTotal = total
-                            lastRowsDone = done
-                            if (total > 0L) lastProgressTotal = total.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-                            setProgressAsync(progressData())
-                        },
-                        onStage = { stage ->
-                            lastStage = stage
-                            indexingInProgress = stage.contains("فهارس البحث") || stage.contains("الفهرس النصي")
-                            if (indexingInProgress) lastRowsDone = expectedTotalRows
-                            setProgressAsync(progressData())
-                        },
-                        importTaskId = id.toString()
-                    )
-                    Result.success(
+                    // SQLite files are immutable external sources. This worker branch belonged
+                    // to the retired row-conversion pipeline; fail any stale queued task so an
+                    // app upgrade can never silently merge a DB into the internal directory.
+                    return Result.failure(
                         workDataOf(
-                            KEY_RESULT_COUNT to result.insertedCount,
-                            KEY_RESULT_SOURCE_ID to result.sourceId,
-                            KEY_RESULT_VALID_COUNT to result.validPhonesCount,
-                            KEY_RESULT_INVALID_COUNT to result.invalidPhonesCount,
-                            KEY_RESULT_NAME_ONLY_COUNT to result.nameOnlyCount,
-                            KEY_FILE_NAME to result.fileName
+                            KEY_ERROR to "تغيّر مسار استيراد SQLite: لا تُحوّل قواعد DB إلى الدليل الداخلي. أعد تسجيل القاعدة من شاشة المصادر الخارجية."
                         )
                     )
                 }
