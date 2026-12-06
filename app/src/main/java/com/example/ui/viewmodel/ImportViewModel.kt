@@ -385,7 +385,10 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 progressTotalRows = 0L,
                 infoMessage = "بدأت مهمة استيراد SQLite في الخلفية. ستواصل العمل عند مغادرة التطبيق."
             )
-            observeSqliteWork(request.id)
+            // LiveData observers must be attached on the main thread even though enqueue runs on IO.
+            withContext(Dispatchers.Main.immediate) {
+                observeSqliteWork(request.id)
+            }
             operation.result.get()
         } catch (error: Throwable) {
             if (!transferredToWorker) {
