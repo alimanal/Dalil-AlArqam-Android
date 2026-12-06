@@ -1,5 +1,6 @@
 package com.example.data.db.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -43,5 +44,5 @@ data class SmsMessageEntity(
     val importDecision: String = "KEEP",
     val decisionReason: String = "PERSONAL_OR_UNCLASSIFIED",
     val importedAt: Long,
-    val peerNameRaw: String = ""
+    @ColumnInfo(defaultValue = "''") val peerNameRaw: String = ""
 )
