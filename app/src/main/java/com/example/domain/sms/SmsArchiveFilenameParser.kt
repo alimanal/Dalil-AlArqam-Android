@@ -32,7 +32,7 @@ object SmsArchiveFilenameParser {
                 ArabicNormalizer.normalizeDigitsToAscii(raw),
                 "YE"
             )
-            normalized.normalizedPhone.takeIf { normalized.isValid && normalized.isYemeni }
+            normalized.normalizedPhone.takeIf { normalized.isValid && normalized.isYemeni && SmsImportFilter.isYemeniMobileNumber(raw) }
         }
         val name = (if (match != null) stem.removeRange(match.range) else stem)
             .replace(Regex("""[ _-]+"""), " ")

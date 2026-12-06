@@ -68,7 +68,7 @@ object SmsImportPipeline {
             val peerRaw = cell(mapping.peerPhoneColumn)
             val owner = PhoneNormalizer.normalize(ownerRaw, "YE")
             val peer = PhoneNormalizer.normalize(peerRaw, "YE")
-            if (!owner.isValid || !owner.isYemeni || !peer.isValid || !peer.isYemeni) {
+            if (!owner.isValid || !owner.isYemeni || !SmsImportFilter.isYemeniMobileNumber(ownerRaw) || !peer.isValid || !peer.isYemeni) {
                 return SmsRowImportResult(null, false, false, "INVALID_HANDSET_OR_PEER_PHONE", "رقم صاحب الهاتف أو الطرف الآخر ليس جوالاً يمنياً صالحاً.")
             }
             when (ArabicNormalizer.normalize(cell(mapping.directionColumn)).lowercase(Locale.ROOT)) {

@@ -25,6 +25,7 @@ import com.example.domain.sms.SmsArchiveImportTask
 import com.example.domain.sms.SmsArchiveFilenameParser
 import com.example.domain.sms.SmsArchiveImportTaskJournal
 import com.example.domain.sms.SmsArchiveImportWorker
+import com.example.domain.sms.SmsImportFilter
 import com.example.domain.sms.SmsColumnDetector
 import com.example.domain.sms.SmsSheetImportMapping
 import com.example.domain.sms.SmsXlsxStreamingReader
@@ -523,7 +524,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             _state.update { it.copy(errorMessage = "رقم صاحب الهاتف في هذا الملف يختلف عن رقم الأرشيف الحالي؛ لن نخلط تفريغ هاتف آخر في الأرشيف نفسه.") }
             return
         }
-        if (needsHandsetIdentity && (!ownerNormalized.isValid || !ownerNormalized.isYemeni)) {
+        val ownerIsYemeniMobile = SmsImportFilter.isYemeniMobileNumber(preview.ownerPhone.orEmpty())
+        if (needsHandsetIdentity && (!ownerNormalized.isValid || !ownerNormalized.isYemeni || !ownerIsYemeniMobile)) {
             _state.update { it.copy(errorMessage = "أدخل رقم صاحب الهاتف اليمني لتحديد اتجاه inbox وsent بدقة.") }
             return
         }
@@ -540,7 +542,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 val taskId = UUID.randomUUID().toString()
                 val mappings = included.mapNotNull { it.toSerializable(preview.ownerPhone) }
-                val persistedOwnerPhone = ownerNormalized.normalizedPhone.takeIf { ownerNormalized.isValid && ownerNormalized.isYemeni }
+                val persistedOwnerPhone = ownerNormalized.normalizedPhone.takeIf { ownerNormalized.isValid && ownerNormalized.isYemeni && ownerIsYemeniMobile }
                     ?: current.archiveOwnerPhone.takeIf(String::isNotBlank)
                 repository.updateArchiveOwnerIdentity(
                     archiveId,
@@ -550,7 +552,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 _state.update { state ->
                     state.copy(
                         archiveOwnerName = preview.ownerName?.trim()?.takeIf(String::isNotBlank) ?: state.archiveOwnerName,
-                        archiveOwnerPhone = ownerNormalized.normalizedPhone.takeIf { ownerNormalized.isValid && ownerNormalized.isYemeni } ?: state.archiveOwnerPhone
+                        archiveOwnerPhone = ownerNormalized.normalizedPhone.takeIf { ownerNormalized.isValid && ownerNormalized.isYemeni && ownerIsYemeniMobile } ?: state.archiveOwnerPhone
                     )
                 }
                 _state.update { state ->
