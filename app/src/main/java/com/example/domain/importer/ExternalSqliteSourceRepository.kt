@@ -357,6 +357,22 @@ class ExternalSqliteSourceRepository(
         )
     }
 
+    /**
+     * Uses legacy source columns only for databases registered before logical mappings existed.
+     * An existing but disabled mapping must never silently reactivate the legacy table mapping.
+     */
+    private suspend fun effectiveMappingConfigs(source: ExternalSqliteSourceEntity): List<SqliteMappingConfig> {
+        if (mappingDao.getForSource(source.id).isNotEmpty()) return getMappingConfigs(source.id)
+        return listOf(
+            SqliteMappingConfig(
+                joinMode = SqliteJoinMode.SINGLE_TABLE,
+                namesTable = source.tableName,
+                nameColumn = source.nameColumn,
+                phoneColumns = selectedPhoneColumns(source)
+            )
+        )
+    }
+
     /** Returns selected phone columns, retaining compatibility with pre-v13 source rows. */
     private fun selectedPhoneColumns(source: ExternalSqliteSourceEntity): List<String> {
         val decoded = runCatching {
@@ -441,16 +457,7 @@ class ExternalSqliteSourceRepository(
             if (source.encrypted && passphrase.isNullOrEmpty()) return@sourceLoop
             val sourceFile = File(source.filePath)
             if (!sourceFile.isFile || !sourceFile.canRead()) return@sourceLoop
-            val mappings = getMappingConfigs(source.id).ifEmpty {
-                listOf(
-                    SqliteMappingConfig(
-                        joinMode = SqliteJoinMode.SINGLE_TABLE,
-                        namesTable = source.tableName,
-                        nameColumn = source.nameColumn,
-                        phoneColumns = selectedPhoneColumns(source)
-                    )
-                )
-            }
+            val mappings = effectiveMappingConfigs(source)
             for (mapping in mappings) {
                 for (column in mapping.phoneColumns) {
                     for (query in distinctQueries) {
@@ -506,16 +513,7 @@ class ExternalSqliteSourceRepository(
             if (source.encrypted && passphrase.isNullOrEmpty()) return@sourceLoop
             val sourceFile = File(source.filePath)
             if (!sourceFile.isFile || !sourceFile.canRead()) return@sourceLoop
-            val mappings = getMappingConfigs(source.id).ifEmpty {
-                listOf(
-                    SqliteMappingConfig(
-                        joinMode = SqliteJoinMode.SINGLE_TABLE,
-                        namesTable = source.tableName,
-                        nameColumn = source.nameColumn,
-                        phoneColumns = selectedPhoneColumns(source)
-                    )
-                )
-            }
+            val mappings = effectiveMappingConfigs(source)
             for (mapping in mappings) {
                 for (column in mapping.phoneColumns) {
                     currentCoroutineContext().ensureActive()
@@ -558,16 +556,7 @@ class ExternalSqliteSourceRepository(
             if (source.encrypted && passphrase.isNullOrEmpty()) return@sourceLoop
             val sourceFile = File(source.filePath)
             if (!sourceFile.isFile || !sourceFile.canRead()) return@sourceLoop
-            val mappings = getMappingConfigs(source.id).ifEmpty {
-                listOf(
-                    SqliteMappingConfig(
-                        joinMode = SqliteJoinMode.SINGLE_TABLE,
-                        namesTable = source.tableName,
-                        nameColumn = source.nameColumn,
-                        phoneColumns = selectedPhoneColumns(source)
-                    )
-                )
-            }
+            val mappings = effectiveMappingConfigs(source)
             for (mapping in mappings) {
                 for (column in mapping.phoneColumns) {
                     for (query in distinctQueries) {
@@ -623,28 +612,33 @@ class ExternalSqliteSourceRepository(
         require(source.encrypted) { "قاعدة البيانات هذه غير مشفرة ولا تحتاج إلى كلمة مرور." }
         val file = File(source.filePath)
         require(file.isFile && file.canRead()) { "ملف قاعدة البيانات المسجل غير موجود؛ أعد ربطه." }
-        // Opening the schema and reading its indexes validates SQLCipher authentication.
-        val columns = SqliteSourceSearchEngine.inspectTableColumns(file, source.tableName, passphrase)
-        val phoneColumns = selectedPhoneColumns(source)
-        require(source.nameColumn in columns && phoneColumns.all { it in columns }) {
-            "مخطط قاعدة البيانات لا يطابق الإعدادات المسجلة."
-        }
-        val indexes = SqliteSourceSearchEngine.inspectIndexes(file, source.tableName, passphrase)
+        // Opening the database schema validates SQLCipher authentication. Validate every
+        // configured mapping against its own names/phones tables, not the legacy source row.
         unlockedPassphrases[id] = passphrase
-        if (phoneColumns.any { selected ->
-                indexes.none { it.columns.firstOrNull().equals(selected, ignoreCase = true) }
-            }) {
-            dao.updateIndexingState(
-                id,
-                "INDEX_REQUIRED",
-                source.lastIndexedRowId,
-                source.lastIndexedKey,
-                "No usable leading index on phone column"
-            )
-        } else {
-            dao.updateIndexingState(id, "READY", source.lastIndexedRowId, null, null)
+        try {
+            val mappings = effectiveMappingConfigs(source)
+            require(mappings.isNotEmpty()) { "لا توجد جداول ربط مفعّلة لهذه القاعدة." }
+            mappings.forEach { mapping ->
+                val namesColumns = SqliteSourceSearchEngine.inspectTableColumns(
+                    file, mapping.namesTable, passphrase
+                )
+                require(mapping.nameColumn in namesColumns) {
+                    "عمود الاسم المسجل غير موجود في جدول ${mapping.namesTable}."
+                }
+                val phoneTable = mapping.phonesTable ?: mapping.namesTable
+                val phoneColumns = SqliteSourceSearchEngine.inspectTableColumns(
+                    file, phoneTable, passphrase
+                )
+                require(mapping.phoneColumns.all { it in phoneColumns }) {
+                    "أحد أعمدة الأرقام المسجلة غير موجود في جدول $phoneTable."
+                }
+            }
+            prepareSource(id)
+        } catch (error: Throwable) {
+            unlockedPassphrases.remove(id)
+            throw error
         }
-        // Unlocking also retries cached statistics that could not be calculated while locked.
+        // Statistics are refreshed separately; no sidecar index is built.
 
     }
 
@@ -698,9 +692,26 @@ class ExternalSqliteSourceRepository(
     suspend fun refreshSourceStatistics(sourceId: Long) {
         val source = dao.getById(sourceId) ?: throw IllegalArgumentException("مصدر قاعدة البيانات غير موجود.")
         val passphrase = unlockedPassphrases[sourceId]
+        val mappings = effectiveMappingConfigs(source)
+        if (mappings.any { it.joinMode != SqliteJoinMode.SINGLE_TABLE }) {
+            // Legacy counters describe one physical table only. Do not publish misleading
+            // counts for multi-table joins or run an unbounded aggregation over huge sources.
+            dao.updateStatistics(
+                sourceId,
+                source.sourceRowCount,
+                source.nonEmptyNameCount,
+                source.nonEmptyPhoneCount,
+                "MAPPING_STATS_UNAVAILABLE",
+                System.currentTimeMillis()
+            )
+            return
+        }
         try {
+            val mapping = mappings.firstOrNull()
+                ?: throw IllegalStateException("لا يوجد ربط مفعّل لحساب إحصاءات المصدر.")
+            val phoneColumn = mapping.phoneColumns.first()
             val stats = SqliteSourceSearchEngine.readSourceStatistics(
-                File(source.filePath), source.tableName, source.nameColumn, source.phoneColumn, passphrase
+                File(source.filePath), mapping.namesTable, mapping.nameColumn, phoneColumn, passphrase
             )
             dao.updateStatistics(sourceId, stats.rowCount, stats.nonEmptyNameCount, stats.nonEmptyPhoneCount, "READY", System.currentTimeMillis())
         } catch (error: Exception) {
@@ -732,12 +743,17 @@ class ExternalSqliteSourceRepository(
 
         val file = File(source.filePath)
         require(file.isFile && file.canRead()) { "ملف قاعدة البيانات المسجل غير موجود." }
-        val indexes = SqliteSourceSearchEngine.inspectIndexes(file, source.tableName, passphrase)
-        val hasPhoneIndex = indexes.any {
-            it.columns.firstOrNull().equals(source.phoneColumn, ignoreCase = true)
+        val mappings = effectiveMappingConfigs(source)
+        val hasPhoneIndex = mappings.any { mapping ->
+            val phoneTable = mapping.phonesTable ?: mapping.namesTable
+            mapping.phoneColumns.isNotEmpty() && mapping.phoneColumns.all { column ->
+                SqliteSourceSearchEngine.hasLeadingIndex(file, phoneTable, column, passphrase)
+            }
         }
-        val hasNameIndex = indexes.any {
-            it.columns.firstOrNull().equals(source.nameColumn, ignoreCase = true)
+        val hasNameIndex = mappings.any { mapping ->
+            SqliteSourceSearchEngine.hasLeadingIndex(
+                file, mapping.namesTable, mapping.nameColumn, passphrase
+            )
         }
 
         dao.updateIndexingState(
@@ -745,14 +761,14 @@ class ExternalSqliteSourceRepository(
             if (hasPhoneIndex) "READY" else "INDEX_REQUIRED",
             source.lastIndexedRowId,
             source.lastIndexedKey,
-            if (hasPhoneIndex) null else "No native index on the selected phone column"
+            if (hasPhoneIndex) null else "No enabled mapping has usable native indexes on every selected phone column"
         )
         dao.updateNameIndexState(
             sourceId,
             if (hasNameIndex) "NATIVE_READY" else "NO_NATIVE_INDEX",
             source.nameLastIndexedRowId,
             source.nameLastIndexedKey,
-            if (hasNameIndex) null else "No native index on the selected name column"
+            if (hasNameIndex) null else "No enabled mapping has a usable native name index"
         )
     }
 
