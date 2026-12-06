@@ -321,7 +321,7 @@ abstract class DaleelDatabase : RoomDatabase() {
                            nameColumn,
                            CASE
                              WHEN phoneColumnsJson IS NULL OR phoneColumnsJson = '[]'
-                             THEN '[\"' || replace(phoneColumn, '\"', '\\\"') || '\"]'
+                             THEN '["' || replace(phoneColumn, '"', '\\"') || '"]'
                              ELSE phoneColumnsJson
                            END,
                            enabled,
