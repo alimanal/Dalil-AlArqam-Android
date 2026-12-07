@@ -110,15 +110,9 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                     clearExportObservation()
                 }
                 WorkInfo.State.CANCELLED -> {
-                    val uriText = info.inputData.getString(BackupExportWorker.KEY_OUTPUT_URI)
-                    if (!uriText.isNullOrBlank()) {
-                        viewModelScope.launch(Dispatchers.IO) {
-                            runCatching { app.contentResolver.delete(Uri.parse(uriText), null, null) }
-                        }
-                    }
                     _uiState.value = current.copy(
                         isWorking = false,
-                        error = "تم إلغاء مهمة إنشاء النسخة الاحتياطية، وأُزيل ملف الحفظ غير المكتمل.",
+                        error = "تم إلغاء مهمة إنشاء النسخة الاحتياطية.",
                         exportStage = null
                     )
                     activeExportWorkId = null
