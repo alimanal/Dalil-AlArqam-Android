@@ -16,6 +16,9 @@ import com.example.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 
 /**
  * Runs backup export as foreground work so a large archive can finish while the
@@ -42,9 +45,11 @@ class BackupExportWorker(
             setProgress(workDataOf(KEY_STAGE to "جاري تجهيز النسخة الاحتياطية المشفرة..."))
             val credentials = secretStore.read(secretId)
             val uri = Uri.parse(uriText)
-            val manifest = applicationContext.contentResolver
-                .openOutputStream(uri, "wt")
-                ?.use { output ->
+            // Build and authenticate the complete archive privately before touching the
+            // user-selected destination. A failed export must never leave a truncated 0-byte file.
+            val stagedBackup = File.createTempFile("daleel-backup-export-", ".tmp", applicationContext.cacheDir)
+            val manifest = try {
+                FileOutputStream(stagedBackup).use { output ->
                     app.container.backupEngine.createEncryptedBackup(
                         outputStream = output,
                         ownerPin = credentials.ownerPin,
@@ -59,7 +64,21 @@ class BackupExportWorker(
                             )
                         }
                     )
+                }
+                check(stagedBackup.isFile && stagedBackup.length() > MIN_VALID_BACKUP_BYTES) {
+                    "اكتمل إنشاء الأرشيف لكن حجمه غير صالح؛ لم يتم استبدال الملف المحدد"
+                }
+                currentCoroutineContext().ensureActive()
+                applicationContext.contentResolver.openOutputStream(uri, "wt")?.use { output ->
+                    FileInputStream(stagedBackup).use { input ->
+                        input.copyTo(output, COPY_BUFFER_BYTES)
+                        output.flush()
+                    }
                 } ?: throw IllegalStateException("تعذر فتح الملف المحدد للكتابة")
+                manifest
+            } finally {
+                stagedBackup.delete()
+            }
             currentCoroutineContext().ensureActive()
             deleteSecret = true
             Result.success(
@@ -125,6 +144,8 @@ class BackupExportWorker(
         const val CHANNEL_ID = "daleel_backup_export"
         const val NOTIFICATION_ID = 2003
         const val MAX_RETRIES = 2
+        const val MIN_VALID_BACKUP_BYTES = 64L
+        const val COPY_BUFFER_BYTES = 256 * 1024
 
         const val KEY_OUTPUT_URI = "backup_output_uri"
         const val KEY_SECRET_ID = "backup_credentials_secret_id"

@@ -94,13 +94,34 @@ object ArabicNormalizer {
                 matchedTokens += bestTokenMatch
             }
         }
-        val tokenScore = if (qTokens.isNotEmpty()) (matchedTokens / qTokens.size) * 0.78 else 0.0
+        // Token-set similarity alone treats "محمد حسن" and "حسن محمد" as equal.
+        // Preserve the entered name order so reversed names are not promoted as matches.
+        val orderedCoverage = orderedTokenCoverage(qTokens, tTokens)
+        val tokenScore = if (qTokens.isNotEmpty()) {
+            (matchedTokens / qTokens.size) * 0.78 * orderedCoverage
+        } else 0.0
         val wholeLevenshtein = max(
             levenshteinSimilarity(queryNorm, targetNorm),
             levenshteinSimilarity(queryCondensed, targetCondensed)
         ) * 0.75
 
         return max(tokenScore, wholeLevenshtein)
+    }
+
+    /** Longest common subsequence coverage penalizes reordered multi-word names. */
+    private fun orderedTokenCoverage(queryTokens: List<String>, targetTokens: List<String>): Double {
+        if (queryTokens.isEmpty()) return 0.0
+        val dp = Array(queryTokens.size + 1) { IntArray(targetTokens.size + 1) }
+        for (i in 1..queryTokens.size) {
+            for (j in 1..targetTokens.size) {
+                val q = queryTokens[i - 1]
+                val t = targetTokens[j - 1]
+                val matches = q == t || (q.length >= 3 && t.startsWith(q))
+                dp[i][j] = if (matches) dp[i - 1][j - 1] + 1
+                else max(dp[i - 1][j], dp[i][j - 1])
+            }
+        }
+        return dp[queryTokens.size][targetTokens.size].toDouble() / queryTokens.size.toDouble()
     }
 
     /**
