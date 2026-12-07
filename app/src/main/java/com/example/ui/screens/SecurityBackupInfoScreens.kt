@@ -69,6 +69,7 @@ import com.example.data.preferences.UserPreferencesState
 import com.example.security.PinVerificationResult
 import com.example.security.SecurityManager
 import com.example.ui.components.ArabicFormatters
+import com.example.ui.components.DaleelSectionHeader
 import com.example.ui.theme.ThemeMode
 import com.example.ui.viewmodel.BackupUiState
 import java.text.SimpleDateFormat
@@ -120,6 +121,13 @@ fun BackupRestoreScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        item {
+            DaleelSectionHeader(
+                title = "النسخ الاحتياطي والاستعادة",
+                subtitle = "إدارة النسخ المشفرة وحماية بيانات الدليل"
+            )
+        }
+
         item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
                 Column(
