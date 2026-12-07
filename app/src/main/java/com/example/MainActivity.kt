@@ -335,7 +335,17 @@ fun DaleelRootApp(
                                         "nav_search" -> currentDestination?.hasRoute<AppRoute.Search>() == true
                                         "nav_search_name" -> currentDestination?.hasRoute<AppRoute.SearchByName>() == true
                                         "nav_search_phone" -> currentDestination?.hasRoute<AppRoute.SearchByPhone>() == true
+                                        "nav_import_sheet" -> currentDestination?.hasRoute<AppRoute.ImportSpreadsheet>() == true
                                         "nav_sms_archive" -> currentDestination?.hasRoute<AppRoute.SmsArchives>() == true
+                                        "nav_import_db" -> currentDestination?.hasRoute<AppRoute.ImportDatabase>() == true
+                                        "nav_manage_db" -> currentDestination?.hasRoute<AppRoute.ManageDatabase>() == true
+                                        "nav_sources" -> currentDestination?.hasRoute<AppRoute.ManageSources>() == true
+                                        "nav_invalid" -> currentDestination?.hasRoute<AppRoute.InvalidNumbers>() == true
+                                        "nav_exceptions" -> currentDestination?.hasRoute<AppRoute.Exceptions>() == true
+                                        "nav_categories" -> currentDestination?.hasRoute<AppRoute.Categories>() == true
+                                        "nav_backup" -> currentDestination?.hasRoute<AppRoute.BackupRestore>() == true
+                                        "nav_security" -> currentDestination?.hasRoute<AppRoute.SecuritySettings>() == true
+                                        "nav_info" -> currentDestination?.hasRoute<AppRoute.AppInfo>() == true
                                         else -> false
                                     },
                                     onClick = {
