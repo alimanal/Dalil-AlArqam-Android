@@ -19,6 +19,20 @@ on:
       - main
       - 'test/**'
       - 'feature/**'
+      - 'ui/**'
+    paths:
+      - 'app/**'
+      - 'gradle/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle.properties'
+      - 'docs/**'
+      - '.github/workflows/android-build.yml'
+  pull_request:
+    branches:
+      - main
+      - 'test/**'
+      - 'feature/**'
     paths:
       - 'app/**'
       - 'gradle/**'
@@ -146,8 +160,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gradle --no-daemon --stacktrace testDebugUnitTest assembleDebug
-          gradle --no-daemon --stacktrace compileDebugAndroidTestKotlin
+          ./gradlew --no-daemon --stacktrace build testDebugUnitTest assembleDebug compileDebugAndroidTestKotlin
 
       # GitHub's minimal Ubuntu 24.04 runner image may omit PulseAudio's runtime
       # library, which the Android Emulator's x86_64 QEMU binary links at startup.
@@ -167,7 +180,7 @@ jobs:
           done
 
       - name: Install Android Emulator host runtime libraries
-        if: github.event_name == 'push' || inputs.run_sqlcipher
+        if: github.event_name != 'workflow_dispatch' || inputs.run_sqlcipher
         shell: bash
         run: |
           set -euo pipefail
@@ -190,7 +203,7 @@ jobs:
           echo "Android Emulator QEMU host dependencies are available."
 
       - name: Enable KVM for Android emulator when available
-        if: github.event_name == 'push' || inputs.run_sqlcipher
+        if: github.event_name != 'workflow_dispatch' || inputs.run_sqlcipher
         id: enable-kvm
         shell: bash
         run: |
@@ -215,7 +228,7 @@ jobs:
 
       # Exercise the real SQLCipher-backed Room import on Android, not Robolectric. This is a required CI gate.
       - name: Run SQLCipher external-source instrumentation tests
-        if: github.event_name == 'push' || inputs.run_sqlcipher
+        if: github.event_name != 'workflow_dispatch' || inputs.run_sqlcipher
         timeout-minutes: 45
         shell: bash
         run: |
@@ -348,7 +361,7 @@ jobs:
 
 
       - name: Upload SQLCipher emulator diagnostics
-        if: ${{ !cancelled() && (github.event_name == 'push' || inputs.run_sqlcipher) }}
+        if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.run_sqlcipher) }}
         uses: actions/upload-artifact@v4
         with:
           name: sqlcipher-emulator-diagnostics
