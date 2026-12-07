@@ -388,7 +388,6 @@ jobs:
         timeout-minutes: 45
         env:
           DALEEL_SQLITE_BENCHMARK_ROWS: '20000000'
-          DALEEL_SQLITE_IMPORT_BENCHMARK_ROWS: '5000000'
         shell: bash
         run: |
           set -euo pipefail
@@ -417,12 +416,6 @@ jobs:
               raise SystemExit("Benchmark metric line missing from JUnit XML")
           for line in metric_lines:
               print(line)
-          import_line = next(
-              (line.strip() for line in output.splitlines() if "DALEEL_SQLITE_INTERNAL_IMPORT_SCALE" in line),
-              None
-          )
-          if import_line:
-              print(import_line)
           PY
 
       - name: Verify merged manifest permissions and CallScreening registration
