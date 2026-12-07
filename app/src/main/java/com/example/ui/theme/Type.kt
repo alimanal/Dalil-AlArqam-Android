@@ -9,11 +9,9 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 
 // Kept available for any legacy screen-specific styling during staged migration.
+// The bundled Cairo asset is also a Regular static face.
 val CairoFontFamily = FontFamily(
-    Font(R.font.cairo, FontWeight.Normal),
-    Font(R.font.cairo, FontWeight.Medium),
-    Font(R.font.cairo, FontWeight.SemiBold),
-    Font(R.font.cairo, FontWeight.Bold)
+    Font(R.font.cairo, FontWeight.Normal)
 )
 
 // The bundled IBM Plex Sans Arabic asset is the Regular static face, not a variable font.
