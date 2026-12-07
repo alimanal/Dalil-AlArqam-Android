@@ -70,18 +70,32 @@ fun SmsArchiveScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        DaleelSectionHeader(
-                            title = "أرشيف رسائل SMS",
-                            subtitle = "أرشيفات مستقلة لكل هاتف، مع عرض المحادثات زمنياً.",
-                            modifier = Modifier.testTag("sms_archive_header")
-                        )
-                    }
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    DaleelSectionHeader(
+                        title = "أرشيف رسائل SMS",
+                        subtitle = "أرشيفات مستقلة لكل هاتف، مع عرض المحادثات زمنياً.",
+                        modifier = Modifier.testTag("sms_archive_header")
+                    )
                     if (isOwner && state.selectedArchiveId == null) {
-                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Button(onClick = onPickArchiveFolder, modifier = Modifier.testTag("sms_archive_folder_button")) { Text("اختيار مجلد الهاتف") }
-                            TextButton(onClick = { showCreateDialog = true }, modifier = Modifier.testTag("sms_archive_create_button")) { Text("إنشاء باسم يدوي") }
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Button(
+                                onClick = onPickArchiveFolder,
+                                modifier = Modifier.fillMaxWidth().testTag("sms_archive_folder_button")
+                            ) {
+                                Text("اختيار مجلد الهاتف")
+                            }
+                            TextButton(
+                                onClick = { showCreateDialog = true },
+                                modifier = Modifier.fillMaxWidth().testTag("sms_archive_create_button")
+                            ) {
+                                Text("إنشاء باسم يدوي")
+                            }
                         }
                     }
                 }
