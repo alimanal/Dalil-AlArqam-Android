@@ -7,6 +7,7 @@ import com.example.data.db.DaleelDatabase
 import com.example.data.db.entity.DirectoryEntryEntity
 import com.example.data.db.entity.ImportSourceEntity
 import com.example.security.BackupEngine
+import com.example.security.DeferredCountingOutputStream
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -81,7 +82,8 @@ class BackupStreamingSafetyTests {
             }
 
             val engine = BackupEngine(database)
-            val manifest = FileOutputStream(backupFile).use { output ->
+            val deferredOutput = DeferredCountingOutputStream { FileOutputStream(backupFile) }
+            val manifest = deferredOutput.use { output ->
                 engine.createEncryptedBackup(
                     outputStream = output,
                     ownerPin = ownerPin,
@@ -92,6 +94,8 @@ class BackupStreamingSafetyTests {
 
             assertEquals("Export manifest must include every directory row.", rowCount.toLong(), manifest.entriesCount)
             assertTrue("Backup file must be non-empty.", backupFile.isFile && backupFile.length() > 0L)
+            assertTrue("Deferred output must open only for the final non-empty archive.", deferredOutput.bytesWritten > BackupExportWorker.MIN_VALID_BACKUP_BYTES)
+            assertEquals("Output byte counter must match the persisted file size.", backupFile.length(), deferredOutput.bytesWritten)
             assertTrue("Export must report multiple bounded progress updates.", progress.size > 2)
             assertEquals("Export progress must finish at the total row count.", rowCount.toLong(), progress.last())
             assertTrue("Export progress must never move backwards.", progress.zipWithNext().all { it.first <= it.second })
