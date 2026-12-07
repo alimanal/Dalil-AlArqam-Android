@@ -7,7 +7,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import com.example.caller.CallerPermissionsStatus
 import com.example.data.db.model.DatabaseStats
 import com.example.ui.navigation.AppRoute
@@ -75,10 +75,13 @@ class HomeDashboardScreenUiTests {
         }
 
         composeRule.onAllNodesWithText("أرقام بأكثر من اسم").assertCountEquals(0)
-        composeRule.onNodeWithText("كل الإحصائيات").performScrollTo().performClick()
-        composeRule.onNodeWithText("أرقام بأكثر من اسم").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("أسماء بأكثر من رقم").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("عرض أقل").performScrollTo().performClick()
+        composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(3)
+        composeRule.onNodeWithText("كل الإحصائيات").performClick()
+        composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(6)
+        composeRule.onNodeWithText("أرقام بأكثر من اسم").assertIsDisplayed()
+        composeRule.onNodeWithText("أسماء بأكثر من رقم").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(3)
+        composeRule.onNodeWithText("عرض أقل").performClick()
         composeRule.onAllNodesWithText("أرقام بأكثر من اسم").assertCountEquals(0)
     }
 
@@ -96,7 +99,8 @@ class HomeDashboardScreenUiTests {
             }
         }
 
-        composeRule.onNodeWithText("فعّل ميزة كشف المتصل").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("أكمل إعداد خدمة المكالمات من إعدادات الجهاز.").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(2)
+        composeRule.onNodeWithText("فعّل ميزة كشف المتصل").assertIsDisplayed()
+        composeRule.onNodeWithText("أكمل إعداد خدمة المكالمات من إعدادات الجهاز.").assertIsDisplayed()
     }
 }
