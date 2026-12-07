@@ -97,6 +97,8 @@ jobs:
           test -f settings.gradle.kts
           test -f app/build.gradle.kts
           test -f gradle/wrapper/gradle-wrapper.properties
+          test -x ./gradlew
+          test -s gradle/wrapper/gradle-wrapper.jar
           echo "Building repository source at $GITHUB_SHA"
           grep -E '^distributionUrl=' gradle/wrapper/gradle-wrapper.properties
           gradle --version
