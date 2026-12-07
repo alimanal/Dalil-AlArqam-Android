@@ -77,6 +77,9 @@ import com.example.domain.search.SearchResponse
 import com.example.domain.search.SearchResultItem
 import com.example.data.db.model.InternalDirectorySearchHit
 import com.example.ui.components.ArabicFormatters
+import com.example.ui.components.DaleelActionTile
+import com.example.ui.components.DaleelCompactActionCard
+import com.example.ui.components.DaleelSectionHeader
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.StatMetricCard
 import com.example.ui.components.YemenOperatorLogo
@@ -202,88 +205,42 @@ fun HomeDashboardScreen(
 
         item {
             Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text("ابدأ البحث", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text("اختر طريقة الوصول إلى جهة الاتصال", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                DaleelSectionHeader(
+                    title = "ابدأ البحث",
+                    subtitle = "اختر طريقة الوصول إلى جهة الاتصال"
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(11.dp)
                 ) {
-                    Card(
-                        onClick = { onNavigate(AppRoute.SearchByName) },
-                        modifier = Modifier.weight(1f).height(142.dp).testTag("home_search_by_name"),
-                        shape = MaterialTheme.shapes.large,
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxSize().padding(15.dp),
-                            verticalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = MaterialTheme.shapes.medium) {
-                                Icon(Icons.Filled.People, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.padding(10.dp).size(22.dp))
-                            }
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text("البحث بالاسم", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                Text("اعثر على شخص", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    }
-                    Card(
-                        onClick = { onNavigate(AppRoute.SearchByPhone) },
-                        modifier = Modifier.weight(1f).height(142.dp).testTag("home_search_by_phone"),
-                        shape = MaterialTheme.shapes.large,
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxSize().padding(15.dp),
-                            verticalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.medium) {
-                                Icon(Icons.Filled.Phone, null, tint = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.padding(10.dp).size(22.dp))
-                            }
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text("البحث بالرقم", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                Text("تحقق من رقم هاتف", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    }
+                    DaleelActionTile(
+                        title = "البحث بالاسم",
+                        description = "اعثر على شخص",
+                        icon = Icons.Filled.People,
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.weight(1f).testTag("home_search_by_name"),
+                        onClick = { onNavigate(AppRoute.SearchByName) }
+                    )
+                    DaleelActionTile(
+                        title = "البحث بالرقم",
+                        description = "تحقق من رقم هاتف",
+                        icon = Icons.Filled.Phone,
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.weight(1f).testTag("home_search_by_phone"),
+                        onClick = { onNavigate(AppRoute.SearchByPhone) }
+                    )
                 }
-                Card(
-                    onClick = { onNavigate(AppRoute.SmsArchives) },
-                    modifier = Modifier.fillMaxWidth().testTag("home_sms_archive"),
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            shape = MaterialTheme.shapes.medium
-                        ) {
-                            Icon(
-                                Icons.Filled.Sms,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(11.dp).size(23.dp)
-                            )
-                        }
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Text("أرشيف الرسائل", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            Text(
-                                "تصفح محادثات الرسائل المستوردة من ملفات Excel",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
+                DaleelCompactActionCard(
+                    title = "أرشيف الرسائل",
+                    description = "تصفح محادثات الرسائل المستوردة من ملفات Excel",
+                    icon = Icons.Filled.Sms,
+                    modifier = Modifier.testTag("home_sms_archive"),
+                    onClick = { onNavigate(AppRoute.SmsArchives) }
+                )
             }
         }
 
@@ -701,18 +658,11 @@ fun SearchScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        "نتائج البحث",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        "زمن التنفيذ ${response.elapsedMillis} مللي ثانية",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                DaleelSectionHeader(
+                    title = "نتائج البحث",
+                    subtitle = "زمن التنفيذ ${response.elapsedMillis} مللي ثانية",
+                    modifier = Modifier.weight(1f)
+                )
                 AssistChip(
                     onClick = { },
                     label = { Text("$count نتيجة") },

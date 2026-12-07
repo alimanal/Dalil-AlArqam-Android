@@ -63,6 +63,7 @@ import com.example.domain.importer.SheetColumnMapping
 import com.example.domain.importer.SqliteJoinMode
 import com.example.domain.importer.SqliteMappingConfig
 import com.example.domain.importer.SqliteTableInfo
+import com.example.ui.components.DaleelSectionHeader
 import com.example.ui.viewmodel.DatabaseImportUiState
 import com.example.ui.viewmodel.SpreadsheetImportUiState
 
@@ -95,6 +96,13 @@ fun ImportSpreadsheetScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        item {
+            DaleelSectionHeader(
+                title = "استيراد ملفات الدليل",
+                subtitle = "اختر ملفات Excel أو CSV أو VCF، أو حدد مجلداً كاملاً"
+            )
+        }
+
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
@@ -500,6 +508,13 @@ fun ImportDatabaseScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        item {
+            DaleelSectionHeader(
+                title = "استيراد قاعدة بيانات SQLite",
+                subtitle = "فحص الجداول ثم اختيار الربط أو الاستيراد مع الحفاظ على بنية المصدر"
+            )
+        }
+
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)

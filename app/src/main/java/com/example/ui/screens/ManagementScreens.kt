@@ -64,6 +64,7 @@ import com.example.data.db.model.MultiNamePhoneSummary
 import com.example.data.db.model.MultiPhoneNameSummary
 import com.example.domain.normalization.PhoneValidationStatus
 import com.example.ui.components.ArabicFormatters
+import com.example.ui.components.DaleelSectionHeader
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.EntryEditorDialog
 
@@ -108,6 +109,11 @@ fun ManageDatabaseScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
+            DaleelSectionHeader(
+                title = "إدارة سجلات الدليل",
+                subtitle = "راجع السجلات والتكرارات والعلاقات بين الأسماء والأرقام",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+            )
             ScrollableTabRow(selectedTabIndex = selectedTab) {
                 tabs.forEachIndexed { idx, title ->
                     Tab(
