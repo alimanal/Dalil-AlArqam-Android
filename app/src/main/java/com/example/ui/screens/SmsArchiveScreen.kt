@@ -18,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
@@ -64,20 +65,23 @@ fun SmsArchiveScreen(
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier.fillMaxSize().testTag("sms_archive_screen"),
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("أرشيف رسائل SMS", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                        Text("أرشيفات مستقلة لكل هاتف، مع عرض المحادثات زمنياً.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        DaleelSectionHeader(
+                            title = "أرشيف رسائل SMS",
+                            subtitle = "أرشيفات مستقلة لكل هاتف، مع عرض المحادثات زمنياً.",
+                            modifier = Modifier.testTag("sms_archive_header")
+                        )
                     }
                     if (isOwner && state.selectedArchiveId == null) {
                         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Button(onClick = onPickArchiveFolder) { Text("اختيار مجلد الهاتف") }
-                            TextButton(onClick = { showCreateDialog = true }) { Text("إنشاء باسم يدوي") }
+                            Button(onClick = onPickArchiveFolder, modifier = Modifier.testTag("sms_archive_folder_button")) { Text("اختيار مجلد الهاتف") }
+                            TextButton(onClick = { showCreateDialog = true }, modifier = Modifier.testTag("sms_archive_create_button")) { Text("إنشاء باسم يدوي") }
                         }
                     }
                 }
@@ -155,7 +159,7 @@ fun SmsArchiveScreen(
                         OutlinedButton(
                             onClick = onPickExcel,
                             enabled = !state.isImporting && !state.isInspectingFile,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().testTag("sms_archive_add_excel_button")
                         ) {
                             Icon(Icons.Filled.UploadFile, null)
                             Spacer(Modifier.width(8.dp))
@@ -207,7 +211,7 @@ fun SmsArchiveScreen(
                     Button(
                         onClick = { onSearchPhone(phone) },
                         enabled = phone.isNotBlank() && !state.isSearching,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().testTag("sms_archive_search_button")
                     ) {
                         Icon(Icons.Filled.Search, null)
                         Spacer(Modifier.width(8.dp))
@@ -314,7 +318,11 @@ private fun NoticeCard(message: String, isError: Boolean) {
 
 @Composable
 private fun EmptyArchiveCard(title: String, subtitle: String) {
-    Card(Modifier.fillMaxWidth()) {
+    Card(
+        Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.extraLarge,
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    ) {
         Column(
             Modifier.fillMaxWidth().padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -331,6 +339,8 @@ private fun EmptyArchiveCard(title: String, subtitle: String) {
 private fun ArchiveCard(archive: SmsArchiveOverview, isOwner: Boolean, onOpen: () -> Unit, onDelete: () -> Unit) {
     Card(
         Modifier.fillMaxWidth().clickable(onClick = onOpen),
+        shape = MaterialTheme.shapes.extraLarge,
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
         Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -352,7 +362,12 @@ private fun ArchiveCard(archive: SmsArchiveOverview, isOwner: Boolean, onOpen: (
 
 @Composable
 private fun ArchiveFileRow(file: SmsArchiveFileEntity) {
-    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+    Card(
+        Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(file.fileName, fontWeight = FontWeight.Medium)
             Text(
@@ -383,8 +398,12 @@ private fun ImportPreviewCard(
     onStartImport: () -> Unit,
     enabled: Boolean
 ) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Card(
+        Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.extraLarge,
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("مراجعة ملف الاستيراد", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Text(preview.fileName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             OutlinedTextField(value = preview.ownerName.orEmpty(), onValueChange = { onOwnerIdentityChange(it, preview.ownerPhone.orEmpty()) }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("اسم صاحب الهاتف (اختياري)") })
@@ -508,6 +527,8 @@ private fun ColumnIndexField(
 private fun ConversationCard(conversation: SmsConversationSummary, savedName: String?, selected: Boolean, onClick: () -> Unit) {
     Card(
         Modifier.fillMaxWidth().clickable(onClick = onClick),
+        shape = MaterialTheme.shapes.large,
+        elevation = CardDefaults.cardElevation(defaultElevation = if (selected) 2.dp else 1.dp),
         colors = CardDefaults.cardColors(containerColor = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant)
     ) {
         Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
