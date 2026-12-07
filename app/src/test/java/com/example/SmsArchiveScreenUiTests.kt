@@ -1,0 +1,138 @@
+package com.example
+
+import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import com.example.ui.screens.SmsArchiveScreen
+import com.example.ui.theme.DaleelTheme
+import com.example.ui.viewmodel.SmsArchiveUiState
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class SmsArchiveScreenUiTests {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun ownerCanOpenFolderPickerAndCreateArchiveActions() {
+        var folderPickerCalls = 0
+        composeRule.setContent {
+            DaleelTheme {
+                SmsArchiveScreen(
+                    state = SmsArchiveUiState(),
+                    isOwner = true,
+                    onCreateArchive = {},
+                    onPickArchiveFolder = { folderPickerCalls++ },
+                    onDeleteArchive = {},
+                    onSelectArchive = {},
+                    onPickExcel = {},
+                    onPickExcelFolder = {},
+                    onStartImport = {},
+                    onUpdateColumn = { _, _, _ -> },
+                    onOwnerIdentityChange = { _, _ -> },
+                    onIncludeSheet = { _, _ -> },
+                    onExcludeCarriersChange = {},
+                    onExcludeAdvertisementsChange = {},
+                    onAllowedSendersChange = {},
+                    onAllowedPhrasesChange = {},
+                    onSearchPhone = {},
+                    onOpenConversation = {},
+                    onLoadMoreMessages = {},
+                    onCloseConversation = {},
+                    onBackToArchives = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("اختيار مجلد الهاتف").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("إنشاء باسم يدوي").assertIsDisplayed()
+        assertEquals(1, folderPickerCalls)
+    }
+
+    @Test
+    fun standardUserSeesArchiveEmptyStateWithoutOwnerImportControls() {
+        composeRule.setContent {
+            DaleelTheme {
+                SmsArchiveScreen(
+                    state = SmsArchiveUiState(),
+                    isOwner = false,
+                    onCreateArchive = {},
+                    onPickArchiveFolder = {},
+                    onDeleteArchive = {},
+                    onSelectArchive = {},
+                    onPickExcel = {},
+                    onPickExcelFolder = {},
+                    onStartImport = {},
+                    onUpdateColumn = { _, _, _ -> },
+                    onOwnerIdentityChange = { _, _ -> },
+                    onIncludeSheet = { _, _ -> },
+                    onExcludeCarriersChange = {},
+                    onExcludeAdvertisementsChange = {},
+                    onAllowedSendersChange = {},
+                    onAllowedPhrasesChange = {},
+                    onSearchPhone = {},
+                    onOpenConversation = {},
+                    onLoadMoreMessages = {},
+                    onCloseConversation = {},
+                    onBackToArchives = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("لا توجد أرشيفات بعد").assertIsDisplayed()
+        composeRule.onNodeWithText("لم يشارك المالك أي أرشيف رسائل بعد.").assertIsDisplayed()
+        composeRule.onNodeWithText("اختيار مجلد الهاتف").assertDoesNotExist()
+        composeRule.onNodeWithText("إنشاء باسم يدوي").assertDoesNotExist()
+    }
+
+    @Test
+    fun backgroundImportProgressIsVisibleAndUsesProcessedRowCount() {
+        composeRule.setContent {
+            DaleelTheme {
+                SmsArchiveScreen(
+                    state = SmsArchiveUiState(
+                        selectedArchiveId = 7L,
+                        selectedArchiveName = "أرشيف هاتف الاختبار",
+                        isImporting = true,
+                        importProgressDone = 25L,
+                        importProgressTotal = 100L,
+                        importStage = "جاري حفظ رسائل Excel..."
+                    ),
+                    isOwner = true,
+                    onCreateArchive = {},
+                    onPickArchiveFolder = {},
+                    onDeleteArchive = {},
+                    onSelectArchive = {},
+                    onPickExcel = {},
+                    onPickExcelFolder = {},
+                    onStartImport = {},
+                    onUpdateColumn = { _, _, _ -> },
+                    onOwnerIdentityChange = { _, _ -> },
+                    onIncludeSheet = { _, _ -> },
+                    onExcludeCarriersChange = {},
+                    onExcludeAdvertisementsChange = {},
+                    onAllowedSendersChange = {},
+                    onAllowedPhrasesChange = {},
+                    onSearchPhone = {},
+                    onOpenConversation = {},
+                    onLoadMoreMessages = {},
+                    onCloseConversation = {},
+                    onBackToArchives = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("جاري حفظ رسائل Excel...").assertIsDisplayed()
+        composeRule.onNodeWithText("تمت معالجة 25 من 100 صفاً (25٪)").assertIsDisplayed()
+        composeRule.onNodeWithText("أرشيف هاتف الاختبار").assertIsDisplayed()
+    }
+}
