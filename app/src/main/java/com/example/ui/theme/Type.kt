@@ -16,11 +16,10 @@ val CairoFontFamily = FontFamily(
     Font(R.font.cairo, FontWeight.Bold)
 )
 
+// The bundled IBM Plex Sans Arabic asset is the Regular static face, not a variable font.
+// Declare only its real weight; Compose can apply weight synthesis for emphasized styles.
 val IbmPlexArabicFontFamily = FontFamily(
-    Font(R.font.ibm_plex_sans_arabic, FontWeight.Normal),
-    Font(R.font.ibm_plex_sans_arabic, FontWeight.Medium),
-    Font(R.font.ibm_plex_sans_arabic, FontWeight.SemiBold),
-    Font(R.font.ibm_plex_sans_arabic, FontWeight.Bold)
+    Font(R.font.ibm_plex_sans_arabic, FontWeight.Normal)
 )
 
 /**
