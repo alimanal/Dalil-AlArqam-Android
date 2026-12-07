@@ -3,9 +3,11 @@ package com.example.security
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
 import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
@@ -80,6 +82,7 @@ class BackupExportWorker(
         val secretStore = BackupExportSecretStore(applicationContext)
         val destinationUri = Uri.parse(uriText)
         var deleteSecret = false
+        var releaseDestinationPermission = false
 
         return try {
             setForeground(getForegroundInfo())
@@ -110,8 +113,13 @@ class BackupExportWorker(
             check(destination.bytesWritten > MIN_VALID_BACKUP_BYTES) {
                 "لم تُكتب بيانات النسخة الاحتياطية؛ حجم الملف الناتج غير صالح"
             }
+            val persistedSize = readPersistedDocumentSize(destinationUri)
+            check(persistedSize == null || persistedSize == destination.bytesWritten) {
+                "الحجم المحفوظ في موفر الملفات لا يطابق البيانات المكتوبة؛ أُعيدت محاولة التصدير."
+            }
             currentCoroutineContext().ensureActive()
             deleteSecret = true
+            releaseDestinationPermission = true
             Result.success(
                 workDataOf(
                     KEY_RESULT_ENTRIES to manifest.entriesCount,
@@ -128,15 +136,41 @@ class BackupExportWorker(
                 Result.retry()
             } else {
                 deleteSecret = true
+                releaseDestinationPermission = true
                 // CreateDocument creates an empty document before WorkManager starts.
                 // Remove that placeholder if the final attempt failed.
                 runCatching { applicationContext.contentResolver.delete(destinationUri, null, null) }
                 Result.failure(workDataOf(KEY_ERROR to (error.message ?: "فشل إنشاء النسخة الاحتياطية")))
             }
         } finally {
+            if (releaseDestinationPermission) {
+                runCatching {
+                    applicationContext.contentResolver.releasePersistableUriPermission(
+                        destinationUri,
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    )
+                }
+            }
             if (deleteSecret) secretStore.delete(secretId)
         }
     }
+
+    private fun readPersistedDocumentSize(uri: Uri): Long? = runCatching {
+        applicationContext.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.SIZE),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+            if (sizeIndex >= 0 && cursor.moveToFirst() && !cursor.isNull(sizeIndex)) {
+                cursor.getLong(sizeIndex).takeIf { it >= 0L }
+            } else {
+                null
+            }
+        }
+    }.getOrNull()
 
     override suspend fun getForegroundInfo(): ForegroundInfo {
         ensureNotificationChannel()

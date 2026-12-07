@@ -77,17 +77,38 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
         exportWorkObserver = null
     }
 
-    private fun deleteIncompleteExportDocument(info: WorkInfo) {
+    private fun outputUriFromWorkInfo(info: WorkInfo): Uri? {
         val uriText = info.tags
             .firstOrNull { it.startsWith(BackupExportWorker.KEY_OUTPUT_URI_TAG_PREFIX) }
             ?.removePrefix(BackupExportWorker.KEY_OUTPUT_URI_TAG_PREFIX)
-            ?: return
-        val uri = runCatching { Uri.parse(uriText) }.getOrNull() ?: return
+            ?: return null
+        return runCatching { Uri.parse(uriText) }.getOrNull()
+    }
+
+    private fun releaseExportUriPermission(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                app.contentResolver.releasePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            }
+        }
+    }
+
+    private fun deleteIncompleteExportDocument(info: WorkInfo) {
+        val uri = outputUriFromWorkInfo(info) ?: return
         // CreateDocument creates the destination before WorkManager starts. Remove
         // it on terminal failure/cancellation so an empty or partial backup is not
         // left looking like a valid archive in the user's document picker.
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { app.contentResolver.delete(uri, null, null) }
+            runCatching {
+                app.contentResolver.releasePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            }
         }
     }
 
@@ -99,6 +120,7 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
             val current = _uiState.value
             when (info.state) {
                 WorkInfo.State.SUCCEEDED -> {
+                    outputUriFromWorkInfo(info)?.let(::releaseExportUriPermission)
                     val count = info.outputData.getLong(BackupExportWorker.KEY_RESULT_ENTRIES, 0L)
                     val bytes = info.outputData.getLong(BackupExportWorker.KEY_RESULT_BACKUP_BYTES, 0L)
                     val formattedSize = Formatter.formatShortFileSize(app, bytes)
@@ -227,12 +249,24 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                 secretStore.delete(storedSecretId)
                 if (!workWasEnqueued) {
                     runCatching { app.contentResolver.delete(uri, null, null) }
+                    runCatching {
+                        app.contentResolver.releasePersistableUriPermission(
+                            uri,
+                            Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                        )
+                    }
                 }
                 throw cancelled
             } catch (e: Exception) {
                 secretStore.delete(storedSecretId)
                 if (!workWasEnqueued) {
                     runCatching { app.contentResolver.delete(uri, null, null) }
+                    runCatching {
+                        app.contentResolver.releasePersistableUriPermission(
+                            uri,
+                            Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                        )
+                    }
                 }
                 withContext(Dispatchers.Main.immediate) {
                     _uiState.value = _uiState.value.copy(
