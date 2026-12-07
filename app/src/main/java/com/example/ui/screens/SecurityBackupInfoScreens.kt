@@ -381,6 +381,13 @@ fun SecuritySettingsScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        item {
+            DaleelSectionHeader(
+                title = "الأمان والإعدادات",
+                subtitle = "إدارة الحماية والصلاحيات والمظهر وخيارات المستخدم"
+            )
+        }
+
         // Manual Lock
         item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
@@ -388,7 +395,7 @@ fun SecuritySettingsScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("قفل واجهة التطبيق", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    DaleelSectionHeader(title = "قفل واجهة التطبيق")
                     Text(
                         text = "تنتهي جلسة الدخول عند إغلاق التطبيق أو إعادة تشغيله. يتطلب الدخول إلى وضع الإدارة التحقق برمز المدير، ويمكنك قفل الواجهة يدوياً أيضاً.",
                         style = MaterialTheme.typography.bodySmall
@@ -522,7 +529,7 @@ fun SecuritySettingsScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("اختبار كشف الرقم من القاعدة المحلية", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    DaleelSectionHeader(title = "اختبار كشف الرقم من القاعدة المحلية")
                     OutlinedTextField(
                         value = testPhone,
                         onValueChange = { testPhone = it },
@@ -588,7 +595,7 @@ fun SecuritySettingsScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("المظهر والدولة الافتراضية", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    DaleelSectionHeader(title = "المظهر والدولة الافتراضية")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
                             selected = prefs.themeMode == ThemeMode.SYSTEM,
@@ -629,7 +636,7 @@ fun SecuritySettingsScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("حساب المستخدم العادي", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    DaleelSectionHeader(title = "حساب المستخدم العادي")
                     Text(
                         if (standardUserConfigured) "يمكنك تحديث رمز المستخدم العادي دون تغيير رمز المدير."
                         else "أنشئ رمزاً مستقلاً من أربعة أرقام ليتمكن المستخدم العادي من البحث واستخدام كشف المتصل فقط.",
@@ -685,7 +692,7 @@ fun SecuritySettingsScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("تغيير رمز المالك", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    DaleelSectionHeader(title = "تغيير رمز المالك")
                     OutlinedTextField(
                         value = currentPin,
                         onValueChange = { if (it.all(Char::isDigit)) currentPin = it },
@@ -737,7 +744,7 @@ fun SecuritySettingsScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("إعادة تعيين الرمز بمفتاح الاسترداد", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    DaleelSectionHeader(title = "إعادة تعيين الرمز بمفتاح الاسترداد")
                     OutlinedTextField(
                         value = recKeyInput,
                         onValueChange = { recKeyInput = it },
@@ -781,7 +788,7 @@ fun SecuritySettingsScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("مفتاح الاسترداد", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    DaleelSectionHeader(title = "مفتاح الاسترداد")
                     Text(
                         "لا يظهر مفتاح الاسترداد تلقائياً عند تسجيل الدخول. يمكنك عرضه هنا عند الحاجة.",
                         style = MaterialTheme.typography.bodySmall,
@@ -869,6 +876,13 @@ fun AppInfoScreen() {
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
+            DaleelSectionHeader(
+                title = "عن التطبيق",
+                subtitle = "معلومات الإصدار والخصوصية والصلاحيات"
+            )
+        }
+
+        item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
                 Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -931,9 +945,15 @@ private fun InfoSectionCard(
 ) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                DaleelSectionHeader(
+                    title = title,
+                    modifier = Modifier.weight(1f)
+                )
             }
             bullets.forEach { line ->
                 Text("• $line", style = MaterialTheme.typography.bodySmall)
