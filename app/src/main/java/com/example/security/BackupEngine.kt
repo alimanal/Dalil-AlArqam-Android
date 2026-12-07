@@ -243,10 +243,9 @@ class BackupEngine(
             val totalExternalBytes = externalSources.fold(0L) { total, source ->
                 Math.addExact(total, source.fileSizeBytes)
             }
-            // The directory snapshot is captured immediately before its export transaction.
-            // Holding one Room read transaction across all keyset pages prevents concurrent
-            // imports/deletions from producing a manifest count that differs from the payload.
-            var totalProgressUnits = totalExternalBytes
+            val maxEntryId = database.directoryDao().getMaxEntryIdSync()
+            val totalEntries = database.directoryDao().getTotalEntriesCountSync()
+            val totalProgressUnits = Math.addExact(totalEntries, totalExternalBytes)
             var entriesCount = 0L
             var externalBytesWritten = 0L
             onProgress(0L, totalProgressUnits)
@@ -315,31 +314,21 @@ class BackupEngine(
                         "لم تُقرأ جميع بايتات قواعد SQLite الخارجية أثناء إنشاء النسخة."
                     }
 
-                    database.withTransaction {
-                        val maxEntryId = database.directoryDao().getMaxEntryIdSync()
-                        val totalEntries = database.directoryDao().getTotalEntriesCountSync()
-                        totalProgressUnits = Math.addExact(totalEntries, totalExternalBytes)
-                        onProgress(externalBytesWritten, totalProgressUnits)
-
-                        var afterId = 0L
-                        while (true) {
+                    var afterId = 0L
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val page = database.directoryDao().getEntriesAfterId(
+                            afterId = afterId, maxId = maxEntryId, limit = BACKUP_ENTRY_BATCH_SIZE
+                        )
+                        if (page.isEmpty()) break
+                        for (entry in page) {
                             currentCoroutineContext().ensureActive()
-                            val page = database.directoryDao().getEntriesAfterId(
-                                afterId = afterId, maxId = maxEntryId, limit = BACKUP_ENTRY_BATCH_SIZE
-                            )
-                            if (page.isEmpty()) break
-                            for (entry in page) {
-                                currentCoroutineContext().ensureActive()
-                                writeRecord(writer, RECORD_ENTRY, json.encodeToString(entry.toBackupDto()))
-                                entriesCount++
-                                afterId = entry.id
-                            }
-                            onProgress(entriesCount + externalBytesWritten, totalProgressUnits)
-                            requireBackupExportPermission()
+                            writeRecord(writer, RECORD_ENTRY, json.encodeToString(entry.toBackupDto()))
+                            entriesCount++
+                            afterId = entry.id
                         }
-                        check(entriesCount == totalEntries) {
-                            "Directory changed during backup snapshot: expected $totalEntries entries, exported $entriesCount"
-                        }
+                        onProgress(entriesCount + externalBytesWritten, totalProgressUnits)
+                        requireBackupExportPermission()
                     }
                 }
             }
