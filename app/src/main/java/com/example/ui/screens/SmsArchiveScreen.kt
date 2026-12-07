@@ -90,9 +90,18 @@ fun SmsArchiveScreen(
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(state.importStage ?: if (state.isInspectingFile) "جارٍ تحليل ملف Excel…" else "جارٍ استيراد الرسائل…")
-                            LinearProgressIndicator(Modifier.fillMaxWidth())
-                            if (state.isImporting) {
-                                Text("الصفوف المعالجة: " + state.importProgressDone, style = MaterialTheme.typography.bodySmall)
+                            if (state.isImporting && state.importProgressTotal > 0L) {
+                                val progress = (state.importProgressDone.toFloat() / state.importProgressTotal.toFloat()).coerceIn(0f, 1f)
+                                LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                                Text(
+                                    "تمت معالجة ${state.importProgressDone} من ${state.importProgressTotal} صفاً (${(progress * 100).toInt()}٪)",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            } else {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                if (state.isImporting) {
+                                    Text("الصفوف المعالجة: " + state.importProgressDone, style = MaterialTheme.typography.bodySmall)
+                                }
                             }
                         }
                     }
