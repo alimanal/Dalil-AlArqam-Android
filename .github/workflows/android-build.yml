@@ -134,6 +134,27 @@ jobs:
           keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null
           echo "Stable debug signing key is ready; release signing credentials are not used."
 
+      - name: Create ephemeral CI-only release signing key
+        shell: bash
+        run: |
+          set -euo pipefail
+          keystore="$RUNNER_TEMP/dalil-ci-release.jks"
+          password="$(openssl rand -hex 24)"
+          keytool -genkeypair -noprompt \
+            -keystore "$keystore" \
+            -storepass "$password" \
+            -alias upload \
+            -keypass "$password" \
+            -keyalg RSA -keysize 2048 -validity 2 \
+            -dname "CN=Dalil CI Verification,O=OpenAI CI,C=US"
+          {
+            echo "KEYSTORE_PATH=$keystore"
+            echo "STORE_PASSWORD=$password"
+            echo "KEY_PASSWORD=$password"
+          } >> "$GITHUB_ENV"
+          keytool -list -keystore "$keystore" -storepass "$password" -alias upload >/dev/null
+          echo "Ephemeral release-signing material is available only to this CI job."
+
       - name: Restore Robolectric Android 15 runtime
         uses: actions/cache@v4
         with:
