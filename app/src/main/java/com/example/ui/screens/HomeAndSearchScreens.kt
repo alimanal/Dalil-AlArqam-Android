@@ -452,7 +452,7 @@ fun SearchScreen(
     isSearching: Boolean,
     onQueryChange: (String) -> Unit,
     onInspectPhone: (normalizedPhone: String, nationalDigits: String) -> Unit,
-    onNavigateToImport: () -> Unit,
+    onNavigateToImport: (() -> Unit)?,
     mode: SearchScreenMode = SearchScreenMode.BOTH
 ) {
     var groupedMode by remember { mutableStateOf(true) }
@@ -654,7 +654,7 @@ fun SearchScreen(
                     SearchScreenMode.PHONE -> "أدخل رقم الهاتف بأي تنسيق؛ ستتم مطابقة صيغ الأرقام المعروفة."
                     SearchScreenMode.BOTH -> "ابحث بالاسم الكامل أو جزء منه، أو أدخل الرقم بأي تنسيق. تبقى صيغة الرقم الأصلية محفوظة، ويُوحّد التنسيق للمطابقة والعرض."
                 },
-                actionLabel = "استيراد ملفات للبحث",
+                actionLabel = if (onNavigateToImport != null) "استيراد ملفات للبحث" else null,
                 onAction = onNavigateToImport
             )
             }
