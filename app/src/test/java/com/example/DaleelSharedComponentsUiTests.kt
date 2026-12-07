@@ -11,6 +11,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.example.ui.components.DaleelActionTile
+import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.StatMetricCard
 import com.example.ui.components.DaleelSectionHeader
 import com.example.ui.theme.DaleelTheme
 import org.junit.Assert.assertEquals
@@ -65,4 +67,47 @@ class DaleelSharedComponentsUiTests {
         composeRule.onNodeWithTag("shared_action_tile").performClick()
         assertEquals(1, clicks)
     }
+
+    @Test
+    fun statMetricCardRendersValueAndDispatchesClick() {
+        var clicks = 0
+        composeRule.setContent {
+            DaleelTheme {
+                StatMetricCard(
+                    title = "عدد السجلات",
+                    value = "125000",
+                    icon = Icons.Filled.Search,
+                    modifier = Modifier.testTag("stat_metric_card"),
+                    onClick = { clicks++ }
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("عدد السجلات").assertIsDisplayed()
+        composeRule.onNodeWithText("125000").assertIsDisplayed()
+        composeRule.onNodeWithTag("stat_metric_card").performClick()
+        assertEquals(1, clicks)
+    }
+
+    @Test
+    fun emptyStateCardRendersMessageAndDispatchesOptionalAction() {
+        var actions = 0
+        composeRule.setContent {
+            DaleelTheme {
+                EmptyStateCard(
+                    icon = Icons.Filled.Search,
+                    title = "لا توجد نتائج",
+                    subtitle = "جرّب عبارة بحث أخرى",
+                    actionLabel = "إعادة المحاولة",
+                    onAction = { actions++ }
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("لا توجد نتائج").assertIsDisplayed()
+        composeRule.onNodeWithText("جرّب عبارة بحث أخرى").assertIsDisplayed()
+        composeRule.onNodeWithText("إعادة المحاولة").performClick()
+        assertEquals(1, actions)
+    }
+
 }
