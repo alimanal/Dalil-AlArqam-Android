@@ -182,6 +182,7 @@ class BackupExportWorker(
         const val MIN_VALID_BACKUP_BYTES = 64L
 
         const val KEY_OUTPUT_URI = "backup_output_uri"
+        const val KEY_OUTPUT_URI_TAG_PREFIX = "backup_output_uri:"
         const val KEY_SECRET_ID = "backup_credentials_secret_id"
         const val KEY_PROGRESS_DONE = "backup_progress_done"
         const val KEY_PROGRESS_TOTAL = "backup_progress_total"

@@ -78,7 +78,10 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun deleteIncompleteExportDocument(info: WorkInfo) {
-        val uriText = info.inputData.getString(BackupExportWorker.KEY_OUTPUT_URI) ?: return
+        val uriText = info.tags
+            .firstOrNull { it.startsWith(BackupExportWorker.KEY_OUTPUT_URI_TAG_PREFIX) }
+            ?.removePrefix(BackupExportWorker.KEY_OUTPUT_URI_TAG_PREFIX)
+            ?: return
         val uri = runCatching { Uri.parse(uriText) }.getOrNull() ?: return
         // CreateDocument creates the destination before WorkManager starts. Remove
         // it on terminal failure/cancellation so an empty or partial backup is not
@@ -201,6 +204,8 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                     )
                     .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                     .addTag(BackupExportWorker.TAG)
+                    // WorkInfo exposes tags after a task is cancelled, unlike request inputData.
+                    .addTag(BackupExportWorker.KEY_OUTPUT_URI_TAG_PREFIX + uri.toString())
                     .build()
                 workManager.enqueueUniqueWork(
                     BackupExportWorker.UNIQUE_WORK_NAME,
