@@ -434,7 +434,6 @@ fun DaleelRootApp(
                                 )
                             }
                         }
-                        }
                     }
                 ) { innerPadding ->
                     Row(
@@ -835,6 +834,7 @@ fun DaleelRootApp(
                             composable<AppRoute.AppInfo> {
                                 AppInfoScreen()
                             }
+                        }
                         }
                     }
                 }
