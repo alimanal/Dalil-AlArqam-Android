@@ -56,6 +56,25 @@ class HomeDashboardScreenUiTests {
     }
 
     @Test
+    fun dashboardSmsArchiveShortcutIsAvailableToOrdinaryUsers() {
+        val destinations = mutableListOf<AppRoute>()
+        composeRule.setContent {
+            DaleelTheme {
+                HomeDashboardScreen(
+                    stats = DatabaseStats(),
+                    callerStatus = noCallerPermissions,
+                    onNavigate = { destinations += it },
+                    onManualLock = {},
+                    isOwner = false
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("home_sms_archive").performClick()
+        assertEquals(listOf(AppRoute.SmsArchives), destinations)
+    }
+
+    @Test
     fun dashboardExpandsAdditionalDatabaseMetricsOnDemand() {
         composeRule.setContent {
             DaleelTheme {
