@@ -72,6 +72,9 @@ import com.example.data.db.model.DirectoryEntryWithDetails
 import com.example.data.db.model.NameFrequency
 import com.example.security.PinVerificationResult
 import com.example.security.SecurityManager
+import com.example.ui.theme.DaleelCorners
+import com.example.ui.theme.DaleelElevation
+import com.example.ui.theme.DaleelSpacing
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -751,12 +754,13 @@ fun StatMetricCard(
         onClick = { onClick?.invoke() },
         enabled = onClick != null,
         modifier = modifier,
+        shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = DaleelElevation.subtle)
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(DaleelSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -767,11 +771,11 @@ fun StatMetricCard(
                     imageVector = icon,
                     contentDescription = null,
                     tint = accentColor,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(24.dp)
                 )
                 Text(
                     text = value,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                     color = accentColor
                 )
@@ -795,14 +799,16 @@ fun EmptyStateCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+        shape = MaterialTheme.shapes.extraLarge,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = DaleelElevation.flat)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(24.dp),
+                .padding(DaleelSpacing.xl),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
         ) {
             Icon(
                 imageVector = icon,
