@@ -2,6 +2,7 @@ package com.example.ui.viewmodel
 
 import android.app.Application
 import android.net.Uri
+import android.text.format.Formatter
 import android.content.Intent
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LiveData
@@ -12,6 +13,7 @@ import com.example.security.BackupManifest
 import com.example.security.BackupPreviewResult
 import com.example.security.BackupExportSecretStore
 import com.example.security.BackupExportWorker
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -84,9 +86,11 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
             when (info.state) {
                 WorkInfo.State.SUCCEEDED -> {
                     val count = info.outputData.getLong(BackupExportWorker.KEY_RESULT_ENTRIES, 0L)
+                    val bytes = info.outputData.getLong(BackupExportWorker.KEY_RESULT_BACKUP_BYTES, 0L)
+                    val formattedSize = Formatter.formatShortFileSize(app, bytes)
                     _uiState.value = current.copy(
                         isWorking = false,
-                        message = "تم إنشاء النسخة الاحتياطية المشفرة وحفظها بنجاح ($count سجل).",
+                        message = "تم إنشاء النسخة الاحتياطية المشفرة وحفظها بنجاح ($count سجل، حجم الملف $formattedSize).",
                         error = null,
                         exportProgressDone = count,
                         exportProgressTotal = count,
@@ -143,21 +147,27 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
         }
         viewModelScope.launch(Dispatchers.IO) {
             var storedSecretId: String? = null
+            var workWasEnqueued = false
             try {
-                val existing = workManager.getWorkInfosForUniqueWork(BackupExportWorker.UNIQUE_WORK_NAME).get()
+                val existing = workManager.getWorkInfosForUniqueWork(
+                    BackupExportWorker.UNIQUE_WORK_NAME
+                ).get()
                 if (existing.any { !it.state.isFinished }) {
+                    // ACTION_CREATE_DOCUMENT has already created an empty placeholder.
+                    runCatching { app.contentResolver.delete(uri, null, null) }
                     withContext(Dispatchers.Main.immediate) {
                         _uiState.value = _uiState.value.copy(
                             isWorking = true,
-                            error = "توجد مهمة نسخ احتياطي قيد التنفيذ بالفعل."
+                            error = "توجد مهمة نسخ احتياطي قيد التنفيذ بالفعل. أُزيل ملف الحفظ الفارغ."
                         )
                     }
                     return@launch
                 }
                 if (!securityManager.verifyRecoveryKeyMatches(recoveryKey)) {
+                    runCatching { app.contentResolver.delete(uri, null, null) }
                     withContext(Dispatchers.Main.immediate) {
                         _uiState.value = BackupUiState(
-                            error = "مفتاح الاسترداد المدخل لا يطابق مفتاح الاسترداد الخاص بهذا الدليل"
+                            error = "مفتاح الاسترداد المدخل لا يطابق مفتاح الاسترداد الخاص بهذا الدليل. أُزيل ملف الحفظ الفارغ."
                         )
                     }
                     return@launch
@@ -184,6 +194,7 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                     ExistingWorkPolicy.APPEND_OR_REPLACE,
                     request
                 ).result.get()
+                workWasEnqueued = true
 
                 storedSecretId = null
                 withContext(Dispatchers.Main.immediate) {
@@ -194,8 +205,17 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                     )
                     observeExportWork(request.id)
                 }
+            } catch (cancelled: CancellationException) {
+                secretStore.delete(storedSecretId)
+                if (!workWasEnqueued) {
+                    runCatching { app.contentResolver.delete(uri, null, null) }
+                }
+                throw cancelled
             } catch (e: Exception) {
                 secretStore.delete(storedSecretId)
+                if (!workWasEnqueued) {
+                    runCatching { app.contentResolver.delete(uri, null, null) }
+                }
                 withContext(Dispatchers.Main.immediate) {
                     _uiState.value = _uiState.value.copy(
                         isWorking = false,
