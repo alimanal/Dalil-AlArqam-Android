@@ -2,36 +2,15 @@
 
 The opt-in CI benchmark creates a synthetic SQLite source and measures:
 
-- Source generation time and file size.
-- Bounded keyset scanning into a separate phone-row sidecar index.
-- Sidecar index size and rows indexed per second.
-- Exact lookup latency through the sidecar index.
-- The internal Room staging/publish path using a separately configurable row count.
+- Time required to generate the configured number of synthetic rows.
+- Resulting source-file size.
+- Exact phone lookup latency through an index created inside the synthetic source fixture.
+- Query-plan confirmation that the lookup uses that fixture's original SQLite index.
 
-To run the 20-million-row CI fixture, include `[sqlite-scale-20m]` in the push commit title. The workflow sets:
+The current test does not call the production `SqliteDbImporter`, does not scan all source rows in batches, does not create the app's external sidecar index, and does not import records into Room. It is a source-generation and indexed-lookup benchmark only.
 
-- `DALEEL_SQLITE_BENCHMARK_ROWS=20000000` for source generation and sidecar indexing.
-- `DALEEL_SQLITE_IMPORT_BENCHMARK_ROWS=5000000` for the internal Room import path.
+The workflow sets `DALEEL_SQLITE_BENCHMARK_ROWS=20000000`. The former `DALEEL_SQLITE_IMPORT_BENCHMARK_ROWS` setting was unused and has been removed.
 
-These are separate measurements. A successful 20M sidecar scan does not establish that the full internal import path can import 20M rows within acceptable time or storage limits. The benchmark is synthetic and does not use personal contact data.
+The Android SQLCipher instrumentation suite is separate. It verifies encrypted credential persistence, read-only inspection of an encrypted SQLite source, and encrypted Room database close/reopen persistence. It currently does not execute a 100,000-row production import.
 
-
-## SQLCipher-backed production import benchmark
-
-The Android instrumentation benchmark exercises the real SQLCipher Room helper factory
-on an Android emulator rather than the unencrypted Robolectric database used by the
-unit-test scale fixture.
-
-To run it, include `[sqlcipher-scale]` in the push commit title. It imports a
-synthetic 100,000-row source into an encrypted Room database, checks the stored row
-count and encrypted file header, closes the database, and reopens it with the same
-key to verify persistence. The CI log reports:
-
-- `DALEEL_SQLCIPHER_IMPORT_SCALE` row count, database/WAL/SHM bytes, elapsed time,
-  and records per second.
-
-This is a correctness and baseline performance check on an emulator, not a 36M-row
-capacity test and not a prediction of physical-device performance. Increase the
-fixture only after checking emulator disk headroom and the baseline result. The
-benchmark uses synthetic records and a random test-only key; it does not use or
-modify user data.
+These synthetic checks do not establish multi-million-row import throughput, preservation of a user's 1–7 GB source file, or physical-device performance. No personal database is read or uploaded.
