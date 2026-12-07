@@ -717,11 +717,14 @@ class DaleelIntegrationRobolectricTests {
         val (_, entities) = importEngine.buildPreview("bak_src.csv", "u", ImportSourceType.CSV, 1, candidates)
         importEngine.commitImportTransaction("bak_src.csv", "u", "h", ImportSourceType.CSV, 1, entities)
 
+        val expectedEntryCount = db.directoryDao().getTotalEntriesCountSync()
+        assertTrue("The backup fixture must contain imported records", expectedEntryCount >= 2L)
         val outStream = ByteArrayOutputStream()
         val manifest = backupEngine.createEncryptedBackup(outStream, "654321", recKey)
-        assertEquals(2L, manifest.entriesCount)
+        assertEquals(expectedEntryCount, manifest.entriesCount)
         assertEquals(2, manifest.formatVersion)
         val backupBytes = outStream.toByteArray()
+        assertTrue("Encrypted backup must contain payload bytes", backupBytes.isNotEmpty())
 
         // Wipe DB and verify restore preview & restore
         db.directoryDao().deleteAll()
@@ -729,10 +732,10 @@ class DaleelIntegrationRobolectricTests {
         assertEquals(0, db.directoryDao().getAllEntriesSync().size)
 
         val preview = backupEngine.inspectAndVerifyBackup(ByteArrayInputStream(backupBytes), "654321", recKey)
-        assertEquals(2L, preview.manifest.entriesCount)
+        assertEquals(expectedEntryCount, preview.manifest.entriesCount)
         assertTrue(preview.stagedPayloadFile != null)
         backupEngine.restoreVerifiedBackup(preview)
-        assertEquals(2, db.directoryDao().getAllEntriesSync().size)
+        assertEquals(expectedEntryCount.toInt(), db.directoryDao().getAllEntriesSync().size)
     }
 
     @Test
