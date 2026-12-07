@@ -741,7 +741,7 @@ class BackupEngine(
         var exceptionsRestored = 0L
         val restoreExternalSources = preview.manifest.formatVersion >= FORMAT_VERSION
         var previousExternalSources: List<ExternalSqliteSourceEntity> = emptyList()
-        val installedExternalFiles = mutableListOf<File>()
+        val installedExternalFiles = mutableListOf<Pair<File, File>>()
         try {
             database.withTransaction {
             requireBackupRestorePermission()
@@ -766,7 +766,7 @@ class BackupEngine(
                     check(staged.file.renameTo(destination)) {
                         "تعذر تثبيت ملف SQLite المستعاد: ${staged.metadata.displayName}"
                     }
-                    installedExternalFiles += destination
+                    installedExternalFiles += destination to staged.file
                     val insertedId = externalDao.insert(staged.metadata.toEntity(destination.absolutePath))
                     check(insertedId >= 0L) {
                         "تعذر تسجيل قاعدة SQLite المستعادة: ${staged.metadata.displayName}"
@@ -848,7 +848,17 @@ class BackupEngine(
             requireBackupRestorePermission()
             }
         } catch (error: Throwable) {
-            installedExternalFiles.forEach { deleteExternalSqliteArtifacts(it.absolutePath) }
+            // A failed database transaction must leave the verified preview usable
+            // for a retry. Move each attached DB back to its private staging path.
+            installedExternalFiles.forEach { (installed, stagedFile) ->
+                runCatching {
+                    if (installed.isFile && !installed.renameTo(stagedFile)) {
+                        installed.copyTo(stagedFile, overwrite = true)
+                        installed.delete()
+                    }
+                }
+                deleteExternalSqliteArtifacts(installed.absolutePath)
+            }
             throw error
         }
         if (restoreExternalSources) {
