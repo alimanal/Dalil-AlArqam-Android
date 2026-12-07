@@ -48,13 +48,18 @@ jobs:
         run: |
           set -euo pipefail
           target="app/src/main/res/drawable-nodpi"
-          mkdir -p "$target"
+          mkdir -p "$target" "$RUNNER_TEMP"
           base="https://www.teleyemen.com.ye/images/Partners_logos/Domestic_Partners"
           download_image() {
             local url="$1"
             local resource="$2"
-            local raw="$target/${resource}.download"
-            curl --fail --silent --show-error --location --retry 3 --connect-timeout 20 "$url" --output "$raw"
+            # Never place a partially downloaded/invalid file in Android's resource tree.
+            local raw="$RUNNER_TEMP/${resource}.download"
+            rm -f "$raw"
+            curl --fail --silent --show-error --location --retry 3 --connect-timeout 20 \
+              --user-agent "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36" \
+              --header "Accept: image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8" \
+              "$url" --output "$raw"
             test -s "$raw"
             local mime
             mime="$(file --mime-type -b "$raw")"
