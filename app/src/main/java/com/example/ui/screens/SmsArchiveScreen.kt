@@ -396,6 +396,7 @@ private fun ArchiveFileRow(file: SmsArchiveFileEntity) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ImportPreviewCard(
     preview: SmsArchiveImportPreview,
