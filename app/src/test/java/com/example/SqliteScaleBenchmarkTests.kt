@@ -19,13 +19,15 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * Scale benchmark for direct queries through the synthetic source database's own native SQLite index.
+ * Synthetic source-generation and native-index lookup benchmark.
  *
  * Run with:
  * DALEEL_SQLITE_BENCHMARK_ROWS=20000000 ./gradlew testDebugUnitTest --tests '*SqliteScaleBenchmarkTests'
  *
- * It is intentionally skipped unless the CI environment variable is set. It creates a synthetic
- * external SQLite source, queries only its original native index, and never converts it into Room.
+ * This fixture does not call SqliteDbImporter, scan the full source through the production
+ * streaming pipeline, build the app's external sidecar index, or import rows into Room.
+ * It creates synthetic rows, creates a native index in that test-only fixture, and verifies
+ * that an exact phone lookup uses that index. It never touches user data.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
