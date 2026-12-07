@@ -468,17 +468,18 @@ fun SearchScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .testTag("search_screen")
+            .padding(horizontal = 18.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Surface(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().testTag("search_header_card"),
             color = MaterialTheme.colorScheme.primaryContainer,
             shape = MaterialTheme.shapes.extraLarge,
-            tonalElevation = 2.dp
+            tonalElevation = 3.dp
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -517,7 +518,13 @@ fun SearchScreen(
             }
         }
 
-        OutlinedTextField(
+        Card(
+            modifier = Modifier.fillMaxWidth().testTag("search_input_card"),
+            shape = MaterialTheme.shapes.extraLarge,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        ) {
+            OutlinedTextField(
             value = query,
             onValueChange = { value ->
                 val allowed = when (mode) {
@@ -571,8 +578,10 @@ fun SearchScreen(
             ),
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
                 .testTag("search_query_input")
-        )
+            )
+        }
 
         if (detectedNetwork != null) {
             Surface(
@@ -678,7 +687,7 @@ fun SearchScreen(
                 )
             } else {
                 LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    modifier = Modifier.weight(1f).fillMaxWidth().testTag("search_results_list"),
                     contentPadding = PaddingValues(bottom = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(11.dp)
                 ) {
