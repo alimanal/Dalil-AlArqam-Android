@@ -27,4 +27,10 @@ class ArabicNameMatchingTests {
         val score = ArabicNormalizer.computeNameMatchScore("أحمد محمد", "احمد مُحَمَّد")
         assertTrue(score >= 0.97)
     }
+
+    @Test
+    fun namesWithAllWordsButDifferentThreePartOrderAreRejected() {
+        val score = ArabicNormalizer.computeNameMatchScore("محمد حسن علي", "حسن محمد علي")
+        assertTrue("A reordered three-part name must not pass the direct-match threshold.", score < 0.42)
+    }
 }

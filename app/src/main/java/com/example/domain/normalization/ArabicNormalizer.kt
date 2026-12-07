@@ -10,6 +10,7 @@ object ArabicNormalizer {
     private val TATWEEL_REGEX = Regex("\u0640")
     private val MULTI_SPACE_REGEX = Regex("\\s+")
     private val NON_ALPHANUM_ARABIC_REGEX = Regex("[^\\p{L}\\p{N}\\s]")
+    private const val ORDER_CONFLICT_PENALTY = 0.35
 
     fun normalizeDigitsToAscii(input: String): String {
         if (input.isEmpty()) return ""
@@ -101,23 +102,32 @@ object ArabicNormalizer {
                 matchedTokens += bestTokenMatch
             }
         }
-        // Token-set similarity alone treats "محمد حسن" and "حسن محمد" as equal.
-        // Preserve the entered name order so reversed names are not promoted as matches.
-        val orderedCoverage = orderedTokenCoverage(qTokens, tTokens)
+        // Token-set similarity alone treats reordered names as good candidates.
+        // Penalize candidates where most query words exist but cannot be matched in order.
+        val orderedCount = orderedTokenMatchCount(qTokens, tTokens)
+        val orderedCoverage = if (qTokens.isEmpty()) 0.0
+            else orderedCount.toDouble() / qTokens.size.toDouble()
+        val matchedCoverage = if (qTokens.isEmpty()) 0.0
+            else matchedTokens / qTokens.size.toDouble()
+        val orderConflict = qTokens.size >= 2 &&
+            matchedCoverage >= 0.75 &&
+            orderedCoverage + 0.05 < matchedCoverage
+        val orderPenalty = if (orderConflict) ORDER_CONFLICT_PENALTY else 1.0
+
         val tokenScore = if (qTokens.isNotEmpty()) {
-            (matchedTokens / qTokens.size) * 0.78 * orderedCoverage
+            (matchedTokens / qTokens.size) * 0.78 * orderedCoverage * orderPenalty
         } else 0.0
         val wholeLevenshtein = max(
             levenshteinSimilarity(queryNorm, targetNorm),
             levenshteinSimilarity(queryCondensed, targetCondensed)
-        ) * 0.75
+        ) * 0.75 * orderPenalty
 
         return max(tokenScore, wholeLevenshtein)
     }
 
-    /** Longest common subsequence coverage penalizes reordered multi-word names. */
-    private fun orderedTokenCoverage(queryTokens: List<String>, targetTokens: List<String>): Double {
-        if (queryTokens.isEmpty()) return 0.0
+    /** Longest common subsequence count used to compare word order. */
+    private fun orderedTokenMatchCount(queryTokens: List<String>, targetTokens: List<String>): Int {
+        if (queryTokens.isEmpty()) return 0
         val dp = Array(queryTokens.size + 1) { IntArray(targetTokens.size + 1) }
         for (i in 1..queryTokens.size) {
             for (j in 1..targetTokens.size) {
@@ -128,7 +138,7 @@ object ArabicNormalizer {
                 else max(dp[i - 1][j], dp[i][j - 1])
             }
         }
-        return dp[queryTokens.size][targetTokens.size].toDouble() / queryTokens.size.toDouble()
+        return dp[queryTokens.size][targetTokens.size]
     }
 
     /**
