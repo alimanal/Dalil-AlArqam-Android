@@ -1,9 +1,17 @@
 # SQLite large-database benchmark
 
-This benchmark is opt-in and uses generated synthetic data only. It does not read or upload a user's database.
+This required CI benchmark creates a synthetic SQLite source database. It does not read, upload, or modify a user's database.
 
-The CI workflow runs `SqliteScaleBenchmarkTests` with a 20,000,000-row external SQLite source and a bounded 5,000,000-row internal Room import. It measures source generation, bounded-page scanning, sidecar index construction, indexed phone lookup, and the internal staging/publish/FTS rebuild path.
+The current `SqliteScaleBenchmarkTests` fixture measures only:
+- Synthetic source-row generation time.
+- Resulting SQLite file size.
+- Exact phone lookup through an index created inside the synthetic fixture.
+- Whether SQLite's query planner uses that original fixture index.
 
-The benchmark is a scale diagnostic, not a claim that every device will sustain the same throughput. Review the emitted `DALEEL_SQLITE_SCALE` metrics and test result before changing production batch sizes or storage policies.
+It does **not** call `SqliteDbImporter`, stream all source rows, build the app's external sidecar index, or import rows into Room. Therefore its result is a database-generation and indexed-lookup scale check—not an import-throughput measurement.
 
-To run locally, set `DALEEL_SQLITE_BENCHMARK_ROWS=20000000` and `DALEEL_SQLITE_IMPORT_BENCHMARK_ROWS=5000000`, then run `testDebugUnitTest --tests '*SqliteScaleBenchmarkTests'`.
+The workflow sets `DALEEL_SQLITE_BENCHMARK_ROWS=20000000`. The similarly named `DALEEL_SQLITE_IMPORT_BENCHMARK_ROWS` is not consumed by the current test and is intentionally not configured.
+
+The separate Android instrumentation suite checks SQLCipher credential storage, read-only encrypted-source schema inspection, and encrypted Room database persistence after close/reopen. It does not currently perform a 100,000-row production import. Do not interpret either suite as proof of multi-million-row import speed, 1–7 GB source-file preservation, or physical-device capacity.
+
+All fixtures are synthetic and test-only.
