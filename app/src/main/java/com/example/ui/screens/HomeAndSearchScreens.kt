@@ -765,7 +765,12 @@ fun SearchScreen(
                             response.externalNameResults,
                             key = { "name|${it.sourceName}|${it.phone}|${it.name}" }
                         ) { match ->
-                            ExternalNameSearchCard(match)
+                            val normalized = PhoneNormalizer.normalize(match.phone)
+                            ExternalNameSearchCard(match) {
+                                if (match.phone.isNotBlank()) {
+                                    onInspectPhone(normalized.normalizedPhone, normalized.nationalDigits)
+                                }
+                            }
                         }
                     }
                     if (response.externalPhoneResults.isNotEmpty()) {
@@ -781,7 +786,12 @@ fun SearchScreen(
                             response.externalPhoneResults,
                             key = { "${it.sourceName}|${it.phone}|${it.name}" }
                         ) { match ->
-                            ExternalPhoneSearchCard(match)
+                            val normalized = PhoneNormalizer.normalize(match.phone)
+                            ExternalPhoneSearchCard(match) {
+                                if (match.phone.isNotBlank()) {
+                                    onInspectPhone(normalized.normalizedPhone, normalized.nationalDigits)
+                                }
+                            }
                         }
                     }
                     if (groupedMode) {
@@ -843,8 +853,15 @@ private fun InternalDirectorySearchCard(hit: InternalDirectorySearchHit, onClick
 }
 
 @Composable
-private fun ExternalNameSearchCard(match: com.example.domain.search.ExternalNameSearchResult) {
-    Card(modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge,
+private fun ExternalNameSearchCard(
+    match: com.example.domain.search.ExternalNameSearchResult,
+    onClick: () -> Unit
+) {
+    Card(
+        onClick = onClick,
+        enabled = match.phone.isNotBlank(),
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)) {
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 13.dp),
@@ -869,8 +886,12 @@ private fun ExternalNameSearchCard(match: com.example.domain.search.ExternalName
 }
 
 @Composable
-internal fun ExternalPhoneSearchCard(match: ExternalPhoneSearchResult) {
-    Card(modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge,
+internal fun ExternalPhoneSearchCard(match: ExternalPhoneSearchResult, onClick: () -> Unit) {
+    Card(
+        onClick = onClick,
+        enabled = match.phone.isNotBlank(),
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp),
