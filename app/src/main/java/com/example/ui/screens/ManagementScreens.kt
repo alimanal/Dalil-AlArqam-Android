@@ -107,14 +107,15 @@ fun ManageDatabaseScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .testTag("manage_database_screen")
                 .padding(padding)
         ) {
             DaleelSectionHeader(
                 title = "إدارة سجلات الدليل",
                 subtitle = "راجع السجلات والتكرارات والعلاقات بين الأسماء والأرقام",
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)
             )
-            ScrollableTabRow(selectedTabIndex = selectedTab) {
+            ScrollableTabRow(selectedTabIndex = selectedTab, modifier = Modifier.testTag("manage_database_tabs")) {
                 tabs.forEachIndexed { idx, title ->
                     Tab(
                         selected = selectedTab == idx,
@@ -125,9 +126,9 @@ fun ManageDatabaseScreen(
             }
 
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.fillMaxSize().testTag("manage_database_list"),
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 when (selectedTab) {
                     0 -> {
@@ -181,7 +182,11 @@ fun ManageDatabaseScreen(
                             }
                         } else {
                             items(duplicates) { dup ->
-                                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                                Card(
+                                    shape = MaterialTheme.shapes.large,
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                                ) {
                                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -212,6 +217,8 @@ fun ManageDatabaseScreen(
                             items(phonesMultiNames, key = { it.normalizedPhone }) { item ->
                                 Card(
                                     onClick = { onInspectPhone(item.normalizedPhone, "") },
+                                    shape = MaterialTheme.shapes.large,
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                                 ) {
                                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -351,14 +358,24 @@ fun ManageSourcesScreen(
     var unlockError by remember { mutableStateOf<String?>(null) }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        modifier = Modifier.fillMaxSize().testTag("manage_sources_screen"),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         if (externalSqliteSources.isNotEmpty()) {
-            item { Text("قواعد SQLite الخارجية", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
+            item {
+                DaleelSectionHeader(
+                    title = "قواعد SQLite الخارجية",
+                    subtitle = "حالة الاتصال والفهارس والإحصاءات ومهام المعالجة"
+                )
+            }
             items(externalSqliteSources, key = { "external-${it.id}" }) { source ->
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Card(
+                    modifier = Modifier.testTag("external_source_card_${source.id}"),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
                     Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
@@ -467,7 +484,12 @@ fun ManageSourcesScreen(
             }
         } else {
             items(sources, key = { it.id }) { src ->
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Card(
+                    modifier = Modifier.testTag("import_source_card_${src.id}"),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -560,9 +582,9 @@ fun InvalidNumbersScreen(    invalidEntries: List<DirectoryEntryWithDetails>,
     var editing by remember { mutableStateOf<DirectoryEntryEntity?>(null) }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        modifier = Modifier.fillMaxSize().testTag("invalid_numbers_screen"),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (invalidEntries.isEmpty()) {
             item {
@@ -630,7 +652,7 @@ fun ExceptionsScreen(
 
     Scaffold(
         floatingActionButton = {
-            FloatingActionButton(onClick = { showAdd = true }) {
+            FloatingActionButton(onClick = { showAdd = true }, modifier = Modifier.testTag("add_exception_fab")) {
                 Icon(Icons.Filled.Add, contentDescription = "إضافة استثناء")
             }
         }
@@ -638,9 +660,10 @@ fun ExceptionsScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(padding)
+                .testTag("exceptions_screen"),
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (exceptions.isEmpty()) {
                 item {
@@ -748,9 +771,10 @@ fun CategoriesScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(padding)
+                .testTag("categories_screen"),
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (categories.isEmpty()) {
                 item {
