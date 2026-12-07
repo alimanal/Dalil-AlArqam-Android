@@ -137,7 +137,10 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
 
 
     fun exportEncryptedBackup(uri: Uri, ownerPin: String, recoveryKey: String) {
-        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.BACKUP_EXPORT)) return
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.BACKUP_EXPORT)) {
+            runCatching { app.contentResolver.delete(uri, null, null) }
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
             var storedSecretId: String? = null
             try {
@@ -178,7 +181,7 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                     .build()
                 workManager.enqueueUniqueWork(
                     BackupExportWorker.UNIQUE_WORK_NAME,
-                    ExistingWorkPolicy.KEEP,
+                    ExistingWorkPolicy.APPEND_OR_REPLACE,
                     request
                 ).result.get()
 

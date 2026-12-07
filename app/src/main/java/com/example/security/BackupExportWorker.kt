@@ -38,13 +38,13 @@ class BackupExportWorker(
         val app = applicationContext as? DaleelApplication
             ?: return Result.failure(workDataOf(KEY_ERROR to "تعذر تهيئة التطبيق"))
         val secretStore = BackupExportSecretStore(applicationContext)
+        val destinationUri = Uri.parse(uriText)
         var deleteSecret = false
 
         return try {
             setForeground(getForegroundInfo())
             setProgress(workDataOf(KEY_STAGE to "جاري تجهيز النسخة الاحتياطية المشفرة..."))
             val credentials = secretStore.read(secretId)
-            val uri = Uri.parse(uriText)
             // Build and authenticate the complete archive privately before touching the
             // user-selected destination. A failed export must never leave a truncated 0-byte file.
             val stagedBackup = File.createTempFile(
@@ -73,7 +73,7 @@ class BackupExportWorker(
                 }
                 currentCoroutineContext().ensureActive()
 
-                val copiedBytes = applicationContext.contentResolver.openOutputStream(uri, "wt")
+                val copiedBytes = applicationContext.contentResolver.openOutputStream(destinationUri, "wt")
                     ?.use { output ->
                         FileInputStream(stagedBackup).use { input ->
                             input.copyTo(output, COPY_BUFFER_BYTES).also { output.flush() }
@@ -104,6 +104,10 @@ class BackupExportWorker(
                 Result.retry()
             } else {
                 deleteSecret = true
+                // CreateDocument creates an empty document before WorkManager starts.
+                // Remove that placeholder if the final attempt failed so users never keep a
+                // misleading 0-byte "successful-looking" backup.
+                runCatching { applicationContext.contentResolver.delete(destinationUri, null, null) }
                 Result.failure(workDataOf(KEY_ERROR to (error.message ?: "فشل إنشاء النسخة الاحتياطية")))
             }
         } finally {
