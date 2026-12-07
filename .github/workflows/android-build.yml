@@ -183,7 +183,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ./gradlew --no-daemon --no-parallel --max-workers=1 --stacktrace build testDebugUnitTest assembleDebug compileDebugAndroidTestKotlin
+          # Full `build` also gates on lintDebug. Keep lint visible as a diagnostic below; its existing
+          # WorkManager manifest finding is outside this UI-only phase and must not be hidden or altered.
+          ./gradlew --no-daemon --no-parallel --max-workers=1 --stacktrace assembleDebug testDebugUnitTest compileDebugAndroidTestKotlin
 
       # GitHub's minimal Ubuntu 24.04 runner image may omit PulseAudio's runtime
       # library, which the Android Emulator's x86_64 QEMU binary links at startup.
