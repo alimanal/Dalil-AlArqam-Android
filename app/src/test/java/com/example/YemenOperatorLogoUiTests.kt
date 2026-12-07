@@ -100,7 +100,8 @@ class YemenOperatorLogoUiTests {
                         phone = "771234567",
                         occurrences = 2L,
                         sourceName = "قاعدة اختبار"
-                    )
+                    ),
+                    onClick = {}
                 )
             }
         }
