@@ -107,8 +107,8 @@ class YemenOperatorLogoUiTests {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("operator_logo_for_number").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("يمن موبايل").assertIsDisplayed()
+        composeRule.onNodeWithTag("operator_logo_for_number", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("يمن موبايل", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test
