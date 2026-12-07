@@ -109,7 +109,6 @@ fun ManageDatabaseScreen(
                 .fillMaxSize()
                 .testTag("manage_database_screen")
                 .padding(padding)
-                .padding(horizontal = 2.dp)
         ) {
             DaleelSectionHeader(
                 title = "إدارة سجلات الدليل",
