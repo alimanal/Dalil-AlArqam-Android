@@ -186,6 +186,53 @@ jobs:
           # lintDebug is a required verification gate; never exclude it or mark it non-blocking.
           ./gradlew --no-daemon --no-parallel --max-workers=1 --stacktrace lintDebug assembleDebug testDebugUnitTest compileDebugAndroidTestKotlin
 
+      - name: Summarize lintDebug findings
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          report="app/build/reports/lint-results-debug.xml"
+          if [ ! -s "$report" ]; then
+            echo "::error::lintDebug XML report was not generated."
+            exit 1
+          fi
+          python3 - "$report" <<'PY'
+          import collections
+          import sys
+          import xml.etree.ElementTree as ET
+
+          root = ET.parse(sys.argv[1]).getroot()
+          issues = root.findall(".//issue")
+          counts = collections.Counter(issue.get("severity", "Unknown") for issue in issues)
+          print("lintDebug findings: " + ", ".join(f"{key}={value}" for key, value in sorted(counts.items())))
+          for issue in issues:
+              severity = issue.get("severity", "Unknown")
+              issue_id = issue.get("id", "Unknown")
+              message = issue.get("message", "").replace("\\n", " ")
+              location = issue.find("location")
+              if location is not None:
+                  path = location.get("file", "")
+                  line = location.find("line")
+                  if line is not None:
+                      path += ":" + str(line.get("number", ""))
+              else:
+                  path = ""
+              print(f"{severity}: {issue_id}: {path}: {message}")
+          errors = counts.get("Error", 0) + counts.get("Fatal", 0)
+          if errors:
+              raise SystemExit(f"lintDebug has {errors} error(s)")
+          PY
+
+      - name: Upload lintDebug report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lintDebug-report
+          path: |
+            app/build/reports/lint-results-debug.xml
+            app/build/reports/lint-results-debug.html
+          if-no-files-found: warn
+
       # GitHub's minimal Ubuntu 24.04 runner image may omit PulseAudio's runtime
       # library, which the Android Emulator's x86_64 QEMU binary links at startup.
       - name: Verify all operator logos are packaged in the APK
