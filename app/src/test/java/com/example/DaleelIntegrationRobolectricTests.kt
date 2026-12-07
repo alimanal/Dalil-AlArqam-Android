@@ -96,7 +96,7 @@ class DaleelIntegrationRobolectricTests {
             .build()
         importEngine = ImportEngine(db)
         searchEngine = SearchEngine(db.directoryDao(), db.exceptionDao(), internalDirectoryDao = db.internalDirectoryDao())
-        backupEngine = BackupEngine(db)
+        backupEngine = BackupEngine(db, filesDir = tempFolder.newFolder("backup-files"))
     }
 
     @After
