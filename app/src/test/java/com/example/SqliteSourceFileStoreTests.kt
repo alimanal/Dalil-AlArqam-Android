@@ -44,7 +44,7 @@ class SqliteSourceFileStoreTests {
             val sourceBytes = ByteArray(2 * 1024 * 1024 + 137) { index ->
                 ((index * 31 + 17) and 0xff).toByte()
             }
-            "SQLite format 3\\u0000".toByteArray(Charsets.US_ASCII).copyInto(sourceBytes)
+            byteArrayOf(83, 81, 76, 105, 116, 101, 32, 102, 111, 114, 109, 97, 116, 32, 51, 0).copyInto(sourceBytes)
             shadowOf(app.contentResolver).registerInputStream(uri, ByteArrayInputStream(sourceBytes))
             val store = SqliteSourceFileStore(app.contentResolver, root)
             val progress = mutableListOf<Long>()
