@@ -351,7 +351,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     fun inspectImport(uri: Uri) = inspectImports(listOf(uri))
 
     fun inspectImports(uris: List<Uri>, archiveIdOverride: Long? = null) {
-        if (_state.value.isImporting) {
+        if (_state.value.isImporting || _state.value.isInspectingFile) {
             _state.update { it.copy(errorMessage = "انتظر اكتمال الاستيراد الحالي قبل إضافة ملفات جديدة.") }
             return
         }
@@ -377,8 +377,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         preview = stagedPreviews.firstOrNull(),
                         queuedPreviews = stagedPreviews.drop(1),
                         isInspectingFile = false,
-                        infoMessage = if (previews.size == 1) "تم تحليل الملف واكتشاف الأعمدة. راجع التعيين قبل الاستيراد."
-                            else "تم تحليل ${previews.size} ملفات. ستراجعها وتستوردها بالتتابع داخل الأرشيف نفسه."
+                        infoMessage = if (stagedPreviews.size == 1) "تم تحليل الملف واكتشاف الأعمدة. راجع التعيين قبل الاستيراد."
+                            else "تم تحليل ${stagedPreviews.size} ملفات. ستراجعها وتستوردها بالتتابع داخل الأرشيف نفسه."
                     )
                 }
             } catch (error: Exception) {
@@ -408,42 +408,47 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             staged.delete()
             throw error
         }
-        val hash = sha256(staged)
-        val ownerSuggestion = SmsArchiveFilenameParser.parse(name)
-        val archive = repository.getArchive(archiveId)
-        val drafts = SmsXlsxStreamingReader(staged, app.cacheDir).use { reader ->
-            val result = ArrayList<SmsSheetMappingDraft>()
-            for (sheet in reader.sheets()) {
-                val sample = reader.readSampleRows(sheet, 40)
-                val detected = SmsColumnDetector.detect(sample)
-                val auto = detected.mapping
-                result += SmsSheetMappingDraft(
-                    sheetName = sheet.name,
-                    headers = detected.headers,
-                    include = sample.isNotEmpty(),
-                    hasHeaderRow = detected.hasHeaderRow,
-                    headerRowNumber = sample.firstOrNull()?.rowNumber ?: 1L,
-                    senderColumn = auto?.senderColumn,
-                    receiverColumn = auto?.receiverColumn,
-                    bodyColumn = auto?.bodyColumn,
-                    dateColumn = auto?.dateColumn,
-                    timeColumn = auto?.timeColumn,
-                    peerPhoneColumn = auto?.peerPhoneColumn,
-                    directionColumn = auto?.directionColumn,
-                    peerNameColumn = auto?.peerNameColumn
-                )
+        try {
+            val hash = sha256(staged)
+            val ownerSuggestion = SmsArchiveFilenameParser.parse(name)
+            val archive = repository.getArchive(archiveId)
+            val drafts = SmsXlsxStreamingReader(staged, app.cacheDir).use { reader ->
+                val result = ArrayList<SmsSheetMappingDraft>()
+                for (sheet in reader.sheets()) {
+                    val sample = reader.readSampleRows(sheet, 40)
+                    val detected = SmsColumnDetector.detect(sample)
+                    val auto = detected.mapping
+                    result += SmsSheetMappingDraft(
+                        sheetName = sheet.name,
+                        headers = detected.headers,
+                        include = sample.isNotEmpty(),
+                        hasHeaderRow = detected.hasHeaderRow,
+                        headerRowNumber = sample.firstOrNull()?.rowNumber ?: 1L,
+                        senderColumn = auto?.senderColumn,
+                        receiverColumn = auto?.receiverColumn,
+                        bodyColumn = auto?.bodyColumn,
+                        dateColumn = auto?.dateColumn,
+                        timeColumn = auto?.timeColumn,
+                        peerPhoneColumn = auto?.peerPhoneColumn,
+                        directionColumn = auto?.directionColumn,
+                        peerNameColumn = auto?.peerNameColumn
+                    )
+                }
+                result
             }
-            result
+            require(drafts.isNotEmpty()) { "لم يتم العثور على أوراق بيانات في الملف: $name" }
+            SmsArchiveImportPreview(
+                fileName = name,
+                stagedFilePath = staged.absolutePath,
+                contentHash = hash,
+                sheets = drafts,
+                ownerName = ownerSuggestion.ownerName ?: archive?.ownerName,
+                ownerPhone = ownerSuggestion.ownerPhone ?: archive?.ownerPhone
+            )
+        } catch (error: Exception) {
+            staged.delete()
+            throw error
         }
-        require(drafts.isNotEmpty()) { "لم يتم العثور على أوراق بيانات في الملف: $name" }
-        return SmsArchiveImportPreview(
-            fileName = name,
-            stagedFilePath = staged.absolutePath,
-            contentHash = hash,
-            sheets = drafts,
-            ownerName = ownerSuggestion.ownerName ?: archive?.ownerName,
-            ownerPhone = ownerSuggestion.ownerPhone ?: archive?.ownerPhone
-        )
     }
 
     fun updateOwnerIdentity(name: String, phone: String) {
