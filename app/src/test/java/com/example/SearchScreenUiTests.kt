@@ -6,6 +6,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performClick
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SearchScreenMode
 import com.example.ui.theme.DaleelTheme
@@ -85,11 +86,13 @@ class SearchScreenUiTests {
                     onQueryChange = { query.value = it },
                     onInspectPhone = { _, _ -> },
                     onNavigateToImport = {},
-                    mode = SearchScreenMode.PHONE
+                    mode = SearchScreenMode.BOTH
                 )
             }
         }
 
         composeRule.onNodeWithContentDescription("مسح البحث").assertExists()
+        composeRule.onNodeWithContentDescription("مسح البحث").performClick()
+        assertEquals("The clear action must reset the controlled query.", "", query.value)
     }
 }
