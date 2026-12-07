@@ -1,6 +1,7 @@
 package com.example
 
-import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -90,8 +91,8 @@ class SmsArchiveScreenUiTests {
 
         composeRule.onNodeWithText("لا توجد أرشيفات بعد").assertIsDisplayed()
         composeRule.onNodeWithText("لم يشارك المالك أي أرشيف رسائل بعد.").assertIsDisplayed()
-        composeRule.onNodeWithText("اختيار مجلد الهاتف").assertDoesNotExist()
-        composeRule.onNodeWithText("إنشاء باسم يدوي").assertDoesNotExist()
+        composeRule.onAllNodesWithText("اختيار مجلد الهاتف").assertCountEquals(0)
+        composeRule.onAllNodesWithText("إنشاء باسم يدوي").assertCountEquals(0)
     }
 
     @Test

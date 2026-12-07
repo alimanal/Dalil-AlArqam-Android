@@ -1,6 +1,7 @@
 package com.example
 
-import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -72,12 +73,12 @@ class HomeDashboardScreenUiTests {
             }
         }
 
-        composeRule.onNodeWithText("أرقام بأكثر من اسم").assertDoesNotExist()
+        composeRule.onAllNodesWithText("أرقام بأكثر من اسم").assertCountEquals(0)
         composeRule.onNodeWithText("كل الإحصائيات").performClick()
         composeRule.onNodeWithText("أرقام بأكثر من اسم").assertIsDisplayed()
         composeRule.onNodeWithText("أسماء بأكثر من رقم").assertIsDisplayed()
         composeRule.onNodeWithText("عرض أقل").performClick()
-        composeRule.onNodeWithText("أرقام بأكثر من اسم").assertDoesNotExist()
+        composeRule.onAllNodesWithText("أرقام بأكثر من اسم").assertCountEquals(0)
     }
 
     @Test
