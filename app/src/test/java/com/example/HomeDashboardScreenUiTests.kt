@@ -1,0 +1,99 @@
+package com.example
+
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import com.example.caller.CallerPermissionsStatus
+import com.example.data.db.model.DatabaseStats
+import com.example.ui.navigation.AppRoute
+import com.example.ui.screens.HomeDashboardScreen
+import com.example.ui.theme.DaleelTheme
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class HomeDashboardScreenUiTests {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private val noCallerPermissions = CallerPermissionsStatus(
+        hasCallScreeningRole = false,
+        hasOverlayPermission = false,
+        hasNotificationPermission = false,
+        hasReadPhoneStatePermission = false
+    )
+
+    @Test
+    fun dashboardSearchCardsNavigateToTheirDedicatedSearchModes() {
+        val destinations = mutableListOf<AppRoute>()
+        composeRule.setContent {
+            DaleelTheme {
+                HomeDashboardScreen(
+                    stats = DatabaseStats(),
+                    callerStatus = noCallerPermissions,
+                    onNavigate = { destinations += it },
+                    onManualLock = {},
+                    isOwner = true
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("home_search_by_name").performClick()
+        composeRule.onNodeWithTag("home_search_by_phone").performClick()
+
+        assertEquals(listOf(AppRoute.SearchByName, AppRoute.SearchByPhone), destinations)
+    }
+
+    @Test
+    fun dashboardExpandsAdditionalDatabaseMetricsOnDemand() {
+        composeRule.setContent {
+            DaleelTheme {
+                HomeDashboardScreen(
+                    stats = DatabaseStats(
+                        numbersWithMultipleNames = 12,
+                        namesWithMultipleNumbers = 8,
+                        yemeniNumbersCount = 1200,
+                        internationalNumbersCount = 42
+                    ),
+                    callerStatus = noCallerPermissions,
+                    onNavigate = {},
+                    onManualLock = {},
+                    isOwner = false
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("أرقام بأكثر من اسم").assertDoesNotExist()
+        composeRule.onNodeWithText("كل الإحصائيات").performClick()
+        composeRule.onNodeWithText("أرقام بأكثر من اسم").assertIsDisplayed()
+        composeRule.onNodeWithText("أسماء بأكثر من رقم").assertIsDisplayed()
+        composeRule.onNodeWithText("عرض أقل").performClick()
+        composeRule.onNodeWithText("أرقام بأكثر من اسم").assertDoesNotExist()
+    }
+
+    @Test
+    fun dashboardShowsCallScreeningSetupPromptWhenRoleIsNotEnabled() {
+        composeRule.setContent {
+            DaleelTheme {
+                HomeDashboardScreen(
+                    stats = DatabaseStats(),
+                    callerStatus = noCallerPermissions,
+                    onNavigate = {},
+                    onManualLock = {},
+                    isOwner = true
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("فعّل ميزة كشف المتصل").assertIsDisplayed()
+        composeRule.onNodeWithText("أكمل إعداد خدمة المكالمات من إعدادات الجهاز.").assertIsDisplayed()
+    }
+}
