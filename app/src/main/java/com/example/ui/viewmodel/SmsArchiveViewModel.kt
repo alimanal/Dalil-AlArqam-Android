@@ -457,7 +457,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 result
             }
             require(drafts.isNotEmpty()) { "لم يتم العثور على أوراق بيانات في الملف: $name" }
-            SmsArchiveImportPreview(
+            return SmsArchiveImportPreview(
                 fileName = name,
                 stagedFilePath = staged.absolutePath,
                 contentHash = hash,
