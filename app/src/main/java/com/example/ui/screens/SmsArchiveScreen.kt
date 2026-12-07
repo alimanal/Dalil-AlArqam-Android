@@ -30,6 +30,7 @@ import com.example.ui.viewmodel.SmsArchiveImportPreview
 import com.example.ui.viewmodel.SmsArchiveUiState
 import com.example.ui.viewmodel.SmsColumnRole
 import com.example.ui.viewmodel.SmsSheetMappingDraft
+import com.example.ui.components.DaleelSectionHeader
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -288,10 +289,11 @@ fun SmsArchiveScreen(
 
 @Composable
 private fun SectionHeading(title: String, subtitle: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.padding(top = 4.dp, bottom = 5.dp)) {
-        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
+    DaleelSectionHeader(
+        title = title,
+        subtitle = subtitle,
+        modifier = Modifier.padding(top = 4.dp, bottom = 5.dp)
+    )
 }
 
 @Composable
