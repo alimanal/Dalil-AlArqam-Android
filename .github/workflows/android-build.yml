@@ -162,7 +162,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ./gradlew --no-daemon --stacktrace build testDebugUnitTest assembleDebug compileDebugAndroidTestKotlin
+          ./gradlew --no-daemon --no-parallel --max-workers=1 --stacktrace build testDebugUnitTest assembleDebug compileDebugAndroidTestKotlin
 
       # GitHub's minimal Ubuntu 24.04 runner image may omit PulseAudio's runtime
       # library, which the Android Emulator's x86_64 QEMU binary links at startup.
