@@ -16,9 +16,43 @@ import com.example.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
+import java.io.OutputStream
+
+/**
+ * Opens the selected document only when BackupEngine has finished serializing,
+ * compressing, hashing and encrypting the full payload. This avoids leaving an
+ * empty SAF document during preparation and avoids a second archive-sized temp copy.
+ */
+internal class DeferredCountingOutputStream(
+    private val openDestination: () -> OutputStream
+) : OutputStream() {
+    private var destination: OutputStream? = null
+    var bytesWritten: Long = 0L
+        private set
+
+    private fun target(): OutputStream {
+        return destination ?: openDestination().also { destination = it }
+    }
+
+    override fun write(value: Int) {
+        target().write(value)
+        bytesWritten++
+    }
+
+    override fun write(buffer: ByteArray, offset: Int, length: Int) {
+        if (length == 0) return
+        target().write(buffer, offset, length)
+        bytesWritten += length.toLong()
+    }
+
+    override fun flush() {
+        destination?.flush()
+    }
+
+    override fun close() {
+        destination?.close()
+    }
+}
 
 /**
  * Runs backup export as foreground work so a large archive can finish while the
@@ -45,56 +79,40 @@ class BackupExportWorker(
             setForeground(getForegroundInfo())
             setProgress(workDataOf(KEY_STAGE to "جاري تجهيز النسخة الاحتياطية المشفرة..."))
             val credentials = secretStore.read(secretId)
-            // Build and authenticate the complete archive privately before touching the
-            // user-selected destination. A failed export must never leave a truncated 0-byte file.
-            val stagedBackup = File.createTempFile(
-                "daleel-backup-export-", ".tmp", applicationContext.cacheDir
-            )
-            try {
-                val manifest = FileOutputStream(stagedBackup).use { output ->
-                    app.container.backupEngine.createEncryptedBackup(
-                        outputStream = output,
-                        ownerPin = credentials.ownerPin,
-                        recoveryKey = credentials.recoveryKey,
-                        onProgress = { done, total ->
-                            setProgressAsync(
-                                workDataOf(
-                                    KEY_PROGRESS_DONE to done,
-                                    KEY_PROGRESS_TOTAL to total,
-                                    KEY_STAGE to "جاري تصدير السجلات وتشفيرها..."
-                                )
-                            )
-                        }
-                    )
-                }
 
-                check(stagedBackup.isFile && stagedBackup.length() > MIN_VALID_BACKUP_BYTES) {
-                    "اكتمل إنشاء الأرشيف لكن حجمه غير صالح؛ لم يتم استبدال الملف المحدد"
-                }
-                currentCoroutineContext().ensureActive()
-
-                val copiedBytes = applicationContext.contentResolver.openOutputStream(destinationUri, "wt")
-                    ?.use { output ->
-                        FileInputStream(stagedBackup).use { input ->
-                            input.copyTo(output, COPY_BUFFER_BYTES).also { output.flush() }
-                        }
-                    } ?: throw IllegalStateException("تعذر فتح الملف المحدد للكتابة")
-
-                check(copiedBytes == stagedBackup.length()) {
-                    "لم تكتمل كتابة النسخة الاحتياطية؛ حجم البيانات المنقولة غير مطابق"
-                }
-                currentCoroutineContext().ensureActive()
-                deleteSecret = true
-                Result.success(
-                    workDataOf(
-                        KEY_RESULT_ENTRIES to manifest.entriesCount,
-                        KEY_RESULT_CREATED_AT to manifest.createdAt,
-                        KEY_RESULT_BACKUP_BYTES to copiedBytes
-                    )
-                )
-            } finally {
-                stagedBackup.delete()
+            val destination = DeferredCountingOutputStream {
+                applicationContext.contentResolver.openOutputStream(destinationUri, "wt")
+                    ?: throw IllegalStateException("تعذر فتح الملف المحدد للكتابة")
             }
+            val manifest = destination.use { output ->
+                app.container.backupEngine.createEncryptedBackup(
+                    outputStream = output,
+                    ownerPin = credentials.ownerPin,
+                    recoveryKey = credentials.recoveryKey,
+                    onProgress = { done, total ->
+                        setProgressAsync(
+                            workDataOf(
+                                KEY_PROGRESS_DONE to done,
+                                KEY_PROGRESS_TOTAL to total,
+                                KEY_STAGE to "جاري تصدير السجلات وتشفيرها..."
+                            )
+                        )
+                    }
+                )
+            }
+
+            check(destination.bytesWritten > MIN_VALID_BACKUP_BYTES) {
+                "لم تُكتب بيانات النسخة الاحتياطية؛ حجم الملف الناتج غير صالح"
+            }
+            currentCoroutineContext().ensureActive()
+            deleteSecret = true
+            Result.success(
+                workDataOf(
+                    KEY_RESULT_ENTRIES to manifest.entriesCount,
+                    KEY_RESULT_CREATED_AT to manifest.createdAt,
+                    KEY_RESULT_BACKUP_BYTES to destination.bytesWritten
+                )
+            )
         } catch (cancelled: CancellationException) {
             // Keep the encrypted credential envelope; WorkManager may reschedule after a stop.
             throw cancelled
@@ -105,8 +123,7 @@ class BackupExportWorker(
             } else {
                 deleteSecret = true
                 // CreateDocument creates an empty document before WorkManager starts.
-                // Remove that placeholder if the final attempt failed so users never keep a
-                // misleading 0-byte "successful-looking" backup.
+                // Remove that placeholder if the final attempt failed.
                 runCatching { applicationContext.contentResolver.delete(destinationUri, null, null) }
                 Result.failure(workDataOf(KEY_ERROR to (error.message ?: "فشل إنشاء النسخة الاحتياطية")))
             }
@@ -157,7 +174,6 @@ class BackupExportWorker(
         const val NOTIFICATION_ID = 2003
         const val MAX_RETRIES = 2
         const val MIN_VALID_BACKUP_BYTES = 64L
-        const val COPY_BUFFER_BYTES = 256 * 1024
 
         const val KEY_OUTPUT_URI = "backup_output_uri"
         const val KEY_SECRET_ID = "backup_credentials_secret_id"
