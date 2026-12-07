@@ -658,18 +658,11 @@ fun SearchScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        "نتائج البحث",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        "زمن التنفيذ ${response.elapsedMillis} مللي ثانية",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                DaleelSectionHeader(
+                    title = "نتائج البحث",
+                    subtitle = "زمن التنفيذ ${response.elapsedMillis} مللي ثانية",
+                    modifier = Modifier.weight(1f)
+                )
                 AssistChip(
                     onClick = { },
                     label = { Text("$count نتيجة") },
