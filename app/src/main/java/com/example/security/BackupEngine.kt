@@ -201,7 +201,7 @@ class BackupEngine(
     private val rng = SecureRandom()
 
     /**
-     * V2 serializes one record per line, compresses and hashes the compressed stream,
+     * V3 serializes internal records and exact-byte SQLite attachments, then compresses and hashes the stream,
      * then encrypts it directly into a temporary ciphertext file. Plain contact data
      * never lands in an unencrypted temporary archive.
      */

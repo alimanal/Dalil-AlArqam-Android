@@ -95,6 +95,7 @@ class BackupStreamingSafetyTests {
             externalDatabase.execSQL("INSERT INTO contacts(name, phone) VALUES ('اسم محفوظ', '777123456')")
             externalDatabase.execSQL("INSERT INTO contacts(name, phone) VALUES ('اسم آخر', '711987654')")
             externalDatabase.close()
+            val expectedExternalSize = externalFile.length()
             val externalHash = sha256(externalFile)
             database.externalSqliteSourceDao().insert(
                 ExternalSqliteSourceEntity(
@@ -145,17 +146,20 @@ class BackupStreamingSafetyTests {
             val restoredExternal = database.externalSqliteSourceDao().getAll().single()
             restoredExternalFile = File(restoredExternal.filePath)
             assertTrue("Restored external SQLite file must exist.", restoredExternalFile!!.isFile)
-            assertEquals("Restored external SQLite file size must be byte-exact.", externalFile.length(), restoredExternalFile!!.length())
+            assertEquals("Restored external SQLite file size must be byte-exact.", expectedExternalSize, restoredExternalFile!!.length())
             assertEquals("Restored external SQLite file hash must be byte-exact.", externalHash, sha256(restoredExternalFile!!))
-            SQLiteDatabase.openDatabase(
+            val restoredDb = SQLiteDatabase.openDatabase(
                 restoredExternalFile!!.absolutePath,
                 null,
                 SQLiteDatabase.OPEN_READONLY
-            ).use { restoredDb ->
+            )
+            try {
                 restoredDb.rawQuery("SELECT COUNT(*) FROM contacts", null).use { cursor ->
                     assertTrue(cursor.moveToFirst())
                     assertEquals("Restored native SQLite rows remain queryable.", 2L, cursor.getLong(0))
                 }
+            } finally {
+                restoredDb.close()
             }
             assertEquals(
                 "Restore must publish every exported row without truncation.",
