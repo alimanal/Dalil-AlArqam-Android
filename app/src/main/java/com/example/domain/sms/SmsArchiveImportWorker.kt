@@ -40,6 +40,7 @@ class SmsArchiveImportWorker(
         }
         val app = applicationContext as? DaleelApplication
             ?: run {
+                sourceFile.delete()
                 journal.delete(taskId)
                 return Result.failure(workDataOf(KEY_ERROR to "تعذر تهيئة التطبيق."))
             }
@@ -193,6 +194,7 @@ class SmsArchiveImportWorker(
                     dao.updateFileStats(failedFileId, 0, 0, 0, 0, 0, "FAILED")
                 }
             }
+            sourceFile.delete()
             journal.delete(taskId)
             return Result.failure(workDataOf(KEY_ERROR to (error.message ?: "تعذر قراءة تعيين أعمدة الرسائل.")))
         } catch (error: Exception) {
@@ -218,6 +220,7 @@ class SmsArchiveImportWorker(
                         dao.updateFileStats(failedFileId, 0, 0, 0, 0, 0, "FAILED")
                     }
                 }
+                sourceFile.delete()
                 journal.delete(taskId)
                 return Result.failure(workDataOf(KEY_ERROR to (error.message ?: "فشل استيراد أرشيف الرسائل.")))
             }
