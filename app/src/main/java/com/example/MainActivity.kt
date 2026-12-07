@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -433,6 +434,7 @@ fun DaleelRootApp(
                                 )
                             }
                         }
+                        }
                     }
                 ) { innerPadding ->
                     Row(
@@ -478,14 +480,15 @@ fun DaleelRootApp(
                             }
                         }
 
-                        NavHost(
-                            navController = navController,
-                            startDestination = AppRoute.Home,
-                            modifier = Modifier
-                                .weight(1f)
-                                .widthIn(max = 960.dp)
-                                .align(Alignment.Top)
+                        Box(
+                            modifier = Modifier.weight(1f).fillMaxSize(),
+                            contentAlignment = Alignment.TopCenter
                         ) {
+                            NavHost(
+                                navController = navController,
+                                startDestination = AppRoute.Home,
+                                modifier = Modifier.widthIn(max = 960.dp).fillMaxSize()
+                            ) {
                             composable<AppRoute.Home> {
                                 val stats by mainVm.stats.collectAsStateWithLifecycle()
                                 HomeDashboardScreen(
