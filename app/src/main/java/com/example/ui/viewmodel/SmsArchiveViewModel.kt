@@ -247,7 +247,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 app.contentResolver.takePersistableUriPermission(
-                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
                 val folderName = app.contentResolver.query(
                     uri, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null
@@ -279,7 +279,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 app.contentResolver.takePersistableUriPermission(
-                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
                 findXlsxFilesInTree(uri)
             }.onSuccess { files ->
@@ -608,14 +608,14 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         val live = workManager.getWorkInfoByIdLiveData(id)
         val observer = Observer<WorkInfo?> { info ->
             if (info == null) return@Observer
-            val done = info.progress.getLong(SmsArchiveImportWorker.KEY_TOTAL_ROWS, 0L)
             val imported = info.progress.getLong(SmsArchiveImportWorker.KEY_IMPORTED_ROWS, 0L)
+            val total = info.progress.getLong(SmsArchiveImportWorker.KEY_TOTAL_ROWS, 0L)
             val stage = info.progress.getString(SmsArchiveImportWorker.KEY_STAGE)
             _state.update {
                 it.copy(
                     isImporting = !info.state.isFinished,
-                    importProgressDone = done,
-                    importProgressTotal = imported,
+                    importProgressDone = imported,
+                    importProgressTotal = total,
                     importStage = stage ?: it.importStage
                 )
             }
