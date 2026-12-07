@@ -36,6 +36,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SmsArchiveScreen(
     state: SmsArchiveUiState,
@@ -480,16 +481,28 @@ private fun ImportPreviewCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         ColumnIndexField("المرسل", sheet.senderColumn, sheet.headers.size, true) { onUpdateColumn(sheet.sheetName, SmsColumnRole.SENDER, it) }
                         ColumnIndexField("المستقبل", sheet.receiverColumn, sheet.headers.size, true) { onUpdateColumn(sheet.sheetName, SmsColumnRole.RECEIVER, it) }
                         ColumnIndexField("رقم الطرف", sheet.peerPhoneColumn, sheet.headers.size, true) { onUpdateColumn(sheet.sheetName, SmsColumnRole.PEER_PHONE, it) }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         ColumnIndexField("الاتجاه", sheet.directionColumn, sheet.headers.size, true) { onUpdateColumn(sheet.sheetName, SmsColumnRole.DIRECTION, it) }
                         ColumnIndexField("اسم الطرف", sheet.peerNameColumn, sheet.headers.size, true) { onUpdateColumn(sheet.sheetName, SmsColumnRole.PEER_NAME, it) }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         ColumnIndexField("نص الرسالة", sheet.bodyColumn, sheet.headers.size) { onUpdateColumn(sheet.sheetName, SmsColumnRole.BODY, it) }
                         ColumnIndexField("التاريخ", sheet.dateColumn, sheet.headers.size) { onUpdateColumn(sheet.sheetName, SmsColumnRole.DATE, it) }
                         ColumnIndexField("الوقت", sheet.timeColumn, sheet.headers.size, true) { onUpdateColumn(sheet.sheetName, SmsColumnRole.TIME, it) }
