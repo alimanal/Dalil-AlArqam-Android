@@ -64,6 +64,13 @@ object ArabicNormalizer {
         return tokens.joinToString(" ") { "$it*" }
     }
 
+    /** Normalizes both names and computes an order-aware phrase match score. */
+    fun computeNameMatchScore(query: String, candidate: String): Double {
+        val (queryNorm, queryCondensed) = normalizeAndCondense(query)
+        val (targetNorm, targetCondensed) = normalizeAndCondense(candidate)
+        return computeSimilarity(queryNorm, queryCondensed, targetNorm, targetCondensed)
+    }
+
     fun computeSimilarity(
         queryNorm: String,
         queryCondensed: String,

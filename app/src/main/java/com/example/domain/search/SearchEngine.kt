@@ -154,9 +154,26 @@ class SearchEngine(
             } else {
                 val normalizedName = ArabicNormalizer.normalizeAndCondense(trimmed).first
                 val ftsQuery = ArabicNormalizer.buildFtsQuery(normalizedName)
-                if (ftsQuery.isBlank()) emptyList()
-                else internalDao.searchNameHitsFts(ftsQuery, limit.coerceIn(1, 500)) +
-                    internalDao.searchNameOnlyHitsFts(ftsQuery, limit.coerceIn(1, 500))
+                if (ftsQuery.isBlank()) {
+                    emptyList()
+                } else {
+                    // FTS token queries are order-insensitive. Re-score candidates against
+                    // the full normalized phrase before showing them, so "حسن محمد" is not
+                    // presented as a direct match for the query "محمد حسن".
+                    (internalDao.searchNameHitsFts(ftsQuery, limit.coerceIn(1, 500)) +
+                        internalDao.searchNameOnlyHitsFts(ftsQuery, limit.coerceIn(1, 500)))
+                        .mapNotNull { hit ->
+                            val score = ArabicNormalizer.computeNameMatchScore(trimmed, hit.rawName)
+                            if (score >= MIN_NAME_MATCH_SCORE) score to hit else null
+                        }
+                        .sortedWith(
+                            compareByDescending<Pair<Double, InternalDirectorySearchHit>> { it.first }
+                                .thenByDescending { it.second.occurrences }
+                                .thenBy { it.second.rawName }
+                        )
+                        .take(limit.coerceIn(1, 500))
+                        .map { it.second }
+                }
             }
         } catch (error: CancellationException) {
             throw error
@@ -356,6 +373,10 @@ class SearchEngine(
                 )
             }
             .sortedByDescending { it.bestScore }
+    }
+
+    private companion object {
+        const val MIN_NAME_MATCH_SCORE = 0.42
     }
 
     suspend fun lookupForCaller(
