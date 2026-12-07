@@ -13,7 +13,7 @@ val DaleelOnPrimaryLight = Color(0xFFFFFFFF)
 val DaleelPrimaryContainerLight = Color(0xFFD7EAF4)
 val DaleelOnPrimaryContainerLight = Color(0xFF082E45)
 
-val DaleelSecondaryLight = Color(0xFF9A681E)
+val DaleelSecondaryLight = Color(0xFF8A5C16)
 val DaleelOnSecondaryLight = Color(0xFFFFFFFF)
 val DaleelSecondaryContainerLight = Color(0xFFFFE9C7)
 val DaleelOnSecondaryContainerLight = Color(0xFF382300)
@@ -34,7 +34,7 @@ val DaleelSurfaceLight = Color(0xFFFFFFFF)
 val DaleelOnSurfaceLight = Color(0xFF17212B)
 val DaleelSurfaceVariantLight = Color(0xFFEAF0F4)
 val DaleelOnSurfaceVariantLight = Color(0xFF52616D)
-val DaleelOutlineLight = Color(0xFF667782)
+val DaleelOutlineLight = Color(0xFF5F6D77)
 
 // Brand / dark scheme
 val DaleelPrimaryDark = Color(0xFF8BC9E5)
