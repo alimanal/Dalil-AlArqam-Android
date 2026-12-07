@@ -197,6 +197,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun selectArchive(archiveId: Long) {
+        cleanupPendingPreviews(_state.value)
         viewModelScope.launch(Dispatchers.IO) {
             val archive = repository.getArchive(archiveId) ?: return@launch
             _state.update {
@@ -350,6 +351,10 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     fun inspectImport(uri: Uri) = inspectImports(listOf(uri))
 
     fun inspectImports(uris: List<Uri>, archiveIdOverride: Long? = null) {
+        if (_state.value.isImporting) {
+            _state.update { it.copy(errorMessage = "انتظر اكتمال الاستيراد الحالي قبل إضافة ملفات جديدة.") }
+            return
+        }
         if (!userAccounts.isAllowed(OwnerPermission.IMPORT_DATA)) {
             _state.update { it.copy(errorMessage = "استيراد أرشيف الرسائل متاح للمالك فقط.") }
             return
@@ -360,23 +365,26 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         viewModelScope.launch {
+            cleanupPendingPreviews(_state.value)
+            val stagedPreviews = ArrayList<SmsArchiveImportPreview>(uris.distinct().size)
             _state.update { it.copy(isInspectingFile = true, errorMessage = null, infoMessage = null, preview = null, queuedPreviews = emptyList()) }
             try {
-                val previews = withContext(Dispatchers.IO) {
-                    val stagedPreviews = ArrayList<SmsArchiveImportPreview>(uris.distinct().size)
+                withContext(Dispatchers.IO) {
                     for (uri in uris.distinct()) stagedPreviews += stageAndInspect(uri, archiveId)
-                    stagedPreviews
                 }
                 _state.update {
                     it.copy(
-                        preview = previews.firstOrNull(),
-                        queuedPreviews = previews.drop(1),
+                        preview = stagedPreviews.firstOrNull(),
+                        queuedPreviews = stagedPreviews.drop(1),
                         isInspectingFile = false,
                         infoMessage = if (previews.size == 1) "تم تحليل الملف واكتشاف الأعمدة. راجع التعيين قبل الاستيراد."
                             else "تم تحليل ${previews.size} ملفات. ستراجعها وتستوردها بالتتابع داخل الأرشيف نفسه."
                     )
                 }
             } catch (error: Exception) {
+                withContext(Dispatchers.IO) {
+                    stagedPreviews.forEach { preview -> runCatching { File(preview.stagedFilePath).delete() } }
+                }
                 _state.update { it.copy(isInspectingFile = false, errorMessage = error.message ?: "تعذر تحليل ملفات Excel المحددة.") }
             }
         }
@@ -392,9 +400,14 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         }
         val stagingDirectory = File(app.filesDir, "sms-archive-staging").apply { mkdirs() }
         val staged = File(stagingDirectory, "${UUID.randomUUID()}-${safeFileName(name)}")
-        app.contentResolver.openInputStream(uri)?.use { input ->
-            FileOutputStream(staged).use { output -> input.copyTo(output, 64 * 1024) }
-        } ?: throw IllegalArgumentException("تعذر فتح ملف Excel المحدد: $name")
+        try {
+            app.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(staged).use { output -> input.copyTo(output, 64 * 1024) }
+            } ?: throw IllegalArgumentException("تعذر فتح ملف Excel المحدد: $name")
+        } catch (error: Exception) {
+            staged.delete()
+            throw error
+        }
         val hash = sha256(staged)
         val ownerSuggestion = SmsArchiveFilenameParser.parse(name)
         val archive = repository.getArchive(archiveId)
@@ -739,6 +752,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun clearSelectedArchive() {
+        cleanupPendingPreviews(_state.value)
         filesJob?.cancel()
         _state.update {
             it.copy(
@@ -758,6 +772,16 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 normalizedLookupPhone = ""
             )
         }
+    }
+
+    private fun cleanupPendingPreviews(state: SmsArchiveUiState) {
+        val activePath = state.preview?.stagedFilePath.takeIf { state.isImporting }
+        (listOfNotNull(state.preview) + state.queuedPreviews)
+            .asSequence()
+            .map { it.stagedFilePath }
+            .distinct()
+            .filter { it != activePath }
+            .forEach { path -> runCatching { File(path).delete() } }
     }
 
     private fun queryDisplayName(uri: Uri): String? =
