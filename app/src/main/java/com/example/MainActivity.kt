@@ -52,6 +52,8 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
@@ -307,10 +309,22 @@ fun DaleelRootApp(
                                     Text("قاعدة محلية مشفّرة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.84f))
                                 }
                             }
+                            Surface(
+                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.14f),
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                shape = MaterialTheme.shapes.large
+                            ) {
+                                Text(
+                                    if (isOwner) "وضع المدير • صلاحيات كاملة" else "وضع المستخدم • البحث والعرض",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
+                                )
+                            }
                             Text(
-                                if (isOwner) "وضع المدير • صلاحيات كاملة" else "وضع المستخدم • البحث والعرض",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f)
+                                "الصفحة الحالية: $screenTitle",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.82f)
                             )
                         }
                         val visibleItems = if (isOwner) drawerSections else drawerSections.filter {
@@ -353,7 +367,17 @@ fun DaleelRootApp(
                                         scope.launch { drawerState.close() }
                                         navigateTo(item.route)
                                     },
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp).testTag(item.testTag)
+                                    shape = MaterialTheme.shapes.large,
+                                    colors = NavigationDrawerItemDefaults.colors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                        selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        selectedTextColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurface
+                                    ),
+                                    modifier = Modifier
+                                        .padding(horizontal = 12.dp, vertical = 3.dp)
+                                        .testTag(item.testTag)
                                 )
                             }
                         }
