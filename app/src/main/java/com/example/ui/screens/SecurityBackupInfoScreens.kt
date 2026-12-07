@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.text.format.Formatter
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -88,6 +89,7 @@ fun BackupRestoreScreen(
     var recoveryKey by remember { mutableStateOf("") }
     var authError by remember { mutableStateOf<String?>(null) }
     var pendingAction by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
 
     val createBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/octet-stream")
@@ -146,7 +148,7 @@ fun BackupRestoreScreen(
                     Text(state.exportStage ?: "تجري معالجة النسخة الاحتياطية في الخلفية...")
                     if (state.exportProgressTotal > 0L) {
                         val progress = (state.exportProgressDone.toFloat() / state.exportProgressTotal.toFloat()).coerceIn(0f, 1f)
-                        Text("تقدم التصدير: ${(progress * 100).toInt()}% (${state.exportProgressDone} / ${state.exportProgressTotal})")
+                        Text("تقدم التصدير: ${(progress * 100).toInt()}%")
                         LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
                     } else {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
@@ -284,6 +286,8 @@ fun BackupRestoreScreen(
                         Text("عدد المصادر: ${m.sourcesCount}")
                         Text("عدد التصنيفات: ${m.categoriesCount}")
                         Text("عدد الاستثناءات: ${m.exceptionsCount}")
+                        Text("قواعد SQLite الخارجية المرفقة: ${m.externalSqliteSourcesCount}")
+                        Text("الحجم الإجمالي لقواعد SQLite: ${Formatter.formatShortFileSize(context, m.externalSqliteBytes)}")
                         Text("بصمة SHA-256: ${m.payloadSha256Hex.take(16)}...", style = MaterialTheme.typography.labelSmall)
 
                         Text(

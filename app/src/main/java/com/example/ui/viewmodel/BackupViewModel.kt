@@ -124,9 +124,16 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                     val count = info.outputData.getLong(BackupExportWorker.KEY_RESULT_ENTRIES, 0L)
                     val bytes = info.outputData.getLong(BackupExportWorker.KEY_RESULT_BACKUP_BYTES, 0L)
                     val formattedSize = Formatter.formatShortFileSize(app, bytes)
+                    val sqliteSources = info.outputData.getLong(BackupExportWorker.KEY_RESULT_SQLITE_SOURCES, 0L)
+                    val sqliteBytes = info.outputData.getLong(BackupExportWorker.KEY_RESULT_SQLITE_BYTES, 0L)
+                    val sqliteSummary = if (sqliteSources > 0L) {
+                        "، و" + sqliteSources + " قاعدة SQLite مرفقة بحجم " + Formatter.formatShortFileSize(app, sqliteBytes)
+                    } else {
+                        "، دون قواعد SQLite خارجية"
+                    }
                     _uiState.value = current.copy(
                         isWorking = false,
-                        message = "تم إنشاء النسخة الاحتياطية المشفرة وحفظها بنجاح ($count سجل، حجم الملف $formattedSize).",
+                        message = "تم إنشاء النسخة الاحتياطية المشفرة وحفظها بنجاح (" + count + " سجل" + sqliteSummary + "، حجم الملف " + formattedSize + ").",
                         error = null,
                         exportProgressDone = count,
                         exportProgressTotal = count,
@@ -307,8 +314,14 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 backupEngine.restoreVerifiedBackup(preview)
                 backupEngine.disposePreview(preview)
+                val sqliteCount = preview.manifest.externalSqliteSourcesCount
+                val sqliteSummary = if (sqliteCount > 0L) {
+                    "، و" + sqliteCount + " قاعدة SQLite خارجية بحجم " + Formatter.formatShortFileSize(app, preview.manifest.externalSqliteBytes)
+                } else {
+                    "، دون قواعد SQLite خارجية"
+                }
                 _uiState.value = BackupUiState(
-                    message = "تمت استعادة النسخة الاحتياطية بنجاح (${preview.manifest.entriesCount} سجل)."
+                    message = "تمت استعادة النسخة الاحتياطية بنجاح (" + preview.manifest.entriesCount + " سجل" + sqliteSummary + ")."
                 )
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(

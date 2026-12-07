@@ -171,7 +171,7 @@ data class BackupPayload(
 
 data class BackupPreviewResult(
     val manifest: BackupManifest,
-    /** Populated for legacy V1 backups. V2 keeps records in a private staged file. */
+    /** Populated for legacy V1 backups. V2/V3 keep records in a private staged file. */
     val payload: BackupPayload,
     val stagedPayloadFile: String? = null,
     /** Ephemeral key for the encrypted, app-private verified staging file. */

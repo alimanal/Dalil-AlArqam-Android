@@ -124,7 +124,9 @@ class BackupExportWorker(
                 workDataOf(
                     KEY_RESULT_ENTRIES to manifest.entriesCount,
                     KEY_RESULT_CREATED_AT to manifest.createdAt,
-                    KEY_RESULT_BACKUP_BYTES to destination.bytesWritten
+                    KEY_RESULT_BACKUP_BYTES to destination.bytesWritten,
+                    KEY_RESULT_SQLITE_SOURCES to manifest.externalSqliteSourcesCount,
+                    KEY_RESULT_SQLITE_BYTES to manifest.externalSqliteBytes
                 )
             )
         } catch (cancelled: CancellationException) {
@@ -224,6 +226,8 @@ class BackupExportWorker(
         const val KEY_RESULT_ENTRIES = "backup_result_entries"
         const val KEY_RESULT_CREATED_AT = "backup_result_created_at"
         const val KEY_RESULT_BACKUP_BYTES = "backup_result_bytes"
+        const val KEY_RESULT_SQLITE_SOURCES = "backup_result_sqlite_sources"
+        const val KEY_RESULT_SQLITE_BYTES = "backup_result_sqlite_bytes"
         const val KEY_ERROR = "backup_error"
     }
 }
