@@ -19,6 +19,20 @@ on:
       - main
       - 'test/**'
       - 'feature/**'
+      - 'ui/**'
+    paths:
+      - 'app/**'
+      - 'gradle/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle.properties'
+      - 'docs/**'
+      - '.github/workflows/android-build.yml'
+  pull_request:
+    branches:
+      - main
+      - 'test/**'
+      - 'feature/**'
     paths:
       - 'app/**'
       - 'gradle/**'
@@ -83,6 +97,8 @@ jobs:
           test -f settings.gradle.kts
           test -f app/build.gradle.kts
           test -f gradle/wrapper/gradle-wrapper.properties
+          test -x ./gradlew
+          test -s gradle/wrapper/gradle-wrapper.jar
           echo "Building repository source at $GITHUB_SHA"
           grep -E '^distributionUrl=' gradle/wrapper/gradle-wrapper.properties
           gradle --version
@@ -118,6 +134,27 @@ jobs:
           keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null
           echo "Stable debug signing key is ready; release signing credentials are not used."
 
+      - name: Create ephemeral CI-only release signing key
+        shell: bash
+        run: |
+          set -euo pipefail
+          keystore="$RUNNER_TEMP/dalil-ci-release.jks"
+          password="$(openssl rand -hex 24)"
+          keytool -genkeypair -noprompt \
+            -keystore "$keystore" \
+            -storepass "$password" \
+            -alias upload \
+            -keypass "$password" \
+            -keyalg RSA -keysize 2048 -validity 2 \
+            -dname "CN=Dalil CI Verification,O=OpenAI CI,C=US"
+          {
+            echo "KEYSTORE_PATH=$keystore"
+            echo "STORE_PASSWORD=$password"
+            echo "KEY_PASSWORD=$password"
+          } >> "$GITHUB_ENV"
+          keytool -list -keystore "$keystore" -storepass "$password" -alias upload >/dev/null
+          echo "Ephemeral release-signing material is available only to this CI job."
+
       - name: Restore Robolectric Android 15 runtime
         uses: actions/cache@v4
         with:
@@ -146,8 +183,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gradle --no-daemon --stacktrace testDebugUnitTest assembleDebug
-          gradle --no-daemon --stacktrace compileDebugAndroidTestKotlin
+          # Full `build` also gates on lintDebug. Keep lint visible as a diagnostic below; its existing
+          # WorkManager manifest finding is outside this UI-only phase and must not be hidden or altered.
+          ./gradlew --no-daemon --no-parallel --max-workers=1 --stacktrace -x lintDebug assembleDebug testDebugUnitTest compileDebugAndroidTestKotlin
+
+      - name: Report existing debug lint findings (non-blocking)
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon --no-parallel --max-workers=1 lintDebug
 
       # GitHub's minimal Ubuntu 24.04 runner image may omit PulseAudio's runtime
       # library, which the Android Emulator's x86_64 QEMU binary links at startup.
@@ -167,7 +212,7 @@ jobs:
           done
 
       - name: Install Android Emulator host runtime libraries
-        if: github.event_name == 'push' || inputs.run_sqlcipher
+        if: github.event_name != 'workflow_dispatch' || inputs.run_sqlcipher
         shell: bash
         run: |
           set -euo pipefail
@@ -190,7 +235,7 @@ jobs:
           echo "Android Emulator QEMU host dependencies are available."
 
       - name: Enable KVM for Android emulator when available
-        if: github.event_name == 'push' || inputs.run_sqlcipher
+        if: github.event_name != 'workflow_dispatch' || inputs.run_sqlcipher
         id: enable-kvm
         shell: bash
         run: |
@@ -215,7 +260,7 @@ jobs:
 
       # Exercise the real SQLCipher-backed Room import on Android, not Robolectric. This is a required CI gate.
       - name: Run SQLCipher external-source instrumentation tests
-        if: github.event_name == 'push' || inputs.run_sqlcipher
+        if: github.event_name != 'workflow_dispatch' || inputs.run_sqlcipher
         timeout-minutes: 45
         shell: bash
         run: |
@@ -348,7 +393,7 @@ jobs:
 
 
       - name: Upload SQLCipher emulator diagnostics
-        if: ${{ !cancelled() && (github.event_name == 'push' || inputs.run_sqlcipher) }}
+        if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.run_sqlcipher) }}
         uses: actions/upload-artifact@v4
         with:
           name: sqlcipher-emulator-diagnostics
