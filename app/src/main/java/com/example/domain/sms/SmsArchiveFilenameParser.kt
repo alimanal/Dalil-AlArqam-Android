@@ -28,10 +28,10 @@ object SmsArchiveFilenameParser {
 
         val match = mobileCandidate.find(stem)
         val phone = match?.value?.let { raw ->
-            val normalized = PhoneNormalizer.normalize(
-                ArabicNormalizer.normalizeDigitsToAscii(raw),
-                "YE"
-            )
+            val ascii = ArabicNormalizer.normalizeDigitsToAscii(raw)
+            val compactDigits = ascii.filter(Char::isDigit)
+            val localForParser = if (compactDigits.length == 9 && compactDigits.startsWith("7")) "0$ascii" else ascii
+            val normalized = PhoneNormalizer.normalize(localForParser, "YE")
             normalized.normalizedPhone.takeIf { normalized.isValid && normalized.isYemeni && SmsImportFilter.isYemeniMobileNumber(raw) }
         }
         val name = (if (match != null) stem.removeRange(match.range) else stem)
