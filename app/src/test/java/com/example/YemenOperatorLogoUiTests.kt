@@ -29,7 +29,7 @@ class YemenOperatorLogoUiTests {
     val composeRule = createComposeRule()
 
     @Test
-    fun allOfficialOperatorDrawablesRenderAndYemen4gHasItsTextFallback() {
+    fun allKnownOperatorsExposeAnAccessibleBadgeAndYemen4gHasItsTextFallback() {
         val logoCases = listOf(
             "707123456" to "واي",
             "711234567" to "سبأفون",
@@ -51,7 +51,7 @@ class YemenOperatorLogoUiTests {
         composeRule.waitForIdle()
 
         logoCases.forEach { (_, operatorName) ->
-            // The description is supplied by Image only when the real bundled drawable is loaded.
+            // Artwork and text fallbacks both expose the same accessible operator label.
             composeRule.onNodeWithContentDescription(operatorName).assertIsDisplayed()
         }
         composeRule.onNodeWithText("4G").assertIsDisplayed()

@@ -114,6 +114,10 @@ class SearchEngine(
             val matches = try {
                 externalSqliteSources?.searchEnabledName(trimmed, limit = limit.coerceIn(1, 250))
                     .orEmpty()
+                    // Keep name order significant in external sources too; the SQL query
+                    // supplies indexed prefix candidates, and this score rejects any
+                    // token-reordered candidate before it is presented to the user.
+                    .filter { ArabicNormalizer.computeNameMatchScore(trimmed, it.name) >= MIN_NAME_MATCH_SCORE }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {

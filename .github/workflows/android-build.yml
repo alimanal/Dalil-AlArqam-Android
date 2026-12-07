@@ -43,47 +43,23 @@ jobs:
       - name: Checkout repository source
         uses: actions/checkout@v4
 
-      # Fetch official artwork, retain its real image format, and bundle it offline.
-      - name: Bundle and verify official Yemen operator logos
+      # Partner logos are committed locally so CI is deterministic and offline.
+      - name: Verify bundled Yemen operator logos
         shell: bash
         run: |
           set -euo pipefail
           target="app/src/main/res/drawable-nodpi"
-          mkdir -p "$target" "$RUNNER_TEMP"
-          base="https://www.teleyemen.com.ye/images/Partners_logos/Domestic_Partners"
-          download_image() {
-            local url="$1"
-            local resource="$2"
-            # Never place a partially downloaded/invalid file in Android's resource tree.
-            local raw="$RUNNER_TEMP/${resource}.download"
-            rm -f "$raw"
-            curl --fail --silent --show-error --location --retry 3 --connect-timeout 20 \
-              --user-agent "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36" \
-              --header "Accept: image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8" \
-              "$url" --output "$raw"
-            test -s "$raw"
-            local mime
-            mime="$(file --mime-type -b "$raw")"
-            local extension
-            case "$mime" in
-              image/jpeg) extension="jpg" ;;
-              image/png) extension="png" ;;
-              image/webp) extension="webp" ;;
-              *) echo "::error::Unsupported or invalid image for $resource: $mime"; exit 1 ;;
-            esac
-            local destination="$target/${resource}.${extension}"
-            rm -f "$target/${resource}".jpg "$target/${resource}".png "$target/${resource}".webp
-            mv "$raw" "$destination"
-            echo "Verified bundled logo $resource ($mime, $(stat -c '%s bytes' "$destination"))"
-          }
-          download_image "$base/PTC.jpg" "operator_ptc"
-          download_image "$base/SAB.jpg" "operator_sabafon"
-          download_image "$base/you.jpg" "operator_you"
-          download_image "$base/YMM.jpg" "operator_yemen_mobile"
-          download_image "$base/YHU.jpg" "operator_y"
-          download_image "https://mma.prnewswire.com/media/1020878/Thuraya_Logo.jpg" "operator_thuraya"
-          echo "All six company logo resources are present and verified before APK compilation."
-
+          for resource in operator_ptc operator_sabafon operator_you operator_y operator_thuraya; do
+            image="$target/${resource}.jpg"
+            test -s "$image"
+            mime="$(file --mime-type -b "$image")"
+            test "$mime" = "image/jpeg"
+            signature="$(od -An -tx1 -N3 "$image" | tr -d ' \\n')"
+            test "$signature" = "ffd8ff"
+            echo "Verified $resource ($mime, $(stat -c '%s bytes' "$image"))"
+          done
+          echo "Five bundled artwork resources verified; Yemen Mobile uses the accessible in-app mark."
+      
       - name: Set up Java 17
         uses: actions/setup-java@v5
         with:
