@@ -371,7 +371,7 @@ jobs:
 
 
       - name: Upload SQLCipher emulator diagnostics
-        if: always() && (github.event_name == 'push' || inputs.run_sqlcipher)
+        if: !cancelled() && (github.event_name == 'push' || inputs.run_sqlcipher)
         uses: actions/upload-artifact@v4
         with:
           name: sqlcipher-emulator-diagnostics
@@ -384,7 +384,7 @@ jobs:
       # The 20M fixture is a required CI gate; it must never be silently skipped.
       - name: Run 20-million-row synthetic SQLite scale benchmark
         id: sqlite-scale
-        if: always() && (github.event_name == 'push' || inputs.run_sqlite_20m)
+        if: !cancelled() && (github.event_name == 'push' || inputs.run_sqlite_20m)
         timeout-minutes: 45
         env:
           DALEEL_SQLITE_BENCHMARK_ROWS: '20000000'
@@ -394,7 +394,7 @@ jobs:
           gradle --no-daemon --stacktrace testDebugUnitTest --tests '*SqliteScaleBenchmarkTests'
 
       - name: Report 20-million-row SQLite benchmark metrics
-        if: always() && (github.event_name == 'push' || inputs.run_sqlite_20m)
+        if: !cancelled() && (github.event_name == 'push' || inputs.run_sqlite_20m)
         shell: bash
         run: |
           set -euo pipefail
@@ -419,7 +419,7 @@ jobs:
           PY
 
       - name: Verify merged manifest permissions and CallScreening registration
-        if: always()
+        if: !cancelled()
         shell: bash
         run: |
           set -euo pipefail

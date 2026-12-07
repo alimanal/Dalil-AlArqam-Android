@@ -197,7 +197,12 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun selectArchive(archiveId: Long) {
-        cleanupPendingPreviews(_state.value)
+        val currentState = _state.value
+        if (currentState.isImporting || currentState.isInspectingFile) {
+            _state.update { it.copy(errorMessage = "انتظر اكتمال المهمة الحالية قبل الانتقال إلى أرشيف آخر.") }
+            return
+        }
+        cleanupPendingPreviews(currentState)
         viewModelScope.launch(Dispatchers.IO) {
             val archive = repository.getArchive(archiveId) ?: return@launch
             _state.update {
@@ -206,6 +211,12 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     selectedArchiveName = archive.name,
                     archiveOwnerName = archive.ownerName.orEmpty(),
                     archiveOwnerPhone = archive.ownerPhone.orEmpty(),
+                    preview = null,
+                    queuedPreviews = emptyList(),
+                    isInspectingFile = false,
+                    importProgressDone = 0,
+                    importProgressTotal = 0,
+                    importStage = null,
                     files = emptyList(),
                     conversations = emptyList(),
                     messages = emptyList(),
@@ -326,6 +337,12 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
 
     fun deleteArchive(archiveId: Long) {
         if (!userAccounts.isAllowed(OwnerPermission.IMPORT_DATA)) return
+        val currentState = _state.value
+        if (currentState.isImporting && currentState.selectedArchiveId == archiveId) {
+            _state.update { it.copy(errorMessage = "لا يمكن حذف الأرشيف أثناء استيراد ملفاته.") }
+            return
+        }
+        if (currentState.selectedArchiveId == archiveId) cleanupPendingPreviews(currentState)
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { repository.deleteArchive(archiveId) }
                 .onSuccess {
@@ -335,6 +352,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             it.copy(
                                 selectedArchiveId = null,
                                 selectedArchiveName = null,
+                                preview = null,
+                                queuedPreviews = emptyList(),
+                                isInspectingFile = false,
                                 files = emptyList(),
                                 conversations = emptyList(),
                                 messages = emptyList(),
@@ -657,8 +677,10 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     WorkInfo.State.FAILED -> _state.update {
                         it.copy(
                             isImporting = false,
+                            preview = it.queuedPreviews.firstOrNull(),
+                            queuedPreviews = it.queuedPreviews.drop(1),
                             importStage = null,
-                            errorMessage = info.outputData.getString(SmsArchiveImportWorker.KEY_ERROR) ?: "فشل استيراد أرشيف الرسائل."
+                            errorMessage = info.outputData.getString(SmsArchiveImportWorker.KEY_ERROR) ?: "فشل استيراد أرشيف الرسائل. أعد اختيار الملف الفاشل إذا أردت المحاولة مجدداً."
                         )
                     }
                     WorkInfo.State.CANCELLED -> _state.update { it.copy(isImporting = false, importStage = null, infoMessage = "تم إلغاء مهمة استيراد الرسائل.") }
