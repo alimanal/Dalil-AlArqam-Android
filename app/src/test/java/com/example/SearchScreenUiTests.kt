@@ -92,7 +92,7 @@ class SearchScreenUiTests {
             }
         }
 
-        composeRule.onNodeWithTag("search_clear_button").performSemanticsAction(SemanticsActions.OnClick) { action -> action() }
+        composeRule.onNodeWithTag("search_clear_button", useUnmergedTree = true).performSemanticsAction(SemanticsActions.OnClick) { action -> action() }
         assertEquals("", query.value)
     }
 }

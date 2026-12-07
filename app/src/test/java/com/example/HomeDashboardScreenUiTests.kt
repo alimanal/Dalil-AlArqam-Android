@@ -70,6 +70,8 @@ class HomeDashboardScreenUiTests {
             }
         }
 
+        composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(1)
+        composeRule.onNodeWithTag("home_sms_archive").assertIsDisplayed()
         composeRule.onNodeWithTag("home_sms_archive").performClick()
         assertEquals(listOf(AppRoute.SmsArchives), destinations)
     }
