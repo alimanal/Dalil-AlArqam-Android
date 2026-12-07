@@ -185,7 +185,7 @@ jobs:
           set -euo pipefail
           # Full `build` also gates on lintDebug. Keep lint visible as a diagnostic below; its existing
           # WorkManager manifest finding is outside this UI-only phase and must not be hidden or altered.
-          ./gradlew --no-daemon --no-parallel --max-workers=1 --stacktrace assembleDebug testDebugUnitTest compileDebugAndroidTestKotlin
+          ./gradlew --no-daemon --no-parallel --max-workers=1 --stacktrace -x lintDebug assembleDebug testDebugUnitTest compileDebugAndroidTestKotlin
 
       - name: Report existing debug lint findings (non-blocking)
         continue-on-error: true
