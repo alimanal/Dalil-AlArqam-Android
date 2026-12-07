@@ -16,6 +16,7 @@ import com.example.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import java.io.IOException
 import java.io.OutputStream
 
 /**
@@ -27,10 +28,12 @@ internal class DeferredCountingOutputStream(
     private val openDestination: () -> OutputStream
 ) : OutputStream() {
     private var destination: OutputStream? = null
+    private var closed: Boolean = false
     var bytesWritten: Long = 0L
         private set
 
     private fun target(): OutputStream {
+        if (closed) throw IOException("Backup output stream is closed")
         return destination ?: openDestination().also { destination = it }
     }
 
@@ -46,10 +49,13 @@ internal class DeferredCountingOutputStream(
     }
 
     override fun flush() {
+        if (closed) throw IOException("Backup output stream is closed")
         destination?.flush()
     }
 
     override fun close() {
+        if (closed) return
+        closed = true
         destination?.close()
     }
 }

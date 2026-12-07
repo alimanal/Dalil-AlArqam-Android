@@ -77,6 +77,17 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
         exportWorkObserver = null
     }
 
+    private fun deleteIncompleteExportDocument(info: WorkInfo) {
+        val uriText = info.inputData.getString(BackupExportWorker.KEY_OUTPUT_URI) ?: return
+        val uri = runCatching { Uri.parse(uriText) }.getOrNull() ?: return
+        // CreateDocument creates the destination before WorkManager starts. Remove
+        // it on terminal failure/cancellation so an empty or partial backup is not
+        // left looking like a valid archive in the user's document picker.
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { app.contentResolver.delete(uri, null, null) }
+        }
+    }
+
     private fun observeExportWork(workId: UUID) {
         clearExportObservation()
         val liveData = workManager.getWorkInfoByIdLiveData(workId)
@@ -100,6 +111,7 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                     clearExportObservation()
                 }
                 WorkInfo.State.FAILED -> {
+                    deleteIncompleteExportDocument(info)
                     _uiState.value = current.copy(
                         isWorking = false,
                         error = info.outputData.getString(BackupExportWorker.KEY_ERROR)
@@ -110,6 +122,7 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                     clearExportObservation()
                 }
                 WorkInfo.State.CANCELLED -> {
+                    deleteIncompleteExportDocument(info)
                     _uiState.value = current.copy(
                         isWorking = false,
                         error = "تم إلغاء مهمة إنشاء النسخة الاحتياطية.",
