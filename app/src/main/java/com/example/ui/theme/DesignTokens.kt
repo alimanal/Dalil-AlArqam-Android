@@ -1,5 +1,9 @@
 package com.example.ui.theme
 
+import androidx.compose.animation.core.Easing
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.ui.unit.dp
 
 /**
@@ -50,4 +54,8 @@ object DaleelMotion {
     const val standardMillis = 200
     const val emphasizedMillis = 250
     const val navigationMillis = 300
+
+    val standardEasing: Easing = FastOutSlowInEasing
+    val decelerateEasing: Easing = LinearOutSlowInEasing
+    val accelerateEasing: Easing = FastOutLinearInEasing
 }
