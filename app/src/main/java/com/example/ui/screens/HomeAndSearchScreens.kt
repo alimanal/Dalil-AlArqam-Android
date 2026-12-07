@@ -241,7 +241,6 @@ fun HomeDashboardScreen(
                     modifier = Modifier.testTag("home_sms_archive"),
                     onClick = { onNavigate(AppRoute.SmsArchives) }
                 )
-                }
             }
         }
 
