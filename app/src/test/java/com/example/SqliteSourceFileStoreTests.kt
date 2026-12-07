@@ -35,6 +35,43 @@ class SqliteSourceFileStoreTests {
     }
 
     @Test
+    fun stageCopiesSqliteSourceByteForByteAndReportsVerifiedSizeAndHash() = runBlocking {
+        val root = createTempDirectory("sqlite-source-stage-").toFile()
+        try {
+            val app = RuntimeEnvironment.getApplication()
+            val uri = Uri.parse("content://test.provider/large-source.db")
+            // Synthetic source larger than the copy buffer's small-header edge case.
+            val sourceBytes = ByteArray(2 * 1024 * 1024 + 137) { index ->
+                ((index * 31 + 17) and 0xff).toByte()
+            }
+            "SQLite format 3\\u0000".toByteArray(Charsets.US_ASCII).copyInto(sourceBytes)
+            shadowOf(app.contentResolver).registerInputStream(uri, ByteArrayInputStream(sourceBytes))
+            val store = SqliteSourceFileStore(app.contentResolver, root)
+            val progress = mutableListOf<Long>()
+
+            val staged = store.stage(uri, expectedSizeBytes = sourceBytes.size.toLong()) {
+                progress += it
+            }
+
+            val stagedBytes = staged.file.readBytes()
+            val expectedHash = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(sourceBytes)
+                .joinToString("") { "%02x".format(it) }
+            assertTrue(stagedBytes.contentEquals(sourceBytes))
+            assertEquals(sourceBytes.size.toLong(), staged.sizeBytes)
+            assertEquals(sourceBytes.size.toLong(), staged.file.length())
+            assertEquals(expectedHash, staged.sha256)
+            assertEquals(sourceBytes.size.toLong(), progress.last())
+            assertTrue(progress.zipWithNext().all { (before, after) -> after > before })
+            assertTrue(File(staged.file.parentFile, staged.file.name + ".part").exists().not())
+            assertEquals(1, store.listStagedSources().size)
+            assertTrue(store.delete(staged.file))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun stageZipExtractsSingleDatabaseWithoutWritingArchivePaths() = runBlocking {
         val root = createTempDirectory("sqlite-zip-stage-").toFile()
         try {
