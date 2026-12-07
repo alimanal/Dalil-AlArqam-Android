@@ -283,7 +283,7 @@ fun DaleelRootApp(
         ModalNavigationDrawer(
             drawerState = drawerState,
             drawerContent = {
-                ModalDrawerSheet(modifier = Modifier.width(300.dp)) {
+                ModalDrawerSheet(modifier = Modifier.width(300.dp).testTag("app_navigation_drawer")) {
                     Column(
                         modifier = Modifier
                             .verticalScroll(rememberScrollState())
@@ -382,7 +382,21 @@ fun DaleelRootApp(
                                 containerColor = MaterialTheme.colorScheme.surface,
                                 titleContentColor = MaterialTheme.colorScheme.onSurface
                             ),
-                            title = { Text(screenTitle, fontWeight = FontWeight.Bold) },
+                            title = {
+                                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                    Text(
+                                        screenTitle,
+                                        fontWeight = FontWeight.Bold,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        modifier = Modifier.testTag("topbar_screen_title")
+                                    )
+                                    Text(
+                                        if (isOwner) "مساحة الإدارة" else "البحث والاستعلام",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            },
                             navigationIcon = {
                                 IconButton(
                                     onClick = { scope.launch { drawerState.open() } },
@@ -411,6 +425,7 @@ fun DaleelRootApp(
                             ) {
                                 NavigationBarItem(
                                     selected = currentDestination?.hasRoute<AppRoute.Home>() == true,
+                                    modifier = Modifier.testTag("bottom_nav_home"),
                                     onClick = { navigateTo(AppRoute.Home) },
                                     icon = { Icon(Icons.Filled.Home, contentDescription = null) },
                                     label = { Text("الرئيسية") }
@@ -420,6 +435,7 @@ fun DaleelRootApp(
                                         currentDestination?.hasRoute<AppRoute.SearchByName>() == true ||
                                         currentDestination?.hasRoute<AppRoute.SearchByPhone>() == true,
                                     onClick = { navigateTo(AppRoute.Search) },
+                                    modifier = Modifier.testTag("bottom_nav_search"),
                                     icon = { Icon(Icons.Filled.Search, contentDescription = null) },
                                     label = { Text("البحث") }
                                 )
@@ -429,6 +445,7 @@ fun DaleelRootApp(
                                         currentDestination?.hasRoute<AppRoute.SearchByName>() != true &&
                                         currentDestination?.hasRoute<AppRoute.SearchByPhone>() != true,
                                     onClick = { scope.launch { drawerState.open() } },
+                                    modifier = Modifier.testTag("bottom_nav_more"),
                                     icon = { Icon(Icons.Filled.MoreHoriz, contentDescription = null) },
                                     label = { Text("المزيد") }
                                 )
@@ -455,6 +472,7 @@ fun DaleelRootApp(
                             ) {
                                 NavigationRailItem(
                                     selected = currentDestination?.hasRoute<AppRoute.Home>() == true,
+                                    modifier = Modifier.testTag("rail_nav_home"),
                                     onClick = { navigateTo(AppRoute.Home) },
                                     icon = { Icon(Icons.Filled.Home, contentDescription = null) },
                                     label = { Text("الرئيسية") }
@@ -464,6 +482,7 @@ fun DaleelRootApp(
                                         currentDestination?.hasRoute<AppRoute.SearchByName>() == true ||
                                         currentDestination?.hasRoute<AppRoute.SearchByPhone>() == true,
                                     onClick = { navigateTo(AppRoute.Search) },
+                                    modifier = Modifier.testTag("rail_nav_search"),
                                     icon = { Icon(Icons.Filled.Search, contentDescription = null) },
                                     label = { Text("البحث") }
                                 )
@@ -473,6 +492,7 @@ fun DaleelRootApp(
                                         currentDestination?.hasRoute<AppRoute.SearchByName>() != true &&
                                         currentDestination?.hasRoute<AppRoute.SearchByPhone>() != true,
                                     onClick = { scope.launch { drawerState.open() } },
+                                    modifier = Modifier.testTag("rail_nav_more"),
                                     icon = { Icon(Icons.Filled.MoreHoriz, contentDescription = null) },
                                     label = { Text("المزيد") }
                                 )
