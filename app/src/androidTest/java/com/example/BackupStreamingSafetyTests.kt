@@ -7,6 +7,7 @@ import com.example.data.db.DaleelDatabase
 import com.example.data.db.entity.DirectoryEntryEntity
 import com.example.data.db.entity.ImportSourceEntity
 import com.example.security.BackupEngine
+import com.example.security.BackupExportWorker
 import com.example.security.DeferredCountingOutputStream
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
