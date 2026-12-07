@@ -208,14 +208,43 @@ fun ImportSpreadsheetScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        val hasKnownTotal = state.importProgressTotal > 0
+                        val progress = if (hasKnownTotal) {
+                            (state.importProgressDone.toFloat() / state.importProgressTotal.toFloat())
+                                .coerceIn(0f, 1f)
+                        } else null
                         Text(
-                            text = "جاري الاستيراد (${state.importProgressDone} / ${state.importProgressTotal})...",
+                            text = if (hasKnownTotal) {
+                                "تقدم استيراد الملفات: ${state.importProgressDone} / ${state.importProgressTotal}"
+                            } else {
+                                "جارٍ تجهيز ملفات الاستيراد..."
+                            },
                             fontWeight = FontWeight.Bold
                         )
-                        val progress = if (state.importProgressTotal > 0) {
-                            state.importProgressDone.toFloat() / state.importProgressTotal
-                        } else 0f
-                        LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                if (progress != null) "اكتمل ${(progress * 100).toInt()}٪" else "جارٍ تحديد إجمالي الملفات",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                if (hasKnownTotal) "ملفات" else "تحضير",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (progress != null) {
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
                         OutlinedButton(
                             onClick = onCancelImport,
                             colors = ButtonDefaults.outlinedButtonColors(
