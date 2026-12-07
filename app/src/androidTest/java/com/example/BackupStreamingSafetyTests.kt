@@ -1,10 +1,12 @@
 package com.example
 
+import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.data.db.DaleelDatabase
 import com.example.data.db.entity.DirectoryEntryEntity
+import com.example.data.db.entity.ExternalSqliteSourceEntity
 import com.example.data.db.entity.ImportSourceEntity
 import com.example.security.BackupEngine
 import com.example.security.BackupExportWorker
@@ -17,6 +19,7 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.security.MessageDigest
 
 /**
  * Regression coverage for large backup export/verification/restore.
@@ -38,6 +41,8 @@ class BackupStreamingSafetyTests {
         val recoveryKey = "A1B2-C3D4-E5F6"
         val rowCount = 12_500
         val progress = mutableListOf<Long>()
+        var restoredExternalFile: File? = null
+        var originalExternalFile: File? = null
 
         try {
             val sourceId = database.importSourceDao().insert(
@@ -82,7 +87,34 @@ class BackupStreamingSafetyTests {
                 database.directoryDao().insertAll(batch)
             }
 
-            val engine = BackupEngine(database)
+            val externalDirectory = File(context.filesDir, "sqlite-sources").apply { mkdirs() }
+            val externalFile = File(externalDirectory, "backup-fixture-${System.nanoTime()}.db")
+            originalExternalFile = externalFile
+            val externalDatabase = SQLiteDatabase.openOrCreateDatabase(externalFile, null)
+            externalDatabase.execSQL("CREATE TABLE contacts (name TEXT NOT NULL, phone TEXT NOT NULL)")
+            externalDatabase.execSQL("INSERT INTO contacts(name, phone) VALUES ('اسم محفوظ', '777123456')")
+            externalDatabase.execSQL("INSERT INTO contacts(name, phone) VALUES ('اسم آخر', '711987654')")
+            externalDatabase.close()
+            val externalHash = sha256(externalFile)
+            database.externalSqliteSourceDao().insert(
+                ExternalSqliteSourceEntity(
+                    displayName = "external-backup-fixture.db",
+                    filePath = externalFile.absolutePath,
+                    contentHash = externalHash,
+                    fileSizeBytes = externalFile.length(),
+                    tableName = "contacts",
+                    nameColumn = "name",
+                    phoneColumn = "phone",
+                    sourceRowCount = 2L,
+                    nonEmptyNameCount = 2L,
+                    nonEmptyPhoneCount = 2L,
+                    statisticsState = "READY",
+                    nameIndexState = "READY"
+                )
+            )
+
+            val engine = BackupEngine(database, filesDir = context.filesDir)
+            val expectedProgressTotal = rowCount.toLong() + externalFile.length()
             val deferredOutput = DeferredCountingOutputStream { FileOutputStream(backupFile) }
             val manifest = deferredOutput.use { output ->
                 engine.createEncryptedBackup(
@@ -94,19 +126,37 @@ class BackupStreamingSafetyTests {
             }
 
             assertEquals("Export manifest must include every directory row.", rowCount.toLong(), manifest.entriesCount)
+            assertEquals("Backup must include every external SQLite source.", 1L, manifest.externalSqliteSourcesCount)
+            assertEquals("Backup must include exact external SQLite bytes.", externalFile.length(), manifest.externalSqliteBytes)
             assertTrue("Backup file must be non-empty.", backupFile.isFile && backupFile.length() > 0L)
             assertTrue("Deferred output must open only for the final non-empty archive.", deferredOutput.bytesWritten > BackupExportWorker.MIN_VALID_BACKUP_BYTES)
             assertEquals("Output byte counter must match the persisted file size.", backupFile.length(), deferredOutput.bytesWritten)
             assertTrue("Export must report multiple bounded progress updates.", progress.size > 2)
-            assertEquals("Export progress must finish at the total row count.", rowCount.toLong(), progress.last())
+            assertEquals("Export progress must finish at all directory and external-file bytes.", expectedProgressTotal, progress.last())
             assertTrue("Export progress must never move backwards.", progress.zipWithNext().all { it.first <= it.second })
 
             val preview = FileInputStream(backupFile).use { input ->
                 engine.inspectAndVerifyBackup(input, ownerPin, recoveryKey)
             }
             assertEquals("Verified manifest must retain the complete row count.", rowCount.toLong(), preview.manifest.entriesCount)
+            assertEquals("Inspection must stage the exact external source count.", 1L, preview.manifest.externalSqliteSourcesCount)
 
             engine.restoreVerifiedBackup(preview)
+            val restoredExternal = database.externalSqliteSourceDao().getAll().single()
+            restoredExternalFile = File(restoredExternal.filePath)
+            assertTrue("Restored external SQLite file must exist.", restoredExternalFile!!.isFile)
+            assertEquals("Restored external SQLite file size must be byte-exact.", externalFile.length(), restoredExternalFile!!.length())
+            assertEquals("Restored external SQLite file hash must be byte-exact.", externalHash, sha256(restoredExternalFile!!))
+            SQLiteDatabase.openDatabase(
+                restoredExternalFile!!.absolutePath,
+                null,
+                SQLiteDatabase.OPEN_READONLY
+            ).use { restoredDb ->
+                restoredDb.rawQuery("SELECT COUNT(*) FROM contacts", null).use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals("Restored native SQLite rows remain queryable.", 2L, cursor.getLong(0))
+                }
+            }
             assertEquals(
                 "Restore must publish every exported row without truncation.",
                 rowCount.toLong(),
@@ -119,7 +169,22 @@ class BackupStreamingSafetyTests {
         } finally {
             database.close()
             backupFile.delete()
+            originalExternalFile?.delete()
+            restoredExternalFile?.delete()
             context.deleteDatabase(databaseName)
         }
+    }
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        FileInputStream(file).use { input ->
+            val buffer = ByteArray(32 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                if (read > 0) digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 }

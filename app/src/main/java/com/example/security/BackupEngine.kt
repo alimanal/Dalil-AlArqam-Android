@@ -1,9 +1,12 @@
 package com.example.security
 
+import android.util.Base64
+
 import androidx.room.withTransaction
 import com.example.data.db.DaleelDatabase
 import com.example.data.db.entity.CategoryEntity
 import com.example.data.db.entity.DirectoryEntryEntity
+import com.example.data.db.entity.ExternalSqliteSourceEntity
 import com.example.data.db.entity.ExceptionNumberEntity
 import com.example.data.db.entity.ImportSourceEntity
 import kotlinx.coroutines.currentCoroutineContext
@@ -32,6 +35,7 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
+import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.CipherInputStream
 import javax.crypto.CipherOutputStream
@@ -46,7 +50,9 @@ data class BackupManifest(
     val entriesCount: Long,
     val categoriesCount: Long,
     val exceptionsCount: Long,
-    val payloadSha256Hex: String
+    val payloadSha256Hex: String,
+    val externalSqliteSourcesCount: Long = 0L,
+    val externalSqliteBytes: Long = 0L
 )
 
 @Serializable
@@ -111,6 +117,51 @@ data class BackupExceptionDto(
 )
 
 @Serializable
+data class BackupExternalSqliteSourceDto(
+    val id: Long,
+    val displayName: String,
+    val contentHash: String,
+    val fileSizeBytes: Long,
+    val tableName: String,
+    val nameColumn: String,
+    val phoneColumn: String,
+    val phoneColumnsJson: String,
+    val encrypted: Boolean,
+    val enabled: Boolean,
+    val indexingState: String,
+    val nameIndexState: String,
+    val nameLastIndexedRowId: Long?,
+    val nameLastIndexedKey: String?,
+    val nameIndexingProgressDone: Long,
+    val nameIndexingProgressTotal: Long,
+    val nameIndexError: String?,
+    val lastIndexedRowId: Long?,
+    val lastIndexedKey: String?,
+    val indexingProgressDone: Long,
+    val indexingProgressTotal: Long,
+    val sourceRowCount: Long,
+    val nonEmptyNameCount: Long,
+    val nonEmptyPhoneCount: Long,
+    val statisticsState: String,
+    val statisticsUpdatedAt: Long?,
+    val lastError: String?,
+    val createdAt: Long,
+    val lastVerifiedAt: Long?
+)
+
+@Serializable
+data class BackupExternalSqliteChunkDto(
+    val sourceId: Long,
+    val chunkIndex: Long,
+    val dataBase64: String
+)
+
+data class StagedExternalSqliteSource(
+    val metadata: BackupExternalSqliteSourceDto,
+    val file: File
+)
+
+@Serializable
 data class BackupPayload(
     val sources: List<BackupSourceDto>,
     val categories: List<BackupCategoryDto>,
@@ -124,12 +175,15 @@ data class BackupPreviewResult(
     val payload: BackupPayload,
     val stagedPayloadFile: String? = null,
     /** Ephemeral key for the encrypted, app-private verified staging file. */
-    val stagedPayloadKey: ByteArray? = null
+    val stagedPayloadKey: ByteArray? = null,
+    /** Exact-byte SQLite source files extracted into private staging during verification. */
+    val stagedExternalSqliteSources: List<StagedExternalSqliteSource> = emptyList()
 )
 
 class BackupEngine(
     private val database: DaleelDatabase,
-    private val userAccounts: UserAccountManager? = null
+    private val userAccounts: UserAccountManager? = null,
+    private val filesDir: File
 ) {
     private fun requireBackupExportPermission() {
         if (userAccounts != null && !userAccounts.isAllowed(OwnerPermission.BACKUP_EXPORT)) {
@@ -185,10 +239,16 @@ class BackupEngine(
                     it.suppressCallerPopup, it.createdAt
                 )
             }
+            val externalSources = database.externalSqliteSourceDao().getAll()
+            val totalExternalBytes = externalSources.fold(0L) { total, source ->
+                Math.addExact(total, source.fileSizeBytes)
+            }
             val maxEntryId = database.directoryDao().getMaxEntryIdSync()
             val totalEntries = database.directoryDao().getTotalEntriesCountSync()
+            val totalProgressUnits = Math.addExact(totalEntries, totalExternalBytes)
             var entriesCount = 0L
-            onProgress(0L, totalEntries)
+            var externalBytesWritten = 0L
+            onProgress(0L, totalProgressUnits)
             val digest = MessageDigest.getInstance("SHA-256")
             val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
                 init(
@@ -207,6 +267,53 @@ class BackupEngine(
                     categories.forEach { writeRecord(writer, RECORD_CATEGORY, json.encodeToString(it)) }
                     exceptions.forEach { writeRecord(writer, RECORD_EXCEPTION, json.encodeToString(it)) }
 
+                    externalSources.forEach { source ->
+                        currentCoroutineContext().ensureActive()
+                        val sourceFile = resolveExternalSqliteSourceFile(source)
+                        writeRecord(
+                            writer,
+                            RECORD_EXTERNAL_SOURCE,
+                            json.encodeToString(source.toBackupDto())
+                        )
+                        val digestForSource = MessageDigest.getInstance("SHA-256")
+                        var copiedBytes = 0L
+                        var chunkIndex = 0L
+                        FileInputStream(sourceFile).use { input ->
+                            val buffer = ByteArray(EXTERNAL_SQLITE_CHUNK_BYTES)
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                if (count == 0) continue
+                                digestForSource.update(buffer, 0, count)
+                                val chunk = BackupExternalSqliteChunkDto(
+                                    sourceId = source.id,
+                                    chunkIndex = chunkIndex++,
+                                    dataBase64 = Base64.encodeToString(
+                                        buffer, 0, count, Base64.NO_WRAP
+                                    )
+                                )
+                                writeRecord(
+                                    writer,
+                                    RECORD_EXTERNAL_CHUNK,
+                                    json.encodeToString(chunk)
+                                )
+                                copiedBytes += count
+                                externalBytesWritten += count
+                                onProgress(entriesCount + externalBytesWritten, totalProgressUnits)
+                            }
+                        }
+                        check(copiedBytes == source.fileSizeBytes) {
+                            "حجم قاعدة SQLite الخارجية لا يطابق بياناتها المسجلة: ${source.displayName}"
+                        }
+                        check(digestForSource.digest().toHex().equals(source.contentHash, ignoreCase = true)) {
+                            "بصمة قاعدة SQLite الخارجية لا تطابق محتوى الملف: ${source.displayName}"
+                        }
+                    }
+                    check(externalBytesWritten == totalExternalBytes) {
+                        "لم تُقرأ جميع بايتات قواعد SQLite الخارجية أثناء إنشاء النسخة."
+                    }
+
                     var afterId = 0L
                     while (true) {
                         currentCoroutineContext().ensureActive()
@@ -220,7 +327,7 @@ class BackupEngine(
                             entriesCount++
                             afterId = entry.id
                         }
-                        onProgress(entriesCount, totalEntries)
+                        onProgress(entriesCount + externalBytesWritten, totalProgressUnits)
                         requireBackupExportPermission()
                     }
                 }
@@ -233,7 +340,9 @@ class BackupEngine(
                 entriesCount = entriesCount,
                 categoriesCount = categories.size.toLong(),
                 exceptionsCount = exceptions.size.toLong(),
-                payloadSha256Hex = digest.digest().toHex()
+                payloadSha256Hex = digest.digest().toHex(),
+                externalSqliteSourcesCount = externalSources.size.toLong(),
+                externalSqliteBytes = externalBytesWritten
             )
             val encryptedManifest = SecurityManager.aesGcmEncrypt(
                 manifestKey, json.encodeToString(manifest).toByteArray(Charsets.UTF_8)
@@ -269,7 +378,7 @@ class BackupEngine(
                 "الملف المختار ليس نسخة احتياطية صالحة لتطبيق دليل الأرقام"
             }
             val version = dis.readUnsignedByte()
-            require(version == LEGACY_FORMAT_VERSION || version == FORMAT_VERSION) {
+            require(version in LEGACY_FORMAT_VERSION..FORMAT_VERSION) {
                 "إصدار النسخة الاحتياطية غير مدعوم ($version)"
             }
             val salt = ByteArray(32)
@@ -338,12 +447,13 @@ class BackupEngine(
                 input = dis, payloadKey = payloadKey, payloadIv = payloadIv,
                 destination = stagedFile, expectedHash = manifest.payloadSha256Hex
             )
-            validateStreamingPayload(stagedFile, stagedKey, manifest)
+            val stagedExternalSources = validateStreamingPayload(stagedFile, stagedKey, manifest)
             return BackupPreviewResult(
                 manifest = manifest,
                 payload = BackupPayload(emptyList(), emptyList(), emptyList(), emptyList()),
                 stagedPayloadFile = stagedFile.absolutePath,
-                stagedPayloadKey = stagedKey
+                stagedPayloadKey = stagedKey,
+                stagedExternalSqliteSources = stagedExternalSources
             )
         } catch (error: Throwable) {
             stagedKey?.fill(0)
@@ -431,34 +541,139 @@ class BackupEngine(
         return BufferedReader(InputStreamReader(gzip, Charsets.UTF_8), IO_BUFFER_SIZE)
     }
 
-    private fun validateStreamingPayload(file: File, stageKey: ByteArray, manifest: BackupManifest) {
+    private fun validateStreamingPayload(
+        file: File,
+        stageKey: ByteArray,
+        manifest: BackupManifest
+    ): List<StagedExternalSqliteSource> {
         var sources = 0L
         var categories = 0L
         var entries = 0L
         var exceptions = 0L
-        openStagedPayloadReader(file, stageKey).use { reader ->
-            while (true) {
-                val line = reader.readLine() ?: break
-                require(line.length <= MAX_BACKUP_RECORD_LINE_CHARS) {
-                    "يوجد سجل أكبر من الحجم المسموح في النسخة الاحتياطية"
-                }
-                require(line.length >= 3 && line[1] == '\t') {
-                    "سطر بيانات غير صالح في النسخة الاحتياطية"
-                }
-                val recordJson = line.substring(2)
-                when (line[0]) {
-                    RECORD_SOURCE -> { json.decodeFromString<BackupSourceDto>(recordJson); sources++ }
-                    RECORD_CATEGORY -> { json.decodeFromString<BackupCategoryDto>(recordJson); categories++ }
-                    RECORD_ENTRY -> { json.decodeFromString<BackupEntryDto>(recordJson); entries++ }
-                    RECORD_EXCEPTION -> { json.decodeFromString<BackupExceptionDto>(recordJson); exceptions++ }
-                    else -> throw IllegalArgumentException("نوع سجل غير معروف في النسخة الاحتياطية")
+        var externalSourceCount = 0L
+        var externalBytes = 0L
+        val stagedExternalSources = mutableListOf<StagedExternalSqliteSource>()
+        val seenExternalIds = HashSet<Long>()
+        var currentExternalMetadata: BackupExternalSqliteSourceDto? = null
+        var currentExternalFile: File? = null
+        var currentExternalOutput: FileOutputStream? = null
+        var currentExternalDigest: MessageDigest? = null
+        var currentExternalBytes = 0L
+        var nextExternalChunkIndex = 0L
+
+        fun finishExternalSource() {
+            val metadata = currentExternalMetadata ?: return
+            val output = currentExternalOutput
+                ?: throw IllegalArgumentException("ملف SQLite داخل النسخة لا يحتوي على بيانات")
+            val outputFile = currentExternalFile
+                ?: throw IllegalArgumentException("ملف SQLite المرحلي غير محدد")
+            output.fd.sync()
+            output.close()
+            currentExternalOutput = null
+            require(currentExternalBytes == metadata.fileSizeBytes) {
+                "حجم ملف SQLite المستعاد من النسخة لا يطابق البيان: ${metadata.displayName}"
+            }
+            val actualHash = currentExternalDigest?.digest()?.toHex().orEmpty()
+            require(actualHash.equals(metadata.contentHash, ignoreCase = true)) {
+                "فشلت بصمة SHA-256 لملف SQLite في النسخة: ${metadata.displayName}"
+            }
+            externalBytes = Math.addExact(externalBytes, currentExternalBytes)
+            stagedExternalSources += StagedExternalSqliteSource(metadata, outputFile)
+            currentExternalMetadata = null
+            currentExternalFile = null
+            currentExternalDigest = null
+            currentExternalBytes = 0L
+            nextExternalChunkIndex = 0L
+        }
+
+        try {
+            openStagedPayloadReader(file, stageKey).use { reader ->
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    require(line.length <= MAX_BACKUP_RECORD_LINE_CHARS) {
+                        "يوجد سجل أكبر من الحجم المسموح في النسخة الاحتياطية"
+                    }
+                    require(line.length >= 3 && line[1] == '\t') {
+                        "سطر بيانات غير صالح في النسخة الاحتياطية"
+                    }
+                    val recordJson = line.substring(2)
+                    when (line[0]) {
+                        RECORD_EXTERNAL_SOURCE -> {
+                            require(manifest.formatVersion >= FORMAT_VERSION) {
+                                "إصدار النسخة لا يدعم مرفقات SQLite الخارجية"
+                            }
+                            finishExternalSource()
+                            val metadata = json.decodeFromString<BackupExternalSqliteSourceDto>(recordJson)
+                            require(metadata.fileSizeBytes >= MIN_EXTERNAL_SQLITE_FILE_BYTES) {
+                                "حجم ملف SQLite الخارجي غير صالح في النسخة"
+                            }
+                            require(metadata.contentHash.matches(Regex("(?i)[0-9a-f]{64}"))) {
+                                "بصمة ملف SQLite الخارجي غير صالحة"
+                            }
+                            require(metadata.displayName.isNotBlank() && seenExternalIds.add(metadata.id)) {
+                                "بيانات مصدر SQLite الخارجي مكررة أو غير مكتملة"
+                            }
+                            val outputFile = createTempBackupFile(".external.db")
+                            currentExternalOutput = FileOutputStream(outputFile)
+                            currentExternalMetadata = metadata
+                            currentExternalFile = outputFile
+                            currentExternalDigest = MessageDigest.getInstance("SHA-256")
+                            externalSourceCount++
+                        }
+                        RECORD_EXTERNAL_CHUNK -> {
+                            require(manifest.formatVersion >= FORMAT_VERSION) {
+                                "إصدار النسخة لا يدعم مرفقات SQLite الخارجية"
+                            }
+                            val metadata = currentExternalMetadata
+                                ?: throw IllegalArgumentException("مقطع SQLite ظهر قبل بيانات مصدره")
+                            val chunk = json.decodeFromString<BackupExternalSqliteChunkDto>(recordJson)
+                            require(chunk.sourceId == metadata.id && chunk.chunkIndex == nextExternalChunkIndex) {
+                                "ترتيب مقاطع ملف SQLite غير صالح"
+                            }
+                            val bytes = Base64.decode(chunk.dataBase64, Base64.NO_WRAP)
+                            require(bytes.isNotEmpty() && bytes.size <= EXTERNAL_SQLITE_CHUNK_BYTES) {
+                                "حجم مقطع SQLite غير صالح"
+                            }
+                            require(currentExternalBytes + bytes.size <= metadata.fileSizeBytes) {
+                                "بيانات SQLite تتجاوز الحجم المعلن في النسخة"
+                            }
+                            currentExternalOutput?.write(bytes)
+                                ?: throw IllegalArgumentException("تعذر إنشاء ملف SQLite المرحلي")
+                            currentExternalDigest?.update(bytes)
+                            currentExternalBytes += bytes.size
+                            nextExternalChunkIndex++
+                        }
+                        else -> {
+                            finishExternalSource()
+                            when (line[0]) {
+                                RECORD_SOURCE -> { json.decodeFromString<BackupSourceDto>(recordJson); sources++ }
+                                RECORD_CATEGORY -> { json.decodeFromString<BackupCategoryDto>(recordJson); categories++ }
+                                RECORD_ENTRY -> { json.decodeFromString<BackupEntryDto>(recordJson); entries++ }
+                                RECORD_EXCEPTION -> { json.decodeFromString<BackupExceptionDto>(recordJson); exceptions++ }
+                                else -> throw IllegalArgumentException("نوع سجل غير معروف في النسخة الاحتياطية")
+                            }
+                        }
+                    }
                 }
             }
+            finishExternalSource()
+            require(sources == manifest.sourcesCount) { "عدد المصادر لا يطابق بيان النسخة" }
+            require(categories == manifest.categoriesCount) { "عدد التصنيفات لا يطابق بيان النسخة" }
+            require(entries == manifest.entriesCount) { "عدد السجلات لا يطابق بيان النسخة" }
+            require(exceptions == manifest.exceptionsCount) { "عدد الاستثناءات لا يطابق بيان النسخة" }
+            require(externalSourceCount == manifest.externalSqliteSourcesCount) {
+                "عدد قواعد SQLite الخارجية لا يطابق بيان النسخة"
+            }
+            require(externalBytes == manifest.externalSqliteBytes) {
+                "الحجم الإجمالي لقواعد SQLite الخارجية لا يطابق بيان النسخة"
+            }
+            return stagedExternalSources
+        } catch (error: Throwable) {
+            runCatching { currentExternalOutput?.close() }
+            currentExternalFile?.delete()
+            stagedExternalSources.forEach { it.file.delete() }
+            throw error
         }
-        require(sources == manifest.sourcesCount) { "عدد المصادر لا يطابق بيان النسخة" }
-        require(categories == manifest.categoriesCount) { "عدد التصنيفات لا يطابق بيان النسخة" }
-        require(entries == manifest.entriesCount) { "عدد السجلات لا يطابق بيان النسخة" }
-        require(exceptions == manifest.exceptionsCount) { "عدد الاستثناءات لا يطابق بيان النسخة" }
     }
 
     suspend fun restoreVerifiedBackup(preview: BackupPreviewResult) {
@@ -524,12 +739,40 @@ class BackupEngine(
         var sourcesRestored = 0L
         var categoriesRestored = 0L
         var exceptionsRestored = 0L
-        database.withTransaction {
+        val restoreExternalSources = preview.manifest.formatVersion >= FORMAT_VERSION
+        var previousExternalSources: List<ExternalSqliteSourceEntity> = emptyList()
+        val installedExternalFiles = mutableListOf<File>()
+        try {
+            database.withTransaction {
             requireBackupRestorePermission()
             database.directoryDao().deleteAll()
             database.importSourceDao().deleteAll()
             database.categoryDao().deleteAll()
             database.exceptionDao().deleteAll()
+            if (restoreExternalSources) {
+                val externalDao = database.externalSqliteSourceDao()
+                previousExternalSources = externalDao.getAll()
+                previousExternalSources.forEach { externalDao.deleteById(it.id) }
+                val externalDirectory = File(filesDir, EXTERNAL_SQLITE_DIRECTORY)
+                check(externalDirectory.exists() || externalDirectory.mkdirs()) {
+                    "تعذر إنشاء مجلد قواعد SQLite المستعادة"
+                }
+                preview.stagedExternalSqliteSources.forEach { staged ->
+                    requireBackupRestorePermission()
+                    check(staged.file.isFile && staged.file.length() == staged.metadata.fileSizeBytes) {
+                        "ملف SQLite المرحلي غير مكتمل: ${staged.metadata.displayName}"
+                    }
+                    val destination = File(externalDirectory, "${UUID.randomUUID()}.db")
+                    check(staged.file.renameTo(destination)) {
+                        "تعذر تثبيت ملف SQLite المستعاد: ${staged.metadata.displayName}"
+                    }
+                    installedExternalFiles += destination
+                    val insertedId = externalDao.insert(staged.metadata.toEntity(destination.absolutePath))
+                    check(insertedId >= 0L) {
+                        "تعذر تسجيل قاعدة SQLite المستعادة: ${staged.metadata.displayName}"
+                    }
+                }
+            }
             val sourceIdMap = HashMap<Long, Long>()
             val categoryIdMap = HashMap<Long, Long>()
             val entryBatch = ArrayList<DirectoryEntryEntity>(RESTORE_BATCH_SIZE)
@@ -583,6 +826,7 @@ class BackupEngine(
                                 exceptionBatch.clear()
                             }
                         }
+                        RECORD_EXTERNAL_SOURCE, RECORD_EXTERNAL_CHUNK -> Unit
                         else -> throw IllegalArgumentException("نوع سجل غير معروف أثناء الاستعادة")
                     }
                 }
@@ -602,6 +846,13 @@ class BackupEngine(
             require(entriesRestored == preview.manifest.entriesCount) { "عدد السجلات المستعادة غير مكتمل" }
             require(exceptionsRestored == preview.manifest.exceptionsCount) { "عدد الاستثناءات المستعادة غير مكتمل" }
             requireBackupRestorePermission()
+            }
+        } catch (error: Throwable) {
+            installedExternalFiles.forEach { deleteExternalSqliteArtifacts(it.absolutePath) }
+            throw error
+        }
+        if (restoreExternalSources) {
+            previousExternalSources.forEach { deleteExternalSqliteArtifacts(it.filePath) }
         }
         disposePreview(preview)
     }
@@ -609,6 +860,9 @@ class BackupEngine(
     fun disposePreview(preview: BackupPreviewResult?) {
         preview?.stagedPayloadFile?.let { path -> runCatching { File(path).delete() } }
         preview?.stagedPayloadKey?.fill(0)
+        preview?.stagedExternalSqliteSources?.forEach { staged ->
+            runCatching { staged.file.delete() }
+        }
     }
 
     private fun cleanupStaleBackupTemps() {
@@ -679,6 +933,98 @@ class BackupEngine(
         require(payload.exceptions.size.toLong() == manifest.exceptionsCount) { "عدد الاستثناءات لا يطابق بيان النسخة" }
     }
 
+    private fun ExternalSqliteSourceEntity.toBackupDto() = BackupExternalSqliteSourceDto(
+        id = id,
+        displayName = displayName,
+        contentHash = contentHash,
+        fileSizeBytes = fileSizeBytes,
+        tableName = tableName,
+        nameColumn = nameColumn,
+        phoneColumn = phoneColumn,
+        phoneColumnsJson = phoneColumnsJson,
+        encrypted = encrypted,
+        enabled = enabled,
+        indexingState = indexingState,
+        nameIndexState = nameIndexState,
+        nameLastIndexedRowId = nameLastIndexedRowId,
+        nameLastIndexedKey = nameLastIndexedKey,
+        nameIndexingProgressDone = nameIndexingProgressDone,
+        nameIndexingProgressTotal = nameIndexingProgressTotal,
+        nameIndexError = nameIndexError,
+        lastIndexedRowId = lastIndexedRowId,
+        lastIndexedKey = lastIndexedKey,
+        indexingProgressDone = indexingProgressDone,
+        indexingProgressTotal = indexingProgressTotal,
+        sourceRowCount = sourceRowCount,
+        nonEmptyNameCount = nonEmptyNameCount,
+        nonEmptyPhoneCount = nonEmptyPhoneCount,
+        statisticsState = statisticsState,
+        statisticsUpdatedAt = statisticsUpdatedAt,
+        lastError = lastError,
+        createdAt = createdAt,
+        lastVerifiedAt = lastVerifiedAt
+    )
+
+    private fun BackupExternalSqliteSourceDto.toEntity(filePath: String) = ExternalSqliteSourceEntity(
+        id = id,
+        displayName = displayName,
+        filePath = filePath,
+        contentHash = contentHash,
+        fileSizeBytes = fileSizeBytes,
+        tableName = tableName,
+        nameColumn = nameColumn,
+        phoneColumn = phoneColumn,
+        phoneColumnsJson = phoneColumnsJson,
+        encrypted = encrypted,
+        enabled = enabled,
+        indexingState = indexingState,
+        nameIndexState = nameIndexState,
+        nameLastIndexedRowId = nameLastIndexedRowId,
+        nameLastIndexedKey = nameLastIndexedKey,
+        nameIndexingProgressDone = nameIndexingProgressDone,
+        nameIndexingProgressTotal = nameIndexingProgressTotal,
+        nameIndexError = nameIndexError,
+        lastIndexedRowId = lastIndexedRowId,
+        lastIndexedKey = lastIndexedKey,
+        indexingProgressDone = indexingProgressDone,
+        indexingProgressTotal = indexingProgressTotal,
+        sourceRowCount = sourceRowCount,
+        nonEmptyNameCount = nonEmptyNameCount,
+        nonEmptyPhoneCount = nonEmptyPhoneCount,
+        statisticsState = statisticsState,
+        statisticsUpdatedAt = statisticsUpdatedAt,
+        lastError = lastError,
+        createdAt = createdAt,
+        lastVerifiedAt = lastVerifiedAt
+    )
+
+    private fun resolveExternalSqliteSourceFile(source: ExternalSqliteSourceEntity): File {
+        val sourceRoot = File(filesDir, EXTERNAL_SQLITE_DIRECTORY).canonicalFile
+        val sourceFile = File(source.filePath).canonicalFile
+        require(sourceFile.parentFile == sourceRoot && sourceFile.isFile) {
+            "ملف قاعدة SQLite الخارجية غير موجود داخل مساحة المصادر"
+        }
+        require(sourceFile.length() == source.fileSizeBytes) {
+            "حجم ملف قاعدة SQLite الخارجية تغير منذ استيراده"
+        }
+        return sourceFile
+    }
+
+    private fun deleteExternalSqliteArtifacts(path: String) {
+        runCatching {
+            val root = File(filesDir, EXTERNAL_SQLITE_DIRECTORY).canonicalFile
+            val file = File(path).canonicalFile
+            if (file.parentFile == root) {
+                listOf(
+                    File(file.parentFile, file.name + "-wal"),
+                    File(file.parentFile, file.name + "-shm"),
+                    File(file.parentFile, file.name + "-journal"),
+                    file
+                ).forEach { it.delete() }
+            }
+        }
+    }
+
     private fun DirectoryEntryEntity.toBackupDto() = BackupEntryDto(
         id, sourceId, rawName, normalizedName, condensedName, rawPhone, normalizedPhone,
         nationalDigits, countryCode, isYemeni, isInternational, isValidPhone, hasPhone,
@@ -734,11 +1080,14 @@ class BackupEngine(
     companion object {
         private val MAGIC_HEADER = "DALEELBK1".toByteArray(Charsets.US_ASCII)
         private const val LEGACY_FORMAT_VERSION = 1
-        private const val FORMAT_VERSION = 2
+        private const val FORMAT_VERSION = 3
         private const val AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding"
         private const val GCM_IV_BYTES = 12
         private const val GCM_TAG_BITS = 128
         private const val IO_BUFFER_SIZE = 128 * 1024
+        private const val EXTERNAL_SQLITE_CHUNK_BYTES = 32 * 1024
+        private const val MIN_EXTERNAL_SQLITE_FILE_BYTES = 512L
+        private const val EXTERNAL_SQLITE_DIRECTORY = "sqlite-sources"
         private const val BACKUP_ENTRY_BATCH_SIZE = 1000
         private const val RESTORE_BATCH_SIZE = 500
         private const val MAX_MANIFEST_BYTES = 5_000_000
@@ -750,5 +1099,7 @@ class BackupEngine(
         private const val RECORD_CATEGORY = 'C'
         private const val RECORD_ENTRY = 'E'
         private const val RECORD_EXCEPTION = 'X'
+        private const val RECORD_EXTERNAL_SOURCE = 'D'
+        private const val RECORD_EXTERNAL_CHUNK = 'B'
     }
 }
