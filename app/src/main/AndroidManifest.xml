@@ -44,6 +44,17 @@
             android:turnScreenOn="true"
             android:theme="@style/Theme.DaleelAlArqam" />
 
+        <!-- WorkManager is configured by DaleelApplication (Configuration.Provider); disable only its automatic Startup initializer. -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                tools:node="remove" />
+        </provider>
+
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:foregroundServiceType="dataSync"
