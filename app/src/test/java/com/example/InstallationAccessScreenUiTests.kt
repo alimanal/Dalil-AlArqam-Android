@@ -1,7 +1,6 @@
 package com.example
 
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -70,7 +69,7 @@ class InstallationAccessScreenUiTests {
             composeRule.onAllNodesWithText("كلمة المرور غير صحيحة.").fetchSemanticsNodes().isNotEmpty()
         }
 
-        composeRule.onNodeWithText("كلمة المرور غير صحيحة.").assertExists()
+        composeRule.onAllNodesWithText("كلمة المرور غير صحيحة.").assertCountEquals(1)
         composeRule.onAllNodesWithText("رمز تفعيل المدير غير صحيح.").assertCountEquals(0)
         composeRule.onAllNodesWithText("رمز تفعيل المستخدم العادي غير صحيح أو تعذر حفظ الحساب.").assertCountEquals(0)
     }
