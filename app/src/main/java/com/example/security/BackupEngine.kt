@@ -1382,6 +1382,31 @@ class BackupEngine(
         }
     }
 
+    private fun SmsArchiveEntity.toBackupDto() = BackupSmsArchiveDto(
+        id, name, folderUri, ownerName, ownerPhone, createdAt, updatedAt
+    )
+    private fun SmsArchiveFileEntity.toBackupDto() = BackupSmsArchiveFileDto(
+        id, archiveId, fileName, contentHash, importedAt, totalRows, importedRows,
+        excludedRows, invalidRows, reviewRows, status
+    )
+    private fun SmsMessageEntity.toBackupDto() = BackupSmsMessageDto(
+        id, archiveId, sourceFileId, sheetName, rowNumber, senderRaw, receiverRaw,
+        senderNormalized, receiverNormalized, body, timestampMs, importDecision,
+        decisionReason, importedAt, peerNameRaw
+    )
+    private fun BackupSmsArchiveDto.toEntity() = SmsArchiveEntity(
+        id, name, folderUri, ownerName, ownerPhone, createdAt, updatedAt
+    )
+    private fun BackupSmsArchiveFileDto.toEntity() = SmsArchiveFileEntity(
+        id, archiveId, fileName, contentHash, importedAt, totalRows, importedRows,
+        excludedRows, invalidRows, reviewRows, status
+    )
+    private fun BackupSmsMessageDto.toEntity() = SmsMessageEntity(
+        id, archiveId, sourceFileId, sheetName, rowNumber, senderRaw, receiverRaw,
+        senderNormalized, receiverNormalized, body, timestampMs, importDecision,
+        decisionReason, importedAt, peerNameRaw
+    )
+
     private fun InternalDirectoryPhoneEntity.toBackupDto() = BackupCompactPhoneDto(
         phoneKey, rawPhone, nationalDigits, countryCode, isValid, createdAt
     )
@@ -1487,5 +1512,10 @@ class BackupEngine(
         private const val RECORD_COMPACT_NAME_ONLY = 'L'
         private const val RECORD_COMPACT_ORIGIN = 'O'
         private const val RECORD_COMPACT_PHONE_ORIGIN = 'Q'
+        private const val RECORD_SMS_ARCHIVE = 'M'
+        private const val RECORD_SMS_FILE = 'F'
+        private const val RECORD_SMS_MESSAGE = 'T'
+        private const val BACKUP_TYPE_DIRECTORY = "DIRECTORY"
+        private const val BACKUP_TYPE_SMS = "SMS_ARCHIVES"
     }
 }
