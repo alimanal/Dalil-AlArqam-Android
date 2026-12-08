@@ -175,17 +175,12 @@ fun DaleelRootApp(
 
         if (session == null) {
             InstallationAccessScreen(
-                onOwnerActivate = { pin ->
-                    val result = mainVm.activateOwnerWithInstallationCode(pin)
+                onActivate = { password ->
+                    val result = mainVm.activateWithInstallationCode(password)
                     if (result is OwnerInstallationActivationResult.Activated) {
                         pendingRecoveryKey = result.recoveryKey
                     }
                     result
-                },
-                onStandardActivate = { pin ->
-                    val activated = mainVm.activateStandardWithInstallationCode(pin)
-                    if (activated) pendingRecoveryKey = null
-                    activated
                 }
             )
             return@DaleelTheme
