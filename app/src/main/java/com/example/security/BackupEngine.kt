@@ -215,6 +215,7 @@ data class BackupPreviewResult(
     val stagedExternalSqliteSources: List<StagedExternalSqliteSource> = emptyList()
 )
 
+// CI verification: validate directory and SMS-only backup/restore paths.
 class BackupEngine(
     private val database: DaleelDatabase,
     private val userAccounts: UserAccountManager? = null,
