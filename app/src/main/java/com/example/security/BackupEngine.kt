@@ -421,8 +421,8 @@ class BackupEngine(
                             writeRecord(writer, RECORD_COMPACT_PHONE, json.encodeToString(item.toBackupDto()))
                             afterPhoneKey = item.phoneKey
                             compactPhonesWritten++
-                        reportProgress()
                         }
+                        reportProgress()
                         requireBackupExportPermission()
                     }
                     var afterNameId = 0L
@@ -433,8 +433,8 @@ class BackupEngine(
                             writeRecord(writer, RECORD_COMPACT_NAME, json.encodeToString(item.toBackupDto()))
                             afterNameId = item.id
                             compactNamesWritten++
-                        reportProgress()
                         }
+                        reportProgress()
                         requireBackupExportPermission()
                     }
                     var afterNameOnlyId = 0L
@@ -445,8 +445,8 @@ class BackupEngine(
                             writeRecord(writer, RECORD_COMPACT_NAME_ONLY, json.encodeToString(item.toBackupDto()))
                             afterNameOnlyId = item.id
                             compactNameOnlyWritten++
-                        reportProgress()
                         }
+                        reportProgress()
                         requireBackupExportPermission()
                     }
                     var afterOriginSourceId = 0L
@@ -459,8 +459,8 @@ class BackupEngine(
                             afterOriginSourceId = item.sourceId
                             afterOriginNameId = item.nameId
                             compactOriginsWritten++
-                        reportProgress()
                         }
+                        reportProgress()
                         requireBackupExportPermission()
                     }
                     var afterPhoneOriginSourceId = 0L
@@ -477,8 +477,8 @@ class BackupEngine(
                             afterPhoneOriginKey = item.phoneKey
                             afterPhoneOriginRaw = item.rawPhone
                             compactPhoneOriginsWritten++
-                        reportProgress()
                         }
+                        reportProgress()
                         requireBackupExportPermission()
                     }
 
