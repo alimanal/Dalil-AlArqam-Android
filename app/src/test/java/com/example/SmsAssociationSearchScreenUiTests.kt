@@ -44,6 +44,7 @@ class SmsAssociationSearchScreenUiTests {
                     onSearch = {},
                     onOpenConversation = {},
                     onCloseConversation = {},
+                    onLoadMoreMessages = {},
                     onBack = {}
                 )
             }
