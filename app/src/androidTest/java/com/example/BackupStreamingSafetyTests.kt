@@ -44,7 +44,8 @@ class BackupStreamingSafetyTests {
             .build()
         val ownerPin = "test-owner-pin-9381"
         val recoveryKey = "A1B2-C3D4-E5F6"
-        val rowCount = 12_500
+        // Deliberately leave a one-row tail in each 500-row compact batch so restore must flush parents before FK children.
+        val rowCount = 12_501
         val progress = mutableListOf<Long>()
         var restoredExternalFile: File? = null
         var originalExternalFile: File? = null
