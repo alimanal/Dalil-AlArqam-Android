@@ -440,6 +440,11 @@ class BackupEngine(
                 }
             }
 
+            onProgress(
+                entriesCount + externalBytesWritten + compactPhonesWritten + compactNamesWritten +
+                    compactNameOnlyWritten + compactOriginsWritten + compactPhoneOriginsWritten,
+                totalProgressUnits
+            )
             val manifest = BackupManifest(
                 formatVersion = FORMAT_VERSION,
                 createdAt = System.currentTimeMillis(),
