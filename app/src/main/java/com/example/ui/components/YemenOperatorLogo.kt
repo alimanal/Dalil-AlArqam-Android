@@ -11,13 +11,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.domain.normalization.YemenOperator
+import com.example.R
 
 /**
  * Loads source-controlled operator artwork when available. Operators without
@@ -28,12 +28,15 @@ fun YemenOperatorLogo(
     operator: YemenOperator,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    val drawableId = context.resources.getIdentifier(
-        operator.logoAssetKey,
-        "drawable",
-        context.packageName
-    )
+    val drawableId = when (operator) {
+        YemenOperator.Y_TELECOM -> R.drawable.operator_y
+        YemenOperator.SABAFON -> R.drawable.operator_sabafon
+        YemenOperator.YOU -> R.drawable.operator_you
+        YemenOperator.YEMEN_MOBILE -> R.drawable.operator_yemen_mobile
+        YemenOperator.PUBLIC_TELECOM_FIXED -> R.drawable.operator_ptc
+        YemenOperator.THURAYA -> R.drawable.operator_thuraya
+        YemenOperator.TELEYEMEN_4G, YemenOperator.UNKNOWN -> 0
+    }
     Surface(
         modifier = modifier
             .size(34.dp)
