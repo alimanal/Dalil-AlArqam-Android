@@ -5,8 +5,10 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performClick
+import com.example.domain.search.SearchResponse
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SearchScreenMode
 import com.example.ui.theme.DaleelTheme
@@ -95,4 +97,32 @@ class SearchScreenUiTests {
         composeRule.onNodeWithContentDescription("مسح البحث").performClick()
         assertEquals("The clear action must reset the controlled query.", "", query.value)
     }
+    @Test
+    fun resultCountIsReadOnlyAndDoesNotExposeAnEmptyClickAction() {
+        val response = SearchResponse(
+            query = "محمد",
+            isPhoneQuery = false,
+            individualResults = emptyList(),
+            groupedByPhone = emptyList(),
+            elapsedMillis = 3L
+        )
+        composeRule.setContent {
+            DaleelTheme {
+                SearchScreen(
+                    query = "محمد",
+                    response = response,
+                    isSearching = false,
+                    onQueryChange = {},
+                    onInspectPhone = { _, _ -> },
+                    onNavigateToImport = null,
+                    mode = SearchScreenMode.NAME
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("0 نتيجة")
+            .assertExists()
+            .assertHasNoClickAction()
+    }
+
 }
