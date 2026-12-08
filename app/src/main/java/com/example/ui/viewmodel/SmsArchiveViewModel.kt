@@ -1,5 +1,6 @@
 package com.example.ui.viewmodel
 
+import androidx.core.content.edit
 import android.app.Application
 import android.net.Uri
 import android.content.Intent
@@ -514,25 +515,25 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     fun setExcludeKnownCarriers(value: Boolean) {
         _state.update { it.copy(excludeKnownCarriers = value) }
         app.getSharedPreferences(FILTER_PREFS, android.content.Context.MODE_PRIVATE)
-            .edit().putBoolean(KEY_EXCLUDE_CARRIERS, value).apply()
+            .edit { putBoolean(KEY_EXCLUDE_CARRIERS, value) }
     }
 
     fun setExcludeAdvertisements(value: Boolean) {
         _state.update { it.copy(excludeAdvertisements = value) }
         app.getSharedPreferences(FILTER_PREFS, android.content.Context.MODE_PRIVATE)
-            .edit().putBoolean(KEY_EXCLUDE_ADVERTISEMENTS, value).apply()
+            .edit { putBoolean(KEY_EXCLUDE_ADVERTISEMENTS, value) }
     }
 
     fun setAllowedSendersText(value: String) {
         _state.update { it.copy(allowedSendersText = value) }
         app.getSharedPreferences(FILTER_PREFS, android.content.Context.MODE_PRIVATE)
-            .edit().putString(KEY_ALLOWED_SENDERS, value).apply()
+            .edit { putString(KEY_ALLOWED_SENDERS, value) }
     }
 
     fun setAllowedPhrasesText(value: String) {
         _state.update { it.copy(allowedPhrasesText = value) }
         app.getSharedPreferences(FILTER_PREFS, android.content.Context.MODE_PRIVATE)
-            .edit().putString(KEY_ALLOWED_PHRASES, value).apply()
+            .edit { putString(KEY_ALLOWED_PHRASES, value) }
     }
 
     private fun splitFilterList(value: String): List<String> =
