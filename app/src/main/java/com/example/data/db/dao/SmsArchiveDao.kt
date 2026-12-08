@@ -62,6 +62,24 @@ interface SmsArchiveDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertArchive(archive: SmsArchiveEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun restoreArchives(items: List<SmsArchiveEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun restoreArchiveFiles(items: List<SmsArchiveFileEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun restoreMessages(items: List<SmsMessageEntity>)
+
+    @Query("DELETE FROM sms_messages")
+    suspend fun deleteAllMessages()
+
+    @Query("DELETE FROM sms_archive_files")
+    suspend fun deleteAllArchiveFiles()
+
+    @Query("DELETE FROM sms_archives")
+    suspend fun deleteAllArchives()
+
     @Query("UPDATE sms_archives SET ownerName = :ownerName, ownerPhone = :ownerPhone, updatedAt = :updatedAt WHERE id = :archiveId")
     suspend fun updateArchiveOwnerIdentity(archiveId: Long, ownerName: String?, ownerPhone: String?, updatedAt: Long)
 
