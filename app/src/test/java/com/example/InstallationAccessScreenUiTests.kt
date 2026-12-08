@@ -64,6 +64,10 @@ class InstallationAccessScreenUiTests {
 
         composeRule.onNodeWithTag("installation_password_input").performTextInput("0000")
         composeRule.onNodeWithTag("installation_login_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithText("كلمة المرور غير صحيحة.").fetchSemanticsNodes().isNotEmpty()
+        }
 
         composeRule.onNodeWithText("كلمة المرور غير صحيحة.").assertIsDisplayed()
         composeRule.onAllNodesWithText("رمز تفعيل المدير غير صحيح.").assertCountEquals(0)
