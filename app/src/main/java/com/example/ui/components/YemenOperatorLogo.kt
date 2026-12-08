@@ -48,6 +48,7 @@ fun YemenOperatorLogo(
     Surface(
         modifier = modifier
             .size(width = 58.dp, height = 42.dp)
+            .testTag("operator_logo_asset_${operator.name}")
             .semantics(mergeDescendants = true) {
                 contentDescription = operator.arabicName
             },
@@ -60,8 +61,7 @@ fun YemenOperatorLogo(
             Image(
                 painter = painterResource(logoResource),
                 contentDescription = null,
-                modifier = Modifier.fillMaxSize().padding(3.dp)
-                    .testTag("operator_logo_asset_${operator.name}"),
+                modifier = Modifier.fillMaxSize().padding(3.dp),
                 contentScale = ContentScale.Fit
             )
         } else {
