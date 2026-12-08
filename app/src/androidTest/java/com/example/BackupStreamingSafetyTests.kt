@@ -103,6 +103,19 @@ class BackupStreamingSafetyTests {
                         condensedName = "اسمدليلمضغوط$index",
                         createdAt = System.currentTimeMillis()
                     )
+                }.toMutableList()
+                if (start == 0) {
+                    compactBatch += InternalDirectoryImportRow(
+                        phoneKey = "",
+                        rawPhone = "",
+                        nationalDigits = "",
+                        countryCode = "",
+                        isValid = false,
+                        rawName = "اسم بلا رقم مستورد",
+                        normalizedName = "اسم بلا رقم مستورد",
+                        condensedName = "اسملارقممستورد",
+                        createdAt = System.currentTimeMillis()
+                    )
                 }
                 database.internalDirectoryDao().insertImportBatch(sourceId, compactBatch)
             }
@@ -146,7 +159,7 @@ class BackupStreamingSafetyTests {
             )
 
             val engine = BackupEngine(database, filesDir = context.filesDir)
-            val expectedProgressTotal = rowCount.toLong() + (rowCount.toLong() * 4L) + externalFile.length() + 1L
+            val expectedProgressTotal = rowCount.toLong() + (rowCount.toLong() * 4L) + externalFile.length() + 2L
             val deferredOutput = DeferredCountingOutputStream { FileOutputStream(backupFile) }
             val manifest = deferredOutput.use { output ->
                 engine.createEncryptedBackup(
@@ -162,6 +175,7 @@ class BackupStreamingSafetyTests {
             assertEquals("Backup must preserve each external SQLite logical mapping.", 1L, manifest.externalSqliteMappingsCount)
             assertEquals("Backup must include all compact phone keys.", rowCount.toLong(), manifest.compactPhonesCount)
             assertEquals("Backup must include all compact names.", rowCount.toLong(), manifest.compactNamesCount)
+            assertEquals("Backup must preserve names without phone numbers.", 1L, manifest.compactNameOnlyCount)
             assertEquals("Backup must include every compact name/source relation.", rowCount.toLong(), manifest.compactOriginsCount)
             assertEquals("Backup must include every compact phone/source relation.", rowCount.toLong(), manifest.compactPhoneOriginsCount)
             assertEquals("Backup must include exact external SQLite bytes.", externalFile.length(), manifest.externalSqliteBytes)
@@ -217,6 +231,7 @@ class BackupStreamingSafetyTests {
             assertEquals("Restore must not collapse distinct source records.", rowCount.toLong(), distinctPhones)
             assertEquals("Restore must publish compact phones.", rowCount.toLong(), database.internalDirectoryDao().countPhones())
             assertEquals("Restore must publish compact names.", rowCount.toLong(), database.internalDirectoryDao().countNames())
+            assertEquals("Restore must publish names without phone numbers.", 1L, database.internalDirectoryDao().countNameOnly())
             assertEquals("Restore must publish compact name/source links.", rowCount.toLong(), database.internalDirectoryDao().countOrigins())
             assertEquals("Restore must publish compact phone/source links.", rowCount.toLong(), database.internalDirectoryDao().countPhoneOrigins())
             val restoredPhoneSearch = database.internalDirectoryDao()
@@ -229,6 +244,11 @@ class BackupStreamingSafetyTests {
             assertTrue(
                 "Restored compact name FTS index must return imported names.",
                 restoredNameSearch.any { it.rawName == "اسم دليل مضغوط 0" }
+            )
+            val restoredNameOnlySearch = database.internalDirectoryDao().searchNameOnlyHitsFts("بلا", 10)
+            assertTrue(
+                "Restored name-only FTS index must return names without phone numbers.",
+                restoredNameOnlySearch.any { it.rawName == "اسم بلا رقم مستورد" }
             )
         } finally {
             database.close()
