@@ -23,6 +23,7 @@ import com.example.ui.screens.SecuritySettingsScreen
 import com.example.ui.screens.ManageSourcesScreen
 import com.example.ui.theme.DaleelTheme
 import com.example.ui.viewmodel.BackupUiState
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -165,7 +166,7 @@ class PhaseDScreenUiTests {
 
         composeRule.onNodeWithTag("export_backup_button").performClick()
         composeRule.onNodeWithText("أدخل رمز المالك (4 أرقام) ومفتاح الاسترداد أولاً").assertIsDisplayed()
-        assert(verifyCalls == 0)
+        assertEquals(0, verifyCalls)
     }
 
     @Test
@@ -193,7 +194,7 @@ class PhaseDScreenUiTests {
         composeRule.onNodeWithTag("export_backup_button").performClick()
 
         composeRule.onNodeWithText("رمز المالك غير صحيح. المتبقي: 2").assertIsDisplayed()
-        assert(verifyCalls == 1)
+        assertEquals(1, verifyCalls)
     }
 
     @Test
