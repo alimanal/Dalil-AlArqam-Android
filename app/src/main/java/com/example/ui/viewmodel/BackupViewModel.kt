@@ -122,7 +122,11 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
             when (info.state) {
                 WorkInfo.State.SUCCEEDED -> {
                     outputUriFromWorkInfo(info)?.let(::releaseExportUriPermission)
+                    val backupType = info.outputData.getString(BackupExportWorker.KEY_RESULT_BACKUP_TYPE) ?: "DIRECTORY"
                     val count = info.outputData.getLong(BackupExportWorker.KEY_RESULT_ENTRIES, 0L)
+                    val smsArchives = info.outputData.getLong(BackupExportWorker.KEY_RESULT_SMS_ARCHIVES, 0L)
+                    val smsFiles = info.outputData.getLong(BackupExportWorker.KEY_RESULT_SMS_FILES, 0L)
+                    val smsMessages = info.outputData.getLong(BackupExportWorker.KEY_RESULT_SMS_MESSAGES, 0L)
                     val bytes = info.outputData.getLong(BackupExportWorker.KEY_RESULT_BACKUP_BYTES, 0L)
                     val formattedSize = Formatter.formatShortFileSize(app, bytes)
                     val sqliteSources = info.outputData.getLong(BackupExportWorker.KEY_RESULT_SQLITE_SOURCES, 0L)
@@ -134,7 +138,13 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     _uiState.value = current.copy(
                         isWorking = false,
-                        message = "تم إنشاء النسخة الاحتياطية المشفرة وحفظها بنجاح (" + count + " سجل" + sqliteSummary + "، حجم الملف " + formattedSize + ").",
+                        message = if (backupType == "SMS_ARCHIVES") {
+                            "تم إنشاء نسخة أرشيف الرسائل المشفرة بنجاح (" + smsArchives + " أرشيف، " +
+                                smsFiles + " ملف، " + smsMessages + " رسالة، حجم الملف " + formattedSize + ")."
+                        } else {
+                            "تم إنشاء نسخة دليل الأرقام المشفرة وحفظها بنجاح (" + count + " سجل" +
+                                sqliteSummary + "، حجم الملف " + formattedSize + ")."
+                        },
                         error = null,
                         exportProgressDone = count,
                         exportProgressTotal = count,
@@ -186,7 +196,7 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
     }
 
 
-    fun exportEncryptedBackup(uri: Uri, ownerPin: String, recoveryKey: String) {
+    fun exportEncryptedBackup(uri: Uri, ownerPin: String, recoveryKey: String, backupType: String = "DIRECTORY") {
         if (!userAccounts.isAllowed(com.example.security.OwnerPermission.BACKUP_EXPORT)) {
             runCatching { app.contentResolver.delete(uri, null, null) }
             return
@@ -229,7 +239,8 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                     .setInputData(
                         workDataOf(
                             BackupExportWorker.KEY_OUTPUT_URI to uri.toString(),
-                            BackupExportWorker.KEY_SECRET_ID to secretHandle
+                            BackupExportWorker.KEY_SECRET_ID to secretHandle,
+                            BackupExportWorker.KEY_BACKUP_TYPE to backupType
                         )
                     )
                     .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
