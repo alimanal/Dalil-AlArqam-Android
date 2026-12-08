@@ -196,6 +196,22 @@ interface InternalDirectoryDao {
     @Query("SELECT COUNT(*) FROM internal_directory_name_only")
     fun observeCompactNameOnlyCount(): kotlinx.coroutines.flow.Flow<Int>
 
+    // Stable keyset export APIs used by encrypted backup; each page is bounded.
+    @Query("SELECT * FROM internal_directory_phones WHERE phoneKey > :afterKey ORDER BY phoneKey LIMIT :limit")
+    suspend fun exportPhonesAfter(afterKey: String, limit: Int): List<InternalDirectoryPhoneEntity>
+
+    @Query("SELECT * FROM internal_directory_names WHERE id > :afterId ORDER BY id LIMIT :limit")
+    suspend fun exportNamesAfter(afterId: Long, limit: Int): List<InternalDirectoryNameEntity>
+
+    @Query("SELECT * FROM internal_directory_name_only WHERE id > :afterId ORDER BY id LIMIT :limit")
+    suspend fun exportNameOnlyAfter(afterId: Long, limit: Int): List<InternalDirectoryNameOnlyEntity>
+
+    @Query("SELECT * FROM internal_directory_origins WHERE sourceId > :afterSourceId OR (sourceId = :afterSourceId AND nameId > :afterNameId) ORDER BY sourceId, nameId LIMIT :limit")
+    suspend fun exportOriginsAfter(afterSourceId: Long, afterNameId: Long, limit: Int): List<InternalDirectoryOriginEntity>
+
+    @Query("SELECT * FROM internal_directory_phone_origins WHERE sourceId > :afterSourceId OR (sourceId = :afterSourceId AND phoneKey > :afterPhoneKey) OR (sourceId = :afterSourceId AND phoneKey = :afterPhoneKey AND rawPhone > :afterRawPhone) ORDER BY sourceId, phoneKey, rawPhone LIMIT :limit")
+    suspend fun exportPhoneOriginsAfter(afterSourceId: Long, afterPhoneKey: String, afterRawPhone: String, limit: Int): List<InternalDirectoryPhoneOriginEntity>
+
     @Query("SELECT COUNT(*) FROM internal_directory_phones")
     suspend fun countPhones(): Long
 
