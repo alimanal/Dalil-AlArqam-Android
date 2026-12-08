@@ -114,8 +114,9 @@ object CallerOverlayManager {
 
             val directionBadge = TextView(appCtx).apply {
                 val dir = if (isOutgoing) "مكالمة صادرة" else "مكالمة واردة"
-                val sim = result.simLabel?.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
-                text = "دليل الأرقام • $dir$sim"
+                val sim = result.simLabel?.takeIf { it.isNotBlank() }
+                    ?.let { appCtx.getString(R.string.caller_overlay_sim_label, it) }.orEmpty()
+                text = appCtx.getString(R.string.caller_overlay_header, dir, sim)
                 setTextColor(Color.parseColor("#FFE6C77A"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 setTypeface(null, Typeface.BOLD)
@@ -208,7 +209,11 @@ object CallerOverlayManager {
                     YemenLineType.UNKNOWN -> ""
                 }
                 val operatorText = TextView(appCtx).apply {
-                    text = "${operatorIdentity.operator.arabicName} • $typeLabel • حسب بادئة الرقم"
+                    text = appCtx.getString(
+                        R.string.caller_overlay_operator,
+                        operatorIdentity.operator.arabicName,
+                        typeLabel
+                    )
                     setTextColor(Color.parseColor("#FFE6C77A"))
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                     setTypeface(null, Typeface.BOLD)
@@ -240,7 +245,12 @@ object CallerOverlayManager {
 
                 result.namesByFrequency.forEachIndexed { idx, nf ->
                     val itemView = TextView(appCtx).apply {
-                        text = "${idx + 1}. ${nf.rawName} (${nf.occurrenceCount} مرة)"
+                        text = appCtx.getString(
+                            R.string.caller_overlay_alternative_name,
+                            idx + 1,
+                            nf.rawName,
+                            nf.occurrenceCount
+                        )
                         setTextColor(Color.WHITE)
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                         setPadding(0, dp(3), 0, dp(3))
@@ -250,7 +260,7 @@ object CallerOverlayManager {
                 expandedScroll.addView(namesListLayout)
 
                 val toggleBtn = TextView(appCtx).apply {
-                    text = "عرض جميع الأسماء البديلة (+$othersCount أخرى) ▼"
+                    text = appCtx.getString(R.string.caller_overlay_show_alternatives, othersCount)
                     setTextColor(Color.parseColor("#FFE6C77A"))
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                     setTypeface(null, Typeface.BOLD)
@@ -258,10 +268,10 @@ object CallerOverlayManager {
                     setOnClickListener {
                         if (expandedScroll.visibility == View.GONE) {
                             expandedScroll.visibility = View.VISIBLE
-                            text = "إخفاء الأسماء البديلة ▲"
+                            text = appCtx.getString(R.string.caller_overlay_hide_alternatives)
                         } else {
                             expandedScroll.visibility = View.GONE
-                            text = "عرض جميع الأسماء البديلة (+$othersCount أخرى) ▼"
+                            text = appCtx.getString(R.string.caller_overlay_show_alternatives, othersCount)
                         }
                         runCatching { wm.updateViewLayout(container, params) }
                     }
