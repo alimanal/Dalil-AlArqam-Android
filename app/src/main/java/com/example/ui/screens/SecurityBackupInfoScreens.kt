@@ -337,11 +337,13 @@ fun BackupRestoreScreen(
                             Text("عدد الأرقام المضغوطة: ${m.compactPhonesCount}")
                             Text("عدد الأسماء المضغوطة: ${m.compactNamesCount}")
                         }
-                        Text("عدد المصادر: ${m.sourcesCount}")
-                        Text("عدد التصنيفات: ${m.categoriesCount}")
-                        Text("عدد الاستثناءات: ${m.exceptionsCount}")
-                        Text("قواعد SQLite الخارجية المرفقة: ${m.externalSqliteSourcesCount}")
-                        Text("الحجم الإجمالي لقواعد SQLite: ${Formatter.formatShortFileSize(context, m.externalSqliteBytes)}")
+                        if (m.backupType == "DIRECTORY") {
+                            Text("عدد المصادر: ${m.sourcesCount}")
+                            Text("عدد التصنيفات: ${m.categoriesCount}")
+                            Text("عدد الاستثناءات: ${m.exceptionsCount}")
+                            Text("قواعد SQLite الخارجية المرفقة: ${m.externalSqliteSourcesCount}")
+                            Text("الحجم الإجمالي لقواعد SQLite: ${Formatter.formatShortFileSize(context, m.externalSqliteBytes)}")
+                        }
                         Text("بصمة SHA-256: ${m.payloadSha256Hex.take(16)}...", style = MaterialTheme.typography.labelSmall)
 
                         Text(
