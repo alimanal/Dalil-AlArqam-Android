@@ -239,6 +239,26 @@ fun HomeDashboardScreen(
                     )
                 }
                 Card(
+                    onClick = { onNavigate(AppRoute.SmsAssociationSearch) },
+                    modifier = Modifier.fillMaxWidth().testTag("home_sms_association_search"),
+                    shape = RoundedCornerShape(17.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(11.dp)
+                    ) {
+                        Icon(Icons.Filled.Search, null, tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(8.dp).size(22.dp))
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("البحث عن ارتباطات الرقم", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("ابحث في جميع الأرشيفات وملفات التفريغ", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer)
+                        }
+                    }
+                }
+                Card(
                     onClick = { onNavigate(AppRoute.SmsArchives) },
                     modifier = Modifier.fillMaxWidth().testTag("home_sms_archive"),
                     shape = RoundedCornerShape(17.dp),
