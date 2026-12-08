@@ -1,14 +1,20 @@
 package com.example
 
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToNode
+import com.example.security.PinVerificationResult
 import com.example.ui.screens.AppInfoScreen
+import com.example.ui.screens.BackupRestoreScreen
+import com.example.ui.screens.ManageDatabaseScreen
 import com.example.ui.screens.ManageSourcesScreen
 import com.example.ui.theme.DaleelTheme
+import com.example.ui.viewmodel.BackupUiState
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -61,4 +67,69 @@ class PhaseDScreenUiTests {
             "ستظهر هنا جميع ملفات Excel و CSV و VCF وقواعد SQLite مع تفاصيل التتبع لكل مصدر."
         ).assertIsDisplayed()
     }
+
+    @Test
+    fun manageDatabaseScreenShowsEmptyStateAndManualEntryAction() {
+        composeRule.setContent {
+            DaleelTheme {
+                ManageDatabaseScreen(
+                    initialTab = 0,
+                    allEntries = emptyList(),
+                    nameOnlyEntries = emptyList(),
+                    duplicates = emptyList(),
+                    phonesMultiNames = emptyList(),
+                    namesMultiPhones = emptyList(),
+                    categories = emptyList(),
+                    onAddManualEntry = { _, _, _ -> },
+                    onEditEntry = { _, _, _, _ -> },
+                    onDeleteEntry = {},
+                    onInspectPhone = { _, _ -> }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("manage_database_screen").assertIsDisplayed()
+        composeRule.onNodeWithText("إدارة سجلات الدليل").assertIsDisplayed()
+        composeRule.onNodeWithText("لا توجد سجلات بعد").assertIsDisplayed()
+        composeRule.onNodeWithTag("add_manual_entry_fab").assertIsDisplayed()
+    }
+
+    @Test
+    fun backupActionsRespectManagerAndOrdinaryUserRoles() {
+        composeRule.setContent {
+            DaleelTheme {
+                BackupRestoreScreen(
+                    state = BackupUiState(),
+                    isOwner = true,
+                    onVerifyPin = { PinVerificationResult.NotConfigured },
+                    onExportBackup = { _, _, _ -> },
+                    onInspectBackup = { _, _, _ -> },
+                    onConfirmRestore = {},
+                    onCancelRestore = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("backup_restore_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("export_backup_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("restore_backup_button").assertIsDisplayed()
+
+        composeRule.setContent {
+            DaleelTheme {
+                BackupRestoreScreen(
+                    state = BackupUiState(),
+                    isOwner = false,
+                    onVerifyPin = { PinVerificationResult.NotConfigured },
+                    onExportBackup = { _, _, _ -> },
+                    onInspectBackup = { _, _, _ -> },
+                    onConfirmRestore = {},
+                    onCancelRestore = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("restore_backup_button").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("export_backup_button").assertCountEquals(0)
+    }
+
 }
