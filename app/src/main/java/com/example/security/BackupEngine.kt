@@ -9,6 +9,11 @@ import com.example.data.db.entity.DirectoryEntryEntity
 import com.example.data.db.entity.ExternalSqliteSourceEntity
 import com.example.data.db.entity.ExceptionNumberEntity
 import com.example.data.db.entity.ImportSourceEntity
+import com.example.data.db.entity.InternalDirectoryPhoneEntity
+import com.example.data.db.entity.InternalDirectoryNameEntity
+import com.example.data.db.entity.InternalDirectoryNameOnlyEntity
+import com.example.data.db.entity.InternalDirectoryOriginEntity
+import com.example.data.db.entity.InternalDirectoryPhoneOriginEntity
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.Serializable
@@ -52,7 +57,12 @@ data class BackupManifest(
     val exceptionsCount: Long,
     val payloadSha256Hex: String,
     val externalSqliteSourcesCount: Long = 0L,
-    val externalSqliteBytes: Long = 0L
+    val externalSqliteBytes: Long = 0L,
+    val compactPhonesCount: Long = 0L,
+    val compactNamesCount: Long = 0L,
+    val compactNameOnlyCount: Long = 0L,
+    val compactOriginsCount: Long = 0L,
+    val compactPhoneOriginsCount: Long = 0L
 )
 
 @Serializable
@@ -160,6 +170,17 @@ data class StagedExternalSqliteSource(
     val metadata: BackupExternalSqliteSourceDto,
     val file: File
 )
+
+@Serializable
+data class BackupCompactPhoneDto(val phoneKey: String, val rawPhone: String, val nationalDigits: String, val countryCode: String, val isValid: Boolean, val createdAt: Long)
+@Serializable
+data class BackupCompactNameDto(val id: Long, val phoneKey: String, val rawName: String, val normalizedName: String, val condensedName: String)
+@Serializable
+data class BackupCompactNameOnlyDto(val id: Long, val sourceId: Long, val rawName: String, val normalizedName: String, val condensedName: String)
+@Serializable
+data class BackupCompactOriginDto(val sourceId: Long, val nameId: Long)
+@Serializable
+data class BackupCompactPhoneOriginDto(val sourceId: Long, val phoneKey: String, val rawPhone: String)
 
 @Serializable
 data class BackupPayload(
