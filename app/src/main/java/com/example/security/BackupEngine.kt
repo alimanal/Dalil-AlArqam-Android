@@ -7,6 +7,7 @@ import com.example.data.db.DaleelDatabase
 import com.example.data.db.entity.CategoryEntity
 import com.example.data.db.entity.DirectoryEntryEntity
 import com.example.data.db.entity.ExternalSqliteSourceEntity
+import com.example.data.db.entity.ExternalSqliteMappingEntity
 import com.example.data.db.entity.ExceptionNumberEntity
 import com.example.data.db.entity.ImportSourceEntity
 import com.example.data.db.entity.InternalDirectoryPhoneEntity
@@ -60,6 +61,7 @@ data class BackupManifest(
     val exceptionsCount: Long,
     val payloadSha256Hex: String,
     val externalSqliteSourcesCount: Long = 0L,
+    val externalSqliteMappingsCount: Long = 0L,
     val externalSqliteBytes: Long = 0L,
     val compactPhonesCount: Long = 0L,
     val compactNamesCount: Long = 0L,
@@ -164,6 +166,25 @@ data class BackupExternalSqliteSourceDto(
     val lastError: String?,
     val createdAt: Long,
     val lastVerifiedAt: Long?
+)
+
+@Serializable
+data class BackupExternalSqliteMappingDto(
+    val id: Long,
+    val sourceId: Long,
+    val mappingKey: String,
+    val joinMode: String,
+    val namesTable: String,
+    val nameColumn: String,
+    val namesJoinKeyColumn: String?,
+    val phonesTable: String?,
+    val phoneColumnsJson: String,
+    val phonesJoinKeyColumn: String?,
+    val bridgeTable: String?,
+    val bridgeToNamesColumn: String?,
+    val bridgeToPhonesColumn: String?,
+    val enabled: Boolean,
+    val createdAt: Long
 )
 
 @Serializable
@@ -275,6 +296,10 @@ class BackupEngine(
                 )
             }
             val externalSources = database.externalSqliteSourceDao().getAll()
+            val externalMappingsBySource = externalSources.associate { source ->
+                source.id to database.externalSqliteMappingDao().getForSource(source.id).map { it.toBackupDto() }
+            }
+            val totalExternalMappings = externalMappingsBySource.values.sumOf { it.size.toLong() }
             val totalExternalBytes = externalSources.fold(0L) { total, source ->
                 Math.addExact(total, source.fileSizeBytes)
             }
@@ -288,9 +313,13 @@ class BackupEngine(
             val compactPhoneOriginsTotal = compactDao.countPhoneOrigins()
             val compactTotal = compactPhonesTotal + compactNamesTotal + compactNameOnlyTotal +
                 compactOriginsTotal + compactPhoneOriginsTotal
-            val totalProgressUnits = Math.addExact(Math.addExact(totalEntries, totalExternalBytes), compactTotal)
+            val totalProgressUnits = Math.addExact(
+                Math.addExact(Math.addExact(totalEntries, totalExternalBytes), compactTotal),
+                totalExternalMappings
+            )
             var entriesCount = 0L
             var externalBytesWritten = 0L
+            var externalMappingsWritten = 0L
             var compactPhonesWritten = 0L
             var compactNamesWritten = 0L
             var compactNameOnlyWritten = 0L
@@ -357,6 +386,14 @@ class BackupEngine(
                         check(digestForSource.digest().toHex().equals(source.contentHash, ignoreCase = true)) {
                             "بصمة قاعدة SQLite الخارجية لا تطابق محتوى الملف: ${source.displayName}"
                         }
+                        externalMappingsBySource[source.id].orEmpty().forEach { mapping ->
+                            writeRecord(writer, RECORD_EXTERNAL_MAPPING, json.encodeToString(mapping))
+                            externalMappingsWritten++
+                        }
+                        onProgress(entriesCount + externalBytesWritten + externalMappingsWritten, totalProgressUnits)
+                    }
+                    check(externalMappingsWritten == totalExternalMappings) {
+                        "لم تُحفظ جميع إعدادات ربط قواعد SQLite الخارجية."
                     }
                     check(externalBytesWritten == totalExternalBytes) {
                         "لم تُقرأ جميع بايتات قواعد SQLite الخارجية أثناء إنشاء النسخة."
@@ -455,7 +492,7 @@ class BackupEngine(
             }
 
             onProgress(
-                entriesCount + externalBytesWritten + compactPhonesWritten + compactNamesWritten +
+                entriesCount + externalBytesWritten + externalMappingsWritten + compactPhonesWritten + compactNamesWritten +
                     compactNameOnlyWritten + compactOriginsWritten + compactPhoneOriginsWritten,
                 totalProgressUnits
             )
@@ -468,6 +505,7 @@ class BackupEngine(
                 exceptionsCount = exceptions.size.toLong(),
                 payloadSha256Hex = digest.digest().toHex(),
                 externalSqliteSourcesCount = externalSources.size.toLong(),
+                externalSqliteMappingsCount = externalMappingsWritten,
                 externalSqliteBytes = externalBytesWritten,
                 compactPhonesCount = compactPhonesWritten,
                 compactNamesCount = compactNamesWritten,
@@ -800,7 +838,9 @@ class BackupEngine(
         var smsFiles = 0L
         var smsMessages = 0L
         var externalSourceCount = 0L
+        var externalMappingCount = 0L
         var externalBytes = 0L
+        val seenExternalMappingIds = HashSet<Long>()
         val stagedExternalSources = mutableListOf<StagedExternalSqliteSource>()
         val seenExternalIds = HashSet<Long>()
         var currentExternalMetadata: BackupExternalSqliteSourceDto? = null
@@ -895,6 +935,18 @@ class BackupEngine(
                         else -> {
                             finishExternalSource()
                             when (line[0]) {
+                                RECORD_EXTERNAL_MAPPING -> {
+                                    require(manifest.formatVersion >= EXTERNAL_SQLITE_MAPPINGS_FORMAT_VERSION) {
+                                        "إصدار النسخة لا يدعم إعدادات ربط قواعد SQLite الخارجية"
+                                    }
+                                    val mapping = json.decodeFromString<BackupExternalSqliteMappingDto>(recordJson)
+                                    require(mapping.id > 0L && mapping.mappingKey.isNotBlank() &&
+                                        mapping.namesTable.isNotBlank() && mapping.nameColumn.isNotBlank() &&
+                                        seenExternalIds.contains(mapping.sourceId) && seenExternalMappingIds.add(mapping.id)) {
+                                        "إعداد ربط SQLite مكرر أو غير مكتمل أو يشير إلى مصدر غير موجود"
+                                    }
+                                    externalMappingCount++
+                                }
                                 RECORD_SOURCE -> { json.decodeFromString<BackupSourceDto>(recordJson); sources++ }
                                 RECORD_CATEGORY -> { json.decodeFromString<BackupCategoryDto>(recordJson); categories++ }
                                 RECORD_ENTRY -> { json.decodeFromString<BackupEntryDto>(recordJson); entries++ }
@@ -930,13 +982,16 @@ class BackupEngine(
                 require(sources == 0L && categories == 0L && entries == 0L && exceptions == 0L &&
                     compactPhones == 0L && compactNames == 0L && compactNameOnly == 0L &&
                     compactOrigins == 0L && compactPhoneOrigins == 0L && externalSourceCount == 0L &&
-                    externalBytes == 0L) { "نسخة الرسائل تحتوي على بيانات من نوع آخر" }
+                    externalMappingCount == 0L && externalBytes == 0L) { "نسخة الرسائل تحتوي على بيانات من نوع آخر" }
             } else {
                 require(manifest.backupType == BACKUP_TYPE_DIRECTORY && smsArchives == 0L &&
                     smsFiles == 0L && smsMessages == 0L) { "نوع النسخة الاحتياطية غير متوافق مع محتواها" }
             }
             require(externalSourceCount == manifest.externalSqliteSourcesCount) {
                 "عدد قواعد SQLite الخارجية لا يطابق بيان النسخة"
+            }
+            require(externalMappingCount == manifest.externalSqliteMappingsCount) {
+                "عدد إعدادات ربط قواعد SQLite الخارجية لا يطابق بيان النسخة"
             }
             require(externalBytes == manifest.externalSqliteBytes) {
                 "الحجم الإجمالي لقواعد SQLite الخارجية لا يطابق بيان النسخة"
@@ -1115,7 +1170,9 @@ class BackupEngine(
         var compactNameOnlyRestored = 0L
         var compactOriginsRestored = 0L
         var compactPhoneOriginsRestored = 0L
+        var externalMappingsRestored = 0L
         val restoreExternalSources = preview.manifest.formatVersion >= EXTERNAL_SQLITE_FORMAT_VERSION
+        val externalSourceIdMap = HashMap<Long, Long>()
         var previousExternalSources: List<ExternalSqliteSourceEntity> = emptyList()
         val installedExternalFiles = mutableListOf<Pair<File, File>>()
         try {
@@ -1156,6 +1213,7 @@ class BackupEngine(
                     check(insertedId >= 0L) {
                         "تعذر تسجيل قاعدة SQLite المستعادة: ${staged.metadata.displayName}"
                     }
+                    externalSourceIdMap[staged.metadata.id] = insertedId
                 }
             }
             val sourceIdMap = HashMap<Long, Long>()
@@ -1266,6 +1324,16 @@ class BackupEngine(
                             }
                         }
                         RECORD_EXTERNAL_SOURCE, RECORD_EXTERNAL_CHUNK -> Unit
+                        RECORD_EXTERNAL_MAPPING -> {
+                            require(restoreExternalSources) {
+                                "تحتوي النسخة على إعدادات ربط SQLite دون مرفقات قواعدها"
+                            }
+                            val item = json.decodeFromString<BackupExternalSqliteMappingDto>(recordJson)
+                            val mappedSourceId = externalSourceIdMap[item.sourceId]
+                                ?: throw IllegalArgumentException("إعداد ربط يشير إلى قاعدة SQLite غير مستعادة")
+                            database.externalSqliteMappingDao().put(item.toEntity(mappedSourceId))
+                            externalMappingsRestored++
+                        }
                         else -> throw IllegalArgumentException("نوع سجل غير معروف أثناء الاستعادة")
                     }
                 }
@@ -1309,6 +1377,9 @@ class BackupEngine(
             require(compactNameOnlyRestored == preview.manifest.compactNameOnlyCount) { "لم تستعد جميع الأسماء دون أرقام" }
             require(compactOriginsRestored == preview.manifest.compactOriginsCount) { "لم تستعد جميع روابط مصادر الأسماء" }
             require(compactPhoneOriginsRestored == preview.manifest.compactPhoneOriginsCount) { "لم تستعد جميع روابط مصادر الأرقام" }
+            require(externalMappingsRestored == preview.manifest.externalSqliteMappingsCount) {
+                "لم تستعد جميع إعدادات ربط قواعد SQLite الخارجية"
+            }
             requireBackupRestorePermission()
             }
         } catch (error: Throwable) {
@@ -1406,6 +1477,30 @@ class BackupEngine(
         require(payload.entries.size.toLong() == manifest.entriesCount) { "عدد السجلات لا يطابق بيان النسخة" }
         require(payload.exceptions.size.toLong() == manifest.exceptionsCount) { "عدد الاستثناءات لا يطابق بيان النسخة" }
     }
+
+    private fun ExternalSqliteMappingEntity.toBackupDto() = BackupExternalSqliteMappingDto(
+        id, sourceId, mappingKey, joinMode, namesTable, nameColumn, namesJoinKeyColumn,
+        phonesTable, phoneColumnsJson, phonesJoinKeyColumn, bridgeTable,
+        bridgeToNamesColumn, bridgeToPhonesColumn, enabled, createdAt
+    )
+
+    private fun BackupExternalSqliteMappingDto.toEntity(mappedSourceId: Long) = ExternalSqliteMappingEntity(
+        id = id,
+        sourceId = mappedSourceId,
+        mappingKey = mappingKey,
+        joinMode = joinMode,
+        namesTable = namesTable,
+        nameColumn = nameColumn,
+        namesJoinKeyColumn = namesJoinKeyColumn,
+        phonesTable = phonesTable,
+        phoneColumnsJson = phoneColumnsJson,
+        phonesJoinKeyColumn = phonesJoinKeyColumn,
+        bridgeTable = bridgeTable,
+        bridgeToNamesColumn = bridgeToNamesColumn,
+        bridgeToPhonesColumn = bridgeToPhonesColumn,
+        enabled = enabled,
+        createdAt = createdAt
+    )
 
     private fun ExternalSqliteSourceEntity.toBackupDto() = BackupExternalSqliteSourceDto(
         id = id,
@@ -1602,8 +1697,9 @@ class BackupEngine(
     companion object {
         private val MAGIC_HEADER = "DALEELBK1".toByteArray(Charsets.US_ASCII)
         private const val LEGACY_FORMAT_VERSION = 1
-        private const val FORMAT_VERSION = 4
+        private const val FORMAT_VERSION = 5
         private const val EXTERNAL_SQLITE_FORMAT_VERSION = 3
+        private const val EXTERNAL_SQLITE_MAPPINGS_FORMAT_VERSION = 5
         private const val AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding"
         private const val GCM_IV_BYTES = 12
         private const val GCM_TAG_BITS = 128
@@ -1624,6 +1720,7 @@ class BackupEngine(
         private const val RECORD_EXCEPTION = 'X'
         private const val RECORD_EXTERNAL_SOURCE = 'D'
         private const val RECORD_EXTERNAL_CHUNK = 'B'
+        private const val RECORD_EXTERNAL_MAPPING = 'G'
         private const val RECORD_COMPACT_PHONE = 'P'
         private const val RECORD_COMPACT_NAME = 'N'
         private const val RECORD_COMPACT_NAME_ONLY = 'L'
