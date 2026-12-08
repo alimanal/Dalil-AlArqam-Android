@@ -135,6 +135,7 @@ class PhaseDScreenUiTests {
                     isOwner = false,
                     onVerifyPin = { PinVerificationResult.NotConfigured },
                     onExportBackup = { _, _, _ -> },
+                    onExportSmsBackup = { _, _, _ -> },
                     onInspectBackup = { _, _, _ -> },
                     onConfirmRestore = {},
                     onCancelRestore = {}
@@ -165,6 +166,7 @@ class PhaseDScreenUiTests {
                         PinVerificationResult.Success
                     },
                     onExportBackup = { _, _, _ -> },
+                    onExportSmsBackup = { _, _, _ -> },
                     onInspectBackup = { _, _, _ -> },
                     onConfirmRestore = {},
                     onCancelRestore = {}
@@ -190,6 +192,7 @@ class PhaseDScreenUiTests {
                         PinVerificationResult.WrongPin(remainingAttempts = 2)
                     },
                     onExportBackup = { _, _, _ -> },
+                    onExportSmsBackup = { _, _, _ -> },
                     onInspectBackup = { _, _, _ -> },
                     onConfirmRestore = {},
                     onCancelRestore = {}
