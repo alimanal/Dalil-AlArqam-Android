@@ -1045,6 +1045,14 @@ class BackupEngine(
                             }
                         }
                         RECORD_SMS_FILE -> {
+                            // Flush the tail of archive metadata before inserting any child file rows.
+                            // Without this, a 1..499-row remainder can still be pending while a full
+                            // file batch reaches SQLite, violating sms_archive_files.archiveId.
+                            if (archiveBatch.isNotEmpty()) {
+                                dao.restoreArchives(archiveBatch.toList())
+                                archivesRestored += archiveBatch.size
+                                archiveBatch.clear()
+                            }
                             fileBatch += json.decodeFromString<BackupSmsArchiveFileDto>(recordJson).toEntity()
                             if (fileBatch.size >= RESTORE_BATCH_SIZE) {
                                 dao.restoreArchiveFiles(fileBatch.toList())
@@ -1053,6 +1061,12 @@ class BackupEngine(
                             }
                         }
                         RECORD_SMS_MESSAGE -> {
+                            // Flush any partial file batch before messages that reference those files.
+                            if (fileBatch.isNotEmpty()) {
+                                dao.restoreArchiveFiles(fileBatch.toList())
+                                filesRestored += fileBatch.size
+                                fileBatch.clear()
+                            }
                             messageBatch += json.decodeFromString<BackupSmsMessageDto>(recordJson).toEntity()
                             if (messageBatch.size >= RESTORE_BATCH_SIZE) {
                                 dao.restoreMessages(messageBatch.toList())
