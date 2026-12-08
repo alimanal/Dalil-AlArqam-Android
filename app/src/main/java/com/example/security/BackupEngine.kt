@@ -575,6 +575,15 @@ class BackupEngine(
         var archivesWritten = 0L
         var filesWritten = 0L
         var messagesWritten = 0L
+        var lastProgressReported = 0L
+        val progressReportInterval = maxOf(1L, total / 200L)
+        fun reportSmsProgress(force: Boolean = false) {
+            val done = archivesWritten + filesWritten + messagesWritten
+            if (force || done == total || done - lastProgressReported >= progressReportInterval) {
+                onProgress(done, total)
+                lastProgressReported = done
+            }
+        }
         try {
             val digest = MessageDigest.getInstance("SHA-256")
             val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
@@ -596,7 +605,7 @@ class BackupEngine(
                             afterId = item.id
                             archivesWritten++
                         }
-                        onProgress(archivesWritten, total)
+                        reportSmsProgress()
                         requireBackupExportPermission()
                     }
                     afterId = 0L
@@ -609,7 +618,7 @@ class BackupEngine(
                             afterId = item.id
                             filesWritten++
                         }
-                        onProgress(archivesWritten + filesWritten, total)
+                        reportSmsProgress()
                         requireBackupExportPermission()
                     }
                     afterId = 0L
@@ -622,15 +631,17 @@ class BackupEngine(
                             afterId = item.id
                             messagesWritten++
                         }
-                        onProgress(archivesWritten + filesWritten + messagesWritten, total)
+                        reportSmsProgress()
                         requireBackupExportPermission()
                     }
                 }
             }
-            check(archivesWritten == archivesTotal && filesWritten == filesTotal && messagesWritten == messagesTotal) {
+            check(archivesWritten == archivesTotal && filesWritten == filesTotal && messagesWritten == messagesTotal &&
+                dao.countArchives() == archivesTotal && dao.countArchiveFiles() == filesTotal &&
+                dao.countAllMessages() == messagesTotal) {
                 "تغيرت أرشيفات الرسائل أثناء إنشاء النسخة؛ أعد المحاولة لضمان نسخة مكتملة"
             }
-            onProgress(archivesWritten + filesWritten + messagesWritten, total)
+            reportSmsProgress(force = true)
             val manifest = BackupManifest(
                 formatVersion = FORMAT_VERSION,
                 createdAt = System.currentTimeMillis(),
