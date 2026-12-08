@@ -34,6 +34,7 @@ import java.security.MessageDigest
 @RunWith(AndroidJUnit4::class)
 class BackupStreamingSafetyTests {
 
+    // Covers the compact directory, external SQLite file + logical mapping round trip.
     @Test
     fun encryptedBackupStreamsLargeDirectoryAndRestoresEveryRecord() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
