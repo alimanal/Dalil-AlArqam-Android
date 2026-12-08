@@ -662,6 +662,11 @@ class BackupEngine(
         var categories = 0L
         var entries = 0L
         var exceptions = 0L
+        var compactPhones = 0L
+        var compactNames = 0L
+        var compactNameOnly = 0L
+        var compactOrigins = 0L
+        var compactPhoneOrigins = 0L
         var externalSourceCount = 0L
         var externalBytes = 0L
         val stagedExternalSources = mutableListOf<StagedExternalSqliteSource>()
@@ -762,6 +767,11 @@ class BackupEngine(
                                 RECORD_CATEGORY -> { json.decodeFromString<BackupCategoryDto>(recordJson); categories++ }
                                 RECORD_ENTRY -> { json.decodeFromString<BackupEntryDto>(recordJson); entries++ }
                                 RECORD_EXCEPTION -> { json.decodeFromString<BackupExceptionDto>(recordJson); exceptions++ }
+                                RECORD_COMPACT_PHONE -> { json.decodeFromString<BackupCompactPhoneDto>(recordJson); compactPhones++ }
+                                RECORD_COMPACT_NAME -> { json.decodeFromString<BackupCompactNameDto>(recordJson); compactNames++ }
+                                RECORD_COMPACT_NAME_ONLY -> { json.decodeFromString<BackupCompactNameOnlyDto>(recordJson); compactNameOnly++ }
+                                RECORD_COMPACT_ORIGIN -> { json.decodeFromString<BackupCompactOriginDto>(recordJson); compactOrigins++ }
+                                RECORD_COMPACT_PHONE_ORIGIN -> { json.decodeFromString<BackupCompactPhoneOriginDto>(recordJson); compactPhoneOrigins++ }
                                 else -> throw IllegalArgumentException("نوع سجل غير معروف في النسخة الاحتياطية")
                             }
                         }
@@ -773,6 +783,11 @@ class BackupEngine(
             require(categories == manifest.categoriesCount) { "عدد التصنيفات لا يطابق بيان النسخة" }
             require(entries == manifest.entriesCount) { "عدد السجلات لا يطابق بيان النسخة" }
             require(exceptions == manifest.exceptionsCount) { "عدد الاستثناءات لا يطابق بيان النسخة" }
+            require(compactPhones == manifest.compactPhonesCount) { "عدد أرقام الدليل لا يطابق بيان النسخة" }
+            require(compactNames == manifest.compactNamesCount) { "عدد أسماء الدليل لا يطابق بيان النسخة" }
+            require(compactNameOnly == manifest.compactNameOnlyCount) { "عدد الأسماء دون أرقام لا يطابق بيان النسخة" }
+            require(compactOrigins == manifest.compactOriginsCount) { "عدد روابط مصادر الأسماء لا يطابق بيان النسخة" }
+            require(compactPhoneOrigins == manifest.compactPhoneOriginsCount) { "عدد روابط مصادر الأرقام لا يطابق بيان النسخة" }
             require(externalSourceCount == manifest.externalSqliteSourcesCount) {
                 "عدد قواعد SQLite الخارجية لا يطابق بيان النسخة"
             }
