@@ -211,72 +211,7 @@ fun SmsArchiveScreen(
                     }
                 }
 
-                item {
-                    Divider()
-                    SectionHeading("البحث عن محادثات رقم", "يبحث في الرسائل الواردة والصادرة داخل هذا الأرشيف فقط.")
-                    var phone by remember(state.selectedArchiveId) { mutableStateOf(state.searchPhone) }
-                    OutlinedTextField(
-                        value = phone,
-                        onValueChange = { phone = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        label = { Text("رقم الهاتف") },
-                        placeholder = { Text("+967 أو الرقم المحلي") }
-                    )
-                    Button(
-                        onClick = { onSearchPhone(phone) },
-                        enabled = phone.isNotBlank() && !state.isSearching,
-                        modifier = Modifier.fillMaxWidth().testTag("sms_archive_search_button")
-                    ) {
-                        Icon(Icons.Filled.Search, null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (state.isSearching) "جارٍ البحث…" else "عرض المحادثات المرتبطة")
-                    }
-                }
 
-                if (state.conversations.isNotEmpty()) {
-                    item { SectionHeading("المحادثات المرتبطة", state.conversations.size.toString() + " محادثة في هذا الأرشيف") }
-                    items(state.conversations, key = { it.peerPhone }) { conversation ->
-                        ConversationCard(
-                            conversation = conversation,
-                            savedName = state.conversationNames[conversation.peerPhone]?.firstOrNull(),
-                            selected = state.selectedPeerPhone == conversation.peerPhone
-                        ) {
-                            onOpenConversation(conversation.peerPhone)
-                        }
-                    }
-                }
-
-                state.selectedPeerPhone?.let { peer ->
-                    item {
-                        Divider()
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = onCloseConversation) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "العودة للمحادثات") }
-                            Column(Modifier.weight(1f)) {
-                                Text(state.selectedPeerNames.takeIf { it.isNotEmpty() }?.joinToString("، ") ?: state.messages.firstOrNull()?.peerNameRaw?.takeIf(String::isNotBlank) ?: peer, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                if (state.selectedPeerNames.isNotEmpty()) {
-                                    Text(peer, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                            Icon(Icons.Filled.Sms, null, tint = MaterialTheme.colorScheme.primary)
-                        }
-                    }
-                    if (state.messages.isEmpty()) item { Text("لا توجد رسائل في هذه المحادثة.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    items(state.messages, key = { it.id }) { message ->
-                        SmsMessageBubble(message, state.normalizedLookupPhone)
-                    }
-                    if (state.hasMoreMessages || state.isLoadingMoreMessages) {
-                        item {
-                            OutlinedButton(
-                                onClick = onLoadMoreMessages,
-                                enabled = !state.isLoadingMoreMessages,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(if (state.isLoadingMoreMessages) "جارٍ تحميل بقية الرسائل…" else "تحميل رسائل أقدم")
-                            }
-                        }
-                    }
-                }
             }
         }
     }
