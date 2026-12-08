@@ -201,6 +201,7 @@ data class BackupPreviewResult(
     val stagedExternalSqliteSources: List<StagedExternalSqliteSource> = emptyList()
 )
 
+// CI verification branch: exercise compact-directory backup regression gates.
 class BackupEngine(
     private val database: DaleelDatabase,
     private val userAccounts: UserAccountManager? = null,
