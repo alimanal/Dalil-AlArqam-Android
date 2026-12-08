@@ -121,7 +121,11 @@ object SmsImportPipeline {
                 body = body,
                 timestampMs = timestamp,
                 importDecision = decision.decision.name,
-                decisionReason = decision.reason.name,
+                decisionReason = if (decision.reason == SmsImportFilter.Reason.INTERNATIONAL_PERSONAL_ENDPOINT) {
+                    "${decision.reason.name}: ${decision.explanation}"
+                } else {
+                    decision.reason.name
+                },
                 importedAt = importedAt,
                 peerNameRaw = peerName
             ),
