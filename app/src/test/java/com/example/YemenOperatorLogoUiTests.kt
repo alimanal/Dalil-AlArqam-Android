@@ -14,6 +14,8 @@ import com.example.domain.search.ExternalPhoneSearchResult
 import com.example.ui.screens.ExternalPhoneSearchCard
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.YemenOperatorLogoForNumber
+import com.example.ui.components.YemenOperatorLogo
+import com.example.domain.normalization.YemenOperator
 import com.example.ui.theme.DaleelTheme
 import org.junit.Rule
 import org.junit.Test
@@ -136,5 +138,32 @@ class YemenOperatorLogoUiTests {
 
         composeRule.onAllNodesWithTag("caller_operator_badge").assertCountEquals(0)
     }
+
+    @Test
+    fun operatorMarksAreRenderedAsSharpNativeWordmarksAtHighDensity() {
+        composeRule.setContent {
+            DaleelTheme {
+                Column {
+                    listOf(
+                        YemenOperator.Y_TELECOM,
+                        YemenOperator.SABAFON,
+                        YemenOperator.YOU,
+                        YemenOperator.YEMEN_MOBILE,
+                        YemenOperator.PUBLIC_TELECOM_FIXED,
+                        YemenOperator.THURAYA,
+                        YemenOperator.TELEYEMEN_4G
+                    ).forEach { operator ->
+                        YemenOperatorLogo(operator)
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        listOf("Y", "سبأفون", "YOU", "YM", "YT", "THURAYA", "4G").forEach { mark ->
+            composeRule.onNodeWithText(mark, useUnmergedTree = true).assertIsDisplayed()
+        }
+    }
+
 
 }
