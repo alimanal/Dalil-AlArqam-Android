@@ -94,21 +94,33 @@ class BackupExportWorker(
                 applicationContext.contentResolver.openOutputStream(destinationUri, "wt")
                     ?: throw IllegalStateException("تعذر فتح الملف المحدد للكتابة")
             }
+            val backupType = inputData.getString(KEY_BACKUP_TYPE) ?: "DIRECTORY"
             val manifest = destination.use { output ->
-                app.container.backupEngine.createEncryptedBackup(
-                    outputStream = output,
-                    ownerPin = credentials.ownerPin,
-                    recoveryKey = credentials.recoveryKey,
-                    onProgress = { done, total ->
-                        setProgressAsync(
-                            workDataOf(
-                                KEY_PROGRESS_DONE to done,
-                                KEY_PROGRESS_TOTAL to total,
-                                KEY_STAGE to "جاري تصدير السجلات وتشفيرها..."
-                            )
+                val progress: (Long, Long) -> Unit = { done, total ->
+                    setProgressAsync(
+                        workDataOf(
+                            KEY_PROGRESS_DONE to done,
+                            KEY_PROGRESS_TOTAL to total,
+                            KEY_STAGE to if (backupType == "SMS_ARCHIVES") {
+                                "جاري تصدير أرشيفات الرسائل وتشفيرها..."
+                            } else {
+                                "جاري تصدير دليل الأرقام وتشفيره..."
+                            }
                         )
-                    }
-                )
+                    )
+                }
+                if (backupType == "SMS_ARCHIVES") {
+                    app.container.backupEngine.createEncryptedSmsArchiveBackup(
+                        output, credentials.ownerPin, credentials.recoveryKey, progress
+                    )
+                } else {
+                    app.container.backupEngine.createEncryptedBackup(
+                        outputStream = output,
+                        ownerPin = credentials.ownerPin,
+                        recoveryKey = credentials.recoveryKey,
+                        onProgress = progress
+                    )
+                }
             }
 
             check(destination.bytesWritten > MIN_VALID_BACKUP_BYTES) {
@@ -127,7 +139,11 @@ class BackupExportWorker(
                     KEY_RESULT_CREATED_AT to manifest.createdAt,
                     KEY_RESULT_BACKUP_BYTES to destination.bytesWritten,
                     KEY_RESULT_SQLITE_SOURCES to manifest.externalSqliteSourcesCount,
-                    KEY_RESULT_SQLITE_BYTES to manifest.externalSqliteBytes
+                    KEY_RESULT_SQLITE_BYTES to manifest.externalSqliteBytes,
+                    KEY_RESULT_SMS_ARCHIVES to manifest.smsArchivesCount,
+                    KEY_RESULT_SMS_FILES to manifest.smsArchiveFilesCount,
+                    KEY_RESULT_SMS_MESSAGES to manifest.smsMessagesCount,
+                    KEY_RESULT_BACKUP_TYPE to manifest.backupType
                 )
             )
         } catch (cancelled: CancellationException) {
@@ -221,6 +237,7 @@ class BackupExportWorker(
         const val KEY_OUTPUT_URI = "backup_output_uri"
         const val KEY_OUTPUT_URI_TAG_PREFIX = "backup_output_uri:"
         const val KEY_SECRET_ID = "backup_credentials_secret_id"
+        const val KEY_BACKUP_TYPE = "backup_type"
         const val KEY_PROGRESS_DONE = "backup_progress_done"
         const val KEY_PROGRESS_TOTAL = "backup_progress_total"
         const val KEY_STAGE = "backup_stage"
@@ -229,6 +246,10 @@ class BackupExportWorker(
         const val KEY_RESULT_BACKUP_BYTES = "backup_result_bytes"
         const val KEY_RESULT_SQLITE_SOURCES = "backup_result_sqlite_sources"
         const val KEY_RESULT_SQLITE_BYTES = "backup_result_sqlite_bytes"
+        const val KEY_RESULT_SMS_ARCHIVES = "backup_result_sms_archives"
+        const val KEY_RESULT_SMS_FILES = "backup_result_sms_files"
+        const val KEY_RESULT_SMS_MESSAGES = "backup_result_sms_messages"
+        const val KEY_RESULT_BACKUP_TYPE = "backup_result_type"
         const val KEY_ERROR = "backup_error"
     }
 }
