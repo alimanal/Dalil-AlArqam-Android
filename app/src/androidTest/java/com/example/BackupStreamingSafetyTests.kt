@@ -8,6 +8,7 @@ import com.example.data.db.DaleelDatabase
 import com.example.data.db.entity.DirectoryEntryEntity
 import com.example.data.db.entity.ExternalSqliteSourceEntity
 import com.example.data.db.entity.ImportSourceEntity
+import com.example.data.db.entity.InternalDirectoryImportRow
 import com.example.security.BackupEngine
 import com.example.security.BackupExportWorker
 import com.example.security.DeferredCountingOutputStream
@@ -85,6 +86,21 @@ class BackupStreamingSafetyTests {
                     )
                 }
                 database.directoryDao().insertAll(batch)
+                val compactBatch = (start until endExclusive).map { index ->
+                    val digits = "7" + index.toString().padStart(8, '0')
+                    InternalDirectoryImportRow(
+                        phoneKey = "+967$digits",
+                        rawPhone = digits,
+                        nationalDigits = digits,
+                        countryCode = "YE",
+                        isValid = true,
+                        rawName = "اسم دليل مضغوط $index",
+                        normalizedName = "اسم دليل مضغوط $index",
+                        condensedName = "اسمدليلمضغوط$index",
+                        createdAt = System.currentTimeMillis()
+                    )
+                }
+                database.internalDirectoryDao().insertImportBatch(sourceId, compactBatch)
             }
 
             val externalDirectory = File(context.filesDir, "sqlite-sources").apply { mkdirs() }
@@ -115,7 +131,7 @@ class BackupStreamingSafetyTests {
             )
 
             val engine = BackupEngine(database, filesDir = context.filesDir)
-            val expectedProgressTotal = rowCount.toLong() + externalFile.length()
+            val expectedProgressTotal = rowCount.toLong() + (rowCount.toLong() * 4L) + externalFile.length()
             val deferredOutput = DeferredCountingOutputStream { FileOutputStream(backupFile) }
             val manifest = deferredOutput.use { output ->
                 engine.createEncryptedBackup(
@@ -128,6 +144,10 @@ class BackupStreamingSafetyTests {
 
             assertEquals("Export manifest must include every directory row.", rowCount.toLong(), manifest.entriesCount)
             assertEquals("Backup must include every external SQLite source.", 1L, manifest.externalSqliteSourcesCount)
+            assertEquals("Backup must include all compact phone keys.", rowCount.toLong(), manifest.compactPhonesCount)
+            assertEquals("Backup must include all compact names.", rowCount.toLong(), manifest.compactNamesCount)
+            assertEquals("Backup must include every compact name/source relation.", rowCount.toLong(), manifest.compactOriginsCount)
+            assertEquals("Backup must include every compact phone/source relation.", rowCount.toLong(), manifest.compactPhoneOriginsCount)
             assertEquals("Backup must include exact external SQLite bytes.", externalFile.length(), manifest.externalSqliteBytes)
             assertTrue("Backup file must be non-empty.", backupFile.isFile && backupFile.length() > 0L)
             assertTrue("Deferred output must open only for the final non-empty archive.", deferredOutput.bytesWritten > BackupExportWorker.MIN_VALID_BACKUP_BYTES)
@@ -141,6 +161,7 @@ class BackupStreamingSafetyTests {
             }
             assertEquals("Verified manifest must retain the complete row count.", rowCount.toLong(), preview.manifest.entriesCount)
             assertEquals("Inspection must stage the exact external source count.", 1L, preview.manifest.externalSqliteSourcesCount)
+            assertEquals("Verified manifest must retain compact phone count.", rowCount.toLong(), preview.manifest.compactPhonesCount)
 
             engine.restoreVerifiedBackup(preview)
             val restoredExternal = database.externalSqliteSourceDao().getAll().single()
@@ -170,6 +191,10 @@ class BackupStreamingSafetyTests {
                 "SELECT COUNT(DISTINCT rawPhone) FROM directory_entries"
             ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
             assertEquals("Restore must not collapse distinct source records.", rowCount.toLong(), distinctPhones)
+            assertEquals("Restore must publish compact phones.", rowCount.toLong(), database.internalDirectoryDao().countPhones())
+            assertEquals("Restore must publish compact names.", rowCount.toLong(), database.internalDirectoryDao().countNames())
+            assertEquals("Restore must publish compact name/source links.", rowCount.toLong(), database.internalDirectoryDao().countOrigins())
+            assertEquals("Restore must publish compact phone/source links.", rowCount.toLong(), database.internalDirectoryDao().countPhoneOrigins())
         } finally {
             database.close()
             backupFile.delete()
