@@ -20,6 +20,7 @@ on:
       - 'test/**'
       - 'feature/**'
       - 'ui/**'
+      - 'fix/**'
     paths:
       - 'app/**'
       - 'gradle/**'
