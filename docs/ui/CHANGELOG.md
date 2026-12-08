@@ -207,3 +207,11 @@
 - أضيفت اختبارات واجهة لمكوّن `StatMetricCard` للتحقق من ظهور العنوان والقيمة وعمل النقر.
 - أضيفت اختبارات `EmptyStateCard` للتحقق من ظهور الرسالة والوصف وتنفيذ الإجراء الاختياري.
 - هذه الاختبارات تغطي العرض والتفاعل فقط ولا تغيّر منطق التطبيق.
+
+
+## 2026-12-08 — International SMS archive and carrier artwork validation
+
+- SMS archive import accepts valid international endpoints, normalizes them to E.164, and retains the detected country name.
+- Yemen-local formats remain supported; unqualified foreign national numbers remain ambiguous until a country calling code is supplied.
+- Bundled carrier artwork is rendered explicitly in Compose search surfaces and the caller overlay. Yemen 4G retains its text fallback until an approved image resource is available.
+- Unit and UI coverage added for mixed-country imports, handset backups, country labels, and rendered logo resources.
