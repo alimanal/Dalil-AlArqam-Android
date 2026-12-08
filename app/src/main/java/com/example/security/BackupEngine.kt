@@ -325,6 +325,19 @@ class BackupEngine(
             var compactNameOnlyWritten = 0L
             var compactOriginsWritten = 0L
             var compactPhoneOriginsWritten = 0L
+            var lastProgressReported = 0L
+            // WorkManager progress updates are persisted. Throttle them so copying a
+            // multi-gigabyte SQLite file does not enqueue one database write per 32 KiB chunk.
+            val progressReportInterval = maxOf(1L, totalProgressUnits / 200L)
+            fun reportProgress(force: Boolean = false) {
+                val done = entriesCount + externalBytesWritten + externalMappingsWritten +
+                    compactPhonesWritten + compactNamesWritten + compactNameOnlyWritten +
+                    compactOriginsWritten + compactPhoneOriginsWritten
+                if (force || done == totalProgressUnits || done - lastProgressReported >= progressReportInterval) {
+                    onProgress(done, totalProgressUnits)
+                    lastProgressReported = done
+                }
+            }
             onProgress(0L, totalProgressUnits)
             val digest = MessageDigest.getInstance("SHA-256")
             val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
@@ -377,7 +390,7 @@ class BackupEngine(
                                 )
                                 copiedBytes += count
                                 externalBytesWritten += count
-                                onProgress(entriesCount + externalBytesWritten, totalProgressUnits)
+                                reportProgress()
                             }
                         }
                         check(copiedBytes == source.fileSizeBytes) {
@@ -390,7 +403,7 @@ class BackupEngine(
                             writeRecord(writer, RECORD_EXTERNAL_MAPPING, json.encodeToString(mapping))
                             externalMappingsWritten++
                         }
-                        onProgress(entriesCount + externalBytesWritten + externalMappingsWritten, totalProgressUnits)
+                        reportProgress()
                     }
                     check(externalMappingsWritten == totalExternalMappings) {
                         "لم تُحفظ جميع إعدادات ربط قواعد SQLite الخارجية."
@@ -408,6 +421,7 @@ class BackupEngine(
                             writeRecord(writer, RECORD_COMPACT_PHONE, json.encodeToString(item.toBackupDto()))
                             afterPhoneKey = item.phoneKey
                             compactPhonesWritten++
+                        reportProgress()
                         }
                         requireBackupExportPermission()
                     }
@@ -419,6 +433,7 @@ class BackupEngine(
                             writeRecord(writer, RECORD_COMPACT_NAME, json.encodeToString(item.toBackupDto()))
                             afterNameId = item.id
                             compactNamesWritten++
+                        reportProgress()
                         }
                         requireBackupExportPermission()
                     }
@@ -430,6 +445,7 @@ class BackupEngine(
                             writeRecord(writer, RECORD_COMPACT_NAME_ONLY, json.encodeToString(item.toBackupDto()))
                             afterNameOnlyId = item.id
                             compactNameOnlyWritten++
+                        reportProgress()
                         }
                         requireBackupExportPermission()
                     }
@@ -443,6 +459,7 @@ class BackupEngine(
                             afterOriginSourceId = item.sourceId
                             afterOriginNameId = item.nameId
                             compactOriginsWritten++
+                        reportProgress()
                         }
                         requireBackupExportPermission()
                     }
@@ -460,6 +477,7 @@ class BackupEngine(
                             afterPhoneOriginKey = item.phoneKey
                             afterPhoneOriginRaw = item.rawPhone
                             compactPhoneOriginsWritten++
+                        reportProgress()
                         }
                         requireBackupExportPermission()
                     }
@@ -485,17 +503,20 @@ class BackupEngine(
                             entriesCount++
                             afterId = entry.id
                         }
-                        onProgress(entriesCount + externalBytesWritten, totalProgressUnits)
+                        reportProgress()
                         requireBackupExportPermission()
+                    }
+                    check(
+                        entriesCount == totalEntries &&
+                            database.directoryDao().getTotalEntriesCountSync() == totalEntries &&
+                            database.directoryDao().getMaxEntryIdSync() == maxEntryId
+                    ) {
+                        "تغيرت السجلات أثناء النسخ الاحتياطي؛ أُلغيت العملية لمنع إنشاء نسخة غير مكتملة"
                     }
                 }
             }
 
-            onProgress(
-                entriesCount + externalBytesWritten + externalMappingsWritten + compactPhonesWritten + compactNamesWritten +
-                    compactNameOnlyWritten + compactOriginsWritten + compactPhoneOriginsWritten,
-                totalProgressUnits
-            )
+            reportProgress(force = true)
             val manifest = BackupManifest(
                 formatVersion = FORMAT_VERSION,
                 createdAt = System.currentTimeMillis(),
