@@ -150,15 +150,41 @@ class SmsImportFilterTests {
         assertEquals(SmsImportFilter.Decision.KEEP, ad.decision)
     }
     @Test
-    fun onlyYemeniMobileToYemeniMobileMessagesAreEligible() {
-        val accepted = SmsImportFilter.classify(SmsImportFilter.Message("+967771234567", "00967711234567", "مرحبا"))
-        val landline = SmsImportFilter.classify(SmsImportFilter.Message("01345678", "777123456", "رسالة"))
-        val foreign = SmsImportFilter.classify(SmsImportFilter.Message("777123456", "+966501234567", "رسالة"))
-        val service = SmsImportFilter.classify(SmsImportFilter.Message("101", "777123456", "رسالة خدمة"))
-        assertEquals(SmsImportFilter.Decision.KEEP, accepted.decision)
-        assertEquals(SmsImportFilter.Reason.NON_PERSONAL_ENDPOINT, landline.reason)
-        assertEquals(SmsImportFilter.Reason.NON_PERSONAL_ENDPOINT, foreign.reason)
-        assertEquals(SmsImportFilter.Reason.NON_PERSONAL_ENDPOINT, service.reason)
+    fun acceptsValidYemeniLandlineAndInternationalNumbersButRejectsShortServiceIds() {
+        val yemeniMobile = SmsImportFilter.classify(
+            SmsImportFilter.Message("+967771234567", "00967711234567", "مرحبا")
+        )
+        val yemeniLandline = SmsImportFilter.classify(
+            SmsImportFilter.Message("01345678", "777123456", "رسالة")
+        )
+        val mixedInternational = SmsImportFilter.classify(
+            SmsImportFilter.Message("777123456", "+966501234567", "رسالة")
+        )
+        val shortServiceId = SmsImportFilter.classify(
+            SmsImportFilter.Message("101", "777123456", "رسالة خدمة")
+        )
+
+        assertEquals(SmsImportFilter.Decision.KEEP, yemeniMobile.decision)
+        assertEquals(SmsImportFilter.Decision.KEEP, yemeniLandline.decision)
+        assertEquals(SmsImportFilter.Decision.KEEP, mixedInternational.decision)
+        assertEquals(SmsImportFilter.Reason.INTERNATIONAL_PERSONAL_ENDPOINT, mixedInternational.reason)
+        assertTrue(mixedInternational.explanation.contains("السعودية"))
+        assertEquals(SmsImportFilter.Reason.NON_PERSONAL_ENDPOINT, shortServiceId.reason)
+    }
+
+    @Test
+    fun internationalConversationIsRetainedAndCountryIsReportedInArabic() {
+        val result = SmsImportFilter.classify(
+            SmsImportFilter.Message(
+                sender = "+966501234567",
+                receiver = "+966551234567",
+                body = "سأصل بعد عشر دقائق"
+            )
+        )
+
+        assertEquals(SmsImportFilter.Decision.KEEP, result.decision)
+        assertEquals(SmsImportFilter.Reason.INTERNATIONAL_PERSONAL_ENDPOINT, result.reason)
+        assertTrue(result.explanation.contains("السعودية"))
     }
 
 }
