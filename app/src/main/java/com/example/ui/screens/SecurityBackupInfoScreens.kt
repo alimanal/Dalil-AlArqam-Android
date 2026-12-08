@@ -345,6 +345,7 @@ fun BackupRestoreScreen(
                             Text("عدد التصنيفات: ${m.categoriesCount}")
                             Text("عدد الاستثناءات: ${m.exceptionsCount}")
                             Text("قواعد SQLite الخارجية المرفقة: ${m.externalSqliteSourcesCount}")
+                            Text("إعدادات ربط قواعد SQLite المحفوظة: ${m.externalSqliteMappingsCount}")
                             Text("الحجم الإجمالي لقواعد SQLite: ${Formatter.formatShortFileSize(context, m.externalSqliteBytes)}")
                         }
                         Text("بصمة SHA-256: ${m.payloadSha256Hex.take(16)}...", style = MaterialTheme.typography.labelSmall)
