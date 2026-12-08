@@ -1,11 +1,11 @@
 package com.example.security
 
+import androidx.core.net.toUri
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
 import androidx.core.app.NotificationCompat
@@ -80,7 +80,7 @@ class BackupExportWorker(
         val app = applicationContext as? DaleelApplication
             ?: return Result.failure(workDataOf(KEY_ERROR to "تعذر تهيئة التطبيق"))
         val secretStore = BackupExportSecretStore(applicationContext)
-        val destinationUri = Uri.parse(uriText)
+        val destinationUri = uriText.toUri()
         var deleteSecret = false
         var releaseDestinationPermission = false
 
