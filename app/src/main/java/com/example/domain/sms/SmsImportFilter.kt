@@ -1,6 +1,7 @@
 package com.example.domain.sms
 
 import java.util.Locale
+import com.example.domain.normalization.PhoneNormalizer
 
 /**
  * Conservative import-time SMS archive filter.
@@ -21,6 +22,7 @@ object SmsImportFilter {
         ALLOWLISTED_CONTENT,
         KNOWN_CARRIER_SENDER,
         NON_PERSONAL_ENDPOINT,
+        INTERNATIONAL_PERSONAL_ENDPOINT,
         CLEAR_ADVERTISEMENT,
         POSSIBLE_ADVERTISEMENT,
         PERSONAL_OR_UNCLASSIFIED
@@ -93,10 +95,20 @@ object SmsImportFilter {
             return Result(Decision.EXCLUDE, Reason.KNOWN_CARRIER_SENDER, "رسالة واردة من معرّف معروف لشركة اتصالات.")
         }
 
-        if (!isYemeniMobileNumber(message.sender) || !isYemeniMobileNumber(message.receiver)) {
-            return Result(Decision.EXCLUDE, Reason.NON_PERSONAL_ENDPOINT,
-                "يجب أن يكون المرسل والمستقبل رقمَي جوال يمنيين شخصيين.")
+        val senderPhone = PhoneNormalizer.normalize(message.sender, "YE")
+        val receiverPhone = PhoneNormalizer.normalize(message.receiver, "YE")
+        if (!senderPhone.isValid || !receiverPhone.isValid) {
+            return Result(
+                Decision.EXCLUDE,
+                Reason.NON_PERSONAL_ENDPOINT,
+                "تعذر التحقق من أحد طرفي الرسالة كرقم هاتف صالح. استخدم رمز الدولة للأرقام الدولية."
+            )
         }
+        val internationalCountries = listOf(senderPhone, receiverPhone)
+            .filter { it.isInternational }
+            .map { it.countryName }
+            .filter(String::isNotBlank)
+            .distinct()
 
         if (sender.isNotEmpty() && settings.allowedSenders.any { normalizeToken(it) == sender }) {
             return Result(Decision.KEEP, Reason.ALLOWLISTED_SENDER, "المرسل موجود في قائمة الاحتفاظ.")
@@ -128,7 +140,15 @@ object SmsImportFilter {
             return Result(Decision.REVIEW, Reason.POSSIBLE_ADVERTISEMENT, "توجد كلمة قد تكون ترويجية؛ احتُفظ بالرسالة لتجنب حذف رسالة شخصية.")
         }
 
-        return Result(Decision.KEEP, Reason.PERSONAL_OR_UNCLASSIFIED, "لا توجد مؤشرات كافية للاستبعاد؛ تم الاحتفاظ بالرسالة.")
+        return if (internationalCountries.isNotEmpty()) {
+            Result(
+                Decision.KEEP,
+                Reason.INTERNATIONAL_PERSONAL_ENDPOINT,
+                "تم التحقق من الرقم الدولي والاحتفاظ بالرسالة. الدولة: ${internationalCountries.joinToString("، ")}."
+            )
+        } else {
+            Result(Decision.KEEP, Reason.PERSONAL_OR_UNCLASSIFIED, "لا توجد مؤشرات كافية للاستبعاد؛ تم الاحتفاظ بالرسالة.")
+        }
     }
 
     private fun isKnownCarrierSender(sender: String): Boolean =
