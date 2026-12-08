@@ -2,6 +2,13 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Permit the legacy Android 7–9 settings fallback to be resolved on Android 11+. -->
+    <queries>
+        <intent>
+            <action android:name="android.settings.MANAGE_DEFAULT_APPS_SETTINGS" />
+        </intent>
+    </queries>
+
     <!-- Offline-only privacy guarantee: NO INTERNET or network permissions in final merged manifest. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
     <!-- Optional permissions requested only with explicit user explanation: -->
