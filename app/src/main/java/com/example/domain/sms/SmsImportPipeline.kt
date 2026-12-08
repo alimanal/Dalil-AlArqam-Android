@@ -96,6 +96,19 @@ object SmsImportPipeline {
             )
         }
 
+        val internationalCountries = listOf(senderPhone, receiverPhone)
+            .filter { it.isInternational }
+            .map { it.countryName }
+            .filter(String::isNotBlank)
+            .distinct()
+        val storedDecisionReason = buildString {
+            append(decision.reason.name)
+            if (internationalCountries.isNotEmpty()) {
+                append(" • الدولة: ")
+                append(internationalCountries.joinToString("، "))
+            }
+        }
+
         val timestamp = parseTimestamp(
             dateValue = cell(mapping.dateColumn),
             timeValue = mapping.timeColumn?.let(::cell).orEmpty(),
@@ -121,11 +134,7 @@ object SmsImportPipeline {
                 body = body,
                 timestampMs = timestamp,
                 importDecision = decision.decision.name,
-                decisionReason = if (decision.reason == SmsImportFilter.Reason.INTERNATIONAL_PERSONAL_ENDPOINT) {
-                    "${decision.reason.name}: ${decision.explanation}"
-                } else {
-                    decision.reason.name
-                },
+                decisionReason = storedDecisionReason,
                 importedAt = importedAt,
                 peerNameRaw = peerName
             ),
