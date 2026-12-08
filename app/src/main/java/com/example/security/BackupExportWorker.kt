@@ -136,6 +136,8 @@ class BackupExportWorker(
             Result.success(
                 workDataOf(
                     KEY_RESULT_ENTRIES to manifest.entriesCount,
+                    KEY_RESULT_COMPACT_PHONES to manifest.compactPhonesCount,
+                    KEY_RESULT_COMPACT_NAMES to manifest.compactNamesCount,
                     KEY_RESULT_CREATED_AT to manifest.createdAt,
                     KEY_RESULT_BACKUP_BYTES to destination.bytesWritten,
                     KEY_RESULT_SQLITE_SOURCES to manifest.externalSqliteSourcesCount,
@@ -242,6 +244,8 @@ class BackupExportWorker(
         const val KEY_PROGRESS_TOTAL = "backup_progress_total"
         const val KEY_STAGE = "backup_stage"
         const val KEY_RESULT_ENTRIES = "backup_result_entries"
+        const val KEY_RESULT_COMPACT_PHONES = "backup_result_compact_phones"
+        const val KEY_RESULT_COMPACT_NAMES = "backup_result_compact_names"
         const val KEY_RESULT_CREATED_AT = "backup_result_created_at"
         const val KEY_RESULT_BACKUP_BYTES = "backup_result_bytes"
         const val KEY_RESULT_SQLITE_SOURCES = "backup_result_sqlite_sources"
