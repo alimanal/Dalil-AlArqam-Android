@@ -864,6 +864,7 @@ fun DaleelRootApp(
                                     isOwner = isOwner,
                                     onVerifyPin = { mainVm.verifyPin(it) },
                                     onExportBackup = { uri, pin, rec -> backupVm.exportEncryptedBackup(uri, pin, rec) },
+                                    onExportSmsBackup = { uri, pin, rec -> backupVm.exportEncryptedBackup(uri, pin, rec, "SMS_ARCHIVES") },
                                     onInspectBackup = { uri, pin, rec -> backupVm.inspectBackupForRestore(uri, pin, rec) },
                                     onConfirmRestore = { backupVm.confirmRestoreBackup() },
                                     onCancelRestore = { backupVm.cancelRestorePreview() }
