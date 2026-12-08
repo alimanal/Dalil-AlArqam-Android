@@ -103,6 +103,7 @@ class PhaseDScreenUiTests {
         composeRule.onNodeWithTag("add_manual_entry_fab").assertIsDisplayed()
     }
 
+    // Both directory and SMS export callbacks are supplied in every screen test.
     @Test
     fun managerCanSeeBothBackupExportAndRestoreActions() {
         composeRule.setContent {
