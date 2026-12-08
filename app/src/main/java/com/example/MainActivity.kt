@@ -676,6 +676,7 @@ fun DaleelRootApp(
                                     onSearch = { smsVm.searchAssociationsAcrossArchives(it) },
                                     onOpenConversation = { smsVm.openAssociationConversation(it) },
                                     onCloseConversation = { smsVm.closeAssociationConversation() },
+                                    onLoadMoreMessages = { smsVm.loadMoreAssociationMessages() },
                                     onBack = { navController.popBackStack() }
                                 )
                             }
