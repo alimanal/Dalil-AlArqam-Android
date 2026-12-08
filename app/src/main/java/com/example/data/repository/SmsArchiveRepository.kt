@@ -43,6 +43,13 @@ class SmsArchiveRepository(
         smsDao.updateArchiveOwnerIdentity(archiveId, ownerName, ownerPhone, System.currentTimeMillis())
     }
 
+    suspend fun renameArchive(archiveId: Long, rawName: String) {
+        val name = rawName.trim()
+        require(name.isNotEmpty()) { "اسم الأرشيف مطلوب." }
+        require(smsDao.getArchive(archiveId) != null) { "الأرشيف المحدد غير موجود." }
+        smsDao.renameArchive(archiveId, name, System.currentTimeMillis())
+    }
+
     suspend fun hasCompletedSourceFile(archiveId: Long, contentHash: String): Boolean =
         smsDao.findCompletedFileByHash(archiveId, contentHash) != null
 
