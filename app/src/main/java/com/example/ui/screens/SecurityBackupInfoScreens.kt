@@ -83,6 +83,7 @@ fun BackupRestoreScreen(
     isOwner: Boolean,
     onVerifyPin: (String) -> PinVerificationResult,
     onExportBackup: (Uri, String, String) -> Unit,
+    onExportSmsBackup: (Uri, String, String) -> Unit,
     onInspectBackup: (Uri, String, String) -> Unit,
     onConfirmRestore: () -> Unit,
     onCancelRestore: () -> Unit
@@ -97,6 +98,14 @@ fun BackupRestoreScreen(
     ) { uri ->
         if (uri != null) {
             onExportBackup(uri, ownerPin, recoveryKey)
+        }
+    }
+
+    val createSmsBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        if (uri != null) {
+            onExportSmsBackup(uri, ownerPin, recoveryKey)
         }
     }
 
@@ -225,40 +234,57 @@ fun BackupRestoreScreen(
                     }
 
                     if (isOwner) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Button(
-                                onClick = {
-                                    if (validateCredentials()) {
-                                        when (val res = onVerifyPin(ownerPin)) {
-                                            is PinVerificationResult.Success -> {
-                                                authError = null
-                                                val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
-                                                createBackupLauncher.launch("daleel_backup_$stamp.daleelbak")
-                                            }
-                                            is PinVerificationResult.WrongPin -> {
-                                                authError = "رمز المالك غير صحيح. المتبقي: ${res.remainingAttempts}"
-                                            }
-                                            is PinVerificationResult.LockedOut -> {
-                                                authError = "مقفل مؤقتاً لمدة ${res.remainingSeconds} ثانية"
-                                            }
-                                            is PinVerificationResult.NotConfigured -> {
-                                                authError = "يرجى إعداد رمز المالك أولاً"
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        if (validateCredentials()) {
+                                            when (val res = onVerifyPin(ownerPin)) {
+                                                is PinVerificationResult.Success -> {
+                                                    authError = null
+                                                    val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+                                                    createBackupLauncher.launch("daleel_directory_backup_$stamp.daleelbak")
+                                                }
+                                                is PinVerificationResult.WrongPin -> authError = "رمز المالك غير صحيح. المتبقي: ${res.remainingAttempts}"
+                                                is PinVerificationResult.LockedOut -> authError = "مقفل مؤقتاً لمدة ${res.remainingSeconds} ثانية"
+                                                is PinVerificationResult.NotConfigured -> authError = "يرجى إعداد رمز المالك أولاً"
                                             }
                                         }
-                                    }
-                                },
-                                modifier = Modifier.weight(1f).testTag("export_backup_button")
-                            ) {
-                                Icon(Icons.Filled.Backup, contentDescription = null)
-                                Spacer(Modifier.size(6.dp))
-                                Text("إنشاء نسخة")
+                                    },
+                                    modifier = Modifier.weight(1f).testTag("export_backup_button")
+                                ) {
+                                    Icon(Icons.Filled.Backup, contentDescription = null)
+                                    Spacer(Modifier.size(6.dp))
+                                    Text("نسخ دليل الأرقام")
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        if (validateCredentials()) {
+                                            when (val res = onVerifyPin(ownerPin)) {
+                                                is PinVerificationResult.Success -> {
+                                                    authError = null
+                                                    val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+                                                    createSmsBackupLauncher.launch("daleel_sms_archives_$stamp.daleelbak")
+                                                }
+                                                is PinVerificationResult.WrongPin -> authError = "رمز المالك غير صحيح. المتبقي: ${res.remainingAttempts}"
+                                                is PinVerificationResult.LockedOut -> authError = "مقفل مؤقتاً لمدة ${res.remainingSeconds} ثانية"
+                                                is PinVerificationResult.NotConfigured -> authError = "يرجى إعداد رمز المالك أولاً"
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f).testTag("export_sms_backup_button")
+                                ) {
+                                    Icon(Icons.Filled.Backup, contentDescription = null)
+                                    Spacer(Modifier.size(6.dp))
+                                    Text("نسخ أرشيف SMS")
+                                }
                             }
                             OutlinedButton(
                                 onClick = { launchRestore() },
-                                modifier = Modifier.weight(1f).testTag("restore_backup_button")
+                                modifier = Modifier.fillMaxWidth().testTag("restore_backup_button")
                             ) {
                                 Icon(Icons.Filled.Restore, contentDescription = null)
                                 Spacer(Modifier.size(6.dp))
@@ -300,7 +326,17 @@ fun BackupRestoreScreen(
                         }
                         HorizontalDivider()
                         Text("تاريخ الإنشاء: ${ArabicFormatters.formatTimestamp(m.createdAt)}")
-                        Text("عدد السجلات: ${m.entriesCount}")
+                        if (m.backupType == "SMS_ARCHIVES") {
+                            Text("نوع النسخة: أرشيفات الرسائل فقط")
+                            Text("عدد الأرشيفات: ${m.smsArchivesCount}")
+                            Text("عدد ملفات التفريغ: ${m.smsArchiveFilesCount}")
+                            Text("عدد الرسائل المحفوظة: ${m.smsMessagesCount}")
+                        } else {
+                            Text("نوع النسخة: دليل الأرقام")
+                            Text("عدد السجلات: ${m.entriesCount}")
+                            Text("عدد الأرقام المضغوطة: ${m.compactPhonesCount}")
+                            Text("عدد الأسماء المضغوطة: ${m.compactNamesCount}")
+                        }
                         Text("عدد المصادر: ${m.sourcesCount}")
                         Text("عدد التصنيفات: ${m.categoriesCount}")
                         Text("عدد الاستثناءات: ${m.exceptionsCount}")
@@ -309,7 +345,11 @@ fun BackupRestoreScreen(
                         Text("بصمة SHA-256: ${m.payloadSha256Hex.take(16)}...", style = MaterialTheme.typography.labelSmall)
 
                         Text(
-                            text = "تحذير: ستُستبدل قاعدة البيانات الحالية بمحتوى هذه النسخة بعد موافقتك.",
+                            text = if (m.backupType == "SMS_ARCHIVES") {
+                                "تحذير: ستُستبدل أرشيفات الرسائل الحالية بمحتوى هذه النسخة فقط، ولن تتغير قاعدة دليل الأرقام."
+                            } else {
+                                "تحذير: ستُستبدل قاعدة دليل الأرقام الحالية بمحتوى هذه النسخة بعد موافقتك."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error
                         )
