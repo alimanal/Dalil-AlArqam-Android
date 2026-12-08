@@ -20,7 +20,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,12 +39,15 @@ import androidx.compose.ui.unit.dp
 import com.example.security.InstallationCodeVerifier
 import com.example.security.OwnerInstallationActivationResult
 
+/**
+ * One password field for first-install access. The supplied code determines the role;
+ * the UI never exposes an owner/standard role selector.
+ */
 @Composable
 fun InstallationAccessScreen(
-    onOwnerActivate: (String) -> OwnerInstallationActivationResult,
-    onStandardActivate: (String) -> Boolean
+    onActivate: (String) -> OwnerInstallationActivationResult
 ) {
-    var pin by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
 
     Column(
@@ -100,7 +102,7 @@ fun InstallationAccessScreen(
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    "أدخل رمز التفعيل المحدد مسبقاً لنوع الحساب. لا تحتاج إلى إنشاء رمز جديد عند تثبيت التطبيق.",
+                    "أدخل كلمة المرور للمتابعة إلى التطبيق.",
                     style = MaterialTheme.typography.bodyMedium,
                     textAlign = TextAlign.Center,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -124,67 +126,45 @@ fun InstallationAccessScreen(
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
-                    Text(
-                        "اختر نوع الحساب بعد إدخال رمز التفعيل",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                     OutlinedTextField(
-                        value = pin,
+                        value = password,
                         onValueChange = {
                             val normalized = InstallationCodeVerifier.normalizeDigits(it)
                             if (normalized.length <= 4) {
-                                pin = normalized
+                                password = normalized
                                 error = null
                             }
                         },
-                        label = { Text("رمز التفعيل") },
+                        label = { Text("كلمة المرور") },
                         leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("installation_pin_input")
+                            .testTag("installation_password_input")
                     )
                     Button(
-                        enabled = pin.length == 4,
+                        enabled = password.length == 4,
                         onClick = {
                             error = null
-                            when (val result = onOwnerActivate(pin)) {
-                                is OwnerInstallationActivationResult.Activated -> pin = ""
+                            when (val result = onActivate(password)) {
+                                is OwnerInstallationActivationResult.Activated -> password = ""
                                 OwnerInstallationActivationResult.InvalidCode -> {
-                                    error = "رمز تفعيل المدير غير صحيح."
-                                    pin = ""
+                                    error = "كلمة المرور غير صحيحة."
+                                    password = ""
                                 }
                                 is OwnerInstallationActivationResult.Failed -> {
                                     error = result.message
-                                    pin = ""
+                                    password = ""
                                 }
                             }
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("installation_owner_button")
+                            .testTag("installation_login_button")
                     ) {
-                        Text("الدخول كمدير")
-                    }
-                    OutlinedButton(
-                        enabled = pin.length == 4,
-                        onClick = {
-                            if (onStandardActivate(pin)) {
-                                pin = ""
-                                error = null
-                            } else {
-                                error = "رمز تفعيل المستخدم العادي غير صحيح أو تعذر حفظ الحساب."
-                                pin = ""
-                            }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("installation_standard_button")
-                    ) {
-                        Text("الدخول كمستخدم عادي")
+                        Text("دخول")
                     }
                     error?.let {
                         Text(
