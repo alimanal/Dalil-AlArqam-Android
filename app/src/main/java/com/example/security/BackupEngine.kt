@@ -1122,6 +1122,15 @@ class BackupEngine(
             database.withTransaction {
             requireBackupRestorePermission()
             database.directoryDao().deleteAll()
+            val compactDao = database.internalDirectoryDao()
+            // Remove compact child/link rows before their referenced sources and phone rows.
+            // Restore uses ABORT inserts and preserves ids, so leaving prior rows here
+            // would make restoring over an existing database fail or retain stale data.
+            compactDao.deleteAllPhoneOrigins()
+            compactDao.deleteAllOrigins()
+            compactDao.deleteAllNameOnly()
+            compactDao.deleteAllNames()
+            compactDao.deleteAllPhones()
             database.importSourceDao().deleteAll()
             database.categoryDao().deleteAll()
             database.exceptionDao().deleteAll()
@@ -1151,7 +1160,6 @@ class BackupEngine(
             }
             val sourceIdMap = HashMap<Long, Long>()
             val categoryIdMap = HashMap<Long, Long>()
-            val compactDao = database.internalDirectoryDao()
             val compactPhoneBatch = ArrayList<InternalDirectoryPhoneEntity>(RESTORE_BATCH_SIZE)
             val compactNameBatch = ArrayList<InternalDirectoryNameEntity>(RESTORE_BATCH_SIZE)
             val compactNameOnlyBatch = ArrayList<InternalDirectoryNameOnlyEntity>(RESTORE_BATCH_SIZE)
