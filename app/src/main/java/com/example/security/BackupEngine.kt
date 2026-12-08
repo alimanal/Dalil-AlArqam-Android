@@ -215,6 +215,7 @@ data class BackupPreviewResult(
     val stagedExternalSqliteSources: List<StagedExternalSqliteSource> = emptyList()
 )
 
+// CI verification branch: exercise directory and SMS archive backup round trips.
 class BackupEngine(
     private val database: DaleelDatabase,
     private val userAccounts: UserAccountManager? = null,
