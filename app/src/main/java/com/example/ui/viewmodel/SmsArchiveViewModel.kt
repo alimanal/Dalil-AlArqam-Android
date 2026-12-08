@@ -765,6 +765,32 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun loadMoreAssociationMessages() {
+        val current = _state.value
+        val association = current.selectedAssociation ?: return
+        if (current.isLoadingMoreMessages || !current.hasMoreMessages) return
+        val lookup = current.associationQuery
+        val offset = current.messages.size
+        _state.update { it.copy(isLoadingMoreMessages = true) }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                repository.getAssociationConversation(
+                    association.archiveId, association.sourceFileId, lookup, association.peerPhone,
+                    limit = MESSAGE_PAGE_SIZE, offset = offset
+                )
+            }.onSuccess { page ->
+                _state.update { state ->
+                    if (state.selectedAssociation != association) state
+                    else state.copy(messages = state.messages + page,
+                        isLoadingMoreMessages = false, hasMoreMessages = page.size >= MESSAGE_PAGE_SIZE)
+                }
+            }.onFailure { error ->
+                _state.update { it.copy(isLoadingMoreMessages = false,
+                    errorMessage = error.message ?: "تعذر تحميل بقية رسائل المحادثة.") }
+            }
+        }
+    }
+
     fun closeAssociationConversation() {
         _state.update { it.copy(selectedAssociation = null, selectedPeerPhone = null,
             selectedPeerNames = emptyList(), messages = emptyList(), isLoadingMoreMessages = false,
