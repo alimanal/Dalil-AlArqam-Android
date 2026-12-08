@@ -716,7 +716,7 @@ class BackupEngine(
                     val recordJson = line.substring(2)
                     when (line[0]) {
                         RECORD_EXTERNAL_SOURCE -> {
-                            require(manifest.formatVersion >= FORMAT_VERSION) {
+                            require(manifest.formatVersion >= EXTERNAL_SQLITE_FORMAT_VERSION) {
                                 "إصدار النسخة لا يدعم مرفقات SQLite الخارجية"
                             }
                             finishExternalSource()
@@ -1332,6 +1332,7 @@ class BackupEngine(
         private val MAGIC_HEADER = "DALEELBK1".toByteArray(Charsets.US_ASCII)
         private const val LEGACY_FORMAT_VERSION = 1
         private const val FORMAT_VERSION = 4
+        private const val EXTERNAL_SQLITE_FORMAT_VERSION = 3
         private const val AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding"
         private const val GCM_IV_BYTES = 12
         private const val GCM_TAG_BITS = 128
