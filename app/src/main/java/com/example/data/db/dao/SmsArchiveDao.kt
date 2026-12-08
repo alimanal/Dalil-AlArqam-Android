@@ -29,6 +29,18 @@ data class SmsConversationSummary(
     val peerName: String? = null
 )
 
+data class SmsArchiveAssociation(
+    val archiveId: Long,
+    val archiveName: String,
+    val sourceFileId: Long,
+    val sourceFileName: String,
+    val peerPhone: String,
+    val lastTimestamp: Long,
+    val messageCount: Long,
+    val lastMessageBody: String,
+    val peerName: String?
+)
+
 @Dao
 interface SmsArchiveDao {
 
@@ -113,6 +125,45 @@ interface SmsArchiveDao {
         ORDER BY lastTimestamp DESC, m.peerPhone
     """)
     suspend fun findConversations(archiveId: Long, lookupPhone: String): List<SmsConversationSummary>
+
+    @Query("""
+        SELECT m.archiveId AS archiveId, a.name AS archiveName,
+               m.sourceFileId AS sourceFileId, f.fileName AS sourceFileName,
+               CASE WHEN m.senderNormalized = :lookupPhone
+                    THEN m.receiverNormalized ELSE m.senderNormalized END AS peerPhone,
+               MAX(m.timestampMs) AS lastTimestamp,
+               COUNT(*) AS messageCount,
+               (SELECT latest.body FROM sms_messages latest
+                WHERE latest.archiveId = m.archiveId AND latest.sourceFileId = m.sourceFileId
+                  AND ((latest.senderNormalized = :lookupPhone AND latest.receiverNormalized =
+                       CASE WHEN m.senderNormalized = :lookupPhone THEN m.receiverNormalized ELSE m.senderNormalized END)
+                    OR (latest.receiverNormalized = :lookupPhone AND latest.senderNormalized =
+                       CASE WHEN m.senderNormalized = :lookupPhone THEN m.receiverNormalized ELSE m.senderNormalized END))
+                ORDER BY latest.timestampMs DESC, latest.id DESC LIMIT 1) AS lastMessageBody,
+               MAX(m.peerNameRaw) AS peerName
+        FROM sms_messages m
+        INNER JOIN sms_archives a ON a.id = m.archiveId
+        INNER JOIN sms_archive_files f ON f.id = m.sourceFileId
+        WHERE m.senderNormalized = :lookupPhone OR m.receiverNormalized = :lookupPhone
+        GROUP BY m.archiveId, m.sourceFileId, peerPhone
+        ORDER BY lastTimestamp DESC, a.name, f.fileName
+    """)
+    suspend fun findAssociationsAcrossArchives(lookupPhone: String): List<SmsArchiveAssociation>
+
+    @Query("""
+        SELECT * FROM sms_messages
+        WHERE archiveId = :archiveId AND sourceFileId = :sourceFileId
+          AND (
+              (senderNormalized = :lookupPhone AND receiverNormalized = :peerPhone)
+              OR (senderNormalized = :peerPhone AND receiverNormalized = :lookupPhone)
+          )
+        ORDER BY timestampMs ASC, id ASC
+        LIMIT :limit OFFSET :offset
+    """)
+    suspend fun getAssociationConversationMessages(
+        archiveId: Long, sourceFileId: Long, lookupPhone: String, peerPhone: String,
+        limit: Int = 500, offset: Int = 0
+    ): List<SmsMessageEntity>
 
     @Query("""
         SELECT * FROM sms_messages
