@@ -90,7 +90,6 @@ fun BackupRestoreScreen(
     var ownerPin by remember { mutableStateOf("") }
     var recoveryKey by remember { mutableStateOf("") }
     var authError by remember { mutableStateOf<String?>(null) }
-    var pendingAction by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
 
     val createBackupLauncher = rememberLauncherForActivityResult(
@@ -143,7 +142,7 @@ fun BackupRestoreScreen(
                         text = if (isOwner) {
                             "يمكن للمدير إنشاء نسخة مشفرة بـ AES-256-GCM أو استعادة نسخة سابقة باستخدام رمز المالك ومفتاح الاسترداد."
                         } else {
-                            "يمكن للمستخدم العادي استعادة نسخة احتياطية سابقة بعد إدخال بيانات فك تشفيرها؛ إنشاء النسخ متاح للمدير."
+                            "إنشاء النسخ الاحتياطية واستعادتها من صلاحيات المدير فقط؛ يستطيع المستخدم العادي استخدام البحث وكشف المتصل وبقية الوظائف المسموح بها."
                         },
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -182,6 +181,7 @@ fun BackupRestoreScreen(
             }
         }
 
+        if (isOwner) {
         item {
             Card(
                 shape = MaterialTheme.shapes.extraLarge,
@@ -220,7 +220,6 @@ fun BackupRestoreScreen(
                     fun launchRestore() {
                         if (validateCredentials()) {
                             authError = null
-                            pendingAction = "RESTORE"
                             openBackupLauncher.launch(arrayOf("*/*"))
                         }
                     }
@@ -236,7 +235,6 @@ fun BackupRestoreScreen(
                                         when (val res = onVerifyPin(ownerPin)) {
                                             is PinVerificationResult.Success -> {
                                                 authError = null
-                                                pendingAction = "EXPORT"
                                                 val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
                                                 createBackupLauncher.launch("daleel_backup_$stamp.daleelbak")
                                             }
@@ -267,21 +265,28 @@ fun BackupRestoreScreen(
                                 Text("استعادة نسخة")
                             }
                         }
-                    } else {
-                        OutlinedButton(
-                            onClick = { launchRestore() },
-                            modifier = Modifier.fillMaxWidth().testTag("restore_backup_button")
-                        ) {
-                            Icon(Icons.Filled.Restore, contentDescription = null)
-                            Spacer(Modifier.size(6.dp))
-                            Text("استعادة نسخة")
-                        }
                     }
                 }
             }
         }
 
-        state.restorePreview?.let { preview ->
+        } else {
+            item {
+                Card(
+                    shape = MaterialTheme.shapes.extraLarge,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                ) {
+                    Text(
+                        "إجراءات إنشاء النسخ الاحتياطية واستعادتها متاحة للمدير فقط؛ لا يمكن للحساب العادي استبدال قاعدة بيانات الدليل.",
+                        modifier = Modifier.padding(16.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+        }
+
+        if (isOwner) state.restorePreview?.let { preview ->
             val m = preview.manifest
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) {
