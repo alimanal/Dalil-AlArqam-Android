@@ -112,6 +112,7 @@ class PhaseDScreenUiTests {
                     isOwner = true,
                     onVerifyPin = { PinVerificationResult.NotConfigured },
                     onExportBackup = { _, _, _ -> },
+                    onExportSmsBackup = { _, _, _ -> },
                     onInspectBackup = { _, _, _ -> },
                     onConfirmRestore = {},
                     onCancelRestore = {}
@@ -121,6 +122,7 @@ class PhaseDScreenUiTests {
 
         composeRule.onNodeWithTag("backup_restore_screen").assertIsDisplayed()
         composeRule.onNodeWithTag("export_backup_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("export_sms_backup_button").assertIsDisplayed()
         composeRule.onNodeWithTag("restore_backup_button").assertIsDisplayed()
     }
 
