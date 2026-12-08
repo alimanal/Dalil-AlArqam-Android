@@ -9,6 +9,9 @@ import com.example.data.db.entity.DirectoryEntryEntity
 import com.example.data.db.entity.ExternalSqliteSourceEntity
 import com.example.data.db.entity.ImportSourceEntity
 import com.example.data.db.entity.InternalDirectoryImportRow
+import com.example.data.db.entity.SmsArchiveEntity
+import com.example.data.db.entity.SmsArchiveFileEntity
+import com.example.data.db.entity.SmsMessageEntity
 import com.example.security.BackupEngine
 import com.example.security.BackupExportWorker
 import com.example.security.DeferredCountingOutputStream
@@ -200,6 +203,98 @@ class BackupStreamingSafetyTests {
             backupFile.delete()
             originalExternalFile?.delete()
             restoredExternalFile?.delete()
+            context.deleteDatabase(databaseName)
+        }
+    }
+
+    @Test
+    fun smsArchiveBackupRestoresOnlySmsDataAndLeavesDirectoryUntouched() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val databaseName = "sms-backup-${System.nanoTime()}.db"
+        val backupFile = File(context.cacheDir, "sms-backup-${System.nanoTime()}.daleel")
+        val database = Room.databaseBuilder(context, DaleelDatabase::class.java, databaseName)
+            .addCallback(DaleelDatabase.SEED_CALLBACK)
+            .build()
+        val ownerPin = "test-owner-pin-sms-9381"
+        val recoveryKey = "A1B2-C3D4-E5F6"
+        try {
+            val sourceId = database.importSourceDao().insert(
+                ImportSourceEntity(
+                    fileName = "directory-preserve.xlsx",
+                    fileUriHash = "sms-backup-directory-uri",
+                    contentHash = "sms-backup-directory-content",
+                    sourceType = "EXCEL",
+                    sheetOrTableCount = 1,
+                    totalRecordsImported = 1,
+                    validPhoneCount = 1,
+                    invalidPhoneCount = 0,
+                    nameOnlyCount = 0
+                )
+            )
+            database.directoryDao().insertAll(
+                listOf(
+                    DirectoryEntryEntity(
+                        sourceId = sourceId,
+                        rawName = "اسم يجب أن يبقى",
+                        normalizedName = "اسم يجب ان يبقى",
+                        condensedName = "اسميجبانيبقى",
+                        rawPhone = "777123456",
+                        normalizedPhone = "+967777123456",
+                        nationalDigits = "777123456",
+                        countryCode = "YE",
+                        isYemeni = true,
+                        isInternational = false,
+                        isValidPhone = true,
+                        hasPhone = true,
+                        phoneValidationReason = "VALID",
+                        sheetOrTableName = "contacts",
+                        rowNumber = 1,
+                        sourceColumnName = "phone",
+                        recordFingerprint = "sms-backup-directory-preserve"
+                    )
+                )
+            )
+            val smsDao = database.smsArchiveDao()
+            smsDao.restoreArchives(
+                listOf(SmsArchiveEntity(id = 41L, name = "تفريغات عام", ownerName = "صاحب الهاتف", ownerPhone = "777123456", createdAt = 100L, updatedAt = 200L))
+            )
+            smsDao.restoreArchiveFiles(
+                listOf(SmsArchiveFileEntity(id = 42L, archiveId = 41L, fileName = "messages.xlsx", contentHash = "sms-file-hash", importedAt = 150L, totalRows = 1L, importedRows = 1L))
+            )
+            smsDao.restoreMessages(
+                listOf(SmsMessageEntity(
+                    id = 43L, archiveId = 41L, sourceFileId = 42L, sheetName = "SMS", rowNumber = 2L,
+                    senderRaw = "777123456", receiverRaw = "711123456",
+                    senderNormalized = "+967777123456", receiverNormalized = "+967711123456",
+                    body = "رسالة محفوظة", timestampMs = 123456L, importedAt = 160L
+                ))
+            )
+
+            val directoryCountBefore = database.directoryDao().getTotalEntriesCountSync()
+            val engine = BackupEngine(database, filesDir = context.filesDir)
+            val manifest = FileOutputStream(backupFile).use { output ->
+                engine.createEncryptedSmsArchiveBackup(output, ownerPin, recoveryKey)
+            }
+            assertEquals("SMS backup must be clearly typed.", "SMS_ARCHIVES", manifest.backupType)
+            assertEquals(1L, manifest.smsArchivesCount)
+            assertEquals(1L, manifest.smsArchiveFilesCount)
+            assertEquals(1L, manifest.smsMessagesCount)
+            assertEquals("SMS backup must not include directory rows.", 0L, manifest.entriesCount)
+
+            smsDao.deleteAllMessages()
+            smsDao.deleteAllArchiveFiles()
+            smsDao.deleteAllArchives()
+            val preview = FileInputStream(backupFile).use { input ->
+                engine.inspectAndVerifyBackup(input, ownerPin, recoveryKey)
+            }
+            engine.restoreVerifiedBackup(preview)
+            assertEquals(1L, smsDao.countArchives())
+            assertEquals(1L, smsDao.countArchiveFiles())
+            assertEquals(1L, smsDao.countAllMessages())
+            assertEquals("SMS-only restore must not replace or erase the phone directory.", directoryCountBefore, database.directoryDao().getTotalEntriesCountSync())
+        } finally {
+            database.close()
+            backupFile.delete()
             context.deleteDatabase(databaseName)
         }
     }
