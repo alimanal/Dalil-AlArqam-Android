@@ -221,6 +221,12 @@ interface InternalDirectoryDao {
     @Query("SELECT COUNT(*) FROM internal_directory_name_only")
     suspend fun countNameOnly(): Long
 
+    @Query("SELECT COUNT(*) FROM internal_directory_origins")
+    suspend fun countOrigins(): Long
+
+    @Query("SELECT COUNT(*) FROM internal_directory_phone_origins")
+    suspend fun countPhoneOrigins(): Long
+
     @Transaction
     suspend fun addPhoneName(
         sourceId: Long,
