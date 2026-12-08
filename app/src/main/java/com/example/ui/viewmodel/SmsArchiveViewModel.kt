@@ -201,6 +201,16 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun renameArchive(archiveId: Long, name: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repository.renameArchive(archiveId, name) }
+                .onSuccess { _state.update { it.copy(infoMessage = "تم تحديث اسم الأرشيف.") } }
+                .onFailure { error ->
+                    _state.update { it.copy(errorMessage = error.message ?: "تعذر إعادة تسمية الأرشيف.") }
+                }
+        }
+    }
+
     fun selectArchive(archiveId: Long) {
         val currentState = _state.value
         if (currentState.isImporting || currentState.isInspectingFile) {
