@@ -577,9 +577,10 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             _state.update { it.copy(errorMessage = "رقم صاحب الهاتف في هذا الملف يختلف عن رقم الأرشيف الحالي؛ لن نخلط تفريغ هاتف آخر في الأرشيف نفسه.") }
             return
         }
-        val ownerIsYemeniMobile = SmsImportFilter.isYemeniMobileNumber(preview.ownerPhone.orEmpty())
-        if (needsHandsetIdentity && (!ownerNormalized.isValid || !ownerNormalized.isYemeni || !ownerIsYemeniMobile)) {
-            _state.update { it.copy(errorMessage = "أدخل رقم صاحب الهاتف اليمني لتحديد اتجاه inbox وsent بدقة.") }
+        if (needsHandsetIdentity && !ownerNormalized.isValid) {
+            _state.update {
+                it.copy(errorMessage = "أدخل رقم صاحب الهاتف بصيغة صحيحة؛ يمكن أن يكون يمنياً أو دولياً مع رمز الدولة، لتحديد اتجاه inbox وsent بدقة.")
+            }
             return
         }
         if (included.isEmpty() || included.any { !it.isComplete }) {
@@ -595,7 +596,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 val taskId = UUID.randomUUID().toString()
                 val mappings = included.mapNotNull { it.toSerializable(preview.ownerPhone) }
-                val persistedOwnerPhone = ownerNormalized.normalizedPhone.takeIf { ownerNormalized.isValid && ownerNormalized.isYemeni && ownerIsYemeniMobile }
+                val persistedOwnerPhone = ownerNormalized.normalizedPhone.takeIf { ownerNormalized.isValid }
                     ?: current.archiveOwnerPhone.takeIf(String::isNotBlank)
                 repository.updateArchiveOwnerIdentity(
                     archiveId,
@@ -605,7 +606,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 _state.update { state ->
                     state.copy(
                         archiveOwnerName = preview.ownerName?.trim()?.takeIf(String::isNotBlank) ?: state.archiveOwnerName,
-                        archiveOwnerPhone = ownerNormalized.normalizedPhone.takeIf { ownerNormalized.isValid && ownerNormalized.isYemeni && ownerIsYemeniMobile } ?: state.archiveOwnerPhone
+                        archiveOwnerPhone = ownerNormalized.normalizedPhone.takeIf { ownerNormalized.isValid } ?: state.archiveOwnerPhone
                     )
                 }
                 _state.update { state ->

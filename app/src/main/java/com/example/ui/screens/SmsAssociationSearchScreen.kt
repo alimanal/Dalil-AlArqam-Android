@@ -20,6 +20,7 @@ import com.example.data.db.dao.SmsArchiveAssociation
 import com.example.data.db.entity.SmsMessageEntity
 import com.example.ui.viewmodel.SmsArchiveUiState
 import com.example.ui.components.DaleelSectionHeader
+import com.example.domain.normalization.PhoneNormalizer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -54,7 +55,7 @@ fun SmsAssociationSearchScreen(
                 modifier = Modifier.fillMaxWidth().testTag("sms_association_phone_input"),
                 singleLine = true,
                 label = { Text("رقم الهاتف") },
-                placeholder = { Text("+967 أو الرقم المحلي") }
+                placeholder = { Text("+967 أو +966 أو الرقم المحلي") }
             )
             Spacer(Modifier.height(8.dp))
             Button(
@@ -113,6 +114,9 @@ fun SmsAssociationSearchScreen(
 
 @Composable
 private fun AssociationCard(association: SmsArchiveAssociation, onClick: () -> Unit) {
+    val peerPhone = remember(association.peerPhone) {
+        PhoneNormalizer.normalize(association.peerPhone, "YE")
+    }
     Card(Modifier.fillMaxWidth().clickable(onClick = onClick),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
@@ -122,6 +126,14 @@ private fun AssociationCard(association: SmsArchiveAssociation, onClick: () -> U
                 Text(association.peerName?.takeIf(String::isNotBlank) ?: association.peerPhone,
                     style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 Text(association.peerPhone, style = MaterialTheme.typography.labelSmall)
+                if (peerPhone.isValid && peerPhone.countryName.isNotBlank()) {
+                    Text(
+                        "الدولة: ${peerPhone.countryName}" +
+                            if (peerPhone.isInternational) " • رقم دولي" else "",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Folder, null, modifier = Modifier.size(13.dp), tint = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.width(4.dp))
