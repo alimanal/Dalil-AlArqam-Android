@@ -39,6 +39,52 @@ class SmsImportPipelineTests {
     }
 
     @Test
+    fun importsMixedYemeniAndInternationalNumbersWithoutMarkingThemInvalid() {
+        val result = SmsImportPipeline.mapRow(
+            row = SmsRawSpreadsheetRow(
+                sheetName = "International",
+                rowNumber = 8,
+                cells = listOf("+966501234567", "+967771234567", "Hello from abroad", "2026-12-05", "09:15")
+            ),
+            mapping = SmsColumnMapping(0, 1, 2, 3, 4),
+            archiveId = 4,
+            sourceFileId = 11,
+            timeZone = TimeZone.getTimeZone("UTC")
+        )
+
+        assertFalse(result.excluded)
+        assertNotNull(result.message)
+        assertEquals("+966501234567", result.message?.senderNormalized)
+        assertEquals("+967771234567", result.message?.receiverNormalized)
+        assertEquals("INTERNATIONAL_PERSONAL_ENDPOINT", result.message?.decisionReason)
+    }
+
+    @Test
+    fun importsHandsetBackupWhenOwnerAndPeerUseDifferentInternationalCountries() {
+        val mapping = SmsColumnMapping(
+            bodyColumn = 3,
+            dateColumn = 4,
+            peerPhoneColumn = 2,
+            directionColumn = 5,
+            ownerPhone = "+966501234567"
+        )
+        val result = SmsImportPipeline.mapRow(
+            SmsRawSpreadsheetRow(
+                "SMS Backup", 31,
+                listOf("31", "مستخدم دولي", "+971501234567", "رسالة واردة", "2026-12-05", "inbox")
+            ),
+            mapping,
+            archiveId = 8,
+            sourceFileId = 12,
+            timeZone = TimeZone.getTimeZone("UTC")
+        )
+
+        assertNotNull(result.message)
+        assertEquals("+971501234567", result.message?.senderNormalized)
+        assertEquals("+966501234567", result.message?.receiverNormalized)
+    }
+
+    @Test
     fun excludesCarrierAndPromotionalMessagesBeforeStorage() {
         val carrier = SmsImportPipeline.mapRow(
             SmsRawSpreadsheetRow("Sheet1", 2, listOf("YOU", "777123456", "رسالة من الشبكة", "2026-12-05", "10:00")),
