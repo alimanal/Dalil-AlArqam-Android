@@ -8,10 +8,13 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToNode
+import com.example.caller.CallerPermissionsStatus
+import com.example.data.preferences.UserPreferencesState
 import com.example.security.PinVerificationResult
 import com.example.ui.screens.AppInfoScreen
 import com.example.ui.screens.BackupRestoreScreen
 import com.example.ui.screens.ManageDatabaseScreen
+import com.example.ui.screens.SecuritySettingsScreen
 import com.example.ui.screens.ManageSourcesScreen
 import com.example.ui.theme.DaleelTheme
 import com.example.ui.viewmodel.BackupUiState
@@ -130,6 +133,52 @@ class PhaseDScreenUiTests {
 
         composeRule.onNodeWithTag("restore_backup_button").assertIsDisplayed()
         composeRule.onAllNodesWithTag("export_backup_button").assertCountEquals(0)
+    }
+
+
+    @Test
+    fun securitySettingsScreenDisplaysPermissionAndPrivacySections() {
+        composeRule.setContent {
+            DaleelTheme {
+                SecuritySettingsScreen(
+                    prefs = UserPreferencesState(),
+                    callerStatus = CallerPermissionsStatus(
+                        hasCallScreeningRole = false,
+                        hasOverlayPermission = false,
+                        hasNotificationPermission = false,
+                        hasReadPhoneStatePermission = false
+                    ),
+                    testLookupResult = null,
+                    standardUserConfigured = false,
+                    onConfigureStandardUserPin = { _, _ -> true },
+                    onRefreshCallerStatus = {},
+                    onManualLock = {},
+                    onChangePin = { _, _ -> PinVerificationResult.NotConfigured },
+                    onResetPinWithRecovery = { _, _ -> false },
+                    onThemeModeChange = {},
+                    onRegionChange = {},
+                    onCallerIdToggle = {},
+                    onOverlayToggle = {},
+                    onLockScreenToggle = {},
+                    onSuppressExemptToggle = {},
+                    onTestCallerLookup = {},
+                    onShowRecoveryKey = { null }
+                )
+            }
+        }
+
+        val settingsList = composeRule.onNodeWithTag("security_settings_screen")
+        settingsList.assertIsDisplayed()
+        settingsList.performScrollToNode(hasText("الأمان والإعدادات"))
+        composeRule.onNodeWithText("الأمان والإعدادات").assertIsDisplayed()
+        settingsList.performScrollToNode(hasText("إعدادات كشف المتصل والصلاحيات الرسمية"))
+        composeRule.onNodeWithText("إعدادات كشف المتصل والصلاحيات الرسمية").assertIsDisplayed()
+        settingsList.performScrollToNode(hasText("اختبار كشف الرقم من القاعدة المحلية"))
+        composeRule.onNodeWithText("اختبار كشف الرقم من القاعدة المحلية").assertIsDisplayed()
+        settingsList.performScrollToNode(hasText("المظهر والدولة الافتراضية"))
+        composeRule.onNodeWithText("المظهر والدولة الافتراضية").assertIsDisplayed()
+        settingsList.performScrollToNode(hasText("حساب المستخدم العادي"))
+        composeRule.onNodeWithText("حساب المستخدم العادي").assertIsDisplayed()
     }
 
 }
