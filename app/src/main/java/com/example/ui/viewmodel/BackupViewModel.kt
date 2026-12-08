@@ -126,6 +126,7 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                     val count = info.outputData.getLong(BackupExportWorker.KEY_RESULT_ENTRIES, 0L)
                     val compactPhones = info.outputData.getLong(BackupExportWorker.KEY_RESULT_COMPACT_PHONES, 0L)
                     val compactNames = info.outputData.getLong(BackupExportWorker.KEY_RESULT_COMPACT_NAMES, 0L)
+                    val compactNameOnly = info.outputData.getLong(BackupExportWorker.KEY_RESULT_COMPACT_NAME_ONLY, 0L)
                     val smsArchives = info.outputData.getLong(BackupExportWorker.KEY_RESULT_SMS_ARCHIVES, 0L)
                     val smsFiles = info.outputData.getLong(BackupExportWorker.KEY_RESULT_SMS_FILES, 0L)
                     val smsMessages = info.outputData.getLong(BackupExportWorker.KEY_RESULT_SMS_MESSAGES, 0L)
@@ -146,7 +147,7 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                                 smsFiles + " ملف، " + smsMessages + " رسالة، حجم الملف " + formattedSize + ")."
                         } else {
                             "تم إنشاء نسخة دليل الأرقام المشفرة وحفظها بنجاح (" + compactPhones + " رقم، " +
-                                compactNames + " اسم مرتبط برقم، " + count + " سجل قديم" +
+                                compactNames + " اسم مرتبط برقم، " + compactNameOnly + " اسم دون رقم، " + count + " سجل قديم" +
                                 sqliteSummary + "، حجم الملف " + formattedSize + ")."
                         },
                         error = null,
