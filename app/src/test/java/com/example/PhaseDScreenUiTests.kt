@@ -101,7 +101,7 @@ class PhaseDScreenUiTests {
     }
 
     @Test
-    fun backupActionsRespectManagerAndOrdinaryUserRoles() {
+    fun managerCanSeeBothBackupExportAndRestoreActions() {
         composeRule.setContent {
             DaleelTheme {
                 BackupRestoreScreen(
@@ -119,7 +119,10 @@ class PhaseDScreenUiTests {
         composeRule.onNodeWithTag("backup_restore_screen").assertIsDisplayed()
         composeRule.onNodeWithTag("export_backup_button").assertIsDisplayed()
         composeRule.onNodeWithTag("restore_backup_button").assertIsDisplayed()
+    }
 
+    @Test
+    fun ordinaryUserCanRestoreButCannotExportBackup() {
         composeRule.setContent {
             DaleelTheme {
                 BackupRestoreScreen(
@@ -134,11 +137,10 @@ class PhaseDScreenUiTests {
             }
         }
 
+        composeRule.onNodeWithTag("backup_restore_screen").assertIsDisplayed()
         composeRule.onNodeWithTag("restore_backup_button").assertIsDisplayed()
         composeRule.onAllNodesWithTag("export_backup_button").assertCountEquals(0)
     }
-
-
     @Test
     fun securitySettingsScreenDisplaysPermissionAndPrivacySections() {
         composeRule.setContent {
