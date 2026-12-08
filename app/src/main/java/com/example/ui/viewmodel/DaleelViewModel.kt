@@ -263,20 +263,51 @@ class DaleelViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { prefs.setSuppressExemptedNumbers(enabled) }
     }
 
+    /**
+     * Determines the account role from the entered installation password.
+     * The login screen has no role selector and calls this single entry point.
+     */
+    fun activateWithInstallationCode(pin: String): OwnerInstallationActivationResult {
+        val normalizedPin = InstallationCodeVerifier.normalizeDigits(pin)
+        return when {
+            InstallationCodeVerifier.matchesOwner(normalizedPin) ->
+                activateValidatedOwnerInstallation(normalizedPin)
+
+            InstallationCodeVerifier.matchesStandard(normalizedPin) -> {
+                // The owner recovery credential stays sealed locally; standard users
+                // do not see or receive it during first-install activation.
+                runCatching {
+                    userAccounts.activateStandardUserFromInstallation(normalizedPin)
+                    OwnerInstallationActivationResult.Activated(recoveryKey = null)
+                }.getOrElse {
+                    OwnerInstallationActivationResult.Failed(
+                        it.message ?: "تعذر تهيئة حساب المستخدم"
+                    )
+                }
+            }
+
+            else -> OwnerInstallationActivationResult.InvalidCode
+        }
+    }
+
     fun activateOwnerWithInstallationCode(pin: String): OwnerInstallationActivationResult {
         val normalizedPin = InstallationCodeVerifier.normalizeDigits(pin)
         if (!InstallationCodeVerifier.matchesOwner(normalizedPin)) {
             return OwnerInstallationActivationResult.InvalidCode
         }
-        return runCatching {
-            val generatedKey = securityManager.initializeOwnerPinFromInstallation(normalizedPin)
-            userAccounts.activateOwnerSession()
-            OwnerInstallationActivationResult.Activated(
-                recoveryKey = generatedKey ?: securityManager.getPendingRecoveryKey()
-            )
-        }.getOrElse {
-            OwnerInstallationActivationResult.Failed(it.message ?: "تعذر تهيئة حساب المدير")
-        }
+        return activateValidatedOwnerInstallation(normalizedPin)
+    }
+
+    private fun activateValidatedOwnerInstallation(
+        normalizedPin: String
+    ): OwnerInstallationActivationResult = runCatching {
+        val generatedKey = securityManager.initializeOwnerPinFromInstallation(normalizedPin)
+        userAccounts.activateOwnerSession()
+        OwnerInstallationActivationResult.Activated(
+            recoveryKey = generatedKey ?: securityManager.getPendingRecoveryKey()
+        )
+    }.getOrElse {
+        OwnerInstallationActivationResult.Failed(it.message ?: "تعذر تهيئة حساب المدير")
     }
 
     fun activateStandardWithInstallationCode(pin: String): Boolean {
