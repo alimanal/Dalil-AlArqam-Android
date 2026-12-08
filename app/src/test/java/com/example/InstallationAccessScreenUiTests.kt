@@ -1,10 +1,10 @@
 package com.example
 
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -42,8 +42,8 @@ class InstallationAccessScreenUiTests {
         composeRule.onNodeWithText("كلمة المرور").assertIsDisplayed()
         composeRule.onNodeWithTag("installation_password_input").assertIsDisplayed()
         composeRule.onNodeWithTag("installation_login_button").assertIsDisplayed()
-        composeRule.onNodeWithText("الدخول كمدير").assertDoesNotExist()
-        composeRule.onNodeWithText("الدخول كمستخدم عادي").assertDoesNotExist()
+        composeRule.onAllNodesWithText("الدخول كمدير").assertCountEquals(0)
+        composeRule.onAllNodesWithText("الدخول كمستخدم عادي").assertCountEquals(0)
         composeRule.onAllNodes(hasTestTag("installation_login_button")).assertCountEquals(1)
 
         composeRule.onNodeWithTag("installation_password_input").performTextInput("4826")
@@ -66,7 +66,7 @@ class InstallationAccessScreenUiTests {
         composeRule.onNodeWithTag("installation_login_button").performClick()
 
         composeRule.onNodeWithText("كلمة المرور غير صحيحة.").assertIsDisplayed()
-        composeRule.onNodeWithText("رمز تفعيل المدير غير صحيح.").assertDoesNotExist()
-        composeRule.onNodeWithText("رمز تفعيل المستخدم العادي غير صحيح أو تعذر حفظ الحساب.").assertDoesNotExist()
+        composeRule.onAllNodesWithText("رمز تفعيل المدير غير صحيح.").assertCountEquals(0)
+        composeRule.onAllNodesWithText("رمز تفعيل المستخدم العادي غير صحيح أو تعذر حفظ الحساب.").assertCountEquals(0)
     }
 }
