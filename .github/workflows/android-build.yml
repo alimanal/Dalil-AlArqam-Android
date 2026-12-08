@@ -43,8 +43,8 @@ on:
       - '.github/workflows/android-build.yml'
 
 concurrency:
-  # Isolate commits so a cancelled 20M-row benchmark cannot block verification of the latest source.
-  group: android-build-${{ github.ref }}-${{ github.sha }}
+  # Cancel stale builds and emulator benchmarks when a newer commit arrives on the same branch.
+  group: android-build-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
