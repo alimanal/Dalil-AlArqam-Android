@@ -255,20 +255,36 @@ class BackupStreamingSafetyTests {
                 )
             )
             val smsDao = database.smsArchiveDao()
-            smsDao.restoreArchives(
-                listOf(SmsArchiveEntity(id = 41L, name = "تفريغات عام", ownerName = "صاحب الهاتف", ownerPhone = "777123456", createdAt = 100L, updatedAt = 200L))
-            )
-            smsDao.restoreArchiveFiles(
-                listOf(SmsArchiveFileEntity(id = 42L, archiveId = 41L, fileName = "messages.xlsx", contentHash = "sms-file-hash", importedAt = 150L, totalRows = 1L, importedRows = 1L))
-            )
-            smsDao.restoreMessages(
-                listOf(SmsMessageEntity(
-                    id = 43L, archiveId = 41L, sourceFileId = 42L, sheetName = "SMS", rowNumber = 2L,
+            // Cross the 500-row restore batch boundary and deliberately make the first
+            // message reference the final (initially pending) file row.
+            val archives = (1L..501L).map { id ->
+                SmsArchiveEntity(
+                    id = id, name = "تفريغات عام $id", ownerName = "صاحب الهاتف",
+                    ownerPhone = "777123456", createdAt = 100L + id, updatedAt = 200L + id
+                )
+            }
+            archives.chunked(250).forEach { smsDao.restoreArchives(it) }
+
+            val files = (0L..500L).map { index ->
+                SmsArchiveFileEntity(
+                    id = 1001L + index, archiveId = 501L,
+                    fileName = "messages-$index.xlsx", contentHash = "sms-file-hash-$index",
+                    importedAt = 150L + index, totalRows = 1L, importedRows = 1L
+                )
+            }
+            files.chunked(250).forEach { smsDao.restoreArchiveFiles(it) }
+
+            val messages = (0L..500L).map { index ->
+                val sourceFileId = if (index == 0L) 1501L else 1000L + index
+                SmsMessageEntity(
+                    id = 2001L + index, archiveId = 501L, sourceFileId = sourceFileId,
+                    sheetName = "SMS-$index", rowNumber = index + 1L,
                     senderRaw = "777123456", receiverRaw = "711123456",
                     senderNormalized = "+967777123456", receiverNormalized = "+967711123456",
-                    body = "رسالة محفوظة", timestampMs = 123456L, importedAt = 160L
-                ))
-            )
+                    body = "رسالة محفوظة $index", timestampMs = 123456L + index, importedAt = 160L + index
+                )
+            }
+            messages.chunked(250).forEach { smsDao.restoreMessages(it) }
 
             val directoryCountBefore = database.directoryDao().getTotalEntriesCountSync()
             val engine = BackupEngine(database, filesDir = context.filesDir)
@@ -276,9 +292,9 @@ class BackupStreamingSafetyTests {
                 engine.createEncryptedSmsArchiveBackup(output, ownerPin, recoveryKey)
             }
             assertEquals("SMS backup must be clearly typed.", "SMS_ARCHIVES", manifest.backupType)
-            assertEquals(1L, manifest.smsArchivesCount)
-            assertEquals(1L, manifest.smsArchiveFilesCount)
-            assertEquals(1L, manifest.smsMessagesCount)
+            assertEquals(501L, manifest.smsArchivesCount)
+            assertEquals(501L, manifest.smsArchiveFilesCount)
+            assertEquals(501L, manifest.smsMessagesCount)
             assertEquals("SMS backup must not include directory rows.", 0L, manifest.entriesCount)
 
             smsDao.deleteAllMessages()
@@ -288,9 +304,9 @@ class BackupStreamingSafetyTests {
                 engine.inspectAndVerifyBackup(input, ownerPin, recoveryKey)
             }
             engine.restoreVerifiedBackup(preview)
-            assertEquals(1L, smsDao.countArchives())
-            assertEquals(1L, smsDao.countArchiveFiles())
-            assertEquals(1L, smsDao.countAllMessages())
+            assertEquals(501L, smsDao.countArchives())
+            assertEquals(501L, smsDao.countArchiveFiles())
+            assertEquals(501L, smsDao.countAllMessages())
             assertEquals("SMS-only restore must not replace or erase the phone directory.", directoryCountBefore, database.directoryDao().getTotalEntriesCountSync())
         } finally {
             database.close()
