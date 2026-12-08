@@ -1,0 +1,162 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Message
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.data.db.dao.SmsArchiveAssociation
+import com.example.data.db.entity.SmsMessageEntity
+import com.example.ui.viewmodel.SmsArchiveUiState
+import com.example.ui.components.DaleelSectionHeader
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun SmsAssociationSearchScreen(
+    state: SmsArchiveUiState,
+    onSearch: (String) -> Unit,
+    onOpenConversation: (SmsArchiveAssociation) -> Unit,
+    onCloseConversation: () -> Unit,
+    onLoadMoreMessages: () -> Unit,
+    onBack: () -> Unit
+) {
+    var phone by remember { mutableStateOf(state.associationQuery) }
+    Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 14.dp)) {
+        if (state.selectedAssociation == null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "العودة للرئيسية")
+                }
+                Text("العودة للرئيسية", style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            DaleelSectionHeader(
+                title = "البحث عن ارتباطات الرقم",
+                subtitle = "ابحث في جميع أرشيفات الرسائل وملفات التفريغ، دون خلطها برسائل الهاتف."
+            )
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = phone,
+                onValueChange = { phone = it },
+                modifier = Modifier.fillMaxWidth().testTag("sms_association_phone_input"),
+                singleLine = true,
+                label = { Text("رقم الهاتف") },
+                placeholder = { Text("+967 أو الرقم المحلي") }
+            )
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = { onSearch(phone) },
+                enabled = phone.isNotBlank() && !state.isSearching,
+                modifier = Modifier.fillMaxWidth().testTag("sms_association_search_button")
+            ) { Text(if (state.isSearching) "جارٍ البحث…" else "البحث في كل الأرشيفات") }
+            state.errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            state.infoMessage?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
+            if (state.isSearching) LinearProgressIndicator(Modifier.fillMaxWidth())
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth().testTag("sms_association_results"),
+                contentPadding = PaddingValues(vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                items(state.associations, key = { "${it.archiveId}:${it.sourceFileId}:${it.peerPhone}" }) { association ->
+                    AssociationCard(association) { onOpenConversation(association) }
+                }
+            }
+        } else {
+            val association = state.selectedAssociation!!
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onCloseConversation) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "العودة للارتباطات") }
+                Column(Modifier.weight(1f)) {
+                    Text(association.peerName?.takeIf(String::isNotBlank) ?: association.peerPhone,
+                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(association.archiveName + " • " + association.sourceFileName,
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            if (state.isLoadingMoreMessages && state.messages.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth().testTag("sms_association_conversation"),
+                contentPadding = PaddingValues(vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(state.messages, key = { it.id }) { message ->
+                    AssociationMessageBubble(message, state.normalizedLookupPhone)
+                }
+                if (state.hasMoreMessages || state.isLoadingMoreMessages) {
+                    item {
+                        OutlinedButton(
+                            onClick = onLoadMoreMessages,
+                            enabled = !state.isLoadingMoreMessages,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(if (state.isLoadingMoreMessages) "جارٍ تحميل بقية الرسائل…" else "تحميل رسائل أقدم")
+                        }
+                    }
+                }
+            }
+            state.errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        }
+    }
+}
+
+@Composable
+private fun AssociationCard(association: SmsArchiveAssociation, onClick: () -> Unit) {
+    Card(Modifier.fillMaxWidth().clickable(onClick = onClick),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+        Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Message, null, tint = MaterialTheme.colorScheme.primary)
+            Column(Modifier.weight(1f).padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(association.peerName?.takeIf(String::isNotBlank) ?: association.peerPhone,
+                    style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Text(association.peerPhone, style = MaterialTheme.typography.labelSmall)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Folder, null, modifier = Modifier.size(13.dp), tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(4.dp))
+                    Text(association.archiveName + " / " + association.sourceFileName,
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text(association.lastMessageBody, maxLines = 1, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(association.messageCount.toString() + " رسالة", style = MaterialTheme.typography.labelSmall)
+                Text(formatAssociationDate(association.lastTimestamp), style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AssociationMessageBubble(message: SmsMessageEntity, lookupPhone: String) {
+    val outgoing = message.senderNormalized == lookupPhone
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start) {
+        Surface(
+            Modifier.widthIn(max = 330.dp),
+            color = if (outgoing) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(Modifier.padding(horizontal = 13.dp, vertical = 9.dp)) {
+                Text(message.body, style = MaterialTheme.typography.bodyMedium)
+                Text(formatAssociationDate(message.timestampMs), Modifier.align(Alignment.End),
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+private fun formatAssociationDate(timestamp: Long): String =
+    SimpleDateFormat("yyyy/MM/dd  HH:mm", Locale.getDefault()).format(Date(timestamp))

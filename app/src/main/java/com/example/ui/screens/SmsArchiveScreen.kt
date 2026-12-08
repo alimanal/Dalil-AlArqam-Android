@@ -8,6 +8,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.automirrored.filled.Message
 import androidx.compose.material.icons.filled.Search
@@ -44,6 +45,7 @@ fun SmsArchiveScreen(
     onCreateArchive: (String) -> Unit,
     onPickArchiveFolder: () -> Unit,
     onDeleteArchive: (Long) -> Unit,
+    onRenameArchive: (Long, String) -> Unit,
     onSelectArchive: (Long) -> Unit,
     onPickExcel: () -> Unit,
     onPickExcelFolder: () -> Unit,
@@ -63,6 +65,8 @@ fun SmsArchiveScreen(
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
     var archiveName by remember { mutableStateOf("") }
+    var renameArchiveId by remember { mutableStateOf<Long?>(null) }
+    var renameArchiveName by remember { mutableStateOf("") }
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         LazyColumn(
@@ -139,7 +143,10 @@ fun SmsArchiveScreen(
                     }
                 }
                 items(state.archives, key = { it.id }) { archive ->
-                    ArchiveCard(archive, isOwner, { onSelectArchive(archive.id) }, { onDeleteArchive(archive.id) })
+                    ArchiveCard(archive, isOwner, { onSelectArchive(archive.id) }, { onDeleteArchive(archive.id) }, {
+                        renameArchiveId = archive.id
+                        renameArchiveName = archive.name
+                    })
                 }
             } else {
                 item {
@@ -211,74 +218,34 @@ fun SmsArchiveScreen(
                     }
                 }
 
-                item {
-                    Divider()
-                    SectionHeading("البحث عن محادثات رقم", "يبحث في الرسائل الواردة والصادرة داخل هذا الأرشيف فقط.")
-                    var phone by remember(state.selectedArchiveId) { mutableStateOf(state.searchPhone) }
-                    OutlinedTextField(
-                        value = phone,
-                        onValueChange = { phone = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        label = { Text("رقم الهاتف") },
-                        placeholder = { Text("+967 أو الرقم المحلي") }
-                    )
-                    Button(
-                        onClick = { onSearchPhone(phone) },
-                        enabled = phone.isNotBlank() && !state.isSearching,
-                        modifier = Modifier.fillMaxWidth().testTag("sms_archive_search_button")
-                    ) {
-                        Icon(Icons.Filled.Search, null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (state.isSearching) "جارٍ البحث…" else "عرض المحادثات المرتبطة")
-                    }
-                }
 
-                if (state.conversations.isNotEmpty()) {
-                    item { SectionHeading("المحادثات المرتبطة", state.conversations.size.toString() + " محادثة في هذا الأرشيف") }
-                    items(state.conversations, key = { it.peerPhone }) { conversation ->
-                        ConversationCard(
-                            conversation = conversation,
-                            savedName = state.conversationNames[conversation.peerPhone]?.firstOrNull(),
-                            selected = state.selectedPeerPhone == conversation.peerPhone
-                        ) {
-                            onOpenConversation(conversation.peerPhone)
-                        }
-                    }
-                }
-
-                state.selectedPeerPhone?.let { peer ->
-                    item {
-                        Divider()
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = onCloseConversation) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "العودة للمحادثات") }
-                            Column(Modifier.weight(1f)) {
-                                Text(state.selectedPeerNames.takeIf { it.isNotEmpty() }?.joinToString("، ") ?: state.messages.firstOrNull()?.peerNameRaw?.takeIf(String::isNotBlank) ?: peer, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                if (state.selectedPeerNames.isNotEmpty()) {
-                                    Text(peer, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                            Icon(Icons.Filled.Sms, null, tint = MaterialTheme.colorScheme.primary)
-                        }
-                    }
-                    if (state.messages.isEmpty()) item { Text("لا توجد رسائل في هذه المحادثة.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    items(state.messages, key = { it.id }) { message ->
-                        SmsMessageBubble(message, state.normalizedLookupPhone)
-                    }
-                    if (state.hasMoreMessages || state.isLoadingMoreMessages) {
-                        item {
-                            OutlinedButton(
-                                onClick = onLoadMoreMessages,
-                                enabled = !state.isLoadingMoreMessages,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(if (state.isLoadingMoreMessages) "جارٍ تحميل بقية الرسائل…" else "تحميل رسائل أقدم")
-                            }
-                        }
-                    }
-                }
             }
         }
+    }
+
+    renameArchiveId?.let { archiveId ->
+        AlertDialog(
+            onDismissRequest = { renameArchiveId = null },
+            title = { Text("إعادة تسمية الأرشيف") },
+            text = {
+                OutlinedTextField(
+                    value = renameArchiveName,
+                    onValueChange = { renameArchiveName = it },
+                    singleLine = true,
+                    label = { Text("اسم الأرشيف") }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onRenameArchive(archiveId, renameArchiveName)
+                        renameArchiveId = null
+                    },
+                    enabled = renameArchiveName.isNotBlank()
+                ) { Text("حفظ") }
+            },
+            dismissButton = { TextButton(onClick = { renameArchiveId = null }) { Text("إلغاء") } }
+        )
     }
 
     if (showCreateDialog) {
@@ -351,7 +318,7 @@ private fun EmptyArchiveCard(title: String, subtitle: String) {
 }
 
 @Composable
-private fun ArchiveCard(archive: SmsArchiveOverview, isOwner: Boolean, onOpen: () -> Unit, onDelete: () -> Unit) {
+private fun ArchiveCard(archive: SmsArchiveOverview, isOwner: Boolean, onOpen: () -> Unit, onDelete: () -> Unit, onRename: () -> Unit) {
     Card(
         Modifier.fillMaxWidth().clickable(onClick = onOpen),
         shape = MaterialTheme.shapes.extraLarge,
@@ -369,6 +336,7 @@ private fun ArchiveCard(archive: SmsArchiveOverview, isOwner: Boolean, onOpen: (
                 Text(archive.fileCount.toString() + " ملف • " + archive.messageCount + " رسالة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (isOwner) {
+                IconButton(onClick = onRename) { Icon(Icons.Filled.Edit, "إعادة تسمية") }
                 IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, "حذف", tint = MaterialTheme.colorScheme.error) }
             }
         }

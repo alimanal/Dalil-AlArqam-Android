@@ -29,6 +29,18 @@ data class SmsConversationSummary(
     val peerName: String? = null
 )
 
+data class SmsArchiveAssociation(
+    val archiveId: Long,
+    val archiveName: String,
+    val sourceFileId: Long,
+    val sourceFileName: String,
+    val peerPhone: String,
+    val lastTimestamp: Long,
+    val messageCount: Long,
+    val lastMessageBody: String,
+    val peerName: String?
+)
+
 @Dao
 interface SmsArchiveDao {
 
@@ -52,6 +64,9 @@ interface SmsArchiveDao {
 
     @Query("UPDATE sms_archives SET ownerName = :ownerName, ownerPhone = :ownerPhone, updatedAt = :updatedAt WHERE id = :archiveId")
     suspend fun updateArchiveOwnerIdentity(archiveId: Long, ownerName: String?, ownerPhone: String?, updatedAt: Long)
+
+    @Query("UPDATE sms_archives SET name = :name, updatedAt = :updatedAt WHERE id = :archiveId")
+    suspend fun renameArchive(archiveId: Long, name: String, updatedAt: Long)
 
     @Query("UPDATE sms_archives SET updatedAt = :updatedAt WHERE id = :archiveId")
     suspend fun touchArchive(archiveId: Long, updatedAt: Long)
@@ -113,6 +128,57 @@ interface SmsArchiveDao {
         ORDER BY lastTimestamp DESC, m.peerPhone
     """)
     suspend fun findConversations(archiveId: Long, lookupPhone: String): List<SmsConversationSummary>
+
+    @Query("""
+        WITH matching AS (
+            SELECT archiveId, sourceFileId,
+                   CASE WHEN senderNormalized = :lookupPhone
+                        THEN receiverNormalized ELSE senderNormalized END AS peerPhone,
+                   timestampMs, body, peerNameRaw, id
+            FROM sms_messages
+            WHERE senderNormalized = :lookupPhone OR receiverNormalized = :lookupPhone
+        )
+        SELECT m.archiveId AS archiveId,
+               a.name AS archiveName,
+               m.sourceFileId AS sourceFileId,
+               f.fileName AS sourceFileName,
+               m.peerPhone AS peerPhone,
+               MAX(m.timestampMs) AS lastTimestamp,
+               COUNT(*) AS messageCount,
+               (SELECT latest.body FROM matching latest
+                WHERE latest.archiveId = m.archiveId
+                  AND latest.sourceFileId = m.sourceFileId
+                  AND latest.peerPhone = m.peerPhone
+                ORDER BY latest.timestampMs DESC, latest.id DESC LIMIT 1) AS lastMessageBody,
+               (SELECT latest.peerNameRaw FROM matching latest
+                WHERE latest.archiveId = m.archiveId
+                  AND latest.sourceFileId = m.sourceFileId
+                  AND latest.peerPhone = m.peerPhone
+                  AND latest.peerNameRaw IS NOT NULL AND latest.peerNameRaw != ''
+                ORDER BY latest.timestampMs DESC, latest.id DESC LIMIT 1) AS peerName
+        FROM matching m
+        INNER JOIN sms_archives a ON a.id = m.archiveId
+        INNER JOIN sms_archive_files f ON f.id = m.sourceFileId
+        WHERE m.peerPhone IS NOT NULL AND m.peerPhone != ''
+        GROUP BY m.archiveId, m.sourceFileId, m.peerPhone
+        ORDER BY lastTimestamp DESC, a.name, f.fileName
+    """)
+    suspend fun findAssociationsAcrossArchives(lookupPhone: String): List<SmsArchiveAssociation>
+
+    @Query("""
+        SELECT * FROM sms_messages
+        WHERE archiveId = :archiveId AND sourceFileId = :sourceFileId
+          AND (
+              (senderNormalized = :lookupPhone AND receiverNormalized = :peerPhone)
+              OR (senderNormalized = :peerPhone AND receiverNormalized = :lookupPhone)
+          )
+        ORDER BY timestampMs ASC, id ASC
+        LIMIT :limit OFFSET :offset
+    """)
+    suspend fun getAssociationConversationMessages(
+        archiveId: Long, sourceFileId: Long, lookupPhone: String, peerPhone: String,
+        limit: Int = 500, offset: Int = 0
+    ): List<SmsMessageEntity>
 
     @Query("""
         SELECT * FROM sms_messages

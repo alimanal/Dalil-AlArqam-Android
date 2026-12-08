@@ -34,6 +34,7 @@ class SmsArchiveScreenUiTests {
                     onCreateArchive = {},
                     onPickArchiveFolder = { folderPickerCalls++ },
                     onDeleteArchive = {},
+                    onRenameArchive = { _, _ -> },
                     onSelectArchive = {},
                     onPickExcel = {},
                     onPickExcelFolder = {},
@@ -69,6 +70,7 @@ class SmsArchiveScreenUiTests {
                     onCreateArchive = {},
                     onPickArchiveFolder = {},
                     onDeleteArchive = {},
+                    onRenameArchive = { _, _ -> },
                     onSelectArchive = {},
                     onPickExcel = {},
                     onPickExcelFolder = {},
@@ -89,6 +91,7 @@ class SmsArchiveScreenUiTests {
             }
         }
 
+        composeRule.onAllNodesWithText("البحث عن محادثات رقم").assertCountEquals(0)
         composeRule.onNodeWithText("لا توجد أرشيفات بعد").assertIsDisplayed()
         composeRule.onNodeWithText("لم يشارك المالك أي أرشيف رسائل بعد.").assertIsDisplayed()
         composeRule.onAllNodesWithText("اختيار مجلد الهاتف").assertCountEquals(0)
@@ -112,6 +115,7 @@ class SmsArchiveScreenUiTests {
                     onCreateArchive = {},
                     onPickArchiveFolder = {},
                     onDeleteArchive = {},
+                    onRenameArchive = { _, _ -> },
                     onSelectArchive = {},
                     onPickExcel = {},
                     onPickExcelFolder = {},

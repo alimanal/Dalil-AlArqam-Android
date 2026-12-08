@@ -1,0 +1,81 @@
+package com.example
+
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import com.example.data.db.dao.SmsArchiveAssociation
+import com.example.ui.screens.SmsAssociationSearchScreen
+import com.example.ui.theme.DaleelTheme
+import com.example.ui.viewmodel.SmsArchiveUiState
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class SmsAssociationSearchScreenUiTests {
+    @get:Rule val composeRule = createComposeRule()
+
+    @Test
+    fun associationSearchShowsArchiveAndDumpNamesForEachResult() {
+        val association = SmsArchiveAssociation(
+            archiveId = 12L,
+            archiveName = "تفريغات عام 2020",
+            sourceFileId = 44L,
+            sourceFileName = "رسائل محمد أحمد محسن.xlsx",
+            peerPhone = "+967771234567",
+            lastTimestamp = 1_700_000_000_000L,
+            messageCount = 18L,
+            lastMessageBody = "موعد اللقاء غداً",
+            peerName = "محمد أحمد محسن"
+        )
+        composeRule.setContent {
+            DaleelTheme {
+                SmsAssociationSearchScreen(
+                    state = SmsArchiveUiState(
+                        associationQuery = "0771234567",
+                        associations = listOf(association)
+                    ),
+                    onSearch = {},
+                    onOpenConversation = {},
+                    onCloseConversation = {},
+                    onLoadMoreMessages = {},
+                    onBack = {}
+                )
+            }
+        }
+        composeRule.onNodeWithText("البحث عن ارتباطات الرقم").assertIsDisplayed()
+        composeRule.onNodeWithText("تفريغات عام 2020 / رسائل محمد أحمد محسن.xlsx").assertIsDisplayed()
+        composeRule.onNodeWithText("محمد أحمد محسن").assertIsDisplayed()
+    }
+
+    @Test
+    fun tappingAssociationOpensItsConversationContext() {
+        val association = SmsArchiveAssociation(
+            archiveId = 12L, archiveName = "تفريغات عام 2020",
+            sourceFileId = 44L, sourceFileName = "رسائل الهاتف.xlsx",
+            peerPhone = "+967771234567", lastTimestamp = 1_700_000_000_000L,
+            messageCount = 2L, lastMessageBody = "رسالة أخيرة", peerName = "محمد"
+        )
+        var selected: SmsArchiveAssociation? = null
+        composeRule.setContent {
+            DaleelTheme {
+                SmsAssociationSearchScreen(
+                    state = SmsArchiveUiState(associationQuery = "0771234567", associations = listOf(association)),
+                    onSearch = {},
+                    onOpenConversation = { selected = it },
+                    onCloseConversation = {},
+                    onLoadMoreMessages = {},
+                    onBack = {}
+                )
+            }
+        }
+        composeRule.onNodeWithText("رسالة أخيرة").performClick()
+        assertEquals(association, selected)
+    }
+}

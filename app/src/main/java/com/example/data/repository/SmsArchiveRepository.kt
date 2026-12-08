@@ -3,6 +3,7 @@ package com.example.data.repository
 import com.example.data.db.dao.SmsArchiveDao
 import com.example.data.db.dao.SmsArchiveOverview
 import com.example.data.db.dao.SmsConversationSummary
+import com.example.data.db.dao.SmsArchiveAssociation
 import com.example.data.db.entity.SmsArchiveEntity
 import com.example.data.db.entity.SmsArchiveFileEntity
 import com.example.data.db.entity.SmsMessageEntity
@@ -40,6 +41,13 @@ class SmsArchiveRepository(
     suspend fun updateArchiveOwnerIdentity(archiveId: Long, ownerName: String?, ownerPhone: String?) {
         require(smsDao.getArchive(archiveId) != null) { "الأرشيف المحدد غير موجود." }
         smsDao.updateArchiveOwnerIdentity(archiveId, ownerName, ownerPhone, System.currentTimeMillis())
+    }
+
+    suspend fun renameArchive(archiveId: Long, rawName: String) {
+        val name = rawName.trim()
+        require(name.isNotEmpty()) { "اسم الأرشيف مطلوب." }
+        require(smsDao.getArchive(archiveId) != null) { "الأرشيف المحدد غير موجود." }
+        smsDao.renameArchive(archiveId, name, System.currentTimeMillis())
     }
 
     suspend fun hasCompletedSourceFile(archiveId: Long, contentHash: String): Boolean =
@@ -97,6 +105,31 @@ class SmsArchiveRepository(
             "رقم الهاتف غير صالح أو غير مكتمل."
         }
         return smsDao.findConversations(archiveId, normalized.normalizedPhone)
+    }
+
+    suspend fun findAssociationsAcrossArchives(rawPhone: String): List<SmsArchiveAssociation> {
+        val normalized = PhoneNormalizer.normalize(rawPhone, "YE")
+        require(normalized.isValid && normalized.normalizedPhone.isNotBlank()) {
+            "رقم الهاتف غير صالح أو غير مكتمل."
+        }
+        return smsDao.findAssociationsAcrossArchives(normalized.normalizedPhone)
+    }
+
+    suspend fun getAssociationConversation(
+        archiveId: Long,
+        sourceFileId: Long,
+        rawLookupPhone: String,
+        rawPeerPhone: String,
+        limit: Int = 500,
+        offset: Int = 0
+    ): List<SmsMessageEntity> {
+        val lookup = PhoneNormalizer.normalize(rawLookupPhone, "YE")
+        val peer = PhoneNormalizer.normalize(rawPeerPhone, "YE")
+        require(lookup.isValid && peer.isValid) { "تعذر التحقق من رقمي المحادثة." }
+        return smsDao.getAssociationConversationMessages(
+            archiveId, sourceFileId, lookup.normalizedPhone, peer.normalizedPhone,
+            limit.coerceIn(1, 1000), offset.coerceAtLeast(0)
+        )
     }
 
     suspend fun getConversation(
