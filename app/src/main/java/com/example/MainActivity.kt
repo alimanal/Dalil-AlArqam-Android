@@ -635,6 +635,12 @@ fun DaleelRootApp(
                                     onPickArchiveFolder = {
                                         if (isOwner) smsFolderPicker.launch(null)
                                     },
+                                    onRenameArchive = { id, name ->
+                                        pendingPinAction = PendingPinAction(
+                                            title = "تأكيد إعادة تسمية أرشيف الرسائل",
+                                            subtitle = "أدخل رمز المالك لحفظ الاسم الجديد"
+                                        ) { smsVm.renameArchive(id, name) }
+                                    },
                                     onDeleteArchive = { id ->
                                         pendingPinAction = PendingPinAction(
                                             title = "تأكيد حذف أرشيف الرسائل",
