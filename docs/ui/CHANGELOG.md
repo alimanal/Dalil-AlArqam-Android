@@ -207,3 +207,9 @@
 - أضيفت اختبارات واجهة لمكوّن `StatMetricCard` للتحقق من ظهور العنوان والقيمة وعمل النقر.
 - أضيفت اختبارات `EmptyStateCard` للتحقق من ظهور الرسالة والوصف وتنفيذ الإجراء الاختياري.
 - هذه الاختبارات تغطي العرض والتفاعل فقط ولا تغيّر منطق التطبيق.
+
+
+## 2026-12-08 — Corrected international and logo test fixtures
+
+- Great Britain validation uses a number allocated to the GB region rather than a Crown dependency.
+- Logo visibility tests target the visible badge surface while the image is loaded from the bundled drawable resource.
