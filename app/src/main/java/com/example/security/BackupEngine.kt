@@ -796,6 +796,9 @@ class BackupEngine(
         var compactNameOnly = 0L
         var compactOrigins = 0L
         var compactPhoneOrigins = 0L
+        var smsArchives = 0L
+        var smsFiles = 0L
+        var smsMessages = 0L
         var externalSourceCount = 0L
         var externalBytes = 0L
         val stagedExternalSources = mutableListOf<StagedExternalSqliteSource>()
@@ -901,6 +904,9 @@ class BackupEngine(
                                 RECORD_COMPACT_NAME_ONLY -> { json.decodeFromString<BackupCompactNameOnlyDto>(recordJson); compactNameOnly++ }
                                 RECORD_COMPACT_ORIGIN -> { json.decodeFromString<BackupCompactOriginDto>(recordJson); compactOrigins++ }
                                 RECORD_COMPACT_PHONE_ORIGIN -> { json.decodeFromString<BackupCompactPhoneOriginDto>(recordJson); compactPhoneOrigins++ }
+                                RECORD_SMS_ARCHIVE -> { json.decodeFromString<BackupSmsArchiveDto>(recordJson); smsArchives++ }
+                                RECORD_SMS_FILE -> { json.decodeFromString<BackupSmsArchiveFileDto>(recordJson); smsFiles++ }
+                                RECORD_SMS_MESSAGE -> { json.decodeFromString<BackupSmsMessageDto>(recordJson); smsMessages++ }
                                 else -> throw IllegalArgumentException("نوع سجل غير معروف في النسخة الاحتياطية")
                             }
                         }
@@ -917,6 +923,18 @@ class BackupEngine(
             require(compactNameOnly == manifest.compactNameOnlyCount) { "عدد الأسماء دون أرقام لا يطابق بيان النسخة" }
             require(compactOrigins == manifest.compactOriginsCount) { "عدد روابط مصادر الأسماء لا يطابق بيان النسخة" }
             require(compactPhoneOrigins == manifest.compactPhoneOriginsCount) { "عدد روابط مصادر الأرقام لا يطابق بيان النسخة" }
+            require(smsArchives == manifest.smsArchivesCount) { "عدد أرشيفات الرسائل لا يطابق بيان النسخة" }
+            require(smsFiles == manifest.smsArchiveFilesCount) { "عدد ملفات أرشيف الرسائل لا يطابق بيان النسخة" }
+            require(smsMessages == manifest.smsMessagesCount) { "عدد رسائل الأرشيف لا يطابق بيان النسخة" }
+            if (manifest.backupType == BACKUP_TYPE_SMS) {
+                require(sources == 0L && categories == 0L && entries == 0L && exceptions == 0L &&
+                    compactPhones == 0L && compactNames == 0L && compactNameOnly == 0L &&
+                    compactOrigins == 0L && compactPhoneOrigins == 0L && externalSourceCount == 0L &&
+                    externalBytes == 0L) { "نسخة الرسائل تحتوي على بيانات من نوع آخر" }
+            } else {
+                require(manifest.backupType == BACKUP_TYPE_DIRECTORY && smsArchives == 0L &&
+                    smsFiles == 0L && smsMessages == 0L) { "نوع النسخة الاحتياطية غير متوافق مع محتواها" }
+            }
             require(externalSourceCount == manifest.externalSqliteSourcesCount) {
                 "عدد قواعد SQLite الخارجية لا يطابق بيان النسخة"
             }
