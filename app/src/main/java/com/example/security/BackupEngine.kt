@@ -449,7 +449,12 @@ class BackupEngine(
                 exceptionsCount = exceptions.size.toLong(),
                 payloadSha256Hex = digest.digest().toHex(),
                 externalSqliteSourcesCount = externalSources.size.toLong(),
-                externalSqliteBytes = externalBytesWritten
+                externalSqliteBytes = externalBytesWritten,
+                compactPhonesCount = compactPhonesWritten,
+                compactNamesCount = compactNamesWritten,
+                compactNameOnlyCount = compactNameOnlyWritten,
+                compactOriginsCount = compactOriginsWritten,
+                compactPhoneOriginsCount = compactPhoneOriginsWritten
             )
             val encryptedManifest = SecurityManager.aesGcmEncrypt(
                 manifestKey, json.encodeToString(manifest).toByteArray(Charsets.UTF_8)
@@ -1142,6 +1147,29 @@ class BackupEngine(
         }
     }
 
+    private fun InternalDirectoryPhoneEntity.toBackupDto() = BackupCompactPhoneDto(
+        phoneKey, rawPhone, nationalDigits, countryCode, isValid, createdAt
+    )
+    private fun InternalDirectoryNameEntity.toBackupDto() = BackupCompactNameDto(
+        id, phoneKey, rawName, normalizedName, condensedName
+    )
+    private fun InternalDirectoryNameOnlyEntity.toBackupDto() = BackupCompactNameOnlyDto(
+        id, sourceId, rawName, normalizedName, condensedName
+    )
+    private fun InternalDirectoryOriginEntity.toBackupDto() = BackupCompactOriginDto(sourceId, nameId)
+    private fun InternalDirectoryPhoneOriginEntity.toBackupDto() =
+        BackupCompactPhoneOriginDto(sourceId, phoneKey, rawPhone)
+
+    private fun BackupCompactPhoneDto.toEntity() = InternalDirectoryPhoneEntity(
+        phoneKey, rawPhone, nationalDigits, countryCode, isValid, createdAt
+    )
+    private fun BackupCompactNameDto.toEntity() = InternalDirectoryNameEntity(
+        id, phoneKey, rawName, normalizedName, condensedName
+    )
+    private fun BackupCompactNameOnlyDto.toEntity(mappedSourceId: Long) = InternalDirectoryNameOnlyEntity(
+        id, mappedSourceId, rawName, normalizedName, condensedName
+    )
+
     private fun DirectoryEntryEntity.toBackupDto() = BackupEntryDto(
         id, sourceId, rawName, normalizedName, condensedName, rawPhone, normalizedPhone,
         nationalDigits, countryCode, isYemeni, isInternational, isValidPhone, hasPhone,
@@ -1197,7 +1225,7 @@ class BackupEngine(
     companion object {
         private val MAGIC_HEADER = "DALEELBK1".toByteArray(Charsets.US_ASCII)
         private const val LEGACY_FORMAT_VERSION = 1
-        private const val FORMAT_VERSION = 3
+        private const val FORMAT_VERSION = 4
         private const val AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding"
         private const val GCM_IV_BYTES = 12
         private const val GCM_TAG_BITS = 128
@@ -1218,5 +1246,10 @@ class BackupEngine(
         private const val RECORD_EXCEPTION = 'X'
         private const val RECORD_EXTERNAL_SOURCE = 'D'
         private const val RECORD_EXTERNAL_CHUNK = 'B'
+        private const val RECORD_COMPACT_PHONE = 'P'
+        private const val RECORD_COMPACT_NAME = 'N'
+        private const val RECORD_COMPACT_NAME_ONLY = 'L'
+        private const val RECORD_COMPACT_ORIGIN = 'O'
+        private const val RECORD_COMPACT_PHONE_ORIGIN = 'Q'
     }
 }
