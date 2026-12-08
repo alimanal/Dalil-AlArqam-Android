@@ -241,6 +241,7 @@ object PhoneNormalizer {
             normalizedPhone = "+967$nsn",
             nationalDigits = nsn,
             countryCode = "YE",
+            countryName = "اليمن",
             isYemeni = true,
             isInternational = false,
             isValid = true,
