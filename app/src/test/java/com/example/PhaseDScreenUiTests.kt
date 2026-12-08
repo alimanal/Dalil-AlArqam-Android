@@ -7,6 +7,8 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performScrollToNode
 import com.example.caller.CallerPermissionsStatus
 import com.example.data.preferences.UserPreferencesState
@@ -141,6 +143,59 @@ class PhaseDScreenUiTests {
         composeRule.onNodeWithTag("restore_backup_button").assertIsDisplayed()
         composeRule.onAllNodesWithTag("export_backup_button").assertCountEquals(0)
     }
+    @Test
+    fun ownerExportRequiresPinAndRecoveryKeyBeforeVerification() {
+        var verifyCalls = 0
+        composeRule.setContent {
+            DaleelTheme {
+                BackupRestoreScreen(
+                    state = BackupUiState(),
+                    isOwner = true,
+                    onVerifyPin = {
+                        verifyCalls++
+                        PinVerificationResult.Success
+                    },
+                    onExportBackup = { _, _, _ -> },
+                    onInspectBackup = { _, _, _ -> },
+                    onConfirmRestore = {},
+                    onCancelRestore = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("export_backup_button").performClick()
+        composeRule.onNodeWithText("أدخل رمز المالك (4 أرقام) ومفتاح الاسترداد أولاً").assertIsDisplayed()
+        assert(verifyCalls == 0)
+    }
+
+    @Test
+    fun ownerExportRejectsWrongPinBeforeLaunchingDocumentPicker() {
+        var verifyCalls = 0
+        composeRule.setContent {
+            DaleelTheme {
+                BackupRestoreScreen(
+                    state = BackupUiState(),
+                    isOwner = true,
+                    onVerifyPin = {
+                        verifyCalls++
+                        PinVerificationResult.WrongPin(remainingAttempts = 2)
+                    },
+                    onExportBackup = { _, _, _ -> },
+                    onInspectBackup = { _, _, _ -> },
+                    onConfirmRestore = {},
+                    onCancelRestore = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("backup_pin_input").performTextInput("1234")
+        composeRule.onNodeWithTag("backup_recovery_input").performTextInput("recovery-test")
+        composeRule.onNodeWithTag("export_backup_button").performClick()
+
+        composeRule.onNodeWithText("رمز المالك غير صحيح. المتبقي: 2").assertIsDisplayed()
+        assert(verifyCalls == 1)
+    }
+
     @Test
     fun securitySettingsScreenDisplaysPermissionAndPrivacySections() {
         composeRule.setContent {
