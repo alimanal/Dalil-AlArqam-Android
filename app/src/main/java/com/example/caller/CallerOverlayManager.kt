@@ -14,6 +14,7 @@ import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -25,6 +26,23 @@ import com.example.domain.normalization.YemenOperatorDetector
 import com.example.domain.normalization.YemenOperator
 import com.example.domain.normalization.YemenLineType
 import java.lang.ref.WeakReference
+
+private class AccessibleDragHandleLayout(context: Context) : LinearLayout(context) {
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
+    }
+}
+
+private fun operatorLogoResourceId(operator: YemenOperator): Int = when (operator) {
+    YemenOperator.Y_TELECOM -> R.drawable.operator_y
+    YemenOperator.SABAFON -> R.drawable.operator_sabafon
+    YemenOperator.YOU -> R.drawable.operator_you
+    YemenOperator.YEMEN_MOBILE -> R.drawable.operator_yemen_mobile
+    YemenOperator.PUBLIC_TELECOM_FIXED -> R.drawable.operator_ptc
+    YemenOperator.THURAYA -> R.drawable.operator_thuraya
+    YemenOperator.TELEYEMEN_4G, YemenOperator.UNKNOWN -> 0
+}
 
 object CallerOverlayManager {
 
@@ -83,7 +101,13 @@ object CallerOverlayManager {
             }
 
             // Header row: Badge + SIM + Close
-            val headerRow = LinearLayout(appCtx).apply {
+            val headerRow = AccessibleDragHandleLayout(appCtx).apply {
+                contentDescription = "منطقة سحب لتحريك نافذة معلومات المتصل"
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    announceForAccessibility("يمكن سحب هذه المنطقة لتحريك نافذة معلومات المتصل")
+                }
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
@@ -143,11 +167,7 @@ object CallerOverlayManager {
                     layoutDirection = View.LAYOUT_DIRECTION_RTL
                     setPadding(0, dp(5), 0, dp(2))
                 }
-                val logoId = appCtx.resources.getIdentifier(
-                    operatorIdentity.operator.logoAssetKey,
-                    "drawable",
-                    appCtx.packageName
-                )
+                val logoId = operatorLogoResourceId(operatorIdentity.operator)
                 if (logoId != 0) {
                     val logo = ImageView(appCtx).apply {
                         setImageResource(logoId)
@@ -254,18 +274,32 @@ object CallerOverlayManager {
             // Enable vertical dragging of the overlay window
             var initialY = 0
             var initialTouchY = 0f
-            headerRow.setOnTouchListener { _, event ->
+            var isDragging = false
+            val touchSlop = ViewConfiguration.get(appCtx).scaledTouchSlop
+            headerRow.setOnTouchListener { touchedView, event ->
                 when (event.action) {
                     MotionEvent.ACTION_DOWN -> {
                         initialY = params.y
                         initialTouchY = event.rawY
+                        isDragging = false
                         true
                     }
                     MotionEvent.ACTION_MOVE -> {
-                        params.y = initialY + (event.rawY - initialTouchY).toInt()
-                        runCatching { wm.updateViewLayout(container, params) }
+                        val deltaY = (event.rawY - initialTouchY).toInt()
+                        if (!isDragging && kotlin.math.abs(deltaY) > touchSlop) {
+                            isDragging = true
+                        }
+                        if (isDragging) {
+                            params.y = initialY + deltaY
+                            runCatching { wm.updateViewLayout(container, params) }
+                        }
                         true
                     }
+                    MotionEvent.ACTION_UP -> {
+                        if (!isDragging) touchedView.performClick()
+                        true
+                    }
+                    MotionEvent.ACTION_CANCEL -> true
                     else -> false
                 }
             }
