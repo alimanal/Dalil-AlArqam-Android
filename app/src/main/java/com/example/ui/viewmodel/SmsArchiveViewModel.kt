@@ -19,6 +19,7 @@ import androidx.work.workDataOf
 import com.example.DaleelApplication
 import com.example.data.db.dao.SmsArchiveOverview
 import com.example.data.db.dao.SmsConversationSummary
+import com.example.data.db.dao.SmsArchiveAssociation
 import com.example.data.db.entity.SmsArchiveFileEntity
 import com.example.data.db.entity.SmsMessageEntity
 import com.example.domain.normalization.PhoneNormalizer
@@ -132,6 +133,9 @@ data class SmsArchiveUiState(
     val searchPhone: String = "",
     val normalizedLookupPhone: String = "",
     val conversations: List<SmsConversationSummary> = emptyList(),
+    val associationQuery: String = "",
+    val associations: List<SmsArchiveAssociation> = emptyList(),
+    val selectedAssociation: SmsArchiveAssociation? = null,
     val conversationNames: Map<String, List<String>> = emptyMap(),
     val selectedPeerPhone: String? = null,
     val selectedPeerNames: List<String> = emptyList(),
@@ -718,6 +722,53 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     _state.update { it.copy(isSearching = false, errorMessage = error.message ?: "تعذر البحث عن الرقم.") }
                 }
         }
+    }
+
+    fun searchAssociationsAcrossArchives(value: String) {
+        _state.update {
+            it.copy(associationQuery = value, isSearching = true, errorMessage = null,
+                infoMessage = null, associations = emptyList(), selectedAssociation = null, messages = emptyList())
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repository.findAssociationsAcrossArchives(value) }
+                .onSuccess { found ->
+                    _state.update {
+                        it.copy(associations = found, isSearching = false,
+                            infoMessage = if (found.isEmpty()) "لا توجد ارتباطات لهذا الرقم في الأرشيفات المحفوظة."
+                            else "عُثر على ${found.size} ارتباطاً عبر الأرشيفات وملفات التفريغ.")
+                    }
+                }
+                .onFailure { error ->
+                    _state.update { it.copy(isSearching = false, errorMessage = error.message ?: "تعذر البحث عن ارتباطات الرقم.") }
+                }
+        }
+    }
+
+    fun openAssociationConversation(association: SmsArchiveAssociation) {
+        val lookup = _state.value.associationQuery
+        _state.update { it.copy(selectedAssociation = association, messages = emptyList(), isLoadingMoreMessages = true) }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                repository.getAssociationConversation(association.archiveId, association.sourceFileId,
+                    lookup, association.peerPhone, limit = 1000, offset = 0)
+            }.onSuccess { messages ->
+                _state.update {
+                    it.copy(selectedAssociation = association, selectedPeerPhone = association.peerPhone,
+                        selectedPeerNames = listOfNotNull(association.peerName).filter(String::isNotBlank),
+                        normalizedLookupPhone = PhoneNormalizer.normalize(lookup, "YE").normalizedPhone,
+                        messages = messages, isLoadingMoreMessages = false,
+                        hasMoreMessages = messages.size >= MESSAGE_PAGE_SIZE, errorMessage = null)
+                }
+            }.onFailure { error ->
+                _state.update { it.copy(isLoadingMoreMessages = false, errorMessage = error.message ?: "تعذر فتح المحادثة.") }
+            }
+        }
+    }
+
+    fun closeAssociationConversation() {
+        _state.update { it.copy(selectedAssociation = null, selectedPeerPhone = null,
+            selectedPeerNames = emptyList(), messages = emptyList(), isLoadingMoreMessages = false,
+            hasMoreMessages = false) }
     }
 
     fun openConversation(peerPhone: String) {
