@@ -36,6 +36,13 @@ fun SmsAssociationSearchScreen(
     var phone by remember { mutableStateOf(state.associationQuery) }
     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 14.dp)) {
         if (state.selectedAssociation == null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "العودة للرئيسية")
+                }
+                Text("العودة للرئيسية", style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             DaleelSectionHeader(
                 title = "البحث عن ارتباطات الرقم",
                 subtitle = "ابحث في جميع أرشيفات الرسائل وملفات التفريغ، دون خلطها برسائل الهاتف."
