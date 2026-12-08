@@ -62,7 +62,11 @@ data class BackupManifest(
     val compactNamesCount: Long = 0L,
     val compactNameOnlyCount: Long = 0L,
     val compactOriginsCount: Long = 0L,
-    val compactPhoneOriginsCount: Long = 0L
+    val compactPhoneOriginsCount: Long = 0L,
+    val backupType: String = "DIRECTORY",
+    val smsArchivesCount: Long = 0L,
+    val smsArchiveFilesCount: Long = 0L,
+    val smsMessagesCount: Long = 0L
 )
 
 @Serializable
@@ -181,6 +185,13 @@ data class BackupCompactNameOnlyDto(val id: Long, val sourceId: Long, val rawNam
 data class BackupCompactOriginDto(val sourceId: Long, val nameId: Long)
 @Serializable
 data class BackupCompactPhoneOriginDto(val sourceId: Long, val phoneKey: String, val rawPhone: String)
+
+@Serializable
+data class BackupSmsArchiveDto(val id: Long, val name: String, val folderUri: String?, val ownerName: String?, val ownerPhone: String?, val createdAt: Long, val updatedAt: Long)
+@Serializable
+data class BackupSmsArchiveFileDto(val id: Long, val archiveId: Long, val fileName: String, val contentHash: String, val importedAt: Long, val totalRows: Long, val importedRows: Long, val excludedRows: Long, val invalidRows: Long, val reviewRows: Long, val status: String)
+@Serializable
+data class BackupSmsMessageDto(val id: Long, val archiveId: Long, val sourceFileId: Long, val sheetName: String, val rowNumber: Long, val senderRaw: String, val receiverRaw: String, val senderNormalized: String, val receiverNormalized: String, val body: String, val timestampMs: Long, val importDecision: String, val decisionReason: String, val importedAt: Long, val peerNameRaw: String)
 
 @Serializable
 data class BackupPayload(
