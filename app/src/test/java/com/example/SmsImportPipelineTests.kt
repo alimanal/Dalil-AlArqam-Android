@@ -56,7 +56,8 @@ class SmsImportPipelineTests {
         assertNotNull(result.message)
         assertEquals("+966501234567", result.message?.senderNormalized)
         assertEquals("+967771234567", result.message?.receiverNormalized)
-        assertEquals("INTERNATIONAL_PERSONAL_ENDPOINT", result.message?.decisionReason)
+        assertTrue(result.message?.decisionReason?.startsWith("INTERNATIONAL_PERSONAL_ENDPOINT") == true)
+        assertTrue(result.message?.decisionReason?.contains("السعودية") == true)
     }
 
     @Test
