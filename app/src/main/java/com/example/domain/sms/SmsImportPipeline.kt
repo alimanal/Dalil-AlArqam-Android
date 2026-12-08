@@ -68,8 +68,11 @@ object SmsImportPipeline {
             val peerRaw = cell(mapping.peerPhoneColumn)
             val owner = PhoneNormalizer.normalize(ownerRaw, "YE")
             val peer = PhoneNormalizer.normalize(peerRaw, "YE")
-            if (!owner.isValid || !owner.isYemeni || !SmsImportFilter.isYemeniMobileNumber(ownerRaw) || !peer.isValid || !peer.isYemeni) {
-                return SmsRowImportResult(null, false, false, "INVALID_HANDSET_OR_PEER_PHONE", "رقم صاحب الهاتف أو الطرف الآخر ليس جوالاً يمنياً صالحاً.")
+            if (!owner.isValid || !peer.isValid) {
+                return SmsRowImportResult(
+                    null, false, false, "INVALID_HANDSET_OR_PEER_PHONE",
+                    "رقم صاحب الهاتف أو الطرف الآخر غير صالح. للأرقام الدولية أدرج رمز الدولة مثل +966 أو +971."
+                )
             }
             when (ArabicNormalizer.normalize(cell(mapping.directionColumn)).lowercase(Locale.ROOT)) {
                 "inbox", "incoming", "received", "receive", "وارد", "استلام" -> { sender = peerRaw; receiver = ownerRaw }
@@ -85,8 +88,12 @@ object SmsImportPipeline {
         if (!decision.shouldImport) return SmsRowImportResult(null, true, false, decision.reason.name)
         val senderPhone = PhoneNormalizer.normalize(sender, "YE")
         val receiverPhone = PhoneNormalizer.normalize(receiver, "YE")
-        if (!senderPhone.isValid || !receiverPhone.isValid || !senderPhone.isYemeni || !receiverPhone.isYemeni) {
-            return SmsRowImportResult(null, false, decision.decision == SmsImportFilter.Decision.REVIEW, decision.reason.name, "يجب أن يكون طرفا الرسالة رقمي جوال يمنيين.")
+        if (!senderPhone.isValid || !receiverPhone.isValid) {
+            return SmsRowImportResult(
+                null, false, decision.decision == SmsImportFilter.Decision.REVIEW,
+                decision.reason.name,
+                "تعذر التحقق من رقم المرسل أو المستقبل. للأرقام الدولية أدرج رمز الدولة مثل +966 أو +971."
+            )
         }
 
         val timestamp = parseTimestamp(
