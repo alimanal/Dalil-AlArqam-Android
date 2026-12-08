@@ -219,6 +219,17 @@ class BackupStreamingSafetyTests {
             assertEquals("Restore must publish compact names.", rowCount.toLong(), database.internalDirectoryDao().countNames())
             assertEquals("Restore must publish compact name/source links.", rowCount.toLong(), database.internalDirectoryDao().countOrigins())
             assertEquals("Restore must publish compact phone/source links.", rowCount.toLong(), database.internalDirectoryDao().countPhoneOrigins())
+            val restoredPhoneSearch = database.internalDirectoryDao()
+                .searchPhonePrefix("+967700000000", "", "", 10)
+            assertTrue(
+                "Restored compact phone lookup must return its associated name.",
+                restoredPhoneSearch.any { it.rawName == "اسم دليل مضغوط 0" }
+            )
+            val restoredNameSearch = database.internalDirectoryDao().searchNameHitsFts("دليل", 10)
+            assertTrue(
+                "Restored compact name FTS index must return imported names.",
+                restoredNameSearch.any { it.rawName == "اسم دليل مضغوط 0" }
+            )
         } finally {
             database.close()
             backupFile.delete()
