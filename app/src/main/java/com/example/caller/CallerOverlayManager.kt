@@ -1,5 +1,7 @@
 package com.example.caller
 
+import androidx.core.graphics.toColorInt
+import androidx.core.view.isGone
 import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -93,9 +95,9 @@ object CallerOverlayManager {
                 layoutDirection = View.LAYOUT_DIRECTION_RTL
                 setPadding(dp(16), dp(14), dp(16), dp(14))
                 background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#FF0E3B36"))
+                    setColor("#FF0E3B36".toColorInt())
                     cornerRadius = dp(20).toFloat()
-                    setStroke(dp(1), Color.parseColor("#FFE6C77A"))
+                    setStroke(dp(1), "#FFE6C77A".toColorInt())
                 }
                 elevation = dp(10).toFloat()
             }
@@ -117,7 +119,7 @@ object CallerOverlayManager {
                 val sim = result.simLabel?.takeIf { it.isNotBlank() }
                     ?.let { appCtx.getString(R.string.caller_overlay_sim_label, it) }.orEmpty()
                 text = appCtx.getString(R.string.caller_overlay_header, dir, sim)
-                setTextColor(Color.parseColor("#FFE6C77A"))
+                setTextColor("#FFE6C77A".toColorInt())
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 setTypeface(null, Typeface.BOLD)
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -129,7 +131,7 @@ object CallerOverlayManager {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 setPadding(dp(10), dp(4), dp(10), dp(4))
                 background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#33FFFFFF"))
+                    setColor("#33FFFFFF".toColorInt())
                     cornerRadius = dp(12).toFloat()
                 }
                 setOnClickListener { dismissOverlay(appCtx) }
@@ -152,7 +154,7 @@ object CallerOverlayManager {
             // Phone Number
             val phoneText = TextView(appCtx).apply {
                 text = result.queriedRawNumber
-                setTextColor(Color.parseColor("#FFD2ECE5"))
+                setTextColor("#FFD2ECE5".toColorInt())
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
                 layoutDirection = View.LAYOUT_DIRECTION_LTR
                 textAlignment = View.TEXT_ALIGNMENT_VIEW_START
@@ -214,7 +216,7 @@ object CallerOverlayManager {
                         operatorIdentity.operator.arabicName,
                         typeLabel
                     )
-                    setTextColor(Color.parseColor("#FFE6C77A"))
+                    setTextColor("#FFE6C77A".toColorInt())
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                     setTypeface(null, Typeface.BOLD)
                 }
@@ -238,7 +240,7 @@ object CallerOverlayManager {
                     orientation = LinearLayout.VERTICAL
                     setPadding(dp(10), dp(8), dp(10), dp(8))
                     background = GradientDrawable().apply {
-                        setColor(Color.parseColor("#22000000"))
+                        setColor("#22000000".toColorInt())
                         cornerRadius = dp(12).toFloat()
                     }
                 }
@@ -261,12 +263,12 @@ object CallerOverlayManager {
 
                 val toggleBtn = TextView(appCtx).apply {
                     text = appCtx.getString(R.string.caller_overlay_show_alternatives, othersCount)
-                    setTextColor(Color.parseColor("#FFE6C77A"))
+                    setTextColor("#FFE6C77A".toColorInt())
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                     setTypeface(null, Typeface.BOLD)
                     setPadding(0, dp(8), 0, dp(2))
                     setOnClickListener {
-                        if (expandedScroll.visibility == View.GONE) {
+                        if (expandedScroll.isGone) {
                             expandedScroll.visibility = View.VISIBLE
                             text = appCtx.getString(R.string.caller_overlay_hide_alternatives)
                         } else {
