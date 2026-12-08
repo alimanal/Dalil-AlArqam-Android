@@ -198,6 +198,25 @@ interface SmsArchiveDao {
         offset: Int = 0
     ): List<SmsMessageEntity>
 
+    // Backup APIs intentionally expose bounded pages and preserve exact row identities.
+    @Query("SELECT * FROM sms_archives WHERE id > :afterId ORDER BY id LIMIT :limit")
+    suspend fun exportArchivesAfter(afterId: Long, limit: Int): List<SmsArchiveEntity>
+
+    @Query("SELECT * FROM sms_archive_files WHERE id > :afterId ORDER BY id LIMIT :limit")
+    suspend fun exportFilesAfter(afterId: Long, limit: Int): List<SmsArchiveFileEntity>
+
+    @Query("SELECT * FROM sms_messages WHERE id > :afterId ORDER BY id LIMIT :limit")
+    suspend fun exportMessagesAfter(afterId: Long, limit: Int): List<SmsMessageEntity>
+
+    @Query("SELECT COUNT(*) FROM sms_archives")
+    suspend fun countArchives(): Long
+
+    @Query("SELECT COUNT(*) FROM sms_archive_files")
+    suspend fun countArchiveFiles(): Long
+
+    @Query("SELECT COUNT(*) FROM sms_messages")
+    suspend fun countAllMessages(): Long
+
     @Query("""
         SELECT COUNT(*) FROM sms_messages
         WHERE archiveId = :archiveId
