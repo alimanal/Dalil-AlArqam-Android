@@ -156,7 +156,7 @@ class UserAccountManager(
     ): Boolean {
         val role = currentRole(nowElapsedRealtime) ?: return false
         return when (permission) {
-            OwnerPermission.SEARCH, OwnerPermission.VIEW_DIRECTORY, OwnerPermission.CALLER_ID, OwnerPermission.BACKUP_RESTORE -> true
+            OwnerPermission.SEARCH, OwnerPermission.VIEW_DIRECTORY, OwnerPermission.CALLER_ID -> true
             else -> role == AppUserRole.OWNER
         }
     }

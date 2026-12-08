@@ -1,5 +1,6 @@
 package com.example.ui.viewmodel
 
+import androidx.core.net.toUri
 import android.app.Application
 import android.net.Uri
 import android.text.format.Formatter
@@ -82,7 +83,7 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
             .firstOrNull { it.startsWith(BackupExportWorker.KEY_OUTPUT_URI_TAG_PREFIX) }
             ?.removePrefix(BackupExportWorker.KEY_OUTPUT_URI_TAG_PREFIX)
             ?: return null
-        return runCatching { Uri.parse(uriText) }.getOrNull()
+        return runCatching { uriText.toUri() }.getOrNull()
     }
 
     private fun releaseExportUriPermission(uri: Uri) {

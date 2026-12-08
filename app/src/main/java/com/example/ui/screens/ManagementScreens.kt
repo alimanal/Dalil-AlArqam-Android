@@ -483,6 +483,14 @@ fun ManageSourcesScreen(
                 )
             }
         } else {
+            if (sources.isNotEmpty()) {
+                item {
+                    DaleelSectionHeader(
+                        title = "ملفات الاستيراد",
+                        subtitle = "ملفات Excel وCSV وVCF ومعلومات السجلات ومصادرها"
+                    )
+                }
+            }
             items(sources, key = { it.id }) { src ->
                 Card(
                     modifier = Modifier.testTag("import_source_card_${src.id}"),

@@ -43,8 +43,8 @@ on:
       - '.github/workflows/android-build.yml'
 
 concurrency:
-  # Isolate commits so a cancelled 20M-row benchmark cannot block verification of the latest source.
-  group: android-build-${{ github.ref }}-${{ github.sha }}
+  # Cancel stale builds and emulator benchmarks when a newer commit arrives on the same branch.
+  group: android-build-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -183,16 +183,99 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Full `build` also gates on lintDebug. Keep lint visible as a diagnostic below; its existing
-          # WorkManager manifest finding is outside this UI-only phase and must not be hidden or altered.
-          ./gradlew --no-daemon --no-parallel --max-workers=1 --stacktrace -x lintDebug assembleDebug testDebugUnitTest compileDebugAndroidTestKotlin
+          # lintDebug is a required verification gate; never exclude it or mark it non-blocking.
+          ./gradlew --no-daemon --no-parallel --max-workers=1 --stacktrace lintDebug assembleDebug testDebugUnitTest compileDebugAndroidTestKotlin
 
-      - name: Report existing debug lint findings (non-blocking)
-        continue-on-error: true
+      - name: Summarize unit test results
+        if: always() && steps.build.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
-          ./gradlew --no-daemon --no-parallel --max-workers=1 lintDebug
+          python3 - <<'PY'
+          import glob
+          import os
+          import sys
+          import xml.etree.ElementTree as ET
+
+          reports = sorted(glob.glob("app/build/test-results/testDebugUnitTest/**/*.xml", recursive=True))
+          if not reports:
+              raise SystemExit("No unit-test JUnit XML reports were generated.")
+
+          totals = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
+          for report in reports:
+              root = ET.parse(report).getroot()
+              if root.tag == "testsuites":
+                  suites = list(root.findall("testsuite"))
+              elif root.tag == "testsuite":
+                  suites = [root]
+              else:
+                  continue
+              for suite in suites:
+                  for key in totals:
+                      totals[key] += int(suite.attrib.get(key, "0"))
+
+          print("Unit test results: " + ", ".join(f"{key}={value}" for key, value in totals.items()))
+          if totals["tests"] <= 0:
+              raise SystemExit("JUnit reports contained no executed unit tests.")
+          if totals["failures"] or totals["errors"]:
+              raise SystemExit("Unit tests reported failures or errors.")
+          PY
+
+      - name: Upload unit test JUnit reports
+        if: always() && steps.build.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-junit-reports
+          path: app/build/test-results/testDebugUnitTest/**/*.xml
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Summarize lintDebug findings
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          report="app/build/reports/lint-results-debug.xml"
+          if [ ! -s "$report" ]; then
+            echo "::error::lintDebug XML report was not generated."
+            exit 1
+          fi
+          python3 - "$report" <<'PY'
+          import collections
+          import sys
+          import xml.etree.ElementTree as ET
+
+          root = ET.parse(sys.argv[1]).getroot()
+          issues = root.findall(".//issue")
+          counts = collections.Counter(issue.get("severity", "Unknown") for issue in issues)
+          print("lintDebug findings: " + ", ".join(f"{key}={value}" for key, value in sorted(counts.items())))
+          for issue in issues:
+              severity = issue.get("severity", "Unknown")
+              issue_id = issue.get("id", "Unknown")
+              message = issue.get("message", "").replace("\\n", " ")
+              location = issue.find("location")
+              if location is not None:
+                  path = location.get("file", "")
+                  line = location.find("line")
+                  if line is not None:
+                      path += ":" + str(line.get("number", ""))
+              else:
+                  path = ""
+              print(f"{severity}: {issue_id}: {path}: {message}")
+          errors = counts.get("Error", 0) + counts.get("Fatal", 0)
+          if errors:
+              raise SystemExit(f"lintDebug has {errors} error(s)")
+          PY
+
+      - name: Upload lintDebug report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lintDebug-report
+          path: |
+            app/build/reports/lint-results-debug.xml
+            app/build/reports/lint-results-debug.html
+          if-no-files-found: warn
 
       # GitHub's minimal Ubuntu 24.04 runner image may omit PulseAudio's runtime
       # library, which the Android Emulator's x86_64 QEMU binary links at startup.

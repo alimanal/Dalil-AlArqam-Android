@@ -1,9 +1,10 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import androidx.core.net.toUri
 import android.Manifest
 import android.text.format.Formatter
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -89,7 +90,6 @@ fun BackupRestoreScreen(
     var ownerPin by remember { mutableStateOf("") }
     var recoveryKey by remember { mutableStateOf("") }
     var authError by remember { mutableStateOf<String?>(null) }
-    var pendingAction by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
 
     val createBackupLauncher = rememberLauncherForActivityResult(
@@ -117,9 +117,9 @@ fun BackupRestoreScreen(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        modifier = Modifier.fillMaxSize().testTag("backup_restore_screen"),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
             DaleelSectionHeader(
@@ -142,7 +142,7 @@ fun BackupRestoreScreen(
                         text = if (isOwner) {
                             "يمكن للمدير إنشاء نسخة مشفرة بـ AES-256-GCM أو استعادة نسخة سابقة باستخدام رمز المالك ومفتاح الاسترداد."
                         } else {
-                            "يمكن للمستخدم العادي استعادة نسخة احتياطية سابقة بعد إدخال بيانات فك تشفيرها؛ إنشاء النسخ متاح للمدير."
+                            "إنشاء النسخ الاحتياطية واستعادتها من صلاحيات المدير فقط؛ يستطيع المستخدم العادي استخدام البحث وكشف المتصل وبقية الوظائف المسموح بها."
                         },
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -181,8 +181,13 @@ fun BackupRestoreScreen(
             }
         }
 
+        if (isOwner) {
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Card(
+                shape = MaterialTheme.shapes.extraLarge,
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -215,7 +220,6 @@ fun BackupRestoreScreen(
                     fun launchRestore() {
                         if (validateCredentials()) {
                             authError = null
-                            pendingAction = "RESTORE"
                             openBackupLauncher.launch(arrayOf("*/*"))
                         }
                     }
@@ -231,7 +235,6 @@ fun BackupRestoreScreen(
                                         when (val res = onVerifyPin(ownerPin)) {
                                             is PinVerificationResult.Success -> {
                                                 authError = null
-                                                pendingAction = "EXPORT"
                                                 val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
                                                 createBackupLauncher.launch("daleel_backup_$stamp.daleelbak")
                                             }
@@ -262,21 +265,28 @@ fun BackupRestoreScreen(
                                 Text("استعادة نسخة")
                             }
                         }
-                    } else {
-                        OutlinedButton(
-                            onClick = { launchRestore() },
-                            modifier = Modifier.fillMaxWidth().testTag("restore_backup_button")
-                        ) {
-                            Icon(Icons.Filled.Restore, contentDescription = null)
-                            Spacer(Modifier.size(6.dp))
-                            Text("استعادة نسخة")
-                        }
                     }
                 }
             }
         }
 
-        state.restorePreview?.let { preview ->
+        } else {
+            item {
+                Card(
+                    shape = MaterialTheme.shapes.extraLarge,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                ) {
+                    Text(
+                        "إجراءات إنشاء النسخ الاحتياطية واستعادتها متاحة للمدير فقط؛ لا يمكن للحساب العادي استبدال قاعدة بيانات الدليل.",
+                        modifier = Modifier.padding(16.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+        }
+
+        if (isOwner) state.restorePreview?.let { preview ->
             val m = preview.manifest
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) {
@@ -377,9 +387,9 @@ fun SecuritySettingsScreen(
     var shownRecoveryKey by remember { mutableStateOf<String?>(null) }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        modifier = Modifier.fillMaxSize().testTag("security_settings_screen"),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
             DaleelSectionHeader(
@@ -390,7 +400,11 @@ fun SecuritySettingsScreen(
 
         // Manual Lock
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Card(
+                shape = MaterialTheme.shapes.extraLarge,
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -416,7 +430,11 @@ fun SecuritySettingsScreen(
 
         // Caller ID & Official Android Permissions
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Card(
+                shape = MaterialTheme.shapes.extraLarge,
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -489,7 +507,7 @@ fun SecuritySettingsScreen(
                         onAction = {
                             val intent = Intent(
                                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                Uri.parse("package:${context.packageName}")
+                                "package:${context.packageName}".toUri()
                             )
                             overlayLauncher.launch(intent)
                         }
@@ -524,7 +542,11 @@ fun SecuritySettingsScreen(
 
         // Live Caller Lookup Test
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Card(
+                shape = MaterialTheme.shapes.extraLarge,
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -590,7 +612,11 @@ fun SecuritySettingsScreen(
 
         // Theme & Default Country
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Card(
+                shape = MaterialTheme.shapes.extraLarge,
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -631,7 +657,11 @@ fun SecuritySettingsScreen(
 
         // Standard account PIN
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Card(
+                shape = MaterialTheme.shapes.extraLarge,
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -687,7 +717,11 @@ fun SecuritySettingsScreen(
 
         // Change Owner PIN
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Card(
+                shape = MaterialTheme.shapes.extraLarge,
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -739,7 +773,11 @@ fun SecuritySettingsScreen(
 
         // Reset PIN with Recovery Key
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Card(
+                shape = MaterialTheme.shapes.extraLarge,
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -783,7 +821,11 @@ fun SecuritySettingsScreen(
         }
 
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Card(
+                shape = MaterialTheme.shapes.extraLarge,
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -871,9 +913,9 @@ private fun PermissionActionRow(
 @Composable
 fun AppInfoScreen() {
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        modifier = Modifier.fillMaxSize().testTag("app_info_screen"),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
             DaleelSectionHeader(
@@ -943,7 +985,11 @@ private fun InfoSectionCard(
     title: String,
     bullets: List<String>
 ) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+    Card(
+                shape = MaterialTheme.shapes.extraLarge,
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,

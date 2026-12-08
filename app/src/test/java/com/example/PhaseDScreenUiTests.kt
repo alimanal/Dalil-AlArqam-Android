@@ -1,0 +1,304 @@
+package com.example
+
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performScrollToNode
+import com.example.caller.CallerPermissionsStatus
+import com.example.data.preferences.UserPreferencesState
+import com.example.security.PinVerificationResult
+import com.example.ui.screens.AppInfoScreen
+import com.example.ui.screens.BackupRestoreScreen
+import com.example.ui.screens.CategoriesScreen
+import com.example.ui.screens.ExceptionsScreen
+import com.example.ui.screens.InvalidNumbersScreen
+import com.example.ui.screens.ManageDatabaseScreen
+import com.example.ui.screens.SecuritySettingsScreen
+import com.example.ui.screens.ManageSourcesScreen
+import com.example.ui.theme.DaleelTheme
+import com.example.ui.viewmodel.BackupUiState
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class PhaseDScreenUiTests {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun appInfoScreenDisplaysPrivacyPermissionsAndPlatformSections() {
+        composeRule.setContent {
+            DaleelTheme {
+                AppInfoScreen()
+            }
+        }
+
+        val appInfoList = composeRule.onNodeWithTag("app_info_screen")
+        appInfoList.assertIsDisplayed()
+        appInfoList.performScrollToNode(hasText("عن التطبيق"))
+        composeRule.onNodeWithText("عن التطبيق").assertIsDisplayed()
+        appInfoList.performScrollToNode(hasText("الخصوصية والتشفير الفعلي"))
+        composeRule.onNodeWithText("الخصوصية والتشفير الفعلي").assertIsDisplayed()
+        appInfoList.performScrollToNode(hasText("شرح الصلاحيات المطلوبة"))
+        composeRule.onNodeWithText("شرح الصلاحيات المطلوبة").assertIsDisplayed()
+        appInfoList.performScrollToNode(hasText("قيود نظام Android والشركات المصنعة (بكل شفافية)"))
+        composeRule.onNodeWithText("قيود نظام Android والشركات المصنعة (بكل شفافية)").assertIsDisplayed()
+    }
+
+    @Test
+    fun manageSourcesScreenExplainsEmptyStateWhenNoSourcesAreImported() {
+        composeRule.setContent {
+            DaleelTheme {
+                ManageSourcesScreen(
+                    sources = emptyList(),
+                    selectedSourceEntries = emptyList(),
+                    onSelectSource = {},
+                    onDeleteSource = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("manage_sources_screen").assertIsDisplayed()
+        composeRule.onNodeWithText("لا توجد ملفات أو قواعد مستوردة").assertIsDisplayed()
+        composeRule.onNodeWithText(
+            "ستظهر هنا جميع ملفات Excel و CSV و VCF وقواعد SQLite مع تفاصيل التتبع لكل مصدر."
+        ).assertIsDisplayed()
+    }
+
+    @Test
+    fun manageDatabaseScreenShowsEmptyStateAndManualEntryAction() {
+        composeRule.setContent {
+            DaleelTheme {
+                ManageDatabaseScreen(
+                    initialTab = 0,
+                    allEntries = emptyList(),
+                    nameOnlyEntries = emptyList(),
+                    duplicates = emptyList(),
+                    phonesMultiNames = emptyList(),
+                    namesMultiPhones = emptyList(),
+                    categories = emptyList(),
+                    onAddManualEntry = { _, _, _ -> },
+                    onEditEntry = { _, _, _, _ -> },
+                    onDeleteEntry = {},
+                    onInspectPhone = { _, _ -> }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("manage_database_screen").assertIsDisplayed()
+        composeRule.onNodeWithText("إدارة سجلات الدليل").assertIsDisplayed()
+        composeRule.onNodeWithText("لا توجد سجلات بعد").assertIsDisplayed()
+        composeRule.onNodeWithTag("add_manual_entry_fab").assertIsDisplayed()
+    }
+
+    @Test
+    fun managerCanSeeBothBackupExportAndRestoreActions() {
+        composeRule.setContent {
+            DaleelTheme {
+                BackupRestoreScreen(
+                    state = BackupUiState(),
+                    isOwner = true,
+                    onVerifyPin = { PinVerificationResult.NotConfigured },
+                    onExportBackup = { _, _, _ -> },
+                    onInspectBackup = { _, _, _ -> },
+                    onConfirmRestore = {},
+                    onCancelRestore = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("backup_restore_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("export_backup_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("restore_backup_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun ordinaryUserCannotCreateOrRestoreBackups() {
+        composeRule.setContent {
+            DaleelTheme {
+                BackupRestoreScreen(
+                    state = BackupUiState(),
+                    isOwner = false,
+                    onVerifyPin = { PinVerificationResult.NotConfigured },
+                    onExportBackup = { _, _, _ -> },
+                    onInspectBackup = { _, _, _ -> },
+                    onConfirmRestore = {},
+                    onCancelRestore = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("backup_restore_screen").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("restore_backup_button").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("export_backup_button").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("backup_pin_input").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("backup_recovery_input").assertCountEquals(0)
+        composeRule.onNodeWithText(
+            "إجراءات إنشاء النسخ الاحتياطية واستعادتها متاحة للمدير فقط",
+            substring = true
+        ).assertIsDisplayed()
+    }
+    @Test
+    fun ownerExportRequiresPinAndRecoveryKeyBeforeVerification() {
+        var verifyCalls = 0
+        composeRule.setContent {
+            DaleelTheme {
+                BackupRestoreScreen(
+                    state = BackupUiState(),
+                    isOwner = true,
+                    onVerifyPin = {
+                        verifyCalls++
+                        PinVerificationResult.Success
+                    },
+                    onExportBackup = { _, _, _ -> },
+                    onInspectBackup = { _, _, _ -> },
+                    onConfirmRestore = {},
+                    onCancelRestore = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("export_backup_button").performClick()
+        composeRule.onNodeWithText("أدخل رمز المالك (4 أرقام) ومفتاح الاسترداد أولاً").assertIsDisplayed()
+        assertEquals(0, verifyCalls)
+    }
+
+    @Test
+    fun ownerExportRejectsWrongPinBeforeLaunchingDocumentPicker() {
+        var verifyCalls = 0
+        composeRule.setContent {
+            DaleelTheme {
+                BackupRestoreScreen(
+                    state = BackupUiState(),
+                    isOwner = true,
+                    onVerifyPin = {
+                        verifyCalls++
+                        PinVerificationResult.WrongPin(remainingAttempts = 2)
+                    },
+                    onExportBackup = { _, _, _ -> },
+                    onInspectBackup = { _, _, _ -> },
+                    onConfirmRestore = {},
+                    onCancelRestore = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("backup_pin_input").performTextInput("1234")
+        composeRule.onNodeWithTag("backup_recovery_input").performTextInput("recovery-test")
+        composeRule.onNodeWithTag("export_backup_button").performClick()
+
+        composeRule.onNodeWithText("رمز المالك غير صحيح. المتبقي: 2").assertIsDisplayed()
+        assertEquals(1, verifyCalls)
+    }
+
+    @Test
+    fun securitySettingsScreenDisplaysPermissionAndPrivacySections() {
+        composeRule.setContent {
+            DaleelTheme {
+                SecuritySettingsScreen(
+                    prefs = UserPreferencesState(),
+                    callerStatus = CallerPermissionsStatus(
+                        hasCallScreeningRole = false,
+                        hasOverlayPermission = false,
+                        hasNotificationPermission = false,
+                        hasReadPhoneStatePermission = false
+                    ),
+                    testLookupResult = null,
+                    standardUserConfigured = false,
+                    onConfigureStandardUserPin = { _, _ -> true },
+                    onRefreshCallerStatus = {},
+                    onManualLock = {},
+                    onChangePin = { _, _ -> PinVerificationResult.NotConfigured },
+                    onResetPinWithRecovery = { _, _ -> false },
+                    onThemeModeChange = {},
+                    onRegionChange = {},
+                    onCallerIdToggle = {},
+                    onOverlayToggle = {},
+                    onLockScreenToggle = {},
+                    onSuppressExemptToggle = {},
+                    onTestCallerLookup = {},
+                    onShowRecoveryKey = { null }
+                )
+            }
+        }
+
+        val settingsList = composeRule.onNodeWithTag("security_settings_screen")
+        settingsList.assertIsDisplayed()
+        settingsList.performScrollToNode(hasText("الأمان والإعدادات"))
+        composeRule.onNodeWithText("الأمان والإعدادات").assertIsDisplayed()
+        settingsList.performScrollToNode(hasText("إعدادات كشف المتصل والصلاحيات الرسمية"))
+        composeRule.onNodeWithText("إعدادات كشف المتصل والصلاحيات الرسمية").assertIsDisplayed()
+        settingsList.performScrollToNode(hasText("اختبار كشف الرقم من القاعدة المحلية"))
+        composeRule.onNodeWithText("اختبار كشف الرقم من القاعدة المحلية").assertIsDisplayed()
+        settingsList.performScrollToNode(hasText("المظهر والدولة الافتراضية"))
+        composeRule.onNodeWithText("المظهر والدولة الافتراضية").assertIsDisplayed()
+        settingsList.performScrollToNode(hasText("حساب المستخدم العادي"))
+        composeRule.onNodeWithText("حساب المستخدم العادي").assertIsDisplayed()
+    }
+
+
+    @Test
+    fun invalidNumbersScreenExplainsEmptyReviewQueue() {
+        composeRule.setContent {
+            DaleelTheme {
+                InvalidNumbersScreen(
+                    invalidEntries = emptyList(),
+                    categories = emptyList(),
+                    onEditEntry = { _, _, _, _ -> },
+                    onDeleteEntry = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("invalid_numbers_screen").assertIsDisplayed()
+        composeRule.onNodeWithText("لا توجد أرقام غير صالحة أو غامضة").assertIsDisplayed()
+    }
+
+    @Test
+    fun exceptionsScreenShowsEmptyStateAndAddAction() {
+        composeRule.setContent {
+            DaleelTheme {
+                ExceptionsScreen(
+                    exceptions = emptyList(),
+                    onAddException = { _, _, _ -> },
+                    onDeleteException = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("exceptions_screen").assertIsDisplayed()
+        composeRule.onNodeWithText("قائمة الاستثناءات فارغة").assertIsDisplayed()
+        composeRule.onNodeWithTag("add_exception_fab").assertIsDisplayed()
+    }
+
+    @Test
+    fun categoriesScreenShowsEmptyStateAndCreateAction() {
+        composeRule.setContent {
+            DaleelTheme {
+                CategoriesScreen(
+                    categories = emptyList(),
+                    onCreateCategory = { _, _, _ -> },
+                    onUpdateCategory = {},
+                    onDeleteCategory = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("categories_screen").assertIsDisplayed()
+        composeRule.onNodeWithText("لا توجد تصنيفات").assertIsDisplayed()
+        composeRule.onNodeWithTag("add_category_fab").assertIsDisplayed()
+    }
+
+}

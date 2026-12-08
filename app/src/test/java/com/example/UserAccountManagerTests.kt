@@ -74,7 +74,7 @@ class UserAccountManagerTests {
         assertTrue(manager.isAllowed(OwnerPermission.SEARCH))
         assertTrue(manager.isAllowed(OwnerPermission.CALLER_ID))
         assertFalse(manager.isAllowed(OwnerPermission.IMPORT_DATA))
-        assertTrue(manager.isAllowed(OwnerPermission.BACKUP_RESTORE))
+        assertFalse(manager.isAllowed(OwnerPermission.BACKUP_RESTORE))
         assertFalse(manager.isAllowed(OwnerPermission.BACKUP_EXPORT))
         assertFalse(manager.isAllowed(OwnerPermission.MANAGE_USERS))
     }

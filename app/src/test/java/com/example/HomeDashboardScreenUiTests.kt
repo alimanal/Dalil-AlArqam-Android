@@ -35,6 +35,25 @@ class HomeDashboardScreenUiTests {
     )
 
     @Test
+    fun dashboardUniversalSearchEntryOpensCombinedSearch() {
+        val destinations = mutableListOf<AppRoute>()
+        composeRule.setContent {
+            DaleelTheme {
+                HomeDashboardScreen(
+                    stats = DatabaseStats(),
+                    callerStatus = noCallerPermissions,
+                    onNavigate = { destinations += it },
+                    onManualLock = {},
+                    isOwner = false
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("home_search_entry").performClick()
+        assertEquals(listOf(AppRoute.Search), destinations)
+    }
+
+    @Test
     fun dashboardSearchCardsNavigateToTheirDedicatedSearchModes() {
         val destinations = mutableListOf<AppRoute>()
         composeRule.setContent {
@@ -121,7 +140,7 @@ class HomeDashboardScreenUiTests {
         }
 
         composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(2)
-        composeRule.onNodeWithText("فعّل ميزة كشف المتصل").assertIsDisplayed()
-        composeRule.onNodeWithText("أكمل إعداد خدمة المكالمات من إعدادات الجهاز.").assertIsDisplayed()
+        composeRule.onNodeWithText("إعداد كاشف المتصل").assertIsDisplayed()
+        composeRule.onNodeWithText("فعّل دور كشف المكالمات من إعدادات الجهاز.").assertIsDisplayed()
     }
 }

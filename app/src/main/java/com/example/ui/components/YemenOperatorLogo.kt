@@ -1,6 +1,6 @@
 package com.example.ui.components
 
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -10,65 +10,59 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.domain.normalization.YemenOperator
 
 /**
- * Loads source-controlled operator artwork when available. Operators without
- * a bundled image still receive a readable, accessible brand mark in the same slot.
+ * Crisp, density-independent operator wordmarks.
+ *
+ * The former bundled JPEGs were only 24–144 px wide and blurred when rendered
+ * on modern high-density displays. Until approved source vector artwork is
+ * available for every carrier, render clear native text marks instead of
+ * enlarging low-resolution bitmaps.
  */
 @Composable
 fun YemenOperatorLogo(
     operator: YemenOperator,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    val drawableId = context.resources.getIdentifier(
-        operator.logoAssetKey,
-        "drawable",
-        context.packageName
-    )
+    val (mark, brandColor, markSize) = when (operator) {
+        YemenOperator.Y_TELECOM -> Triple("Y", Color(0xFF0879B9), 15.sp)
+        YemenOperator.SABAFON -> Triple("سبأفون", Color(0xFF155A9A), 10.sp)
+        YemenOperator.YOU -> Triple("YOU", Color(0xFF171717), 14.sp)
+        YemenOperator.YEMEN_MOBILE -> Triple("YM", Color(0xFFB52B42), 14.sp)
+        YemenOperator.PUBLIC_TELECOM_FIXED -> Triple("YT", Color(0xFF1766A5), 14.sp)
+        YemenOperator.THURAYA -> Triple("THURAYA", Color(0xFF234B80), 8.sp)
+        YemenOperator.TELEYEMEN_4G -> Triple("4G", Color(0xFF18845A), 14.sp)
+        YemenOperator.UNKNOWN -> Triple("—", MaterialTheme.colorScheme.onSurfaceVariant, 12.sp)
+    }
+
     Surface(
         modifier = modifier
-            .size(34.dp)
+            .size(width = 58.dp, height = 42.dp)
             .semantics(mergeDescendants = true) {
                 contentDescription = operator.arabicName
             },
-        shape = RoundedCornerShape(9.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp
+        shape = RoundedCornerShape(10.dp),
+        color = Color.White,
+        contentColor = brandColor,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        tonalElevation = 0.dp
     ) {
-        if (drawableId != 0) {
-            Image(
-                painter = painterResource(drawableId),
-                contentDescription = null,
-                modifier = Modifier.size(34.dp),
-                contentScale = ContentScale.Fit
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = mark,
+                color = brandColor,
+                fontWeight = FontWeight.Black,
+                fontSize = markSize,
+                maxLines = 1,
+                style = MaterialTheme.typography.labelLarge
             )
-        } else {
-            Box(contentAlignment = Alignment.Center) {
-                Text(
-                    text = when (operator) {
-                        YemenOperator.Y_TELECOM -> "Y"
-                        YemenOperator.SABAFON -> "S"
-                        YemenOperator.YOU -> "YOU"
-                        YemenOperator.YEMEN_MOBILE -> "YM"
-                        YemenOperator.TELEYEMEN_4G -> "4G"
-                        YemenOperator.PUBLIC_TELECOM_FIXED -> "PTC"
-                        YemenOperator.THURAYA -> "THURAYA"
-                        YemenOperator.UNKNOWN -> "?"
-                    },
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.ExtraBold,
-                    style = MaterialTheme.typography.labelMedium
-                )
-            }
         }
     }
 }

@@ -1,5 +1,7 @@
 package com.example.caller
 
+import androidx.core.graphics.toColorInt
+import androidx.core.view.isGone
 import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -14,8 +16,8 @@ import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowManager
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -25,6 +27,13 @@ import com.example.domain.normalization.YemenOperatorDetector
 import com.example.domain.normalization.YemenOperator
 import com.example.domain.normalization.YemenLineType
 import java.lang.ref.WeakReference
+
+private class AccessibleDragHandleLayout(context: Context) : LinearLayout(context) {
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
+    }
+}
 
 object CallerOverlayManager {
 
@@ -75,24 +84,31 @@ object CallerOverlayManager {
                 layoutDirection = View.LAYOUT_DIRECTION_RTL
                 setPadding(dp(16), dp(14), dp(16), dp(14))
                 background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#FF0E3B36"))
+                    setColor("#FF0E3B36".toColorInt())
                     cornerRadius = dp(20).toFloat()
-                    setStroke(dp(1), Color.parseColor("#FFE6C77A"))
+                    setStroke(dp(1), "#FFE6C77A".toColorInt())
                 }
                 elevation = dp(10).toFloat()
             }
 
             // Header row: Badge + SIM + Close
-            val headerRow = LinearLayout(appCtx).apply {
+            val headerRow = AccessibleDragHandleLayout(appCtx).apply {
+                contentDescription = "منطقة سحب لتحريك نافذة معلومات المتصل"
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    announceForAccessibility("يمكن سحب هذه المنطقة لتحريك نافذة معلومات المتصل")
+                }
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
 
             val directionBadge = TextView(appCtx).apply {
                 val dir = if (isOutgoing) "مكالمة صادرة" else "مكالمة واردة"
-                val sim = result.simLabel?.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
-                text = "دليل الأرقام • $dir$sim"
-                setTextColor(Color.parseColor("#FFE6C77A"))
+                val sim = result.simLabel?.takeIf { it.isNotBlank() }
+                    ?.let { appCtx.getString(R.string.caller_overlay_sim_label, it) }.orEmpty()
+                text = appCtx.getString(R.string.caller_overlay_header, dir, sim)
+                setTextColor("#FFE6C77A".toColorInt())
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 setTypeface(null, Typeface.BOLD)
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -104,7 +120,7 @@ object CallerOverlayManager {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 setPadding(dp(10), dp(4), dp(10), dp(4))
                 background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#33FFFFFF"))
+                    setColor("#33FFFFFF".toColorInt())
                     cornerRadius = dp(12).toFloat()
                 }
                 setOnClickListener { dismissOverlay(appCtx) }
@@ -127,7 +143,7 @@ object CallerOverlayManager {
             // Phone Number
             val phoneText = TextView(appCtx).apply {
                 text = result.queriedRawNumber
-                setTextColor(Color.parseColor("#FFD2ECE5"))
+                setTextColor("#FFD2ECE5".toColorInt())
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
                 layoutDirection = View.LAYOUT_DIRECTION_LTR
                 textAlignment = View.TEXT_ALIGNMENT_VIEW_START
@@ -143,43 +159,43 @@ object CallerOverlayManager {
                     layoutDirection = View.LAYOUT_DIRECTION_RTL
                     setPadding(0, dp(5), 0, dp(2))
                 }
-                val logoId = appCtx.resources.getIdentifier(
-                    operatorIdentity.operator.logoAssetKey,
-                    "drawable",
-                    appCtx.packageName
-                )
-                if (logoId != 0) {
-                    val logo = ImageView(appCtx).apply {
-                        setImageResource(logoId)
-                        scaleType = ImageView.ScaleType.FIT_CENTER
-                        contentDescription = operatorIdentity.operator.arabicName
-                    }
-                    operatorRow.addView(
-                        logo,
-                        LinearLayout.LayoutParams(dp(32), dp(25)).apply { marginEnd = dp(8) }
-                    )
-                } else {
-                    val fallbackMark = TextView(appCtx).apply {
-                        text = when (operatorIdentity.operator) {
-                            YemenOperator.Y_TELECOM -> "Y"
-                            YemenOperator.SABAFON -> "S"
-                            YemenOperator.YOU -> "YOU"
-                            YemenOperator.YEMEN_MOBILE -> "YM"
-                            YemenOperator.TELEYEMEN_4G -> "4G"
-                            YemenOperator.PUBLIC_TELECOM_FIXED -> "PTC"
-                            YemenOperator.THURAYA -> "THURAYA"
-                            YemenOperator.UNKNOWN -> "?"
-                        }
-                        setTextColor(Color.WHITE)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-                        setTypeface(null, Typeface.BOLD)
-                        gravity = Gravity.CENTER
-                    }
-                    operatorRow.addView(
-                        fallbackMark,
-                        LinearLayout.LayoutParams(dp(42), dp(25)).apply { marginEnd = dp(8) }
-                    )
+                val brandMark = when (operatorIdentity.operator) {
+                    YemenOperator.Y_TELECOM -> "Y"
+                    YemenOperator.SABAFON -> "سبأفون"
+                    YemenOperator.YOU -> "YOU"
+                    YemenOperator.YEMEN_MOBILE -> "YM"
+                    YemenOperator.TELEYEMEN_4G -> "4G"
+                    YemenOperator.PUBLIC_TELECOM_FIXED -> "YT"
+                    YemenOperator.THURAYA -> "THURAYA"
+                    YemenOperator.UNKNOWN -> "—"
                 }
+                val brandColor = when (operatorIdentity.operator) {
+                    YemenOperator.Y_TELECOM -> "#0879B9"
+                    YemenOperator.SABAFON -> "#155A9A"
+                    YemenOperator.YOU -> "#171717"
+                    YemenOperator.YEMEN_MOBILE -> "#B52B42"
+                    YemenOperator.TELEYEMEN_4G -> "#18845A"
+                    YemenOperator.PUBLIC_TELECOM_FIXED -> "#1766A5"
+                    YemenOperator.THURAYA -> "#234B80"
+                    YemenOperator.UNKNOWN -> "#52616D"
+                }
+                val brandMarkView = TextView(appCtx).apply {
+                    text = brandMark
+                    setTextColor(brandColor.toColorInt())
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (brandMark.length > 5) 8f else 11f)
+                    setTypeface(null, Typeface.BOLD)
+                    gravity = Gravity.CENTER
+                    contentDescription = operatorIdentity.operator.arabicName
+                    background = GradientDrawable().apply {
+                        setColor(Color.WHITE)
+                        cornerRadius = dp(9).toFloat()
+                        setStroke(dp(1), "#FFD5DEE6".toColorInt())
+                    }
+                }
+                operatorRow.addView(
+                    brandMarkView,
+                    LinearLayout.LayoutParams(dp(58), dp(34)).apply { marginEnd = dp(8) }
+                )
                 val typeLabel = when (operatorIdentity.lineType) {
                     YemenLineType.MOBILE -> "محمول"
                     YemenLineType.FIXED_LANDLINE -> "ثابت"
@@ -188,8 +204,12 @@ object CallerOverlayManager {
                     YemenLineType.UNKNOWN -> ""
                 }
                 val operatorText = TextView(appCtx).apply {
-                    text = "${operatorIdentity.operator.arabicName} • $typeLabel • حسب بادئة الرقم"
-                    setTextColor(Color.parseColor("#FFE6C77A"))
+                    text = appCtx.getString(
+                        R.string.caller_overlay_operator,
+                        operatorIdentity.operator.arabicName,
+                        typeLabel
+                    )
+                    setTextColor("#FFE6C77A".toColorInt())
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                     setTypeface(null, Typeface.BOLD)
                 }
@@ -213,14 +233,19 @@ object CallerOverlayManager {
                     orientation = LinearLayout.VERTICAL
                     setPadding(dp(10), dp(8), dp(10), dp(8))
                     background = GradientDrawable().apply {
-                        setColor(Color.parseColor("#22000000"))
+                        setColor("#22000000".toColorInt())
                         cornerRadius = dp(12).toFloat()
                     }
                 }
 
                 result.namesByFrequency.forEachIndexed { idx, nf ->
                     val itemView = TextView(appCtx).apply {
-                        text = "${idx + 1}. ${nf.rawName} (${nf.occurrenceCount} مرة)"
+                        text = appCtx.getString(
+                            R.string.caller_overlay_alternative_name,
+                            idx + 1,
+                            nf.rawName,
+                            nf.occurrenceCount
+                        )
                         setTextColor(Color.WHITE)
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                         setPadding(0, dp(3), 0, dp(3))
@@ -230,18 +255,18 @@ object CallerOverlayManager {
                 expandedScroll.addView(namesListLayout)
 
                 val toggleBtn = TextView(appCtx).apply {
-                    text = "عرض جميع الأسماء البديلة (+$othersCount أخرى) ▼"
-                    setTextColor(Color.parseColor("#FFE6C77A"))
+                    text = appCtx.getString(R.string.caller_overlay_show_alternatives, othersCount)
+                    setTextColor("#FFE6C77A".toColorInt())
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                     setTypeface(null, Typeface.BOLD)
                     setPadding(0, dp(8), 0, dp(2))
                     setOnClickListener {
-                        if (expandedScroll.visibility == View.GONE) {
+                        if (expandedScroll.isGone) {
                             expandedScroll.visibility = View.VISIBLE
-                            text = "إخفاء الأسماء البديلة ▲"
+                            text = appCtx.getString(R.string.caller_overlay_hide_alternatives)
                         } else {
                             expandedScroll.visibility = View.GONE
-                            text = "عرض جميع الأسماء البديلة (+$othersCount أخرى) ▼"
+                            text = appCtx.getString(R.string.caller_overlay_show_alternatives, othersCount)
                         }
                         runCatching { wm.updateViewLayout(container, params) }
                     }
@@ -254,18 +279,32 @@ object CallerOverlayManager {
             // Enable vertical dragging of the overlay window
             var initialY = 0
             var initialTouchY = 0f
-            headerRow.setOnTouchListener { _, event ->
+            var isDragging = false
+            val touchSlop = ViewConfiguration.get(appCtx).scaledTouchSlop
+            headerRow.setOnTouchListener { touchedView, event ->
                 when (event.action) {
                     MotionEvent.ACTION_DOWN -> {
                         initialY = params.y
                         initialTouchY = event.rawY
+                        isDragging = false
                         true
                     }
                     MotionEvent.ACTION_MOVE -> {
-                        params.y = initialY + (event.rawY - initialTouchY).toInt()
-                        runCatching { wm.updateViewLayout(container, params) }
+                        val deltaY = (event.rawY - initialTouchY).toInt()
+                        if (!isDragging && kotlin.math.abs(deltaY) > touchSlop) {
+                            isDragging = true
+                        }
+                        if (isDragging) {
+                            params.y = initialY + deltaY
+                            runCatching { wm.updateViewLayout(container, params) }
+                        }
                         true
                     }
+                    MotionEvent.ACTION_UP -> {
+                        if (!isDragging) touchedView.performClick()
+                        true
+                    }
+                    MotionEvent.ACTION_CANCEL -> true
                     else -> false
                 }
             }

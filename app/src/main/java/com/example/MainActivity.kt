@@ -553,7 +553,7 @@ fun DaleelRootApp(
                                     isSearching = isSearching,
                                     onQueryChange = { mainVm.onSearchQueryChanged(it) },
                                     onInspectPhone = { norm, nat -> mainVm.openPhoneDetails(norm, nat) },
-                                    onNavigateToImport = { if (isOwner) navigateTo(AppRoute.ImportSpreadsheet) }
+                                    onNavigateToImport = if (isOwner) ({ navigateTo(AppRoute.ImportSpreadsheet) }) else null
                                 )
                             }
 
@@ -569,7 +569,7 @@ fun DaleelRootApp(
                                         if (value.isBlank() || !com.example.domain.normalization.PhoneNormalizer.looksLikePhoneQuery(value)) mainVm.onSearchQueryChanged(value)
                                     },
                                     onInspectPhone = { norm, nat -> mainVm.openPhoneDetails(norm, nat) },
-                                    onNavigateToImport = { if (isOwner) navigateTo(AppRoute.ImportSpreadsheet) },
+                                    onNavigateToImport = if (isOwner) ({ navigateTo(AppRoute.ImportSpreadsheet) }) else null,
                                     mode = SearchScreenMode.NAME
                                 )
                             }
@@ -586,7 +586,7 @@ fun DaleelRootApp(
                                         if (value.isBlank() || value.all { it.isDigit() || it in "+()- ./٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹" }) mainVm.onSearchQueryChanged(value)
                                     },
                                     onInspectPhone = { norm, nat -> mainVm.openPhoneDetails(norm, nat) },
-                                    onNavigateToImport = { if (isOwner) navigateTo(AppRoute.ImportSpreadsheet) },
+                                    onNavigateToImport = if (isOwner) ({ navigateTo(AppRoute.ImportSpreadsheet) }) else null,
                                     mode = SearchScreenMode.PHONE
                                 )
                             }
