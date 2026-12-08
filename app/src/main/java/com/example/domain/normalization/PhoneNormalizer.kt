@@ -3,6 +3,7 @@ package com.example.domain.normalization
 import com.google.i18n.phonenumbers.NumberParseException
 import com.google.i18n.phonenumbers.PhoneNumberUtil
 import com.google.i18n.phonenumbers.Phonenumber
+import java.util.Locale
 
 enum class PhoneValidationStatus(val arabicLabel: String) {
     VALID("صالح"),
@@ -22,7 +23,9 @@ data class NormalizedPhoneResult(
     val isInternational: Boolean,
     val isValid: Boolean,
     val hasPhone: Boolean,
-    val validationStatus: PhoneValidationStatus
+    val validationStatus: PhoneValidationStatus,
+    /** Arabic display name for the resolved numbering region, e.g. المملكة العربية السعودية. */
+    val countryName: String = ""
 )
 
 object PhoneNormalizer {
@@ -109,7 +112,8 @@ object PhoneNormalizer {
                     isInternational = !isYe,
                     isValid = true,
                     hasPhone = true,
-                    validationStatus = PhoneValidationStatus.VALID
+                    validationStatus = PhoneValidationStatus.VALID,
+                    countryName = countryDisplayName(region)
                 )
             } else {
                 // Check strict Yemeni fallback only when number matches exact official Yemeni structure
@@ -127,24 +131,42 @@ object PhoneNormalizer {
         digitsOnly: String,
         defaultRegion: String
     ): String {
-        return when {
-            cleaned.startsWith("+") -> cleaned
-            cleaned.startsWith("00") && digitsOnly.length >= 9 -> "+" + digitsOnly.substring(2)
-            // Explicit Yemen country code without + (e.g. 967777123456)
-            digitsOnly.startsWith("967") && digitsOnly.length in 11..12 -> "+$digitsOnly"
-            // Common Saudi/Gulf country codes without + when full international length
-            digitsOnly.startsWith("966") && digitsOnly.length == 12 -> "+$digitsOnly"
-            digitsOnly.startsWith("971") && digitsOnly.length == 12 -> "+$digitsOnly"
-            digitsOnly.startsWith("968") && digitsOnly.length == 11 -> "+$digitsOnly"
-            digitsOnly.startsWith("974") && digitsOnly.length == 11 -> "+$digitsOnly"
-            digitsOnly.startsWith("965") && digitsOnly.length == 11 -> "+$digitsOnly"
-            digitsOnly.startsWith("973") && digitsOnly.length == 11 -> "+$digitsOnly"
-            digitsOnly.startsWith("20") && digitsOnly.length == 12 -> "+$digitsOnly"
-            defaultRegion.equals("YE", ignoreCase = true) &&
-                digitsOnly.length == 10 &&
-                digitsOnly.startsWith("07") -> digitsOnly.substring(1)
-            else -> cleaned
+        if (cleaned.startsWith("+")) return cleaned
+        if (cleaned.startsWith("00") && digitsOnly.length >= 9) {
+            return "+" + digitsOnly.substring(2)
         }
+
+        // Explicit country calling codes without '+' are common in Excel/SMS exports.
+        // Keep the established Yemen and Gulf fast paths, then validate any other
+        // E.164-looking candidate against libphonenumber instead of assuming Yemen.
+        when {
+            digitsOnly.startsWith("967") && digitsOnly.length in 11..12 -> return "+$digitsOnly"
+            digitsOnly.startsWith("966") && digitsOnly.length == 12 -> return "+$digitsOnly"
+            digitsOnly.startsWith("971") && digitsOnly.length == 12 -> return "+$digitsOnly"
+            digitsOnly.startsWith("968") && digitsOnly.length == 11 -> return "+$digitsOnly"
+            digitsOnly.startsWith("974") && digitsOnly.length == 11 -> return "+$digitsOnly"
+            digitsOnly.startsWith("965") && digitsOnly.length == 11 -> return "+$digitsOnly"
+            digitsOnly.startsWith("973") && digitsOnly.length == 11 -> return "+$digitsOnly"
+            digitsOnly.startsWith("20") && digitsOnly.length == 12 -> return "+$digitsOnly"
+        }
+
+        if (defaultRegion.equals("YE", ignoreCase = true) &&
+            digitsOnly.length == 10 && digitsOnly.startsWith("07")
+        ) {
+            return digitsOnly.substring(1)
+        }
+
+        // Some exports omit the '+' but retain the international calling code.
+        // Accept this interpretation only when the complete number is valid in
+        // libphonenumber. National numbers without a country prefix remain ambiguous.
+        if (!digitsOnly.startsWith("0") && digitsOnly.length in 9..15) {
+            val internationalCandidate = "+$digitsOnly"
+            val validInternational = runCatching {
+                phoneUtil.isValidNumber(phoneUtil.parse(internationalCandidate, defaultRegion))
+            }.getOrDefault(false)
+            if (validInternational) return internationalCandidate
+        }
+        return cleaned
     }
 
     private fun evaluateYemeniFallback(
@@ -177,6 +199,7 @@ object PhoneNormalizer {
                 normalizedPhone = "+967$nsn",
                 nationalDigits = nsn,
                 countryCode = "YE",
+                countryName = "اليمن",
                 isYemeni = true,
                 isInternational = false,
                 isValid = true,
@@ -195,6 +218,7 @@ object PhoneNormalizer {
                 normalizedPhone = "+967$nsn",
                 nationalDigits = nsn,
                 countryCode = "YE",
+                countryName = "اليمن",
                 isYemeni = true,
                 isInternational = false,
                 isValid = true,
@@ -256,6 +280,19 @@ object PhoneNormalizer {
             hasPhone = true,
             validationStatus = status
         )
+    }
+
+    /** Resolve the Arabic country/region name without changing the stored raw phone value. */
+    fun countryName(rawInput: String, defaultRegion: String = "YE"): String? {
+        val normalized = normalize(rawInput, defaultRegion)
+        return normalized.countryName.takeIf { normalized.isValid && it.isNotBlank() }
+    }
+
+    private fun countryDisplayName(regionCode: String): String {
+        if (regionCode == "001") return "رقم دولي غير جغرافي"
+        return Locale("", regionCode).getDisplayCountry(Locale("ar"))
+            .takeIf { it.isNotBlank() }
+            ?: regionCode
     }
 
     /** Returns a readable phone string for result cards without altering the stored source value. */
