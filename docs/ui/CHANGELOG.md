@@ -207,3 +207,11 @@
 - أضيفت اختبارات واجهة لمكوّن `StatMetricCard` للتحقق من ظهور العنوان والقيمة وعمل النقر.
 - أضيفت اختبارات `EmptyStateCard` للتحقق من ظهور الرسالة والوصف وتنفيذ الإجراء الاختياري.
 - هذه الاختبارات تغطي العرض والتفاعل فقط ولا تغيّر منطق التطبيق.
+
+
+## 2026-12-08 — Final international archive validation snapshot
+
+- Valid international phone endpoints are normalized and stored with E.164 values while preserving raw imported values.
+- International SMS classification records both the classification reason and the resolved Arabic country name.
+- Yemen-local mobile and fixed-line number formats remain recognized.
+- Carrier image assets are used in Compose search and the in-call overlay.
