@@ -169,7 +169,6 @@ class BackupStreamingSafetyTests {
             assertTrue("Deferred output must open only for the final non-empty archive.", deferredOutput.bytesWritten > BackupExportWorker.MIN_VALID_BACKUP_BYTES)
             assertEquals("Output byte counter must match the persisted file size.", backupFile.length(), deferredOutput.bytesWritten)
             assertTrue("Export must report multiple bounded progress updates.", progress.size > 2)
-            // Guard against persisting one WorkManager progress update for every SQLite chunk/row.
             assertTrue("Progress persistence must be throttled for large exports.", progress.size <= 250)
             assertEquals("Export progress must finish at all directory, mapping and external-file work units.", expectedProgressTotal, progress.last())
             assertTrue("Export progress must never move backwards.", progress.zipWithNext().all { it.first <= it.second })
@@ -220,6 +219,17 @@ class BackupStreamingSafetyTests {
             assertEquals("Restore must publish compact names.", rowCount.toLong(), database.internalDirectoryDao().countNames())
             assertEquals("Restore must publish compact name/source links.", rowCount.toLong(), database.internalDirectoryDao().countOrigins())
             assertEquals("Restore must publish compact phone/source links.", rowCount.toLong(), database.internalDirectoryDao().countPhoneOrigins())
+            val restoredPhoneSearch = database.internalDirectoryDao()
+                .searchPhonePrefix("+967700000000", "", "", 10)
+            assertTrue(
+                "Restored compact phone lookup must return its associated name.",
+                restoredPhoneSearch.any { it.rawName == "اسم دليل مضغوط 0" }
+            )
+            val restoredNameSearch = database.internalDirectoryDao().searchNameHitsFts("دليل", 10)
+            assertTrue(
+                "Restored compact name FTS index must return imported names.",
+                restoredNameSearch.any { it.rawName == "اسم دليل مضغوط 0" }
+            )
         } finally {
             database.close()
             backupFile.delete()
