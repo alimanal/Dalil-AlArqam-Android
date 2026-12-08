@@ -5,6 +5,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -15,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -45,6 +47,7 @@ fun YemenOperatorLogo(
 
     Surface(
         modifier = modifier
+            .size(width = 58.dp, height = 42.dp)
             .semantics(mergeDescendants = true) {
                 contentDescription = operator.arabicName
             },
@@ -57,7 +60,8 @@ fun YemenOperatorLogo(
             Image(
                 painter = painterResource(logoResource),
                 contentDescription = null,
-                modifier = Modifier.fillMaxSize().padding(3.dp),
+                modifier = Modifier.fillMaxSize().padding(3.dp)
+                    .testTag("operator_logo_asset_${operator.name}"),
                 contentScale = ContentScale.Fit
             )
         } else {
