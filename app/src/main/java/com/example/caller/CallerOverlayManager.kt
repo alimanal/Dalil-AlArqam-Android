@@ -18,7 +18,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -34,16 +33,6 @@ private class AccessibleDragHandleLayout(context: Context) : LinearLayout(contex
         super.performClick()
         return true
     }
-}
-
-private fun operatorLogoResourceId(operator: YemenOperator): Int = when (operator) {
-    YemenOperator.Y_TELECOM -> R.drawable.operator_y
-    YemenOperator.SABAFON -> R.drawable.operator_sabafon
-    YemenOperator.YOU -> R.drawable.operator_you
-    YemenOperator.YEMEN_MOBILE -> R.drawable.operator_yemen_mobile
-    YemenOperator.PUBLIC_TELECOM_FIXED -> R.drawable.operator_ptc
-    YemenOperator.THURAYA -> R.drawable.operator_thuraya
-    YemenOperator.TELEYEMEN_4G, YemenOperator.UNKNOWN -> 0
 }
 
 object CallerOverlayManager {
@@ -170,39 +159,43 @@ object CallerOverlayManager {
                     layoutDirection = View.LAYOUT_DIRECTION_RTL
                     setPadding(0, dp(5), 0, dp(2))
                 }
-                val logoId = operatorLogoResourceId(operatorIdentity.operator)
-                if (logoId != 0) {
-                    val logo = ImageView(appCtx).apply {
-                        setImageResource(logoId)
-                        scaleType = ImageView.ScaleType.FIT_CENTER
-                        contentDescription = operatorIdentity.operator.arabicName
-                    }
-                    operatorRow.addView(
-                        logo,
-                        LinearLayout.LayoutParams(dp(32), dp(25)).apply { marginEnd = dp(8) }
-                    )
-                } else {
-                    val fallbackMark = TextView(appCtx).apply {
-                        text = when (operatorIdentity.operator) {
-                            YemenOperator.Y_TELECOM -> "Y"
-                            YemenOperator.SABAFON -> "S"
-                            YemenOperator.YOU -> "YOU"
-                            YemenOperator.YEMEN_MOBILE -> "YM"
-                            YemenOperator.TELEYEMEN_4G -> "4G"
-                            YemenOperator.PUBLIC_TELECOM_FIXED -> "PTC"
-                            YemenOperator.THURAYA -> "THURAYA"
-                            YemenOperator.UNKNOWN -> "?"
-                        }
-                        setTextColor(Color.WHITE)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-                        setTypeface(null, Typeface.BOLD)
-                        gravity = Gravity.CENTER
-                    }
-                    operatorRow.addView(
-                        fallbackMark,
-                        LinearLayout.LayoutParams(dp(42), dp(25)).apply { marginEnd = dp(8) }
-                    )
+                val brandMark = when (operatorIdentity.operator) {
+                    YemenOperator.Y_TELECOM -> "Y"
+                    YemenOperator.SABAFON -> "سبأفون"
+                    YemenOperator.YOU -> "YOU"
+                    YemenOperator.YEMEN_MOBILE -> "YM"
+                    YemenOperator.TELEYEMEN_4G -> "4G"
+                    YemenOperator.PUBLIC_TELECOM_FIXED -> "YT"
+                    YemenOperator.THURAYA -> "THURAYA"
+                    YemenOperator.UNKNOWN -> "—"
                 }
+                val brandColor = when (operatorIdentity.operator) {
+                    YemenOperator.Y_TELECOM -> "#0879B9"
+                    YemenOperator.SABAFON -> "#155A9A"
+                    YemenOperator.YOU -> "#171717"
+                    YemenOperator.YEMEN_MOBILE -> "#B52B42"
+                    YemenOperator.TELEYEMEN_4G -> "#18845A"
+                    YemenOperator.PUBLIC_TELECOM_FIXED -> "#1766A5"
+                    YemenOperator.THURAYA -> "#234B80"
+                    YemenOperator.UNKNOWN -> "#52616D"
+                }
+                val brandMarkView = TextView(appCtx).apply {
+                    text = brandMark
+                    setTextColor(brandColor.toColorInt())
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (brandMark.length > 5) 8f else 11f)
+                    setTypeface(null, Typeface.BOLD)
+                    gravity = Gravity.CENTER
+                    contentDescription = operatorIdentity.operator.arabicName
+                    background = GradientDrawable().apply {
+                        setColor(Color.WHITE)
+                        cornerRadius = dp(9).toFloat()
+                        setStroke(dp(1), "#FFD5DEE6".toColorInt())
+                    }
+                }
+                operatorRow.addView(
+                    brandMarkView,
+                    LinearLayout.LayoutParams(dp(58), dp(34)).apply { marginEnd = dp(8) }
+                )
                 val typeLabel = when (operatorIdentity.lineType) {
                     YemenLineType.MOBILE -> "محمول"
                     YemenLineType.FIXED_LANDLINE -> "ثابت"
