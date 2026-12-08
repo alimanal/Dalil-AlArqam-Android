@@ -307,6 +307,10 @@ class BackupStreamingSafetyTests {
             assertEquals(501L, smsDao.countArchives())
             assertEquals(501L, smsDao.countArchiveFiles())
             assertEquals(501L, smsDao.countAllMessages())
+            val restoredMessages = smsDao.exportMessagesAfter(0L, 1000)
+            assertEquals("All restored SMS rows must retain their original payload.", 501, restoredMessages.size)
+            assertEquals("رسالة محفوظة 0", restoredMessages.first().body)
+            assertEquals("رسالة محفوظة 500", restoredMessages.last().body)
             assertEquals("SMS-only restore must not replace or erase the phone directory.", directoryCountBefore, database.directoryDao().getTotalEntriesCountSync())
         } finally {
             database.close()
