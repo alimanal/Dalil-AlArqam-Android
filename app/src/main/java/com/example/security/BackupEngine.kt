@@ -815,6 +815,12 @@ class BackupEngine(
         database.withTransaction {
             requireBackupRestorePermission()
             database.directoryDao().deleteAll()
+            val compactDao = database.internalDirectoryDao()
+            compactDao.deleteAllOrigins()
+            compactDao.deleteAllPhoneOrigins()
+            compactDao.deleteAllNameOnly()
+            compactDao.deleteAllNames()
+            compactDao.deleteAllPhones()
             database.importSourceDao().deleteAll()
             database.categoryDao().deleteAll()
             database.exceptionDao().deleteAll()
@@ -866,6 +872,11 @@ class BackupEngine(
         var sourcesRestored = 0L
         var categoriesRestored = 0L
         var exceptionsRestored = 0L
+        var compactPhonesRestored = 0L
+        var compactNamesRestored = 0L
+        var compactNameOnlyRestored = 0L
+        var compactOriginsRestored = 0L
+        var compactPhoneOriginsRestored = 0L
         val restoreExternalSources = preview.manifest.formatVersion >= FORMAT_VERSION
         var previousExternalSources: List<ExternalSqliteSourceEntity> = emptyList()
         val installedExternalFiles = mutableListOf<Pair<File, File>>()
@@ -902,6 +913,12 @@ class BackupEngine(
             }
             val sourceIdMap = HashMap<Long, Long>()
             val categoryIdMap = HashMap<Long, Long>()
+            val compactDao = database.internalDirectoryDao()
+            val compactPhoneBatch = ArrayList<InternalDirectoryPhoneEntity>(RESTORE_BATCH_SIZE)
+            val compactNameBatch = ArrayList<InternalDirectoryNameEntity>(RESTORE_BATCH_SIZE)
+            val compactNameOnlyBatch = ArrayList<InternalDirectoryNameOnlyEntity>(RESTORE_BATCH_SIZE)
+            val compactOriginBatch = ArrayList<InternalDirectoryOriginEntity>(RESTORE_BATCH_SIZE)
+            val compactPhoneOriginBatch = ArrayList<InternalDirectoryPhoneOriginEntity>(RESTORE_BATCH_SIZE)
             val entryBatch = ArrayList<DirectoryEntryEntity>(RESTORE_BATCH_SIZE)
             val exceptionBatch = ArrayList<ExceptionNumberEntity>(RESTORE_BATCH_SIZE)
             openStagedPayloadReader(file, stageKey).use { reader ->
@@ -953,10 +970,79 @@ class BackupEngine(
                                 exceptionBatch.clear()
                             }
                         }
+                        RECORD_COMPACT_PHONE -> {
+                            compactPhoneBatch += json.decodeFromString<BackupCompactPhoneDto>(recordJson).toEntity()
+                            if (compactPhoneBatch.size >= RESTORE_BATCH_SIZE) {
+                                compactDao.restorePhones(compactPhoneBatch.toList())
+                                compactPhonesRestored += compactPhoneBatch.size
+                                compactPhoneBatch.clear()
+                            }
+                        }
+                        RECORD_COMPACT_NAME -> {
+                            compactNameBatch += json.decodeFromString<BackupCompactNameDto>(recordJson).toEntity()
+                            if (compactNameBatch.size >= RESTORE_BATCH_SIZE) {
+                                compactDao.restoreNames(compactNameBatch.toList())
+                                compactNamesRestored += compactNameBatch.size
+                                compactNameBatch.clear()
+                            }
+                        }
+                        RECORD_COMPACT_NAME_ONLY -> {
+                            val item = json.decodeFromString<BackupCompactNameOnlyDto>(recordJson)
+                            val sourceId = sourceIdMap[item.sourceId]
+                                ?: throw IllegalArgumentException("اسم دون رقم مرتبط بمصدر غير موجود")
+                            compactNameOnlyBatch += item.toEntity(sourceId)
+                            if (compactNameOnlyBatch.size >= RESTORE_BATCH_SIZE) {
+                                compactDao.restoreNameOnly(compactNameOnlyBatch.toList())
+                                compactNameOnlyRestored += compactNameOnlyBatch.size
+                                compactNameOnlyBatch.clear()
+                            }
+                        }
+                        RECORD_COMPACT_ORIGIN -> {
+                            val item = json.decodeFromString<BackupCompactOriginDto>(recordJson)
+                            val sourceId = sourceIdMap[item.sourceId]
+                                ?: throw IllegalArgumentException("رابط اسم مرتبط بمصدر غير موجود")
+                            compactOriginBatch += InternalDirectoryOriginEntity(sourceId, item.nameId)
+                            if (compactOriginBatch.size >= RESTORE_BATCH_SIZE) {
+                                compactDao.restoreOrigins(compactOriginBatch.toList())
+                                compactOriginsRestored += compactOriginBatch.size
+                                compactOriginBatch.clear()
+                            }
+                        }
+                        RECORD_COMPACT_PHONE_ORIGIN -> {
+                            val item = json.decodeFromString<BackupCompactPhoneOriginDto>(recordJson)
+                            val sourceId = sourceIdMap[item.sourceId]
+                                ?: throw IllegalArgumentException("رابط رقم مرتبط بمصدر غير موجود")
+                            compactPhoneOriginBatch += InternalDirectoryPhoneOriginEntity(sourceId, item.phoneKey, item.rawPhone)
+                            if (compactPhoneOriginBatch.size >= RESTORE_BATCH_SIZE) {
+                                compactDao.restorePhoneOrigins(compactPhoneOriginBatch.toList())
+                                compactPhoneOriginsRestored += compactPhoneOriginBatch.size
+                                compactPhoneOriginBatch.clear()
+                            }
+                        }
                         RECORD_EXTERNAL_SOURCE, RECORD_EXTERNAL_CHUNK -> Unit
                         else -> throw IllegalArgumentException("نوع سجل غير معروف أثناء الاستعادة")
                     }
                 }
+            }
+            if (compactPhoneBatch.isNotEmpty()) {
+                compactDao.restorePhones(compactPhoneBatch)
+                compactPhonesRestored += compactPhoneBatch.size
+            }
+            if (compactNameBatch.isNotEmpty()) {
+                compactDao.restoreNames(compactNameBatch)
+                compactNamesRestored += compactNameBatch.size
+            }
+            if (compactNameOnlyBatch.isNotEmpty()) {
+                compactDao.restoreNameOnly(compactNameOnlyBatch)
+                compactNameOnlyRestored += compactNameOnlyBatch.size
+            }
+            if (compactOriginBatch.isNotEmpty()) {
+                compactDao.restoreOrigins(compactOriginBatch)
+                compactOriginsRestored += compactOriginBatch.size
+            }
+            if (compactPhoneOriginBatch.isNotEmpty()) {
+                compactDao.restorePhoneOrigins(compactPhoneOriginBatch)
+                compactPhoneOriginsRestored += compactPhoneOriginBatch.size
             }
             if (entryBatch.isNotEmpty()) {
                 requireBackupRestorePermission()
@@ -972,6 +1058,11 @@ class BackupEngine(
             require(categoriesRestored == preview.manifest.categoriesCount) { "عدد التصنيفات المستعادة غير مكتمل" }
             require(entriesRestored == preview.manifest.entriesCount) { "عدد السجلات المستعادة غير مكتمل" }
             require(exceptionsRestored == preview.manifest.exceptionsCount) { "عدد الاستثناءات المستعادة غير مكتمل" }
+            require(compactPhonesRestored == preview.manifest.compactPhonesCount) { "لم تستعد جميع أرقام الدليل" }
+            require(compactNamesRestored == preview.manifest.compactNamesCount) { "لم تستعد جميع أسماء الدليل" }
+            require(compactNameOnlyRestored == preview.manifest.compactNameOnlyCount) { "لم تستعد جميع الأسماء دون أرقام" }
+            require(compactOriginsRestored == preview.manifest.compactOriginsCount) { "لم تستعد جميع روابط مصادر الأسماء" }
+            require(compactPhoneOriginsRestored == preview.manifest.compactPhoneOriginsCount) { "لم تستعد جميع روابط مصادر الأرقام" }
             requireBackupRestorePermission()
             }
         } catch (error: Throwable) {
