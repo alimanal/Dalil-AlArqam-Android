@@ -43,7 +43,7 @@ class PhoneNormalizerInternationalTests {
     @Test
     fun recognizesInternationalNumbersFromSeveralRegions() {
         val examples = listOf(
-            "+447911123456" to "GB",
+            "+447400123456" to "GB",
             "+201001234567" to "EG",
             "+971501234567" to "AE",
             "+919876543210" to "IN"
