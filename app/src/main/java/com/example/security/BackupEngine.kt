@@ -738,7 +738,7 @@ class BackupEngine(
                             externalSourceCount++
                         }
                         RECORD_EXTERNAL_CHUNK -> {
-                            require(manifest.formatVersion >= FORMAT_VERSION) {
+                            require(manifest.formatVersion >= EXTERNAL_SQLITE_FORMAT_VERSION) {
                                 "إصدار النسخة لا يدعم مرفقات SQLite الخارجية"
                             }
                             val metadata = currentExternalMetadata
@@ -877,7 +877,7 @@ class BackupEngine(
         var compactNameOnlyRestored = 0L
         var compactOriginsRestored = 0L
         var compactPhoneOriginsRestored = 0L
-        val restoreExternalSources = preview.manifest.formatVersion >= FORMAT_VERSION
+        val restoreExternalSources = preview.manifest.formatVersion >= EXTERNAL_SQLITE_FORMAT_VERSION
         var previousExternalSources: List<ExternalSqliteSourceEntity> = emptyList()
         val installedExternalFiles = mutableListOf<Pair<File, File>>()
         try {
