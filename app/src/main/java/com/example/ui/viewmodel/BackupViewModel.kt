@@ -127,6 +127,7 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                     val smsArchives = info.outputData.getLong(BackupExportWorker.KEY_RESULT_SMS_ARCHIVES, 0L)
                     val smsFiles = info.outputData.getLong(BackupExportWorker.KEY_RESULT_SMS_FILES, 0L)
                     val smsMessages = info.outputData.getLong(BackupExportWorker.KEY_RESULT_SMS_MESSAGES, 0L)
+                    val completedCount = if (backupType == "SMS_ARCHIVES") smsArchives + smsFiles + smsMessages else count
                     val bytes = info.outputData.getLong(BackupExportWorker.KEY_RESULT_BACKUP_BYTES, 0L)
                     val formattedSize = Formatter.formatShortFileSize(app, bytes)
                     val sqliteSources = info.outputData.getLong(BackupExportWorker.KEY_RESULT_SQLITE_SOURCES, 0L)
@@ -146,8 +147,8 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                                 sqliteSummary + "، حجم الملف " + formattedSize + ")."
                         },
                         error = null,
-                        exportProgressDone = count,
-                        exportProgressTotal = count,
+                        exportProgressDone = completedCount,
+                        exportProgressTotal = completedCount,
                         exportStage = "اكتمل التصدير"
                     )
                     activeExportWorkId = null
@@ -332,9 +333,16 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                 } else {
                     "، دون قواعد SQLite خارجية"
                 }
-                _uiState.value = BackupUiState(
-                    message = "تمت استعادة النسخة الاحتياطية بنجاح (" + preview.manifest.entriesCount + " سجل" + sqliteSummary + ")."
-                )
+                val restoredMessage = if (preview.manifest.backupType == "SMS_ARCHIVES") {
+                    "تمت استعادة أرشيفات الرسائل فقط بنجاح (" + preview.manifest.smsArchivesCount +
+                        " أرشيف، " + preview.manifest.smsArchiveFilesCount + " ملف، " +
+                        preview.manifest.smsMessagesCount + " رسالة). لم تتغير بيانات دليل الأرقام."
+                } else {
+                    "تمت استعادة نسخة دليل الأرقام بنجاح (" + preview.manifest.entriesCount +
+                        " سجل، " + preview.manifest.compactPhonesCount + " رقم، " +
+                        preview.manifest.compactNamesCount + " اسم" + sqliteSummary + ")."
+                }
+                _uiState.value = BackupUiState(message = restoredMessage)
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
                     isWorking = false,
