@@ -227,6 +227,7 @@ class BackupStreamingSafetyTests {
             )
             val restoredNameSearch = database.internalDirectoryDao().searchNameHitsFts("دليل", 10)
             assertTrue(
+                // This verifies that FTS external-content triggers were rebuilt by restore inserts.
                 "Restored compact name FTS index must return imported names.",
                 restoredNameSearch.any { it.rawName == "اسم دليل مضغوط 0" }
             )
