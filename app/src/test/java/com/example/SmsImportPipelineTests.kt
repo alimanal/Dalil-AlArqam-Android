@@ -61,6 +61,25 @@ class SmsImportPipelineTests {
     }
 
     @Test
+    fun retainsCountryMetadataForInternationalMessagesMarkedForReview() {
+        val result = SmsImportPipeline.mapRow(
+            row = SmsRawSpreadsheetRow(
+                sheetName = "International",
+                rowNumber = 9,
+                cells = listOf("+966501234567", "+967771234567", "شاهدت العرض الذي أرسلته", "2026-12-05", "09:20")
+            ),
+            mapping = SmsColumnMapping(0, 1, 2, 3, 4),
+            archiveId = 4,
+            sourceFileId = 11,
+            timeZone = TimeZone.getTimeZone("UTC")
+        )
+
+        assertNotNull(result.message)
+        assertEquals("REVIEW", result.message?.importDecision)
+        assertTrue(result.message?.decisionReason?.contains("السعودية") == true)
+    }
+
+    @Test
     fun importsHandsetBackupWhenOwnerAndPeerUseDifferentInternationalCountries() {
         val mapping = SmsColumnMapping(
             bodyColumn = 3,
