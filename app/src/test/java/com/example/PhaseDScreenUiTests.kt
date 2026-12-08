@@ -13,6 +13,9 @@ import com.example.data.preferences.UserPreferencesState
 import com.example.security.PinVerificationResult
 import com.example.ui.screens.AppInfoScreen
 import com.example.ui.screens.BackupRestoreScreen
+import com.example.ui.screens.CategoriesScreen
+import com.example.ui.screens.ExceptionsScreen
+import com.example.ui.screens.InvalidNumbersScreen
 import com.example.ui.screens.ManageDatabaseScreen
 import com.example.ui.screens.SecuritySettingsScreen
 import com.example.ui.screens.ManageSourcesScreen
@@ -179,6 +182,59 @@ class PhaseDScreenUiTests {
         composeRule.onNodeWithText("المظهر والدولة الافتراضية").assertIsDisplayed()
         settingsList.performScrollToNode(hasText("حساب المستخدم العادي"))
         composeRule.onNodeWithText("حساب المستخدم العادي").assertIsDisplayed()
+    }
+
+
+    @Test
+    fun invalidNumbersScreenExplainsEmptyReviewQueue() {
+        composeRule.setContent {
+            DaleelTheme {
+                InvalidNumbersScreen(
+                    invalidEntries = emptyList(),
+                    categories = emptyList(),
+                    onEditEntry = { _, _, _, _ -> },
+                    onDeleteEntry = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("invalid_numbers_screen").assertIsDisplayed()
+        composeRule.onNodeWithText("لا توجد أرقام غير صالحة أو غامضة").assertIsDisplayed()
+    }
+
+    @Test
+    fun exceptionsScreenShowsEmptyStateAndAddAction() {
+        composeRule.setContent {
+            DaleelTheme {
+                ExceptionsScreen(
+                    exceptions = emptyList(),
+                    onAddException = { _, _, _ -> },
+                    onDeleteException = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("exceptions_screen").assertIsDisplayed()
+        composeRule.onNodeWithText("قائمة الاستثناءات فارغة").assertIsDisplayed()
+        composeRule.onNodeWithTag("add_exception_fab").assertIsDisplayed()
+    }
+
+    @Test
+    fun categoriesScreenShowsEmptyStateAndCreateAction() {
+        composeRule.setContent {
+            DaleelTheme {
+                CategoriesScreen(
+                    categories = emptyList(),
+                    onCreateCategory = { _, _, _ -> },
+                    onUpdateCategory = {},
+                    onDeleteCategory = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("categories_screen").assertIsDisplayed()
+        composeRule.onNodeWithText("لا توجد تصنيفات").assertIsDisplayed()
+        composeRule.onNodeWithTag("add_category_fab").assertIsDisplayed()
     }
 
 }
