@@ -41,6 +41,33 @@ class PhoneNormalizerInternationalTests {
     }
 
     @Test
+    fun recognizesInternationalNumbersFromSeveralRegions() {
+        val examples = listOf(
+            "+447911123456" to "GB",
+            "+201001234567" to "EG",
+            "+971501234567" to "AE",
+            "+919876543210" to "IN"
+        )
+
+        examples.forEach { (number, expectedRegion) ->
+            val normalized = PhoneNormalizer.normalize(number, "YE")
+            assertTrue("Expected valid international number: $number", normalized.isValid)
+            assertTrue("Expected international classification: $number", normalized.isInternational)
+            assertEquals(expectedRegion, normalized.countryCode)
+            assertTrue("Expected country display name: $number", normalized.countryName.isNotBlank())
+        }
+    }
+
+    @Test
+    fun resolvesCountryNameForYemeniLandlineFallback() {
+        val normalized = PhoneNormalizer.normalize("01345678", "YE")
+
+        assertTrue(normalized.isValid)
+        assertTrue(normalized.isYemeni)
+        assertEquals("اليمن", normalized.countryName)
+    }
+
+    @Test
     fun malformedForeignLikeValueRemainsInvalidInsteadOfGuessingCountry() {
         val normalized = PhoneNormalizer.normalize("123456", "YE")
 
