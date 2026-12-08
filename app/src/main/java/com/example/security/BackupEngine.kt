@@ -266,9 +266,22 @@ class BackupEngine(
             }
             val maxEntryId = database.directoryDao().getMaxEntryIdSync()
             val totalEntries = database.directoryDao().getTotalEntriesCountSync()
-            val totalProgressUnits = Math.addExact(totalEntries, totalExternalBytes)
+            val compactDao = database.internalDirectoryDao()
+            val compactPhonesTotal = compactDao.countPhones()
+            val compactNamesTotal = compactDao.countNames()
+            val compactNameOnlyTotal = compactDao.countNameOnly()
+            val compactOriginsTotal = compactDao.countOrigins()
+            val compactPhoneOriginsTotal = compactDao.countPhoneOrigins()
+            val compactTotal = compactPhonesTotal + compactNamesTotal + compactNameOnlyTotal +
+                compactOriginsTotal + compactPhoneOriginsTotal
+            val totalProgressUnits = Math.addExact(Math.addExact(totalEntries, totalExternalBytes), compactTotal)
             var entriesCount = 0L
             var externalBytesWritten = 0L
+            var compactPhonesWritten = 0L
+            var compactNamesWritten = 0L
+            var compactNameOnlyWritten = 0L
+            var compactOriginsWritten = 0L
+            var compactPhoneOriginsWritten = 0L
             onProgress(0L, totalProgressUnits)
             val digest = MessageDigest.getInstance("SHA-256")
             val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
@@ -333,6 +346,79 @@ class BackupEngine(
                     }
                     check(externalBytesWritten == totalExternalBytes) {
                         "لم تُقرأ جميع بايتات قواعد SQLite الخارجية أثناء إنشاء النسخة."
+                    }
+
+                    var afterPhoneKey = ""
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val page = compactDao.exportPhonesAfter(afterPhoneKey, BACKUP_ENTRY_BATCH_SIZE)
+                        if (page.isEmpty()) break
+                        page.forEach { item ->
+                            writeRecord(writer, RECORD_COMPACT_PHONE, json.encodeToString(item.toBackupDto()))
+                            afterPhoneKey = item.phoneKey
+                            compactPhonesWritten++
+                        }
+                        requireBackupExportPermission()
+                    }
+                    var afterNameId = 0L
+                    while (true) {
+                        val page = compactDao.exportNamesAfter(afterNameId, BACKUP_ENTRY_BATCH_SIZE)
+                        if (page.isEmpty()) break
+                        page.forEach { item ->
+                            writeRecord(writer, RECORD_COMPACT_NAME, json.encodeToString(item.toBackupDto()))
+                            afterNameId = item.id
+                            compactNamesWritten++
+                        }
+                        requireBackupExportPermission()
+                    }
+                    var afterNameOnlyId = 0L
+                    while (true) {
+                        val page = compactDao.exportNameOnlyAfter(afterNameOnlyId, BACKUP_ENTRY_BATCH_SIZE)
+                        if (page.isEmpty()) break
+                        page.forEach { item ->
+                            writeRecord(writer, RECORD_COMPACT_NAME_ONLY, json.encodeToString(item.toBackupDto()))
+                            afterNameOnlyId = item.id
+                            compactNameOnlyWritten++
+                        }
+                        requireBackupExportPermission()
+                    }
+                    var afterOriginSourceId = 0L
+                    var afterOriginNameId = 0L
+                    while (true) {
+                        val page = compactDao.exportOriginsAfter(afterOriginSourceId, afterOriginNameId, BACKUP_ENTRY_BATCH_SIZE)
+                        if (page.isEmpty()) break
+                        page.forEach { item ->
+                            writeRecord(writer, RECORD_COMPACT_ORIGIN, json.encodeToString(item.toBackupDto()))
+                            afterOriginSourceId = item.sourceId
+                            afterOriginNameId = item.nameId
+                            compactOriginsWritten++
+                        }
+                        requireBackupExportPermission()
+                    }
+                    var afterPhoneOriginSourceId = 0L
+                    var afterPhoneOriginKey = ""
+                    var afterPhoneOriginRaw = ""
+                    while (true) {
+                        val page = compactDao.exportPhoneOriginsAfter(
+                            afterPhoneOriginSourceId, afterPhoneOriginKey, afterPhoneOriginRaw, BACKUP_ENTRY_BATCH_SIZE
+                        )
+                        if (page.isEmpty()) break
+                        page.forEach { item ->
+                            writeRecord(writer, RECORD_COMPACT_PHONE_ORIGIN, json.encodeToString(item.toBackupDto()))
+                            afterPhoneOriginSourceId = item.sourceId
+                            afterPhoneOriginKey = item.phoneKey
+                            afterPhoneOriginRaw = item.rawPhone
+                            compactPhoneOriginsWritten++
+                        }
+                        requireBackupExportPermission()
+                    }
+
+                    check(compactPhonesWritten == compactPhonesTotal &&
+                        compactNamesWritten == compactNamesTotal &&
+                        compactNameOnlyWritten == compactNameOnlyTotal &&
+                        compactOriginsWritten == compactOriginsTotal &&
+                        compactPhoneOriginsWritten == compactPhoneOriginsTotal) {
+                        "تغيرت بيانات الدليل أثناء النسخ الاحتياطي؛ أعد المحاولة لضمان نسخة متسقة"
                     }
 
                     var afterId = 0L
