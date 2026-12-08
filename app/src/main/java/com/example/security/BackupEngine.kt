@@ -495,6 +495,116 @@ class BackupEngine(
         }
     }
 
+    /** Creates a standalone encrypted backup containing only the app's imported SMS archives. */
+    suspend fun createEncryptedSmsArchiveBackup(
+        outputStream: OutputStream,
+        ownerPin: String,
+        recoveryKey: String,
+        onProgress: (Long, Long) -> Unit = { _, _ -> }
+    ): BackupManifest {
+        requireBackupExportPermission()
+        cleanupStaleBackupTemps()
+        val dao = database.smsArchiveDao()
+        val archivesTotal = dao.countArchives()
+        val filesTotal = dao.countArchiveFiles()
+        val messagesTotal = dao.countAllMessages()
+        val total = archivesTotal + filesTotal + messagesTotal
+        val encryptedPayloadFile = createTempBackupFile(".sms.payload.enc")
+        val salt = ByteArray(32).also(rng::nextBytes)
+        val (manifestKey, payloadKey) = deriveBackupKeys(ownerPin, recoveryKey, salt)
+        val payloadIv = ByteArray(GCM_IV_BYTES).also(rng::nextBytes)
+        var archivesWritten = 0L
+        var filesWritten = 0L
+        var messagesWritten = 0L
+        try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
+                init(Cipher.ENCRYPT_MODE, SecretKeySpec(payloadKey, "AES"), GCMParameterSpec(GCM_TAG_BITS, payloadIv))
+            }
+            onProgress(0L, total)
+            FileOutputStream(encryptedPayloadFile).use { fileOutput ->
+                val cipherOutput = CipherOutputStream(BufferedOutputStream(fileOutput, IO_BUFFER_SIZE), cipher)
+                val digestOutput = DigestOutputStream(cipherOutput, digest)
+                val gzipOutput = GZIPOutputStream(digestOutput, IO_BUFFER_SIZE)
+                BufferedWriter(OutputStreamWriter(gzipOutput, Charsets.UTF_8), IO_BUFFER_SIZE).use { writer ->
+                    var afterId = 0L
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val page = dao.exportArchivesAfter(afterId, BACKUP_ENTRY_BATCH_SIZE)
+                        if (page.isEmpty()) break
+                        page.forEach { item ->
+                            writeRecord(writer, RECORD_SMS_ARCHIVE, json.encodeToString(item.toBackupDto()))
+                            afterId = item.id
+                            archivesWritten++
+                        }
+                        onProgress(archivesWritten, total)
+                        requireBackupExportPermission()
+                    }
+                    afterId = 0L
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val page = dao.exportFilesAfter(afterId, BACKUP_ENTRY_BATCH_SIZE)
+                        if (page.isEmpty()) break
+                        page.forEach { item ->
+                            writeRecord(writer, RECORD_SMS_FILE, json.encodeToString(item.toBackupDto()))
+                            afterId = item.id
+                            filesWritten++
+                        }
+                        onProgress(archivesWritten + filesWritten, total)
+                        requireBackupExportPermission()
+                    }
+                    afterId = 0L
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val page = dao.exportMessagesAfter(afterId, BACKUP_ENTRY_BATCH_SIZE)
+                        if (page.isEmpty()) break
+                        page.forEach { item ->
+                            writeRecord(writer, RECORD_SMS_MESSAGE, json.encodeToString(item.toBackupDto()))
+                            afterId = item.id
+                            messagesWritten++
+                        }
+                        onProgress(archivesWritten + filesWritten + messagesWritten, total)
+                        requireBackupExportPermission()
+                    }
+                }
+            }
+            check(archivesWritten == archivesTotal && filesWritten == filesTotal && messagesWritten == messagesTotal) {
+                "تغيرت أرشيفات الرسائل أثناء إنشاء النسخة؛ أعد المحاولة لضمان نسخة مكتملة"
+            }
+            onProgress(archivesWritten + filesWritten + messagesWritten, total)
+            val manifest = BackupManifest(
+                formatVersion = FORMAT_VERSION,
+                createdAt = System.currentTimeMillis(),
+                sourcesCount = 0L,
+                entriesCount = 0L,
+                categoriesCount = 0L,
+                exceptionsCount = 0L,
+                payloadSha256Hex = digest.digest().toHex(),
+                backupType = BACKUP_TYPE_SMS,
+                smsArchivesCount = archivesWritten,
+                smsArchiveFilesCount = filesWritten,
+                smsMessagesCount = messagesWritten
+            )
+            val encryptedManifest = SecurityManager.aesGcmEncrypt(
+                manifestKey, json.encodeToString(manifest).toByteArray(Charsets.UTF_8)
+            )
+            val dataOutput = DataOutputStream(outputStream)
+            dataOutput.write(MAGIC_HEADER)
+            dataOutput.writeByte(FORMAT_VERSION)
+            dataOutput.write(salt)
+            dataOutput.writeInt(encryptedManifest.size)
+            dataOutput.write(encryptedManifest)
+            dataOutput.write(payloadIv)
+            FileInputStream(encryptedPayloadFile).use { it.copyTo(dataOutput, IO_BUFFER_SIZE) }
+            dataOutput.flush()
+            return manifest
+        } finally {
+            encryptedPayloadFile.delete()
+            manifestKey.fill(0)
+            payloadKey.fill(0)
+        }
+    }
+
     fun inspectAndVerifyBackup(
         inputStream: InputStream,
         ownerPin: String,
