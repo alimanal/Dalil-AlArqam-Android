@@ -3,7 +3,6 @@ package com.example
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -71,6 +70,7 @@ class SmsArchiveScreenUiTests {
                     onCreateArchive = {},
                     onPickArchiveFolder = {},
                     onDeleteArchive = {},
+                    onRenameArchive = { _, _ -> },
                     onSelectArchive = {},
                     onPickExcel = {},
                     onPickExcelFolder = {},
@@ -91,7 +91,7 @@ class SmsArchiveScreenUiTests {
             }
         }
 
-        composeRule.onNodeWithText("البحث عن محادثات رقم").assertDoesNotExist()
+        composeRule.onAllNodesWithText("البحث عن محادثات رقم").assertCountEquals(0)
         composeRule.onNodeWithText("لا توجد أرشيفات بعد").assertIsDisplayed()
         composeRule.onNodeWithText("لم يشارك المالك أي أرشيف رسائل بعد.").assertIsDisplayed()
         composeRule.onAllNodesWithText("اختيار مجلد الهاتف").assertCountEquals(0)
@@ -115,6 +115,7 @@ class SmsArchiveScreenUiTests {
                     onCreateArchive = {},
                     onPickArchiveFolder = {},
                     onDeleteArchive = {},
+                    onRenameArchive = { _, _ -> },
                     onSelectArchive = {},
                     onPickExcel = {},
                     onPickExcelFolder = {},
