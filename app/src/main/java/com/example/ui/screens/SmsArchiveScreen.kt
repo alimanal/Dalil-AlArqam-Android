@@ -8,6 +8,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.automirrored.filled.Message
 import androidx.compose.material.icons.filled.Search
@@ -44,6 +45,7 @@ fun SmsArchiveScreen(
     onCreateArchive: (String) -> Unit,
     onPickArchiveFolder: () -> Unit,
     onDeleteArchive: (Long) -> Unit,
+    onRenameArchive: (Long, String) -> Unit,
     onSelectArchive: (Long) -> Unit,
     onPickExcel: () -> Unit,
     onPickExcelFolder: () -> Unit,
@@ -63,6 +65,8 @@ fun SmsArchiveScreen(
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
     var archiveName by remember { mutableStateOf("") }
+    var renameArchiveId by remember { mutableStateOf<Long?>(null) }
+    var renameArchiveName by remember { mutableStateOf("") }
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         LazyColumn(
@@ -139,7 +143,10 @@ fun SmsArchiveScreen(
                     }
                 }
                 items(state.archives, key = { it.id }) { archive ->
-                    ArchiveCard(archive, isOwner, { onSelectArchive(archive.id) }, { onDeleteArchive(archive.id) })
+                    ArchiveCard(archive, isOwner, { onSelectArchive(archive.id) }, { onDeleteArchive(archive.id) }, {
+                        renameArchiveId = archive.id
+                        renameArchiveName = archive.name
+                    })
                 }
             } else {
                 item {
@@ -216,6 +223,31 @@ fun SmsArchiveScreen(
         }
     }
 
+    renameArchiveId?.let { archiveId ->
+        AlertDialog(
+            onDismissRequest = { renameArchiveId = null },
+            title = { Text("إعادة تسمية الأرشيف") },
+            text = {
+                OutlinedTextField(
+                    value = renameArchiveName,
+                    onValueChange = { renameArchiveName = it },
+                    singleLine = true,
+                    label = { Text("اسم الأرشيف") }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onRenameArchive(archiveId, renameArchiveName)
+                        renameArchiveId = null
+                    },
+                    enabled = renameArchiveName.isNotBlank()
+                ) { Text("حفظ") }
+            },
+            dismissButton = { TextButton(onClick = { renameArchiveId = null }) { Text("إلغاء") } }
+        )
+    }
+
     if (showCreateDialog) {
         AlertDialog(
             onDismissRequest = { showCreateDialog = false },
@@ -286,7 +318,7 @@ private fun EmptyArchiveCard(title: String, subtitle: String) {
 }
 
 @Composable
-private fun ArchiveCard(archive: SmsArchiveOverview, isOwner: Boolean, onOpen: () -> Unit, onDelete: () -> Unit) {
+private fun ArchiveCard(archive: SmsArchiveOverview, isOwner: Boolean, onOpen: () -> Unit, onDelete: () -> Unit, onRename: () -> Unit) {
     Card(
         Modifier.fillMaxWidth().clickable(onClick = onOpen),
         shape = MaterialTheme.shapes.extraLarge,
@@ -304,6 +336,7 @@ private fun ArchiveCard(archive: SmsArchiveOverview, isOwner: Boolean, onOpen: (
                 Text(archive.fileCount.toString() + " ملف • " + archive.messageCount + " رسالة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (isOwner) {
+                IconButton(onClick = onRename) { Icon(Icons.Filled.Edit, "إعادة تسمية") }
                 IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, "حذف", tint = MaterialTheme.colorScheme.error) }
             }
         }
