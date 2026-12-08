@@ -7,6 +7,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.example.data.db.DaleelDatabase
 import com.example.data.db.entity.DirectoryEntryEntity
 import com.example.data.db.entity.ExternalSqliteSourceEntity
+import com.example.data.db.entity.ExternalSqliteMappingEntity
 import com.example.data.db.entity.ImportSourceEntity
 import com.example.data.db.entity.InternalDirectoryImportRow
 import com.example.data.db.entity.SmsArchiveEntity
@@ -116,7 +117,7 @@ class BackupStreamingSafetyTests {
             externalDatabase.close()
             val expectedExternalSize = externalFile.length()
             val externalHash = sha256(externalFile)
-            database.externalSqliteSourceDao().insert(
+            val externalSourceId = database.externalSqliteSourceDao().insert(
                 ExternalSqliteSourceEntity(
                     displayName = "external-backup-fixture.db",
                     filePath = externalFile.absolutePath,
@@ -132,9 +133,20 @@ class BackupStreamingSafetyTests {
                     nameIndexState = "READY"
                 )
             )
+            database.externalSqliteMappingDao().put(
+                ExternalSqliteMappingEntity(
+                    sourceId = externalSourceId,
+                    mappingKey = "backup-mapping-fixture",
+                    joinMode = "SINGLE_TABLE",
+                    namesTable = "contacts",
+                    nameColumn = "name",
+                    phoneColumnsJson = """["phone"]""",
+                    enabled = true
+                )
+            )
 
             val engine = BackupEngine(database, filesDir = context.filesDir)
-            val expectedProgressTotal = rowCount.toLong() + (rowCount.toLong() * 4L) + externalFile.length()
+            val expectedProgressTotal = rowCount.toLong() + (rowCount.toLong() * 4L) + externalFile.length() + 1L
             val deferredOutput = DeferredCountingOutputStream { FileOutputStream(backupFile) }
             val manifest = deferredOutput.use { output ->
                 engine.createEncryptedBackup(
@@ -147,6 +159,7 @@ class BackupStreamingSafetyTests {
 
             assertEquals("Export manifest must include every directory row.", rowCount.toLong(), manifest.entriesCount)
             assertEquals("Backup must include every external SQLite source.", 1L, manifest.externalSqliteSourcesCount)
+            assertEquals("Backup must preserve each external SQLite logical mapping.", 1L, manifest.externalSqliteMappingsCount)
             assertEquals("Backup must include all compact phone keys.", rowCount.toLong(), manifest.compactPhonesCount)
             assertEquals("Backup must include all compact names.", rowCount.toLong(), manifest.compactNamesCount)
             assertEquals("Backup must include every compact name/source relation.", rowCount.toLong(), manifest.compactOriginsCount)
@@ -164,12 +177,19 @@ class BackupStreamingSafetyTests {
             }
             assertEquals("Verified manifest must retain the complete row count.", rowCount.toLong(), preview.manifest.entriesCount)
             assertEquals("Inspection must stage the exact external source count.", 1L, preview.manifest.externalSqliteSourcesCount)
+            assertEquals("Inspection must verify the exact external mapping count.", 1L, preview.manifest.externalSqliteMappingsCount)
             assertEquals("Verified manifest must retain compact phone count.", rowCount.toLong(), preview.manifest.compactPhonesCount)
 
             engine.restoreVerifiedBackup(preview)
             val restoredExternal = database.externalSqliteSourceDao().getAll().single()
             restoredExternalFile = File(restoredExternal.filePath)
             assertTrue("Restored external SQLite file must exist.", restoredExternalFile!!.isFile)
+            val restoredMappings = database.externalSqliteMappingDao().getForSource(restoredExternal.id)
+            assertEquals("Restore must preserve every logical SQLite mapping.", 1, restoredMappings.size)
+            assertEquals("backup-mapping-fixture", restoredMappings.single().mappingKey)
+            assertEquals("contacts", restoredMappings.single().namesTable)
+            assertEquals("""["phone"]""", restoredMappings.single().phoneColumnsJson)
+            assertTrue("Restored logical mapping must remain enabled.", restoredMappings.single().enabled)
             assertEquals("Restored external SQLite file size must be byte-exact.", expectedExternalSize, restoredExternalFile!!.length())
             assertEquals("Restored external SQLite file hash must be byte-exact.", externalHash, sha256(restoredExternalFile!!))
             val restoredDb = SQLiteDatabase.openDatabase(
