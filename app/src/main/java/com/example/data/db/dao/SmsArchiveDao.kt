@@ -65,6 +65,9 @@ interface SmsArchiveDao {
     @Query("UPDATE sms_archives SET ownerName = :ownerName, ownerPhone = :ownerPhone, updatedAt = :updatedAt WHERE id = :archiveId")
     suspend fun updateArchiveOwnerIdentity(archiveId: Long, ownerName: String?, ownerPhone: String?, updatedAt: Long)
 
+    @Query("UPDATE sms_archives SET name = :name, updatedAt = :updatedAt WHERE id = :archiveId")
+    suspend fun renameArchive(archiveId: Long, name: String, updatedAt: Long)
+
     @Query("UPDATE sms_archives SET updatedAt = :updatedAt WHERE id = :archiveId")
     suspend fun touchArchive(archiveId: Long, updatedAt: Long)
 
