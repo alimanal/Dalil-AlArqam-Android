@@ -1011,7 +1011,84 @@ class BackupEngine(
         }
     }
 
+    private suspend fun restoreStreamingSmsPayload(preview: BackupPreviewResult, file: File) {
+        require(file.isFile) { "ملف استعادة أرشيف الرسائل غير موجود؛ أعد فحص النسخة" }
+        val stageKey = preview.stagedPayloadKey
+            ?: throw IllegalStateException("مفتاح ملف الاستعادة المؤقت غير متاح؛ أعد فحص النسخة")
+        var archivesRestored = 0L
+        var filesRestored = 0L
+        var messagesRestored = 0L
+        val dao = database.smsArchiveDao()
+        database.withTransaction {
+            requireBackupRestorePermission()
+            dao.deleteAllMessages()
+            dao.deleteAllArchiveFiles()
+            dao.deleteAllArchives()
+            val archiveBatch = ArrayList<SmsArchiveEntity>(RESTORE_BATCH_SIZE)
+            val fileBatch = ArrayList<SmsArchiveFileEntity>(RESTORE_BATCH_SIZE)
+            val messageBatch = ArrayList<SmsMessageEntity>(RESTORE_BATCH_SIZE)
+            openStagedPayloadReader(file, stageKey).use { reader ->
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val line = reader.readLine() ?: break
+                    require(line.length <= MAX_BACKUP_RECORD_LINE_CHARS && line.length >= 3 && line[1] == '\t') {
+                        "سطر غير صالح في نسخة أرشيف الرسائل"
+                    }
+                    val recordJson = line.substring(2)
+                    when (line[0]) {
+                        RECORD_SMS_ARCHIVE -> {
+                            archiveBatch += json.decodeFromString<BackupSmsArchiveDto>(recordJson).toEntity()
+                            if (archiveBatch.size >= RESTORE_BATCH_SIZE) {
+                                dao.restoreArchives(archiveBatch.toList())
+                                archivesRestored += archiveBatch.size
+                                archiveBatch.clear()
+                            }
+                        }
+                        RECORD_SMS_FILE -> {
+                            fileBatch += json.decodeFromString<BackupSmsArchiveFileDto>(recordJson).toEntity()
+                            if (fileBatch.size >= RESTORE_BATCH_SIZE) {
+                                dao.restoreArchiveFiles(fileBatch.toList())
+                                filesRestored += fileBatch.size
+                                fileBatch.clear()
+                            }
+                        }
+                        RECORD_SMS_MESSAGE -> {
+                            messageBatch += json.decodeFromString<BackupSmsMessageDto>(recordJson).toEntity()
+                            if (messageBatch.size >= RESTORE_BATCH_SIZE) {
+                                dao.restoreMessages(messageBatch.toList())
+                                messagesRestored += messageBatch.size
+                                messageBatch.clear()
+                            }
+                        }
+                        else -> throw IllegalArgumentException("ملف النسخة ليس نسخة مستقلة لأرشيف الرسائل")
+                    }
+                }
+            }
+            if (archiveBatch.isNotEmpty()) {
+                dao.restoreArchives(archiveBatch)
+                archivesRestored += archiveBatch.size
+            }
+            if (fileBatch.isNotEmpty()) {
+                dao.restoreArchiveFiles(fileBatch)
+                filesRestored += fileBatch.size
+            }
+            if (messageBatch.isNotEmpty()) {
+                dao.restoreMessages(messageBatch)
+                messagesRestored += messageBatch.size
+            }
+            require(archivesRestored == preview.manifest.smsArchivesCount) { "عدد أرشيفات الرسائل المستعادة غير مكتمل" }
+            require(filesRestored == preview.manifest.smsArchiveFilesCount) { "عدد ملفات الرسائل المستعادة غير مكتمل" }
+            require(messagesRestored == preview.manifest.smsMessagesCount) { "عدد الرسائل المستعادة غير مكتمل" }
+            requireBackupRestorePermission()
+        }
+        disposePreview(preview)
+    }
+
     private suspend fun restoreStreamingPayload(preview: BackupPreviewResult, file: File) {
+        if (preview.manifest.backupType == BACKUP_TYPE_SMS) {
+            restoreStreamingSmsPayload(preview, file)
+            return
+        }
         require(file.isFile) { "ملف الاستعادة المرحلي غير موجود؛ أعد فحص النسخة الاحتياطية" }
         val stageKey = preview.stagedPayloadKey
             ?: throw IllegalStateException("مفتاح ملف الاستعادة المؤقت غير متاح؛ أعد فحص النسخة الاحتياطية")
