@@ -39,7 +39,6 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.UploadFile
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -672,11 +671,20 @@ fun SearchScreen(
                     subtitle = "زمن التنفيذ ${response.elapsedMillis} مللي ثانية",
                     modifier = Modifier.weight(1f)
                 )
-                AssistChip(
-                    onClick = { },
-                    label = { Text("$count نتيجة") },
-                    leadingIcon = { Icon(Icons.Filled.Dataset, contentDescription = null) }
-                )
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    shape = MaterialTheme.shapes.small
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Filled.Dataset, contentDescription = null)
+                        Text("$count نتيجة", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
             }
 
             if (count == 0) {
