@@ -140,7 +140,7 @@ class HomeDashboardScreenUiTests {
         }
 
         composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(2)
-        composeRule.onNodeWithText("فعّل ميزة كشف المتصل").assertIsDisplayed()
-        composeRule.onNodeWithText("أكمل إعداد خدمة المكالمات من إعدادات الجهاز.").assertIsDisplayed()
+        composeRule.onNodeWithText("إعداد كاشف المتصل").assertIsDisplayed()
+        composeRule.onNodeWithText("فعّل دور كشف المكالمات من إعدادات الجهاز.").assertIsDisplayed()
     }
 }
