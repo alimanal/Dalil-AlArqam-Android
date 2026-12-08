@@ -34,7 +34,6 @@ import java.security.MessageDigest
 @RunWith(AndroidJUnit4::class)
 class BackupStreamingSafetyTests {
 
-    // Covers the compact directory, external SQLite file + logical mapping round trip.
     @Test
     fun encryptedBackupStreamsLargeDirectoryAndRestoresEveryRecord() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -170,7 +169,8 @@ class BackupStreamingSafetyTests {
             assertTrue("Deferred output must open only for the final non-empty archive.", deferredOutput.bytesWritten > BackupExportWorker.MIN_VALID_BACKUP_BYTES)
             assertEquals("Output byte counter must match the persisted file size.", backupFile.length(), deferredOutput.bytesWritten)
             assertTrue("Export must report multiple bounded progress updates.", progress.size > 2)
-            assertEquals("Export progress must finish at all directory and external-file bytes.", expectedProgressTotal, progress.last())
+            assertTrue("Progress persistence must be throttled for large exports.", progress.size <= 250)
+            assertEquals("Export progress must finish at all directory, mapping and external-file work units.", expectedProgressTotal, progress.last())
             assertTrue("Export progress must never move backwards.", progress.zipWithNext().all { it.first <= it.second })
 
             val preview = FileInputStream(backupFile).use { input ->
