@@ -140,7 +140,7 @@ class YemenOperatorLogoUiTests {
     }
 
     @Test
-    fun operatorMarksAreRenderedAsSharpNativeWordmarksAtHighDensity() {
+    fun actualBundledLogoImagesAreDisplayedForEveryOperatorWithArtwork() {
         composeRule.setContent {
             DaleelTheme {
                 Column {
@@ -150,19 +150,27 @@ class YemenOperatorLogoUiTests {
                         YemenOperator.YOU,
                         YemenOperator.YEMEN_MOBILE,
                         YemenOperator.PUBLIC_TELECOM_FIXED,
-                        YemenOperator.THURAYA,
-                        YemenOperator.TELEYEMEN_4G
+                        YemenOperator.THURAYA
                     ).forEach { operator ->
                         YemenOperatorLogo(operator)
                     }
+                    YemenOperatorLogo(YemenOperator.TELEYEMEN_4G)
                 }
             }
         }
         composeRule.waitForIdle()
 
-        listOf("Y", "سبأفون", "YOU", "YM", "YT", "THURAYA", "4G").forEach { mark ->
-            composeRule.onNodeWithText(mark, useUnmergedTree = true).assertIsDisplayed()
+        listOf(
+            "operator_logo_asset_Y_TELECOM",
+            "operator_logo_asset_SABAFON",
+            "operator_logo_asset_YOU",
+            "operator_logo_asset_YEMEN_MOBILE",
+            "operator_logo_asset_PUBLIC_TELECOM_FIXED",
+            "operator_logo_asset_THURAYA"
+        ).forEach { tag ->
+            composeRule.onNodeWithTag(tag).assertIsDisplayed()
         }
+        composeRule.onNodeWithText("4G", useUnmergedTree = true).assertIsDisplayed()
     }
 
 
