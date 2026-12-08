@@ -35,6 +35,7 @@ class SmsArchiveScreenUiTests {
                     onCreateArchive = {},
                     onPickArchiveFolder = { folderPickerCalls++ },
                     onDeleteArchive = {},
+                    onRenameArchive = { _, _ -> },
                     onSelectArchive = {},
                     onPickExcel = {},
                     onPickExcelFolder = {},
