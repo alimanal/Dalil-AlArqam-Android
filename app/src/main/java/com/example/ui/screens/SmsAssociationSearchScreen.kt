@@ -30,6 +30,7 @@ fun SmsAssociationSearchScreen(
     onSearch: (String) -> Unit,
     onOpenConversation: (SmsArchiveAssociation) -> Unit,
     onCloseConversation: () -> Unit,
+    onLoadMoreMessages: () -> Unit,
     onBack: () -> Unit
 ) {
     var phone by remember { mutableStateOf(state.associationQuery) }
@@ -85,6 +86,17 @@ fun SmsAssociationSearchScreen(
             ) {
                 items(state.messages, key = { it.id }) { message ->
                     AssociationMessageBubble(message, state.normalizedLookupPhone)
+                }
+                if (state.hasMoreMessages || state.isLoadingMoreMessages) {
+                    item {
+                        OutlinedButton(
+                            onClick = onLoadMoreMessages,
+                            enabled = !state.isLoadingMoreMessages,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(if (state.isLoadingMoreMessages) "جارٍ تحميل بقية الرسائل…" else "تحميل رسائل أقدم")
+                        }
+                    }
                 }
             }
             state.errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
