@@ -207,3 +207,9 @@
 - أضيفت اختبارات واجهة لمكوّن `StatMetricCard` للتحقق من ظهور العنوان والقيمة وعمل النقر.
 - أضيفت اختبارات `EmptyStateCard` للتحقق من ظهور الرسالة والوصف وتنفيذ الإجراء الاختياري.
 - هذه الاختبارات تغطي العرض والتفاعل فقط ولا تغيّر منطق التطبيق.
+
+
+## 2026-12-08 — Exact PR #11 validation source
+
+- CI validation source is pinned to the current PR #11 head commit.
+- Includes international SMS normalization and country metadata, Yemen-local compatibility, visible bundled operator images, and the corrected country-region test fixture.
