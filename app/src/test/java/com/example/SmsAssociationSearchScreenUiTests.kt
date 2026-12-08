@@ -70,6 +70,7 @@ class SmsAssociationSearchScreenUiTests {
                     onSearch = {},
                     onOpenConversation = { selected = it },
                     onCloseConversation = {},
+                    onLoadMoreMessages = {},
                     onBack = {}
                 )
             }
