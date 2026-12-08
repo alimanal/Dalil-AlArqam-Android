@@ -125,7 +125,7 @@ class PhaseDScreenUiTests {
     }
 
     @Test
-    fun ordinaryUserCanRestoreButCannotExportBackup() {
+    fun ordinaryUserCannotCreateOrRestoreBackups() {
         composeRule.setContent {
             DaleelTheme {
                 BackupRestoreScreen(
@@ -141,8 +141,14 @@ class PhaseDScreenUiTests {
         }
 
         composeRule.onNodeWithTag("backup_restore_screen").assertIsDisplayed()
-        composeRule.onNodeWithTag("restore_backup_button").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("restore_backup_button").assertCountEquals(0)
         composeRule.onAllNodesWithTag("export_backup_button").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("backup_pin_input").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("backup_recovery_input").assertCountEquals(0)
+        composeRule.onNodeWithText(
+            "إجراءات إنشاء النسخ الاحتياطية واستعادتها متاحة للمدير فقط",
+            substring = true
+        ).assertIsDisplayed()
     }
     @Test
     fun ownerExportRequiresPinAndRecoveryKeyBeforeVerification() {
