@@ -1315,6 +1315,14 @@ class BackupEngine(
                             }
                         }
                         RECORD_COMPACT_NAME -> {
+                            // Phone rows are emitted before names, but the final phone batch may
+                            // contain fewer than RESTORE_BATCH_SIZE rows. Publish that tail before
+                            // inserting names that reference its phoneKey (SQLite FK error 787).
+                            if (compactPhoneBatch.isNotEmpty()) {
+                                compactDao.restorePhones(compactPhoneBatch)
+                                compactPhonesRestored += compactPhoneBatch.size
+                                compactPhoneBatch.clear()
+                            }
                             compactNameBatch += json.decodeFromString<BackupCompactNameDto>(recordJson).toEntity()
                             if (compactNameBatch.size >= RESTORE_BATCH_SIZE) {
                                 compactDao.restoreNames(compactNameBatch.toList())
@@ -1323,6 +1331,12 @@ class BackupEngine(
                             }
                         }
                         RECORD_COMPACT_NAME_ONLY -> {
+                            // Flush the final name batch before later origin rows reference nameId.
+                            if (compactNameBatch.isNotEmpty()) {
+                                compactDao.restoreNames(compactNameBatch)
+                                compactNamesRestored += compactNameBatch.size
+                                compactNameBatch.clear()
+                            }
                             val item = json.decodeFromString<BackupCompactNameOnlyDto>(recordJson)
                             val sourceId = sourceIdMap[item.sourceId]
                                 ?: throw IllegalArgumentException("اسم دون رقم مرتبط بمصدر غير موجود")
@@ -1334,6 +1348,12 @@ class BackupEngine(
                             }
                         }
                         RECORD_COMPACT_ORIGIN -> {
+                            // The origin table has an FK to internal_directory_names.
+                            if (compactNameBatch.isNotEmpty()) {
+                                compactDao.restoreNames(compactNameBatch)
+                                compactNamesRestored += compactNameBatch.size
+                                compactNameBatch.clear()
+                            }
                             val item = json.decodeFromString<BackupCompactOriginDto>(recordJson)
                             val sourceId = sourceIdMap[item.sourceId]
                                 ?: throw IllegalArgumentException("رابط اسم مرتبط بمصدر غير موجود")
@@ -1345,6 +1365,12 @@ class BackupEngine(
                             }
                         }
                         RECORD_COMPACT_PHONE_ORIGIN -> {
+                            // Phone-origin rows reference internal_directory_phones.
+                            if (compactPhoneBatch.isNotEmpty()) {
+                                compactDao.restorePhones(compactPhoneBatch)
+                                compactPhonesRestored += compactPhoneBatch.size
+                                compactPhoneBatch.clear()
+                            }
                             val item = json.decodeFromString<BackupCompactPhoneOriginDto>(recordJson)
                             val sourceId = sourceIdMap[item.sourceId]
                                 ?: throw IllegalArgumentException("رابط رقم مرتبط بمصدر غير موجود")
