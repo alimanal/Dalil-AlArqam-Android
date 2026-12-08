@@ -335,7 +335,10 @@ fun BackupRestoreScreen(
                             Text("نوع النسخة: دليل الأرقام")
                             Text("عدد السجلات: ${m.entriesCount}")
                             Text("عدد الأرقام المضغوطة: ${m.compactPhonesCount}")
-                            Text("عدد الأسماء المضغوطة: ${m.compactNamesCount}")
+                            Text("عدد الأسماء المرتبطة بأرقام: ${m.compactNamesCount}")
+                            Text("عدد الأسماء دون أرقام: ${m.compactNameOnlyCount}")
+                            Text("عدد روابط مصادر الأسماء: ${m.compactOriginsCount}")
+                            Text("عدد روابط مصادر الأرقام: ${m.compactPhoneOriginsCount}")
                         }
                         if (m.backupType == "DIRECTORY") {
                             Text("عدد المصادر: ${m.sourcesCount}")
