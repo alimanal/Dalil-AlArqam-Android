@@ -215,40 +215,40 @@ private fun AssociationCard(association: SmsArchiveAssociation, onClick: () -> U
 
 @Composable
 private fun AssociationMessageBubble(message: SmsMessageEntity, lookupPhone: String) {
-    // The searched peer is the other participant: messages sent by that number are incoming.
-    val incoming = message.senderNormalized == lookupPhone
+    // The lookup number is the archive owner: messages sent by it are outgoing.
+    val outgoing = message.senderNormalized == lookupPhone
     Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier.fillMaxWidth(),
-            horizontalArrangement = if (incoming) Arrangement.Start else Arrangement.End
+            horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start
         ) {
             Surface(
                 modifier = Modifier.widthIn(max = 312.dp),
-                color = if (incoming) {
-                    MaterialTheme.colorScheme.surfaceVariant
-                } else {
+                color = if (outgoing) {
                     MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant
                 },
                 shape = RoundedCornerShape(
                     topStart = 19.dp,
                     topEnd = 19.dp,
-                    bottomStart = if (incoming) 5.dp else 19.dp,
-                    bottomEnd = if (incoming) 19.dp else 5.dp
+                    bottomStart = if (outgoing) 19.dp else 5.dp,
+                    bottomEnd = if (outgoing) 5.dp else 19.dp
                 )
             ) {
                 Text(
                     text = message.body,
                     modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
                     style = MaterialTheme.typography.bodyLarge,
-                    color = if (incoming) MaterialTheme.colorScheme.onSurfaceVariant
-                    else MaterialTheme.colorScheme.onPrimaryContainer
+                    color = if (outgoing) MaterialTheme.colorScheme.onPrimaryContainer
+                    else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
         Text(
             text = formatAssociationTime(message.timestampMs),
             modifier = Modifier
-                .align(if (incoming) Alignment.Start else Alignment.End)
+                .align(if (outgoing) Alignment.End else Alignment.Start)
                 .padding(horizontal = 7.dp, vertical = 3.dp),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
