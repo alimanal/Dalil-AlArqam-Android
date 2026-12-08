@@ -1,9 +1,9 @@
 package com.example.ui.screens
 
+import androidx.core.net.toUri
 import android.Manifest
 import android.text.format.Formatter
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -501,7 +501,7 @@ fun SecuritySettingsScreen(
                         onAction = {
                             val intent = Intent(
                                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                Uri.parse("package:${context.packageName}")
+                                "package:${context.packageName}".toUri()
                             )
                             overlayLauncher.launch(intent)
                         }
