@@ -106,6 +106,7 @@ import com.example.ui.screens.ManageSourcesScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SearchScreenMode
 import com.example.ui.screens.SmsArchiveScreen
+import com.example.ui.screens.SmsAssociationSearchScreen
 import com.example.ui.screens.SecuritySettingsScreen
 import com.example.ui.theme.DaleelTheme
 import com.example.security.AppUserRole
@@ -538,7 +539,7 @@ fun DaleelRootApp(
                                     stats = stats,
                                     callerStatus = callerStatus,
                                     isOwner = isOwner,
-                                    onNavigate = { if (isOwner || it == AppRoute.Home || it == AppRoute.Search || it == AppRoute.SearchByName || it == AppRoute.SearchByPhone || it == AppRoute.AppInfo) navigateTo(it) },
+                                    onNavigate = { if (isOwner || it == AppRoute.Home || it == AppRoute.Search || it == AppRoute.SearchByName || it == AppRoute.SearchByPhone || it == AppRoute.SmsAssociationSearch || it == AppRoute.AppInfo) navigateTo(it) },
                                     onManualLock = { if (isOwner) mainVm.lockAppManually() }
                                 )
                             }
@@ -665,6 +666,17 @@ fun DaleelRootApp(
                                     onLoadMoreMessages = { smsVm.loadMoreConversationMessages() },
                                     onCloseConversation = { smsVm.closeConversation() },
                                     onBackToArchives = { smsVm.clearSelectedArchive() }
+                                )
+                            }
+
+                            composable<AppRoute.SmsAssociationSearch> {
+                                val smsState by smsVm.state.collectAsStateWithLifecycle()
+                                SmsAssociationSearchScreen(
+                                    state = smsState,
+                                    onSearch = { smsVm.searchAssociationsAcrossArchives(it) },
+                                    onOpenConversation = { smsVm.openAssociationConversation(it) },
+                                    onCloseConversation = { smsVm.closeAssociationConversation() },
+                                    onBack = { navController.popBackStack() }
                                 )
                             }
 
