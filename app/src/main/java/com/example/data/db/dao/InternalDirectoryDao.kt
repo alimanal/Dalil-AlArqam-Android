@@ -341,6 +341,42 @@ interface InternalDirectoryDao {
         nationalDigits: String
     ): List<NameFrequency>
 
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun restorePhones(items: List<InternalDirectoryPhoneEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun restoreNames(items: List<InternalDirectoryNameEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun restoreNameOnly(items: List<InternalDirectoryNameOnlyEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun restoreOrigins(items: List<InternalDirectoryOriginEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun restorePhoneOrigins(items: List<InternalDirectoryPhoneOriginEntity>)
+
+    @Query("DELETE FROM internal_directory_phone_origins")
+    suspend fun deleteAllPhoneOrigins()
+
+    @Query("DELETE FROM internal_directory_origins")
+    suspend fun deleteAllOrigins()
+
+    @Query("DELETE FROM internal_directory_name_only")
+    suspend fun deleteAllNameOnly()
+
+    @Query("DELETE FROM internal_directory_names")
+    suspend fun deleteAllNames()
+
+    @Query("DELETE FROM internal_directory_phones")
+    suspend fun deleteAllPhones()
+
+    @Query("DELETE FROM internal_directory_names_fts")
+    suspend fun clearNamesFts()
+
+    @Query("DELETE FROM internal_directory_name_only_fts")
+    suspend fun clearNameOnlyFts()
+
     @Query("DELETE FROM internal_directory_names WHERE id NOT IN (SELECT nameId FROM internal_directory_origins)")
     suspend fun deleteOrphanNames()
 
