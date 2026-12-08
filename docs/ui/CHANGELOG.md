@@ -207,3 +207,10 @@
 - أضيفت اختبارات واجهة لمكوّن `StatMetricCard` للتحقق من ظهور العنوان والقيمة وعمل النقر.
 - أضيفت اختبارات `EmptyStateCard` للتحقق من ظهور الرسالة والوصف وتنفيذ الإجراء الاختياري.
 - هذه الاختبارات تغطي العرض والتفاعل فقط ولا تغيّر منطق التطبيق.
+
+
+## 2026-12-08 — International SMS handset-owner validation
+
+- Handset-export owner identity now accepts any validated international phone number, not Yemen-only prefixes.
+- The owner identity remains consistent per archive; imports with a different owner number are blocked rather than mixed.
+- Exact verification snapshot is based on PR #11 head f70cfd1e1427aeeb18b3c7c676bcaf6da4fcde19.
