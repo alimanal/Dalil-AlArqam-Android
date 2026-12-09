@@ -200,11 +200,11 @@ class SmsArchiveScreenUiTests {
         searchField.performClick()
         searchField.performTextInput("مو")
         composeRule.waitForIdle()
-        searchField.assertTextEquals("مو")
+        searchField.assertTextEquals("بحث في جميع أرشيفات الرسائل", "مو")
         searchField.assertIsFocused()
         searchField.performTextInput("عد")
         composeRule.waitForIdle()
-        searchField.assertTextEquals("موعد")
+        searchField.assertTextEquals("بحث في جميع أرشيفات الرسائل", "موعد")
         searchField.assertIsFocused()
         composeRule.onNodeWithText("ظهرت نتائج البحث").assertExists()
     }
