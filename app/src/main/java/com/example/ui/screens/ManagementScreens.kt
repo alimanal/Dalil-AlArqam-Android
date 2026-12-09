@@ -58,6 +58,7 @@ import com.example.data.db.entity.ExceptionNumberEntity
 import com.example.data.db.entity.ImportSourceEntity
 import com.example.data.db.entity.ExternalSqliteSourceEntity
 import com.example.data.db.model.CategoryWithCount
+import com.example.data.db.model.CompactDirectoryManagementEntry
 import com.example.data.db.model.DirectoryEntryWithDetails
 import com.example.data.db.model.DuplicateRecordSummary
 import com.example.data.db.model.MultiNamePhoneSummary
@@ -72,7 +73,9 @@ import com.example.ui.components.EntryEditorDialog
 fun ManageDatabaseScreen(
     initialTab: Int,
     allEntries: List<DirectoryEntryWithDetails>,
+    compactEntries: List<CompactDirectoryManagementEntry>,
     nameOnlyEntries: List<DirectoryEntryWithDetails>,
+    compactNameOnlyEntries: List<CompactDirectoryManagementEntry>,
     duplicates: List<DuplicateRecordSummary>,
     phonesMultiNames: List<MultiNamePhoneSummary>,
     namesMultiPhones: List<MultiPhoneNameSummary>,
@@ -87,8 +90,8 @@ fun ManageDatabaseScreen(
     var editingEntry by remember { mutableStateOf<DirectoryEntryEntity?>(null) }
 
     val tabs = listOf(
-        "جميع السجلات (${allEntries.size})",
-        "بدون أرقام (${nameOnlyEntries.size})",
+        "جميع السجلات (${allEntries.size + compactEntries.size})",
+        "بدون أرقام (${nameOnlyEntries.size + compactNameOnlyEntries.size})",
         "المكررة (${duplicates.size})",
         "أرقام بأكثر من اسم (${phonesMultiNames.size})",
         "أسماء بأكثر من رقم (${namesMultiPhones.size})"
@@ -132,7 +135,7 @@ fun ManageDatabaseScreen(
             ) {
                 when (selectedTab) {
                     0 -> {
-                        if (allEntries.isEmpty()) {
+                        if (allEntries.isEmpty() && compactEntries.isEmpty()) {
                             item {
                                 EmptyStateCard(
                                     icon = Icons.Filled.Storage,
@@ -141,7 +144,10 @@ fun ManageDatabaseScreen(
                                 )
                             }
                         } else {
-                            items(allEntries, key = { it.entry.id }) { item ->
+                            items(compactEntries, key = { "compact-${it.id}" }) { item ->
+                                CompactEntryManageCard(item = item)
+                            }
+                            items(allEntries, key = { "legacy-${it.entry.id}" }) { item ->
                                 EntryManageCard(
                                     item = item,
                                     onEdit = { editingEntry = item.entry },
@@ -152,7 +158,7 @@ fun ManageDatabaseScreen(
                     }
 
                     1 -> {
-                        if (nameOnlyEntries.isEmpty()) {
+                        if (nameOnlyEntries.isEmpty() && compactNameOnlyEntries.isEmpty()) {
                             item {
                                 EmptyStateCard(
                                     icon = Icons.Filled.Storage,
@@ -161,7 +167,10 @@ fun ManageDatabaseScreen(
                                 )
                             }
                         } else {
-                            items(nameOnlyEntries, key = { it.entry.id }) { item ->
+                            items(compactNameOnlyEntries, key = { "compact-name-only-${it.id}" }) { item ->
+                                CompactEntryManageCard(item = item)
+                            }
+                            items(nameOnlyEntries, key = { "legacy-name-only-${it.entry.id}" }) { item ->
                                 EntryManageCard(
                                     item = item,
                                     onEdit = { editingEntry = item.entry },
@@ -295,6 +304,51 @@ fun ManageDatabaseScreen(
                 onEditEntry(entry, name, phone, catId)
             }
         )
+    }
+}
+
+@Composable
+private fun CompactEntryManageCard(item: CompactDirectoryManagementEntry) {
+    Card(
+        modifier = Modifier.testTag("compact_directory_entry_${item.id}"),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                item.rawName.ifBlank { "بدون اسم" },
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                item.rawPhone.ifBlank { "بدون رقم هاتف" },
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (item.rawPhone.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant
+                    else if (item.isValidPhone) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.error
+            )
+            if (item.normalizedPhone.isNotBlank() && item.normalizedPhone != item.rawPhone) {
+                Text(
+                    "المفتاح الموحّد: ${item.normalizedPhone}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Text(
+                "المصدر: ${item.sourceNames.replace(",", "، ").ifBlank { "غير محدد" }}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (item.occurrenceCount > 1) {
+                Text(
+                    "مرتبط بـ ${item.occurrenceCount} مصادر",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+            }
+        }
     }
 }
 
