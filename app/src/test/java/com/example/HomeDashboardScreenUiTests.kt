@@ -163,6 +163,7 @@ class HomeDashboardScreenUiTests {
             }
         }
 
+        composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(6)
         composeRule.onNodeWithTag("dashboard_external_sqlite_phone_count").performClick()
         composeRule.onNodeWithText("خانات الأرقام في القواعد الخارجية").assertIsDisplayed()
         composeRule.onNodeWithText("2400").assertIsDisplayed()
@@ -185,6 +186,7 @@ class HomeDashboardScreenUiTests {
             }
         }
 
+        composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(8)
         composeRule.onNodeWithTag("home_external_sqlite_link").performClick()
         assertEquals(listOf(AppRoute.ImportDatabase), destinations)
     }
