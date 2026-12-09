@@ -293,7 +293,7 @@ object SmsImportPipeline {
 
     private fun parseTimeFraction(value: String): Long? {
         if (value.isBlank()) return 0L
-        val formats = listOf("H:mm:ss", "H:mm", "h:mm a", "hh:mm a")
+        val formats = listOf("H:mm:ss", "H:mm", "h:mm:ss a", "hh:mm:ss a", "h:mm a", "hh:mm a")
         for (pattern in formats) {
             val formatter = SimpleDateFormat(pattern, Locale.US).apply { isLenient = false }
             val position = ParsePosition(0)
@@ -322,6 +322,7 @@ object SmsImportPipeline {
         "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy/MM/dd HH:mm:ss", "yyyy/MM/dd HH:mm",
         "dd/MM/yyyy HH:mm:ss", "dd/MM/yyyy HH:mm", "d/M/yyyy H:mm", "dd-MM-yyyy HH:mm:ss",
         "dd-MM-yyyy HH:mm", "MM/dd/yyyy HH:mm:ss", "MM/dd/yyyy HH:mm",
+        "dd/MM/yyyy h:mm:ss a", "d/M/yyyy h:mm:ss a", "MM/dd/yyyy h:mm:ss a", "yyyy-MM-dd h:mm:ss a",
         "dd/MM/yyyy h:mm a", "MM/dd/yyyy h:mm a", "yyyy-MM-dd h:mm a"
     )
 
