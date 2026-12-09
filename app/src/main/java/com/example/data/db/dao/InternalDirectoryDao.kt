@@ -256,7 +256,7 @@ interface InternalDirectoryDao {
         FROM internal_directory_name_only n
         JOIN import_sources s ON s.id = n.sourceId
 
-        ORDER BY rawName COLLATE NOCASE, normalizedPhone
+        ORDER BY rawName, normalizedPhone
         LIMIT :limit
     """)
     fun observeCompactManagementEntries(limit: Int = 500): kotlinx.coroutines.flow.Flow<List<CompactDirectoryManagementEntry>>
