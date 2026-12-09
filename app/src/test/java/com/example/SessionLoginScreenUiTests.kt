@@ -1,9 +1,11 @@
 package com.example
 
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import com.example.security.PinVerificationResult
 import com.example.security.StandardPinResult
@@ -45,8 +47,11 @@ class SessionLoginScreenUiTests {
         }
 
         composeRule.onNodeWithText("المستخدم العادي").performClick()
-        composeRule.onNodeWithTag("session_login_password_input").performTextInput("4826")
-        composeRule.onNodeWithTag("session_login_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("session_login_password_input").performScrollTo().performTextInput("4826")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("session_login_button").performScrollTo().assertIsEnabled().performClick()
+        composeRule.waitForIdle()
 
         assertEquals(0, ownerAttempts)
         assertEquals("4826", standardPin)
@@ -74,8 +79,10 @@ class SessionLoginScreenUiTests {
             }
         }
 
-        composeRule.onNodeWithTag("session_login_password_input").performTextInput("1357")
-        composeRule.onNodeWithTag("session_login_button").performClick()
+        composeRule.onNodeWithTag("session_login_password_input").performScrollTo().performTextInput("1357")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("session_login_button").performScrollTo().assertIsEnabled().performClick()
+        composeRule.waitForIdle()
 
         assertEquals("1357", ownerPin)
         assertEquals(0, standardAttempts)
