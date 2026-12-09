@@ -85,7 +85,9 @@ class PhaseDScreenUiTests {
                 ManageDatabaseScreen(
                     initialTab = 0,
                     allEntries = emptyList(),
+                    compactEntries = emptyList(),
                     nameOnlyEntries = emptyList(),
+                    compactNameOnlyEntries = emptyList(),
                     duplicates = emptyList(),
                     phonesMultiNames = emptyList(),
                     namesMultiPhones = emptyList(),
