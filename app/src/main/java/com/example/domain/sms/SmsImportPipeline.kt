@@ -203,17 +203,14 @@ object SmsImportPipeline {
         val effectiveTimeZone = explicitUtcOffsetTimeZone(dateValue)
             ?: explicitUtcOffsetTimeZone(timeValue)
             ?: timeZone
-        val offsetSuffix = Regex("""\s*\(UTC[+-]\d{1,2}(?::?\d{2})?\)\s*$""", RegexOption.IGNORE_CASE)
         var date = ArabicNormalizer.normalizeDigitsToAscii(dateValue.trim())
-        date = date.replace(offsetSuffix, "").trim()
+        date = date.replace(Regex("""\s*\(UTC[+-]\d{1,2}(?::?\d{2})?\)\s*$""", RegexOption.IGNORE_CASE), "").trim()
         if (date.isEmpty()) return null
         // SMS Backup: "الأحد ٣١/١٠/٢٠٢١ at ٠٩:٥٩:٣٥ ص".
         date = date.replace(Regex("""^\s*[\p{L}]+\s+"""), "")
         date = date.replace(Regex("""\s+at\s+""", RegexOption.IGNORE_CASE), " ").trim()
         date = normalizeArabicTime(date)
-        val time = normalizeArabicTime(
-            ArabicNormalizer.normalizeDigitsToAscii(timeValue.trim().replace(offsetSuffix, "").trim())
-        )
+        val time = normalizeArabicTime(ArabicNormalizer.normalizeDigitsToAscii(timeValue.trim()))
 
         // Excel's 1900 date system stores dates as day fractions. The 1899-12-30
         // epoch accounts for Excel's historical leap-year compatibility behavior.
@@ -253,7 +250,7 @@ object SmsImportPipeline {
             .replace("ص", "AM").replace("م", "PM").trim()
 
     private fun explicitUtcOffsetTimeZone(value: String): TimeZone? {
-        val match = Regex("""\(UTC([+-])(\d{1,2})(?::?(\d{2}))?\)""", RegexOption.IGNORE_CASE)
+        val match = Regex("""\\(UTC([+-])(\\d{1,2})(?::?(\\d{2}))?\\)""", RegexOption.IGNORE_CASE)
             .find(value) ?: return null
         val hours = match.groupValues[2].toIntOrNull() ?: return null
         val minutes = match.groupValues[3].takeIf(String::isNotBlank)?.toIntOrNull() ?: 0

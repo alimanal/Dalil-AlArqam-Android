@@ -291,7 +291,7 @@ class SmsImportPipelineTests {
         val d1 = SmsColumnDetector.detect(model1)
         assertEquals(2L, d1.headerRowNumber)
         assertEquals(4, d1.mapping?.bodyColumn)
-        assertEquals(6, d1.mapping?.dateColumn)
+        assertEquals(7, d1.mapping?.dateColumn)
         assertEquals(3, d1.mapping?.directionColumn)
         assertTrue(d1.requiresOwnerPhone)
 
@@ -305,6 +305,7 @@ class SmsImportPipelineTests {
         m2Data[16] = "06/12/2020 12:08:54 AM(UTC+3)"
         val d2 = SmsColumnDetector.detect(listOf(row("نموذج٢", 1, m2Headers), row("نموذج٢", 2, m2Data)))
         assertEquals(8, d2.mapping?.bodyColumn)
+        assertEquals(16, d2.mapping?.dateColumn)
         assertEquals(6, d2.mapping?.directionColumn)
         assertNotEquals(9, d2.mapping?.directionColumn)
 
@@ -325,6 +326,7 @@ class SmsImportPipelineTests {
         val d4 = SmsColumnDetector.detect(listOf(row("نموذج٤", 1, m4Title), row("نموذج٤", 2, m4Headers), row("نموذج٤", 3, m4Data)))
         assertEquals(2L, d4.headerRowNumber)
         assertEquals(3, d4.mapping?.bodyColumn)
+        assertEquals(11, d4.mapping?.dateColumn)
         assertEquals(7, d4.mapping?.directionColumn)
         assertTrue(d4.requiresOwnerPhone)
 
@@ -338,7 +340,7 @@ class SmsImportPipelineTests {
             listOf(row("نموذج٥", 1, listOf("", "دردشة (98)")), row("نموذج٥", 2, m5Headers), row("نموذج٥", 3, m5Data))
         )
         assertEquals(25, d5.mapping?.bodyColumn)
-        assertEquals(30, d5.mapping?.dateColumn)
+        assertEquals(31, d5.mapping?.dateColumn)
         assertNull(d5.mapping?.peerNameColumn)
         assertTrue(d5.requiresOwnerPhone)
 
@@ -362,6 +364,7 @@ class SmsImportPipelineTests {
             )
         )
         assertEquals(6, d7.mapping?.directionColumn)
+        assertEquals(8, d7.mapping?.dateColumn)
     }
 
     @Test
