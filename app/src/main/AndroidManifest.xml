@@ -25,6 +25,7 @@
             android:exported="true"
             android:label="@string/app_name"
             android:showWhenLocked="false"
+            android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.DaleelAlArqam">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
