@@ -153,20 +153,24 @@ class BackupExportWorker(
         } catch (cancelled: CancellationException) {
             // Keep the encrypted credential envelope; WorkManager may reschedule after a stop.
             throw cancelled
-        } catch (error: Exception) {
+        } catch (error: Throwable) {
+            // WorkManager otherwise converts uncaught non-Exception failures into an
+            // empty FAILED WorkInfo, hiding the actual cause from the owner.
+            if (error is VirtualMachineError || error is ThreadDeath) throw error
             val diagnostic = describeFailure(error)
             Log.e(TAG, "Encrypted backup failed on attempt ${runAttemptCount + 1}", error)
-            val retryable = isRetryableFailure(error, diagnostic)
+            val retryable = error !is LinkageError && isRetryableFailure(error, diagnostic)
             if (retryable && runAttemptCount < MAX_RETRIES) {
                 setProgress(workDataOf(
                     KEY_STAGE to "حدث عطل مؤقت أثناء النسخ؛ ستتم إعادة المحاولة.",
-                    KEY_LAST_ERROR to diagnostic
+                    KEY_LAST_ERROR to diagnostic,
+                    KEY_ERROR_CLASS to error.javaClass.name
                 ))
                 Result.retry()
             } else {
                 deleteSecret = true
                 releaseDestinationPermission = true
-                // CreateDocument creates an empty document before WorkManager starts.
+                // CreateDocument creates the destination before WorkManager starts.
                 // Remove that placeholder if the final attempt failed.
                 runCatching { applicationContext.contentResolver.delete(destinationUri, null, null) }
                 Result.failure(workDataOf(
