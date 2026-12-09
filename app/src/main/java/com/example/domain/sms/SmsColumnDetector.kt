@@ -130,7 +130,11 @@ object SmsColumnDetector {
             val validRatio = if (values.isEmpty()) 0.0 else
                 values.count { isTimestampCell(it) }.toDouble() / values.size
             if (hasDateHeader || validRatio >= 0.5) {
-                column to (headerPriority + validRatio * 30.0)
+                val explicitOffsetRatio = if (values.isEmpty()) 0.0 else
+                    values.count(::hasExplicitUtcOffset).toDouble() / values.size
+                // Prefer the companion textual timestamp when it carries an explicit export zone;
+                // the adjacent Excel serial does not encode that zone by itself.
+                column to (headerPriority + validRatio * 30.0 + explicitOffsetRatio * 40.0)
             } else null
         }.sortedByDescending { it.second }.map { it.first }
 
@@ -307,6 +311,9 @@ object SmsColumnDetector {
     private fun isPureTimeCell(value: String): Boolean =
         Regex("""^\s*\d{1,2}:\d{2}(:\d{2})?\s*([AP]M|ص|م)?\s*$""", RegexOption.IGNORE_CASE)
             .matches(ArabicNormalizer.normalizeDigitsToAscii(value))
+
+    private fun hasExplicitUtcOffset(value: String): Boolean =
+        Regex("""\(UTC[+-]\d{1,2}(?::?\d{2})?\)""", RegexOption.IGNORE_CASE).containsMatchIn(value)
 
     private fun isTimestampCell(value: String): Boolean =
         SmsImportPipeline.parseTimestamp(value) != null ||
