@@ -145,7 +145,7 @@ fun ManageDatabaseScreen(
                             }
                         } else {
                             items(compactEntries, key = { "compact-${it.id}" }) { item ->
-                                CompactEntryManageCard(item = item)
+                                CompactEntryManageCard(item = item, onInspectPhone = onInspectPhone)
                             }
                             items(allEntries, key = { "legacy-${it.entry.id}" }) { item ->
                                 EntryManageCard(
@@ -308,8 +308,13 @@ fun ManageDatabaseScreen(
 }
 
 @Composable
-private fun CompactEntryManageCard(item: CompactDirectoryManagementEntry) {
+private fun CompactEntryManageCard(
+    item: CompactDirectoryManagementEntry,
+    onInspectPhone: (String, String) -> Unit
+) {
     Card(
+        onClick = { item.normalizedPhone.takeIf(String::isNotBlank)?.let { onInspectPhone(it, "") } },
+        enabled = item.normalizedPhone.isNotBlank(),
         modifier = Modifier.testTag("compact_directory_entry_${item.id}"),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
