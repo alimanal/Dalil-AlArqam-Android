@@ -715,9 +715,9 @@ class ExternalSqliteSourceRepository(
         val passphrase = unlockedPassphrases[sourceId]
         val mappings = effectiveMappingConfigs(source)
         if (mappings.size != 1 || mappings.single().joinMode != SqliteJoinMode.SINGLE_TABLE ||
-            mappings.single().phoneColumns.size != 1
+            mappings.single().phoneColumns.isEmpty()
         ) {
-            // Legacy counters describe one physical table only. Do not publish misleading
+            // These cached counters describe one physical table. Do not publish misleading
             // counts for multi-table joins or run an unbounded aggregation over huge sources.
             dao.updateStatistics(
                 sourceId,
@@ -742,9 +742,8 @@ class ExternalSqliteSourceRepository(
             )
             val mapping = mappings.firstOrNull()
                 ?: throw IllegalStateException("لا يوجد ربط مفعّل لحساب إحصاءات المصدر.")
-            val phoneColumn = mapping.phoneColumns.first()
             val stats = SqliteSourceSearchEngine.readSourceStatistics(
-                File(source.filePath), mapping.namesTable, mapping.nameColumn, phoneColumn, passphrase
+                File(source.filePath), mapping.namesTable, mapping.nameColumn, mapping.phoneColumns, passphrase
             )
             dao.updateStatistics(sourceId, stats.rowCount, stats.nonEmptyNameCount, stats.nonEmptyPhoneCount, "READY", System.currentTimeMillis())
         } catch (error: Exception) {
