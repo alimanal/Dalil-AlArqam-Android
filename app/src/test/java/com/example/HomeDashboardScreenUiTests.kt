@@ -143,4 +143,50 @@ class HomeDashboardScreenUiTests {
         composeRule.onNodeWithText("إعداد كاشف المتصل").assertIsDisplayed()
         composeRule.onNodeWithText("فعّل دور كشف المكالمات من إعدادات الجهاز.").assertIsDisplayed()
     }
+
+    @Test
+    fun dashboardShowsLinkedExternalSqlitePhoneCountAndOpensSources() {
+        val destinations = mutableListOf<AppRoute>()
+        composeRule.setContent {
+            DaleelTheme {
+                HomeDashboardScreen(
+                    stats = DatabaseStats(
+                        externalSqliteSourcesCount = 2,
+                        externalSqlitePhoneCellsCount = 2400L,
+                        externalSqliteStatisticsPendingCount = 0
+                    ),
+                    callerStatus = noCallerPermissions,
+                    onNavigate = { destinations += it },
+                    onManualLock = {},
+                    isOwner = false
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("dashboard_external_sqlite_phone_count").performClick()
+        composeRule.onNodeWithText("خانات الأرقام في القواعد الخارجية").assertIsDisplayed()
+        composeRule.onNodeWithText("2400").assertIsDisplayed()
+        composeRule.onNodeWithText("2 قاعدة خارجية مفعّلة").assertIsDisplayed()
+        assertEquals(listOf(AppRoute.ManageSources), destinations)
+    }
+
+    @Test
+    fun standardUserDashboardOffersExternalSqliteLinkShortcut() {
+        val destinations = mutableListOf<AppRoute>()
+        composeRule.setContent {
+            DaleelTheme {
+                HomeDashboardScreen(
+                    stats = DatabaseStats(),
+                    callerStatus = noCallerPermissions,
+                    onNavigate = { destinations += it },
+                    onManualLock = {},
+                    isOwner = false
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("home_external_sqlite_link").performClick()
+        assertEquals(listOf(AppRoute.ImportDatabase), destinations)
+    }
+
 }
