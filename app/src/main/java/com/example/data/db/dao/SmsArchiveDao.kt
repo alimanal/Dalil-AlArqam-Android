@@ -41,6 +41,21 @@ data class SmsArchiveAssociation(
     val peerName: String?
 )
 
+data class SmsMessageSearchHit(
+    val messageId: Long,
+    val archiveId: Long,
+    val archiveName: String,
+    val sourceFileId: Long,
+    val sourceFileName: String,
+    val senderRaw: String,
+    val receiverRaw: String,
+    val senderNormalized: String,
+    val receiverNormalized: String,
+    val body: String,
+    val timestampMs: Long,
+    val peerNameRaw: String
+)
+
 @Dao
 interface SmsArchiveDao {
 
@@ -214,6 +229,37 @@ interface SmsArchiveDao {
         peerPhone: String,
         limit: Int = 500,
         offset: Int = 0
+    ): List<SmsMessageEntity>
+
+    /** Literal substring/phrase search across all stored SMS archives. Results are newest first. */
+    @Query("""
+        SELECT m.id AS messageId, m.archiveId AS archiveId, a.name AS archiveName,
+               m.sourceFileId AS sourceFileId, f.fileName AS sourceFileName,
+               m.senderRaw AS senderRaw, m.receiverRaw AS receiverRaw,
+               m.senderNormalized AS senderNormalized, m.receiverNormalized AS receiverNormalized,
+               m.body AS body, m.timestampMs AS timestampMs,
+               COALESCE(m.peerNameRaw, '') AS peerNameRaw
+        FROM sms_messages m
+        INNER JOIN sms_archives a ON a.id = m.archiveId
+        INNER JOIN sms_archive_files f ON f.id = m.sourceFileId
+        WHERE instr(lower(m.body), lower(:query)) > 0
+        ORDER BY m.timestampMs DESC, m.id DESC
+        LIMIT :limit
+    """)
+    suspend fun searchMessagesAcrossArchives(query: String, limit: Int): List<SmsMessageSearchHit>
+
+    /** Conversation associated with a text-search hit, in chronological order. */
+    @Query("""
+        SELECT * FROM sms_messages
+        WHERE archiveId = :archiveId AND (
+            (senderNormalized = :senderPhone AND receiverNormalized = :receiverPhone)
+            OR (senderNormalized = :receiverPhone AND receiverNormalized = :senderPhone)
+        )
+        ORDER BY timestampMs ASC, id ASC
+        LIMIT :limit OFFSET :offset
+    """)
+    suspend fun getMessagePairConversationMessages(
+        archiveId: Long, senderPhone: String, receiverPhone: String, limit: Int, offset: Int
     ): List<SmsMessageEntity>
 
     // Backup APIs intentionally expose bounded pages and preserve exact row identities.

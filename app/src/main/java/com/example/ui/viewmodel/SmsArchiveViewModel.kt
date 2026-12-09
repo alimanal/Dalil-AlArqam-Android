@@ -20,6 +20,7 @@ import com.example.DaleelApplication
 import com.example.data.db.dao.SmsArchiveOverview
 import com.example.data.db.dao.SmsConversationSummary
 import com.example.data.db.dao.SmsArchiveAssociation
+import com.example.data.db.dao.SmsMessageSearchHit
 import com.example.data.db.entity.SmsArchiveFileEntity
 import com.example.data.db.entity.SmsMessageEntity
 import com.example.domain.normalization.PhoneNormalizer
@@ -32,8 +33,10 @@ import com.example.domain.sms.SmsColumnDetector
 import com.example.domain.sms.SmsSheetImportMapping
 import com.example.domain.sms.SmsXlsxStreamingReader
 import com.example.security.OwnerPermission
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -143,6 +146,10 @@ data class SmsArchiveUiState(
     val conversations: List<SmsConversationSummary> = emptyList(),
     val associationQuery: String = "",
     val associations: List<SmsArchiveAssociation> = emptyList(),
+    val messageSearchQuery: String = "",
+    val messageSearchResults: List<SmsMessageSearchHit> = emptyList(),
+    val selectedMessageSearchHit: SmsMessageSearchHit? = null,
+    val isSearchingMessageText: Boolean = false,
     val selectedAssociation: SmsArchiveAssociation? = null,
     val conversationNames: Map<String, List<String>> = emptyMap(),
     val selectedPeerPhone: String? = null,
@@ -167,6 +174,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     private var filesJob: Job? = null
     private var activeWorkLiveData: LiveData<WorkInfo?>? = null
     private var activeWorkObserver: Observer<WorkInfo?>? = null
+    private var messageSearchJob: Job? = null
 
     init {
         val filterPrefs = app.getSharedPreferences(FILTER_PREFS, android.content.Context.MODE_PRIVATE)
@@ -743,6 +751,104 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         live.observeForever(observer)
     }
 
+    /** Manager-only literal text/phrase search over every archived SMS file. */
+    fun searchMessagesAcrossArchives(value: String) {
+        if (!userAccounts.isAllowed(OwnerPermission.SEARCH_SMS_ARCHIVES)) {
+            messageSearchJob?.cancel()
+            _state.update {
+                it.copy(messageSearchQuery = "", messageSearchResults = emptyList(),
+                    selectedMessageSearchHit = null, isSearchingMessageText = false,
+                    errorMessage = "البحث في نصوص جميع أرشيفات الرسائل متاح للمدير فقط.")
+            }
+            return
+        }
+        messageSearchJob?.cancel()
+        val query = value.trim()
+        _state.update {
+            it.copy(messageSearchQuery = value, messageSearchResults = emptyList(),
+                selectedMessageSearchHit = null, isSearchingMessageText = query.length >= 2,
+                errorMessage = null, infoMessage = null)
+        }
+        if (query.length < 2) {
+            _state.update { it.copy(isSearchingMessageText = false) }
+            return
+        }
+        messageSearchJob = viewModelScope.launch {
+            delay(300)
+            try {
+                val hits = withContext(Dispatchers.IO) { repository.searchMessagesAcrossArchives(query) }
+                _state.update { current ->
+                    if (current.messageSearchQuery.trim() != query) current
+                    else current.copy(
+                        messageSearchResults = hits,
+                        isSearchingMessageText = false,
+                        infoMessage = if (hits.isEmpty()) "لم يُعثر على هذا النص في أي أرشيف."
+                        else "عُثر على ${hits.size} نتيجة في جميع الأرشيفات."
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                _state.update { it.copy(isSearchingMessageText = false,
+                    errorMessage = error.message ?: "تعذر البحث في نصوص الرسائل.") }
+            }
+        }
+    }
+
+    fun openMessageSearchConversation(hit: SmsMessageSearchHit) {
+        if (!userAccounts.isAllowed(OwnerPermission.SEARCH_SMS_ARCHIVES)) return
+        _state.update { it.copy(selectedMessageSearchHit = hit, messages = emptyList(),
+            isLoadingMoreMessages = true, hasMoreMessages = false, errorMessage = null) }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                repository.getMessagePairConversation(
+                    hit.archiveId, hit.senderNormalized, hit.receiverNormalized,
+                    limit = MESSAGE_PAGE_SIZE, offset = 0
+                )
+            }.onSuccess { page ->
+                _state.update { current ->
+                    if (current.selectedMessageSearchHit?.messageId != hit.messageId) current
+                    else current.copy(messages = page, isLoadingMoreMessages = false,
+                        hasMoreMessages = page.size >= MESSAGE_PAGE_SIZE)
+                }
+            }.onFailure { error ->
+                _state.update { it.copy(isLoadingMoreMessages = false,
+                    errorMessage = error.message ?: "تعذر فتح محادثة الرسالة.") }
+            }
+        }
+    }
+
+    fun loadMoreMessageSearchConversation() {
+        if (!userAccounts.isAllowed(OwnerPermission.SEARCH_SMS_ARCHIVES)) return
+        val current = _state.value
+        val hit = current.selectedMessageSearchHit ?: return
+        if (current.isLoadingMoreMessages || !current.hasMoreMessages) return
+        val offset = current.messages.size
+        _state.update { it.copy(isLoadingMoreMessages = true) }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                repository.getMessagePairConversation(
+                    hit.archiveId, hit.senderNormalized, hit.receiverNormalized,
+                    limit = MESSAGE_PAGE_SIZE, offset = offset
+                )
+            }.onSuccess { page ->
+                _state.update { state ->
+                    if (state.selectedMessageSearchHit?.messageId != hit.messageId) state
+                    else state.copy(messages = state.messages + page,
+                        isLoadingMoreMessages = false, hasMoreMessages = page.size >= MESSAGE_PAGE_SIZE)
+                }
+            }.onFailure { error ->
+                _state.update { it.copy(isLoadingMoreMessages = false,
+                    errorMessage = error.message ?: "تعذر تحميل بقية المحادثة.") }
+            }
+        }
+    }
+
+    fun closeMessageSearchConversation() {
+        _state.update { it.copy(selectedMessageSearchHit = null, messages = emptyList(),
+            isLoadingMoreMessages = false, hasMoreMessages = false) }
+    }
+
     fun searchPhone(value: String) {
         val archiveId = _state.value.selectedArchiveId ?: return
         _state.update { it.copy(searchPhone = value, isSearching = true, errorMessage = null, messages = emptyList(), selectedPeerPhone = null) }
@@ -958,6 +1064,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     override fun onCleared() {
         activeWorkLiveData?.let { live -> activeWorkObserver?.let(live::removeObserver) }
         filesJob?.cancel()
+        messageSearchJob?.cancel()
         super.onCleared()
     }
 
