@@ -95,7 +95,10 @@ data class DatabaseStats(
     val invalidNumbersCount: Int = 0,
     val nameOnlyRecordsCount: Int = 0,
     val databaseSizeBytes: Long = 0L,
-    val lastImportTimestamp: Long? = null
+    val lastImportTimestamp: Long? = null,
+    val externalSqliteSourcesCount: Int = 0,
+    val externalSqlitePhoneCellsCount: Long = 0L,
+    val externalSqliteStatisticsPendingCount: Int = 0
 )
 
 data class CallerLookupResult(
