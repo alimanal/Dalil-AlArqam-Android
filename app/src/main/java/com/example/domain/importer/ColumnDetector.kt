@@ -61,14 +61,14 @@ object ColumnDetector {
             }
             val nonEmpty = sampleRows.mapNotNull { it.getOrNull(col)?.trim()?.takeIf(String::isNotEmpty) }
             if (nonEmpty.isNotEmpty()) {
-                var phones = 0
-                var names = 0
-                for (cell in nonEmpty) {
+                val phones = nonEmpty.count {
+                    PhoneCellValueExtractor.extractDistinctValid(it, "YE").isNotEmpty()
+                }
+                val names = nonEmpty.count { cell ->
                     val ascii = ArabicNormalizer.normalizeDigitsToAscii(cell)
                     val digits = ascii.count(Char::isDigit)
                     val letters = ascii.count(Char::isLetter)
-                    if (digits >= 6 && letters == 0) phones++
-                    else if (letters >= 2 && digits < letters) names++
+                    letters >= 2 && digits < letters
                 }
                 val phoneRatio = phones.toDouble() / nonEmpty.size
                 val nameRatio = names.toDouble() / nonEmpty.size
@@ -121,6 +121,5 @@ object ColumnDetector {
             IGNORED_KEYWORDS.none { norm == ArabicNormalizer.normalize(it) }
     }
     fun looksLikePhoneValue(value: String): Boolean =
-        PhoneNormalizer.extractDigitsQuery(value).length >= 6 &&
-            ArabicNormalizer.normalizeDigitsToAscii(value).none { it.isLetter() }
+        PhoneCellValueExtractor.extractDistinctValid(value, "YE").isNotEmpty()
 }

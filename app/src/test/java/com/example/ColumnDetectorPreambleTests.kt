@@ -37,6 +37,19 @@ class ColumnDetectorPreambleTests {
     }
 
     @Test
+    fun detectsGenericPhoneColumnFromValidNumberEmbeddedInText() {
+        val detected = ColumnDetector.detectColumns(listOf(
+            listOf("Field A", "Field B"),
+            listOf("محمد حسن", "هاتف: 712345678"),
+            listOf("علي صالح", "رقم الجوال 770123456")
+        ))
+        assertTrue(detected.hasHeaderRow)
+        assertEquals(0, detected.detectedNameColumn)
+        assertEquals(listOf(1), detected.detectedPhoneColumns)
+        assertEquals(2, detected.dataRows.size)
+    }
+
+    @Test
     fun templateKeyOnlyGroupsTablesWithHeaders() {
         assertEquals(
             SpreadsheetTemplateIdentity.key(listOf("الاسم", "رقم الهاتف"), true),

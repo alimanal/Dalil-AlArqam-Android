@@ -1,5 +1,6 @@
 package com.example.domain.sms
 
+import com.example.domain.importer.PhoneCellValueExtractor
 import com.example.domain.normalization.ArabicNormalizer
 
 data class SmsColumnDetection(
@@ -109,9 +110,6 @@ object SmsColumnDetector {
             key.isNotEmpty() && (normalized == key || normalized.contains(key))
         }
     private fun normalizeHeader(value: String) = ArabicNormalizer.normalize(value).replace(" ", "")
-    private fun looksLikePhoneCell(value: String): Boolean {
-        val normalized = ArabicNormalizer.normalizeDigitsToAscii(value)
-        val digits = normalized.count(Char::isDigit)
-        return digits in 6..16 && normalized.none(Char::isLetter)
-    }
+    private fun looksLikePhoneCell(value: String): Boolean =
+        PhoneCellValueExtractor.extractDistinctValid(value, "YE").isNotEmpty()
 }
