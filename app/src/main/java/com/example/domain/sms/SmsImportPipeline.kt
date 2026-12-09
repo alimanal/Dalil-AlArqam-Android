@@ -87,8 +87,10 @@ object SmsImportPipeline {
         } else {
             val senderCell = mapping.senderColumn?.let(::cell).orEmpty()
             val receiverCell = mapping.receiverColumn?.let(::cell).orEmpty()
-            sender = extractOnePhone(senderCell).orEmpty()
-            receiver = extractOnePhone(receiverCell).orEmpty()
+            // Keep non-phone sender IDs temporarily so carrier/ad rules can exclude
+            // them before personal-message phone validation. Valid mixed cells are cleaned.
+            sender = extractOnePhone(senderCell) ?: senderCell
+            receiver = extractOnePhone(receiverCell) ?: receiverCell
         }
         if (sender.isBlank() || receiver.isBlank()) return SmsRowImportResult(null, false, false, null, "رقم المرسل أو المستقبل فارغ.")
         val decision = SmsImportFilter.classify(SmsImportFilter.Message(sender, receiver, body), filterSettings)
