@@ -305,7 +305,7 @@ object SmsColumnDetector {
     }
 
     private fun isPureTimeCell(value: String): Boolean =
-        Regex("""^\\s*\\d{1,2}:\\d{2}(:\\d{2})?\\s*([AP]M|ص|م)?\\s*$""", RegexOption.IGNORE_CASE)
+        Regex("""^\s*\d{1,2}:\d{2}(:\d{2})?\s*([AP]M|ص|م)?\s*$""", RegexOption.IGNORE_CASE)
             .matches(ArabicNormalizer.normalizeDigitsToAscii(value))
 
     private fun isTimestampCell(value: String): Boolean =
