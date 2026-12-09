@@ -68,9 +68,12 @@ class HomeDashboardScreenUiTests {
             }
         }
 
-        composeRule.onNodeWithTag("home_search_by_name").performClick()
-        composeRule.onNodeWithTag("home_search_by_phone").performClick()
+        composeRule.onNodeWithText("بحث بالاسم").assertHasClickAction().performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf(AppRoute.SearchByName), destinations)
 
+        composeRule.onNodeWithText("بحث بالرقم").assertHasClickAction().performClick()
+        composeRule.waitForIdle()
         assertEquals(listOf(AppRoute.SearchByName, AppRoute.SearchByPhone), destinations)
     }
 

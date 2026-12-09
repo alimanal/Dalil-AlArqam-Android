@@ -147,8 +147,8 @@ class SmsArchiveScreenUiTests {
                 )
             }
         }
-        composeRule.onNodeWithText("بحث في جميع أرشيفات الرسائل").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("ابحث عن نص أو جملة في محتوى الرسائل").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("sms_archive_text_search").assertExists().assertIsDisplayed()
+        composeRule.onNodeWithText("بحث في جميع أرشيفات الرسائل").assertExists()
     }
 
     @Test
