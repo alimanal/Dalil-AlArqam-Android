@@ -7,6 +7,7 @@ import androidx.room.Query
 import androidx.room.Transaction
 import com.example.data.db.entity.InternalDirectoryImportRow
 import com.example.data.db.model.InternalDirectorySearchHit
+import com.example.data.db.model.CompactDirectoryManagementEntry
 import com.example.data.db.model.NameFrequency
 import com.example.data.db.entity.InternalDirectoryNameEntity
 import com.example.data.db.entity.InternalDirectoryNameOnlyEntity
@@ -195,6 +196,156 @@ interface InternalDirectoryDao {
 
     @Query("SELECT COUNT(*) FROM internal_directory_name_only")
     fun observeCompactNameOnlyCount(): kotlinx.coroutines.flow.Flow<Int>
+
+    /**
+     * Management projection of the compact directory. It returns one row per distinct
+     * name/phone relationship, plus phone-only and name-only records, matching the
+     * compact record-count model without expanding every source occurrence into RAM.
+     */
+    @Query("""
+        SELECT
+            'name:' || n.id AS id,
+            n.rawName AS rawName,
+            COALESCE(MAX(po.rawPhone), p.rawPhone) AS rawPhone,
+            p.phoneKey AS normalizedPhone,
+            p.countryCode AS countryCode,
+            p.isValid AS isValidPhone,
+            COALESCE(GROUP_CONCAT(DISTINCT s.fileName), '') AS sourceNames,
+            COUNT(DISTINCT o.sourceId) AS occurrenceCount,
+            0 AS isNameOnly
+        FROM internal_directory_names n
+        JOIN internal_directory_phones p ON p.phoneKey = n.phoneKey
+        LEFT JOIN internal_directory_origins o ON o.nameId = n.id
+        LEFT JOIN internal_directory_phone_origins po
+            ON po.sourceId = o.sourceId AND po.phoneKey = p.phoneKey
+        LEFT JOIN import_sources s ON s.id = o.sourceId
+        GROUP BY n.id
+
+        UNION ALL
+
+        SELECT
+            'phone:' || p.phoneKey AS id,
+            '' AS rawName,
+            COALESCE(MAX(po.rawPhone), p.rawPhone) AS rawPhone,
+            p.phoneKey AS normalizedPhone,
+            p.countryCode AS countryCode,
+            p.isValid AS isValidPhone,
+            COALESCE(GROUP_CONCAT(DISTINCT s.fileName), '') AS sourceNames,
+            COUNT(DISTINCT po.sourceId) AS occurrenceCount,
+            0 AS isNameOnly
+        FROM internal_directory_phones p
+        LEFT JOIN internal_directory_phone_origins po ON po.phoneKey = p.phoneKey
+        LEFT JOIN import_sources s ON s.id = po.sourceId
+        WHERE NOT EXISTS (
+            SELECT 1 FROM internal_directory_names n WHERE n.phoneKey = p.phoneKey
+        )
+        GROUP BY p.phoneKey
+
+        UNION ALL
+
+        SELECT
+            'name-only:' || n.id AS id,
+            n.rawName AS rawName,
+            '' AS rawPhone,
+            '' AS normalizedPhone,
+            '' AS countryCode,
+            0 AS isValidPhone,
+            s.fileName AS sourceNames,
+            1 AS occurrenceCount,
+            1 AS isNameOnly
+        FROM internal_directory_name_only n
+        JOIN import_sources s ON s.id = n.sourceId
+
+        ORDER BY rawName COLLATE NOCASE, normalizedPhone
+        LIMIT :limit
+    """)
+    fun observeCompactManagementEntries(limit: Int = 500): kotlinx.coroutines.flow.Flow<List<CompactDirectoryManagementEntry>>
+
+    @Query("""
+        SELECT
+            'name-only:' || n.id AS id,
+            n.rawName AS rawName,
+            '' AS rawPhone,
+            '' AS normalizedPhone,
+            '' AS countryCode,
+            0 AS isValidPhone,
+            s.fileName AS sourceNames,
+            1 AS occurrenceCount,
+            1 AS isNameOnly
+        FROM internal_directory_name_only n
+        JOIN import_sources s ON s.id = n.sourceId
+        ORDER BY n.id DESC
+        LIMIT :limit
+    """)
+    fun observeCompactNameOnlyManagementEntries(limit: Int = 500): kotlinx.coroutines.flow.Flow<List<CompactDirectoryManagementEntry>>
+
+    @Query("""
+        SELECT
+            n.rawName AS rawName,
+            COALESCE(MAX(po.rawPhone), p.rawPhone) AS rawPhone,
+            p.phoneKey AS normalizedPhone,
+            COUNT(DISTINCT o.sourceId) AS occurrenceCount,
+            COALESCE(GROUP_CONCAT(DISTINCT s.fileName), '') AS filesSummary,
+            '' AS sheetsSummary
+        FROM internal_directory_names n
+        JOIN internal_directory_phones p ON p.phoneKey = n.phoneKey
+        JOIN internal_directory_origins o ON o.nameId = n.id
+        LEFT JOIN internal_directory_phone_origins po
+            ON po.sourceId = o.sourceId AND po.phoneKey = p.phoneKey
+        LEFT JOIN import_sources s ON s.id = o.sourceId
+        GROUP BY n.id
+        HAVING COUNT(DISTINCT o.sourceId) > 1
+        ORDER BY occurrenceCount DESC, n.rawName
+        LIMIT :limit
+    """)
+    fun observeCompactDuplicateRecords(limit: Int = 300): kotlinx.coroutines.flow.Flow<List<com.example.data.db.model.DuplicateRecordSummary>>
+
+    @Query("""
+        SELECT COALESCE(SUM(sourceCount - 1), 0)
+        FROM (
+            SELECT COUNT(DISTINCT sourceId) AS sourceCount
+            FROM internal_directory_origins
+            GROUP BY nameId
+            HAVING COUNT(DISTINCT sourceId) > 1
+        )
+    """)
+    fun observeCompactDuplicateCopiesCount(): kotlinx.coroutines.flow.Flow<Int>
+
+    @Query("""
+        SELECT
+            p.phoneKey AS normalizedPhone,
+            COALESCE(MAX(po.rawPhone), p.rawPhone) AS sampleRawPhone,
+            p.countryCode AS countryCode,
+            COUNT(DISTINCT n.rawName) AS distinctNameCount,
+            COUNT(DISTINCT n.id) AS totalOccurrences,
+            COALESCE(GROUP_CONCAT(DISTINCT n.rawName), '') AS namesPreview
+        FROM internal_directory_phones p
+        JOIN internal_directory_names n ON n.phoneKey = p.phoneKey
+        LEFT JOIN internal_directory_phone_origins po ON po.phoneKey = p.phoneKey
+        WHERE p.isValid = 1 AND n.rawName != ''
+        GROUP BY p.phoneKey
+        HAVING COUNT(DISTINCT n.rawName) > 1
+        ORDER BY distinctNameCount DESC, totalOccurrences DESC
+        LIMIT :limit
+    """)
+    fun observeCompactPhonesWithMultipleNamesSummary(limit: Int = 300): kotlinx.coroutines.flow.Flow<List<com.example.data.db.model.MultiNamePhoneSummary>>
+
+    @Query("""
+        SELECT
+            n.normalizedName AS normalizedName,
+            MAX(n.rawName) AS sampleRawName,
+            COUNT(DISTINCT p.phoneKey) AS distinctPhoneCount,
+            COUNT(DISTINCT n.id) AS totalOccurrences,
+            COALESCE(GROUP_CONCAT(DISTINCT p.rawPhone), '') AS phonesPreview
+        FROM internal_directory_names n
+        JOIN internal_directory_phones p ON p.phoneKey = n.phoneKey
+        WHERE n.normalizedName != '' AND p.isValid = 1 AND p.phoneKey != ''
+        GROUP BY n.normalizedName
+        HAVING COUNT(DISTINCT p.phoneKey) > 1
+        ORDER BY distinctPhoneCount DESC, totalOccurrences DESC
+        LIMIT :limit
+    """)
+    fun observeCompactNamesWithMultiplePhonesSummary(limit: Int = 300): kotlinx.coroutines.flow.Flow<List<com.example.data.db.model.MultiPhoneNameSummary>>
 
     // Stable keyset export APIs used by encrypted backup; each page is bounded.
     @Query("SELECT * FROM internal_directory_phones WHERE phoneKey > :afterKey ORDER BY phoneKey LIMIT :limit")
