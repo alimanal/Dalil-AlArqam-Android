@@ -206,9 +206,16 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                     val savedDiagnostic = BackupExportDiagnostics(app).read(info.id)
                     val stopReason = runCatching { info.javaClass.getMethod("getStopReason").invoke(info) as? Int }.getOrNull()
                     val detail = buildString {
-                        append(savedDiagnostic?.error ?: "تم إلغاء مهمة إنشاء النسخة الاحتياطية أو أوقفها النظام.")
+                        val interruptedWithoutCallback = savedDiagnostic?.state == "RUNNING" || savedDiagnostic?.state == "RETRY_PENDING"
+                        append(savedDiagnostic?.error ?: if (interruptedWithoutCallback) {
+                            "انقطعت مهمة النسخ أثناء التنفيذ قبل أن تتمكن من تسجيل مسار الإنهاء؛ يرجح أن النظام أوقف العملية أو انقطعت الكتابة إلى موفر الملفات."
+                        } else {
+                            "تم إلغاء مهمة إنشاء النسخة الاحتياطية أو أوقفها النظام."
+                        })
                         savedDiagnostic?.stage?.let { append("\\nآخر مرحلة محفوظة: ").append(it) }
                         if ((savedDiagnostic?.total ?: 0L) > 0L) append("\\nآخر تقدم محفوظ: ").append(savedDiagnostic?.done ?: 0L).append(" من ").append(savedDiagnostic?.total)
+                        savedDiagnostic?.errorClass?.let { append("\\nنوع الخطأ المسجل: ").append(it) }
+                        append("\\nحالة سجل التشخيص: ").append(savedDiagnostic?.state ?: "غير متاحة")
                         append("\\nرمز إيقاف Android/WorkManager: ").append(stopReason?.toString() ?: "غير متاح")
                     }
                     _uiState.value = current.copy(

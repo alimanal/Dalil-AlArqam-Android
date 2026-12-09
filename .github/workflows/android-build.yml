@@ -232,7 +232,7 @@ jobs:
           retention-days: 14
 
       - name: Summarize lintDebug findings
-        if: always()
+        if: always() && steps.build.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
@@ -281,6 +281,7 @@ jobs:
       # GitHub's minimal Ubuntu 24.04 runner image may omit PulseAudio's runtime
       # library, which the Android Emulator's x86_64 QEMU binary links at startup.
       - name: Verify all operator logos are packaged in the APK
+        if: steps.build.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
@@ -296,7 +297,7 @@ jobs:
           done
 
       - name: Install Android Emulator host runtime libraries
-        if: github.event_name != 'workflow_dispatch' || inputs.run_sqlcipher
+        if: steps.build.outcome == 'success' && (github.event_name != 'workflow_dispatch' || inputs.run_sqlcipher)
         shell: bash
         run: |
           set -euo pipefail
@@ -319,7 +320,7 @@ jobs:
           echo "Android Emulator QEMU host dependencies are available."
 
       - name: Enable KVM for Android emulator when available
-        if: github.event_name != 'workflow_dispatch' || inputs.run_sqlcipher
+        if: steps.build.outcome == 'success' && (github.event_name != 'workflow_dispatch' || inputs.run_sqlcipher)
         id: enable-kvm
         shell: bash
         run: |
@@ -344,7 +345,7 @@ jobs:
 
       # Exercise the real SQLCipher-backed Room import on Android, not Robolectric. This is a required CI gate.
       - name: Run SQLCipher external-source instrumentation tests
-        if: github.event_name != 'workflow_dispatch' || inputs.run_sqlcipher
+        if: steps.build.outcome == 'success' && (github.event_name != 'workflow_dispatch' || inputs.run_sqlcipher)
         timeout-minutes: 45
         shell: bash
         run: |
@@ -490,7 +491,7 @@ jobs:
       # The 20M fixture is a required CI gate; it must never be silently skipped.
       - name: Run 20-million-row synthetic SQLite scale benchmark
         id: sqlite-scale
-        if: ${{ !cancelled() && (github.event_name == 'push' || inputs.run_sqlite_20m) }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (github.event_name == 'push' || inputs.run_sqlite_20m) }}
         timeout-minutes: 45
         env:
           DALEEL_SQLITE_BENCHMARK_ROWS: '20000000'
@@ -525,7 +526,7 @@ jobs:
           PY
 
       - name: Verify merged manifest permissions and CallScreening registration
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail

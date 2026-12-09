@@ -202,11 +202,9 @@ class BackupExportWorker(
         }
     }
 
-    override fun onStopped() {
-        val reason = runCatching { javaClass.getMethod("getStopReason").invoke(this)?.toString() }.getOrNull()
-        BackupExportDiagnostics(applicationContext).record(id, "STOPPED_BY_WORK_MANAGER", "تم استدعاء onStopped من WorkManager؛ قد يكون السبب قيود النظام أو إيقاف التطبيق", error = "رمز إيقاف العامل: ${reason ?: "غير متاح"}", errorClass = "WorkManagerStop")
-        super.onStopped()
-    }
+    // CoroutineWorker finalizes onStopped(); cancellation is journaled in doWork's catch.
+    // If Android kills the process outright, the durable RUNNING journal is reconciled
+    // with WorkManager's terminal WorkInfo by BackupViewModel after the next launch.
 
     private fun describeFailure(error: Throwable): String {
         val messages = generateSequence(error) { it.cause }
