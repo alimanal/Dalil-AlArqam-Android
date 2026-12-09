@@ -776,8 +776,10 @@ fun ImportDatabaseScreen(
                         if (state.progressTotalRows > 0L) LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
                         else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
-                    OutlinedButton(onClick = onCancelImport, modifier = Modifier.fillMaxWidth()) {
-                        Text("إلغاء والتراجع الكامل")
+                    if (!externalOnly) {
+                        OutlinedButton(onClick = onCancelImport, modifier = Modifier.fillMaxWidth()) {
+                            Text("إلغاء والتراجع الكامل")
+                        }
                     }
                 }
             }
