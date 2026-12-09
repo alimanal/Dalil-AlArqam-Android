@@ -356,10 +356,11 @@ fun HomeDashboardScreen(
                 stats.externalSqliteSourcesCount == 0 -> "لا توجد قواعد خارجية مرتبطة"
                 stats.externalSqliteStatisticsPendingCount > 0 ->
                     "${stats.externalSqliteSourcesCount} قاعدة مرتبطة • ${stats.externalSqliteStatisticsPendingCount} بانتظار الإحصاء"
-                else -> "${stats.externalSqliteSourcesCount} قاعدة مرتبطة • يحتسب العداد القواعد المفعّلة فقط"
+                else ->
+                    "${stats.externalSqliteSourcesCount} قاعدة مرتبطة • يحتسب أرقام القواعد المفعّلة مع التكرارات"
             }
             DashboardMetricCard(
-                title = "خانات الأرقام في القواعد الخارجية",
+                title = "إجمالي الأرقام في القواعد الخارجية",
                 value = stats.externalSqlitePhoneCellsCount.toString(),
                 icon = Icons.Filled.Dataset,
                 modifier = Modifier.fillMaxWidth().testTag("dashboard_external_sqlite_phone_count"),
