@@ -562,7 +562,7 @@ fun ImportDatabaseScreen(
                     ) {
                         Icon(Icons.Filled.Dataset, contentDescription = null)
                         Text(
-                            text = "استيراد قواعد بيانات SQLite (.db أو ZIP)",
+                            text = if (externalOnly) "اختيار قاعدة SQLite للربط (.db أو ZIP)" else "استيراد قواعد بيانات SQLite (.db أو ZIP)",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold
                         )
