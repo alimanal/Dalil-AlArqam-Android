@@ -65,7 +65,10 @@ data class SmsSheetMappingDraft(
     val timeColumn: Int?,
     val peerPhoneColumn: Int? = null,
     val directionColumn: Int? = null,
-    val peerNameColumn: Int? = null
+    val peerNameColumn: Int? = null,
+    val receivedTimestampColumn: Int? = null,
+    val sentTimestampColumn: Int? = null,
+    val requiresOwnerPhone: Boolean = false
 ) {
     val isComplete: Boolean
         get() = bodyColumn != null && dateColumn != null &&
@@ -87,6 +90,9 @@ data class SmsSheetMappingDraft(
             peerNameColumn = peerNameColumn,
             ownerPhone = ownerPhone,
             hasHeaderRow = hasHeaderRow,
+            receivedTimestampColumn = receivedTimestampColumn,
+            sentTimestampColumn = sentTimestampColumn,
+            ownerPhoneRequired = requiresOwnerPhone,
             headerRowNumber = headerRowNumber
         )
     }
@@ -125,6 +131,8 @@ data class SmsArchiveUiState(
     val allowedPhrasesText: String = "",
     val preview: SmsArchiveImportPreview? = null,
     val queuedPreviews: List<SmsArchiveImportPreview> = emptyList(),
+    /** One confirmation starts the remaining staged files after their shared mappings are applied. */
+    val autoImportQueue: Boolean = false,
     val isInspectingFile: Boolean = false,
     val isImporting: Boolean = false,
     val importProgressDone: Long = 0,
@@ -411,6 +419,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     it.copy(
                         preview = stagedPreviews.firstOrNull(),
                         queuedPreviews = stagedPreviews.drop(1),
+                        autoImportQueue = stagedPreviews.size > 1,
                         isInspectingFile = false,
                         infoMessage = if (stagedPreviews.size == 1) "تم تحليل الملف واكتشاف الأعمدة. راجع التعيين قبل الاستيراد."
                             else "تم تحليل ${stagedPreviews.size} ملفات. راجع النموذج المعروض؛ وسيُطبق التعيين تلقائياً على بقية الملفات ذات رؤوس الأعمدة المطابقة."
@@ -466,7 +475,10 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         timeColumn = auto?.timeColumn,
                         peerPhoneColumn = auto?.peerPhoneColumn,
                         directionColumn = auto?.directionColumn,
-                        peerNameColumn = auto?.peerNameColumn
+                        peerNameColumn = auto?.peerNameColumn,
+                        receivedTimestampColumn = auto?.receivedTimestampColumn,
+                        sentTimestampColumn = auto?.sentTimestampColumn,
+                        requiresOwnerPhone = detected.requiresOwnerPhone
                     )
                 }
                 result
@@ -585,7 +597,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         val included = preview.sheets.filter { it.include }
-        val needsHandsetIdentity = included.any { it.peerPhoneColumn != null }
+        val needsHandsetIdentity = included.any { it.peerPhoneColumn != null || it.requiresOwnerPhone }
         val ownerNormalized = PhoneNormalizer.normalize(preview.ownerPhone.orEmpty(), "YE")
         val existingOwnerNormalized = PhoneNormalizer.normalize(current.archiveOwnerPhone, "YE")
         if (existingOwnerNormalized.isValid && ownerNormalized.isValid && existingOwnerNormalized.normalizedPhone != ownerNormalized.normalizedPhone) {
@@ -695,14 +707,19 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 when (info.state) {
                     WorkInfo.State.SUCCEEDED -> {
                         val output = info.outputData
-                        _state.update {
-                            it.copy(
+                        _state.update { state ->
+                            val nextPreview = state.queuedPreviews.firstOrNull()
+                            state.copy(
                                 isImporting = false,
-                                preview = it.queuedPreviews.firstOrNull(),
-                                queuedPreviews = it.queuedPreviews.drop(1),
+                                preview = nextPreview,
+                                queuedPreviews = state.queuedPreviews.drop(1),
+                                autoImportQueue = state.autoImportQueue && nextPreview != null,
                                 importStage = null,
                                 infoMessage = "اكتمل الاستيراد: ${output.getLong(SmsArchiveImportWorker.KEY_IMPORTED_ROWS, 0L)} رسالة محفوظة، ${output.getLong(SmsArchiveImportWorker.KEY_EXCLUDED_ROWS, 0L)} مستبعدة، ${output.getLong(SmsArchiveImportWorker.KEY_INVALID_ROWS, 0L)} غير صالحة، ${output.getLong(SmsArchiveImportWorker.KEY_REVIEW_ROWS, 0L)} للمراجعة."
                             )
+                        }
+                        if (_state.value.autoImportQueue && _state.value.preview != null) {
+                            startImport()
                         }
                     }
                     WorkInfo.State.FAILED -> _state.update {
@@ -710,11 +727,12 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             isImporting = false,
                             preview = it.queuedPreviews.firstOrNull(),
                             queuedPreviews = it.queuedPreviews.drop(1),
+                            autoImportQueue = false,
                             importStage = null,
                             errorMessage = info.outputData.getString(SmsArchiveImportWorker.KEY_ERROR) ?: "فشل استيراد أرشيف الرسائل. أعد اختيار الملف الفاشل إذا أردت المحاولة مجدداً."
                         )
                     }
-                    WorkInfo.State.CANCELLED -> _state.update { it.copy(isImporting = false, importStage = null, infoMessage = "تم إلغاء مهمة استيراد الرسائل.") }
+                    WorkInfo.State.CANCELLED -> _state.update { it.copy(isImporting = false, autoImportQueue = false, importStage = null, infoMessage = "تم إلغاء مهمة استيراد الرسائل.") }
                     else -> Unit
                 }
             }
