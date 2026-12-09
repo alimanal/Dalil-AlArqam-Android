@@ -422,7 +422,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         autoImportQueue = stagedPreviews.size > 1,
                         isInspectingFile = false,
                         infoMessage = if (stagedPreviews.size == 1) "تم تحليل الملف واكتشاف الأعمدة. راجع التعيين قبل الاستيراد."
-                            else "تم تحليل ${stagedPreviews.size} ملفات. راجع النموذج المعروض؛ وسيُطبق التعيين تلقائياً على بقية الملفات ذات رؤوس الأعمدة المطابقة."
+                            else "تم تحليل ${stagedPreviews.size} ملفات. راجع التعيين المعروض؛ يكفي بدء الاستيراد مرة واحدة، وستُطبق التعديلات على الملفات المطابقة وتُعالج بقية الملفات المكتشفة بالتتابع في الخلفية."
                     )
                 }
             } catch (error: Exception) {
