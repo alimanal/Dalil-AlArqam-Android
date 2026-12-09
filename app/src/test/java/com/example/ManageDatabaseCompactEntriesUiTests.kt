@@ -6,7 +6,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onNodeWithTag
 import com.example.data.db.model.CompactDirectoryManagementEntry
-import com.example.data.db.model.DatabaseStats
 import com.example.ui.screens.ManageDatabaseScreen
 import com.example.ui.theme.DaleelTheme
 import org.junit.Rule
