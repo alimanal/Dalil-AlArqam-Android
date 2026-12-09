@@ -73,10 +73,13 @@ class SmsXlsxStreamingReader(
     }
 
     suspend fun readSampleRows(sheet: SmsWorkbookSheet, maxRows: Int = 30): List<SmsRawSpreadsheetRow> {
-        val sample = ArrayList<SmsRawSpreadsheetRow>(maxRows)
+        // Scan enough rows to get past long report titles/preambles. The worker skips all
+        // physical rows before the detected header, so they never become message records.
+        val scanLimit = maxRows.coerceAtLeast(200)
+        val sample = ArrayList<SmsRawSpreadsheetRow>(scanLimit)
         forEachRow(sheet) { row ->
             sample += row
-            sample.size < maxRows
+            sample.size < scanLimit
         }
         return sample
     }

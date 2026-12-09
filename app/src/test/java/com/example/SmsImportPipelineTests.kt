@@ -252,7 +252,7 @@ class SmsImportPipelineTests {
         assertNotNull(inbox.message)
         assertEquals("+967770250520", inbox.message?.senderNormalized)
         assertEquals("+967771234567", inbox.message?.receiverNormalized)
-        assertEquals("ابومرتضى الحمزي", inbox.message?.peerNameRaw)
+        assertEquals("", inbox.message?.peerNameRaw)
         assertNotNull(inbox.message?.timestampMs)
 
         val sent = SmsImportPipeline.mapRow(
@@ -361,11 +361,45 @@ class SmsImportPipelineTests {
             listOf(
                 row("Sheet6", 1, listOf("#", "من", "إلى", "الاتجاه", "المضمون", "Message Type", "المجلد", "الختم الزمني-التاريخ", "الختم الزمني-الوقت")),
                 row("Sheet6", 2, listOf("1", "712345678", "", "واردة", "وارد", "SMS", "Inbox", "45200.5", "06/12/2020 12:08:54 AM(UTC+3)")),
-                row("Sheet6", 3, listOf("2", "", "715227662", "", "712278022", "SMS", "Sent", "45201.5", "06/13/2020 12:08:54 AM(UTC+3)"))
+                // This export has a stale "واردة" value even though the row is in Sent.
+                row("Sheet6", 3, listOf("2", "", "715227662", "واردة", "712278022", "SMS", "Sent", "45201.5", "06/13/2020 12:08:54 AM(UTC+3)"))
             )
         )
         assertEquals(6, d7.mapping?.directionColumn)
         assertEquals(8, d7.mapping?.dateColumn)
+    }
+
+
+    @Test
+    fun detectsHeaderAfterMoreThanFortyPreambleRows() {
+        val preamble = List(45) { index ->
+            row("LongReport", index + 1L, listOf("عنوان تمهيدي ${index + 1}"))
+        }
+        val headers = row("LongReport", 46, listOf("#", "رقم جهة الاتصال", "محتوى الرسالة", "تاريخ ووقت الرسالة", "نوع الرسالة"))
+        val data = row("LongReport", 47, listOf("1", "712345678", "رسالة اختبار", "2026-12-05 14:35:20", "inbox"))
+        val detected = SmsColumnDetector.detect(preamble + listOf(headers, data))
+        assertTrue(detected.hasHeaderRow)
+        assertEquals(46L, detected.headerRowNumber)
+        assertEquals(1, detected.mapping?.peerPhoneColumn)
+        assertEquals(2, detected.mapping?.bodyColumn)
+        assertEquals(3, detected.mapping?.dateColumn)
+        assertEquals(4, detected.mapping?.directionColumn)
+    }
+
+    @Test
+    fun infersMissingEndpointFromItsPositionWhenDirectionColumnIsInconsistent() {
+        val result = SmsImportPipeline.mapRow(
+            SmsRawSpreadsheetRow("Sheet6", 7, listOf("", "715227662", "رسالة صادرة", "2026-12-05", "واردة")),
+            SmsColumnMapping(
+                senderColumn = 0, receiverColumn = 1, bodyColumn = 2, dateColumn = 3,
+                directionColumn = 4, ownerPhone = "+967771234567", ownerPhoneRequired = true
+            ),
+            archiveId = 1, sourceFileId = 1, timeZone = TimeZone.getTimeZone("UTC")
+        )
+        assertNotNull(result.message)
+        assertEquals("+967771234567", result.message?.senderNormalized)
+        assertEquals("+967715227662", result.message?.receiverNormalized)
+        assertEquals("", result.message?.peerNameRaw)
     }
 
     @Test

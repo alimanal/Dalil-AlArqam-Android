@@ -64,7 +64,6 @@ object SmsImportPipeline {
 
         val body = cleanMessageBody(cell(mapping.bodyColumn))
         if (body.isBlank()) return SmsRowImportResult(null, false, false, null, "نص الرسالة فارغ.")
-        val peerName = mapping.peerNameColumn?.let(::cell).orEmpty()
         fun extractOnePhone(raw: String): String? =
             PhoneCellValueExtractor.extractDistinctValid(raw, "YE").singleOrNull()
         val ownerRaw = mapping.ownerPhone.orEmpty().trim()
@@ -112,8 +111,17 @@ object SmsImportPipeline {
             if (owner.isValid) {
                 // Incoming records omit the handset from the receiver column; outgoing
                 // records omit it from the sender column.
-                if (resolvedReceiver.isBlank() && direction == "IN") resolvedReceiver = ownerRaw
-                if (resolvedSender.isBlank() && direction == "OUT") resolvedSender = ownerRaw
+                val senderMissing = senderCell.isBlank() || isOwnerMarker(senderCell)
+                val receiverMissing = receiverCell.isBlank() || isOwnerMarker(receiverCell)
+                // A single omitted endpoint identifies the handset side more reliably than a stale direction field.
+                when {
+                    senderMissing && !receiverMissing -> resolvedSender = ownerRaw
+                    receiverMissing && !senderMissing -> resolvedReceiver = ownerRaw
+                    else -> {
+                        if (resolvedReceiver.isBlank() && direction == "IN") resolvedReceiver = ownerRaw
+                        if (resolvedSender.isBlank() && direction == "OUT") resolvedSender = ownerRaw
+                    }
+                }
             }
             sender = resolvedSender
             receiver = resolvedReceiver
@@ -186,8 +194,7 @@ object SmsImportPipeline {
                 timestampMs = timestamp,
                 importDecision = decision.decision.name,
                 decisionReason = storedDecisionReason,
-                importedAt = importedAt,
-                peerNameRaw = peerName
+                importedAt = importedAt
             ),
             excluded = false,
             needsReview = decision.decision == SmsImportFilter.Decision.REVIEW || timestampNeedsReview,

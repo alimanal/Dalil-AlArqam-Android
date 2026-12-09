@@ -492,7 +492,7 @@ private fun ImportPreviewCard(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         ColumnIndexField("الاتجاه", sheet.directionColumn, sheet.headers.size, true) { onUpdateColumn(sheet.sheetName, SmsColumnRole.DIRECTION, it) }
-                        ColumnIndexField("اسم الطرف", sheet.peerNameColumn, sheet.headers.size, true) { onUpdateColumn(sheet.sheetName, SmsColumnRole.PEER_NAME, it) }
+
                     }
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
