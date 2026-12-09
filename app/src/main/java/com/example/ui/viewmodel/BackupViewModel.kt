@@ -59,8 +59,11 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
     init {
         viewModelScope.launch(Dispatchers.IO) {
             val active = runCatching {
-                workManager.getWorkInfosForUniqueWork(BackupExportWorker.UNIQUE_WORK_NAME)
-                    .get().let { workInfos -> workInfos.firstOrNull { !it.state.isFinished } ?: workInfos.firstOrNull { it.state == WorkInfo.State.FAILED || it.state == WorkInfo.State.CANCELLED } }
+                val workInfos = workManager.getWorkInfosForUniqueWork(BackupExportWorker.UNIQUE_WORK_NAME).get()
+                workInfos.firstOrNull { !it.state.isFinished }
+                    ?: BackupExportDiagnostics(app).latestWorkId()
+                        ?.let { workManager.getWorkInfoById(it).get() }
+                        ?.takeIf { it.state == WorkInfo.State.FAILED || it.state == WorkInfo.State.CANCELLED }
             }.getOrNull()
             if (active != null) {
                 withContext(Dispatchers.Main.immediate) {

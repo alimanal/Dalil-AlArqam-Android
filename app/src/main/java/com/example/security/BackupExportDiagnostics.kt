@@ -27,6 +27,9 @@ class BackupExportDiagnostics(context: Context) {
             .commit()
 
     @Synchronized
+    fun latestWorkId(): UUID? = preferences.getString(KEY_WORK_ID, null)?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+
+    @Synchronized
     fun read(workId: UUID): BackupExportDiagnostic? {
         if (preferences.getString(KEY_WORK_ID, null) != workId.toString()) return null
         return BackupExportDiagnostic(

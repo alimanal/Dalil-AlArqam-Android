@@ -19,6 +19,7 @@ class BackupExportDiagnosticsTests {
         val workId = UUID.randomUUID()
         BackupExportDiagnostics(context).record(workId, "RUNNING", "كتابة الملف إلى موفر المستندات", 4096L, 16384L)
         BackupExportDiagnostics(context).record(workId, "STOPPED_BY_WORK_MANAGER", "توقف أثناء الكتابة", 4096L, 16384L, "تم إيقاف العامل", "WorkManagerStop")
+        assertEquals(workId, BackupExportDiagnostics(context).latestWorkId())
         val restored = BackupExportDiagnostics(context).read(workId)
         assertNotNull(restored)
         assertEquals("STOPPED_BY_WORK_MANAGER", restored?.state)
