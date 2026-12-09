@@ -86,13 +86,14 @@ object SmsImportPipeline {
         val receiver: String
         if (mapping.peerPhoneColumn != null && mapping.directionColumn != null) {
             val peerCell = cell(mapping.peerPhoneColumn)
-            val peerRaw = extractOnePhone(peerCell).orEmpty()
+            // Keep non-phone sender labels temporarily: the shared filter will reject them
+            // as non-personal endpoints without inventing a numeric identity.
+            val peerRaw = extractOnePhone(peerCell) ?: peerCell
             val owner = PhoneNormalizer.normalize(ownerRaw, "YE")
-            val peer = PhoneNormalizer.normalize(peerRaw, "YE")
-            if (!owner.isValid || !peer.isValid) {
+            if (!owner.isValid) {
                 return SmsRowImportResult(
-                    null, false, false, "INVALID_HANDSET_OR_PEER_PHONE",
-                    "رقم صاحب الهاتف أو الطرف الآخر غير صالح. للأرقام الدولية أدرج رمز الدولة مثل +966 أو +971."
+                    null, false, false, "INVALID_HANDSET_PHONE",
+                    "رقم صاحب الهاتف غير صالح. أدرج رمز الدولة للأرقام الدولية."
                 )
             }
             when (directionKind(cell(mapping.directionColumn))) {
