@@ -68,6 +68,8 @@ class HomeDashboardScreenUiTests {
             }
         }
 
+        composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(1)
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("بحث بالاسم").assertHasClickAction().performClick()
         composeRule.waitForIdle()
         assertEquals(listOf(AppRoute.SearchByName), destinations)
