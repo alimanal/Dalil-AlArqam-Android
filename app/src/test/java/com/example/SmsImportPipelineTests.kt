@@ -423,9 +423,19 @@ class SmsImportPipelineTests {
     @Test
     fun ownerMarkerInCombinedChatExportUsesFilenameIdentity() {
         val result = SmsImportPipeline.mapRow(
-            SmsRawSpreadsheetRow("نموذج٥", 3, listOf("قبل", "قبل", "قبل", "قبل", "قبل", "قبل", "قبل", "قبل", "قبل", "قبل", "قبل", "قبل", "قبل", "قبل", "قبل", "قبل", "قبل", "1", "Owner (المالك)", "711234567", "مشارك", "", "", "", "", "رسالة ضمن دردشة", "", "", "", "", "45200.5", "06/12/2020 12:08:54 AM(UTC+3)")),
+            SmsRawSpreadsheetRow("نموذج٥", 3, List(32) { index ->
+                when (index) {
+                    18 -> "Owner (المالك)"
+                    19 -> "711234567"
+                    20 -> "مشارك"
+                    25 -> "رسالة ضمن دردشة"
+                    30 -> "45200.5"
+                    31 -> "06/12/2020 12:08:54 AM(UTC+3)"
+                    else -> ""
+                }
+            }),
             SmsColumnMapping(
-                senderColumn = 0, receiverColumn = 1, bodyColumn = 2, dateColumn = 3,
+                senderColumn = 18, receiverColumn = 19, bodyColumn = 25, dateColumn = 31,
                 ownerPhone = "+967771234567", ownerPhoneRequired = true
             ),
             archiveId = 1, sourceFileId = 1, timeZone = TimeZone.getTimeZone("UTC")
