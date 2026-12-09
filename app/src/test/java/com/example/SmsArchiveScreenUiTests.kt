@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import com.example.ui.screens.SmsArchiveScreen
 import com.example.ui.theme.DaleelTheme
 import com.example.ui.viewmodel.SmsArchiveUiState
@@ -92,10 +93,46 @@ class SmsArchiveScreenUiTests {
         }
 
         composeRule.onAllNodesWithText("البحث عن محادثات رقم").assertCountEquals(0)
+        composeRule.onAllNodesWithText("بحث في جميع أرشيفات الرسائل").assertCountEquals(0)
         composeRule.onNodeWithText("لا توجد أرشيفات بعد").assertIsDisplayed()
         composeRule.onNodeWithText("لم يشارك المالك أي أرشيف رسائل بعد.").assertIsDisplayed()
         composeRule.onAllNodesWithText("اختيار مجلد الهاتف").assertCountEquals(0)
         composeRule.onAllNodesWithText("إنشاء باسم يدوي").assertCountEquals(0)
+    }
+
+    @Test
+    fun managerSeesSearchAcrossAllArchivesField() {
+        composeRule.setContent {
+            DaleelTheme {
+                SmsArchiveScreen(
+                    state = SmsArchiveUiState(),
+                    isOwner = true,
+                    onCreateArchive = {},
+                    onPickArchiveFolder = {},
+                    onDeleteArchive = {},
+                    onRenameArchive = { _, _ -> },
+                    onSelectArchive = {},
+                    onPickExcel = {},
+                    onPickExcelFolder = {},
+                    onStartImport = {},
+                    onUpdateColumn = { _, _, _ -> },
+                    onOwnerIdentityChange = { _, _ -> },
+                    onIncludeSheet = { _, _ -> },
+                    onExcludeCarriersChange = {},
+                    onExcludeAdvertisementsChange = {},
+                    onAllowedSendersChange = {},
+                    onAllowedPhrasesChange = {},
+                    onSearchPhone = {},
+                    onOpenConversation = {},
+                    onLoadMoreMessages = {},
+                    onCloseConversation = {},
+                    onBackToArchives = {},
+                    onSearchMessagesAcrossArchives = {}
+                )
+            }
+        }
+        composeRule.onNodeWithText("بحث في جميع أرشيفات الرسائل").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("ابحث عن نص أو جملة في محتوى الرسائل").performScrollTo().assertIsDisplayed()
     }
 
     @Test

@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.security.AppUserRole
 import com.example.security.MasterKeySealer
 import com.example.security.OwnerPermission
+import com.example.security.PinCheckResult
 import com.example.security.StandardPinResult
 import com.example.security.UserAccountManager
 import org.junit.Assert.*
@@ -66,6 +67,8 @@ class UserAccountManagerTests {
         manager.configureStandardPin("4826")
         assertEquals(AppUserRole.OWNER, manager.currentRole())
         assertTrue(manager.isStandardUserConfigured())
+        assertEquals(PinCheckResult.NoMatch, manager.checkStandardPin("1111"))
+        assertEquals(PinCheckResult.Match, manager.checkStandardPin("4826"))
         assertTrue(manager.verifyStandardPin("1111") is StandardPinResult.WrongPin)
         assertTrue(manager.verifyStandardPin("4826") is StandardPinResult.Success)
         assertEquals(AppUserRole.STANDARD, manager.currentRole())
@@ -74,6 +77,7 @@ class UserAccountManagerTests {
         assertTrue(manager.isAllowed(OwnerPermission.SEARCH))
         assertTrue(manager.isAllowed(OwnerPermission.CALLER_ID))
         assertTrue(manager.isAllowed(OwnerPermission.IMPORT_EXTERNAL_DATABASE))
+        assertFalse(manager.isAllowed(OwnerPermission.SEARCH_SMS_ARCHIVES))
         assertFalse(manager.isAllowed(OwnerPermission.IMPORT_DATA))
         assertFalse(manager.isAllowed(OwnerPermission.BACKUP_RESTORE))
         assertFalse(manager.isAllowed(OwnerPermission.BACKUP_EXPORT))
@@ -87,6 +91,7 @@ class UserAccountManagerTests {
         manager.activateOwnerSession(1_000L)
         assertEquals(AppUserRole.OWNER, manager.currentRole(1_000L))
         assertTrue(manager.isAllowed(OwnerPermission.IMPORT_DATA, 1_000L))
+        assertTrue(manager.isAllowed(OwnerPermission.SEARCH_SMS_ARCHIVES, 1_000L))
         assertTrue(manager.isAllowed(OwnerPermission.BACKUP_RESTORE, 1_000L))
         assertTrue(manager.isAllowed(OwnerPermission.BACKUP_EXPORT, 1_000L))
         manager.logout()

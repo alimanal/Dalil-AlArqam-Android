@@ -192,4 +192,27 @@ class HomeDashboardScreenUiTests {
         assertEquals(listOf(AppRoute.ImportDatabase), destinations)
     }
 
+    @Test
+    fun homeDisplaysTotalInternalYemeniAndInternationalNumberCounts() {
+        composeRule.setContent {
+            DaleelTheme {
+                HomeDashboardScreen(
+                    stats = DatabaseStats(
+                        totalDistinctNumbers = 12,
+                        yemeniNumbersCount = 8,
+                        internationalNumbersCount = 4
+                    ),
+                    callerStatus = noCallerPermissions,
+                    onNavigate = {},
+                    onManualLock = {},
+                    isOwner = true
+                )
+            }
+        }
+        composeRule.onNodeWithTag("home_internal_number_total").assertIsDisplayed()
+        composeRule.onNodeWithText("إجمالي أرقام القاعدة الداخلية").assertIsDisplayed()
+        composeRule.onNodeWithText("يمني 8  •  دولي 4").assertIsDisplayed()
+    }
+
+
 }
