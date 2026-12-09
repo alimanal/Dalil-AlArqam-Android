@@ -153,7 +153,8 @@ class HomeDashboardScreenUiTests {
                     stats = DatabaseStats(
                         externalSqliteSourcesCount = 2,
                         externalSqlitePhoneCellsCount = 2400L,
-                        externalSqliteStatisticsPendingCount = 0
+                        externalSqliteStatisticsPendingCount = 0,
+                        externalSqliteStatisticsUnavailableCount = 1
                     ),
                     callerStatus = noCallerPermissions,
                     onNavigate = { destinations += it },
@@ -167,7 +168,7 @@ class HomeDashboardScreenUiTests {
         composeRule.onNodeWithTag("dashboard_external_sqlite_phone_count").performClick()
         composeRule.onNodeWithText("إجمالي الأرقام في القواعد الخارجية").assertIsDisplayed()
         composeRule.onNodeWithText("2400").assertIsDisplayed()
-        composeRule.onNodeWithText("2 قاعدة مرتبطة • يحتسب أرقام القواعد المفعّلة مع التكرارات").assertIsDisplayed()
+        composeRule.onNodeWithText("2 قاعدة مرتبطة • إحصاء 1 غير متاح • العداد يشمل المصادر التي اكتملت إحصاءاتها فقط").assertIsDisplayed()
         assertEquals(listOf(AppRoute.ManageSources), destinations)
     }
 

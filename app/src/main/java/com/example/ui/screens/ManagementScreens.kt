@@ -501,7 +501,7 @@ fun ManageSourcesScreen(
                         }
                         when (source.statisticsState) {
                             "READY" -> Text(
-                                "الإحصاءات: ${source.sourceRowCount} صف • ${source.nonEmptyNameCount} صفًا يحتوي اسمًا • ${source.nonEmptyPhoneCount} صفًا يحتوي رقمًا",
+                                "الإحصاءات: ${source.sourceRowCount} صف • ${source.nonEmptyNameCount} صفًا به اسم • ${source.nonEmptyPhoneCount} خانة رقم ممتلئة عبر الأعمدة المحددة",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

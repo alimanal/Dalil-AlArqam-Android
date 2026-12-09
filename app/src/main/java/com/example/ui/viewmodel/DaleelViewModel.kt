@@ -58,7 +58,12 @@ class DaleelViewModel(application: Application) : AndroidViewModel(application) 
         internalStats.copy(
             externalSqliteSourcesCount = externalSources.size,
             externalSqlitePhoneCellsCount = readySources.sumOf { it.nonEmptyPhoneCount },
-            externalSqliteStatisticsPendingCount = enabledSources.count { it.statisticsState != "READY" }
+            externalSqliteStatisticsPendingCount = enabledSources.count {
+                it.statisticsState == "PENDING" || it.statisticsState == "CALCULATING"
+            },
+            externalSqliteStatisticsUnavailableCount = enabledSources.count {
+                it.statisticsState == "MAPPING_STATS_UNAVAILABLE" || it.statisticsState == "FAILED"
+            }
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DatabaseStats())
 

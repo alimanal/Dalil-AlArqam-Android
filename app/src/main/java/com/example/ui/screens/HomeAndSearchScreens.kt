@@ -354,10 +354,22 @@ fun HomeDashboardScreen(
         item {
             val externalSubtitle = when {
                 stats.externalSqliteSourcesCount == 0 -> "لا توجد قواعد خارجية مرتبطة"
-                stats.externalSqliteStatisticsPendingCount > 0 ->
-                    "${stats.externalSqliteSourcesCount} قاعدة مرتبطة • ${stats.externalSqliteStatisticsPendingCount} بانتظار الإحصاء"
-                else ->
-                    "${stats.externalSqliteSourcesCount} قاعدة مرتبطة • يحتسب أرقام القواعد المفعّلة مع التكرارات"
+                else -> buildString {
+                    append("${stats.externalSqliteSourcesCount} قاعدة مرتبطة")
+                    if (stats.externalSqliteStatisticsPendingCount > 0) {
+                        append(" • ${stats.externalSqliteStatisticsPendingCount} بانتظار الحساب")
+                    }
+                    if (stats.externalSqliteStatisticsUnavailableCount > 0) {
+                        append(" • إحصاء ${stats.externalSqliteStatisticsUnavailableCount} غير متاح")
+                    }
+                    if (stats.externalSqliteStatisticsPendingCount > 0 ||
+                        stats.externalSqliteStatisticsUnavailableCount > 0
+                    ) {
+                        append(" • العداد يشمل المصادر التي اكتملت إحصاءاتها فقط")
+                    } else {
+                        append(" • الأعداد تشمل التكرارات من القواعد المفعّلة")
+                    }
+                }
             }
             DashboardMetricCard(
                 title = "إجمالي الأرقام في القواعد الخارجية",

@@ -350,7 +350,12 @@ fun DaleelRootApp(
                             )
                             sectionItems.forEach { item ->
                                 NavigationDrawerItem(
-                                    label = { Text(item.title) },
+                                    label = {
+                                        Text(
+                                            if (!isOwner && item.testTag == "nav_import_db") "ربط قاعدة SQLite"
+                                            else item.title
+                                        )
+                                    },
                                     icon = { Icon(item.icon, contentDescription = null) },
                                     selected = when (item.testTag) {
                                         "nav_home" -> currentDestination?.hasRoute<AppRoute.Home>() == true

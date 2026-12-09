@@ -98,7 +98,8 @@ data class DatabaseStats(
     val lastImportTimestamp: Long? = null,
     val externalSqliteSourcesCount: Int = 0,
     val externalSqlitePhoneCellsCount: Long = 0L,
-    val externalSqliteStatisticsPendingCount: Int = 0
+    val externalSqliteStatisticsPendingCount: Int = 0,
+    val externalSqliteStatisticsUnavailableCount: Int = 0
 )
 
 data class CallerLookupResult(
