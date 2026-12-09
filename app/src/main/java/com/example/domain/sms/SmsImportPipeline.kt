@@ -200,6 +200,9 @@ object SmsImportPipeline {
         timeValue: String = "",
         timeZone: TimeZone = TimeZone.getDefault()
     ): Long? {
+        val effectiveTimeZone = explicitUtcOffsetTimeZone(dateValue)
+            ?: explicitUtcOffsetTimeZone(timeValue)
+            ?: timeZone
         var date = ArabicNormalizer.normalizeDigitsToAscii(dateValue.trim())
         date = date.replace(Regex("""\s*\(UTC[+-]\d{1,2}(?::?\d{2})?\)\s*$""", RegexOption.IGNORE_CASE), "").trim()
         if (date.isEmpty()) return null
@@ -213,13 +216,16 @@ object SmsImportPipeline {
         // epoch accounts for Excel's historical leap-year compatibility behavior.
         val serial = date.toDoubleOrNull()
         if (serial != null && serial in 1.0..2_958_465.0) {
-            val millis = ((serial - 25_569.0) * MILLIS_PER_DAY).toLong()
+            val excelUtcMillis = ((serial - 25_569.0) * MILLIS_PER_DAY).toLong()
+            // Excel serials have no zone. Interpret them in the export/device zone so
+            // their wall-clock time matches the textual timestamps in the same workbook.
+            val millis = excelUtcMillis - effectiveTimeZone.getOffset(excelUtcMillis)
             val embeddedTime = serial % 1.0
             // A serial with a fractional day already contains its time. Several export
             // templates label a second full date-time string as the adjacent "time" field.
             if (embeddedTime > 0.0000001) return millis
             if (time.isBlank()) return millis
-            parseCompleteDateTime(time, timeZone)?.let { return it }
+            parseCompleteDateTime(time, effectiveTimeZone)?.let { return it }
             val explicitTime = parseTimeFraction(time) ?: return null
             return millis + explicitTime
         }
@@ -229,7 +235,7 @@ object SmsImportPipeline {
         for (pattern in patterns) {
             val formatter = SimpleDateFormat(pattern, Locale.US).apply {
                 isLenient = false
-                this.timeZone = timeZone
+                this.timeZone = effectiveTimeZone
             }
             val position = ParsePosition(0)
             val parsed = formatter.parse(combined, position)
@@ -242,6 +248,17 @@ object SmsImportPipeline {
         value.replace("صباحا", "AM").replace("صباحًا", "AM")
             .replace("مساء", "PM").replace("مساءً", "PM")
             .replace("ص", "AM").replace("م", "PM").trim()
+
+    private fun explicitUtcOffsetTimeZone(value: String): TimeZone? {
+        val match = Regex("""\\(UTC([+-])(\\d{1,2})(?::?(\\d{2}))?\\)""", RegexOption.IGNORE_CASE)
+            .find(value) ?: return null
+        val hours = match.groupValues[2].toIntOrNull() ?: return null
+        val minutes = match.groupValues[3].takeIf(String::isNotBlank)?.toIntOrNull() ?: 0
+        if (hours > 14 || minutes > 59) return null
+        val sign = match.groupValues[1]
+        val zoneId = "GMT$sign${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}"
+        return TimeZone.getTimeZone(zoneId)
+    }
 
     private fun parseCompleteDateTime(value: String, timeZone: TimeZone): Long? {
         val cleaned = ArabicNormalizer.normalizeDigitsToAscii(value.trim())
