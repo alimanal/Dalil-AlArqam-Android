@@ -141,14 +141,14 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         )
 
     fun setExternalSqliteSourceEnabled(id: Long, enabled: Boolean) {
-        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_DATA)) return
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_EXTERNAL_DATABASE)) return
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { app.container.externalSqliteSources.setEnabled(id, enabled) }
         }
     }
 
     fun unlockExternalSqliteSource(id: Long, passphrase: String, onResult: (String?) -> Unit = {}) {
-        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_DATA)) return
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_EXTERNAL_DATABASE)) return
         viewModelScope.launch(Dispatchers.IO) {
             val error = runCatching {
                 app.container.externalSqliteSources.unlockSource(id, passphrase)
@@ -1007,6 +1007,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     // ==================== SQLITE DATABASE IMPORT ====================
 
     fun loadDatabaseUri(uri: Uri, passphrase: String? = null) {
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_EXTERNAL_DATABASE)) return
         viewModelScope.launch(Dispatchers.IO) {
             val activeWork = runCatching {
                 workManager.getWorkInfosForUniqueWork(ImportWorker.SQLITE_UNIQUE_WORK_NAME).get()
@@ -1071,6 +1072,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun inspectTempDatabaseWithPassphrase(passphrase: String) {
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_EXTERNAL_DATABASE)) return
         activeDbPassphrase = passphrase
         val current = _dbState.value
         val path = current.tempFilePath ?: return
@@ -1105,7 +1107,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
      * query planner supports their join mapping.
      */
     fun registerExternalSqliteSource(rememberPassphraseForBackground: Boolean = false) {
-        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_DATA)) return
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_EXTERNAL_DATABASE)) return
         val state = _dbState.value
         val config = state.mappingConfig
         val source = activeDbSource
