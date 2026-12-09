@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -132,6 +133,14 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@Composable
+private fun PreScaffoldSafeArea(content: @Composable () -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+        color = MaterialTheme.colorScheme.background
+    ) { content() }
+}
+
 private data class DrawerNavItem(
     val title: String,
     val icon: ImageVector,
@@ -167,26 +176,32 @@ fun DaleelRootApp(
 
     DaleelTheme(themeMode = prefs.themeMode) {
         if (securityState.isAppManuallyLocked) {
-            ManualLockScreen(
-                onVerifyPin = { pin -> mainVm.verifyPin(pin) },
-                onResetPinWithRecovery = { key, newPin -> mainVm.resetPinWithRecoveryKey(key, newPin) }
-            )
+            PreScaffoldSafeArea {
+                ManualLockScreen(
+                    onVerifyPin = { pin -> mainVm.verifyPin(pin) },
+                    onResetPinWithRecovery = { key, newPin -> mainVm.resetPinWithRecoveryKey(key, newPin) }
+                )
+            }
             return@DaleelTheme
         }
 
         if (session == null) {
             if (securityState.isOwnerConfigured || accountManager.isStandardUserConfigured()) {
-                SessionLoginScreen(onLogin = { pin -> mainVm.verifySessionPin(pin) })
+                PreScaffoldSafeArea {
+                    SessionLoginScreen(onLogin = { pin -> mainVm.verifySessionPin(pin) })
+                }
             } else {
-                InstallationAccessScreen(
-                    onActivate = { password ->
-                        val result = mainVm.activateWithInstallationCode(password)
-                        if (result is OwnerInstallationActivationResult.Activated) {
-                            pendingRecoveryKey = result.recoveryKey
+                PreScaffoldSafeArea {
+                    InstallationAccessScreen(
+                        onActivate = { password ->
+                            val result = mainVm.activateWithInstallationCode(password)
+                            if (result is OwnerInstallationActivationResult.Activated) {
+                                pendingRecoveryKey = result.recoveryKey
+                            }
+                            result
                         }
-                        result
-                    }
-                )
+                    )
+                }
             }
             return@DaleelTheme
         }
