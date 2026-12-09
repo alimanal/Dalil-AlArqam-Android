@@ -13,6 +13,7 @@ import com.example.DaleelApplication
 import com.example.security.BackupManifest
 import com.example.security.BackupPreviewResult
 import com.example.security.BackupExportSecretStore
+import com.example.security.BackupExportDiagnostics
 import com.example.security.BackupExportWorker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -160,15 +161,19 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 WorkInfo.State.FAILED -> {
                     deleteIncompleteExportDocument(info)
+                    val savedDiagnostic = BackupExportDiagnostics(app).read(info.id)
                     val workerError = info.outputData.getString(BackupExportWorker.KEY_ERROR)
                         ?: info.progress.getString(BackupExportWorker.KEY_LAST_ERROR)
+                        ?: savedDiagnostic?.error
                     val errorClass = info.outputData.getString(BackupExportWorker.KEY_ERROR_CLASS)
                         ?: info.progress.getString(BackupExportWorker.KEY_ERROR_CLASS)
+                        ?: savedDiagnostic?.errorClass
                     val lastStage = info.progress.getString(BackupExportWorker.KEY_STAGE)
+                        ?: savedDiagnostic?.stage
                         ?: current.exportStage
                         ?: "لم تسجل المهمة مرحلة تنفيذ"
-                    val done = info.progress.getLong(BackupExportWorker.KEY_PROGRESS_DONE, 0L)
-                    val total = info.progress.getLong(BackupExportWorker.KEY_PROGRESS_TOTAL, 0L)
+                    val done = info.progress.getLong(BackupExportWorker.KEY_PROGRESS_DONE, savedDiagnostic?.done ?: 0L)
+                    val total = info.progress.getLong(BackupExportWorker.KEY_PROGRESS_TOTAL, savedDiagnostic?.total ?: 0L)
                     // WorkManager 2.10 exposes getStopReason(), but use reflection so
                     // diagnostics remain safe on framework/API combinations that omit it.
                     val stopReason = runCatching {

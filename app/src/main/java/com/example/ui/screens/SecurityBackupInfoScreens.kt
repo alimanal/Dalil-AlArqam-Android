@@ -159,6 +159,23 @@ fun BackupRestoreScreen(
             }
         }
 
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("تنبيه مهم لأجهزة Samsung وAndroid", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(
+                        "لضمان استمرار النسخ الكبير في الخلفية، افتح معلومات التطبيق ثم البطارية واجعل الاستخدام (غير مقيّد / Unrestricted). وفي أجهزة Samsung أضف التطبيق أيضاً إلى: العناية بالجهاز ← البطارية ← حدود استخدام الخلفية ← التطبيقات التي لا تدخل في وضع السكون. لا تغلق التطبيق بالقوة أثناء النسخ.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedButton(onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData(Uri.parse("package:${context.packageName}")))
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("فتح معلومات التطبيق وإعدادات البطارية") }
+                }
+            }
+        }
+
         if (state.isWorking) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

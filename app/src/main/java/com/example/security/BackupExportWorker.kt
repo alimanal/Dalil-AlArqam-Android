@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -85,10 +86,16 @@ class BackupExportWorker(
         val destinationUri = uriText.toUri()
         var deleteSecret = false
         var releaseDestinationPermission = false
+        val diagnostics = BackupExportDiagnostics(applicationContext)
+        var lastProgressPersistedAt = 0L
+        var lastPersistedStage = ""
 
+        diagnostics.record(id, "RUNNING", "بدأ عامل النسخ الاحتياطي؛ تجهيز الخدمة الأمامية")
         return try {
             setForeground(getForegroundInfo())
-            setProgress(workDataOf(KEY_STAGE to "جاري تجهيز النسخة الاحتياطية المشفرة..."))
+            val preparingStage = "جاري تجهيز النسخة الاحتياطية المشفرة..."
+            diagnostics.record(id, "RUNNING", preparingStage)
+            setProgress(workDataOf(KEY_STAGE to preparingStage))
             val credentials = secretStore.read(secretId)
 
             val destination = DeferredCountingOutputStream {
@@ -97,18 +104,17 @@ class BackupExportWorker(
             }
             val backupType = inputData.getString(KEY_BACKUP_TYPE) ?: "DIRECTORY"
             val manifest = destination.use { output ->
+                val progressStage = if (backupType == "SMS_ARCHIVES") "جاري تصدير أرشيفات الرسائل وتشفيرها..." else "جاري تصدير دليل الأرقام وتشفيره..."
                 val progress: (Long, Long) -> Unit = { done, total ->
-                    setProgressAsync(
-                        workDataOf(
-                            KEY_PROGRESS_DONE to done,
-                            KEY_PROGRESS_TOTAL to total,
-                            KEY_STAGE to if (backupType == "SMS_ARCHIVES") {
-                                "جاري تصدير أرشيفات الرسائل وتشفيرها..."
-                            } else {
-                                "جاري تصدير دليل الأرقام وتشفيره..."
-                            }
-                        )
-                    )
+                    val now = SystemClock.elapsedRealtime()
+                    val shouldPersist = progressStage != lastPersistedStage || now - lastProgressPersistedAt >= DIAGNOSTIC_PROGRESS_INTERVAL_MS || done >= total
+                    if (shouldPersist) {
+                        val data = workDataOf(KEY_PROGRESS_DONE to done, KEY_PROGRESS_TOTAL to total, KEY_STAGE to progressStage)
+                        runCatching { setProgressAsync(data) }
+                        diagnostics.record(id, "RUNNING", progressStage, done, total)
+                        lastProgressPersistedAt = now
+                        lastPersistedStage = progressStage
+                    }
                 }
                 if (backupType == "SMS_ARCHIVES") {
                     app.container.backupEngine.createEncryptedSmsArchiveBackup(
@@ -132,6 +138,7 @@ class BackupExportWorker(
                 "الحجم المحفوظ في موفر الملفات لا يطابق البيانات المكتوبة؛ أُعيدت محاولة التصدير."
             }
             currentCoroutineContext().ensureActive()
+            diagnostics.record(id, "SUCCEEDED", "اكتمل إغلاق الملف والتحقق من الحجم المحفوظ", destination.bytesWritten, destination.bytesWritten)
             deleteSecret = true
             releaseDestinationPermission = true
             Result.success(
@@ -151,6 +158,7 @@ class BackupExportWorker(
                 )
             )
         } catch (cancelled: CancellationException) {
+            diagnostics.record(id, "STOPPED_OR_CANCELLED", "أوقف Android أو ألغيت المهمة أثناء التنفيذ؛ آخر نقطة محفوظة قبل التوقف", error = cancelled.message ?: "CancellationException", errorClass = cancelled.javaClass.name)
             // Keep the encrypted credential envelope; WorkManager may reschedule after a stop.
             throw cancelled
         } catch (error: Throwable) {
@@ -161,6 +169,7 @@ class BackupExportWorker(
             Log.e(TAG, "Encrypted backup failed on attempt ${runAttemptCount + 1}", error)
             val retryable = error !is LinkageError && isRetryableFailure(error, diagnostic)
             if (retryable && runAttemptCount < MAX_RETRIES) {
+                diagnostics.record(id, "RETRY_PENDING", "تعذر إكمال الكتابة؛ سيعيد WorkManager المحاولة", error = diagnostic, errorClass = error.javaClass.name)
                 setProgress(workDataOf(
                     KEY_STAGE to "حدث عطل مؤقت أثناء النسخ؛ ستتم إعادة المحاولة.",
                     KEY_LAST_ERROR to diagnostic,
@@ -168,6 +177,7 @@ class BackupExportWorker(
                 ))
                 Result.retry()
             } else {
+                diagnostics.record(id, "FAILED", "فشل نهائي أثناء إنشاء النسخة أو الكتابة إلى موفر الملفات", error = diagnostic, errorClass = error.javaClass.name)
                 deleteSecret = true
                 releaseDestinationPermission = true
                 // CreateDocument creates the destination before WorkManager starts.
@@ -190,6 +200,12 @@ class BackupExportWorker(
             }
             if (deleteSecret) secretStore.delete(secretId)
         }
+    }
+
+    override fun onStopped() {
+        val reason = runCatching { javaClass.getMethod("getStopReason").invoke(this)?.toString() }.getOrNull()
+        BackupExportDiagnostics(applicationContext).record(id, "STOPPED_BY_WORK_MANAGER", "تم استدعاء onStopped من WorkManager؛ قد يكون السبب قيود النظام أو إيقاف التطبيق", error = "رمز إيقاف العامل: ${reason ?: "غير متاح"}", errorClass = "WorkManagerStop")
+        super.onStopped()
     }
 
     private fun describeFailure(error: Throwable): String {
@@ -274,6 +290,7 @@ class BackupExportWorker(
         const val NOTIFICATION_ID = 2003
         const val MAX_RETRIES = 2
         const val MIN_VALID_BACKUP_BYTES = 64L
+        const val DIAGNOSTIC_PROGRESS_INTERVAL_MS = 1_000L
 
         const val KEY_OUTPUT_URI = "backup_output_uri"
         const val KEY_OUTPUT_URI_TAG_PREFIX = "backup_output_uri:"
