@@ -409,8 +409,10 @@ fun ManageSourcesScreen(
     onDeleteSource: (Long) -> Unit,
     onToggleExternalSource: (Long, Boolean) -> Unit = { _, _ -> },
     onDeleteExternalSource: (Long) -> Unit = {},
-    onUnlockExternalSource: (Long, String, (String?) -> Unit) -> Unit = { _, _, _ -> }
+    onUnlockExternalSource: (Long, String, (String?) -> Unit) -> Unit = { _, _, _ -> },
+    isOwner: Boolean = true
 ) {
+    val visibleImportedSources = if (isOwner) sources else emptyList()
     var inspectedSourceId by remember { mutableStateOf<Long?>(null) }
     var unlockSource by remember { mutableStateOf<ExternalSqliteSourceEntity?>(null) }
     var unlockPassword by remember { mutableStateOf("") }
@@ -527,13 +529,18 @@ fun ManageSourcesScreen(
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (source.encrypted) OutlinedButton(onClick = { unlockSource = source; unlockPassword = ""; unlockError = null }) { Text("فتح القاعدة المشفرة") }
-                            OutlinedButton(onClick = { onDeleteExternalSource(source.id) }) { Icon(Icons.Filled.Delete, contentDescription = null); Text("حذف") }
+                            if (isOwner) {
+                                OutlinedButton(onClick = { onDeleteExternalSource(source.id) }) {
+                                    Icon(Icons.Filled.Delete, contentDescription = null)
+                                    Text("حذف")
+                                }
+                            }
                         }
                     }
                 }
             }
         }
-        if (sources.isEmpty() && externalSqliteSources.isEmpty()) {
+        if (visibleImportedSources.isEmpty() && externalSqliteSources.isEmpty()) {
             item {
                 EmptyStateCard(
                     icon = Icons.Filled.FolderOpen,
@@ -542,7 +549,7 @@ fun ManageSourcesScreen(
                 )
             }
         } else {
-            if (sources.isNotEmpty()) {
+            if (visibleImportedSources.isNotEmpty()) {
                 item {
                     DaleelSectionHeader(
                         title = "ملفات الاستيراد",
@@ -550,7 +557,7 @@ fun ManageSourcesScreen(
                     )
                 }
             }
-            items(sources, key = { it.id }) { src ->
+            items(visibleImportedSources, key = { it.id }) { src ->
                 Card(
                     modifier = Modifier.testTag("import_source_card_${src.id}"),
                     shape = MaterialTheme.shapes.extraLarge,
