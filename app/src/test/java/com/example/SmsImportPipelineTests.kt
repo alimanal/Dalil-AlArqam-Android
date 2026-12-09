@@ -331,10 +331,10 @@ class SmsImportPipelineTests {
         assertTrue(d4.requiresOwnerPhone)
 
         val m5Headers = MutableList(42) { "" }
-        m5Headers[19] = "من"; m5Headers[20] = "إلى"; m5Headers[25] = "المضمون"
+        m5Headers[18] = "من"; m5Headers[19] = "إلى"; m5Headers[25] = "المضمون"
         m5Headers[30] = "الختم الزمني: التاريخ"; m5Headers[31] = "الختم الزمني: الوقت"
         val m5Data = MutableList(42) { "" }
-        m5Data[19] = "Owner (المالك)"; m5Data[20] = "711234567"
+        m5Data[18] = "Owner (المالك)"; m5Data[19] = "711234567"
         m5Data[25] = "رسالة داخل دردشة"; m5Data[30] = "45200.5"
         val d5 = SmsColumnDetector.detect(
             listOf(row("نموذج٥", 1, listOf("", "دردشة (98)")), row("نموذج٥", 2, m5Headers), row("نموذج٥", 3, m5Data))
@@ -423,7 +423,7 @@ class SmsImportPipelineTests {
     @Test
     fun ownerMarkerInCombinedChatExportUsesFilenameIdentity() {
         val result = SmsImportPipeline.mapRow(
-            SmsRawSpreadsheetRow("نموذج٥", 3, listOf("Owner (المالك)", "711234567", "رسالة ضمن دردشة", "45200.5")),
+            SmsRawSpreadsheetRow("نموذج٥", 3, listOf("قبل", "قبل", "قبل", "قبل", "قبل", "قبل", "قبل", "قبل", "قبل", "قبل", "قبل", "قبل", "قبل", "قبل", "قبل", "قبل", "قبل", "1", "Owner (المالك)", "711234567", "مشارك", "", "", "", "", "رسالة ضمن دردشة", "", "", "", "", "45200.5", "06/12/2020 12:08:54 AM(UTC+3)")),
             SmsColumnMapping(
                 senderColumn = 0, receiverColumn = 1, bodyColumn = 2, dateColumn = 3,
                 ownerPhone = "+967771234567", ownerPhoneRequired = true
