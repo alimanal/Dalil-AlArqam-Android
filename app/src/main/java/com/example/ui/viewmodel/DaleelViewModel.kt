@@ -341,6 +341,13 @@ class DaleelViewModel(application: Application) : AndroidViewModel(application) 
         return result
     }
 
+    fun verifyStandardUserPin(pin: String): com.example.security.StandardPinResult =
+        userAccounts.verifyStandardPin(com.example.security.InstallationCodeVerifier.normalizeDigits(pin))
+
+    fun logoutSession() {
+        userAccounts.logout()
+    }
+
     fun configureStandardUserPin(pin: String, confirmation: String): Boolean {
         if (!isOwnerSession() || pin != confirmation) return false
         return runCatching { userAccounts.configureStandardPin(pin) }.isSuccess
