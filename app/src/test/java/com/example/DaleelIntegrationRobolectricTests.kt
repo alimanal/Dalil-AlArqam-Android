@@ -722,7 +722,7 @@ class DaleelIntegrationRobolectricTests {
         val outStream = ByteArrayOutputStream()
         val manifest = backupEngine.createEncryptedBackup(outStream, "654321", recKey)
         assertEquals(expectedEntryCount, manifest.entriesCount)
-        assertEquals(3, manifest.formatVersion)
+        assertEquals(6, manifest.formatVersion)
         val backupBytes = outStream.toByteArray()
         assertTrue("Encrypted backup must contain payload bytes", backupBytes.isNotEmpty())
 

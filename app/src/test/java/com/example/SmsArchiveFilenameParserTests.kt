@@ -35,6 +35,13 @@ class SmsArchiveFilenameParserTests {
     }
 
     @Test
+    fun extractsInternationalIdentityFromTheSharedFilenameConvention() {
+        val result = SmsArchiveFilenameParser.parse("محمد حسن حسين +966 50 123 4567.xlsx")
+        assertEquals("محمد حسن حسين", result.ownerName)
+        assertEquals("+966501234567", result.ownerPhone)
+    }
+
+    @Test
     fun acceptsPersianDigitsInOwnerPhone() {
         val result = SmsArchiveFilenameParser.parse("حسين حسن ۷۷۱۲۳۴۵۶۷.xlsx")
         assertEquals("حسين حسن", result.ownerName)

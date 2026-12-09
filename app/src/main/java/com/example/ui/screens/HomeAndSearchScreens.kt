@@ -209,6 +209,29 @@ fun HomeDashboardScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                Card(
+                    modifier = Modifier.fillMaxWidth().testTag("home_internal_number_total"),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("إجمالي أرقام القاعدة الداخلية", style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "يمني ${stats.yemeniNumbersCount}  •  دولي ${stats.internationalNumbersCount}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+                            )
+                        }
+                        Text(stats.totalDistinctNumbers.toString(), style = MaterialTheme.typography.headlineMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.ExtraBold)
+                    }
+                }
             }
         }
 
@@ -331,7 +354,7 @@ fun HomeDashboardScreen(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("نظرة عامة على الدليل", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text("إحصائيات قاعدة البيانات المحلية", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("إحصاءات الدليل الداخلي والقواعد الخارجية", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 androidx.compose.material3.TextButton(onClick = { showAllStats = !showAllStats }) {
                     Text(if (showAllStats) "عرض أقل" else "كل الإحصائيات")
@@ -350,6 +373,35 @@ fun HomeDashboardScreen(
                 DashboardMetricCard("الأرقام الفريدة", stats.totalDistinctNumbers.toString(), Icons.Filled.Phone, Modifier.weight(1f))
                 DashboardMetricCard("السجلات المكررة", stats.duplicateRecordsCount.toString(), Icons.Filled.ContentCopy, Modifier.weight(1f), if (isOwner) ({ onNavigate(AppRoute.ManageDatabase(2)) }) else null)
             }
+        }
+        item {
+            val externalSubtitle = when {
+                stats.externalSqliteSourcesCount == 0 -> "لا توجد قواعد خارجية مرتبطة"
+                else -> buildString {
+                    append("${stats.externalSqliteSourcesCount} قاعدة مرتبطة")
+                    if (stats.externalSqliteStatisticsPendingCount > 0) {
+                        append(" • ${stats.externalSqliteStatisticsPendingCount} بانتظار الحساب")
+                    }
+                    if (stats.externalSqliteStatisticsUnavailableCount > 0) {
+                        append(" • إحصاء ${stats.externalSqliteStatisticsUnavailableCount} غير متاح")
+                    }
+                    if (stats.externalSqliteStatisticsPendingCount > 0 ||
+                        stats.externalSqliteStatisticsUnavailableCount > 0
+                    ) {
+                        append(" • العداد يشمل المصادر التي اكتملت إحصاءاتها فقط")
+                    } else {
+                        append(" • الأعداد تشمل التكرارات من القواعد المفعّلة")
+                    }
+                }
+            }
+            DashboardMetricCard(
+                title = "إجمالي الأرقام في القواعد الخارجية",
+                value = stats.externalSqlitePhoneCellsCount.toString(),
+                icon = Icons.Filled.Dataset,
+                modifier = Modifier.fillMaxWidth().testTag("dashboard_external_sqlite_phone_count"),
+                onClick = { onNavigate(AppRoute.ManageSources) },
+                supportingText = externalSubtitle
+            )
         }
 
         if (showAllStats) {
@@ -416,6 +468,25 @@ fun HomeDashboardScreen(
                     }
                 }
             }
+        } else {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("إضافة مصدر خارجي", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(
+                        "اربط قاعدة SQLite للبحث دون نقل سجلاتها إلى الدليل الداخلي.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            item {
+                DashboardActionCard(
+                    "ربط قاعدة SQLite",
+                    "إضافة قاعدة خارجية للبحث",
+                    Icons.Filled.Dataset,
+                    Modifier.fillMaxWidth().testTag("home_external_sqlite_link")
+                ) { onNavigate(AppRoute.ImportDatabase) }
+            }
         }
     }
 }
@@ -457,7 +528,8 @@ private fun DashboardMetricCard(
     value: String,
     icon: ImageVector,
     modifier: Modifier = Modifier,
-    onClick: (() -> Unit)? = null
+    onClick: (() -> Unit)? = null,
+    supportingText: String? = null
 ) {
     Card(
         onClick = { onClick?.invoke() },
@@ -476,6 +548,9 @@ private fun DashboardMetricCard(
             }
             Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+            supportingText?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }

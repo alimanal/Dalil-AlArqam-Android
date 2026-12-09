@@ -91,6 +91,7 @@ import com.example.caller.CallCapabilitiesHelper
 import com.example.ui.components.ManualLockScreen
 import com.example.ui.components.PhoneDetailsBottomSheet
 import com.example.ui.components.InstallationAccessScreen
+import com.example.ui.components.SessionLoginScreen
 import com.example.ui.components.PinGateDialog
 import com.example.ui.navigation.AppRoute
 import com.example.ui.screens.AppInfoScreen
@@ -174,20 +175,19 @@ fun DaleelRootApp(
         }
 
         if (session == null) {
-            InstallationAccessScreen(
-                onOwnerActivate = { pin ->
-                    val result = mainVm.activateOwnerWithInstallationCode(pin)
-                    if (result is OwnerInstallationActivationResult.Activated) {
-                        pendingRecoveryKey = result.recoveryKey
+            if (securityState.isOwnerConfigured || accountManager.isStandardUserConfigured()) {
+                SessionLoginScreen(onLogin = { pin -> mainVm.verifySessionPin(pin) })
+            } else {
+                InstallationAccessScreen(
+                    onActivate = { password ->
+                        val result = mainVm.activateWithInstallationCode(password)
+                        if (result is OwnerInstallationActivationResult.Activated) {
+                            pendingRecoveryKey = result.recoveryKey
+                        }
+                        result
                     }
-                    result
-                },
-                onStandardActivate = { pin ->
-                    val activated = mainVm.activateStandardWithInstallationCode(pin)
-                    if (activated) pendingRecoveryKey = null
-                    activated
-                }
-            )
+                )
+            }
             return@DaleelTheme
         }
 
@@ -206,6 +206,7 @@ fun DaleelRootApp(
         val phoneDetailSheet by mainVm.phoneDetailSheet.collectAsStateWithLifecycle()
         val testLookupResult by mainVm.testLookupResult.collectAsStateWithLifecycle()
         val statusMsg by mainVm.statusMessage.collectAsStateWithLifecycle()
+        val topBarStats by mainVm.stats.collectAsStateWithLifecycle()
 
         var callerStatus by remember { mutableStateOf(CallCapabilitiesHelper.getStatus(context)) }
         var pendingPinAction by remember { mutableStateOf<PendingPinAction?>(null) }
@@ -316,7 +317,7 @@ fun DaleelRootApp(
                                 shape = MaterialTheme.shapes.large
                             ) {
                                 Text(
-                                    if (isOwner) "وضع المدير • صلاحيات كاملة" else "وضع المستخدم • البحث والعرض",
+                                    if (isOwner) "وضع المدير • صلاحيات كاملة" else "وضع المستخدم • البحث والربط الخارجي",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
@@ -332,7 +333,8 @@ fun DaleelRootApp(
                             it.route == AppRoute.Home || it.route == AppRoute.Search ||
                                 it.route == AppRoute.SearchByName || it.route == AppRoute.SearchByPhone ||
                                 it.route == AppRoute.BackupRestore || it.route == AppRoute.AppInfo ||
-                                it.route == AppRoute.SmsArchives
+                                it.route == AppRoute.SmsArchives || it.route == AppRoute.ImportDatabase ||
+                                it.route == AppRoute.ManageSources
                         }
                         visibleItems.groupBy { it.section }.forEach { (section, sectionItems) ->
                             Text(
@@ -344,7 +346,12 @@ fun DaleelRootApp(
                             )
                             sectionItems.forEach { item ->
                                 NavigationDrawerItem(
-                                    label = { Text(item.title) },
+                                    label = {
+                                        Text(
+                                            if (!isOwner && item.testTag == "nav_import_db") "ربط قاعدة SQLite"
+                                            else item.title
+                                        )
+                                    },
                                     icon = { Icon(item.icon, contentDescription = null) },
                                     selected = when (item.testTag) {
                                         "nav_home" -> currentDestination?.hasRoute<AppRoute.Home>() == true
@@ -382,6 +389,26 @@ fun DaleelRootApp(
                                 )
                             }
                         }
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant
+                        )
+                        NavigationDrawerItem(
+                            label = { Text("تسجيل الخروج") },
+                            icon = { Icon(Icons.Filled.Lock, contentDescription = null) },
+                            selected = false,
+                            onClick = {
+                                scope.launch {
+                                    drawerState.close()
+                                    smsVm.clearOwnerOnlySearch()
+                                    mainVm.logoutSession()
+                                }
+                            },
+                            shape = MaterialTheme.shapes.large,
+                            modifier = Modifier
+                                .padding(horizontal = 12.dp, vertical = 3.dp)
+                                .testTag("drawer_logout_button")
+                        )
                     }
                 }
             }
@@ -431,6 +458,26 @@ fun DaleelRootApp(
                                 }
                             },
                             actions = {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    shape = MaterialTheme.shapes.large,
+                                    modifier = Modifier.padding(end = 6.dp).testTag("topbar_internal_number_count")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Text(
+                                            topBarStats.totalDistinctNumbers.toString(),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                        Text("رقم", style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer)
+                                    }
+                                }
                                 if (isOwner) {
                                     IconButton(
                                         onClick = { mainVm.lockAppManually() },
@@ -539,7 +586,13 @@ fun DaleelRootApp(
                                     stats = stats,
                                     callerStatus = callerStatus,
                                     isOwner = isOwner,
-                                    onNavigate = { if (isOwner || it == AppRoute.Home || it == AppRoute.Search || it == AppRoute.SearchByName || it == AppRoute.SearchByPhone || it == AppRoute.SmsAssociationSearch || it == AppRoute.AppInfo) navigateTo(it) },
+                                    onNavigate = {
+                                        if (isOwner || it == AppRoute.Home || it == AppRoute.Search ||
+                                            it == AppRoute.SearchByName || it == AppRoute.SearchByPhone ||
+                                            it == AppRoute.SmsAssociationSearch || it == AppRoute.AppInfo ||
+                                            it == AppRoute.ImportDatabase || it == AppRoute.ManageSources
+                                        ) navigateTo(it)
+                                    },
                                     onManualLock = { if (isOwner) mainVm.lockAppManually() }
                                 )
                             }
@@ -671,7 +724,11 @@ fun DaleelRootApp(
                                     onOpenConversation = { smsVm.openConversation(it) },
                                     onLoadMoreMessages = { smsVm.loadMoreConversationMessages() },
                                     onCloseConversation = { smsVm.closeConversation() },
-                                    onBackToArchives = { smsVm.clearSelectedArchive() }
+                                    onBackToArchives = { smsVm.clearSelectedArchive() },
+                                    onSearchMessagesAcrossArchives = { smsVm.searchMessagesAcrossArchives(it) },
+                                    onOpenMessageSearchConversation = { smsVm.openMessageSearchConversation(it) },
+                                    onLoadMoreMessageSearchMessages = { smsVm.loadMoreMessageSearchConversation() },
+                                    onCloseMessageSearchConversation = { smsVm.closeMessageSearchConversation() }
                                 )
                             }
 
@@ -696,10 +753,14 @@ fun DaleelRootApp(
                                     onUpdateMapping = { importVm.updateDatabaseMapping(it) },
                                     onGeneratePreview = { importVm.generateDatabasePreview(it) },
                                     onRegisterExternalSource = { rememberPassphraseForBackground ->
-                                        pendingPinAction = PendingPinAction(
-                                            title = "تأكيد ربط قاعدة البيانات الخارجية",
-                                            subtitle = "أدخل رمز المالك لإضافة مصدر SQLite للبحث المباشر"
-                                        ) {
+                                        if (isOwner) {
+                                            pendingPinAction = PendingPinAction(
+                                                title = "تأكيد ربط قاعدة البيانات الخارجية",
+                                                subtitle = "أدخل رمز المالك لإضافة مصدر SQLite للبحث المباشر"
+                                            ) {
+                                                importVm.registerExternalSqliteSource(rememberPassphraseForBackground)
+                                            }
+                                        } else {
                                             importVm.registerExternalSqliteSource(rememberPassphraseForBackground)
                                         }
                                     },
@@ -720,14 +781,17 @@ fun DaleelRootApp(
                                         }
                                     },
                                     onCancelImport = { importVm.cancelActiveImport() },
-                                    onReset = { importVm.resetDatabaseImport() }
+                                    onReset = { importVm.resetDatabaseImport() },
+                                    externalOnly = !isOwner
                                 )
                             }
 
                             composable<AppRoute.ManageDatabase> { backStack ->
                                 val route = backStack.toRoute<AppRoute.ManageDatabase>()
                                 val allEntries by mainVm.allEntries.collectAsStateWithLifecycle()
+                                val compactEntries by mainVm.compactManagementEntries.collectAsStateWithLifecycle()
                                 val nameOnlyEntries by mainVm.nameOnlyEntries.collectAsStateWithLifecycle()
+                                val compactNameOnlyEntries by mainVm.compactNameOnlyEntries.collectAsStateWithLifecycle()
                                 val duplicates by mainVm.duplicateRecords.collectAsStateWithLifecycle()
                                 val phonesMultiNames by mainVm.phonesWithMultipleNames.collectAsStateWithLifecycle()
                                 val namesMultiPhones by mainVm.namesWithMultiplePhones.collectAsStateWithLifecycle()
@@ -735,7 +799,9 @@ fun DaleelRootApp(
                                 ManageDatabaseScreen(
                                     initialTab = route.initialTab,
                                     allEntries = allEntries,
+                                    compactEntries = compactEntries,
                                     nameOnlyEntries = nameOnlyEntries,
+                                    compactNameOnlyEntries = compactNameOnlyEntries,
                                     duplicates = duplicates,
                                     phonesMultiNames = phonesMultiNames,
                                     namesMultiPhones = namesMultiPhones,
@@ -788,7 +854,8 @@ fun DaleelRootApp(
                                     },
                                     onUnlockExternalSource = { id, passphrase, result ->
                                         importVm.unlockExternalSqliteSource(id, passphrase, result)
-                                    }
+                                    },
+                                    isOwner = isOwner
                                 )
                             }
 
@@ -864,6 +931,7 @@ fun DaleelRootApp(
                                     isOwner = isOwner,
                                     onVerifyPin = { mainVm.verifyPin(it) },
                                     onExportBackup = { uri, pin, rec -> backupVm.exportEncryptedBackup(uri, pin, rec) },
+                                    onExportSmsBackup = { uri, pin, rec -> backupVm.exportEncryptedBackup(uri, pin, rec, "SMS_ARCHIVES") },
                                     onInspectBackup = { uri, pin, rec -> backupVm.inspectBackupForRestore(uri, pin, rec) },
                                     onConfirmRestore = { backupVm.confirmRestoreBackup() },
                                     onCancelRestore = { backupVm.cancelRestorePreview() }

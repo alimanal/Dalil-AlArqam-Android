@@ -197,7 +197,7 @@ class ExternalSqliteSourceRepositoryTests {
                 .addCallback(DaleelDatabase.SEED_CALLBACK)
                 .build()
             try {
-                room.externalSqliteSourceDao().insert(
+                val sourceId = room.externalSqliteSourceDao().insert(
                     ExternalSqliteSourceEntity(
                         displayName = "مصدر أعمدة متعددة",
                         filePath = sourceFile.absolutePath,
@@ -219,6 +219,13 @@ class ExternalSqliteSourceRepositoryTests {
                 assertEquals(1, results.size)
                 assertEquals("محمد", results.single().name)
                 assertEquals(1L, results.single().occurrences)
+
+                repository.refreshSourceStatistics(sourceId)
+                val sourceStats = room.externalSqliteSourceDao().getById(sourceId)!!
+                assertEquals("READY", sourceStats.statisticsState)
+                assertEquals(1L, sourceStats.sourceRowCount)
+                assertEquals(1L, sourceStats.nonEmptyNameCount)
+                assertEquals(2L, sourceStats.nonEmptyPhoneCount)
             } finally {
                 room.close()
             }

@@ -39,6 +39,13 @@ sealed class PinVerificationResult {
     data object NotConfigured : PinVerificationResult()
 }
 
+sealed class PinCheckResult {
+    data object Match : PinCheckResult()
+    data object NoMatch : PinCheckResult()
+    data object NotConfigured : PinCheckResult()
+    data class LockedOut(val remainingSeconds: Long) : PinCheckResult()
+}
+
 data class SecurityUiState(
     val isOwnerConfigured: Boolean = false,
     val isAppManuallyLocked: Boolean = false,
@@ -261,6 +268,23 @@ class SecurityManager(
                 PinVerificationResult.WrongPin(MAX_FAILED_ATTEMPTS - attempts)
             }
         }
+    }
+
+    /** Checks the owner credential without incrementing failed-attempt counters. */
+    @Synchronized
+    fun checkOwnerPin(pin: String, nowMs: Long = System.currentTimeMillis()): PinCheckResult {
+        val vault = readVaultOrNull() ?: return PinCheckResult.NotConfigured
+        if (vault.lockedUntilEpochMs > nowMs) {
+            return PinCheckResult.LockedOut(
+                ((vault.lockedUntilEpochMs - nowMs + 999L) / 1000L).coerceAtLeast(1L)
+            )
+        }
+        if (pin.length < MIN_PIN_LENGTH || !pin.all(Char::isDigit)) return PinCheckResult.NoMatch
+        val salt = Base64.decode(vault.pinSaltB64, Base64.NO_WRAP)
+        val expected = Base64.decode(vault.pinVerifierB64, Base64.NO_WRAP)
+        val candidate = deriveKey(pin.toCharArray(), salt)
+        val verifier = sha256(candidate + "VERIFIER".toByteArray())
+        return if (MessageDigest.isEqual(verifier, expected)) PinCheckResult.Match else PinCheckResult.NoMatch
     }
 
     @Synchronized

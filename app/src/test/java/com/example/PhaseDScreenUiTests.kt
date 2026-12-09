@@ -4,6 +4,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -84,7 +85,9 @@ class PhaseDScreenUiTests {
                 ManageDatabaseScreen(
                     initialTab = 0,
                     allEntries = emptyList(),
+                    compactEntries = emptyList(),
                     nameOnlyEntries = emptyList(),
+                    compactNameOnlyEntries = emptyList(),
                     duplicates = emptyList(),
                     phonesMultiNames = emptyList(),
                     namesMultiPhones = emptyList(),
@@ -112,6 +115,7 @@ class PhaseDScreenUiTests {
                     isOwner = true,
                     onVerifyPin = { PinVerificationResult.NotConfigured },
                     onExportBackup = { _, _, _ -> },
+                    onExportSmsBackup = { _, _, _ -> },
                     onInspectBackup = { _, _, _ -> },
                     onConfirmRestore = {},
                     onCancelRestore = {}
@@ -121,6 +125,9 @@ class PhaseDScreenUiTests {
 
         composeRule.onNodeWithTag("backup_restore_screen").assertIsDisplayed()
         composeRule.onNodeWithTag("export_backup_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("export_sms_backup_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("backup_restore_screen")
+            .performScrollToNode(hasTestTag("restore_backup_button"))
         composeRule.onNodeWithTag("restore_backup_button").assertIsDisplayed()
     }
 
@@ -133,6 +140,7 @@ class PhaseDScreenUiTests {
                     isOwner = false,
                     onVerifyPin = { PinVerificationResult.NotConfigured },
                     onExportBackup = { _, _, _ -> },
+                    onExportSmsBackup = { _, _, _ -> },
                     onInspectBackup = { _, _, _ -> },
                     onConfirmRestore = {},
                     onCancelRestore = {}
@@ -163,6 +171,7 @@ class PhaseDScreenUiTests {
                         PinVerificationResult.Success
                     },
                     onExportBackup = { _, _, _ -> },
+                    onExportSmsBackup = { _, _, _ -> },
                     onInspectBackup = { _, _, _ -> },
                     onConfirmRestore = {},
                     onCancelRestore = {}
@@ -188,6 +197,7 @@ class PhaseDScreenUiTests {
                         PinVerificationResult.WrongPin(remainingAttempts = 2)
                     },
                     onExportBackup = { _, _, _ -> },
+                    onExportSmsBackup = { _, _, _ -> },
                     onInspectBackup = { _, _, _ -> },
                     onConfirmRestore = {},
                     onCancelRestore = {}

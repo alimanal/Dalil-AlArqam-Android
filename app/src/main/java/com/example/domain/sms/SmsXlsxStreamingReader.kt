@@ -73,10 +73,34 @@ class SmsXlsxStreamingReader(
     }
 
     suspend fun readSampleRows(sheet: SmsWorkbookSheet, maxRows: Int = 30): List<SmsRawSpreadsheetRow> {
-        val sample = ArrayList<SmsRawSpreadsheetRow>(maxRows)
+        // Normally the headers are on row 1: collect that row and only a small data sample.
+        // If row 1 is a title/description, keep looking for the first recognizable table header.
+        val dataSampleLimit = maxRows.coerceAtLeast(1)
+        val sample = ArrayList<SmsRawSpreadsheetRow>(dataSampleLimit + 8)
+        var detectedHeaderRow: Long? = null
+        var firstPhysicalRowSeen = false
+        var rowsAfterHeader = 0
+
         forEachRow(sheet) { row ->
             sample += row
-            sample.size < maxRows
+            if (!firstPhysicalRowSeen) {
+                firstPhysicalRowSeen = true
+                if (!SmsColumnDetector.isTitleOrDescriptionRow(row.cells)) {
+                    // Row 1 is the header by default, even if its particular column labels
+                    // are unfamiliar; the detector can still infer roles from the data values.
+                    detectedHeaderRow = row.rowNumber
+                }
+            } else if (detectedHeaderRow == null && SmsColumnDetector.isSmsHeaderRow(row.cells)) {
+                detectedHeaderRow = row.rowNumber
+            }
+
+            val headerRow = detectedHeaderRow
+            if (headerRow != null) {
+                if (row.rowNumber > headerRow) rowsAfterHeader++
+                rowsAfterHeader < dataSampleLimit
+            } else {
+                sample.size < MAX_HEADER_PREAMBLE_ROWS
+            }
         }
         return sample
     }
@@ -292,5 +316,9 @@ class SmsXlsxStreamingReader(
         runCatching { zip.close() }
         runCatching { sharedStringsFile.delete() }
         runCatching { File(sharedStringsFile.absolutePath + "-journal").delete() }
+    }
+
+    companion object {
+        private const val MAX_HEADER_PREAMBLE_ROWS = 200
     }
 }

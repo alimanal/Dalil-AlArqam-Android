@@ -68,9 +68,14 @@ class HomeDashboardScreenUiTests {
             }
         }
 
-        composeRule.onNodeWithTag("home_search_by_name").performClick()
-        composeRule.onNodeWithTag("home_search_by_phone").performClick()
+        composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(1)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("بحث بالاسم").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf(AppRoute.SearchByName), destinations)
 
+        composeRule.onNodeWithText("بحث بالرقم").performClick()
+        composeRule.waitForIdle()
         assertEquals(listOf(AppRoute.SearchByName, AppRoute.SearchByPhone), destinations)
     }
 
@@ -117,7 +122,7 @@ class HomeDashboardScreenUiTests {
         composeRule.onAllNodesWithText("أرقام بأكثر من اسم").assertCountEquals(0)
         composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(3)
         composeRule.onNodeWithText("كل الإحصائيات").performClick()
-        composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(6)
+        composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(7)
         composeRule.onNodeWithText("أرقام بأكثر من اسم").assertIsDisplayed()
         composeRule.onNodeWithText("أسماء بأكثر من رقم").assertIsDisplayed()
         composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(3)
@@ -143,4 +148,76 @@ class HomeDashboardScreenUiTests {
         composeRule.onNodeWithText("إعداد كاشف المتصل").assertIsDisplayed()
         composeRule.onNodeWithText("فعّل دور كشف المكالمات من إعدادات الجهاز.").assertIsDisplayed()
     }
+
+    @Test
+    fun dashboardShowsLinkedExternalSqlitePhoneCountAndOpensSources() {
+        val destinations = mutableListOf<AppRoute>()
+        composeRule.setContent {
+            DaleelTheme {
+                HomeDashboardScreen(
+                    stats = DatabaseStats(
+                        externalSqliteSourcesCount = 2,
+                        externalSqlitePhoneCellsCount = 2400L,
+                        externalSqliteStatisticsPendingCount = 0,
+                        externalSqliteStatisticsUnavailableCount = 1
+                    ),
+                    callerStatus = noCallerPermissions,
+                    onNavigate = { destinations += it },
+                    onManualLock = {},
+                    isOwner = false
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(6)
+        composeRule.onNodeWithTag("dashboard_external_sqlite_phone_count").performClick()
+        composeRule.onNodeWithText("إجمالي الأرقام في القواعد الخارجية").assertIsDisplayed()
+        composeRule.onNodeWithText("2400").assertIsDisplayed()
+        composeRule.onNodeWithText("2 قاعدة مرتبطة • إحصاء 1 غير متاح • العداد يشمل المصادر التي اكتملت إحصاءاتها فقط").assertIsDisplayed()
+        assertEquals(listOf(AppRoute.ManageSources), destinations)
+    }
+
+    @Test
+    fun standardUserDashboardOffersExternalSqliteLinkShortcut() {
+        val destinations = mutableListOf<AppRoute>()
+        composeRule.setContent {
+            DaleelTheme {
+                HomeDashboardScreen(
+                    stats = DatabaseStats(),
+                    callerStatus = noCallerPermissions,
+                    onNavigate = { destinations += it },
+                    onManualLock = {},
+                    isOwner = false
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(7)
+        composeRule.onNodeWithTag("home_external_sqlite_link").performClick()
+        assertEquals(listOf(AppRoute.ImportDatabase), destinations)
+    }
+
+    @Test
+    fun homeDisplaysTotalInternalYemeniAndInternationalNumberCounts() {
+        composeRule.setContent {
+            DaleelTheme {
+                HomeDashboardScreen(
+                    stats = DatabaseStats(
+                        totalDistinctNumbers = 12,
+                        yemeniNumbersCount = 8,
+                        internationalNumbersCount = 4
+                    ),
+                    callerStatus = noCallerPermissions,
+                    onNavigate = {},
+                    onManualLock = {},
+                    isOwner = true
+                )
+            }
+        }
+        composeRule.onNodeWithTag("home_internal_number_total").assertIsDisplayed()
+        composeRule.onNodeWithText("إجمالي أرقام القاعدة الداخلية").assertIsDisplayed()
+        composeRule.onNodeWithText("يمني 8  •  دولي 4").assertIsDisplayed()
+    }
+
+
 }

@@ -141,14 +141,14 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         )
 
     fun setExternalSqliteSourceEnabled(id: Long, enabled: Boolean) {
-        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_DATA)) return
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_EXTERNAL_DATABASE)) return
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { app.container.externalSqliteSources.setEnabled(id, enabled) }
         }
     }
 
     fun unlockExternalSqliteSource(id: Long, passphrase: String, onResult: (String?) -> Unit = {}) {
-        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_DATA)) return
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_EXTERNAL_DATABASE)) return
         viewModelScope.launch(Dispatchers.IO) {
             val error = runCatching {
                 app.container.externalSqliteSources.unlockSource(id, passphrase)
@@ -782,13 +782,20 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
 
     fun updateSheetMapping(updated: SheetColumnMapping) {
         val current = _sheetState.value
-        _sheetState.value = current.copy(
-            mappings = current.mappings.map {
-                if (it.sheetOrTableName == updated.sheetOrTableName) updated else it
-            },
-            previewSummary = null,
-            reimportDiff = null
-        )
+        val source = current.sheets.firstOrNull { it.name == updated.sheetOrTableName }
+        val templateKey = source?.let {
+            com.example.domain.importer.SpreadsheetTemplateIdentity.key(it.headers, it.hasHeaderRow)
+        }
+        val mappings = current.mappings.map { mapping ->
+            val target = current.sheets.firstOrNull { it.name == mapping.sheetOrTableName }
+            val sameTemplate = templateKey != null && target != null &&
+                com.example.domain.importer.SpreadsheetTemplateIdentity.key(target.headers, target.hasHeaderRow) == templateKey
+            if (mapping.sheetOrTableName == updated.sheetOrTableName || sameTemplate) {
+                mapping.copy(include = updated.include, hasHeaderRow = updated.hasHeaderRow,
+                    nameColumnIndex = updated.nameColumnIndex, phoneColumnIndices = updated.phoneColumnIndices)
+            } else mapping
+        }
+        _sheetState.value = current.copy(mappings = mappings, previewSummary = null, reimportDiff = null)
     }
 
     fun generateSpreadsheetPreview() {
@@ -962,6 +969,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun cancelActiveImport() {
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_DATA)) return
         val spreadsheetWorkId = activeSpreadsheetWorkId
         if (spreadsheetWorkId != null) {
             workManager.cancelWorkById(spreadsheetWorkId)
@@ -1000,6 +1008,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     // ==================== SQLITE DATABASE IMPORT ====================
 
     fun loadDatabaseUri(uri: Uri, passphrase: String? = null) {
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_EXTERNAL_DATABASE)) return
         viewModelScope.launch(Dispatchers.IO) {
             val activeWork = runCatching {
                 workManager.getWorkInfosForUniqueWork(ImportWorker.SQLITE_UNIQUE_WORK_NAME).get()
@@ -1064,6 +1073,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun inspectTempDatabaseWithPassphrase(passphrase: String) {
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_EXTERNAL_DATABASE)) return
         activeDbPassphrase = passphrase
         val current = _dbState.value
         val path = current.tempFilePath ?: return
@@ -1098,7 +1108,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
      * query planner supports their join mapping.
      */
     fun registerExternalSqliteSource(rememberPassphraseForBackground: Boolean = false) {
-        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_DATA)) return
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_EXTERNAL_DATABASE)) return
         val state = _dbState.value
         val config = state.mappingConfig
         val source = activeDbSource
@@ -1182,6 +1192,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun generateDatabasePreview(passphrase: String? = null) {
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_DATA)) return
         val d = _dbState.value
         val path = d.tempFilePath ?: return
         val config = d.mappingConfig ?: return
@@ -1279,6 +1290,9 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
 
     fun resetDatabaseImport() {
         if (activeSqliteWorkId != null) {
+            // Linking a separate external source is allowed for the standard role, but
+            // cancelling an in-progress import worker remains an owner-only operation.
+            if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_DATA)) return
             cancelActiveImport()
             return
         }

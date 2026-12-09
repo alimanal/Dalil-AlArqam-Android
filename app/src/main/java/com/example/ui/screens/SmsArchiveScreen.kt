@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.data.db.dao.SmsArchiveOverview
 import com.example.data.db.dao.SmsConversationSummary
+import com.example.data.db.dao.SmsMessageSearchHit
 import com.example.data.db.entity.SmsArchiveFileEntity
 import com.example.data.db.entity.SmsMessageEntity
 import com.example.ui.viewmodel.SmsArchiveImportPreview
@@ -61,7 +62,11 @@ fun SmsArchiveScreen(
     onOpenConversation: (String) -> Unit,
     onLoadMoreMessages: () -> Unit,
     onCloseConversation: () -> Unit,
-    onBackToArchives: () -> Unit
+    onBackToArchives: () -> Unit,
+    onSearchMessagesAcrossArchives: (String) -> Unit = {},
+    onOpenMessageSearchConversation: (SmsMessageSearchHit) -> Unit = {},
+    onLoadMoreMessageSearchMessages: () -> Unit = {},
+    onCloseMessageSearchConversation: () -> Unit = {}
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
     var archiveName by remember { mutableStateOf("") }
@@ -74,7 +79,7 @@ fun SmsArchiveScreen(
             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            item {
+            item(key = "sms_archive_header") {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -106,8 +111,12 @@ fun SmsArchiveScreen(
                 }
             }
 
-            state.errorMessage?.let { message -> item { NoticeCard(message, true) } }
-            state.infoMessage?.let { message -> item { NoticeCard(message, false) } }
+            state.errorMessage?.let { message ->
+                item(key = "sms_archive_error") { NoticeCard(message, true) }
+            }
+            state.infoMessage?.let { message ->
+                item(key = "sms_archive_info") { NoticeCard(message, false) }
+            }
 
             if (state.isInspectingFile || state.isImporting) {
                 item {
@@ -132,21 +141,83 @@ fun SmsArchiveScreen(
                 }
             }
 
-            if (state.selectedArchiveId == null) {
-                item { SectionHeading("أرشيفات الهواتف", "كل أرشيف مستقل ولا تُدمج رسائله مع أرشيف آخر.") }
-                if (state.archives.isEmpty()) {
-                    item {
-                        EmptyArchiveCard(
-                            "لا توجد أرشيفات بعد",
-                            if (isOwner) "أنشئ أرشيفاً باسم الهاتف ثم أضف ملفات Excel الخاصة به." else "لم يشارك المالك أي أرشيف رسائل بعد."
+            if (isOwner && state.selectedMessageSearchHit != null) {
+                val searchHit = state.selectedMessageSearchHit
+                item {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onCloseMessageSearchConversation) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "العودة إلى نتائج البحث")
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(searchHit.archiveName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            Text(
+                                searchHit.peerNameRaw.ifBlank { searchHit.senderRaw + " ↔ " + searchHit.receiverRaw },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Text("المحادثة الكاملة من أرشيف الرسائل", style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 8.dp, top = 4.dp))
+                }
+                items(state.messages, key = { it.id }) { message ->
+                    SmsMessageBubble(message, searchHit.senderNormalized)
+                }
+                if (state.isLoadingMoreMessages) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                if (state.hasMoreMessages && !state.isLoadingMoreMessages) item {
+                    TextButton(onClick = onLoadMoreMessageSearchMessages, modifier = Modifier.fillMaxWidth()) {
+                        Text("تحميل رسائل أقدم")
+                    }
+                }
+            } else if (state.selectedArchiveId == null) {
+                if (isOwner) {
+                    item(key = "sms_archive_text_search_item") {
+                        OutlinedTextField(
+                            value = state.messageSearchQuery,
+                            onValueChange = onSearchMessagesAcrossArchives,
+                            modifier = Modifier.fillMaxWidth().testTag("sms_archive_text_search"),
+                            label = { Text("بحث في جميع أرشيفات الرسائل") },
+                            placeholder = { Text("ابحث عن نص أو جملة في محتوى الرسائل") },
+                            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                            singleLine = true
                         )
                     }
                 }
-                items(state.archives, key = { it.id }) { archive ->
-                    ArchiveCard(archive, isOwner, { onSelectArchive(archive.id) }, { onDeleteArchive(archive.id) }, {
-                        renameArchiveId = archive.id
-                        renameArchiveName = archive.name
-                    })
+                if (isOwner && state.messageSearchQuery.trim().length >= 2) {
+                    item(key = "sms_archive_text_search_results_header") {
+                        SectionHeading(
+                            "نتائج البحث في الرسائل",
+                            if (state.isSearchingMessageText) {
+                                "جارٍ البحث في جميع الأرشيفات..."
+                            } else {
+                                "عدد النتائج المعروضة: ${state.messageSearchResults.size}. تظهر الأحدث أولاً."
+                            }
+                        )
+                        if (state.isSearchingMessageText) {
+                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                        } else if (state.messageSearchResults.isEmpty()) {
+                            EmptyArchiveCard("لا توجد نتائج مطابقة", "جرّب جزءاً آخر من النص أو عبارة موجودة داخل الرسالة.")
+                        }
+                    }
+                    items(state.messageSearchResults, key = { it.messageId }) { hit ->
+                        SmsMessageSearchResultCard(hit) { onOpenMessageSearchConversation(hit) }
+                    }
+                } else {
+                    item { SectionHeading("أرشيفات الهواتف", "كل أرشيف مستقل ولا تُدمج رسائله مع أرشيف آخر.") }
+                    if (state.archives.isEmpty()) {
+                        item {
+                            EmptyArchiveCard(
+                                "لا توجد أرشيفات بعد",
+                                if (isOwner) "أنشئ أرشيفاً باسم الهاتف ثم أضف ملفات Excel الخاصة به." else "لم يشارك المالك أي أرشيف رسائل بعد."
+                            )
+                        }
+                    }
+                    items(state.archives, key = { it.id }) { archive ->
+                        ArchiveCard(archive, isOwner, { onSelectArchive(archive.id) }, { onDeleteArchive(archive.id) }, {
+                            renameArchiveId = archive.id
+                            renameArchiveName = archive.name
+                        })
+                    }
                 }
             } else {
                 item {
@@ -201,6 +272,7 @@ fun SmsArchiveScreen(
                     item {
                         ImportPreviewCard(
                             preview = preview,
+                            queuedFileCount = state.queuedPreviews.size + 1,
                             excludeKnownCarriers = state.excludeKnownCarriers,
                             excludeAdvertisements = state.excludeAdvertisements,
                             allowedSendersText = state.allowedSendersText,
@@ -368,6 +440,7 @@ private fun ArchiveFileRow(file: SmsArchiveFileEntity) {
 @Composable
 private fun ImportPreviewCard(
     preview: SmsArchiveImportPreview,
+    queuedFileCount: Int,
     excludeKnownCarriers: Boolean,
     excludeAdvertisements: Boolean,
     allowedSendersText: String,
@@ -382,6 +455,14 @@ private fun ImportPreviewCard(
     onStartImport: () -> Unit,
     enabled: Boolean
 ) {
+    val sheetGroups = remember(preview.sheets) {
+        preview.sheets.groupBy { sheet ->
+            if (!sheet.hasHeaderRow || sheet.headers.isEmpty()) "individual:${sheet.sheetName}"
+            else sheet.headers.joinToString("|") {
+                com.example.domain.normalization.ArabicNormalizer.normalize(it).replace(" ", "").trim()
+            }
+        }.values.map { group -> group.first() to group.size }
+    }
     Card(
         Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
@@ -390,8 +471,23 @@ private fun ImportPreviewCard(
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("مراجعة ملف الاستيراد", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Text(preview.fileName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (queuedFileCount > 1) {
+                Text(
+                    "معاينة دفعة تضم $queuedFileCount ملفات. تُطبّق تعديلات الأعمدة على كل الملفات ذات الرؤوس المطابقة، وتُعالج بقية الملفات المكتشفة تلقائياً بالتتابع.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
             OutlinedTextField(value = preview.ownerName.orEmpty(), onValueChange = { onOwnerIdentityChange(it, preview.ownerPhone.orEmpty()) }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("اسم صاحب الهاتف (اختياري)") })
-            OutlinedTextField(value = preview.ownerPhone.orEmpty(), onValueChange = { onOwnerIdentityChange(preview.ownerName.orEmpty(), it) }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("رقم الهاتف المفرغ — مطلوب لهذا القالب") }, supportingText = { Text("لا يُستنتج الرقم من التاريخ أو أرقام الرسائل.") })
+            val ownerPhoneRequired = preview.sheets.any { it.include && it.requiresOwnerPhone }
+            OutlinedTextField(
+                value = preview.ownerPhone.orEmpty(),
+                onValueChange = { onOwnerIdentityChange(preview.ownerName.orEmpty(), it) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text(if (ownerPhoneRequired) "رقم صاحب الهاتف — مطلوب لتحديد اتجاه الرسائل" else "رقم صاحب الهاتف (اختياري)") },
+                supportingText = { Text("يُستخرج من اسم الملف متى أمكن، ولا يُستنتج من التاريخ أو نص الرسائل أو رقم مركز الرسائل SMSC.") }
+            )
             Text("تنقية الرسائل", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = excludeKnownCarriers, onCheckedChange = onExcludeCarriersChange)
@@ -426,14 +522,16 @@ private fun ImportPreviewCard(
                 maxLines = 3
             )
             Divider()
-            preview.sheets.forEach { sheet ->
+            sheetGroups.forEach { (sheet, matchingCount) ->
                 Divider()
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = sheet.include, onCheckedChange = { onIncludeSheet(sheet.sheetName, it) })
                     Column(Modifier.weight(1f)) {
                         Text(sheet.sheetName, fontWeight = FontWeight.SemiBold)
                         Text(
-                            sheet.headers.size.toString() + " أعمدة • " + if (sheet.hasHeaderRow) "صف عناوين مكتشف" else "دون صف عناوين",
+                            sheet.headers.size.toString() + " أعمدة • " +
+                                (if (sheet.hasHeaderRow) "صف عناوين مكتشف" else "دون صف عناوين") +
+                                if (matchingCount > 1) " • يطبق على $matchingCount أوراق متطابقة" else "",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -465,7 +563,7 @@ private fun ImportPreviewCard(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         ColumnIndexField("الاتجاه", sheet.directionColumn, sheet.headers.size, true) { onUpdateColumn(sheet.sheetName, SmsColumnRole.DIRECTION, it) }
-                        ColumnIndexField("اسم الطرف", sheet.peerNameColumn, sheet.headers.size, true) { onUpdateColumn(sheet.sheetName, SmsColumnRole.PEER_NAME, it) }
+
                     }
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
@@ -517,6 +615,34 @@ private fun ColumnIndexField(
         placeholder = { Text(if (optional) "اختياري" else "رقم العمود") },
         singleLine = true
     )
+}
+
+@Composable
+private fun SmsMessageSearchResultCard(hit: SmsMessageSearchHit, onClick: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.AutoMirrored.Filled.Message, null, tint = MaterialTheme.colorScheme.primary)
+                Text(hit.archiveName, Modifier.weight(1f).padding(horizontal = 9.dp),
+                    style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                Text(formatSmsDate(hit.timestampMs), style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Text(
+                hit.peerNameRaw.ifBlank { hit.senderRaw + " ↔ " + hit.receiverRaw },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(hit.body, style = MaterialTheme.typography.bodyMedium, maxLines = 3)
+            Text("فتح المحادثة", style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary, modifier = Modifier.align(Alignment.End))
+        }
+    }
 }
 
 @Composable

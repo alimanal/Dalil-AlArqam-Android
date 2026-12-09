@@ -101,7 +101,8 @@ object SpreadsheetImporter {
                             rows = detected.dataRows,
                             hasHeaderRow = detected.hasHeaderRow,
                             detectedNameColumn = detected.detectedNameColumn,
-                            detectedPhoneColumns = detected.detectedPhoneColumns
+                            detectedPhoneColumns = detected.detectedPhoneColumns,
+                            firstDataRowNumber = detected.firstDataRowNumber
                         )
                     )
                 }
@@ -391,7 +392,8 @@ object SpreadsheetImporter {
                             rows = detected.dataRows,
                             hasHeaderRow = detected.hasHeaderRow,
                             detectedNameColumn = detected.detectedNameColumn,
-                            detectedPhoneColumns = detected.detectedPhoneColumns
+                            detectedPhoneColumns = detected.detectedPhoneColumns,
+                            firstDataRowNumber = detected.firstDataRowNumber
                         )
                     )
                 }
@@ -449,7 +451,8 @@ object SpreadsheetImporter {
                                         rows = detected.dataRows,
                                         hasHeaderRow = detected.hasHeaderRow,
                                         detectedNameColumn = detected.detectedNameColumn,
-                                        detectedPhoneColumns = detected.detectedPhoneColumns
+                                        detectedPhoneColumns = detected.detectedPhoneColumns,
+                                        firstDataRowNumber = detected.firstDataRowNumber
                                     )
                                 )
                             }
@@ -483,7 +486,8 @@ object SpreadsheetImporter {
                 rows = detected.dataRows,
                 hasHeaderRow = detected.hasHeaderRow,
                 detectedNameColumn = detected.detectedNameColumn,
-                detectedPhoneColumns = detected.detectedPhoneColumns
+                detectedPhoneColumns = detected.detectedPhoneColumns,
+                firstDataRowNumber = detected.firstDataRowNumber
             )
         )
     }
@@ -666,7 +670,8 @@ object SpreadsheetImporter {
                 rows = rows,
                 hasHeaderRow = true,
                 detectedNameColumn = 0,
-                detectedPhoneColumns = (1..maxPhones).toList()
+                detectedPhoneColumns = (1..maxPhones).toList(),
+                firstDataRowNumber = 1
             )
         )
     }

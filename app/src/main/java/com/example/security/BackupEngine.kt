@@ -7,8 +7,17 @@ import com.example.data.db.DaleelDatabase
 import com.example.data.db.entity.CategoryEntity
 import com.example.data.db.entity.DirectoryEntryEntity
 import com.example.data.db.entity.ExternalSqliteSourceEntity
+import com.example.data.db.entity.ExternalSqliteMappingEntity
 import com.example.data.db.entity.ExceptionNumberEntity
 import com.example.data.db.entity.ImportSourceEntity
+import com.example.data.db.entity.InternalDirectoryPhoneEntity
+import com.example.data.db.entity.InternalDirectoryNameEntity
+import com.example.data.db.entity.InternalDirectoryNameOnlyEntity
+import com.example.data.db.entity.InternalDirectoryOriginEntity
+import com.example.data.db.entity.InternalDirectoryPhoneOriginEntity
+import com.example.data.db.entity.SmsArchiveEntity
+import com.example.data.db.entity.SmsArchiveFileEntity
+import com.example.data.db.entity.SmsMessageEntity
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.Serializable
@@ -27,6 +36,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.io.IOException
 import java.io.InputStreamReader
 import java.io.OutputStream
 import java.io.OutputStreamWriter
@@ -52,7 +62,17 @@ data class BackupManifest(
     val exceptionsCount: Long,
     val payloadSha256Hex: String,
     val externalSqliteSourcesCount: Long = 0L,
-    val externalSqliteBytes: Long = 0L
+    val externalSqliteMappingsCount: Long = 0L,
+    val externalSqliteBytes: Long = 0L,
+    val compactPhonesCount: Long = 0L,
+    val compactNamesCount: Long = 0L,
+    val compactNameOnlyCount: Long = 0L,
+    val compactOriginsCount: Long = 0L,
+    val compactPhoneOriginsCount: Long = 0L,
+    val backupType: String = "DIRECTORY",
+    val smsArchivesCount: Long = 0L,
+    val smsArchiveFilesCount: Long = 0L,
+    val smsMessagesCount: Long = 0L
 )
 
 @Serializable
@@ -150,6 +170,25 @@ data class BackupExternalSqliteSourceDto(
 )
 
 @Serializable
+data class BackupExternalSqliteMappingDto(
+    val id: Long,
+    val sourceId: Long,
+    val mappingKey: String,
+    val joinMode: String,
+    val namesTable: String,
+    val nameColumn: String,
+    val namesJoinKeyColumn: String?,
+    val phonesTable: String?,
+    val phoneColumnsJson: String,
+    val phonesJoinKeyColumn: String?,
+    val bridgeTable: String?,
+    val bridgeToNamesColumn: String?,
+    val bridgeToPhonesColumn: String?,
+    val enabled: Boolean,
+    val createdAt: Long
+)
+
+@Serializable
 data class BackupExternalSqliteChunkDto(
     val sourceId: Long,
     val chunkIndex: Long,
@@ -160,6 +199,24 @@ data class StagedExternalSqliteSource(
     val metadata: BackupExternalSqliteSourceDto,
     val file: File
 )
+
+@Serializable
+data class BackupCompactPhoneDto(val phoneKey: String, val rawPhone: String, val nationalDigits: String, val countryCode: String, val isValid: Boolean, val createdAt: Long)
+@Serializable
+data class BackupCompactNameDto(val id: Long, val phoneKey: String, val rawName: String, val normalizedName: String, val condensedName: String)
+@Serializable
+data class BackupCompactNameOnlyDto(val id: Long, val sourceId: Long, val rawName: String, val normalizedName: String, val condensedName: String)
+@Serializable
+data class BackupCompactOriginDto(val sourceId: Long, val nameId: Long)
+@Serializable
+data class BackupCompactPhoneOriginDto(val sourceId: Long, val phoneKey: String, val rawPhone: String)
+
+@Serializable
+data class BackupSmsArchiveDto(val id: Long, val name: String, val folderUri: String?, val ownerName: String?, val ownerPhone: String?, val createdAt: Long, val updatedAt: Long)
+@Serializable
+data class BackupSmsArchiveFileDto(val id: Long, val archiveId: Long, val fileName: String, val contentHash: String, val importedAt: Long, val totalRows: Long, val importedRows: Long, val excludedRows: Long, val invalidRows: Long, val reviewRows: Long, val status: String)
+@Serializable
+data class BackupSmsMessageDto(val id: Long, val archiveId: Long, val sourceFileId: Long, val sheetName: String, val rowNumber: Long, val senderRaw: String, val receiverRaw: String, val senderNormalized: String, val receiverNormalized: String, val body: String, val timestampMs: Long, val importDecision: String, val decisionReason: String, val importedAt: Long, val peerNameRaw: String)
 
 @Serializable
 data class BackupPayload(
@@ -179,6 +236,109 @@ data class BackupPreviewResult(
     /** Exact-byte SQLite source files extracted into private staging during verification. */
     val stagedExternalSqliteSources: List<StagedExternalSqliteSource> = emptyList()
 )
+
+/**
+ * Frames ciphertext into bounded chunks. close() writes a zero-length terminator
+ * but deliberately does not close the enclosing backup document stream.
+ */
+private class ChunkedBackupOutputStream(
+    private val destination: DataOutputStream,
+    private val maxChunkBytes: Int
+) : OutputStream() {
+    private val buffer = ByteArray(maxChunkBytes)
+    private var bufferedBytes = 0
+    private var closed = false
+
+    private fun flushChunk() {
+        if (bufferedBytes == 0) return
+        destination.writeInt(bufferedBytes)
+        destination.write(buffer, 0, bufferedBytes)
+        bufferedBytes = 0
+    }
+
+    override fun write(value: Int) {
+        if (closed) throw IOException("Chunked backup payload is closed")
+        if (bufferedBytes == buffer.size) flushChunk()
+        buffer[bufferedBytes++] = value.toByte()
+    }
+
+    override fun write(bytes: ByteArray, offset: Int, length: Int) {
+        if (closed) throw IOException("Chunked backup payload is closed")
+        if (offset < 0 || length < 0 || offset > bytes.size - length) {
+            throw IndexOutOfBoundsException()
+        }
+        var sourceOffset = offset
+        var remaining = length
+        while (remaining > 0) {
+            if (bufferedBytes == buffer.size) flushChunk()
+            val copyLength = minOf(remaining, buffer.size - bufferedBytes)
+            bytes.copyInto(buffer, bufferedBytes, sourceOffset, sourceOffset + copyLength)
+            bufferedBytes += copyLength
+            sourceOffset += copyLength
+            remaining -= copyLength
+        }
+    }
+
+    override fun flush() {
+        if (closed) throw IOException("Chunked backup payload is closed")
+        flushChunk()
+        destination.flush()
+    }
+
+    override fun close() {
+        if (closed) return
+        flushChunk()
+        destination.writeInt(0)
+        destination.flush()
+        closed = true
+    }
+}
+
+/** Reads V6 ciphertext chunks and stops before the trailing encrypted manifest. */
+private class ChunkedBackupInputStream(
+    private val source: DataInputStream,
+    private val maxChunkBytes: Int
+) : InputStream() {
+    private var remainingInChunk = 0
+    private var finished = false
+    private val singleByte = ByteArray(1)
+
+    override fun read(): Int {
+        val count = read(singleByte, 0, 1)
+        return if (count < 0) -1 else (singleByte[0].toInt() and 0xff)
+    }
+
+    override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+        if (offset < 0 || length < 0 || offset > bytes.size - length) {
+            throw IndexOutOfBoundsException()
+        }
+        if (length == 0) return 0
+        if (finished) return -1
+        if (remainingInChunk == 0) {
+            val nextLength = try {
+                source.readInt()
+            } catch (error: IOException) {
+                throw IOException("انتهت حمولة النسخة قبل علامة الإنهاء", error)
+            }
+            if (nextLength == 0) {
+                finished = true
+                return -1
+            }
+            if (nextLength !in 1..maxChunkBytes) {
+                throw IOException("حجم مقطع مشفر غير صالح في النسخة الاحتياطية")
+            }
+            remainingInChunk = nextLength
+        }
+        val count = minOf(length, remainingInChunk)
+        source.readFully(bytes, offset, count)
+        remainingInChunk -= count
+        return count
+    }
+
+    override fun close() {
+        // The manifest footer is read from the same DataInputStream afterward.
+    }
+}
 
 class BackupEngine(
     private val database: DaleelDatabase,
@@ -212,8 +372,9 @@ class BackupEngine(
         onProgress: (Long, Long) -> Unit = { _, _ -> }
     ): BackupManifest {
         requireBackupExportPermission()
-        cleanupStaleBackupTemps()
-        val encryptedPayloadFile = createTempBackupFile(".payload.enc")
+        // A worker killed by Android may leave an unfinished encrypted payload behind.
+        // A new unique export owns this staging slot, so discard orphaned export payloads first.
+        cleanupStaleBackupTemps(removeAbandonedExportPayloads = true)
         val salt = ByteArray(32).also(rng::nextBytes)
         val (manifestKey, payloadKey) = deriveBackupKeys(ownerPin, recoveryKey, salt)
         val payloadIv = ByteArray(GCM_IV_BYTES).also(rng::nextBytes)
@@ -240,29 +401,54 @@ class BackupEngine(
                 )
             }
             val externalSources = database.externalSqliteSourceDao().getAll()
+            val externalMappingsBySource = externalSources.associate { source ->
+                source.id to database.externalSqliteMappingDao().getForSource(source.id).map { it.toBackupDto() }
+            }
+            val totalExternalMappings = externalMappingsBySource.values.sumOf { it.size.toLong() }
             val totalExternalBytes = externalSources.fold(0L) { total, source ->
                 Math.addExact(total, source.fileSizeBytes)
             }
             val maxEntryId = database.directoryDao().getMaxEntryIdSync()
             val totalEntries = database.directoryDao().getTotalEntriesCountSync()
-            val totalProgressUnits = Math.addExact(totalEntries, totalExternalBytes)
+            val compactDao = database.internalDirectoryDao()
+            val compactPhonesTotal = compactDao.countPhones()
+            val compactNamesTotal = compactDao.countNames()
+            val compactNameOnlyTotal = compactDao.countNameOnly()
+            val compactOriginsTotal = compactDao.countOrigins()
+            val compactPhoneOriginsTotal = compactDao.countPhoneOrigins()
+            val compactTotal = compactPhonesTotal + compactNamesTotal + compactNameOnlyTotal +
+                compactOriginsTotal + compactPhoneOriginsTotal
+            val totalProgressUnits = Math.addExact(
+                Math.addExact(Math.addExact(totalEntries, totalExternalBytes), compactTotal),
+                totalExternalMappings
+            )
             var entriesCount = 0L
             var externalBytesWritten = 0L
+            var externalMappingsWritten = 0L
+            var compactPhonesWritten = 0L
+            var compactNamesWritten = 0L
+            var compactNameOnlyWritten = 0L
+            var compactOriginsWritten = 0L
+            var compactPhoneOriginsWritten = 0L
+            var lastProgressReported = 0L
+            // WorkManager progress updates are persisted. Throttle them so copying a
+            // multi-gigabyte SQLite file does not enqueue one database write per 32 KiB chunk.
+            val progressReportInterval = maxOf(1L, totalProgressUnits / 200L)
+            fun reportProgress(force: Boolean = false) {
+                val done = entriesCount + externalBytesWritten + externalMappingsWritten +
+                    compactPhonesWritten + compactNamesWritten + compactNameOnlyWritten +
+                    compactOriginsWritten + compactPhoneOriginsWritten
+                if (force || done == totalProgressUnits || done - lastProgressReported >= progressReportInterval) {
+                    onProgress(done, totalProgressUnits)
+                    lastProgressReported = done
+                }
+            }
             onProgress(0L, totalProgressUnits)
             val digest = MessageDigest.getInstance("SHA-256")
-            val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
-                init(
-                    Cipher.ENCRYPT_MODE,
-                    SecretKeySpec(payloadKey, "AES"),
-                    GCMParameterSpec(GCM_TAG_BITS, payloadIv)
-                )
-            }
-
-            FileOutputStream(encryptedPayloadFile).use { fileOutput ->
-                val cipherOutput = CipherOutputStream(BufferedOutputStream(fileOutput, IO_BUFFER_SIZE), cipher)
-                val digestOutput = DigestOutputStream(cipherOutput, digest)
-                val gzipOutput = GZIPOutputStream(digestOutput, IO_BUFFER_SIZE)
-                BufferedWriter(OutputStreamWriter(gzipOutput, Charsets.UTF_8), IO_BUFFER_SIZE).use { writer ->
+            val (dataOutput, writer) = openChunkedPayloadWriter(
+                outputStream, salt, payloadIv, payloadKey, digest
+            )
+            writer.use { writer ->
                     sources.forEach { writeRecord(writer, RECORD_SOURCE, json.encodeToString(it)) }
                     categories.forEach { writeRecord(writer, RECORD_CATEGORY, json.encodeToString(it)) }
                     exceptions.forEach { writeRecord(writer, RECORD_EXCEPTION, json.encodeToString(it)) }
@@ -300,7 +486,7 @@ class BackupEngine(
                                 )
                                 copiedBytes += count
                                 externalBytesWritten += count
-                                onProgress(entriesCount + externalBytesWritten, totalProgressUnits)
+                                reportProgress()
                             }
                         }
                         check(copiedBytes == source.fileSizeBytes) {
@@ -309,9 +495,95 @@ class BackupEngine(
                         check(digestForSource.digest().toHex().equals(source.contentHash, ignoreCase = true)) {
                             "بصمة قاعدة SQLite الخارجية لا تطابق محتوى الملف: ${source.displayName}"
                         }
+                        externalMappingsBySource[source.id].orEmpty().forEach { mapping ->
+                            writeRecord(writer, RECORD_EXTERNAL_MAPPING, json.encodeToString(mapping))
+                            externalMappingsWritten++
+                        }
+                        reportProgress()
+                    }
+                    check(externalMappingsWritten == totalExternalMappings) {
+                        "لم تُحفظ جميع إعدادات ربط قواعد SQLite الخارجية."
                     }
                     check(externalBytesWritten == totalExternalBytes) {
                         "لم تُقرأ جميع بايتات قواعد SQLite الخارجية أثناء إنشاء النسخة."
+                    }
+
+                    var afterPhoneKey = ""
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val page = compactDao.exportPhonesAfter(afterPhoneKey, BACKUP_ENTRY_BATCH_SIZE)
+                        if (page.isEmpty()) break
+                        page.forEach { item ->
+                            writeRecord(writer, RECORD_COMPACT_PHONE, json.encodeToString(item.toBackupDto()))
+                            afterPhoneKey = item.phoneKey
+                            compactPhonesWritten++
+                        }
+                        reportProgress()
+                        requireBackupExportPermission()
+                    }
+                    var afterNameId = 0L
+                    while (true) {
+                        val page = compactDao.exportNamesAfter(afterNameId, BACKUP_ENTRY_BATCH_SIZE)
+                        if (page.isEmpty()) break
+                        page.forEach { item ->
+                            writeRecord(writer, RECORD_COMPACT_NAME, json.encodeToString(item.toBackupDto()))
+                            afterNameId = item.id
+                            compactNamesWritten++
+                        }
+                        reportProgress()
+                        requireBackupExportPermission()
+                    }
+                    var afterNameOnlyId = 0L
+                    while (true) {
+                        val page = compactDao.exportNameOnlyAfter(afterNameOnlyId, BACKUP_ENTRY_BATCH_SIZE)
+                        if (page.isEmpty()) break
+                        page.forEach { item ->
+                            writeRecord(writer, RECORD_COMPACT_NAME_ONLY, json.encodeToString(item.toBackupDto()))
+                            afterNameOnlyId = item.id
+                            compactNameOnlyWritten++
+                        }
+                        reportProgress()
+                        requireBackupExportPermission()
+                    }
+                    var afterOriginSourceId = 0L
+                    var afterOriginNameId = 0L
+                    while (true) {
+                        val page = compactDao.exportOriginsAfter(afterOriginSourceId, afterOriginNameId, BACKUP_ENTRY_BATCH_SIZE)
+                        if (page.isEmpty()) break
+                        page.forEach { item ->
+                            writeRecord(writer, RECORD_COMPACT_ORIGIN, json.encodeToString(item.toBackupDto()))
+                            afterOriginSourceId = item.sourceId
+                            afterOriginNameId = item.nameId
+                            compactOriginsWritten++
+                        }
+                        reportProgress()
+                        requireBackupExportPermission()
+                    }
+                    var afterPhoneOriginSourceId = 0L
+                    var afterPhoneOriginKey = ""
+                    var afterPhoneOriginRaw = ""
+                    while (true) {
+                        val page = compactDao.exportPhoneOriginsAfter(
+                            afterPhoneOriginSourceId, afterPhoneOriginKey, afterPhoneOriginRaw, BACKUP_ENTRY_BATCH_SIZE
+                        )
+                        if (page.isEmpty()) break
+                        page.forEach { item ->
+                            writeRecord(writer, RECORD_COMPACT_PHONE_ORIGIN, json.encodeToString(item.toBackupDto()))
+                            afterPhoneOriginSourceId = item.sourceId
+                            afterPhoneOriginKey = item.phoneKey
+                            afterPhoneOriginRaw = item.rawPhone
+                            compactPhoneOriginsWritten++
+                        }
+                        reportProgress()
+                        requireBackupExportPermission()
+                    }
+
+                    check(compactPhonesWritten == compactPhonesTotal &&
+                        compactNamesWritten == compactNamesTotal &&
+                        compactNameOnlyWritten == compactNameOnlyTotal &&
+                        compactOriginsWritten == compactOriginsTotal &&
+                        compactPhoneOriginsWritten == compactPhoneOriginsTotal) {
+                        "تغيرت بيانات الدليل أثناء النسخ الاحتياطي؛ أعد المحاولة لضمان نسخة متسقة"
                     }
 
                     var afterId = 0L
@@ -327,12 +599,19 @@ class BackupEngine(
                             entriesCount++
                             afterId = entry.id
                         }
-                        onProgress(entriesCount + externalBytesWritten, totalProgressUnits)
+                        reportProgress()
                         requireBackupExportPermission()
                     }
-                }
+                    check(
+                        entriesCount == totalEntries &&
+                            database.directoryDao().getTotalEntriesCountSync() == totalEntries &&
+                            database.directoryDao().getMaxEntryIdSync() == maxEntryId
+                    ) {
+                        "تغيرت السجلات أثناء النسخ الاحتياطي؛ أُلغيت العملية لمنع إنشاء نسخة غير مكتملة"
+                    }
             }
 
+            reportProgress(force = true)
             val manifest = BackupManifest(
                 formatVersion = FORMAT_VERSION,
                 createdAt = System.currentTimeMillis(),
@@ -342,23 +621,121 @@ class BackupEngine(
                 exceptionsCount = exceptions.size.toLong(),
                 payloadSha256Hex = digest.digest().toHex(),
                 externalSqliteSourcesCount = externalSources.size.toLong(),
-                externalSqliteBytes = externalBytesWritten
+                externalSqliteMappingsCount = externalMappingsWritten,
+                externalSqliteBytes = externalBytesWritten,
+                compactPhonesCount = compactPhonesWritten,
+                compactNamesCount = compactNamesWritten,
+                compactNameOnlyCount = compactNameOnlyWritten,
+                compactOriginsCount = compactOriginsWritten,
+                compactPhoneOriginsCount = compactPhoneOriginsWritten
             )
-            val encryptedManifest = SecurityManager.aesGcmEncrypt(
-                manifestKey, json.encodeToString(manifest).toByteArray(Charsets.UTF_8)
-            )
-            val dataOutput = DataOutputStream(outputStream)
-            dataOutput.write(MAGIC_HEADER)
-            dataOutput.writeByte(FORMAT_VERSION)
-            dataOutput.write(salt)
-            dataOutput.writeInt(encryptedManifest.size)
-            dataOutput.write(encryptedManifest)
-            dataOutput.write(payloadIv)
-            FileInputStream(encryptedPayloadFile).use { it.copyTo(dataOutput, IO_BUFFER_SIZE) }
-            dataOutput.flush()
+            writeManifestFooter(dataOutput, manifestKey, manifest)
             return manifest
         } finally {
-            encryptedPayloadFile.delete()
+            manifestKey.fill(0)
+            payloadKey.fill(0)
+        }
+    }
+
+    /** Creates a standalone encrypted backup containing only the app's imported SMS archives. */
+    suspend fun createEncryptedSmsArchiveBackup(
+        outputStream: OutputStream,
+        ownerPin: String,
+        recoveryKey: String,
+        onProgress: (Long, Long) -> Unit = { _, _ -> }
+    ): BackupManifest {
+        requireBackupExportPermission()
+        // Remove a payload orphaned by a process death before staging the next export.
+        cleanupStaleBackupTemps(removeAbandonedExportPayloads = true)
+        val dao = database.smsArchiveDao()
+        val archivesTotal = dao.countArchives()
+        val filesTotal = dao.countArchiveFiles()
+        val messagesTotal = dao.countAllMessages()
+        val total = archivesTotal + filesTotal + messagesTotal
+        val salt = ByteArray(32).also(rng::nextBytes)
+        val (manifestKey, payloadKey) = deriveBackupKeys(ownerPin, recoveryKey, salt)
+        val payloadIv = ByteArray(GCM_IV_BYTES).also(rng::nextBytes)
+        var archivesWritten = 0L
+        var filesWritten = 0L
+        var messagesWritten = 0L
+        var lastProgressReported = 0L
+        val progressReportInterval = maxOf(1L, total / 200L)
+        fun reportSmsProgress(force: Boolean = false) {
+            val done = archivesWritten + filesWritten + messagesWritten
+            if (force || done == total || done - lastProgressReported >= progressReportInterval) {
+                onProgress(done, total)
+                lastProgressReported = done
+            }
+        }
+        try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            val (dataOutput, writer) = openChunkedPayloadWriter(
+                outputStream, salt, payloadIv, payloadKey, digest
+            )
+            onProgress(0L, total)
+            writer.use { writer ->
+                    var afterId = 0L
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val page = dao.exportArchivesAfter(afterId, BACKUP_ENTRY_BATCH_SIZE)
+                        if (page.isEmpty()) break
+                        page.forEach { item ->
+                            writeRecord(writer, RECORD_SMS_ARCHIVE, json.encodeToString(item.toBackupDto()))
+                            afterId = item.id
+                            archivesWritten++
+                        }
+                        reportSmsProgress()
+                        requireBackupExportPermission()
+                    }
+                    afterId = 0L
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val page = dao.exportFilesAfter(afterId, BACKUP_ENTRY_BATCH_SIZE)
+                        if (page.isEmpty()) break
+                        page.forEach { item ->
+                            writeRecord(writer, RECORD_SMS_FILE, json.encodeToString(item.toBackupDto()))
+                            afterId = item.id
+                            filesWritten++
+                        }
+                        reportSmsProgress()
+                        requireBackupExportPermission()
+                    }
+                    afterId = 0L
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val page = dao.exportMessagesAfter(afterId, BACKUP_ENTRY_BATCH_SIZE)
+                        if (page.isEmpty()) break
+                        page.forEach { item ->
+                            writeRecord(writer, RECORD_SMS_MESSAGE, json.encodeToString(item.toBackupDto()))
+                            afterId = item.id
+                            messagesWritten++
+                        }
+                        reportSmsProgress()
+                        requireBackupExportPermission()
+                    }
+            }
+            check(archivesWritten == archivesTotal && filesWritten == filesTotal && messagesWritten == messagesTotal &&
+                dao.countArchives() == archivesTotal && dao.countArchiveFiles() == filesTotal &&
+                dao.countAllMessages() == messagesTotal) {
+                "تغيرت أرشيفات الرسائل أثناء إنشاء النسخة؛ أعد المحاولة لضمان نسخة مكتملة"
+            }
+            reportSmsProgress(force = true)
+            val manifest = BackupManifest(
+                formatVersion = FORMAT_VERSION,
+                createdAt = System.currentTimeMillis(),
+                sourcesCount = 0L,
+                entriesCount = 0L,
+                categoriesCount = 0L,
+                exceptionsCount = 0L,
+                payloadSha256Hex = digest.digest().toHex(),
+                backupType = BACKUP_TYPE_SMS,
+                smsArchivesCount = archivesWritten,
+                smsArchiveFilesCount = filesWritten,
+                smsMessagesCount = messagesWritten
+            )
+            writeManifestFooter(dataOutput, manifestKey, manifest)
+            return manifest
+        } finally {
             manifestKey.fill(0)
             payloadKey.fill(0)
         }
@@ -383,6 +760,15 @@ class BackupEngine(
             }
             val salt = ByteArray(32)
             dis.readFully(salt)
+            if (version == CHUNKED_FORMAT_VERSION) {
+                val (manifestKey, payloadKey) = deriveBackupKeys(ownerPin, recoveryKey, salt)
+                try {
+                    return inspectChunkedStreamingPayload(dis, manifestKey, payloadKey)
+                } finally {
+                    manifestKey.fill(0)
+                    payloadKey.fill(0)
+                }
+            }
             val encryptedManifestLength = dis.readInt()
             require(encryptedManifestLength in 16..MAX_MANIFEST_BYTES) { "ترويسة النسخة غير صالحة" }
             val encryptedManifest = ByteArray(encryptedManifestLength)
@@ -405,6 +791,72 @@ class BackupEngine(
             } else {
                 inspectStreamingPayload(dis, payloadKey, manifest)
             }
+        }
+    }
+
+    /**
+     * V6 stores the manifest after a length-framed encrypted payload. Export can
+     * therefore stream straight to the selected document without a second,
+     * archive-sized temporary copy on the phone.
+     */
+    private fun inspectChunkedStreamingPayload(
+        dis: DataInputStream,
+        manifestKey: ByteArray,
+        payloadKey: ByteArray
+    ): BackupPreviewResult {
+        val payloadIv = ByteArray(GCM_IV_BYTES)
+        dis.readFully(payloadIv)
+        val stagedFile = createTempBackupFile(".verified.enc")
+        var stagedKey: ByteArray? = null
+        try {
+            val decryptedStage = decryptPayloadToEncryptedStage(
+                input = ChunkedBackupInputStream(dis, IO_BUFFER_SIZE),
+                payloadKey = payloadKey,
+                payloadIv = payloadIv,
+                destination = stagedFile,
+                expectedHash = null
+            )
+            stagedKey = decryptedStage.first
+
+            val encryptedManifestLength = dis.readInt()
+            require(encryptedManifestLength in 16..MAX_MANIFEST_BYTES) {
+                "بيان النسخة الاحتياطية غير صالح أو غير مكتمل"
+            }
+            val encryptedManifest = ByteArray(encryptedManifestLength)
+            dis.readFully(encryptedManifest)
+            require(dis.readInt() == MANIFEST_FOOTER_MAGIC) {
+                "علامة نهاية النسخة الاحتياطية غير صحيحة؛ قد يكون الملف مبتوراً"
+            }
+            require(dis.read() == -1) { "توجد بيانات زائدة بعد نهاية النسخة الاحتياطية" }
+
+            val manifest = try {
+                val manifestJson = String(
+                    SecurityManager.aesGcmDecrypt(manifestKey, encryptedManifest),
+                    Charsets.UTF_8
+                )
+                json.decodeFromString<BackupManifest>(manifestJson)
+            } catch (_: Exception) {
+                throw SecurityException("فشل التحقق: رمز المالك أو مفتاح الاسترداد غير صحيح، أو بيان النسخة تالف")
+            }
+            require(manifest.formatVersion == CHUNKED_FORMAT_VERSION) {
+                "إصدار بيان النسخة لا يطابق تنسيق الملف"
+            }
+            require(decryptedStage.second.equals(manifest.payloadSha256Hex, ignoreCase = true)) {
+                "فشل التحقق من بصمة SHA-256 لبيانات النسخة الاحتياطية"
+            }
+
+            val stagedExternalSources = validateStreamingPayload(stagedFile, stagedKey, manifest)
+            return BackupPreviewResult(
+                manifest = manifest,
+                payload = BackupPayload(emptyList(), emptyList(), emptyList(), emptyList()),
+                stagedPayloadFile = stagedFile.absolutePath,
+                stagedPayloadKey = stagedKey,
+                stagedExternalSqliteSources = stagedExternalSources
+            )
+        } catch (error: Throwable) {
+            stagedKey?.fill(0)
+            stagedFile.delete()
+            throw error
         }
     }
 
@@ -443,10 +895,11 @@ class BackupEngine(
         val stagedFile = createTempBackupFile(".verified.enc")
         var stagedKey: ByteArray? = null
         try {
-            stagedKey = decryptPayloadToEncryptedStage(
+            val decryptedStage = decryptPayloadToEncryptedStage(
                 input = dis, payloadKey = payloadKey, payloadIv = payloadIv,
                 destination = stagedFile, expectedHash = manifest.payloadSha256Hex
             )
+            stagedKey = decryptedStage.first
             val stagedExternalSources = validateStreamingPayload(stagedFile, stagedKey, manifest)
             return BackupPreviewResult(
                 manifest = manifest,
@@ -473,8 +926,8 @@ class BackupEngine(
         payloadKey: ByteArray,
         payloadIv: ByteArray,
         destination: File,
-        expectedHash: String
-    ): ByteArray {
+        expectedHash: String?
+    ): Pair<ByteArray, String> {
         val sourceCipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
             init(Cipher.DECRYPT_MODE, SecretKeySpec(payloadKey, "AES"), GCMParameterSpec(GCM_TAG_BITS, payloadIv))
         }
@@ -510,12 +963,15 @@ class BackupEngine(
                     digest.update(finalCompressed)
                     stageOutput.write(finalCompressed)
                 }
-                require(digest.digest().toHex() == expectedHash) {
-                    "فشل التحقق من بصمة SHA-256 لبيانات النسخة"
+                val actualHash = digest.digest().toHex()
+                if (expectedHash != null) {
+                    require(actualHash.equals(expectedHash, ignoreCase = true)) {
+                        "فشل التحقق من بصمة SHA-256 لبيانات النسخة"
+                    }
                 }
                 stageOutput.close()
+                return stageKey to actualHash
             }
-            return stageKey
         } catch (error: Throwable) {
             stageKey.fill(0)
             destination.delete()
@@ -550,8 +1006,18 @@ class BackupEngine(
         var categories = 0L
         var entries = 0L
         var exceptions = 0L
+        var compactPhones = 0L
+        var compactNames = 0L
+        var compactNameOnly = 0L
+        var compactOrigins = 0L
+        var compactPhoneOrigins = 0L
+        var smsArchives = 0L
+        var smsFiles = 0L
+        var smsMessages = 0L
         var externalSourceCount = 0L
+        var externalMappingCount = 0L
         var externalBytes = 0L
+        val seenExternalMappingIds = HashSet<Long>()
         val stagedExternalSources = mutableListOf<StagedExternalSqliteSource>()
         val seenExternalIds = HashSet<Long>()
         var currentExternalMetadata: BackupExternalSqliteSourceDto? = null
@@ -599,7 +1065,7 @@ class BackupEngine(
                     val recordJson = line.substring(2)
                     when (line[0]) {
                         RECORD_EXTERNAL_SOURCE -> {
-                            require(manifest.formatVersion >= FORMAT_VERSION) {
+                            require(manifest.formatVersion >= EXTERNAL_SQLITE_FORMAT_VERSION) {
                                 "إصدار النسخة لا يدعم مرفقات SQLite الخارجية"
                             }
                             finishExternalSource()
@@ -621,7 +1087,7 @@ class BackupEngine(
                             externalSourceCount++
                         }
                         RECORD_EXTERNAL_CHUNK -> {
-                            require(manifest.formatVersion >= FORMAT_VERSION) {
+                            require(manifest.formatVersion >= EXTERNAL_SQLITE_FORMAT_VERSION) {
                                 "إصدار النسخة لا يدعم مرفقات SQLite الخارجية"
                             }
                             val metadata = currentExternalMetadata
@@ -646,10 +1112,30 @@ class BackupEngine(
                         else -> {
                             finishExternalSource()
                             when (line[0]) {
+                                RECORD_EXTERNAL_MAPPING -> {
+                                    require(manifest.formatVersion >= EXTERNAL_SQLITE_MAPPINGS_FORMAT_VERSION) {
+                                        "إصدار النسخة لا يدعم إعدادات ربط قواعد SQLite الخارجية"
+                                    }
+                                    val mapping = json.decodeFromString<BackupExternalSqliteMappingDto>(recordJson)
+                                    require(mapping.id > 0L && mapping.mappingKey.isNotBlank() &&
+                                        mapping.namesTable.isNotBlank() && mapping.nameColumn.isNotBlank() &&
+                                        seenExternalIds.contains(mapping.sourceId) && seenExternalMappingIds.add(mapping.id)) {
+                                        "إعداد ربط SQLite مكرر أو غير مكتمل أو يشير إلى مصدر غير موجود"
+                                    }
+                                    externalMappingCount++
+                                }
                                 RECORD_SOURCE -> { json.decodeFromString<BackupSourceDto>(recordJson); sources++ }
                                 RECORD_CATEGORY -> { json.decodeFromString<BackupCategoryDto>(recordJson); categories++ }
                                 RECORD_ENTRY -> { json.decodeFromString<BackupEntryDto>(recordJson); entries++ }
                                 RECORD_EXCEPTION -> { json.decodeFromString<BackupExceptionDto>(recordJson); exceptions++ }
+                                RECORD_COMPACT_PHONE -> { json.decodeFromString<BackupCompactPhoneDto>(recordJson); compactPhones++ }
+                                RECORD_COMPACT_NAME -> { json.decodeFromString<BackupCompactNameDto>(recordJson); compactNames++ }
+                                RECORD_COMPACT_NAME_ONLY -> { json.decodeFromString<BackupCompactNameOnlyDto>(recordJson); compactNameOnly++ }
+                                RECORD_COMPACT_ORIGIN -> { json.decodeFromString<BackupCompactOriginDto>(recordJson); compactOrigins++ }
+                                RECORD_COMPACT_PHONE_ORIGIN -> { json.decodeFromString<BackupCompactPhoneOriginDto>(recordJson); compactPhoneOrigins++ }
+                                RECORD_SMS_ARCHIVE -> { json.decodeFromString<BackupSmsArchiveDto>(recordJson); smsArchives++ }
+                                RECORD_SMS_FILE -> { json.decodeFromString<BackupSmsArchiveFileDto>(recordJson); smsFiles++ }
+                                RECORD_SMS_MESSAGE -> { json.decodeFromString<BackupSmsMessageDto>(recordJson); smsMessages++ }
                                 else -> throw IllegalArgumentException("نوع سجل غير معروف في النسخة الاحتياطية")
                             }
                         }
@@ -661,8 +1147,28 @@ class BackupEngine(
             require(categories == manifest.categoriesCount) { "عدد التصنيفات لا يطابق بيان النسخة" }
             require(entries == manifest.entriesCount) { "عدد السجلات لا يطابق بيان النسخة" }
             require(exceptions == manifest.exceptionsCount) { "عدد الاستثناءات لا يطابق بيان النسخة" }
+            require(compactPhones == manifest.compactPhonesCount) { "عدد أرقام الدليل لا يطابق بيان النسخة" }
+            require(compactNames == manifest.compactNamesCount) { "عدد أسماء الدليل لا يطابق بيان النسخة" }
+            require(compactNameOnly == manifest.compactNameOnlyCount) { "عدد الأسماء دون أرقام لا يطابق بيان النسخة" }
+            require(compactOrigins == manifest.compactOriginsCount) { "عدد روابط مصادر الأسماء لا يطابق بيان النسخة" }
+            require(compactPhoneOrigins == manifest.compactPhoneOriginsCount) { "عدد روابط مصادر الأرقام لا يطابق بيان النسخة" }
+            require(smsArchives == manifest.smsArchivesCount) { "عدد أرشيفات الرسائل لا يطابق بيان النسخة" }
+            require(smsFiles == manifest.smsArchiveFilesCount) { "عدد ملفات أرشيف الرسائل لا يطابق بيان النسخة" }
+            require(smsMessages == manifest.smsMessagesCount) { "عدد رسائل الأرشيف لا يطابق بيان النسخة" }
+            if (manifest.backupType == BACKUP_TYPE_SMS) {
+                require(sources == 0L && categories == 0L && entries == 0L && exceptions == 0L &&
+                    compactPhones == 0L && compactNames == 0L && compactNameOnly == 0L &&
+                    compactOrigins == 0L && compactPhoneOrigins == 0L && externalSourceCount == 0L &&
+                    externalMappingCount == 0L && externalBytes == 0L) { "نسخة الرسائل تحتوي على بيانات من نوع آخر" }
+            } else {
+                require(manifest.backupType == BACKUP_TYPE_DIRECTORY && smsArchives == 0L &&
+                    smsFiles == 0L && smsMessages == 0L) { "نوع النسخة الاحتياطية غير متوافق مع محتواها" }
+            }
             require(externalSourceCount == manifest.externalSqliteSourcesCount) {
                 "عدد قواعد SQLite الخارجية لا يطابق بيان النسخة"
+            }
+            require(externalMappingCount == manifest.externalSqliteMappingsCount) {
+                "عدد إعدادات ربط قواعد SQLite الخارجية لا يطابق بيان النسخة"
             }
             require(externalBytes == manifest.externalSqliteBytes) {
                 "الحجم الإجمالي لقواعد SQLite الخارجية لا يطابق بيان النسخة"
@@ -688,6 +1194,12 @@ class BackupEngine(
         database.withTransaction {
             requireBackupRestorePermission()
             database.directoryDao().deleteAll()
+            val compactDao = database.internalDirectoryDao()
+            compactDao.deleteAllOrigins()
+            compactDao.deleteAllPhoneOrigins()
+            compactDao.deleteAllNameOnly()
+            compactDao.deleteAllNames()
+            compactDao.deleteAllPhones()
             database.importSourceDao().deleteAll()
             database.categoryDao().deleteAll()
             database.exceptionDao().deleteAll()
@@ -731,7 +1243,98 @@ class BackupEngine(
         }
     }
 
+    private suspend fun restoreStreamingSmsPayload(preview: BackupPreviewResult, file: File) {
+        require(file.isFile) { "ملف استعادة أرشيف الرسائل غير موجود؛ أعد فحص النسخة" }
+        val stageKey = preview.stagedPayloadKey
+            ?: throw IllegalStateException("مفتاح ملف الاستعادة المؤقت غير متاح؛ أعد فحص النسخة")
+        var archivesRestored = 0L
+        var filesRestored = 0L
+        var messagesRestored = 0L
+        val dao = database.smsArchiveDao()
+        database.withTransaction {
+            requireBackupRestorePermission()
+            dao.deleteAllMessages()
+            dao.deleteAllArchiveFiles()
+            dao.deleteAllArchives()
+            val archiveBatch = ArrayList<SmsArchiveEntity>(RESTORE_BATCH_SIZE)
+            val fileBatch = ArrayList<SmsArchiveFileEntity>(RESTORE_BATCH_SIZE)
+            val messageBatch = ArrayList<SmsMessageEntity>(RESTORE_BATCH_SIZE)
+            openStagedPayloadReader(file, stageKey).use { reader ->
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val line = reader.readLine() ?: break
+                    require(line.length <= MAX_BACKUP_RECORD_LINE_CHARS && line.length >= 3 && line[1] == '\t') {
+                        "سطر غير صالح في نسخة أرشيف الرسائل"
+                    }
+                    val recordJson = line.substring(2)
+                    when (line[0]) {
+                        RECORD_SMS_ARCHIVE -> {
+                            archiveBatch += json.decodeFromString<BackupSmsArchiveDto>(recordJson).toEntity()
+                            if (archiveBatch.size >= RESTORE_BATCH_SIZE) {
+                                dao.restoreArchives(archiveBatch.toList())
+                                archivesRestored += archiveBatch.size
+                                archiveBatch.clear()
+                            }
+                        }
+                        RECORD_SMS_FILE -> {
+                            // Flush the tail of archive metadata before inserting any child file rows.
+                            // Without this, a 1..499-row remainder can still be pending while a full
+                            // file batch reaches SQLite, violating sms_archive_files.archiveId.
+                            if (archiveBatch.isNotEmpty()) {
+                                dao.restoreArchives(archiveBatch.toList())
+                                archivesRestored += archiveBatch.size
+                                archiveBatch.clear()
+                            }
+                            fileBatch += json.decodeFromString<BackupSmsArchiveFileDto>(recordJson).toEntity()
+                            if (fileBatch.size >= RESTORE_BATCH_SIZE) {
+                                dao.restoreArchiveFiles(fileBatch.toList())
+                                filesRestored += fileBatch.size
+                                fileBatch.clear()
+                            }
+                        }
+                        RECORD_SMS_MESSAGE -> {
+                            // Flush any partial file batch before messages that reference those files.
+                            if (fileBatch.isNotEmpty()) {
+                                dao.restoreArchiveFiles(fileBatch.toList())
+                                filesRestored += fileBatch.size
+                                fileBatch.clear()
+                            }
+                            messageBatch += json.decodeFromString<BackupSmsMessageDto>(recordJson).toEntity()
+                            if (messageBatch.size >= RESTORE_BATCH_SIZE) {
+                                dao.restoreMessages(messageBatch.toList())
+                                messagesRestored += messageBatch.size
+                                messageBatch.clear()
+                            }
+                        }
+                        else -> throw IllegalArgumentException("ملف النسخة ليس نسخة مستقلة لأرشيف الرسائل")
+                    }
+                }
+            }
+            if (archiveBatch.isNotEmpty()) {
+                dao.restoreArchives(archiveBatch)
+                archivesRestored += archiveBatch.size
+            }
+            if (fileBatch.isNotEmpty()) {
+                dao.restoreArchiveFiles(fileBatch)
+                filesRestored += fileBatch.size
+            }
+            if (messageBatch.isNotEmpty()) {
+                dao.restoreMessages(messageBatch)
+                messagesRestored += messageBatch.size
+            }
+            require(archivesRestored == preview.manifest.smsArchivesCount) { "عدد أرشيفات الرسائل المستعادة غير مكتمل" }
+            require(filesRestored == preview.manifest.smsArchiveFilesCount) { "عدد ملفات الرسائل المستعادة غير مكتمل" }
+            require(messagesRestored == preview.manifest.smsMessagesCount) { "عدد الرسائل المستعادة غير مكتمل" }
+            requireBackupRestorePermission()
+        }
+        disposePreview(preview)
+    }
+
     private suspend fun restoreStreamingPayload(preview: BackupPreviewResult, file: File) {
+        if (preview.manifest.backupType == BACKUP_TYPE_SMS) {
+            restoreStreamingSmsPayload(preview, file)
+            return
+        }
         require(file.isFile) { "ملف الاستعادة المرحلي غير موجود؛ أعد فحص النسخة الاحتياطية" }
         val stageKey = preview.stagedPayloadKey
             ?: throw IllegalStateException("مفتاح ملف الاستعادة المؤقت غير متاح؛ أعد فحص النسخة الاحتياطية")
@@ -739,13 +1342,29 @@ class BackupEngine(
         var sourcesRestored = 0L
         var categoriesRestored = 0L
         var exceptionsRestored = 0L
-        val restoreExternalSources = preview.manifest.formatVersion >= FORMAT_VERSION
+        var compactPhonesRestored = 0L
+        var compactNamesRestored = 0L
+        var compactNameOnlyRestored = 0L
+        var compactOriginsRestored = 0L
+        var compactPhoneOriginsRestored = 0L
+        var externalMappingsRestored = 0L
+        val restoreExternalSources = preview.manifest.formatVersion >= EXTERNAL_SQLITE_FORMAT_VERSION
+        val externalSourceIdMap = HashMap<Long, Long>()
         var previousExternalSources: List<ExternalSqliteSourceEntity> = emptyList()
         val installedExternalFiles = mutableListOf<Pair<File, File>>()
         try {
             database.withTransaction {
             requireBackupRestorePermission()
             database.directoryDao().deleteAll()
+            val compactDao = database.internalDirectoryDao()
+            // Remove compact child/link rows before their referenced sources and phone rows.
+            // Restore uses ABORT inserts and preserves ids, so leaving prior rows here
+            // would make restoring over an existing database fail or retain stale data.
+            compactDao.deleteAllPhoneOrigins()
+            compactDao.deleteAllOrigins()
+            compactDao.deleteAllNameOnly()
+            compactDao.deleteAllNames()
+            compactDao.deleteAllPhones()
             database.importSourceDao().deleteAll()
             database.categoryDao().deleteAll()
             database.exceptionDao().deleteAll()
@@ -771,10 +1390,16 @@ class BackupEngine(
                     check(insertedId >= 0L) {
                         "تعذر تسجيل قاعدة SQLite المستعادة: ${staged.metadata.displayName}"
                     }
+                    externalSourceIdMap[staged.metadata.id] = insertedId
                 }
             }
             val sourceIdMap = HashMap<Long, Long>()
             val categoryIdMap = HashMap<Long, Long>()
+            val compactPhoneBatch = ArrayList<InternalDirectoryPhoneEntity>(RESTORE_BATCH_SIZE)
+            val compactNameBatch = ArrayList<InternalDirectoryNameEntity>(RESTORE_BATCH_SIZE)
+            val compactNameOnlyBatch = ArrayList<InternalDirectoryNameOnlyEntity>(RESTORE_BATCH_SIZE)
+            val compactOriginBatch = ArrayList<InternalDirectoryOriginEntity>(RESTORE_BATCH_SIZE)
+            val compactPhoneOriginBatch = ArrayList<InternalDirectoryPhoneOriginEntity>(RESTORE_BATCH_SIZE)
             val entryBatch = ArrayList<DirectoryEntryEntity>(RESTORE_BATCH_SIZE)
             val exceptionBatch = ArrayList<ExceptionNumberEntity>(RESTORE_BATCH_SIZE)
             openStagedPayloadReader(file, stageKey).use { reader ->
@@ -826,10 +1451,115 @@ class BackupEngine(
                                 exceptionBatch.clear()
                             }
                         }
+                        RECORD_COMPACT_PHONE -> {
+                            compactPhoneBatch += json.decodeFromString<BackupCompactPhoneDto>(recordJson).toEntity()
+                            if (compactPhoneBatch.size >= RESTORE_BATCH_SIZE) {
+                                compactDao.restorePhones(compactPhoneBatch.toList())
+                                compactPhonesRestored += compactPhoneBatch.size
+                                compactPhoneBatch.clear()
+                            }
+                        }
+                        RECORD_COMPACT_NAME -> {
+                            // Phone rows are emitted before names, but the final phone batch may
+                            // contain fewer than RESTORE_BATCH_SIZE rows. Publish that tail before
+                            // inserting names that reference its phoneKey (SQLite FK error 787).
+                            if (compactPhoneBatch.isNotEmpty()) {
+                                compactDao.restorePhones(compactPhoneBatch)
+                                compactPhonesRestored += compactPhoneBatch.size
+                                compactPhoneBatch.clear()
+                            }
+                            compactNameBatch += json.decodeFromString<BackupCompactNameDto>(recordJson).toEntity()
+                            if (compactNameBatch.size >= RESTORE_BATCH_SIZE) {
+                                compactDao.restoreNames(compactNameBatch.toList())
+                                compactNamesRestored += compactNameBatch.size
+                                compactNameBatch.clear()
+                            }
+                        }
+                        RECORD_COMPACT_NAME_ONLY -> {
+                            // Flush the final name batch before later origin rows reference nameId.
+                            if (compactNameBatch.isNotEmpty()) {
+                                compactDao.restoreNames(compactNameBatch)
+                                compactNamesRestored += compactNameBatch.size
+                                compactNameBatch.clear()
+                            }
+                            val item = json.decodeFromString<BackupCompactNameOnlyDto>(recordJson)
+                            val sourceId = sourceIdMap[item.sourceId]
+                                ?: throw IllegalArgumentException("اسم دون رقم مرتبط بمصدر غير موجود")
+                            compactNameOnlyBatch += item.toEntity(sourceId)
+                            if (compactNameOnlyBatch.size >= RESTORE_BATCH_SIZE) {
+                                compactDao.restoreNameOnly(compactNameOnlyBatch.toList())
+                                compactNameOnlyRestored += compactNameOnlyBatch.size
+                                compactNameOnlyBatch.clear()
+                            }
+                        }
+                        RECORD_COMPACT_ORIGIN -> {
+                            // The origin table has an FK to internal_directory_names.
+                            if (compactNameBatch.isNotEmpty()) {
+                                compactDao.restoreNames(compactNameBatch)
+                                compactNamesRestored += compactNameBatch.size
+                                compactNameBatch.clear()
+                            }
+                            val item = json.decodeFromString<BackupCompactOriginDto>(recordJson)
+                            val sourceId = sourceIdMap[item.sourceId]
+                                ?: throw IllegalArgumentException("رابط اسم مرتبط بمصدر غير موجود")
+                            compactOriginBatch += InternalDirectoryOriginEntity(sourceId, item.nameId)
+                            if (compactOriginBatch.size >= RESTORE_BATCH_SIZE) {
+                                compactDao.restoreOrigins(compactOriginBatch.toList())
+                                compactOriginsRestored += compactOriginBatch.size
+                                compactOriginBatch.clear()
+                            }
+                        }
+                        RECORD_COMPACT_PHONE_ORIGIN -> {
+                            // Phone-origin rows reference internal_directory_phones.
+                            if (compactPhoneBatch.isNotEmpty()) {
+                                compactDao.restorePhones(compactPhoneBatch)
+                                compactPhonesRestored += compactPhoneBatch.size
+                                compactPhoneBatch.clear()
+                            }
+                            val item = json.decodeFromString<BackupCompactPhoneOriginDto>(recordJson)
+                            val sourceId = sourceIdMap[item.sourceId]
+                                ?: throw IllegalArgumentException("رابط رقم مرتبط بمصدر غير موجود")
+                            compactPhoneOriginBatch += InternalDirectoryPhoneOriginEntity(sourceId, item.phoneKey, item.rawPhone)
+                            if (compactPhoneOriginBatch.size >= RESTORE_BATCH_SIZE) {
+                                compactDao.restorePhoneOrigins(compactPhoneOriginBatch.toList())
+                                compactPhoneOriginsRestored += compactPhoneOriginBatch.size
+                                compactPhoneOriginBatch.clear()
+                            }
+                        }
                         RECORD_EXTERNAL_SOURCE, RECORD_EXTERNAL_CHUNK -> Unit
+                        RECORD_EXTERNAL_MAPPING -> {
+                            require(restoreExternalSources) {
+                                "تحتوي النسخة على إعدادات ربط SQLite دون مرفقات قواعدها"
+                            }
+                            val item = json.decodeFromString<BackupExternalSqliteMappingDto>(recordJson)
+                            val mappedSourceId = externalSourceIdMap[item.sourceId]
+                                ?: throw IllegalArgumentException("إعداد ربط يشير إلى قاعدة SQLite غير مستعادة")
+                            database.externalSqliteMappingDao().put(item.toEntity(mappedSourceId))
+                            externalMappingsRestored++
+                        }
                         else -> throw IllegalArgumentException("نوع سجل غير معروف أثناء الاستعادة")
                     }
                 }
+            }
+            if (compactPhoneBatch.isNotEmpty()) {
+                compactDao.restorePhones(compactPhoneBatch)
+                compactPhonesRestored += compactPhoneBatch.size
+            }
+            if (compactNameBatch.isNotEmpty()) {
+                compactDao.restoreNames(compactNameBatch)
+                compactNamesRestored += compactNameBatch.size
+            }
+            if (compactNameOnlyBatch.isNotEmpty()) {
+                compactDao.restoreNameOnly(compactNameOnlyBatch)
+                compactNameOnlyRestored += compactNameOnlyBatch.size
+            }
+            if (compactOriginBatch.isNotEmpty()) {
+                compactDao.restoreOrigins(compactOriginBatch)
+                compactOriginsRestored += compactOriginBatch.size
+            }
+            if (compactPhoneOriginBatch.isNotEmpty()) {
+                compactDao.restorePhoneOrigins(compactPhoneOriginBatch)
+                compactPhoneOriginsRestored += compactPhoneOriginBatch.size
             }
             if (entryBatch.isNotEmpty()) {
                 requireBackupRestorePermission()
@@ -845,6 +1575,14 @@ class BackupEngine(
             require(categoriesRestored == preview.manifest.categoriesCount) { "عدد التصنيفات المستعادة غير مكتمل" }
             require(entriesRestored == preview.manifest.entriesCount) { "عدد السجلات المستعادة غير مكتمل" }
             require(exceptionsRestored == preview.manifest.exceptionsCount) { "عدد الاستثناءات المستعادة غير مكتمل" }
+            require(compactPhonesRestored == preview.manifest.compactPhonesCount) { "لم تستعد جميع أرقام الدليل" }
+            require(compactNamesRestored == preview.manifest.compactNamesCount) { "لم تستعد جميع أسماء الدليل" }
+            require(compactNameOnlyRestored == preview.manifest.compactNameOnlyCount) { "لم تستعد جميع الأسماء دون أرقام" }
+            require(compactOriginsRestored == preview.manifest.compactOriginsCount) { "لم تستعد جميع روابط مصادر الأسماء" }
+            require(compactPhoneOriginsRestored == preview.manifest.compactPhoneOriginsCount) { "لم تستعد جميع روابط مصادر الأرقام" }
+            require(externalMappingsRestored == preview.manifest.externalSqliteMappingsCount) {
+                "لم تستعد جميع إعدادات ربط قواعد SQLite الخارجية"
+            }
             requireBackupRestorePermission()
             }
         } catch (error: Throwable) {
@@ -875,16 +1613,30 @@ class BackupEngine(
         }
     }
 
-    private fun cleanupStaleBackupTemps() {
+    private fun cleanupStaleBackupTemps(removeAbandonedExportPayloads: Boolean = false) {
         val now = System.currentTimeMillis()
         tempDirectory().listFiles { file -> file.isFile && file.name.startsWith(TEMP_PREFIX) }
-            ?.forEach { if (now - it.lastModified() > STALE_TEMP_MAX_AGE_MS) it.delete() }
+            ?.forEach { file ->
+                val isExportPayload = file.name.endsWith(".payload.enc") ||
+                    file.name.endsWith(".sms.payload.enc")
+                val abandonedExport = removeAbandonedExportPayloads && isExportPayload
+                val expiredTemporary = now - file.lastModified() > STALE_TEMP_MAX_AGE_MS
+                if (abandonedExport || expiredTemporary) file.delete()
+            }
     }
 
     private fun createTempBackupFile(suffix: String): File {
         val root = tempDirectory()
         check(root.exists() || root.mkdirs()) { "تعذر إنشاء مساحة مؤقتة آمنة للأرشفة" }
-        return File.createTempFile(TEMP_PREFIX, suffix, root)
+        check(root.canWrite()) { "لا توجد صلاحية كتابة في مساحة النسخ الاحتياطي الداخلية." }
+        check(root.usableSpace >= MIN_BACKUP_WORKING_SPACE_BYTES) {
+            "مساحة التخزين المتاحة غير كافية لبدء النسخ الاحتياطي. حرر مساحة لا تقل عن 16 ميغابايت ثم أعد المحاولة."
+        }
+        return try {
+            File.createTempFile(TEMP_PREFIX, suffix, root)
+        } catch (error: IOException) {
+            throw IOException("تعذر إنشاء ملف النسخ الاحتياطي المؤقت داخل مساحة التطبيق: ${error.message}", error)
+        }
     }
 
     private fun tempDirectory(): File {
@@ -929,6 +1681,59 @@ class BackupEngine(
     private fun gzipDecompress(compressed: ByteArray): ByteArray =
         GZIPInputStream(ByteArrayInputStream(compressed)).use { it.readBytes() }
 
+    /**
+     * Writes the V6 envelope header and streams authenticated ciphertext directly
+     * to the destination. Closing the writer finalizes AES-GCM and ends payload
+     * framing; the enclosing document stream remains open for the manifest footer.
+     */
+    private fun openChunkedPayloadWriter(
+        outputStream: OutputStream,
+        salt: ByteArray,
+        payloadIv: ByteArray,
+        payloadKey: ByteArray,
+        digest: MessageDigest
+    ): Pair<DataOutputStream, BufferedWriter> {
+        val dataOutput = DataOutputStream(outputStream)
+        dataOutput.write(MAGIC_HEADER)
+        dataOutput.writeByte(CHUNKED_FORMAT_VERSION)
+        dataOutput.write(salt)
+        dataOutput.write(payloadIv)
+
+        val chunkedOutput = ChunkedBackupOutputStream(dataOutput, IO_BUFFER_SIZE)
+        val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
+            init(
+                Cipher.ENCRYPT_MODE,
+                SecretKeySpec(payloadKey, "AES"),
+                GCMParameterSpec(GCM_TAG_BITS, payloadIv)
+            )
+        }
+        val cipherOutput = CipherOutputStream(chunkedOutput, cipher)
+        val digestOutput = DigestOutputStream(cipherOutput, digest)
+        val gzipOutput = GZIPOutputStream(digestOutput, IO_BUFFER_SIZE)
+        return dataOutput to BufferedWriter(
+            OutputStreamWriter(gzipOutput, Charsets.UTF_8),
+            IO_BUFFER_SIZE
+        )
+    }
+
+    private fun writeManifestFooter(
+        dataOutput: DataOutputStream,
+        manifestKey: ByteArray,
+        manifest: BackupManifest
+    ) {
+        val encryptedManifest = SecurityManager.aesGcmEncrypt(
+            manifestKey,
+            json.encodeToString(manifest).toByteArray(Charsets.UTF_8)
+        )
+        require(encryptedManifest.size in 16..MAX_MANIFEST_BYTES) {
+            "بيان النسخة الاحتياطية تجاوز الحجم المسموح"
+        }
+        dataOutput.writeInt(encryptedManifest.size)
+        dataOutput.write(encryptedManifest)
+        dataOutput.writeInt(MANIFEST_FOOTER_MAGIC)
+        dataOutput.flush()
+    }
+
     private fun writeRecord(writer: BufferedWriter, kind: Char, jsonRecord: String) {
         writer.write(kind.code)
         writer.write('\t'.code)
@@ -942,6 +1747,30 @@ class BackupEngine(
         require(payload.entries.size.toLong() == manifest.entriesCount) { "عدد السجلات لا يطابق بيان النسخة" }
         require(payload.exceptions.size.toLong() == manifest.exceptionsCount) { "عدد الاستثناءات لا يطابق بيان النسخة" }
     }
+
+    private fun ExternalSqliteMappingEntity.toBackupDto() = BackupExternalSqliteMappingDto(
+        id, sourceId, mappingKey, joinMode, namesTable, nameColumn, namesJoinKeyColumn,
+        phonesTable, phoneColumnsJson, phonesJoinKeyColumn, bridgeTable,
+        bridgeToNamesColumn, bridgeToPhonesColumn, enabled, createdAt
+    )
+
+    private fun BackupExternalSqliteMappingDto.toEntity(mappedSourceId: Long) = ExternalSqliteMappingEntity(
+        id = id,
+        sourceId = mappedSourceId,
+        mappingKey = mappingKey,
+        joinMode = joinMode,
+        namesTable = namesTable,
+        nameColumn = nameColumn,
+        namesJoinKeyColumn = namesJoinKeyColumn,
+        phonesTable = phonesTable,
+        phoneColumnsJson = phoneColumnsJson,
+        phonesJoinKeyColumn = phonesJoinKeyColumn,
+        bridgeTable = bridgeTable,
+        bridgeToNamesColumn = bridgeToNamesColumn,
+        bridgeToPhonesColumn = bridgeToPhonesColumn,
+        enabled = enabled,
+        createdAt = createdAt
+    )
 
     private fun ExternalSqliteSourceEntity.toBackupDto() = BackupExternalSqliteSourceDto(
         id = id,
@@ -1035,6 +1864,54 @@ class BackupEngine(
         }
     }
 
+    private fun SmsArchiveEntity.toBackupDto() = BackupSmsArchiveDto(
+        id, name, folderUri, ownerName, ownerPhone, createdAt, updatedAt
+    )
+    private fun SmsArchiveFileEntity.toBackupDto() = BackupSmsArchiveFileDto(
+        id, archiveId, fileName, contentHash, importedAt, totalRows, importedRows,
+        excludedRows, invalidRows, reviewRows, status
+    )
+    private fun SmsMessageEntity.toBackupDto() = BackupSmsMessageDto(
+        id, archiveId, sourceFileId, sheetName, rowNumber, senderRaw, receiverRaw,
+        senderNormalized, receiverNormalized, body, timestampMs, importDecision,
+        decisionReason, importedAt, peerNameRaw
+    )
+    private fun BackupSmsArchiveDto.toEntity() = SmsArchiveEntity(
+        id, name, folderUri, ownerName, ownerPhone, createdAt, updatedAt
+    )
+    private fun BackupSmsArchiveFileDto.toEntity() = SmsArchiveFileEntity(
+        id, archiveId, fileName, contentHash, importedAt, totalRows, importedRows,
+        excludedRows, invalidRows, reviewRows, status
+    )
+    private fun BackupSmsMessageDto.toEntity() = SmsMessageEntity(
+        id, archiveId, sourceFileId, sheetName, rowNumber, senderRaw, receiverRaw,
+        senderNormalized, receiverNormalized, body, timestampMs, importDecision,
+        decisionReason, importedAt, peerNameRaw
+    )
+
+    private fun InternalDirectoryPhoneEntity.toBackupDto() = BackupCompactPhoneDto(
+        phoneKey, rawPhone, nationalDigits, countryCode, isValid, createdAt
+    )
+    private fun InternalDirectoryNameEntity.toBackupDto() = BackupCompactNameDto(
+        id, phoneKey, rawName, normalizedName, condensedName
+    )
+    private fun InternalDirectoryNameOnlyEntity.toBackupDto() = BackupCompactNameOnlyDto(
+        id, sourceId, rawName, normalizedName, condensedName
+    )
+    private fun InternalDirectoryOriginEntity.toBackupDto() = BackupCompactOriginDto(sourceId, nameId)
+    private fun InternalDirectoryPhoneOriginEntity.toBackupDto() =
+        BackupCompactPhoneOriginDto(sourceId, phoneKey, rawPhone)
+
+    private fun BackupCompactPhoneDto.toEntity() = InternalDirectoryPhoneEntity(
+        phoneKey, rawPhone, nationalDigits, countryCode, isValid, createdAt
+    )
+    private fun BackupCompactNameDto.toEntity() = InternalDirectoryNameEntity(
+        id, phoneKey, rawName, normalizedName, condensedName
+    )
+    private fun BackupCompactNameOnlyDto.toEntity(mappedSourceId: Long) = InternalDirectoryNameOnlyEntity(
+        id, mappedSourceId, rawName, normalizedName, condensedName
+    )
+
     private fun DirectoryEntryEntity.toBackupDto() = BackupEntryDto(
         id, sourceId, rawName, normalizedName, condensedName, rawPhone, normalizedPhone,
         nationalDigits, countryCode, isYemeni, isInternational, isValidPhone, hasPhone,
@@ -1090,7 +1967,11 @@ class BackupEngine(
     companion object {
         private val MAGIC_HEADER = "DALEELBK1".toByteArray(Charsets.US_ASCII)
         private const val LEGACY_FORMAT_VERSION = 1
-        private const val FORMAT_VERSION = 3
+        private const val CHUNKED_FORMAT_VERSION = 6
+        private const val FORMAT_VERSION = CHUNKED_FORMAT_VERSION
+        private const val MANIFEST_FOOTER_MAGIC = 0x444C4636
+        private const val EXTERNAL_SQLITE_FORMAT_VERSION = 3
+        private const val EXTERNAL_SQLITE_MAPPINGS_FORMAT_VERSION = 5
         private const val AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding"
         private const val GCM_IV_BYTES = 12
         private const val GCM_TAG_BITS = 128
@@ -1105,11 +1986,23 @@ class BackupEngine(
         private const val MAX_BACKUP_RECORD_LINE_CHARS = 10_000_000
         private const val TEMP_PREFIX = "daleel-backup-v2-"
         private const val STALE_TEMP_MAX_AGE_MS = 24L * 60L * 60L * 1000L
+        private const val MIN_BACKUP_WORKING_SPACE_BYTES = 16L * 1024L * 1024L
         private const val RECORD_SOURCE = 'S'
         private const val RECORD_CATEGORY = 'C'
         private const val RECORD_ENTRY = 'E'
         private const val RECORD_EXCEPTION = 'X'
         private const val RECORD_EXTERNAL_SOURCE = 'D'
         private const val RECORD_EXTERNAL_CHUNK = 'B'
+        private const val RECORD_EXTERNAL_MAPPING = 'G'
+        private const val RECORD_COMPACT_PHONE = 'P'
+        private const val RECORD_COMPACT_NAME = 'N'
+        private const val RECORD_COMPACT_NAME_ONLY = 'L'
+        private const val RECORD_COMPACT_ORIGIN = 'O'
+        private const val RECORD_COMPACT_PHONE_ORIGIN = 'Q'
+        private const val RECORD_SMS_ARCHIVE = 'M'
+        private const val RECORD_SMS_FILE = 'F'
+        private const val RECORD_SMS_MESSAGE = 'T'
+        private const val BACKUP_TYPE_DIRECTORY = "DIRECTORY"
+        private const val BACKUP_TYPE_SMS = "SMS_ARCHIVES"
     }
 }

@@ -13,6 +13,7 @@ import com.example.DaleelApplication
 import com.example.security.BackupManifest
 import com.example.security.BackupPreviewResult
 import com.example.security.BackupExportSecretStore
+import com.example.security.BackupExportDiagnostics
 import com.example.security.BackupExportWorker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -58,8 +59,11 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
     init {
         viewModelScope.launch(Dispatchers.IO) {
             val active = runCatching {
-                workManager.getWorkInfosForUniqueWork(BackupExportWorker.UNIQUE_WORK_NAME)
-                    .get().firstOrNull { !it.state.isFinished }
+                val workInfos = workManager.getWorkInfosForUniqueWork(BackupExportWorker.UNIQUE_WORK_NAME).get()
+                workInfos.firstOrNull { !it.state.isFinished }
+                    ?: BackupExportDiagnostics(app).latestWorkId()
+                        ?.let { workManager.getWorkInfoById(it).get() }
+                        ?.takeIf { it.state == WorkInfo.State.FAILED || it.state == WorkInfo.State.CANCELLED }
             }.getOrNull()
             if (active != null) {
                 withContext(Dispatchers.Main.immediate) {
@@ -122,7 +126,15 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
             when (info.state) {
                 WorkInfo.State.SUCCEEDED -> {
                     outputUriFromWorkInfo(info)?.let(::releaseExportUriPermission)
+                    val backupType = info.outputData.getString(BackupExportWorker.KEY_RESULT_BACKUP_TYPE) ?: "DIRECTORY"
                     val count = info.outputData.getLong(BackupExportWorker.KEY_RESULT_ENTRIES, 0L)
+                    val compactPhones = info.outputData.getLong(BackupExportWorker.KEY_RESULT_COMPACT_PHONES, 0L)
+                    val compactNames = info.outputData.getLong(BackupExportWorker.KEY_RESULT_COMPACT_NAMES, 0L)
+                    val compactNameOnly = info.outputData.getLong(BackupExportWorker.KEY_RESULT_COMPACT_NAME_ONLY, 0L)
+                    val smsArchives = info.outputData.getLong(BackupExportWorker.KEY_RESULT_SMS_ARCHIVES, 0L)
+                    val smsFiles = info.outputData.getLong(BackupExportWorker.KEY_RESULT_SMS_FILES, 0L)
+                    val smsMessages = info.outputData.getLong(BackupExportWorker.KEY_RESULT_SMS_MESSAGES, 0L)
+                    val completedCount = if (backupType == "SMS_ARCHIVES") smsArchives + smsFiles + smsMessages else count
                     val bytes = info.outputData.getLong(BackupExportWorker.KEY_RESULT_BACKUP_BYTES, 0L)
                     val formattedSize = Formatter.formatShortFileSize(app, bytes)
                     val sqliteSources = info.outputData.getLong(BackupExportWorker.KEY_RESULT_SQLITE_SOURCES, 0L)
@@ -134,10 +146,17 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     _uiState.value = current.copy(
                         isWorking = false,
-                        message = "تم إنشاء النسخة الاحتياطية المشفرة وحفظها بنجاح (" + count + " سجل" + sqliteSummary + "، حجم الملف " + formattedSize + ").",
+                        message = if (backupType == "SMS_ARCHIVES") {
+                            "تم إنشاء نسخة أرشيف الرسائل المشفرة بنجاح (" + smsArchives + " أرشيف، " +
+                                smsFiles + " ملف، " + smsMessages + " رسالة، حجم الملف " + formattedSize + ")."
+                        } else {
+                            "تم إنشاء نسخة دليل الأرقام المشفرة وحفظها بنجاح (" + compactPhones + " رقم، " +
+                                compactNames + " اسم مرتبط برقم، " + compactNameOnly + " اسم دون رقم، " + count + " سجل قديم" +
+                                sqliteSummary + "، حجم الملف " + formattedSize + ")."
+                        },
                         error = null,
-                        exportProgressDone = count,
-                        exportProgressTotal = count,
+                        exportProgressDone = completedCount,
+                        exportProgressTotal = completedCount,
                         exportStage = "اكتمل التصدير"
                     )
                     activeExportWorkId = null
@@ -145,10 +164,38 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 WorkInfo.State.FAILED -> {
                     deleteIncompleteExportDocument(info)
+                    val savedDiagnostic = BackupExportDiagnostics(app).read(info.id)
+                    val workerError = info.outputData.getString(BackupExportWorker.KEY_ERROR)
+                        ?: info.progress.getString(BackupExportWorker.KEY_LAST_ERROR)
+                        ?: savedDiagnostic?.error
+                    val errorClass = info.outputData.getString(BackupExportWorker.KEY_ERROR_CLASS)
+                        ?: info.progress.getString(BackupExportWorker.KEY_ERROR_CLASS)
+                        ?: savedDiagnostic?.errorClass
+                    val lastStage = info.progress.getString(BackupExportWorker.KEY_STAGE)
+                        ?: savedDiagnostic?.stage
+                        ?: current.exportStage
+                        ?: "لم تسجل المهمة مرحلة تنفيذ"
+                    val done = info.progress.getLong(BackupExportWorker.KEY_PROGRESS_DONE, savedDiagnostic?.done ?: 0L)
+                    val total = info.progress.getLong(BackupExportWorker.KEY_PROGRESS_TOTAL, savedDiagnostic?.total ?: 0L)
+                    // WorkManager 2.10 exposes getStopReason(), but use reflection so
+                    // diagnostics remain safe on framework/API combinations that omit it.
+                    val stopReason = runCatching {
+                        info.javaClass.getMethod("getStopReason").invoke(info) as? Int
+                    }.getOrNull()
+                    val diagnostic = buildString {
+                        if (!workerError.isNullOrBlank()) append(workerError)
+                        else append("لم يُرجع عامل النسخ سبب خطأ تفصيلياً.")
+                        append("\nعدد المحاولات: ").append(info.runAttemptCount)
+                        append("\nمرحلة التنفيذ الأخيرة: ").append(lastStage)
+                        if (total > 0L) append("\nآخر تقدم محفوظ: ").append(done).append(" من ").append(total)
+                        if (errorClass != null) append("\nنوع الخطأ: ").append(errorClass)
+                        append("\nحالة المهمة: ").append(info.state)
+                        append("\nرمز إيقاف النظام: ").append(stopReason?.toString() ?: "غير متاح")
+                        append("\nإذا كان رمز الإيقاف غير صفري، فهذا يدل على سبب إيقاف من Android/WorkManager؛ وإذا كان صفراً أو غير متاح فسنحتاج سجل العامل لتحديد السبب.")
+                    }
                     _uiState.value = current.copy(
                         isWorking = false,
-                        error = info.outputData.getString(BackupExportWorker.KEY_ERROR)
-                            ?: "فشل إنشاء النسخة الاحتياطية بعد محاولات الإعادة.",
+                        error = diagnostic,
                         exportStage = null
                     )
                     activeExportWorkId = null
@@ -156,9 +203,24 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 WorkInfo.State.CANCELLED -> {
                     deleteIncompleteExportDocument(info)
+                    val savedDiagnostic = BackupExportDiagnostics(app).read(info.id)
+                    val stopReason = runCatching { info.javaClass.getMethod("getStopReason").invoke(info) as? Int }.getOrNull()
+                    val detail = buildString {
+                        val interruptedWithoutCallback = savedDiagnostic?.state == "RUNNING" || savedDiagnostic?.state == "RETRY_PENDING"
+                        append(savedDiagnostic?.error ?: if (interruptedWithoutCallback) {
+                            "انقطعت مهمة النسخ أثناء التنفيذ قبل أن تتمكن من تسجيل مسار الإنهاء؛ يرجح أن النظام أوقف العملية أو انقطعت الكتابة إلى موفر الملفات."
+                        } else {
+                            "تم إلغاء مهمة إنشاء النسخة الاحتياطية أو أوقفها النظام."
+                        })
+                        savedDiagnostic?.stage?.let { append("\\nآخر مرحلة محفوظة: ").append(it) }
+                        if ((savedDiagnostic?.total ?: 0L) > 0L) append("\\nآخر تقدم محفوظ: ").append(savedDiagnostic?.done ?: 0L).append(" من ").append(savedDiagnostic?.total)
+                        savedDiagnostic?.errorClass?.let { append("\\nنوع الخطأ المسجل: ").append(it) }
+                        append("\\nحالة سجل التشخيص: ").append(savedDiagnostic?.state ?: "غير متاحة")
+                        append("\\nرمز إيقاف Android/WorkManager: ").append(stopReason?.toString() ?: "غير متاح")
+                    }
                     _uiState.value = current.copy(
                         isWorking = false,
-                        error = "تم إلغاء مهمة إنشاء النسخة الاحتياطية.",
+                        error = detail,
                         exportStage = null
                     )
                     activeExportWorkId = null
@@ -186,7 +248,7 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
     }
 
 
-    fun exportEncryptedBackup(uri: Uri, ownerPin: String, recoveryKey: String) {
+    fun exportEncryptedBackup(uri: Uri, ownerPin: String, recoveryKey: String, backupType: String = "DIRECTORY") {
         if (!userAccounts.isAllowed(com.example.security.OwnerPermission.BACKUP_EXPORT)) {
             runCatching { app.contentResolver.delete(uri, null, null) }
             return
@@ -229,7 +291,8 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                     .setInputData(
                         workDataOf(
                             BackupExportWorker.KEY_OUTPUT_URI to uri.toString(),
-                            BackupExportWorker.KEY_SECRET_ID to secretHandle
+                            BackupExportWorker.KEY_SECRET_ID to secretHandle,
+                            BackupExportWorker.KEY_BACKUP_TYPE to backupType
                         )
                     )
                     .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
@@ -321,9 +384,16 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                 } else {
                     "، دون قواعد SQLite خارجية"
                 }
-                _uiState.value = BackupUiState(
-                    message = "تمت استعادة النسخة الاحتياطية بنجاح (" + preview.manifest.entriesCount + " سجل" + sqliteSummary + ")."
-                )
+                val restoredMessage = if (preview.manifest.backupType == "SMS_ARCHIVES") {
+                    "تمت استعادة أرشيفات الرسائل فقط بنجاح (" + preview.manifest.smsArchivesCount +
+                        " أرشيف، " + preview.manifest.smsArchiveFilesCount + " ملف، " +
+                        preview.manifest.smsMessagesCount + " رسالة). لم تتغير بيانات دليل الأرقام."
+                } else {
+                    "تمت استعادة نسخة دليل الأرقام بنجاح (" + preview.manifest.entriesCount +
+                        " سجل، " + preview.manifest.compactPhonesCount + " رقم، " +
+                        preview.manifest.compactNamesCount + " اسم" + sqliteSummary + ")."
+                }
+                _uiState.value = BackupUiState(message = restoredMessage)
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
                     isWorking = false,

@@ -41,6 +41,21 @@ data class SmsArchiveAssociation(
     val peerName: String?
 )
 
+data class SmsMessageSearchHit(
+    val messageId: Long,
+    val archiveId: Long,
+    val archiveName: String,
+    val sourceFileId: Long,
+    val sourceFileName: String,
+    val senderRaw: String,
+    val receiverRaw: String,
+    val senderNormalized: String,
+    val receiverNormalized: String,
+    val body: String,
+    val timestampMs: Long,
+    val peerNameRaw: String
+)
+
 @Dao
 interface SmsArchiveDao {
 
@@ -61,6 +76,24 @@ interface SmsArchiveDao {
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertArchive(archive: SmsArchiveEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun restoreArchives(items: List<SmsArchiveEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun restoreArchiveFiles(items: List<SmsArchiveFileEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun restoreMessages(items: List<SmsMessageEntity>)
+
+    @Query("DELETE FROM sms_messages")
+    suspend fun deleteAllMessages()
+
+    @Query("DELETE FROM sms_archive_files")
+    suspend fun deleteAllArchiveFiles()
+
+    @Query("DELETE FROM sms_archives")
+    suspend fun deleteAllArchives()
 
     @Query("UPDATE sms_archives SET ownerName = :ownerName, ownerPhone = :ownerPhone, updatedAt = :updatedAt WHERE id = :archiveId")
     suspend fun updateArchiveOwnerIdentity(archiveId: Long, ownerName: String?, ownerPhone: String?, updatedAt: Long)
@@ -197,6 +230,56 @@ interface SmsArchiveDao {
         limit: Int = 500,
         offset: Int = 0
     ): List<SmsMessageEntity>
+
+    /** Literal substring/phrase search across all stored SMS archives. Results are newest first. */
+    @Query("""
+        SELECT m.id AS messageId, m.archiveId AS archiveId, a.name AS archiveName,
+               m.sourceFileId AS sourceFileId, f.fileName AS sourceFileName,
+               m.senderRaw AS senderRaw, m.receiverRaw AS receiverRaw,
+               m.senderNormalized AS senderNormalized, m.receiverNormalized AS receiverNormalized,
+               m.body AS body, m.timestampMs AS timestampMs,
+               COALESCE(m.peerNameRaw, '') AS peerNameRaw
+        FROM sms_messages m
+        INNER JOIN sms_archives a ON a.id = m.archiveId
+        INNER JOIN sms_archive_files f ON f.id = m.sourceFileId
+        WHERE instr(lower(m.body), lower(:query)) > 0
+        ORDER BY m.timestampMs DESC, m.id DESC
+        LIMIT :limit
+    """)
+    suspend fun searchMessagesAcrossArchives(query: String, limit: Int): List<SmsMessageSearchHit>
+
+    /** Conversation associated with a text-search hit, in chronological order. */
+    @Query("""
+        SELECT * FROM sms_messages
+        WHERE archiveId = :archiveId AND (
+            (senderNormalized = :senderPhone AND receiverNormalized = :receiverPhone)
+            OR (senderNormalized = :receiverPhone AND receiverNormalized = :senderPhone)
+        )
+        ORDER BY timestampMs ASC, id ASC
+        LIMIT :limit OFFSET :offset
+    """)
+    suspend fun getMessagePairConversationMessages(
+        archiveId: Long, senderPhone: String, receiverPhone: String, limit: Int, offset: Int
+    ): List<SmsMessageEntity>
+
+    // Backup APIs intentionally expose bounded pages and preserve exact row identities.
+    @Query("SELECT * FROM sms_archives WHERE id > :afterId ORDER BY id LIMIT :limit")
+    suspend fun exportArchivesAfter(afterId: Long, limit: Int): List<SmsArchiveEntity>
+
+    @Query("SELECT * FROM sms_archive_files WHERE id > :afterId ORDER BY id LIMIT :limit")
+    suspend fun exportFilesAfter(afterId: Long, limit: Int): List<SmsArchiveFileEntity>
+
+    @Query("SELECT * FROM sms_messages WHERE id > :afterId ORDER BY id LIMIT :limit")
+    suspend fun exportMessagesAfter(afterId: Long, limit: Int): List<SmsMessageEntity>
+
+    @Query("SELECT COUNT(*) FROM sms_archives")
+    suspend fun countArchives(): Long
+
+    @Query("SELECT COUNT(*) FROM sms_archive_files")
+    suspend fun countArchiveFiles(): Long
+
+    @Query("SELECT COUNT(*) FROM sms_messages")
+    suspend fun countAllMessages(): Long
 
     @Query("""
         SELECT COUNT(*) FROM sms_messages

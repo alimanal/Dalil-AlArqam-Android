@@ -8,6 +8,7 @@ import com.example.data.db.entity.DirectoryEntryEntity
 import com.example.data.db.entity.ExceptionNumberEntity
 import com.example.data.db.entity.ImportSourceEntity
 import com.example.data.db.model.CategoryWithCount
+import com.example.data.db.model.CompactDirectoryManagementEntry
 import com.example.data.db.model.DatabaseStats
 import com.example.data.db.model.DirectoryEntryWithDetails
 import com.example.data.db.model.DuplicateRecordSummary
@@ -78,15 +79,16 @@ class DirectoryRepository(
             internalDirectoryDao.observeCompactYemeniPhoneCount(),
             internalDirectoryDao.observeCompactInternationalPhoneCount(),
             internalDirectoryDao.observeCompactInvalidPhoneCount(),
-            internalDirectoryDao.observeCompactNameOnlyCount()
-        ) { yemeni, international, invalid, nameOnly ->
-            intArrayOf(yemeni, international, invalid, nameOnly)
+            internalDirectoryDao.observeCompactNameOnlyCount(),
+            internalDirectoryDao.observeCompactDuplicateCopiesCount()
+        ) { yemeni, international, invalid, nameOnly, duplicateCopies ->
+            intArrayOf(yemeni, international, invalid, nameOnly, duplicateCopies)
         }
         val regionAndQuality = combine(legacyRegionAndQuality, compactRegionQuality) { legacy, compact ->
             intArrayOf(
                 legacy[0] + compact[0],
                 legacy[1] + compact[1],
-                legacy[2],
+                legacy[2] + compact[4],
                 legacy[3] + compact[2],
                 legacy[4] + compact[3]
             )
@@ -123,6 +125,12 @@ class DirectoryRepository(
     fun observeAllEntries(limit: Int = 500, offset: Int = 0): Flow<List<DirectoryEntryWithDetails>> =
         directoryDao.observePagedEntries(limit, offset)
 
+    fun observeCompactManagementEntries(limit: Int = 500): Flow<List<CompactDirectoryManagementEntry>> =
+        internalDirectoryDao.observeCompactManagementEntries(limit)
+
+    fun observeCompactNameOnlyManagementEntries(limit: Int = 500): Flow<List<CompactDirectoryManagementEntry>> =
+        internalDirectoryDao.observeCompactNameOnlyManagementEntries(limit)
+
     fun observeNameOnlyEntries(): Flow<List<DirectoryEntryWithDetails>> =
         directoryDao.observeNameOnlyEntries()
 
@@ -136,13 +144,31 @@ class DirectoryRepository(
         directoryDao.observeEntriesByCategory(categoryId)
 
     fun observeDuplicates(): Flow<List<DuplicateRecordSummary>> =
-        directoryDao.observeDuplicateRecords()
+        combine(directoryDao.observeDuplicateRecords(), internalDirectoryDao.observeCompactDuplicateRecords()) { legacy, compact ->
+            (compact + legacy).sortedByDescending { it.occurrenceCount }.take(300)
+        }
 
     fun observePhonesWithMultipleNames(): Flow<List<MultiNamePhoneSummary>> =
-        directoryDao.observePhonesWithMultipleNames()
+        combine(
+            directoryDao.observePhonesWithMultipleNames(),
+            internalDirectoryDao.observeCompactPhonesWithMultipleNamesSummary()
+        ) { legacy, compact ->
+            (compact + legacy).distinctBy { it.normalizedPhone }.sortedWith(
+                compareByDescending<MultiNamePhoneSummary> { it.distinctNameCount }
+                    .thenByDescending { it.totalOccurrences }
+            ).take(300)
+        }
 
     fun observeNamesWithMultiplePhones(): Flow<List<MultiPhoneNameSummary>> =
-        directoryDao.observeNamesWithMultiplePhones()
+        combine(
+            directoryDao.observeNamesWithMultiplePhones(),
+            internalDirectoryDao.observeCompactNamesWithMultiplePhonesSummary()
+        ) { legacy, compact ->
+            (compact + legacy).distinctBy { it.normalizedName }.sortedWith(
+                compareByDescending<MultiPhoneNameSummary> { it.distinctPhoneCount }
+                    .thenByDescending { it.totalOccurrences }
+            ).take(300)
+        }
 
     fun observeImportSources(): Flow<List<ImportSourceEntity>> =
         sourceDao.observeAll()

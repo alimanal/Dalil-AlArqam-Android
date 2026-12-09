@@ -4,6 +4,7 @@ import com.example.data.db.dao.SmsArchiveDao
 import com.example.data.db.dao.SmsArchiveOverview
 import com.example.data.db.dao.SmsConversationSummary
 import com.example.data.db.dao.SmsArchiveAssociation
+import com.example.data.db.dao.SmsMessageSearchHit
 import com.example.data.db.entity.SmsArchiveEntity
 import com.example.data.db.entity.SmsArchiveFileEntity
 import com.example.data.db.entity.SmsMessageEntity
@@ -150,6 +151,26 @@ class SmsArchiveRepository(
             offset = offset.coerceAtLeast(0)
         )
     }
+
+    suspend fun searchMessagesAcrossArchives(rawQuery: String, limit: Int = 200): List<SmsMessageSearchHit> {
+        val query = rawQuery.trim()
+        require(query.length >= 2) { "أدخل حرفين على الأقل للبحث في نص الرسائل." }
+        return smsDao.searchMessagesAcrossArchives(query, limit.coerceIn(1, 200))
+    }
+
+    suspend fun getMessagePairConversation(
+        archiveId: Long,
+        senderPhone: String,
+        receiverPhone: String,
+        limit: Int = 1000,
+        offset: Int = 0
+    ): List<SmsMessageEntity> = smsDao.getMessagePairConversationMessages(
+        archiveId = archiveId,
+        senderPhone = senderPhone,
+        receiverPhone = receiverPhone,
+        limit = limit.coerceIn(1, 1000),
+        offset = offset.coerceAtLeast(0)
+    )
 
     suspend fun namesForPhone(rawPhone: String): List<String> {
         val normalized = PhoneNormalizer.normalize(rawPhone, "YE")

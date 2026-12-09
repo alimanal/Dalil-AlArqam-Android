@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -18,9 +19,9 @@ import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,15 +38,21 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.security.AppUserRole
 import com.example.security.InstallationCodeVerifier
 import com.example.security.OwnerInstallationActivationResult
+import com.example.security.PinVerificationResult
+import com.example.security.SessionPinLoginResult
 
+/**
+ * One password field for first-install access. The supplied code determines the role;
+ * the UI never exposes an owner/standard role selector.
+ */
 @Composable
 fun InstallationAccessScreen(
-    onOwnerActivate: (String) -> OwnerInstallationActivationResult,
-    onStandardActivate: (String) -> Boolean
+    onActivate: (String) -> OwnerInstallationActivationResult
 ) {
-    var pin by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
 
     Column(
@@ -100,7 +107,7 @@ fun InstallationAccessScreen(
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    "أدخل رمز التفعيل المحدد مسبقاً لنوع الحساب. لا تحتاج إلى إنشاء رمز جديد عند تثبيت التطبيق.",
+                    "أدخل كلمة المرور للمتابعة إلى التطبيق.",
                     style = MaterialTheme.typography.bodyMedium,
                     textAlign = TextAlign.Center,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -124,67 +131,45 @@ fun InstallationAccessScreen(
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
-                    Text(
-                        "اختر نوع الحساب بعد إدخال رمز التفعيل",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                     OutlinedTextField(
-                        value = pin,
+                        value = password,
                         onValueChange = {
                             val normalized = InstallationCodeVerifier.normalizeDigits(it)
                             if (normalized.length <= 4) {
-                                pin = normalized
+                                password = normalized
                                 error = null
                             }
                         },
-                        label = { Text("رمز التفعيل") },
+                        label = { Text("كلمة المرور") },
                         leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("installation_pin_input")
+                            .testTag("installation_password_input")
                     )
                     Button(
-                        enabled = pin.length == 4,
+                        enabled = password.length == 4,
                         onClick = {
                             error = null
-                            when (val result = onOwnerActivate(pin)) {
-                                is OwnerInstallationActivationResult.Activated -> pin = ""
+                            when (val result = onActivate(password)) {
+                                is OwnerInstallationActivationResult.Activated -> password = ""
                                 OwnerInstallationActivationResult.InvalidCode -> {
-                                    error = "رمز تفعيل المدير غير صحيح."
-                                    pin = ""
+                                    error = "كلمة المرور غير صحيحة."
+                                    password = ""
                                 }
                                 is OwnerInstallationActivationResult.Failed -> {
                                     error = result.message
-                                    pin = ""
+                                    password = ""
                                 }
                             }
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("installation_owner_button")
+                            .testTag("installation_login_button")
                     ) {
-                        Text("الدخول كمدير")
-                    }
-                    OutlinedButton(
-                        enabled = pin.length == 4,
-                        onClick = {
-                            if (onStandardActivate(pin)) {
-                                pin = ""
-                                error = null
-                            } else {
-                                error = "رمز تفعيل المستخدم العادي غير صحيح أو تعذر حفظ الحساب."
-                                pin = ""
-                            }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("installation_standard_button")
-                    ) {
-                        Text("الدخول كمستخدم عادي")
+                        Text("دخول")
                     }
                     error?.let {
                         Text(
@@ -193,6 +178,86 @@ fun InstallationAccessScreen(
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+
+/** A single PIN field routes to the matching local role without showing account names. */
+@Composable
+fun SessionLoginScreen(onLogin: (String) -> SessionPinLoginResult) {
+    var password by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 28.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Column(
+            modifier = Modifier.widthIn(max = 460.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            Box(
+                modifier = Modifier.size(84.dp).background(
+                    brush = Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)),
+                    shape = MaterialTheme.shapes.extraLarge
+                ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Filled.VerifiedUser, contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(44.dp))
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Text("دليل الأرقام", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                Text("تسجيل الدخول", style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                Text("أدخل رمز الدخول للمتابعة.", style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                shape = MaterialTheme.shapes.extraLarge,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = {
+                            val normalized = InstallationCodeVerifier.normalizeDigits(it)
+                            if (normalized.length <= 64 && normalized.all(Char::isDigit)) {
+                                password = normalized
+                                error = null
+                            }
+                        },
+                        label = { Text("رمز الدخول") },
+                        leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("session_login_password_input")
+                    )
+                    Button(
+                        enabled = password.length >= 4,
+                        onClick = {
+                            error = null
+                            when (val result = onLogin(password)) {
+                                SessionPinLoginResult.Success -> password = ""
+                                SessionPinLoginResult.WrongPin -> { error = "رمز الدخول غير صحيح."; password = "" }
+                                SessionPinLoginResult.NotConfigured -> error = "لا يوجد حساب مهيأ لهذا الرمز."
+                                is SessionPinLoginResult.LockedOut -> {
+                                    error = "تم إيقاف محاولات الدخول مؤقتاً لمدة ${result.remainingSeconds} ثانية."
+                                    password = ""
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("session_login_button")
+                    ) { Text("دخول") }
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 }
             }
         }
