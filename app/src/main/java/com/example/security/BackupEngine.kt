@@ -268,7 +268,9 @@ class BackupEngine(
         onProgress: (Long, Long) -> Unit = { _, _ -> }
     ): BackupManifest {
         requireBackupExportPermission()
-        cleanupStaleBackupTemps()
+        // A worker killed by Android may leave an unfinished encrypted payload behind.
+        // A new unique export owns this staging slot, so discard orphaned export payloads first.
+        cleanupStaleBackupTemps(removeAbandonedExportPayloads = true)
         val encryptedPayloadFile = createTempBackupFile(".payload.enc")
         val salt = ByteArray(32).also(rng::nextBytes)
         val (manifestKey, payloadKey) = deriveBackupKeys(ownerPin, recoveryKey, salt)
@@ -562,7 +564,8 @@ class BackupEngine(
         onProgress: (Long, Long) -> Unit = { _, _ -> }
     ): BackupManifest {
         requireBackupExportPermission()
-        cleanupStaleBackupTemps()
+        // Remove a payload orphaned by a process death before staging the next export.
+        cleanupStaleBackupTemps(removeAbandonedExportPayloads = true)
         val dao = database.smsArchiveDao()
         val archivesTotal = dao.countArchives()
         val filesTotal = dao.countArchiveFiles()
@@ -1468,16 +1471,30 @@ class BackupEngine(
         }
     }
 
-    private fun cleanupStaleBackupTemps() {
+    private fun cleanupStaleBackupTemps(removeAbandonedExportPayloads: Boolean = false) {
         val now = System.currentTimeMillis()
         tempDirectory().listFiles { file -> file.isFile && file.name.startsWith(TEMP_PREFIX) }
-            ?.forEach { if (now - it.lastModified() > STALE_TEMP_MAX_AGE_MS) it.delete() }
+            ?.forEach { file ->
+                val isExportPayload = file.name.endsWith(".payload.enc") ||
+                    file.name.endsWith(".sms.payload.enc")
+                val abandonedExport = removeAbandonedExportPayloads && isExportPayload
+                val expiredTemporary = now - file.lastModified() > STALE_TEMP_MAX_AGE_MS
+                if (abandonedExport || expiredTemporary) file.delete()
+            }
     }
 
     private fun createTempBackupFile(suffix: String): File {
         val root = tempDirectory()
         check(root.exists() || root.mkdirs()) { "تعذر إنشاء مساحة مؤقتة آمنة للأرشفة" }
-        return File.createTempFile(TEMP_PREFIX, suffix, root)
+        check(root.canWrite()) { "لا توجد صلاحية كتابة في مساحة النسخ الاحتياطي الداخلية." }
+        check(root.usableSpace >= MIN_BACKUP_WORKING_SPACE_BYTES) {
+            "مساحة التخزين المتاحة غير كافية لبدء النسخ الاحتياطي. حرر مساحة لا تقل عن 16 ميغابايت ثم أعد المحاولة."
+        }
+        return try {
+            File.createTempFile(TEMP_PREFIX, suffix, root)
+        } catch (error: IOException) {
+            throw IOException("تعذر إنشاء ملف النسخ الاحتياطي المؤقت داخل مساحة التطبيق: ${error.message}", error)
+        }
     }
 
     private fun tempDirectory(): File {
@@ -1772,6 +1789,7 @@ class BackupEngine(
         private const val MAX_BACKUP_RECORD_LINE_CHARS = 10_000_000
         private const val TEMP_PREFIX = "daleel-backup-v2-"
         private const val STALE_TEMP_MAX_AGE_MS = 24L * 60L * 60L * 1000L
+        private const val MIN_BACKUP_WORKING_SPACE_BYTES = 16L * 1024L * 1024L
         private const val RECORD_SOURCE = 'S'
         private const val RECORD_CATEGORY = 'C'
         private const val RECORD_ENTRY = 'E'

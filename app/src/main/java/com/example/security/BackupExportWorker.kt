@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.provider.OpenableColumns
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
@@ -153,8 +154,14 @@ class BackupExportWorker(
             // Keep the encrypted credential envelope; WorkManager may reschedule after a stop.
             throw cancelled
         } catch (error: Exception) {
-            if (runAttemptCount < MAX_RETRIES) {
-                setProgress(workDataOf(KEY_STAGE to "تعذرت المتابعة مؤقتاً؛ ستتم إعادة المحاولة تلقائياً."))
+            val diagnostic = describeFailure(error)
+            Log.e(TAG, "Encrypted backup failed on attempt ${runAttemptCount + 1}", error)
+            val retryable = isRetryableFailure(error, diagnostic)
+            if (retryable && runAttemptCount < MAX_RETRIES) {
+                setProgress(workDataOf(
+                    KEY_STAGE to "حدث عطل مؤقت أثناء النسخ؛ ستتم إعادة المحاولة.",
+                    KEY_LAST_ERROR to diagnostic
+                ))
                 Result.retry()
             } else {
                 deleteSecret = true
@@ -162,7 +169,10 @@ class BackupExportWorker(
                 // CreateDocument creates an empty document before WorkManager starts.
                 // Remove that placeholder if the final attempt failed.
                 runCatching { applicationContext.contentResolver.delete(destinationUri, null, null) }
-                Result.failure(workDataOf(KEY_ERROR to (error.message ?: "فشل إنشاء النسخة الاحتياطية")))
+                Result.failure(workDataOf(
+                    KEY_ERROR to diagnostic,
+                    KEY_ERROR_CLASS to error.javaClass.simpleName
+                ))
             }
         } finally {
             if (releaseDestinationPermission) {
@@ -175,6 +185,29 @@ class BackupExportWorker(
             }
             if (deleteSecret) secretStore.delete(secretId)
         }
+    }
+
+    private fun describeFailure(error: Throwable): String {
+        val messages = generateSequence(error) { it.cause }
+            .take(6)
+            .mapNotNull { it.message?.trim()?.takeIf(String::isNotBlank) }
+            .distinct()
+            .toList()
+        return messages.joinToString(" ← ").take(1200)
+            .ifBlank { error.javaClass.simpleName.ifBlank { "خطأ غير معروف" } }
+    }
+
+    private fun isRetryableFailure(error: Throwable, diagnostic: String): Boolean {
+        val text = diagnostic.lowercase()
+        val permanentFailure = listOf(
+            "no space left", "enospc", "disk full", "database or disk is full",
+            "permission denied", "eacces", "file not found", "not found",
+            "sha-256", "بصمة", "لا يطابق", "غير موجود", "تغيرت بيانات", "تغير حجم"
+        ).any(text::contains)
+        if (permanentFailure) return false
+        return error !is SecurityException &&
+            error !is IllegalArgumentException &&
+            error !is IllegalStateException
     }
 
     private fun readPersistedDocumentSize(uri: Uri): Long? = runCatching {
@@ -244,6 +277,8 @@ class BackupExportWorker(
         const val KEY_PROGRESS_DONE = "backup_progress_done"
         const val KEY_PROGRESS_TOTAL = "backup_progress_total"
         const val KEY_STAGE = "backup_stage"
+        const val KEY_LAST_ERROR = "backup_last_error"
+        const val KEY_ERROR_CLASS = "backup_error_class"
         const val KEY_RESULT_ENTRIES = "backup_result_entries"
         const val KEY_RESULT_COMPACT_PHONES = "backup_result_compact_phones"
         const val KEY_RESULT_COMPACT_NAMES = "backup_result_compact_names"
