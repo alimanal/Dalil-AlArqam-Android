@@ -165,9 +165,9 @@ class HomeDashboardScreenUiTests {
 
         composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(6)
         composeRule.onNodeWithTag("dashboard_external_sqlite_phone_count").performClick()
-        composeRule.onNodeWithText("خانات الأرقام في القواعد الخارجية").assertIsDisplayed()
+        composeRule.onNodeWithText("إجمالي الأرقام في القواعد الخارجية").assertIsDisplayed()
         composeRule.onNodeWithText("2400").assertIsDisplayed()
-        composeRule.onNodeWithText("2 قاعدة مرتبطة • يحتسب العداد القواعد المفعّلة فقط").assertIsDisplayed()
+        composeRule.onNodeWithText("2 قاعدة مرتبطة • يحتسب أرقام القواعد المفعّلة مع التكرارات").assertIsDisplayed()
         assertEquals(listOf(AppRoute.ManageSources), destinations)
     }
 
