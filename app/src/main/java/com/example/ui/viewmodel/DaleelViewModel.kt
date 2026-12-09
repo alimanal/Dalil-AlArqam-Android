@@ -10,6 +10,7 @@ import com.example.data.db.entity.ExceptionNumberEntity
 import com.example.data.db.entity.ImportSourceEntity
 import com.example.data.db.model.CallerLookupResult
 import com.example.data.db.model.CategoryWithCount
+import com.example.data.db.model.CompactDirectoryManagementEntry
 import com.example.data.db.model.DatabaseStats
 import com.example.data.db.model.DirectoryEntryWithDetails
 import com.example.data.db.model.DuplicateRecordSummary
@@ -52,6 +53,14 @@ class DaleelViewModel(application: Application) : AndroidViewModel(application) 
 
     val allEntries: StateFlow<List<DirectoryEntryWithDetails>> = repo.observeAllEntries(500, 0)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val compactManagementEntries: StateFlow<List<CompactDirectoryManagementEntry>> =
+        repo.observeCompactManagementEntries(500)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val compactNameOnlyEntries: StateFlow<List<CompactDirectoryManagementEntry>> =
+        repo.observeCompactNameOnlyManagementEntries(500)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val nameOnlyEntries: StateFlow<List<DirectoryEntryWithDetails>> = repo.observeNameOnlyEntries()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
