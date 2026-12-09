@@ -496,7 +496,8 @@ fun ImportDatabaseScreen(
     onRegisterExternalSource: (Boolean) -> Unit,
     onApplyReimportWithPin: (Boolean, Boolean, Boolean) -> Unit,
     onCancelImport: () -> Unit,
-    onReset: () -> Unit
+    onReset: () -> Unit,
+    externalOnly: Boolean = false
 ) {
     // Keep Compose state declarations before callbacks that capture them.
     var dbPassphrase by remember { mutableStateOf("") }
@@ -523,9 +524,23 @@ fun ImportDatabaseScreen(
     ) {
         item {
             DaleelSectionHeader(
-                title = "استيراد قاعدة بيانات SQLite",
-                subtitle = "فحص الجداول ثم اختيار الربط أو الاستيراد مع الحفاظ على بنية المصدر"
+                title = if (externalOnly) "ربط قاعدة SQLite خارجية" else "استيراد قاعدة بيانات SQLite",
+                subtitle = if (externalOnly) {
+                    "اربط القاعدة للبحث كما هي، دون نقل سجلاتها إلى قاعدة التطبيق."
+                } else {
+                    "فحص الجداول ثم اختيار الربط أو الاستيراد مع الحفاظ على بنية المصدر"
+                }
             )
+        }
+
+        if (externalOnly) {
+            item {
+                Text(
+                    "صلاحية المستخدم العادي تتيح ربط قواعد SQLite الخارجية والبحث فيها فقط. الاستيراد إلى الدليل الداخلي وتعديل السجلات يظلان من صلاحيات المدير.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
         }
 
         item {
@@ -768,7 +783,7 @@ fun ImportDatabaseScreen(
             }
         }
 
-        state.previewSummary?.let { preview ->
+        if (!externalOnly) state.previewSummary?.let { preview ->
             item { ImportPreviewCard(summary = preview) }
             if (state.reimportDiff != null) {
                 item {
