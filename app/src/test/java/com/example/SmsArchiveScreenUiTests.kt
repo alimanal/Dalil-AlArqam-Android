@@ -7,6 +7,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import com.example.data.db.dao.SmsMessageSearchHit
 import com.example.ui.screens.SmsArchiveScreen
 import com.example.ui.theme.DaleelTheme
 import com.example.ui.viewmodel.SmsArchiveUiState
@@ -23,6 +24,21 @@ class SmsArchiveScreenUiTests {
 
     @get:Rule
     val composeRule = createComposeRule()
+
+    private fun sampleTextSearchHit() = SmsMessageSearchHit(
+        messageId = 19L,
+        archiveId = 4L,
+        archiveName = "أرشيف الاختبار الخاص",
+        sourceFileId = 7L,
+        sourceFileName = "رسائل.xlsx",
+        senderRaw = "777123456",
+        receiverRaw = "711222333",
+        senderNormalized = "967777123456",
+        receiverNormalized = "967711222333",
+        body = "موعد الاجتماع غداً الساعة العاشرة",
+        timestampMs = 1_700_000_000_000L,
+        peerNameRaw = "جهة الاختبار"
+    )
 
     @Test
     fun ownerCanOpenFolderPickerAndCreateArchiveActions() {
@@ -133,6 +149,82 @@ class SmsArchiveScreenUiTests {
         }
         composeRule.onNodeWithText("بحث في جميع أرشيفات الرسائل").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("ابحث عن نص أو جملة في محتوى الرسائل").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun managerSeesMessageSearchResultsAndCanOpenTheConversation() {
+        var openedMessageId: Long? = null
+        composeRule.setContent {
+            DaleelTheme {
+                SmsArchiveScreen(
+                    state = SmsArchiveUiState(
+                        messageSearchQuery = "موعد الاجتماع",
+                        messageSearchResults = listOf(sampleTextSearchHit())
+                    ),
+                    isOwner = true,
+                    onCreateArchive = {},
+                    onPickArchiveFolder = {},
+                    onDeleteArchive = {},
+                    onRenameArchive = { _, _ -> },
+                    onSelectArchive = {},
+                    onPickExcel = {},
+                    onPickExcelFolder = {},
+                    onStartImport = {},
+                    onUpdateColumn = { _, _, _ -> },
+                    onOwnerIdentityChange = { _, _ -> },
+                    onIncludeSheet = { _, _ -> },
+                    onExcludeCarriersChange = {},
+                    onExcludeAdvertisementsChange = {},
+                    onAllowedSendersChange = {},
+                    onAllowedPhrasesChange = {},
+                    onSearchPhone = {},
+                    onOpenConversation = {},
+                    onLoadMoreMessages = {},
+                    onCloseConversation = {},
+                    onBackToArchives = {},
+                    onOpenMessageSearchConversation = { openedMessageId = it.messageId }
+                )
+            }
+        }
+        composeRule.onNodeWithText("أرشيف الاختبار الخاص").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("موعد الاجتماع غداً الساعة العاشرة").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("فتح المحادثة").performScrollTo().performClick()
+        assertEquals(19L, openedMessageId)
+    }
+
+    @Test
+    fun standardUserCannotSeeStaleManagerSearchConversation() {
+        composeRule.setContent {
+            DaleelTheme {
+                SmsArchiveScreen(
+                    state = SmsArchiveUiState(selectedMessageSearchHit = sampleTextSearchHit()),
+                    isOwner = false,
+                    onCreateArchive = {},
+                    onPickArchiveFolder = {},
+                    onDeleteArchive = {},
+                    onRenameArchive = { _, _ -> },
+                    onSelectArchive = {},
+                    onPickExcel = {},
+                    onPickExcelFolder = {},
+                    onStartImport = {},
+                    onUpdateColumn = { _, _, _ -> },
+                    onOwnerIdentityChange = { _, _ -> },
+                    onIncludeSheet = { _, _ -> },
+                    onExcludeCarriersChange = {},
+                    onExcludeAdvertisementsChange = {},
+                    onAllowedSendersChange = {},
+                    onAllowedPhrasesChange = {},
+                    onSearchPhone = {},
+                    onOpenConversation = {},
+                    onLoadMoreMessages = {},
+                    onCloseConversation = {},
+                    onBackToArchives = {}
+                )
+            }
+        }
+        composeRule.onAllNodesWithText("أرشيف الاختبار الخاص").assertCountEquals(0)
+        composeRule.onAllNodesWithText("موعد الاجتماع غداً الساعة العاشرة").assertCountEquals(0)
+        composeRule.onNodeWithText("لا توجد أرشيفات بعد").assertIsDisplayed()
     }
 
     @Test
