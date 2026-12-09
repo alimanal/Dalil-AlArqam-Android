@@ -110,8 +110,10 @@ object SmsImportPipeline {
             val owner = PhoneNormalizer.normalize(ownerRaw, "YE")
             val direction = mapping.directionColumn?.let { directionKind(cell(it)) }
             if (owner.isValid) {
-                if (resolvedSender.isBlank() && direction == "IN") resolvedSender = ownerRaw
-                if (resolvedReceiver.isBlank() && direction == "OUT") resolvedReceiver = ownerRaw
+                // Incoming records omit the handset from the receiver column; outgoing
+                // records omit it from the sender column.
+                if (resolvedReceiver.isBlank() && direction == "IN") resolvedReceiver = ownerRaw
+                if (resolvedSender.isBlank() && direction == "OUT") resolvedSender = ownerRaw
             }
             sender = resolvedSender
             receiver = resolvedReceiver
