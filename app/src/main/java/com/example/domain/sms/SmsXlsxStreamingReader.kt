@@ -78,11 +78,19 @@ class SmsXlsxStreamingReader(
         val dataSampleLimit = maxRows.coerceAtLeast(1)
         val sample = ArrayList<SmsRawSpreadsheetRow>(dataSampleLimit + 8)
         var detectedHeaderRow: Long? = null
+        var firstPhysicalRowSeen = false
         var rowsAfterHeader = 0
 
         forEachRow(sheet) { row ->
             sample += row
-            if (detectedHeaderRow == null && SmsColumnDetector.isSmsHeaderRow(row.cells)) {
+            if (!firstPhysicalRowSeen) {
+                firstPhysicalRowSeen = true
+                if (!SmsColumnDetector.isTitleOrDescriptionRow(row.cells)) {
+                    // Row 1 is the header by default, even if its particular column labels
+                    // are unfamiliar; the detector can still infer roles from the data values.
+                    detectedHeaderRow = row.rowNumber
+                }
+            } else if (detectedHeaderRow == null && SmsColumnDetector.isSmsHeaderRow(row.cells)) {
                 detectedHeaderRow = row.rowNumber
             }
 

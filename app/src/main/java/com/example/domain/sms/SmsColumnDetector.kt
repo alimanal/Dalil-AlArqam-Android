@@ -73,11 +73,14 @@ object SmsColumnDetector {
         }
 
         val ordered = sampleRows.sortedBy { it.rowNumber }
-        // Normally the table headers are on physical row 1.
-        // Search a later row only when row 1 is a title/description rather than a valid header.
+        // Row 1 is the default header row. The only normal exception is a title/description
+        // row (usually one populated cell) before the actual table header.
         val firstRow = ordered.firstOrNull()
-        val headerRow = firstRow?.takeIf { isSmsHeaderRow(it.cells) }
-            ?: ordered.drop(1).firstOrNull { isSmsHeaderRow(it.cells) }
+        val headerRow = when {
+            firstRow == null -> null
+            !isTitleOrDescriptionRow(firstRow.cells) -> firstRow
+            else -> ordered.drop(1).firstOrNull { isSmsHeaderRow(it.cells) }
+        }
         val maxColumns = ordered.maxOf { it.cells.size }.coerceAtLeast(1)
         val headers = (0 until maxColumns).map { index ->
             if (headerRow != null) {
@@ -95,8 +98,12 @@ object SmsColumnDetector {
         val receivedCandidates = rankedHeaderCandidates(headers, receivedTimestampHeaders)
         val sentCandidates = rankedHeaderCandidates(headers, sentTimestampHeaders)
 
-        val directionByHeader = rankedHeaderCandidates(headers, directionHeaders)
-            .filter { column -> directionCoverage(dataRows, column) > 0.0 }
+        val directionColumnsByContent = (0 until maxColumns).filter { column ->
+            directionCoverage(dataRows, column) >= 0.5
+        }
+        val directionByHeader = (
+            rankedHeaderCandidates(headers, directionHeaders) + directionColumnsByContent
+        ).distinct().filter { column -> directionCoverage(dataRows, column) > 0.0 }
         val peerPhoneCandidates = rankedHeaderCandidates(headers, peerPhoneHeaders)
         val peerNameCandidates = rankedHeaderCandidates(headers, peerNameHeaders)
 
@@ -160,6 +167,7 @@ object SmsColumnDetector {
         val time = pureTimeCandidates.firstOrNull()?.takeIf { it != date }
 
         val peerPhone = peerPhoneCandidates.firstOrNull { phoneColumnCoverage(dataRows, it) >= 0.4 }
+            ?: phoneColumnsByContent.firstOrNull()
             ?: peerPhoneCandidates.firstOrNull()
         val direction = rankedDirectionCandidates.firstOrNull()
         // Contact-name columns are meaningful only for a one-peer handset dump. In combined
@@ -225,6 +233,22 @@ object SmsColumnDetector {
             sentTimestampCandidates = sentCandidates,
             requiresOwnerPhone = ownerRequired
         )
+    }
+
+    internal fun isTitleOrDescriptionRow(cells: List<String>): Boolean {
+        val populated = cells.map(String::trim).filter(String::isNotEmpty)
+        if (populated.isEmpty()) return true
+        if (populated.size != 1) return false
+
+        val value = populated.single()
+        // A valid phone/date, direction value, or compact table-heading term is not a preamble.
+        if (looksLikePhoneCell(value) || isTimestampCell(value) || isDirectionValue(value)) return false
+        val normalized = normalizeHeader(value)
+        if (matches(normalized, senderHeaders + receiverHeaders + bodyHeaders + dateHeaders +
+                receivedTimestampHeaders + sentTimestampHeaders + peerPhoneHeaders + directionHeaders)) {
+            return false
+        }
+        return value.any(Char::isLetter)
     }
 
     internal fun isSmsHeaderRow(cells: List<String>): Boolean {

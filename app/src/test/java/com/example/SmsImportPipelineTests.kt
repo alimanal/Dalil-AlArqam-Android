@@ -393,6 +393,23 @@ class SmsImportPipelineTests {
     }
 
 
+
+    @Test
+    fun treatsTheFirstRowAsHeadersEvenWhenColumnLabelsAreUnfamiliar() {
+        val header = SmsRawSpreadsheetRow(
+            "CustomExport", 1, listOf("طرف أ", "طرف ب", "النص", "الختم")
+        )
+        val data = SmsRawSpreadsheetRow(
+            "CustomExport", 2, listOf("777123456", "711234567", "رسالة شخصية", "2026-12-05 10:15:00")
+        )
+        val detected = SmsColumnDetector.detect(listOf(header, data))
+        assertEquals(1L, detected.headerRowNumber)
+        assertEquals(0, detected.mapping?.senderColumn)
+        assertEquals(1, detected.mapping?.receiverColumn)
+        assertEquals(2, detected.mapping?.bodyColumn)
+        assertEquals(3, detected.mapping?.dateColumn)
+    }
+
     @Test
     fun prefersTheFirstRowAsHeadersWhenNoTitleOrDescriptionPrecedesIt() {
         val firstHeader = SmsRawSpreadsheetRow(
