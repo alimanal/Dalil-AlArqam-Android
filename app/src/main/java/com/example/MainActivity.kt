@@ -176,12 +176,7 @@ fun DaleelRootApp(
 
         if (session == null) {
             if (securityState.isOwnerConfigured || accountManager.isStandardUserConfigured()) {
-                SessionLoginScreen(
-                    isOwnerConfigured = securityState.isOwnerConfigured,
-                    isStandardUserConfigured = accountManager.isStandardUserConfigured(),
-                    onOwnerLogin = { pin -> mainVm.verifyPin(pin) },
-                    onStandardUserLogin = { pin -> mainVm.verifyStandardUserPin(pin) }
-                )
+                SessionLoginScreen(onLogin = { pin -> mainVm.verifySessionPin(pin) })
             } else {
                 InstallationAccessScreen(
                     onActivate = { password ->
@@ -211,6 +206,7 @@ fun DaleelRootApp(
         val phoneDetailSheet by mainVm.phoneDetailSheet.collectAsStateWithLifecycle()
         val testLookupResult by mainVm.testLookupResult.collectAsStateWithLifecycle()
         val statusMsg by mainVm.statusMessage.collectAsStateWithLifecycle()
+        val topBarStats by mainVm.stats.collectAsStateWithLifecycle()
 
         var callerStatus by remember { mutableStateOf(CallCapabilitiesHelper.getStatus(context)) }
         var pendingPinAction by remember { mutableStateOf<PendingPinAction?>(null) }
@@ -461,6 +457,26 @@ fun DaleelRootApp(
                                 }
                             },
                             actions = {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    shape = MaterialTheme.shapes.large,
+                                    modifier = Modifier.padding(end = 6.dp).testTag("topbar_internal_number_count")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Text(
+                                            topBarStats.totalDistinctNumbers.toString(),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                        Text("رقم", style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer)
+                                    }
+                                }
                                 if (isOwner) {
                                     IconButton(
                                         onClick = { mainVm.lockAppManually() },
@@ -707,7 +723,11 @@ fun DaleelRootApp(
                                     onOpenConversation = { smsVm.openConversation(it) },
                                     onLoadMoreMessages = { smsVm.loadMoreConversationMessages() },
                                     onCloseConversation = { smsVm.closeConversation() },
-                                    onBackToArchives = { smsVm.clearSelectedArchive() }
+                                    onBackToArchives = { smsVm.clearSelectedArchive() },
+                                    onSearchMessagesAcrossArchives = { smsVm.searchMessagesAcrossArchives(it) },
+                                    onOpenMessageSearchConversation = { smsVm.openMessageSearchConversation(it) },
+                                    onLoadMoreMessageSearchMessages = { smsVm.loadMoreMessageSearchConversation() },
+                                    onCloseMessageSearchConversation = { smsVm.closeMessageSearchConversation() }
                                 )
                             }
 

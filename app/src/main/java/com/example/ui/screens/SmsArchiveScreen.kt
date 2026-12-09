@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.data.db.dao.SmsArchiveOverview
 import com.example.data.db.dao.SmsConversationSummary
+import com.example.data.db.dao.SmsMessageSearchHit
 import com.example.data.db.entity.SmsArchiveFileEntity
 import com.example.data.db.entity.SmsMessageEntity
 import com.example.ui.viewmodel.SmsArchiveImportPreview
@@ -61,7 +62,11 @@ fun SmsArchiveScreen(
     onOpenConversation: (String) -> Unit,
     onLoadMoreMessages: () -> Unit,
     onCloseConversation: () -> Unit,
-    onBackToArchives: () -> Unit
+    onBackToArchives: () -> Unit,
+    onSearchMessagesAcrossArchives: (String) -> Unit = {},
+    onOpenMessageSearchConversation: (SmsMessageSearchHit) -> Unit = {},
+    onLoadMoreMessageSearchMessages: () -> Unit = {},
+    onCloseMessageSearchConversation: () -> Unit = {}
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
     var archiveName by remember { mutableStateOf("") }
@@ -132,21 +137,76 @@ fun SmsArchiveScreen(
                 }
             }
 
-            if (state.selectedArchiveId == null) {
-                item { SectionHeading("أرشيفات الهواتف", "كل أرشيف مستقل ولا تُدمج رسائله مع أرشيف آخر.") }
-                if (state.archives.isEmpty()) {
+            if (state.selectedMessageSearchHit != null) {
+                val searchHit = state.selectedMessageSearchHit
+                item {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onCloseMessageSearchConversation) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "العودة إلى نتائج البحث")
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(searchHit.archiveName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            Text(
+                                searchHit.peerNameRaw.ifBlank { searchHit.senderRaw + " ↔ " + searchHit.receiverRaw },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Text("المحادثة الكاملة من أرشيف الرسائل", style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 8.dp, top = 4.dp))
+                }
+                items(state.messages, key = { it.id }) { message ->
+                    SmsMessageBubble(message, searchHit.senderNormalized)
+                }
+                if (state.isLoadingMoreMessages) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                if (state.hasMoreMessages && !state.isLoadingMoreMessages) item {
+                    TextButton(onClick = onLoadMoreMessageSearchMessages, modifier = Modifier.fillMaxWidth()) {
+                        Text("تحميل رسائل أقدم")
+                    }
+                }
+            } else if (state.selectedArchiveId == null) {
+                if (isOwner) {
                     item {
-                        EmptyArchiveCard(
-                            "لا توجد أرشيفات بعد",
-                            if (isOwner) "أنشئ أرشيفاً باسم الهاتف ثم أضف ملفات Excel الخاصة به." else "لم يشارك المالك أي أرشيف رسائل بعد."
+                        OutlinedTextField(
+                            value = state.messageSearchQuery,
+                            onValueChange = onSearchMessagesAcrossArchives,
+                            modifier = Modifier.fillMaxWidth().testTag("sms_archive_text_search"),
+                            label = { Text("بحث في جميع أرشيفات الرسائل") },
+                            placeholder = { Text("ابحث عن نص أو جملة في محتوى الرسائل") },
+                            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                            singleLine = true
                         )
                     }
                 }
-                items(state.archives, key = { it.id }) { archive ->
-                    ArchiveCard(archive, isOwner, { onSelectArchive(archive.id) }, { onDeleteArchive(archive.id) }, {
-                        renameArchiveId = archive.id
-                        renameArchiveName = archive.name
-                    })
+                if (isOwner && state.messageSearchQuery.trim().length >= 2) {
+                    item {
+                        SectionHeading("نتائج البحث في الرسائل", "تظهر الرسائل المطابقة من جميع الأرشيفات مرتبة من الأحدث.")
+                        if (state.isSearchingMessageText) {
+                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                        } else if (state.messageSearchResults.isEmpty()) {
+                            EmptyArchiveCard("لا توجد نتائج مطابقة", "جرّب جزءاً آخر من النص أو عبارة موجودة داخل الرسالة.")
+                        }
+                    }
+                    items(state.messageSearchResults, key = { it.messageId }) { hit ->
+                        SmsMessageSearchResultCard(hit) { onOpenMessageSearchConversation(hit) }
+                    }
+                } else {
+                    item { SectionHeading("أرشيفات الهواتف", "كل أرشيف مستقل ولا تُدمج رسائله مع أرشيف آخر.") }
+                    if (state.archives.isEmpty()) {
+                        item {
+                            EmptyArchiveCard(
+                                "لا توجد أرشيفات بعد",
+                                if (isOwner) "أنشئ أرشيفاً باسم الهاتف ثم أضف ملفات Excel الخاصة به." else "لم يشارك المالك أي أرشيف رسائل بعد."
+                            )
+                        }
+                    }
+                    items(state.archives, key = { it.id }) { archive ->
+                        ArchiveCard(archive, isOwner, { onSelectArchive(archive.id) }, { onDeleteArchive(archive.id) }, {
+                            renameArchiveId = archive.id
+                            renameArchiveName = archive.name
+                        })
+                    }
                 }
             } else {
                 item {
@@ -544,6 +604,34 @@ private fun ColumnIndexField(
         placeholder = { Text(if (optional) "اختياري" else "رقم العمود") },
         singleLine = true
     )
+}
+
+@Composable
+private fun SmsMessageSearchResultCard(hit: SmsMessageSearchHit, onClick: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.AutoMirrored.Filled.Message, null, tint = MaterialTheme.colorScheme.primary)
+                Text(hit.archiveName, Modifier.weight(1f).padding(horizontal = 9.dp),
+                    style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                Text(formatSmsDate(hit.timestampMs), style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Text(
+                hit.peerNameRaw.ifBlank { hit.senderRaw + " ↔ " + hit.receiverRaw },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(hit.body, style = MaterialTheme.typography.bodyMedium, maxLines = 3)
+            Text("فتح المحادثة", style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary, modifier = Modifier.align(Alignment.End))
+        }
+    }
 }
 
 @Composable
