@@ -373,10 +373,16 @@ class SmsImportPipelineTests {
     @Test
     fun detectsHeaderAfterMoreThanFortyPreambleRows() {
         val preamble = List(45) { index ->
-            row("LongReport", index + 1L, listOf("عنوان تمهيدي ${index + 1}"))
+            SmsRawSpreadsheetRow("LongReport", index + 1L, listOf("عنوان تمهيدي ${index + 1}"))
         }
-        val headers = row("LongReport", 46, listOf("#", "رقم جهة الاتصال", "محتوى الرسالة", "تاريخ ووقت الرسالة", "نوع الرسالة"))
-        val data = row("LongReport", 47, listOf("1", "712345678", "رسالة اختبار", "2026-12-05 14:35:20", "inbox"))
+        val headers = SmsRawSpreadsheetRow(
+            "LongReport", 46,
+            listOf("#", "رقم جهة الاتصال", "محتوى الرسالة", "تاريخ ووقت الرسالة", "نوع الرسالة")
+        )
+        val data = SmsRawSpreadsheetRow(
+            "LongReport", 47,
+            listOf("1", "712345678", "رسالة اختبار", "2026-12-05 14:35:20", "inbox")
+        )
         val detected = SmsColumnDetector.detect(preamble + listOf(headers, data))
         assertTrue(detected.hasHeaderRow)
         assertEquals(46L, detected.headerRowNumber)
@@ -384,6 +390,24 @@ class SmsImportPipelineTests {
         assertEquals(2, detected.mapping?.bodyColumn)
         assertEquals(3, detected.mapping?.dateColumn)
         assertEquals(4, detected.mapping?.directionColumn)
+    }
+
+
+    @Test
+    fun prefersTheFirstRowAsHeadersWhenNoTitleOrDescriptionPrecedesIt() {
+        val firstHeader = SmsRawSpreadsheetRow(
+            "NormalExport", 1, listOf("من", "إلى", "المضمون", "الختم الزمني")
+        )
+        val data = SmsRawSpreadsheetRow(
+            "NormalExport", 2, listOf("777123456", "711234567", "رسالة", "2026-12-05 10:15:00")
+        )
+        val laterHeaderLikeRow = SmsRawSpreadsheetRow(
+            "NormalExport", 3, listOf("من", "إلى", "المضمون", "الختم الزمني")
+        )
+        val detected = SmsColumnDetector.detect(listOf(firstHeader, data, laterHeaderLikeRow))
+        assertEquals(1L, detected.headerRowNumber)
+        assertEquals(0, detected.mapping?.senderColumn)
+        assertEquals(1, detected.mapping?.receiverColumn)
     }
 
     @Test

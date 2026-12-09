@@ -73,8 +73,11 @@ object SmsColumnDetector {
         }
 
         val ordered = sampleRows.sortedBy { it.rowNumber }
-        // Search the complete bounded preview; long report/title preambles may exceed 40 rows.
-        val headerRow = ordered.firstOrNull { isSmsHeaderRow(it.cells) }
+        // Normally the table headers are on physical row 1.
+        // Search a later row only when row 1 is a title/description rather than a valid header.
+        val firstRow = ordered.firstOrNull()
+        val headerRow = firstRow?.takeIf { isSmsHeaderRow(it.cells) }
+            ?: ordered.drop(1).firstOrNull { isSmsHeaderRow(it.cells) }
         val maxColumns = ordered.maxOf { it.cells.size }.coerceAtLeast(1)
         val headers = (0 until maxColumns).map { index ->
             if (headerRow != null) {
@@ -202,17 +205,6 @@ object SmsColumnDetector {
                 sentTimestampColumn = sentCandidates.firstOrNull(),
                 ownerPhoneRequired = true
             )
-            usesDirectEndpoints -> SmsColumnMapping(
-                senderColumn = sender,
-                receiverColumn = receiver,
-                bodyColumn = body!!,
-                dateColumn = date!!,
-                timeColumn = time,
-                directionColumn = direction,
-                receivedTimestampColumn = receivedCandidates.firstOrNull(),
-                sentTimestampColumn = sentCandidates.firstOrNull(),
-                ownerPhoneRequired = ownerRequired
-            )
             else -> null
         }
 
@@ -235,7 +227,7 @@ object SmsColumnDetector {
         )
     }
 
-    private fun isSmsHeaderRow(cells: List<String>): Boolean {
+    internal fun isSmsHeaderRow(cells: List<String>): Boolean {
         val values = cells.map(::normalizeHeader)
         val hasSender = values.any { matches(it, senderHeaders) }
         val hasReceiver = values.any { matches(it, receiverHeaders) }
