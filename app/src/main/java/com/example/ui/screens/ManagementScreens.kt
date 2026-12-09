@@ -544,8 +544,12 @@ fun ManageSourcesScreen(
             item {
                 EmptyStateCard(
                     icon = Icons.Filled.FolderOpen,
-                    title = "لا توجد ملفات أو قواعد مستوردة",
-                    subtitle = "ستظهر هنا جميع ملفات Excel و CSV و VCF وقواعد SQLite مع تفاصيل التتبع لكل مصدر."
+                    title = if (isOwner) "لا توجد ملفات أو قواعد مستوردة" else "لا توجد قواعد SQLite مرتبطة",
+                    subtitle = if (isOwner) {
+                        "ستظهر هنا جميع ملفات Excel و CSV و VCF وقواعد SQLite مع تفاصيل التتبع لكل مصدر."
+                    } else {
+                        "اربط قاعدة SQLite خارجية من شاشة ربط قاعدة SQLite لتظهر هنا."
+                    }
                 )
             }
         } else {
