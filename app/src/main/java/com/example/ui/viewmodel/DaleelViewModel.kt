@@ -28,6 +28,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -48,8 +49,18 @@ class DaleelViewModel(application: Application) : AndroidViewModel(application) 
     val userPreferences: StateFlow<UserPreferencesState> = prefs.preferencesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPreferencesState())
 
-    val stats: StateFlow<DatabaseStats> = repo.observeStats()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DatabaseStats())
+    val stats: StateFlow<DatabaseStats> = combine(
+        repo.observeStats(),
+        container.externalSqliteSources.observeAll()
+    ) { internalStats, externalSources ->
+        val enabledSources = externalSources.filter { it.enabled }
+        val readySources = enabledSources.filter { it.statisticsState == "READY" }
+        internalStats.copy(
+            externalSqliteSourcesCount = enabledSources.size,
+            externalSqlitePhoneCellsCount = readySources.sumOf { it.nonEmptyPhoneCount },
+            externalSqliteStatisticsPendingCount = enabledSources.count { it.statisticsState != "READY" }
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DatabaseStats())
 
     val allEntries: StateFlow<List<DirectoryEntryWithDetails>> = repo.observeAllEntries(500, 0)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
