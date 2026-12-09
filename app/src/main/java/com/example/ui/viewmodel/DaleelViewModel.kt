@@ -56,7 +56,7 @@ class DaleelViewModel(application: Application) : AndroidViewModel(application) 
         val enabledSources = externalSources.filter { it.enabled }
         val readySources = enabledSources.filter { it.statisticsState == "READY" }
         internalStats.copy(
-            externalSqliteSourcesCount = enabledSources.size,
+            externalSqliteSourcesCount = externalSources.size,
             externalSqlitePhoneCellsCount = readySources.sumOf { it.nonEmptyPhoneCount },
             externalSqliteStatisticsPendingCount = enabledSources.count { it.statisticsState != "READY" }
         )
