@@ -849,6 +849,23 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             isLoadingMoreMessages = false, hasMoreMessages = false) }
     }
 
+    /** Drop manager-only search state before another role enters the same process session. */
+    fun clearOwnerOnlySearch() {
+        messageSearchJob?.cancel()
+        _state.update { current ->
+            val wasTextSearchConversation = current.selectedMessageSearchHit != null
+            current.copy(
+                messageSearchQuery = "",
+                messageSearchResults = emptyList(),
+                selectedMessageSearchHit = null,
+                isSearchingMessageText = false,
+                messages = if (wasTextSearchConversation) emptyList() else current.messages,
+                isLoadingMoreMessages = if (wasTextSearchConversation) false else current.isLoadingMoreMessages,
+                hasMoreMessages = if (wasTextSearchConversation) false else current.hasMoreMessages
+            )
+        }
+    }
+
     fun searchPhone(value: String) {
         val archiveId = _state.value.selectedArchiveId ?: return
         _state.update { it.copy(searchPhone = value, isSearching = true, errorMessage = null, messages = emptyList(), selectedPeerPhone = null) }

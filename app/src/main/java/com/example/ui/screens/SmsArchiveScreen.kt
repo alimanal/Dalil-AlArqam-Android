@@ -137,7 +137,7 @@ fun SmsArchiveScreen(
                 }
             }
 
-            if (state.selectedMessageSearchHit != null) {
+            if (isOwner && state.selectedMessageSearchHit != null) {
                 val searchHit = state.selectedMessageSearchHit
                 item {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

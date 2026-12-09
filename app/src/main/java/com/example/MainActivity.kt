@@ -400,6 +400,7 @@ fun DaleelRootApp(
                             onClick = {
                                 scope.launch {
                                     drawerState.close()
+                                    smsVm.clearOwnerOnlySearch()
                                     mainVm.logoutSession()
                                 }
                             },
