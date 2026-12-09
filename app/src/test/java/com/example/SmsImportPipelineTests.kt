@@ -336,6 +336,7 @@ class SmsImportPipelineTests {
         val m5Data = MutableList(42) { "" }
         m5Data[18] = "Owner (المالك)"; m5Data[19] = "711234567"
         m5Data[25] = "رسالة داخل دردشة"; m5Data[30] = "45200.5"
+        m5Data[31] = "23/01/2021 06:19:00 PM(UTC+3)"
         val d5 = SmsColumnDetector.detect(
             listOf(row("نموذج٥", 1, listOf("", "دردشة (98)")), row("نموذج٥", 2, m5Headers), row("نموذج٥", 3, m5Data))
         )
