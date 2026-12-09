@@ -90,6 +90,12 @@ fun ImportSpreadsheetScreen(
     var applyAdd by remember { mutableStateOf(true) }
     var applyMod by remember { mutableStateOf(true) }
     var applyDel by remember { mutableStateOf(false) }
+    val sheetGroups = remember(state.sheets) {
+        state.sheets.groupBy { sheet ->
+            com.example.domain.importer.SpreadsheetTemplateIdentity.key(sheet.headers, sheet.hasHeaderRow)
+                ?: "individual:${sheet.name}"
+        }.values.map { group -> group.first() to group.size }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("spreadsheet_import_screen"),
@@ -275,18 +281,19 @@ fun ImportSpreadsheetScreen(
         if (state.fileName != null && state.sheets.isNotEmpty() && !state.isImporting) {
             item {
                 Text(
-                    text = "الملف: ${state.fileName} (${state.sourceType?.arabicLabel.orEmpty()}) — ${state.sheets.size} أوراق",
+                    text = "الدفعة: ${state.fileName} (${state.sourceType?.arabicLabel.orEmpty()}) — ${state.sheets.size} ورقة ضمن ${sheetGroups.size} نماذج",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
             }
 
-            items(state.sheets, key = { it.name }) { sheet ->
+            items(sheetGroups, key = { it.first.name }) { (sheet, matchingCount) ->
                 val mapping = state.mappings.firstOrNull { it.sheetOrTableName == sheet.name }
                 if (mapping != null) {
                     SheetMappingCard(
                         sheet = sheet,
                         mapping = mapping,
+                        matchingSheetsCount = matchingCount,
                         onMappingChange = onUpdateMapping
                     )
                 }
@@ -360,6 +367,7 @@ fun ImportSpreadsheetScreen(
 private fun SheetMappingCard(
     sheet: ParsedSheetTable,
     mapping: SheetColumnMapping,
+    matchingSheetsCount: Int,
     onMappingChange: (SheetColumnMapping) -> Unit
 ) {
     var nameDropdownExpanded by remember { mutableStateOf(false) }
@@ -388,7 +396,8 @@ private fun SheetMappingCard(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "${sheet.rows.size} صف • ${sheet.headers.size} أعمدة",
+                        text = "${sheet.rows.size} صف • ${sheet.headers.size} أعمدة" +
+                            if (matchingSheetsCount > 1) " • ينطبق على $matchingSheetsCount جداول مطابقة" else "",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -400,16 +409,12 @@ private fun SheetMappingCard(
             }
 
             if (mapping.include) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Checkbox(
-                        checked = mapping.hasHeaderRow,
-                        onCheckedChange = { onMappingChange(mapping.copy(hasHeaderRow = it)) }
-                    )
-                    Text("الصف الأول يحتوي على أسماء الأعمدة", style = MaterialTheme.typography.bodySmall)
-                }
+                Text(
+                    if (mapping.hasHeaderRow) "تم اكتشاف صف العناوين تلقائياً بعد الصفوف التمهيدية."
+                    else "لم يُكتشف صف عناوين؛ عُيّنت الأعمدة حسب محتواها.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
 
                 ExposedDropdownMenuBox(
                     expanded = nameDropdownExpanded,

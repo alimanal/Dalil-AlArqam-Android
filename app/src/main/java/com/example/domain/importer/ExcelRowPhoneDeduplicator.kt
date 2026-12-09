@@ -2,24 +2,14 @@ package com.example.domain.importer
 
 import com.example.domain.normalization.PhoneNormalizer
 
-/**
- * Removes only duplicate valid Yemeni phone identities within one spreadsheet row.
- * The first source-cell representation is retained verbatim for storage/audit.
- * Invalid and non-Yemeni values are deliberately not collapsed here.
- */
+/** Deduplicates valid phone identities from any country while preserving the first raw spelling. */
 internal object ExcelRowPhoneDeduplicator {
-    fun keepDistinctValidYemeniNumbers(
-        rawPhones: List<String>,
-        defaultRegion: String = "YE"
-    ): List<String> {
+    fun keepDistinctValidYemeniNumbers(rawPhones: List<String>, defaultRegion: String = "YE"): List<String> {
         val seen = HashSet<String>()
-        return rawPhones.filter { rawPhone ->
-            if (rawPhone.isBlank()) {
-                false
-            } else {
-                val normalized = PhoneNormalizer.normalize(rawPhone, defaultRegion)
-                !normalized.isYemeni || !normalized.isValid ||
-                    seen.add(normalized.normalizedPhone)
+        return rawPhones.filter { raw ->
+            if (raw.isBlank()) false else {
+                val parsed = PhoneNormalizer.normalize(raw, defaultRegion)
+                parsed.isValid && parsed.normalizedPhone.isNotBlank() && seen.add(parsed.normalizedPhone)
             }
         }
     }

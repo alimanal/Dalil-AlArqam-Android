@@ -782,13 +782,20 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
 
     fun updateSheetMapping(updated: SheetColumnMapping) {
         val current = _sheetState.value
-        _sheetState.value = current.copy(
-            mappings = current.mappings.map {
-                if (it.sheetOrTableName == updated.sheetOrTableName) updated else it
-            },
-            previewSummary = null,
-            reimportDiff = null
-        )
+        val source = current.sheets.firstOrNull { it.name == updated.sheetOrTableName }
+        val templateKey = source?.let {
+            com.example.domain.importer.SpreadsheetTemplateIdentity.key(it.headers, it.hasHeaderRow)
+        }
+        val mappings = current.mappings.map { mapping ->
+            val target = current.sheets.firstOrNull { it.name == mapping.sheetOrTableName }
+            val sameTemplate = templateKey != null && target != null &&
+                com.example.domain.importer.SpreadsheetTemplateIdentity.key(target.headers, target.hasHeaderRow) == templateKey
+            if (mapping.sheetOrTableName == updated.sheetOrTableName || sameTemplate) {
+                mapping.copy(include = updated.include, hasHeaderRow = updated.hasHeaderRow,
+                    nameColumnIndex = updated.nameColumnIndex, phoneColumnIndices = updated.phoneColumnIndices)
+            } else mapping
+        }
+        _sheetState.value = current.copy(mappings = mappings, previewSummary = null, reimportDiff = null)
     }
 
     fun generateSpreadsheetPreview() {

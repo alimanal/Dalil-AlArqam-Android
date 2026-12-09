@@ -47,35 +47,18 @@ class ImportEngine(
             )
             if (!map.include) continue
 
-            val rowsToProcess = if (map.hasHeaderRow && !sheet.hasHeaderRow) {
-                sheet.rows.drop(1)
-            } else {
-                sheet.rows
-            }
-
+            val rowsToProcess = sheet.rows
             rowsToProcess.forEachIndexed { idx, row ->
-                val rowNum = idx + (if (map.hasHeaderRow) 2 else 1)
+                val rowNum = sheet.firstDataRowNumber + idx
                 val rawName = map.nameColumnIndex?.let { row.getOrNull(it)?.trim() }.orEmpty()
-
-                // A contact export may spread one person's numbers over many columns.
-                // Keep each source-cell value verbatim and collapse only repeated valid
-                // Yemeni identities within this row.
-                val rowPhones = map.phoneColumnIndices.mapNotNull { colIdx ->
-                    row.getOrNull(colIdx)?.takeIf { it.isNotBlank() }?.let { colIdx to it }
-                }
-                val distinctRowPhones = ExcelRowPhoneDeduplicator.keepDistinctValidYemeniNumbers(
-                    rowPhones.map { it.second },
-                    defaultRegion
-                )
-                val retainedCounts = distinctRowPhones.groupingBy { it }.eachCount().toMutableMap()
-                val phoneValues = rowPhones.filter { (_, rawPhone) ->
-                    val remaining = retainedCounts[rawPhone] ?: 0
-                    if (remaining <= 0) {
-                        false
-                    } else {
-                        if (remaining == 1) retainedCounts.remove(rawPhone)
-                        else retainedCounts[rawPhone] = remaining - 1
-                        true
+                // Extract each valid number independently; never retain serials, labels or junk.
+                val seenPhonesInRow = HashSet<String>()
+                val phoneValues = map.phoneColumnIndices.flatMap { colIdx ->
+                    val cell = row.getOrNull(colIdx).orEmpty()
+                    PhoneCellValueExtractor.extractDistinctValid(cell, defaultRegion).mapNotNull { phone ->
+                        val normalized = PhoneNormalizer.normalize(phone, defaultRegion)
+                        if (normalized.isValid && seenPhonesInRow.add(normalized.normalizedPhone)) colIdx to phone
+                        else null
                     }
                 }
 

@@ -458,7 +458,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         headers = detected.headers,
                         include = sample.isNotEmpty(),
                         hasHeaderRow = detected.hasHeaderRow,
-                        headerRowNumber = sample.firstOrNull()?.rowNumber ?: 1L,
+                        headerRowNumber = detected.headerRowNumber ?: sample.firstOrNull()?.rowNumber ?: 1L,
                         senderColumn = auto?.senderColumn,
                         receiverColumn = auto?.receiverColumn,
                         bodyColumn = auto?.bodyColumn,

@@ -93,7 +93,7 @@ class SmsArchiveImportWorker(
                 for (sheet in selectedSheets) {
                     val mapping = mappings.getValue(sheet.name)
                     reader.forEachRow(sheet) { row ->
-                        if (mapping.hasHeaderRow && row.rowNumber == mapping.headerRowNumber) {
+                        if (mapping.hasHeaderRow && row.rowNumber <= mapping.headerRowNumber) {
                             true
                         } else {
                             totalRows++

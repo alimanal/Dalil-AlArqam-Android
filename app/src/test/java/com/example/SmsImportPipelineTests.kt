@@ -172,6 +172,23 @@ class SmsImportPipelineTests {
     }
 
     @Test
+    fun detectsSmsHeaderAfterTitleRowsAndKeepsPhysicalHeaderRowNumber() {
+        val rows = listOf(
+            SmsRawSpreadsheetRow("SMS Backup", 1, listOf("تقرير تفريغ الرسائل")),
+            SmsRawSpreadsheetRow("SMS Backup", 2, listOf("بيانات الهاتف", "محمد حسن")),
+            SmsRawSpreadsheetRow("SMS Backup", 5, listOf("SNo", "Name", "Phone", "Body", "Date", "Type")),
+            SmsRawSpreadsheetRow("SMS Backup", 6, listOf("1", "أحمد", "770250520", "رسالة", "2026-12-05", "inbox"))
+        )
+        val detected = SmsColumnDetector.detect(rows)
+        assertTrue(detected.hasHeaderRow)
+        assertEquals(5L, detected.headerRowNumber)
+        assertEquals(2, detected.mapping?.peerPhoneColumn)
+        assertEquals(3, detected.mapping?.bodyColumn)
+        assertEquals(4, detected.mapping?.dateColumn)
+        assertEquals(5, detected.mapping?.directionColumn)
+    }
+
+    @Test
     fun convertsInboxAndSentRowsWithHandsetOwnerAndArabicTimestamp() {
         val mapping = SmsColumnMapping(
             bodyColumn = 3,

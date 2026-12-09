@@ -382,6 +382,14 @@ private fun ImportPreviewCard(
     onStartImport: () -> Unit,
     enabled: Boolean
 ) {
+    val sheetGroups = remember(preview.sheets) {
+        preview.sheets.groupBy { sheet ->
+            if (!sheet.hasHeaderRow || sheet.headers.isEmpty()) "individual:${sheet.sheetName}"
+            else sheet.headers.joinToString("|") {
+                com.example.domain.normalization.ArabicNormalizer.normalize(it).replace(" ", "").trim()
+            }
+        }.values.map { group -> group.first() to group.size }
+    }
     Card(
         Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
