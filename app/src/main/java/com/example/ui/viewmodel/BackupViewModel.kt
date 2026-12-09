@@ -160,14 +160,34 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 WorkInfo.State.FAILED -> {
                     deleteIncompleteExportDocument(info)
+                    val workerError = info.outputData.getString(BackupExportWorker.KEY_ERROR)
+                        ?: info.progress.getString(BackupExportWorker.KEY_LAST_ERROR)
+                    val errorClass = info.outputData.getString(BackupExportWorker.KEY_ERROR_CLASS)
+                        ?: info.progress.getString(BackupExportWorker.KEY_ERROR_CLASS)
+                    val lastStage = info.progress.getString(BackupExportWorker.KEY_STAGE)
+                        ?: current.exportStage
+                        ?: "لم تسجل المهمة مرحلة تنفيذ"
+                    val done = info.progress.getLong(BackupExportWorker.KEY_PROGRESS_DONE, 0L)
+                    val total = info.progress.getLong(BackupExportWorker.KEY_PROGRESS_TOTAL, 0L)
+                    // WorkManager 2.10 exposes getStopReason(), but use reflection so
+                    // diagnostics remain safe on framework/API combinations that omit it.
+                    val stopReason = runCatching {
+                        info.javaClass.getMethod("getStopReason").invoke(info) as? Int
+                    }.getOrNull()
+                    val diagnostic = buildString {
+                        if (!workerError.isNullOrBlank()) append(workerError)
+                        else append("لم يُرجع عامل النسخ سبب خطأ تفصيلياً.")
+                        append("\nعدد المحاولات: ").append(info.runAttemptCount)
+                        append("\nمرحلة التنفيذ الأخيرة: ").append(lastStage)
+                        if (total > 0L) append("\nآخر تقدم محفوظ: ").append(done).append(" من ").append(total)
+                        if (errorClass != null) append("\nنوع الخطأ: ").append(errorClass)
+                        append("\nحالة المهمة: ").append(info.state)
+                        append("\nرمز إيقاف النظام: ").append(stopReason?.toString() ?: "غير متاح")
+                        append("\nإذا كان رمز الإيقاف غير صفري، فهذا يدل على سبب إيقاف من Android/WorkManager؛ وإذا كان صفراً أو غير متاح فسنحتاج سجل العامل لتحديد السبب.")
+                    }
                     _uiState.value = current.copy(
                         isWorking = false,
-                        error = info.outputData.getString(BackupExportWorker.KEY_ERROR)
-                            ?: info.progress.getString(BackupExportWorker.KEY_LAST_ERROR)
-                            ?: info.outputData.getString(BackupExportWorker.KEY_ERROR_CLASS)?.let {
-                                "تعذر إكمال النسخ الاحتياطي بسبب خطأ من النوع: $it"
-                            }
-                            ?: "فشل إنشاء النسخة الاحتياطية. عدد محاولات المهمة: ${info.runAttemptCount}. لم يصل التطبيق إلى مسار الإنهاء الطبيعي للمهمة؛ تحقق من إيقاف النظام للتطبيق أو من مزود حفظ الملف.",
+                        error = diagnostic,
                         exportStage = null
                     )
                     activeExportWorkId = null
