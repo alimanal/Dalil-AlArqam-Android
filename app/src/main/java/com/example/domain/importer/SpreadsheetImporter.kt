@@ -392,7 +392,8 @@ object SpreadsheetImporter {
                             rows = detected.dataRows,
                             hasHeaderRow = detected.hasHeaderRow,
                             detectedNameColumn = detected.detectedNameColumn,
-                            detectedPhoneColumns = detected.detectedPhoneColumns
+                            detectedPhoneColumns = detected.detectedPhoneColumns,
+                            firstDataRowNumber = detected.firstDataRowNumber
                         )
                     )
                 }
