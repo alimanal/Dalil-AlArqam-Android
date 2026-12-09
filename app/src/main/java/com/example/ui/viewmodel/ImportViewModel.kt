@@ -969,6 +969,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun cancelActiveImport() {
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_DATA)) return
         val spreadsheetWorkId = activeSpreadsheetWorkId
         if (spreadsheetWorkId != null) {
             workManager.cancelWorkById(spreadsheetWorkId)
@@ -1191,6 +1192,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun generateDatabasePreview(passphrase: String? = null) {
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_DATA)) return
         val d = _dbState.value
         val path = d.tempFilePath ?: return
         val config = d.mappingConfig ?: return
@@ -1288,6 +1290,9 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
 
     fun resetDatabaseImport() {
         if (activeSqliteWorkId != null) {
+            // Linking a separate external source is allowed for the standard role, but
+            // cancelling an in-progress import worker remains an owner-only operation.
+            if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_DATA)) return
             cancelActiveImport()
             return
         }
