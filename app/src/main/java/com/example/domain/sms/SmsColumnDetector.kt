@@ -372,7 +372,9 @@ object SmsColumnDetector {
             normalized.contains(normalizeHeader("وقت الإرسال")) ||
                 normalized.contains(normalizeHeader("وقت الارسال")) -> 110
             normalized.contains(normalizeHeader("تاريخ الرسالة")) -> 100
-            normalized.contains("datetime") -> 95
+            normalized.contains(normalizeHeader("تاريخ ووقت الرسالة")) ||
+                normalized.contains(normalizeHeader("التاريخ والوقت")) ||
+                normalized == "datetime" || normalized == "date/time" || normalized == "date/time" -> 95
             normalized == "date" || normalized == normalizeHeader("التاريخ") -> 70
             normalized.contains(normalizeHeader("التاريخ")) -> 65
             else -> 0
