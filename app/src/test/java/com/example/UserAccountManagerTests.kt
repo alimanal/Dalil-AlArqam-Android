@@ -78,6 +78,8 @@ class UserAccountManagerTests {
         assertFalse(manager.isAllowed(OwnerPermission.BACKUP_RESTORE))
         assertFalse(manager.isAllowed(OwnerPermission.BACKUP_EXPORT))
         assertFalse(manager.isAllowed(OwnerPermission.MANAGE_USERS))
+        manager.logout()
+        assertFalse(manager.isAllowed(OwnerPermission.IMPORT_EXTERNAL_DATABASE))
     }
 
     @Test fun ownerSessionHasAdministrativePermissionsAndLogoutClearsIt() {
