@@ -722,7 +722,9 @@ fun DaleelRootApp(
                             composable<AppRoute.ManageDatabase> { backStack ->
                                 val route = backStack.toRoute<AppRoute.ManageDatabase>()
                                 val allEntries by mainVm.allEntries.collectAsStateWithLifecycle()
+                                val compactEntries by mainVm.compactManagementEntries.collectAsStateWithLifecycle()
                                 val nameOnlyEntries by mainVm.nameOnlyEntries.collectAsStateWithLifecycle()
+                                val compactNameOnlyEntries by mainVm.compactNameOnlyEntries.collectAsStateWithLifecycle()
                                 val duplicates by mainVm.duplicateRecords.collectAsStateWithLifecycle()
                                 val phonesMultiNames by mainVm.phonesWithMultipleNames.collectAsStateWithLifecycle()
                                 val namesMultiPhones by mainVm.namesWithMultiplePhones.collectAsStateWithLifecycle()
@@ -730,7 +732,9 @@ fun DaleelRootApp(
                                 ManageDatabaseScreen(
                                     initialTab = route.initialTab,
                                     allEntries = allEntries,
+                                    compactEntries = compactEntries,
                                     nameOnlyEntries = nameOnlyEntries,
+                                    compactNameOnlyEntries = compactNameOnlyEntries,
                                     duplicates = duplicates,
                                     phonesMultiNames = phonesMultiNames,
                                     namesMultiPhones = namesMultiPhones,
