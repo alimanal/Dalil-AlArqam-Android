@@ -198,7 +198,7 @@ object SmsImportPipeline {
         timeZone: TimeZone = TimeZone.getDefault()
     ): Long? {
         var date = ArabicNormalizer.normalizeDigitsToAscii(dateValue.trim())
-        date = date.replace(Regex("""\\s*\\(UTC[+-]\\d{1,2}(?::?\\d{2})?\\)\\s*$""", RegexOption.IGNORE_CASE), "").trim()
+        date = date.replace(Regex("""\s*\(UTC[+-]\d{1,2}(?::?\d{2})?\)\s*$""", RegexOption.IGNORE_CASE), "").trim()
         if (date.isEmpty()) return null
         // SMS Backup: "الأحد ٣١/١٠/٢٠٢١ at ٠٩:٥٩:٣٥ ص".
         date = date.replace(Regex("""^\s*[\p{L}]+\s+"""), "")
@@ -243,7 +243,7 @@ object SmsImportPipeline {
     private fun parseCompleteDateTime(value: String, timeZone: TimeZone): Long? {
         val cleaned = ArabicNormalizer.normalizeDigitsToAscii(value.trim())
             .replace(Regex("""\\s*\\(UTC[+-]\\d{1,2}(?::?\\d{2})?\\)\\s*$""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""\\s+at\\s+""", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("""\s+at\s+""", RegexOption.IGNORE_CASE), " ")
         val normalized = normalizeArabicTime(cleaned)
         for (pattern in DATE_AND_TIME_PATTERNS + DATE_ONLY_OR_TIME_PATTERNS) {
             val formatter = SimpleDateFormat(pattern, Locale.US).apply {
