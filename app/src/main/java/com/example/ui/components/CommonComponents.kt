@@ -342,7 +342,9 @@ fun ManualLockScreen(
     var newPin by remember { mutableStateOf("") }
 
     Surface(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing),
         color = MaterialTheme.colorScheme.background
     ) {
         Box(
