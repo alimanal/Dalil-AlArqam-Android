@@ -168,7 +168,7 @@ fun ManageDatabaseScreen(
                             }
                         } else {
                             items(compactNameOnlyEntries, key = { "compact-name-only-${it.id}" }) { item ->
-                                CompactEntryManageCard(item = item)
+                                CompactEntryManageCard(item = item, onInspectPhone = onInspectPhone)
                             }
                             items(nameOnlyEntries, key = { "legacy-name-only-${it.entry.id}" }) { item ->
                                 EntryManageCard(
