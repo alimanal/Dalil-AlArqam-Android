@@ -60,7 +60,7 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch(Dispatchers.IO) {
             val active = runCatching {
                 workManager.getWorkInfosForUniqueWork(BackupExportWorker.UNIQUE_WORK_NAME)
-                    .get().firstOrNull { !it.state.isFinished }
+                    .get().let { workInfos -> workInfos.firstOrNull { !it.state.isFinished } ?: workInfos.firstOrNull { it.state == WorkInfo.State.FAILED || it.state == WorkInfo.State.CANCELLED } }
             }.getOrNull()
             if (active != null) {
                 withContext(Dispatchers.Main.immediate) {
@@ -200,9 +200,17 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 WorkInfo.State.CANCELLED -> {
                     deleteIncompleteExportDocument(info)
+                    val savedDiagnostic = BackupExportDiagnostics(app).read(info.id)
+                    val stopReason = runCatching { info.javaClass.getMethod("getStopReason").invoke(info) as? Int }.getOrNull()
+                    val detail = buildString {
+                        append(savedDiagnostic?.error ?: "تم إلغاء مهمة إنشاء النسخة الاحتياطية أو أوقفها النظام.")
+                        savedDiagnostic?.stage?.let { append("\\nآخر مرحلة محفوظة: ").append(it) }
+                        if ((savedDiagnostic?.total ?: 0L) > 0L) append("\\nآخر تقدم محفوظ: ").append(savedDiagnostic?.done ?: 0L).append(" من ").append(savedDiagnostic?.total)
+                        append("\\nرمز إيقاف Android/WorkManager: ").append(stopReason?.toString() ?: "غير متاح")
+                    }
                     _uiState.value = current.copy(
                         isWorking = false,
-                        error = "تم إلغاء مهمة إنشاء النسخة الاحتياطية.",
+                        error = detail,
                         exportStage = null
                     )
                     activeExportWorkId = null
