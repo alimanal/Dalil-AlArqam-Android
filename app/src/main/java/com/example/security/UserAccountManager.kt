@@ -17,7 +17,7 @@ enum class AppUserRole { OWNER, STANDARD }
 enum class OwnerPermission {
     SEARCH, VIEW_DIRECTORY, CALLER_ID, ADD_RECORD, EDIT_RECORD, DELETE_RECORD,
     IMPORT_DATA, IMPORT_EXTERNAL_DATABASE, MANAGE_CATEGORIES, MANAGE_EXCEPTIONS, MANAGE_USERS,
-    BACKUP_EXPORT, BACKUP_RESTORE, SECURITY_SETTINGS
+    BACKUP_EXPORT, BACKUP_RESTORE, SECURITY_SETTINGS, SEARCH_SMS_ARCHIVES
 }
 data class UserSession(val role: AppUserRole, val lastActivityElapsedRealtime: Long)
 
@@ -26,6 +26,13 @@ sealed class StandardPinResult {
     data object NotConfigured : StandardPinResult()
     data object WrongPin : StandardPinResult()
     data class LockedOut(val remainingSeconds: Long) : StandardPinResult()
+}
+
+sealed class SessionPinLoginResult {
+    data object Success : SessionPinLoginResult()
+    data object WrongPin : SessionPinLoginResult()
+    data object NotConfigured : SessionPinLoginResult()
+    data class LockedOut(val remainingSeconds: Long) : SessionPinLoginResult()
 }
 
 private data class StandardAccountVault(
@@ -127,6 +134,22 @@ class UserAccountManager(
         return StandardPinResult.WrongPin
     }
 
+    /** Non-mutating check used to route the shared PIN field without charging wrong attempts. */
+    @Synchronized
+    fun checkStandardPin(pin: String, nowMs: Long = System.currentTimeMillis()): PinCheckResult {
+        val vault = readVaultOrNull() ?: return PinCheckResult.NotConfigured
+        if (vault.lockedUntilEpochMs > nowMs) {
+            return PinCheckResult.LockedOut(
+                ((vault.lockedUntilEpochMs - nowMs + 999L) / 1000L).coerceAtLeast(1L)
+            )
+        }
+        if (pin.length != STANDARD_PIN_LENGTH || !pin.all(Char::isDigit)) return PinCheckResult.NoMatch
+        val salt = decode(vault.salt) ?: return PinCheckResult.NotConfigured
+        val expected = decode(vault.verifier) ?: return PinCheckResult.NotConfigured
+        val actual = SecurityManager.deriveKey(pin.toCharArray(), salt)
+        return if (MessageDigest.isEqual(actual, expected)) PinCheckResult.Match else PinCheckResult.NoMatch
+    }
+
     /** Must only be called after SecurityManager verifies the owner or installation code. */
     @Synchronized
     fun activateOwnerSession(nowElapsedRealtime: Long = SystemClock.elapsedRealtime()) {
@@ -158,6 +181,7 @@ class UserAccountManager(
         return when (permission) {
             OwnerPermission.SEARCH, OwnerPermission.VIEW_DIRECTORY, OwnerPermission.CALLER_ID,
             OwnerPermission.IMPORT_EXTERNAL_DATABASE -> true
+            OwnerPermission.SEARCH_SMS_ARCHIVES -> role == AppUserRole.OWNER
             else -> role == AppUserRole.OWNER
         }
     }

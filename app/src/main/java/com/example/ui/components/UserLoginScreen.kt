@@ -42,7 +42,7 @@ import com.example.security.AppUserRole
 import com.example.security.InstallationCodeVerifier
 import com.example.security.OwnerInstallationActivationResult
 import com.example.security.PinVerificationResult
-import com.example.security.StandardPinResult
+import com.example.security.SessionPinLoginResult
 
 /**
  * One password field for first-install access. The supplied code determines the role;
@@ -185,30 +185,13 @@ fun InstallationAccessScreen(
 }
 
 
-/**
- * Login screen shown after signing out. The selected role is explicit so a standard user's
- * PIN is never tested against (or counted as a failure for) the owner's PIN vault.
- */
+/** A single PIN field routes to the matching local role without showing account names. */
 @Composable
-fun SessionLoginScreen(
-    isOwnerConfigured: Boolean,
-    isStandardUserConfigured: Boolean,
-    onOwnerLogin: (String) -> PinVerificationResult,
-    onStandardUserLogin: (String) -> StandardPinResult
-) {
-    var selectedRole by remember(isOwnerConfigured, isStandardUserConfigured) {
-        mutableStateOf(if (isOwnerConfigured) AppUserRole.OWNER else AppUserRole.STANDARD)
-    }
+fun SessionLoginScreen(onLogin: (String) -> SessionPinLoginResult) {
     var password by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
-
-    val ownerSelected = selectedRole == AppUserRole.OWNER
-    val canLogin = if (ownerSelected) isOwnerConfigured else isStandardUserConfigured
-
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp, vertical = 28.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
@@ -219,32 +202,21 @@ fun SessionLoginScreen(
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             Box(
-                modifier = Modifier
-                    .size(84.dp)
-                    .background(
-                        brush = Brush.linearGradient(
-                            listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)
-                        ),
-                        shape = MaterialTheme.shapes.extraLarge
-                    ),
+                modifier = Modifier.size(84.dp).background(
+                    brush = Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)),
+                    shape = MaterialTheme.shapes.extraLarge
+                ),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Filled.VerifiedUser,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(44.dp)
-                )
+                Icon(Icons.Filled.VerifiedUser, contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(44.dp))
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 Text("دليل الأرقام", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                Text("تسجيل الدخول", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
-                Text(
-                    "اختر الحساب الذي تريد الدخول به ثم أدخل رمزه.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    textAlign = TextAlign.Center,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Text("تسجيل الدخول", style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                Text("أدخل رمز الدخول للمتابعة.", style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -252,32 +224,7 @@ fun SessionLoginScreen(
                 shape = MaterialTheme.shapes.extraLarge,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    modifier = Modifier.padding(22.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Text("نوع الحساب", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    if (isOwnerConfigured && isStandardUserConfigured) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            FilterChip(
-                                selected = ownerSelected,
-                                onClick = { selectedRole = AppUserRole.OWNER; password = ""; error = null },
-                                label = { Text("المدير") }
-                            )
-                            FilterChip(
-                                selected = !ownerSelected,
-                                onClick = { selectedRole = AppUserRole.STANDARD; password = ""; error = null },
-                                label = { Text("المستخدم العادي") }
-                            )
-                        }
-                    } else {
-                        Text(
-                            if (isOwnerConfigured) "حساب المدير" else "حساب المستخدم العادي",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
+                Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     OutlinedTextField(
                         value = password,
                         onValueChange = {
@@ -287,7 +234,7 @@ fun SessionLoginScreen(
                                 error = null
                             }
                         },
-                        label = { Text(if (ownerSelected) "رمز المدير" else "رمز المستخدم العادي") },
+                        label = { Text("رمز الدخول") },
                         leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         visualTransformation = PasswordVisualTransformation(),
@@ -295,44 +242,22 @@ fun SessionLoginScreen(
                         modifier = Modifier.fillMaxWidth().testTag("session_login_password_input")
                     )
                     Button(
-                        enabled = canLogin && if (ownerSelected) password.length >= 4 else password.length == 4,
+                        enabled = password.length >= 4,
                         onClick = {
                             error = null
-                            if (ownerSelected) {
-                                when (val result = onOwnerLogin(password)) {
-                                    PinVerificationResult.Success -> password = ""
-                                    is PinVerificationResult.WrongPin -> {
-                                        error = "رمز المدير غير صحيح. المحاولات المتبقية: ${result.remainingAttempts}."
-                                        password = ""
-                                    }
-                                    is PinVerificationResult.LockedOut -> {
-                                        error = "تم إيقاف محاولات الدخول مؤقتاً لمدة ${result.remainingSeconds} ثانية."
-                                        password = ""
-                                    }
-                                    PinVerificationResult.NotConfigured -> error = "حساب المدير غير مهيأ."
-                                }
-                            } else {
-                                when (val result = onStandardUserLogin(password)) {
-                                    StandardPinResult.Success -> password = ""
-                                    StandardPinResult.WrongPin -> {
-                                        error = "رمز المستخدم العادي غير صحيح."
-                                        password = ""
-                                    }
-                                    StandardPinResult.NotConfigured -> error = "حساب المستخدم العادي غير مهيأ."
-                                    is StandardPinResult.LockedOut -> {
-                                        error = "تم إيقاف محاولات الدخول مؤقتاً لمدة ${result.remainingSeconds} ثانية."
-                                        password = ""
-                                    }
+                            when (val result = onLogin(password)) {
+                                SessionPinLoginResult.Success -> password = ""
+                                SessionPinLoginResult.WrongPin -> { error = "رمز الدخول غير صحيح."; password = "" }
+                                SessionPinLoginResult.NotConfigured -> error = "لا يوجد حساب مهيأ لهذا الرمز."
+                                is SessionPinLoginResult.LockedOut -> {
+                                    error = "تم إيقاف محاولات الدخول مؤقتاً لمدة ${result.remainingSeconds} ثانية."
+                                    password = ""
                                 }
                             }
                         },
                         modifier = Modifier.fillMaxWidth().testTag("session_login_button")
-                    ) {
-                        Text("دخول")
-                    }
-                    error?.let {
-                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                    }
+                    ) { Text("دخول") }
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 }
             }
         }
