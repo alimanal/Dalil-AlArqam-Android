@@ -431,7 +431,7 @@ class DaleelEngineUnitTests {
     }
 
     @Test
-    fun `excel row removes only repeated valid Yemeni numbers and preserves original cells`() {
+    fun `excel row removes duplicate and invalid phones while preserving valid raw cells`() {
         val raw = listOf(
             " 0777123456 ",
             "00967 777 123 456",
@@ -441,7 +441,7 @@ class DaleelEngineUnitTests {
         )
         val kept = ExcelRowPhoneDeduplicator.keepDistinctValidYemeniNumbers(raw)
         assertEquals(
-            listOf(" 0777123456 ", "711222333", "+966501234567", "1234"),
+            listOf(" 0777123456 ", "711222333", "+966501234567"),
             kept
         )
     }

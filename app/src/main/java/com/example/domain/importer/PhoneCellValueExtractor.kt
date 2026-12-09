@@ -16,14 +16,31 @@ object PhoneCellValueExtractor {
         val ascii = ArabicNormalizer.normalizeDigitsToAscii(value)
         val runs = digitRuns.findAll(ascii).toList()
         if (runs.isEmpty()) return emptyList()
-        val output = LinkedHashMap<String, String>()
+        data class Candidate(
+            val start: Int,
+            val endExclusive: Int,
+            val normalizedPhone: String,
+            val raw: String
+        )
+        val candidates = ArrayList<Candidate>()
 
-        fun add(raw: String) {
+        fun add(raw: String, start: Int, endExclusive: Int) {
             val candidate = raw.trim().trim(',', ';', '|', ':')
             if (candidate.isBlank()) return
             val parsed = PhoneNormalizer.normalize(candidate, defaultRegion)
             if (parsed.isValid && parsed.normalizedPhone.isNotBlank()) {
-                output.putIfAbsent(parsed.normalizedPhone, candidate)
+                candidates += Candidate(start, endExclusive, parsed.normalizedPhone, candidate)
+            }
+        }
+
+        fun addSplitLongRun(digits: String, sourceStart: Int) {
+            val parts = splitLongRun(digits, ::valid)
+            var cursor = 0
+            for (part in parts) {
+                val index = digits.indexOf(part, cursor)
+                if (index < 0) continue
+                add(part, sourceStart + index, sourceStart + index + part.length)
+                cursor = index + part.length
             }
         }
         fun valid(raw: String): Boolean {
@@ -35,15 +52,19 @@ object PhoneCellValueExtractor {
         for (run in runs) {
             val start = if (run.range.first > 0 && ascii[run.range.first - 1] == '+') run.range.first - 1
                 else run.range.first
-            add(value.substring(start, run.range.last + 1))
+            add(value.substring(start, run.range.last + 1), start, run.range.last + 1)
             val digits = run.value
             if (digits.length > 16 && !valid(digits)) {
-                splitLongRun(digits, ::valid).forEach(::add)
+                addSplitLongRun(digits, run.range.first)
             } else if (digits.length in 10..18 && !valid(digits)) {
                 // Strip a short serial prefix only when the remaining complete value validates.
                 for (prefix in 1..3) {
                     if (digits.length - prefix >= 6 && valid(digits.substring(prefix))) {
-                        add(value.substring(run.range.first + prefix, run.range.last + 1))
+                        add(
+                            value.substring(run.range.first + prefix, run.range.last + 1),
+                            run.range.first + prefix,
+                            run.range.last + 1
+                        )
                         break
                     }
                 }
@@ -66,16 +87,37 @@ object PhoneCellValueExtractor {
                 if (!containsCompleteNumberToken) {
                     val begin = if (runs[start].range.first > 0 && ascii[runs[start].range.first - 1] == '+')
                         runs[start].range.first - 1 else runs[start].range.first
-                    add(value.substring(begin, runs[end].range.last + 1))
-                    if (joinedDigits.length > 16) splitLongRun(joinedDigits, ::valid).forEach(::add)
+                    add(
+                        value.substring(begin, runs[end].range.last + 1),
+                        begin,
+                        runs[end].range.last + 1
+                    )
+                    if (joinedDigits.length > 16) {
+                        addSplitLongRun(joinedDigits, runs[start].range.first)
+                    }
                 }
             }
         }
         // A single contiguous 18-digit value may be two repeated 9-digit numbers.
         for (run in runs) {
-            if (run.value.length > 16) splitLongRun(run.value, ::valid).forEach(::add)
+            if (run.value.length > 16) addSplitLongRun(run.value, run.range.first)
         }
-        return output.values.toList()
+        // A short valid-looking fragment must not be emitted when it is fully
+        // contained inside a longer validated phone candidate from the same cell.
+        // This prevents e.g. the tail "123 4567" of "+966 50 123 4567" becoming
+        // a second, unrelated local number.
+        val completeCandidates = candidates.filterNot { fragment ->
+            candidates.any { enclosing ->
+                enclosing !== fragment &&
+                    enclosing.endExclusive - enclosing.start > fragment.endExclusive - fragment.start &&
+                    enclosing.start <= fragment.start &&
+                    enclosing.endExclusive >= fragment.endExclusive
+            }
+        }
+        return completeCandidates
+            .sortedWith(compareBy<Candidate> { it.start }.thenByDescending { it.endExclusive })
+            .distinctBy { it.normalizedPhone }
+            .map { it.raw }
     }
 
     private fun splitLongRun(value: String, isValid: (String) -> Boolean): List<String> {
