@@ -186,7 +186,7 @@ class HomeDashboardScreenUiTests {
             }
         }
 
-        composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(8)
+        composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(7)
         composeRule.onNodeWithTag("home_external_sqlite_link").performClick()
         assertEquals(listOf(AppRoute.ImportDatabase), destinations)
     }
