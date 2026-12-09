@@ -33,6 +33,11 @@ object PhoneCellValueExtractor {
             }
         }
 
+        fun valid(raw: String): Boolean {
+            val parsed = PhoneNormalizer.normalize(raw, defaultRegion)
+            return parsed.isValid && parsed.normalizedPhone.isNotBlank()
+        }
+
         fun addSplitLongRun(digits: String, sourceStart: Int) {
             val parts = splitLongRun(digits, ::valid)
             var cursor = 0
@@ -43,11 +48,6 @@ object PhoneCellValueExtractor {
                 cursor = index + part.length
             }
         }
-        fun valid(raw: String): Boolean {
-            val parsed = PhoneNormalizer.normalize(raw, defaultRegion)
-            return parsed.isValid && parsed.normalizedPhone.isNotBlank()
-        }
-
         // Prefer complete standalone number sequences: "11 712345678" yields only 712345678.
         for (run in runs) {
             val start = if (run.range.first > 0 && ascii[run.range.first - 1] == '+') run.range.first - 1
