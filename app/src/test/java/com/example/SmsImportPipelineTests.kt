@@ -442,4 +442,29 @@ class SmsImportPipelineTests {
         assertNotNull(SmsImportPipeline.parseTimestamp("06/12/2020 12:08:54 AM(UTC+3)", "", utc))
     }
 
+
+    @Test
+    fun appliesExplicitUtcOffsetWhenOffsetIsInDateOrTimeCell() {
+        val exportZone = TimeZone.getTimeZone("GMT+03:00")
+        val expected = java.util.Calendar.getInstance(exportZone, java.util.Locale.US).apply {
+            clear()
+            set(2020, java.util.Calendar.DECEMBER, 6, 0, 8, 54)
+        }.timeInMillis
+        val utc = TimeZone.getTimeZone("UTC")
+
+        assertEquals(
+            expected,
+            SmsImportPipeline.parseTimestamp("06/12/2020", "12:08:54 AM (UTC+03:00)", utc)
+        )
+        assertEquals(
+            expected,
+            SmsImportPipeline.parseTimestamp("06/12/2020 12:08:54 AM (UTC+03:00)", "", utc)
+        )
+        // The real workbook stores a fractional Excel serial and repeats the local timestamp beside it.
+        assertEquals(
+            expected,
+            SmsImportPipeline.parseTimestamp("44171.00618055556", "06/12/2020 12:08:54 AM(UTC+3)", utc)
+        )
+    }
+
 }
