@@ -91,6 +91,7 @@ import com.example.caller.CallCapabilitiesHelper
 import com.example.ui.components.ManualLockScreen
 import com.example.ui.components.PhoneDetailsBottomSheet
 import com.example.ui.components.InstallationAccessScreen
+import com.example.ui.components.SessionLoginScreen
 import com.example.ui.components.PinGateDialog
 import com.example.ui.navigation.AppRoute
 import com.example.ui.screens.AppInfoScreen
@@ -174,15 +175,24 @@ fun DaleelRootApp(
         }
 
         if (session == null) {
-            InstallationAccessScreen(
-                onActivate = { password ->
-                    val result = mainVm.activateWithInstallationCode(password)
-                    if (result is OwnerInstallationActivationResult.Activated) {
-                        pendingRecoveryKey = result.recoveryKey
+            if (securityState.isOwnerConfigured || accountManager.isStandardUserConfigured()) {
+                SessionLoginScreen(
+                    isOwnerConfigured = securityState.isOwnerConfigured,
+                    isStandardUserConfigured = accountManager.isStandardUserConfigured(),
+                    onOwnerLogin = { pin -> mainVm.verifyPin(pin) },
+                    onStandardUserLogin = { pin -> mainVm.verifyStandardUserPin(pin) }
+                )
+            } else {
+                InstallationAccessScreen(
+                    onActivate = { password ->
+                        val result = mainVm.activateWithInstallationCode(password)
+                        if (result is OwnerInstallationActivationResult.Activated) {
+                            pendingRecoveryKey = result.recoveryKey
+                        }
+                        result
                     }
-                    result
-                }
-            )
+                )
+            }
             return@DaleelTheme
         }
 
@@ -311,7 +321,7 @@ fun DaleelRootApp(
                                 shape = MaterialTheme.shapes.large
                             ) {
                                 Text(
-                                    if (isOwner) "وضع المدير • صلاحيات كاملة" else "وضع المستخدم • البحث والعرض",
+                                    if (isOwner) "وضع المدير • صلاحيات كاملة" else "وضع المستخدم • البحث والربط الخارجي",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
@@ -327,7 +337,8 @@ fun DaleelRootApp(
                             it.route == AppRoute.Home || it.route == AppRoute.Search ||
                                 it.route == AppRoute.SearchByName || it.route == AppRoute.SearchByPhone ||
                                 it.route == AppRoute.BackupRestore || it.route == AppRoute.AppInfo ||
-                                it.route == AppRoute.SmsArchives
+                                it.route == AppRoute.SmsArchives || it.route == AppRoute.ImportDatabase ||
+                                it.route == AppRoute.ManageSources
                         }
                         visibleItems.groupBy { it.section }.forEach { (section, sectionItems) ->
                             Text(
@@ -377,6 +388,25 @@ fun DaleelRootApp(
                                 )
                             }
                         }
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant
+                        )
+                        NavigationDrawerItem(
+                            label = { Text("تسجيل الخروج") },
+                            icon = { Icon(Icons.Filled.Lock, contentDescription = null) },
+                            selected = false,
+                            onClick = {
+                                scope.launch {
+                                    drawerState.close()
+                                    mainVm.logoutSession()
+                                }
+                            },
+                            shape = MaterialTheme.shapes.large,
+                            modifier = Modifier
+                                .padding(horizontal = 12.dp, vertical = 3.dp)
+                                .testTag("drawer_logout_button")
+                        )
                     }
                 }
             }
@@ -534,7 +564,13 @@ fun DaleelRootApp(
                                     stats = stats,
                                     callerStatus = callerStatus,
                                     isOwner = isOwner,
-                                    onNavigate = { if (isOwner || it == AppRoute.Home || it == AppRoute.Search || it == AppRoute.SearchByName || it == AppRoute.SearchByPhone || it == AppRoute.SmsAssociationSearch || it == AppRoute.AppInfo) navigateTo(it) },
+                                    onNavigate = {
+                                        if (isOwner || it == AppRoute.Home || it == AppRoute.Search ||
+                                            it == AppRoute.SearchByName || it == AppRoute.SearchByPhone ||
+                                            it == AppRoute.SmsAssociationSearch || it == AppRoute.AppInfo ||
+                                            it == AppRoute.ImportDatabase || it == AppRoute.ManageSources
+                                        ) navigateTo(it)
+                                    },
                                     onManualLock = { if (isOwner) mainVm.lockAppManually() }
                                 )
                             }
@@ -691,10 +727,14 @@ fun DaleelRootApp(
                                     onUpdateMapping = { importVm.updateDatabaseMapping(it) },
                                     onGeneratePreview = { importVm.generateDatabasePreview(it) },
                                     onRegisterExternalSource = { rememberPassphraseForBackground ->
-                                        pendingPinAction = PendingPinAction(
-                                            title = "تأكيد ربط قاعدة البيانات الخارجية",
-                                            subtitle = "أدخل رمز المالك لإضافة مصدر SQLite للبحث المباشر"
-                                        ) {
+                                        if (isOwner) {
+                                            pendingPinAction = PendingPinAction(
+                                                title = "تأكيد ربط قاعدة البيانات الخارجية",
+                                                subtitle = "أدخل رمز المالك لإضافة مصدر SQLite للبحث المباشر"
+                                            ) {
+                                                importVm.registerExternalSqliteSource(rememberPassphraseForBackground)
+                                            }
+                                        } else {
                                             importVm.registerExternalSqliteSource(rememberPassphraseForBackground)
                                         }
                                     },
@@ -715,7 +755,8 @@ fun DaleelRootApp(
                                         }
                                     },
                                     onCancelImport = { importVm.cancelActiveImport() },
-                                    onReset = { importVm.resetDatabaseImport() }
+                                    onReset = { importVm.resetDatabaseImport() },
+                                    externalOnly = !isOwner
                                 )
                             }
 
@@ -787,7 +828,8 @@ fun DaleelRootApp(
                                     },
                                     onUnlockExternalSource = { id, passphrase, result ->
                                         importVm.unlockExternalSqliteSource(id, passphrase, result)
-                                    }
+                                    },
+                                    isOwner = isOwner
                                 )
                             }
 
