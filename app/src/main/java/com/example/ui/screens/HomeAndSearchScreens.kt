@@ -331,7 +331,7 @@ fun HomeDashboardScreen(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("نظرة عامة على الدليل", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text("إحصائيات قاعدة البيانات المحلية", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("إحصاءات الدليل الداخلي والقواعد الخارجية", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 androidx.compose.material3.TextButton(onClick = { showAllStats = !showAllStats }) {
                     Text(if (showAllStats) "عرض أقل" else "كل الإحصائيات")
@@ -356,7 +356,7 @@ fun HomeDashboardScreen(
                 stats.externalSqliteSourcesCount == 0 -> "لا توجد قواعد خارجية مرتبطة"
                 stats.externalSqliteStatisticsPendingCount > 0 ->
                     "${stats.externalSqliteSourcesCount} قاعدة مرتبطة • ${stats.externalSqliteStatisticsPendingCount} بانتظار الإحصاء"
-                else -> "${stats.externalSqliteSourcesCount} قاعدة خارجية مفعّلة"
+                else -> "${stats.externalSqliteSourcesCount} قاعدة مرتبطة • يحتسب العداد القواعد المفعّلة فقط"
             }
             DashboardMetricCard(
                 title = "خانات الأرقام في القواعد الخارجية",
