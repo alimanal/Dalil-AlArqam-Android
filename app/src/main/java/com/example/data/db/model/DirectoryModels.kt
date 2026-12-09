@@ -21,6 +21,23 @@ data class DirectoryEntryWithDetails(
     val categoryColorHex: String?
 )
 
+/**
+ * Read-only projection of the compact directory used by current imports and caller-ID.
+ * One row represents a distinct name/phone relation (or a name-only/phone-only record),
+ * while sourceNames retains all known source files without expanding the compact tables.
+ */
+data class CompactDirectoryManagementEntry(
+    val id: String,
+    val rawName: String,
+    val rawPhone: String,
+    val normalizedPhone: String,
+    val countryCode: String,
+    val isValidPhone: Boolean,
+    val sourceNames: String,
+    val occurrenceCount: Int,
+    val isNameOnly: Boolean
+)
+
 data class NameFrequency(
     val rawName: String,
     val normalizedName: String,
