@@ -434,14 +434,16 @@ private fun ImportPreviewCard(
                 maxLines = 3
             )
             Divider()
-            preview.sheets.forEach { sheet ->
+            sheetGroups.forEach { (sheet, matchingCount) ->
                 Divider()
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = sheet.include, onCheckedChange = { onIncludeSheet(sheet.sheetName, it) })
                     Column(Modifier.weight(1f)) {
                         Text(sheet.sheetName, fontWeight = FontWeight.SemiBold)
                         Text(
-                            sheet.headers.size.toString() + " أعمدة • " + if (sheet.hasHeaderRow) "صف عناوين مكتشف" else "دون صف عناوين",
+                            sheet.headers.size.toString() + " أعمدة • " +
+                                (if (sheet.hasHeaderRow) "صف عناوين مكتشف" else "دون صف عناوين") +
+                                if (matchingCount > 1) " • يطبق على $matchingCount أوراق متطابقة" else "",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

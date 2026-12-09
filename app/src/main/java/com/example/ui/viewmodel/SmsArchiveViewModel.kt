@@ -413,7 +413,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         queuedPreviews = stagedPreviews.drop(1),
                         isInspectingFile = false,
                         infoMessage = if (stagedPreviews.size == 1) "تم تحليل الملف واكتشاف الأعمدة. راجع التعيين قبل الاستيراد."
-                            else "تم تحليل ${stagedPreviews.size} ملفات. ستراجعها وتستوردها بالتتابع داخل الأرشيف نفسه."
+                            else "تم تحليل ${stagedPreviews.size} ملفات. راجع النموذج المعروض؛ وسيُطبق التعيين تلقائياً على بقية الملفات ذات رؤوس الأعمدة المطابقة."
                     )
                 }
             } catch (error: Exception) {
@@ -500,29 +500,44 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    private fun smsTemplateKey(sheet: SmsSheetMappingDraft): String? {
+        if (!sheet.hasHeaderRow || sheet.headers.isEmpty()) return null
+        return sheet.headers.joinToString("|") {
+            com.example.domain.normalization.ArabicNormalizer.normalize(it).replace(" ", "").trim()
+        }
+    }
+
     fun updateSheetColumn(sheetName: String, role: SmsColumnRole, index: Int?) {
         _state.update { current ->
-            val preview = current.preview ?: return@update current
-            current.copy(
-                preview = preview.copy(
-                    sheets = preview.sheets.map { sheet ->
-                        if (sheet.sheetName == sheetName) sheet.withColumn(role, index) else sheet
-                    }
-                )
-            )
+            val sourcePreview = current.preview?.takeIf { preview -> preview.sheets.any { it.sheetName == sheetName } }
+                ?: current.queuedPreviews.firstOrNull { preview -> preview.sheets.any { it.sheetName == sheetName } }
+                ?: return@update current
+            val source = sourcePreview.sheets.first { it.sheetName == sheetName }
+            val sourcePath = sourcePreview.stagedFilePath
+            val key = smsTemplateKey(source)
+            fun apply(preview: SmsArchiveImportPreview) = preview.copy(sheets = preview.sheets.map { sheet ->
+                val sameModel = key != null && smsTemplateKey(sheet) == key
+                val sameSourceSheet = preview.stagedFilePath == sourcePath && sheet.sheetName == sheetName
+                if (sameModel || sameSourceSheet) sheet.withColumn(role, index) else sheet
+            })
+            current.copy(preview = current.preview?.let(::apply), queuedPreviews = current.queuedPreviews.map(::apply))
         }
     }
 
     fun setSheetIncluded(sheetName: String, included: Boolean) {
         _state.update { current ->
-            val preview = current.preview ?: return@update current
-            current.copy(
-                preview = preview.copy(
-                    sheets = preview.sheets.map { sheet ->
-                        if (sheet.sheetName == sheetName) sheet.copy(include = included) else sheet
-                    }
-                )
-            )
+            val sourcePreview = current.preview?.takeIf { preview -> preview.sheets.any { it.sheetName == sheetName } }
+                ?: current.queuedPreviews.firstOrNull { preview -> preview.sheets.any { it.sheetName == sheetName } }
+                ?: return@update current
+            val source = sourcePreview.sheets.first { it.sheetName == sheetName }
+            val sourcePath = sourcePreview.stagedFilePath
+            val key = smsTemplateKey(source)
+            fun apply(preview: SmsArchiveImportPreview) = preview.copy(sheets = preview.sheets.map { sheet ->
+                val sameModel = key != null && smsTemplateKey(sheet) == key
+                val sameSourceSheet = preview.stagedFilePath == sourcePath && sheet.sheetName == sheetName
+                if (sameModel || sameSourceSheet) sheet.copy(include = included) else sheet
+            })
+            current.copy(preview = current.preview?.let(::apply), queuedPreviews = current.queuedPreviews.map(::apply))
         }
     }
 
