@@ -449,7 +449,8 @@ class SmsImportPipelineTests {
     @Test
     fun excelSerialFractionWinsOverAdjacentFullDateTimeText() {
         val utc = TimeZone.getTimeZone("UTC")
-        val serialOnly = SmsImportPipeline.parseTimestamp("45200.5", "", utc)
+        val exportZone = TimeZone.getTimeZone("GMT+03:00")
+        val serialOnly = SmsImportPipeline.parseTimestamp("45200.5", "", exportZone)
         val withCompanion = SmsImportPipeline.parseTimestamp("45200.5", "06/12/2020 12:08:54 AM(UTC+3)", utc)
         assertNotNull(serialOnly)
         assertEquals(serialOnly, withCompanion)
