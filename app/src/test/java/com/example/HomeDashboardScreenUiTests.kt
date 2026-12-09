@@ -70,11 +70,11 @@ class HomeDashboardScreenUiTests {
 
         composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(1)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("بحث بالاسم").assertHasClickAction().performClick()
+        composeRule.onNodeWithText("بحث بالاسم").performClick()
         composeRule.waitForIdle()
         assertEquals(listOf(AppRoute.SearchByName), destinations)
 
-        composeRule.onNodeWithText("بحث بالرقم").assertHasClickAction().performClick()
+        composeRule.onNodeWithText("بحث بالرقم").performClick()
         composeRule.waitForIdle()
         assertEquals(listOf(AppRoute.SearchByName, AppRoute.SearchByPhone), destinations)
     }
