@@ -500,7 +500,7 @@ jobs:
           echo "Merged manifest caller-screening registration and offline permissions verified."
 
       - name: Upload debug APK
-        # Preserve the APK artifact regardless of later workflow-step outcomes.
+        # Preserve a usable debug build even when an emulator-only test fails.
         if: always()
         uses: actions/upload-artifact@v4
         with:
