@@ -367,7 +367,7 @@ class SmsImportPipelineTests {
     @Test
     fun fillsOmittedOwnerEndpointFromDirectionWithoutGuessingOtherEndpoint() {
         val incoming = SmsImportPipeline.mapRow(
-            SmsRawSpreadsheetRow("Export", 2, listOf("712345678", "", "رسالة واردة", "2026-12-05", "inbox")),
+            SmsRawSpreadsheetRow("Export", 2, listOf("712345678", "", "رسالة واردة", "2026-12-05", "واردة")),
             SmsColumnMapping(
                 senderColumn = 0, receiverColumn = 1, bodyColumn = 2, dateColumn = 3,
                 directionColumn = 4, ownerPhone = "+967771234567", ownerPhoneRequired = true
@@ -379,7 +379,7 @@ class SmsImportPipelineTests {
         assertEquals("+967771234567", incoming.message?.receiverNormalized)
 
         val outgoing = SmsImportPipeline.mapRow(
-            SmsRawSpreadsheetRow("Export", 3, listOf("", "712345678", "رسالة صادرة", "2026-12-05", "Sent")),
+            SmsRawSpreadsheetRow("Export", 3, listOf("", "712345678", "رسالة صادرة", "2026-12-05", "صادرة")),
             SmsColumnMapping(
                 senderColumn = 0, receiverColumn = 1, bodyColumn = 2, dateColumn = 3,
                 directionColumn = 4, ownerPhone = "+967771234567", ownerPhoneRequired = true
