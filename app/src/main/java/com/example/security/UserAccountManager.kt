@@ -16,7 +16,7 @@ import java.security.SecureRandom
 enum class AppUserRole { OWNER, STANDARD }
 enum class OwnerPermission {
     SEARCH, VIEW_DIRECTORY, CALLER_ID, ADD_RECORD, EDIT_RECORD, DELETE_RECORD,
-    IMPORT_DATA, MANAGE_CATEGORIES, MANAGE_EXCEPTIONS, MANAGE_USERS,
+    IMPORT_DATA, IMPORT_EXTERNAL_DATABASE, MANAGE_CATEGORIES, MANAGE_EXCEPTIONS, MANAGE_USERS,
     BACKUP_EXPORT, BACKUP_RESTORE, SECURITY_SETTINGS
 }
 data class UserSession(val role: AppUserRole, val lastActivityElapsedRealtime: Long)
@@ -156,7 +156,8 @@ class UserAccountManager(
     ): Boolean {
         val role = currentRole(nowElapsedRealtime) ?: return false
         return when (permission) {
-            OwnerPermission.SEARCH, OwnerPermission.VIEW_DIRECTORY, OwnerPermission.CALLER_ID -> true
+            OwnerPermission.SEARCH, OwnerPermission.VIEW_DIRECTORY, OwnerPermission.CALLER_ID,
+            OwnerPermission.IMPORT_EXTERNAL_DATABASE -> true
             else -> role == AppUserRole.OWNER
         }
     }
