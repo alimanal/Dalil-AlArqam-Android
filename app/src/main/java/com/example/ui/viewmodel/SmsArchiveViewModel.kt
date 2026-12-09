@@ -782,8 +782,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     else current.copy(
                         messageSearchResults = hits,
                         isSearchingMessageText = false,
-                        infoMessage = if (hits.isEmpty()) "لم يُعثر على هذا النص في أي أرشيف."
-                        else "عُثر على ${hits.size} نتيجة في جميع الأرشيفات."
+                        infoMessage = null
                     )
                 }
             } catch (cancelled: CancellationException) {

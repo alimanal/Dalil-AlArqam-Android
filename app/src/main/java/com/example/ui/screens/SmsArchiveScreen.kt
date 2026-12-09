@@ -79,7 +79,7 @@ fun SmsArchiveScreen(
             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            item {
+            item(key = "sms_archive_header") {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -111,8 +111,12 @@ fun SmsArchiveScreen(
                 }
             }
 
-            state.errorMessage?.let { message -> item { NoticeCard(message, true) } }
-            state.infoMessage?.let { message -> item { NoticeCard(message, false) } }
+            state.errorMessage?.let { message ->
+                item(key = "sms_archive_error") { NoticeCard(message, true) }
+            }
+            state.infoMessage?.let { message ->
+                item(key = "sms_archive_info") { NoticeCard(message, false) }
+            }
 
             if (state.isInspectingFile || state.isImporting) {
                 item {
@@ -167,7 +171,7 @@ fun SmsArchiveScreen(
                 }
             } else if (state.selectedArchiveId == null) {
                 if (isOwner) {
-                    item {
+                    item(key = "sms_archive_text_search_item") {
                         OutlinedTextField(
                             value = state.messageSearchQuery,
                             onValueChange = onSearchMessagesAcrossArchives,
@@ -180,8 +184,15 @@ fun SmsArchiveScreen(
                     }
                 }
                 if (isOwner && state.messageSearchQuery.trim().length >= 2) {
-                    item {
-                        SectionHeading("نتائج البحث في الرسائل", "تظهر الرسائل المطابقة من جميع الأرشيفات مرتبة من الأحدث.")
+                    item(key = "sms_archive_text_search_results_header") {
+                        SectionHeading(
+                            "نتائج البحث في الرسائل",
+                            if (state.isSearchingMessageText) {
+                                "جارٍ البحث في جميع الأرشيفات..."
+                            } else {
+                                "عدد النتائج المعروضة: ${state.messageSearchResults.size}. تظهر الأحدث أولاً."
+                            }
+                        )
                         if (state.isSearchingMessageText) {
                             LinearProgressIndicator(Modifier.fillMaxWidth())
                         } else if (state.messageSearchResults.isEmpty()) {

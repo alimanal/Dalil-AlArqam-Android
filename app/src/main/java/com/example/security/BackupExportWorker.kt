@@ -171,7 +171,8 @@ class BackupExportWorker(
                 runCatching { applicationContext.contentResolver.delete(destinationUri, null, null) }
                 Result.failure(workDataOf(
                     KEY_ERROR to diagnostic,
-                    KEY_ERROR_CLASS to error.javaClass.simpleName
+                    KEY_LAST_ERROR to diagnostic,
+                    KEY_ERROR_CLASS to error.javaClass.name
                 ))
             }
         } finally {

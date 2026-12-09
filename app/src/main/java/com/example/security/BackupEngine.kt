@@ -237,6 +237,109 @@ data class BackupPreviewResult(
     val stagedExternalSqliteSources: List<StagedExternalSqliteSource> = emptyList()
 )
 
+/**
+ * Frames ciphertext into bounded chunks. close() writes a zero-length terminator
+ * but deliberately does not close the enclosing backup document stream.
+ */
+private class ChunkedBackupOutputStream(
+    private val destination: DataOutputStream,
+    private val maxChunkBytes: Int
+) : OutputStream() {
+    private val buffer = ByteArray(maxChunkBytes)
+    private var bufferedBytes = 0
+    private var closed = false
+
+    private fun flushChunk() {
+        if (bufferedBytes == 0) return
+        destination.writeInt(bufferedBytes)
+        destination.write(buffer, 0, bufferedBytes)
+        bufferedBytes = 0
+    }
+
+    override fun write(value: Int) {
+        if (closed) throw IOException("Chunked backup payload is closed")
+        if (bufferedBytes == buffer.size) flushChunk()
+        buffer[bufferedBytes++] = value.toByte()
+    }
+
+    override fun write(bytes: ByteArray, offset: Int, length: Int) {
+        if (closed) throw IOException("Chunked backup payload is closed")
+        if (offset < 0 || length < 0 || offset > bytes.size - length) {
+            throw IndexOutOfBoundsException()
+        }
+        var sourceOffset = offset
+        var remaining = length
+        while (remaining > 0) {
+            if (bufferedBytes == buffer.size) flushChunk()
+            val copyLength = minOf(remaining, buffer.size - bufferedBytes)
+            bytes.copyInto(buffer, bufferedBytes, sourceOffset, sourceOffset + copyLength)
+            bufferedBytes += copyLength
+            sourceOffset += copyLength
+            remaining -= copyLength
+        }
+    }
+
+    override fun flush() {
+        if (closed) throw IOException("Chunked backup payload is closed")
+        flushChunk()
+        destination.flush()
+    }
+
+    override fun close() {
+        if (closed) return
+        flushChunk()
+        destination.writeInt(0)
+        destination.flush()
+        closed = true
+    }
+}
+
+/** Reads V6 ciphertext chunks and stops before the trailing encrypted manifest. */
+private class ChunkedBackupInputStream(
+    private val source: DataInputStream,
+    private val maxChunkBytes: Int
+) : InputStream() {
+    private var remainingInChunk = 0
+    private var finished = false
+    private val singleByte = ByteArray(1)
+
+    override fun read(): Int {
+        val count = read(singleByte, 0, 1)
+        return if (count < 0) -1 else (singleByte[0].toInt() and 0xff)
+    }
+
+    override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+        if (offset < 0 || length < 0 || offset > bytes.size - length) {
+            throw IndexOutOfBoundsException()
+        }
+        if (length == 0) return 0
+        if (finished) return -1
+        if (remainingInChunk == 0) {
+            val nextLength = try {
+                source.readInt()
+            } catch (error: IOException) {
+                throw IOException("انتهت حمولة النسخة قبل علامة الإنهاء", error)
+            }
+            if (nextLength == 0) {
+                finished = true
+                return -1
+            }
+            if (nextLength !in 1..maxChunkBytes) {
+                throw IOException("حجم مقطع مشفر غير صالح في النسخة الاحتياطية")
+            }
+            remainingInChunk = nextLength
+        }
+        val count = minOf(length, remainingInChunk)
+        source.readFully(bytes, offset, count)
+        remainingInChunk -= count
+        return count
+    }
+
+    override fun close() {
+        // The manifest footer is read from the same DataInputStream afterward.
+    }
+}
+
 class BackupEngine(
     private val database: DaleelDatabase,
     private val userAccounts: UserAccountManager? = null,
@@ -272,7 +375,6 @@ class BackupEngine(
         // A worker killed by Android may leave an unfinished encrypted payload behind.
         // A new unique export owns this staging slot, so discard orphaned export payloads first.
         cleanupStaleBackupTemps(removeAbandonedExportPayloads = true)
-        val encryptedPayloadFile = createTempBackupFile(".payload.enc")
         val salt = ByteArray(32).also(rng::nextBytes)
         val (manifestKey, payloadKey) = deriveBackupKeys(ownerPin, recoveryKey, salt)
         val payloadIv = ByteArray(GCM_IV_BYTES).also(rng::nextBytes)
@@ -343,19 +445,10 @@ class BackupEngine(
             }
             onProgress(0L, totalProgressUnits)
             val digest = MessageDigest.getInstance("SHA-256")
-            val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
-                init(
-                    Cipher.ENCRYPT_MODE,
-                    SecretKeySpec(payloadKey, "AES"),
-                    GCMParameterSpec(GCM_TAG_BITS, payloadIv)
-                )
-            }
-
-            FileOutputStream(encryptedPayloadFile).use { fileOutput ->
-                val cipherOutput = CipherOutputStream(BufferedOutputStream(fileOutput, IO_BUFFER_SIZE), cipher)
-                val digestOutput = DigestOutputStream(cipherOutput, digest)
-                val gzipOutput = GZIPOutputStream(digestOutput, IO_BUFFER_SIZE)
-                BufferedWriter(OutputStreamWriter(gzipOutput, Charsets.UTF_8), IO_BUFFER_SIZE).use { writer ->
+            val (dataOutput, writer) = openChunkedPayloadWriter(
+                outputStream, salt, payloadIv, payloadKey, digest
+            )
+            writer.use { writer ->
                     sources.forEach { writeRecord(writer, RECORD_SOURCE, json.encodeToString(it)) }
                     categories.forEach { writeRecord(writer, RECORD_CATEGORY, json.encodeToString(it)) }
                     exceptions.forEach { writeRecord(writer, RECORD_EXCEPTION, json.encodeToString(it)) }
@@ -516,7 +609,6 @@ class BackupEngine(
                     ) {
                         "تغيرت السجلات أثناء النسخ الاحتياطي؛ أُلغيت العملية لمنع إنشاء نسخة غير مكتملة"
                     }
-                }
             }
 
             reportProgress(force = true)
@@ -537,21 +629,9 @@ class BackupEngine(
                 compactOriginsCount = compactOriginsWritten,
                 compactPhoneOriginsCount = compactPhoneOriginsWritten
             )
-            val encryptedManifest = SecurityManager.aesGcmEncrypt(
-                manifestKey, json.encodeToString(manifest).toByteArray(Charsets.UTF_8)
-            )
-            val dataOutput = DataOutputStream(outputStream)
-            dataOutput.write(MAGIC_HEADER)
-            dataOutput.writeByte(FORMAT_VERSION)
-            dataOutput.write(salt)
-            dataOutput.writeInt(encryptedManifest.size)
-            dataOutput.write(encryptedManifest)
-            dataOutput.write(payloadIv)
-            FileInputStream(encryptedPayloadFile).use { it.copyTo(dataOutput, IO_BUFFER_SIZE) }
-            dataOutput.flush()
+            writeManifestFooter(dataOutput, manifestKey, manifest)
             return manifest
         } finally {
-            encryptedPayloadFile.delete()
             manifestKey.fill(0)
             payloadKey.fill(0)
         }
@@ -572,7 +652,6 @@ class BackupEngine(
         val filesTotal = dao.countArchiveFiles()
         val messagesTotal = dao.countAllMessages()
         val total = archivesTotal + filesTotal + messagesTotal
-        val encryptedPayloadFile = createTempBackupFile(".sms.payload.enc")
         val salt = ByteArray(32).also(rng::nextBytes)
         val (manifestKey, payloadKey) = deriveBackupKeys(ownerPin, recoveryKey, salt)
         val payloadIv = ByteArray(GCM_IV_BYTES).also(rng::nextBytes)
@@ -590,15 +669,11 @@ class BackupEngine(
         }
         try {
             val digest = MessageDigest.getInstance("SHA-256")
-            val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
-                init(Cipher.ENCRYPT_MODE, SecretKeySpec(payloadKey, "AES"), GCMParameterSpec(GCM_TAG_BITS, payloadIv))
-            }
+            val (dataOutput, writer) = openChunkedPayloadWriter(
+                outputStream, salt, payloadIv, payloadKey, digest
+            )
             onProgress(0L, total)
-            FileOutputStream(encryptedPayloadFile).use { fileOutput ->
-                val cipherOutput = CipherOutputStream(BufferedOutputStream(fileOutput, IO_BUFFER_SIZE), cipher)
-                val digestOutput = DigestOutputStream(cipherOutput, digest)
-                val gzipOutput = GZIPOutputStream(digestOutput, IO_BUFFER_SIZE)
-                BufferedWriter(OutputStreamWriter(gzipOutput, Charsets.UTF_8), IO_BUFFER_SIZE).use { writer ->
+            writer.use { writer ->
                     var afterId = 0L
                     while (true) {
                         currentCoroutineContext().ensureActive()
@@ -638,7 +713,6 @@ class BackupEngine(
                         reportSmsProgress()
                         requireBackupExportPermission()
                     }
-                }
             }
             check(archivesWritten == archivesTotal && filesWritten == filesTotal && messagesWritten == messagesTotal &&
                 dao.countArchives() == archivesTotal && dao.countArchiveFiles() == filesTotal &&
@@ -659,21 +733,9 @@ class BackupEngine(
                 smsArchiveFilesCount = filesWritten,
                 smsMessagesCount = messagesWritten
             )
-            val encryptedManifest = SecurityManager.aesGcmEncrypt(
-                manifestKey, json.encodeToString(manifest).toByteArray(Charsets.UTF_8)
-            )
-            val dataOutput = DataOutputStream(outputStream)
-            dataOutput.write(MAGIC_HEADER)
-            dataOutput.writeByte(FORMAT_VERSION)
-            dataOutput.write(salt)
-            dataOutput.writeInt(encryptedManifest.size)
-            dataOutput.write(encryptedManifest)
-            dataOutput.write(payloadIv)
-            FileInputStream(encryptedPayloadFile).use { it.copyTo(dataOutput, IO_BUFFER_SIZE) }
-            dataOutput.flush()
+            writeManifestFooter(dataOutput, manifestKey, manifest)
             return manifest
         } finally {
-            encryptedPayloadFile.delete()
             manifestKey.fill(0)
             payloadKey.fill(0)
         }
@@ -698,6 +760,15 @@ class BackupEngine(
             }
             val salt = ByteArray(32)
             dis.readFully(salt)
+            if (version == CHUNKED_FORMAT_VERSION) {
+                val (manifestKey, payloadKey) = deriveBackupKeys(ownerPin, recoveryKey, salt)
+                try {
+                    return inspectChunkedStreamingPayload(dis, manifestKey, payloadKey)
+                } finally {
+                    manifestKey.fill(0)
+                    payloadKey.fill(0)
+                }
+            }
             val encryptedManifestLength = dis.readInt()
             require(encryptedManifestLength in 16..MAX_MANIFEST_BYTES) { "ترويسة النسخة غير صالحة" }
             val encryptedManifest = ByteArray(encryptedManifestLength)
@@ -720,6 +791,72 @@ class BackupEngine(
             } else {
                 inspectStreamingPayload(dis, payloadKey, manifest)
             }
+        }
+    }
+
+    /**
+     * V6 stores the manifest after a length-framed encrypted payload. Export can
+     * therefore stream straight to the selected document without a second,
+     * archive-sized temporary copy on the phone.
+     */
+    private fun inspectChunkedStreamingPayload(
+        dis: DataInputStream,
+        manifestKey: ByteArray,
+        payloadKey: ByteArray
+    ): BackupPreviewResult {
+        val payloadIv = ByteArray(GCM_IV_BYTES)
+        dis.readFully(payloadIv)
+        val stagedFile = createTempBackupFile(".verified.enc")
+        var stagedKey: ByteArray? = null
+        try {
+            val decryptedStage = decryptPayloadToEncryptedStage(
+                input = ChunkedBackupInputStream(dis, IO_BUFFER_SIZE),
+                payloadKey = payloadKey,
+                payloadIv = payloadIv,
+                destination = stagedFile,
+                expectedHash = null
+            )
+            stagedKey = decryptedStage.first
+
+            val encryptedManifestLength = dis.readInt()
+            require(encryptedManifestLength in 16..MAX_MANIFEST_BYTES) {
+                "بيان النسخة الاحتياطية غير صالح أو غير مكتمل"
+            }
+            val encryptedManifest = ByteArray(encryptedManifestLength)
+            dis.readFully(encryptedManifest)
+            require(dis.readInt() == MANIFEST_FOOTER_MAGIC) {
+                "علامة نهاية النسخة الاحتياطية غير صحيحة؛ قد يكون الملف مبتوراً"
+            }
+            require(dis.read() == -1) { "توجد بيانات زائدة بعد نهاية النسخة الاحتياطية" }
+
+            val manifest = try {
+                val manifestJson = String(
+                    SecurityManager.aesGcmDecrypt(manifestKey, encryptedManifest),
+                    Charsets.UTF_8
+                )
+                json.decodeFromString<BackupManifest>(manifestJson)
+            } catch (_: Exception) {
+                throw SecurityException("فشل التحقق: رمز المالك أو مفتاح الاسترداد غير صحيح، أو بيان النسخة تالف")
+            }
+            require(manifest.formatVersion == CHUNKED_FORMAT_VERSION) {
+                "إصدار بيان النسخة لا يطابق تنسيق الملف"
+            }
+            require(decryptedStage.second.equals(manifest.payloadSha256Hex, ignoreCase = true)) {
+                "فشل التحقق من بصمة SHA-256 لبيانات النسخة الاحتياطية"
+            }
+
+            val stagedExternalSources = validateStreamingPayload(stagedFile, stagedKey, manifest)
+            return BackupPreviewResult(
+                manifest = manifest,
+                payload = BackupPayload(emptyList(), emptyList(), emptyList(), emptyList()),
+                stagedPayloadFile = stagedFile.absolutePath,
+                stagedPayloadKey = stagedKey,
+                stagedExternalSqliteSources = stagedExternalSources
+            )
+        } catch (error: Throwable) {
+            stagedKey?.fill(0)
+            stagedFile.delete()
+            throw error
         }
     }
 
@@ -758,10 +895,11 @@ class BackupEngine(
         val stagedFile = createTempBackupFile(".verified.enc")
         var stagedKey: ByteArray? = null
         try {
-            stagedKey = decryptPayloadToEncryptedStage(
+            val decryptedStage = decryptPayloadToEncryptedStage(
                 input = dis, payloadKey = payloadKey, payloadIv = payloadIv,
                 destination = stagedFile, expectedHash = manifest.payloadSha256Hex
             )
+            stagedKey = decryptedStage.first
             val stagedExternalSources = validateStreamingPayload(stagedFile, stagedKey, manifest)
             return BackupPreviewResult(
                 manifest = manifest,
@@ -788,8 +926,8 @@ class BackupEngine(
         payloadKey: ByteArray,
         payloadIv: ByteArray,
         destination: File,
-        expectedHash: String
-    ): ByteArray {
+        expectedHash: String?
+    ): Pair<ByteArray, String> {
         val sourceCipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
             init(Cipher.DECRYPT_MODE, SecretKeySpec(payloadKey, "AES"), GCMParameterSpec(GCM_TAG_BITS, payloadIv))
         }
@@ -825,12 +963,15 @@ class BackupEngine(
                     digest.update(finalCompressed)
                     stageOutput.write(finalCompressed)
                 }
-                require(digest.digest().toHex() == expectedHash) {
-                    "فشل التحقق من بصمة SHA-256 لبيانات النسخة"
+                val actualHash = digest.digest().toHex()
+                if (expectedHash != null) {
+                    require(actualHash.equals(expectedHash, ignoreCase = true)) {
+                        "فشل التحقق من بصمة SHA-256 لبيانات النسخة"
+                    }
                 }
                 stageOutput.close()
+                return stageKey to actualHash
             }
-            return stageKey
         } catch (error: Throwable) {
             stageKey.fill(0)
             destination.delete()
@@ -1540,6 +1681,59 @@ class BackupEngine(
     private fun gzipDecompress(compressed: ByteArray): ByteArray =
         GZIPInputStream(ByteArrayInputStream(compressed)).use { it.readBytes() }
 
+    /**
+     * Writes the V6 envelope header and streams authenticated ciphertext directly
+     * to the destination. Closing the writer finalizes AES-GCM and ends payload
+     * framing; the enclosing document stream remains open for the manifest footer.
+     */
+    private fun openChunkedPayloadWriter(
+        outputStream: OutputStream,
+        salt: ByteArray,
+        payloadIv: ByteArray,
+        payloadKey: ByteArray,
+        digest: MessageDigest
+    ): Pair<DataOutputStream, BufferedWriter> {
+        val dataOutput = DataOutputStream(outputStream)
+        dataOutput.write(MAGIC_HEADER)
+        dataOutput.writeByte(CHUNKED_FORMAT_VERSION)
+        dataOutput.write(salt)
+        dataOutput.write(payloadIv)
+
+        val chunkedOutput = ChunkedBackupOutputStream(dataOutput, IO_BUFFER_SIZE)
+        val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
+            init(
+                Cipher.ENCRYPT_MODE,
+                SecretKeySpec(payloadKey, "AES"),
+                GCMParameterSpec(GCM_TAG_BITS, payloadIv)
+            )
+        }
+        val cipherOutput = CipherOutputStream(chunkedOutput, cipher)
+        val digestOutput = DigestOutputStream(cipherOutput, digest)
+        val gzipOutput = GZIPOutputStream(digestOutput, IO_BUFFER_SIZE)
+        return dataOutput to BufferedWriter(
+            OutputStreamWriter(gzipOutput, Charsets.UTF_8),
+            IO_BUFFER_SIZE
+        )
+    }
+
+    private fun writeManifestFooter(
+        dataOutput: DataOutputStream,
+        manifestKey: ByteArray,
+        manifest: BackupManifest
+    ) {
+        val encryptedManifest = SecurityManager.aesGcmEncrypt(
+            manifestKey,
+            json.encodeToString(manifest).toByteArray(Charsets.UTF_8)
+        )
+        require(encryptedManifest.size in 16..MAX_MANIFEST_BYTES) {
+            "بيان النسخة الاحتياطية تجاوز الحجم المسموح"
+        }
+        dataOutput.writeInt(encryptedManifest.size)
+        dataOutput.write(encryptedManifest)
+        dataOutput.writeInt(MANIFEST_FOOTER_MAGIC)
+        dataOutput.flush()
+    }
+
     private fun writeRecord(writer: BufferedWriter, kind: Char, jsonRecord: String) {
         writer.write(kind.code)
         writer.write('\t'.code)
@@ -1773,7 +1967,9 @@ class BackupEngine(
     companion object {
         private val MAGIC_HEADER = "DALEELBK1".toByteArray(Charsets.US_ASCII)
         private const val LEGACY_FORMAT_VERSION = 1
-        private const val FORMAT_VERSION = 5
+        private const val CHUNKED_FORMAT_VERSION = 6
+        private const val FORMAT_VERSION = CHUNKED_FORMAT_VERSION
+        private const val MANIFEST_FOOTER_MAGIC = 0x444C4636
         private const val EXTERNAL_SQLITE_FORMAT_VERSION = 3
         private const val EXTERNAL_SQLITE_MAPPINGS_FORMAT_VERSION = 5
         private const val AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding"

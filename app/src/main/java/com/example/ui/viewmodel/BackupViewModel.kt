@@ -163,7 +163,11 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                     _uiState.value = current.copy(
                         isWorking = false,
                         error = info.outputData.getString(BackupExportWorker.KEY_ERROR)
-                            ?: "فشل إنشاء النسخة الاحتياطية بعد محاولات الإعادة.",
+                            ?: info.progress.getString(BackupExportWorker.KEY_LAST_ERROR)
+                            ?: info.outputData.getString(BackupExportWorker.KEY_ERROR_CLASS)?.let {
+                                "تعذر إكمال النسخ الاحتياطي بسبب خطأ من النوع: $it"
+                            }
+                            ?: "فشل إنشاء النسخة الاحتياطية. عدد محاولات المهمة: ${info.runAttemptCount}. لم يصل التطبيق إلى مسار الإنهاء الطبيعي للمهمة؛ تحقق من إيقاف النظام للتطبيق أو من مزود حفظ الملف.",
                         exportStage = null
                     )
                     activeExportWorkId = null

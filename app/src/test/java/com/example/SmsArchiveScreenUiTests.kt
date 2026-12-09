@@ -3,11 +3,15 @@ package com.example
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.runtime.mutableStateOf
 import com.example.data.db.dao.SmsMessageSearchHit
 import com.example.ui.screens.SmsArchiveScreen
 import com.example.ui.theme.DaleelTheme
@@ -150,6 +154,59 @@ class SmsArchiveScreenUiTests {
         }
         composeRule.onNodeWithTag("sms_archive_text_search").assertExists().assertIsDisplayed()
         composeRule.onNodeWithText("بحث في جميع أرشيفات الرسائل").assertExists()
+    }
+
+    @Test
+    fun textSearchKeepsKeyboardFocusWhenSearchStatusAndResultsRecompose() {
+        val hit = sampleTextSearchHit()
+        val screenState = mutableStateOf(SmsArchiveUiState())
+        composeRule.setContent {
+            DaleelTheme {
+                SmsArchiveScreen(
+                    state = screenState.value,
+                    isOwner = true,
+                    onCreateArchive = {},
+                    onPickArchiveFolder = {},
+                    onDeleteArchive = {},
+                    onRenameArchive = { _, _ -> },
+                    onSelectArchive = {},
+                    onPickExcel = {},
+                    onPickExcelFolder = {},
+                    onStartImport = {},
+                    onUpdateColumn = { _, _, _ -> },
+                    onOwnerIdentityChange = { _, _ -> },
+                    onIncludeSheet = { _, _ -> },
+                    onExcludeCarriersChange = {},
+                    onExcludeAdvertisementsChange = {},
+                    onAllowedSendersChange = {},
+                    onAllowedPhrasesChange = {},
+                    onSearchPhone = {},
+                    onOpenConversation = {},
+                    onLoadMoreMessages = {},
+                    onCloseConversation = {},
+                    onBackToArchives = {},
+                    onSearchMessagesAcrossArchives = { value ->
+                        screenState.value = screenState.value.copy(
+                            messageSearchQuery = value,
+                            messageSearchResults = if (value.length >= 2) listOf(hit) else emptyList(),
+                            isSearchingMessageText = value.length >= 2,
+                            infoMessage = if (value.length >= 2) "ظهرت نتائج البحث" else null
+                        )
+                    }
+                )
+            }
+        }
+        val searchField = composeRule.onNodeWithTag("sms_archive_text_search")
+        searchField.performClick()
+        searchField.performTextInput("مو")
+        composeRule.waitForIdle()
+        searchField.assertTextEquals("مو")
+        searchField.assertIsFocused()
+        searchField.performTextInput("عد")
+        composeRule.waitForIdle()
+        searchField.assertTextEquals("موعد")
+        searchField.assertIsFocused()
+        composeRule.onNodeWithText("ظهرت نتائج البحث").assertExists()
     }
 
     @Test

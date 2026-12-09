@@ -171,6 +171,20 @@ class BackupStreamingSafetyTests {
                 )
             }
 
+            val version = FileInputStream(backupFile).use { input ->
+                input.skip("DALEELBK1".length.toLong())
+                input.read()
+            }
+            assertEquals("New backups must use the trailer-manifest streaming format.", 6, version)
+            val databaseDirectory = File(database.openHelper.writableDatabase.path).parentFile
+            assertTrue(
+                "Directory export must not stage another full-size encrypted payload on local storage.",
+                databaseDirectory?.listFiles()?.none { file ->
+                    file.name.startsWith("daleel-backup-v2-") &&
+                        (file.name.endsWith(".payload.enc") || file.name.endsWith(".sms.payload.enc"))
+                } != false
+            )
+
             assertEquals("Export manifest must include every directory row.", rowCount.toLong(), manifest.entriesCount)
             assertEquals("Backup must include every external SQLite source.", 1L, manifest.externalSqliteSourcesCount)
             assertEquals("Backup must preserve each external SQLite logical mapping.", 1L, manifest.externalSqliteMappingsCount)
