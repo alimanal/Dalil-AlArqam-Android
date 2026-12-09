@@ -1,6 +1,7 @@
 package com.example.domain.sms
 
 import com.example.data.db.entity.SmsMessageEntity
+import com.example.domain.importer.PhoneCellValueExtractor
 import com.example.domain.normalization.ArabicNormalizer
 import com.example.domain.normalization.PhoneNormalizer
 import java.text.ParsePosition
@@ -61,11 +62,15 @@ object SmsImportPipeline {
         val body = cell(mapping.bodyColumn)
         if (body.isBlank()) return SmsRowImportResult(null, false, false, null, "نص الرسالة فارغ.")
         val peerName = mapping.peerNameColumn?.let(::cell).orEmpty()
+        fun extractOnePhone(raw: String): String? =
+            PhoneCellValueExtractor.extractDistinctValid(raw, "YE").singleOrNull()
+
         val sender: String
         val receiver: String
         if (mapping.peerPhoneColumn != null && mapping.directionColumn != null) {
             val ownerRaw = mapping.ownerPhone.orEmpty().trim()
-            val peerRaw = cell(mapping.peerPhoneColumn)
+            val peerCell = cell(mapping.peerPhoneColumn)
+            val peerRaw = extractOnePhone(peerCell).orEmpty()
             val owner = PhoneNormalizer.normalize(ownerRaw, "YE")
             val peer = PhoneNormalizer.normalize(peerRaw, "YE")
             if (!owner.isValid || !peer.isValid) {
@@ -80,8 +85,10 @@ object SmsImportPipeline {
                 else -> return SmsRowImportResult(null, false, false, "UNKNOWN_MESSAGE_DIRECTION", "قيمة اتجاه الرسالة غير معروفة؛ لم يتم تخمين اتجاهها.")
             }
         } else {
-            sender = mapping.senderColumn?.let(::cell).orEmpty()
-            receiver = mapping.receiverColumn?.let(::cell).orEmpty()
+            val senderCell = mapping.senderColumn?.let(::cell).orEmpty()
+            val receiverCell = mapping.receiverColumn?.let(::cell).orEmpty()
+            sender = extractOnePhone(senderCell).orEmpty()
+            receiver = extractOnePhone(receiverCell).orEmpty()
         }
         if (sender.isBlank() || receiver.isBlank()) return SmsRowImportResult(null, false, false, null, "رقم المرسل أو المستقبل فارغ.")
         val decision = SmsImportFilter.classify(SmsImportFilter.Message(sender, receiver, body), filterSettings)

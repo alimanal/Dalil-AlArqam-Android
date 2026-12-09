@@ -39,6 +39,52 @@ class SmsImportPipelineTests {
     }
 
     @Test
+    fun extractsValidatedNumbersFromNoisySmsSenderAndReceiverCells() {
+        val result = SmsImportPipeline.mapRow(
+            row = SmsRawSpreadsheetRow(
+                "Messages", 12,
+                listOf("11\n777123456", "رقم الهاتف: 712345678 712345678", "سأصل بعد قليل", "2026-12-05", "14:35")
+            ),
+            mapping = SmsColumnMapping(0, 1, 2, 3, 4),
+            archiveId = 7,
+            sourceFileId = 13,
+            timeZone = TimeZone.getTimeZone("UTC")
+        )
+
+        assertNotNull(result.message)
+        assertEquals("777123456", result.message?.senderRaw)
+        assertEquals("712345678", result.message?.receiverRaw)
+        assertEquals("+967777123456", result.message?.senderNormalized)
+        assertEquals("+967712345678", result.message?.receiverNormalized)
+    }
+
+    @Test
+    fun extractsPeerNumberFromNoisyHandsetDumpCell() {
+        val mapping = SmsColumnMapping(
+            bodyColumn = 2,
+            dateColumn = 3,
+            peerPhoneColumn = 1,
+            directionColumn = 4,
+            ownerPhone = "+967777123456"
+        )
+        val result = SmsImportPipeline.mapRow(
+            SmsRawSpreadsheetRow(
+                "SMS Backup", 18,
+                listOf("18", "رقم الطرف: 712345678 712345678", "رسالة شخصية", "2026-12-05", "inbox")
+            ),
+            mapping,
+            archiveId = 8,
+            sourceFileId = 14,
+            timeZone = TimeZone.getTimeZone("UTC")
+        )
+
+        assertNotNull(result.message)
+        assertEquals("712345678", result.message?.senderRaw)
+        assertEquals("+967712345678", result.message?.senderNormalized)
+        assertEquals("+967777123456", result.message?.receiverNormalized)
+    }
+
+    @Test
     fun importsMixedYemeniAndInternationalNumbersWithoutMarkingThemInvalid() {
         val result = SmsImportPipeline.mapRow(
             row = SmsRawSpreadsheetRow(
