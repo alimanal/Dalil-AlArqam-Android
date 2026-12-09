@@ -201,6 +201,7 @@ fun SmsArchiveScreen(
                     item {
                         ImportPreviewCard(
                             preview = preview,
+                            queuedFileCount = state.queuedPreviews.size + 1,
                             excludeKnownCarriers = state.excludeKnownCarriers,
                             excludeAdvertisements = state.excludeAdvertisements,
                             allowedSendersText = state.allowedSendersText,
@@ -368,6 +369,7 @@ private fun ArchiveFileRow(file: SmsArchiveFileEntity) {
 @Composable
 private fun ImportPreviewCard(
     preview: SmsArchiveImportPreview,
+    queuedFileCount: Int,
     excludeKnownCarriers: Boolean,
     excludeAdvertisements: Boolean,
     allowedSendersText: String,
@@ -398,6 +400,13 @@ private fun ImportPreviewCard(
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("مراجعة ملف الاستيراد", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Text(preview.fileName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (queuedFileCount > 1) {
+                Text(
+                    "معاينة دفعة تضم $queuedFileCount ملفات. تُطبّق تعديلات الأعمدة على كل الملفات ذات الرؤوس المطابقة، وتُعالج بقية الملفات المكتشفة تلقائياً بالتتابع.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
             OutlinedTextField(value = preview.ownerName.orEmpty(), onValueChange = { onOwnerIdentityChange(it, preview.ownerPhone.orEmpty()) }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("اسم صاحب الهاتف (اختياري)") })
             val ownerPhoneRequired = preview.sheets.any { it.include && it.requiresOwnerPhone }
             OutlinedTextField(
