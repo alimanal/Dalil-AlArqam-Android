@@ -399,7 +399,15 @@ private fun ImportPreviewCard(
             Text("مراجعة ملف الاستيراد", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Text(preview.fileName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             OutlinedTextField(value = preview.ownerName.orEmpty(), onValueChange = { onOwnerIdentityChange(it, preview.ownerPhone.orEmpty()) }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("اسم صاحب الهاتف (اختياري)") })
-            OutlinedTextField(value = preview.ownerPhone.orEmpty(), onValueChange = { onOwnerIdentityChange(preview.ownerName.orEmpty(), it) }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("رقم الهاتف المفرغ — مطلوب لهذا القالب") }, supportingText = { Text("لا يُستنتج الرقم من التاريخ أو أرقام الرسائل.") })
+            val ownerPhoneRequired = preview.sheets.any { it.include && it.requiresOwnerPhone }
+            OutlinedTextField(
+                value = preview.ownerPhone.orEmpty(),
+                onValueChange = { onOwnerIdentityChange(preview.ownerName.orEmpty(), it) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text(if (ownerPhoneRequired) "رقم صاحب الهاتف — مطلوب لتحديد اتجاه الرسائل" else "رقم صاحب الهاتف (اختياري)") },
+                supportingText = { Text("يُستخرج من اسم الملف متى أمكن، ولا يُستنتج من التاريخ أو نص الرسائل أو رقم مركز الرسائل SMSC.") }
+            )
             Text("تنقية الرسائل", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = excludeKnownCarriers, onCheckedChange = onExcludeCarriersChange)
