@@ -17,6 +17,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -68,6 +69,22 @@ object CallerOverlayManager {
             val density = appCtx.resources.displayMetrics.density
             fun dp(value: Int): Int = (value * density).toInt()
 
+            val statusBarInset = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                wm.currentWindowMetrics.windowInsets
+                    .getInsets(WindowInsets.Type.statusBars()).top
+            } else {
+                val resourceId = appCtx.resources.getIdentifier(
+                    "status_bar_height",
+                    "dimen",
+                    "android"
+                )
+                if (resourceId != 0) {
+                    appCtx.resources.getDimensionPixelSize(resourceId)
+                } else {
+                    0
+                }
+            }
+
             val params = WindowManager.LayoutParams(
                 (appCtx.resources.displayMetrics.widthPixels * 0.90f).toInt(),
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -77,7 +94,7 @@ object CallerOverlayManager {
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                y = dp(72)
+                y = statusBarInset + dp(16)
             }
 
             val container = LinearLayout(appCtx).apply {
