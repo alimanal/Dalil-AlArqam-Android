@@ -37,20 +37,43 @@ object SqliteSourceSearchEngine {
     data class SourceStatistics(val rowCount: Long, val nonEmptyNameCount: Long, val nonEmptyPhoneCount: Long)
 
     /** Counts source rows and populated name/phone cells without modifying the source. */
-    fun readSourceStatistics(file: File, tableName: String, nameColumn: String, phoneColumn: String, passphrase: String? = null): SourceStatistics =
-        withReader(file, passphrase) { reader ->
+    fun readSourceStatistics(
+        file: File,
+        tableName: String,
+        nameColumn: String,
+        phoneColumn: String,
+        passphrase: String? = null
+    ): SourceStatistics = readSourceStatistics(file, tableName, nameColumn, listOf(phoneColumn), passphrase)
+
+    /**
+     * Counts every populated cell across the selected phone columns. A row containing two
+     * numbers contributes two, matching the multi-phone-column search mapping.
+     */
+    fun readSourceStatistics(
+        file: File,
+        tableName: String,
+        nameColumn: String,
+        phoneColumns: List<String>,
+        passphrase: String? = null
+    ): SourceStatistics {
+        val distinctPhoneColumns = phoneColumns.distinct()
+        require(distinctPhoneColumns.isNotEmpty()) { "يجب تحديد عمود رقم واحد على الأقل." }
+        return withReader(file, passphrase) { reader ->
             val table = quoteIdentifier(tableName)
             val name = quoteIdentifier(nameColumn)
-            val phone = quoteIdentifier(phoneColumn)
+            val phoneCounts = distinctPhoneColumns.joinToString(" + ") { column ->
+                val phone = quoteIdentifier(column)
+                "COALESCE(SUM(CASE WHEN $phone IS NOT NULL AND TRIM(CAST($phone AS TEXT)) <> '' THEN 1 ELSE 0 END), 0)"
+            }
             val sql = "SELECT COUNT(*), " +
                 "COALESCE(SUM(CASE WHEN $name IS NOT NULL AND TRIM(CAST($name AS TEXT)) <> '' THEN 1 ELSE 0 END), 0), " +
-                "COALESCE(SUM(CASE WHEN $phone IS NOT NULL AND TRIM(CAST($phone AS TEXT)) <> '' THEN 1 ELSE 0 END), 0) " +
-                "FROM $table"
+                "$phoneCounts FROM $table"
             reader.query(sql, null).use { cursor ->
                 check(cursor.moveToFirst()) { "تعذر قراءة إحصاءات قاعدة البيانات." }
                 SourceStatistics(cursor.getLong(0), cursor.getLong(1), cursor.getLong(2))
             }
         }
+    }
 
     fun inspectIndexes(file: File, tableName: String, passphrase: String? = null): List<SourceIndexInfo> =
         withReader(file, passphrase) { reader ->
