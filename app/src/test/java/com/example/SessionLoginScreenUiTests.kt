@@ -1,6 +1,7 @@
 package com.example
 
-import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -36,8 +37,8 @@ class SessionLoginScreenUiTests {
             }
         }
         composeRule.onNodeWithText("تسجيل الدخول").assertIsDisplayed()
-        composeRule.onNodeWithText("المدير").assertDoesNotExist()
-        composeRule.onNodeWithText("المستخدم العادي").assertDoesNotExist()
+        composeRule.onAllNodesWithText("المدير").assertCountEquals(0)
+        composeRule.onAllNodesWithText("المستخدم العادي").assertCountEquals(0)
         composeRule.onNodeWithTag("session_login_password_input").performScrollTo().performTextInput("4826")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("session_login_button").performScrollTo().assertIsEnabled().performClick()
