@@ -77,7 +77,6 @@ fun HomeDashboardScreen(
     stats: DatabaseStats,
     callerStatus: CallerPermissionsStatus,
     onNavigate: (AppRoute) -> Unit,
-    onManualLock: () -> Unit,
     isOwner: Boolean = false
 ) {
     var showAllStats by remember { mutableStateOf(false) }
@@ -453,19 +452,6 @@ fun HomeDashboardScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     DashboardActionCard("إدارة السجلات", "عرض وتصنيف البيانات", Icons.Filled.Storage, Modifier.weight(1f)) { onNavigate(AppRoute.ManageDatabase(0)) }
                     DashboardActionCard("المصادر", "الملفات المستوردة", Icons.Filled.FolderOpen, Modifier.weight(1f)) { onNavigate(AppRoute.ManageSources) }
-                }
-            }
-            item {
-                Card(
-                    onClick = onManualLock,
-                    modifier = Modifier.fillMaxWidth().testTag("home_manual_lock_btn"),
-                    shape = RoundedCornerShape(15.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
-                    Row(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Icon(Icons.Filled.Lock, null, tint = MaterialTheme.colorScheme.primary)
-                        Text("قفل واجهة التطبيق يدوياً", style = MaterialTheme.typography.labelLarge)
-                    }
                 }
             }
         } else {
