@@ -229,7 +229,6 @@ class PhaseDScreenUiTests {
                     standardUserConfigured = false,
                     onConfigureStandardUserPin = { _, _ -> true },
                     onRefreshCallerStatus = {},
-                    onManualLock = {},
                     onChangePin = { _, _ -> PinVerificationResult.NotConfigured },
                     onResetPinWithRecovery = { _, _ -> false },
                     onThemeModeChange = {},
