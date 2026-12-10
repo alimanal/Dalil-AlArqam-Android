@@ -77,6 +77,7 @@ fun HomeDashboardScreen(
     stats: DatabaseStats,
     callerStatus: CallerPermissionsStatus,
     onNavigate: (AppRoute) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onManualLock: () -> Unit = {},
     isOwner: Boolean = false
 ) {
     var showAllStats by remember { mutableStateOf(false) }
