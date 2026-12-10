@@ -30,9 +30,19 @@ sealed class StandardPinResult {
 
 sealed class SessionPinLoginResult {
     data object Success : SessionPinLoginResult()
-    data object WrongPin : SessionPinLoginResult()
-    data object NotConfigured : SessionPinLoginResult()
-    data class LockedOut(val remainingSeconds: Long) : SessionPinLoginResult()
+    data class WrongPin(
+        val ownerCheck: PinCheckResult,
+        val standardCheck: PinCheckResult
+    ) : SessionPinLoginResult()
+    data class NotConfigured(
+        val ownerCheck: PinCheckResult,
+        val standardCheck: PinCheckResult
+    ) : SessionPinLoginResult()
+    data class LockedOut(
+        val remainingSeconds: Long,
+        val ownerCheck: PinCheckResult,
+        val standardCheck: PinCheckResult
+    ) : SessionPinLoginResult()
 }
 
 private data class StandardAccountVault(
