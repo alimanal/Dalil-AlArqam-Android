@@ -156,14 +156,18 @@ fun HomeDashboardScreen(
                             DaleelButton(
                                 text = "بحث بالاسم",
                                 onClick = { onNavigate(AppRoute.SearchByName) },
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("home_search_by_name"),
                                 variant = DaleelButtonVariant.Secondary,
                                 icon = Icons.Filled.People
                             )
                             DaleelButton(
                                 text = "بحث بالرقم",
                                 onClick = { onNavigate(AppRoute.SearchByPhone) },
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("home_search_by_phone"),
                                 variant = DaleelButtonVariant.Secondary,
                                 icon = Icons.Filled.Phone
                             )
