@@ -123,11 +123,12 @@ class PhaseDScreenUiTests {
             }
         }
 
-        composeRule.onNodeWithTag("backup_restore_screen").assertIsDisplayed()
+        val backupList = composeRule.onNodeWithTag("backup_restore_screen")
+        backupList.assertIsDisplayed()
+        backupList.performScrollToNode(hasTestTag("export_backup_button"))
         composeRule.onNodeWithTag("export_backup_button").assertIsDisplayed()
         composeRule.onNodeWithTag("export_sms_backup_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("backup_restore_screen")
-            .performScrollToNode(hasTestTag("restore_backup_button"))
+        backupList.performScrollToNode(hasTestTag("restore_backup_button"))
         composeRule.onNodeWithTag("restore_backup_button").assertIsDisplayed()
     }
 
@@ -180,6 +181,10 @@ class PhaseDScreenUiTests {
         }
 
         composeRule.onNodeWithTag("export_backup_button").performClick()
+        composeRule.onNodeWithTag("backup_restore_screen")
+            .performScrollToNode(
+                hasText("أدخل رمز المالك (4 أرقام) ومفتاح الاسترداد أولاً")
+            )
         composeRule.onNodeWithText("أدخل رمز المالك (4 أرقام) ومفتاح الاسترداد أولاً").assertIsDisplayed()
         assertEquals(0, verifyCalls)
     }
@@ -209,6 +214,10 @@ class PhaseDScreenUiTests {
         composeRule.onNodeWithTag("backup_recovery_input").performTextInput("recovery-test")
         composeRule.onNodeWithTag("export_backup_button").performClick()
 
+        composeRule.onNodeWithTag("backup_restore_screen")
+            .performScrollToNode(
+                hasText("رمز المالك غير صحيح. المتبقي: 2")
+            )
         composeRule.onNodeWithText("رمز المالك غير صحيح. المتبقي: 2").assertIsDisplayed()
         assertEquals(1, verifyCalls)
     }

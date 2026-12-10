@@ -146,7 +146,7 @@ jobs:
         run: |
           set -euo pipefail
           ./gradlew --no-daemon --no-parallel --max-workers=1 \
-            --stacktrace assembleDebug
+            testDebugUnitTest assembleDebug --stacktrace
 
       - name: Summarize unit test results
         if: false # disabled: no tests or lint run in this workflow
