@@ -181,9 +181,10 @@ class PhaseDScreenUiTests {
         }
 
         composeRule.onNodeWithTag("export_backup_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("backup_restore_screen")
-            .performScrollToNode(hasTestTag("auth_error_text"))
+        composeRule.waitUntil(timeoutMillis = 5000) {
+            composeRule.onAllNodesWithTag("auth_error_text", useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("auth_error_text", useUnmergedTree = true)
             .assertExists()
         assertEquals(0, verifyCalls)
@@ -213,10 +214,10 @@ class PhaseDScreenUiTests {
         composeRule.onNodeWithTag("backup_pin_input").performTextInput("1234")
         composeRule.onNodeWithTag("backup_recovery_input").performTextInput("recovery-test")
         composeRule.onNodeWithTag("export_backup_button").performClick()
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("backup_restore_screen")
-            .performScrollToNode(hasTestTag("auth_error_text"))
+        composeRule.waitUntil(timeoutMillis = 5000) {
+            composeRule.onAllNodesWithTag("auth_error_text", useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("auth_error_text", useUnmergedTree = true)
             .assertExists()
         assertEquals(1, verifyCalls)
