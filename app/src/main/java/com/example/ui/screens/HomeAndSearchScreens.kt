@@ -2,6 +2,9 @@ package com.example.ui.screens
 import com.example.ui.components.rememberKeyboardDismissActions
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,6 +58,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -147,7 +152,15 @@ fun HomeDashboardScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("home_search_entry")
-                                .clickable { onNavigate(AppRoute.Search) }
+                                .pointerInput(Unit) {
+                                    awaitEachGesture {
+                                        awaitFirstDown(pass = PointerEventPass.Initial)
+                                        val upEvent = waitForUpOrCancellation(pass = PointerEventPass.Initial)
+                                        if (upEvent != null) {
+                                            onNavigate(AppRoute.Search)
+                                        }
+                                    }
+                                }
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
