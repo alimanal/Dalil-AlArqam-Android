@@ -374,24 +374,24 @@ class DaleelViewModel(application: Application) : AndroidViewModel(application) 
                     userAccounts.activateOwnerSession()
                     SessionPinLoginResult.Success
                 }
-                is PinVerificationResult.LockedOut -> SessionPinLoginResult.LockedOut(checked.remainingSeconds)
-                else -> SessionPinLoginResult.WrongPin
+                is PinVerificationResult.LockedOut -> SessionPinLoginResult.LockedOut(checked.remainingSeconds, ownerCheck, standardCheck)
+                else -> SessionPinLoginResult.WrongPin(ownerCheck, standardCheck)
             }
         }
         if (standardCheck == PinCheckResult.Match) {
             return when (val checked = userAccounts.verifyStandardPin(normalized)) {
                 com.example.security.StandardPinResult.Success -> SessionPinLoginResult.Success
-                is com.example.security.StandardPinResult.LockedOut -> SessionPinLoginResult.LockedOut(checked.remainingSeconds)
-                else -> SessionPinLoginResult.WrongPin
+                is com.example.security.StandardPinResult.LockedOut -> SessionPinLoginResult.LockedOut(checked.remainingSeconds, ownerCheck, standardCheck)
+                else -> SessionPinLoginResult.WrongPin(ownerCheck, standardCheck)
             }
         }
 
         val activeLockout = listOf(ownerCheck, standardCheck)
             .filterIsInstance<PinCheckResult.LockedOut>()
             .maxByOrNull { it.remainingSeconds }
-        if (activeLockout != null) return SessionPinLoginResult.LockedOut(activeLockout.remainingSeconds)
+        if (activeLockout != null) return SessionPinLoginResult.LockedOut(activeLockout.remainingSeconds, ownerCheck, standardCheck)
         if (ownerCheck == PinCheckResult.NotConfigured && standardCheck == PinCheckResult.NotConfigured) {
-            return SessionPinLoginResult.NotConfigured
+            return SessionPinLoginResult.NotConfigured(ownerCheck, standardCheck)
         }
 
         var ownerResult: PinVerificationResult? = null
@@ -403,7 +403,7 @@ class DaleelViewModel(application: Application) : AndroidViewModel(application) 
             standardResult is com.example.security.StandardPinResult.LockedOut -> standardResult.remainingSeconds
             else -> null
         }
-        return newlyLocked?.let { SessionPinLoginResult.LockedOut(it) } ?: SessionPinLoginResult.WrongPin
+        return newlyLocked?.let { SessionPinLoginResult.LockedOut(it, ownerCheck, standardCheck) } ?: SessionPinLoginResult.WrongPin(ownerCheck, standardCheck)
     }
 
     fun logoutSession() {
