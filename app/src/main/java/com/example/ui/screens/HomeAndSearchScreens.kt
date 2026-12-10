@@ -1,6 +1,8 @@
 package com.example.ui.screens
 import com.example.ui.components.rememberKeyboardDismissActions
 
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,6 +58,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.caller.CallerPermissionsStatus
 import com.example.data.db.model.DatabaseStats
 import com.example.domain.normalization.ArabicNormalizer
@@ -68,10 +71,19 @@ import com.example.domain.search.SearchResponse
 import com.example.domain.search.SearchResultItem
 import com.example.data.db.model.InternalDirectorySearchHit
 import com.example.ui.components.ArabicFormatters
+import com.example.ui.components.DaleelBadge
+import com.example.ui.components.DaleelBadgeVariant
+import com.example.ui.components.DaleelButton
+import com.example.ui.components.DaleelButtonVariant
+import com.example.ui.components.DaleelCard
+import com.example.ui.components.DaleelCardVariant
 import com.example.ui.components.DaleelSectionHeader
+import com.example.ui.components.DaleelTextField
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.YemenOperatorLogo
 import com.example.ui.navigation.AppRoute
+import com.example.ui.theme.DaleelCorners
+import com.example.ui.theme.DaleelSpacing
 
 @Composable
 fun HomeDashboardScreen(
@@ -85,131 +97,115 @@ fun HomeDashboardScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("home_dashboard_list"),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.md),
+        verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
     ) {
-        // Brand header and universal search entry: the first screen now starts with the app's
-        // primary job instead of a large decorative slogan.
+        // Dashboard identity and search entry are one cohesive hero section.
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(DaleelSpacing.lg)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(11.dp)
-                    ) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.primary,
-                            shape = RoundedCornerShape(15.dp)
-                        ) {
-                            Icon(
-                                Icons.Filled.Storage,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.padding(12.dp).size(25.dp)
-                            )
-                        }
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                "دليل الأرقام",
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                            Text(
-                                "إدارة ذكية لجهات الاتصال",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    Surface(
-                        color = if (isOwner) MaterialTheme.colorScheme.primaryContainer
-                        else MaterialTheme.colorScheme.secondaryContainer,
-                        shape = RoundedCornerShape(50)
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
                     ) {
                         Text(
-                            if (isOwner) "مدير" else "مستخدم",
-                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isOwner) MaterialTheme.colorScheme.onPrimaryContainer
-                            else MaterialTheme.colorScheme.onSecondaryContainer
+                            text = "دليل الأرقام",
+                            style = MaterialTheme.typography.displaySmall.copy(
+                                fontSize = 32.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "مركز إدارة الدليل والاتصالات",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                }
-
-                Card(
-                    onClick = { onNavigate(AppRoute.Search) },
-                    modifier = Modifier.fillMaxWidth().testTag("home_search_entry"),
-                    shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 18.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(13.dp)
-                    ) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.primary,
-                            shape = RoundedCornerShape(13.dp)
-                        ) {
-                            Icon(
-                                Icons.Filled.Search,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.padding(11.dp).size(22.dp)
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(
-                                "ابحث عن اسم أو رقم",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                            Text(
-                                "بحث محلي سريع في جميع مصادر الدليل",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
-                            )
-                        }
-                        Icon(
-                            Icons.Filled.Search,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(21.dp)
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(50)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Filled.CloudOff, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(15.dp))
-                            Text("يعمل دون إنترنت", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                    Text(
-                        "بياناتك تبقى على جهازك",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    DaleelBadge(
+                        text = if (isOwner) "مدير" else "مستخدم عادي",
+                        variant = if (isOwner) DaleelBadgeVariant.Info else DaleelBadgeVariant.Neutral
                     )
                 }
+
+                DaleelCard(
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(DaleelCorners.xl)),
+                    variant = DaleelCardVariant.Selected
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(DaleelSpacing.md)
+                    ) {
+                        DaleelTextField(
+                            value = "",
+                            onValueChange = {},
+                            label = "البحث السريع",
+                            placeholder = "ابحث بالاسم أو الرقم",
+                            readOnly = true,
+                            leadingIcon = Icons.Filled.Search,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("home_search_entry")
+                                .clickable { onNavigate(AppRoute.Search) }
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
+                        ) {
+                            DaleelButton(
+                                text = "بحث بالاسم",
+                                onClick = { onNavigate(AppRoute.SearchByName) },
+                                modifier = Modifier.weight(1f),
+                                variant = DaleelButtonVariant.Secondary,
+                                icon = Icons.Filled.People
+                            )
+                            DaleelButton(
+                                text = "بحث بالرقم",
+                                onClick = { onNavigate(AppRoute.SearchByPhone) },
+                                modifier = Modifier.weight(1f),
+                                variant = DaleelButtonVariant.Secondary,
+                                icon = Icons.Filled.Phone
+                            )
+                        }
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(DaleelCorners.xl)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(
+                                    horizontal = DaleelSpacing.sm,
+                                    vertical = DaleelSpacing.xs
+                                ),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
+                            ) {
+                                Icon(
+                                    Icons.Filled.CloudOff,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(DaleelSpacing.sm)
+                                )
+                                Text(
+                                    text = "يعمل دون إنترنت • بياناتك تبقى على جهازك",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Text(
+                            text = "بحث محلي سريع في جميع مصادر الدليل",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
                 Card(
                     modifier = Modifier.fillMaxWidth().testTag("home_internal_number_total"),
                     shape = RoundedCornerShape(18.dp),
@@ -233,35 +229,11 @@ fun HomeDashboardScreen(
                             color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.ExtraBold)
                     }
                 }
-            }
         }
 
-        // Dedicated name/number routes remain one tap away; SMS archive remains available to both roles.
+        // SMS association search and archive remain available without changing their behavior.
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                DaleelSectionHeader(
-                    title = "طرق البحث",
-                    subtitle = "اختر نوع البحث للوصول الأسرع"
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    HomeShortcutCard(
-                        title = "بحث بالاسم",
-                        description = "اسم كامل أو جزء منه",
-                        icon = Icons.Filled.People,
-                        modifier = Modifier.weight(1f).testTag("home_search_by_name"),
-                        onClick = { onNavigate(AppRoute.SearchByName) }
-                    )
-                    HomeShortcutCard(
-                        title = "بحث بالرقم",
-                        description = "رقم كامل أو جزئي",
-                        icon = Icons.Filled.Phone,
-                        modifier = Modifier.weight(1f).testTag("home_search_by_phone"),
-                        onClick = { onNavigate(AppRoute.SearchByPhone) }
-                    )
-                }
                 Card(
                     onClick = { onNavigate(AppRoute.SmsAssociationSearch) },
                     modifier = Modifier.fillMaxWidth().testTag("home_sms_association_search"),
