@@ -405,7 +405,6 @@ fun SecuritySettingsScreen(
     standardUserConfigured: Boolean,
     onConfigureStandardUserPin: (String, String) -> Boolean,
     onRefreshCallerStatus: () -> Unit,
-    onManualLock: () -> Unit,
     onChangePin: (String, String) -> PinVerificationResult,
     onResetPinWithRecovery: (String, String) -> Boolean,
     onThemeModeChange: (ThemeMode) -> Unit,
@@ -459,36 +458,6 @@ fun SecuritySettingsScreen(
                 title = "الأمان والإعدادات",
                 subtitle = "إدارة الحماية والصلاحيات والمظهر وخيارات المستخدم"
             )
-        }
-
-        // Manual Lock
-        item {
-            Card(
-                shape = MaterialTheme.shapes.extraLarge,
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    DaleelSectionHeader(title = "قفل واجهة التطبيق")
-                    Text(
-                        text = "تنتهي جلسة الدخول عند إغلاق التطبيق أو إعادة تشغيله. يتطلب الدخول إلى وضع الإدارة التحقق برمز المدير، ويمكنك قفل الواجهة يدوياً أيضاً.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Button(
-                        onClick = onManualLock,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("settings_manual_lock_button")
-                    ) {
-                        Icon(Icons.Filled.Lock, contentDescription = null)
-                        Spacer(Modifier.size(6.dp))
-                        Text("قفل واجهة التطبيق الآن")
-                    }
-                }
-            }
         }
 
         // Caller ID & Official Android Permissions
