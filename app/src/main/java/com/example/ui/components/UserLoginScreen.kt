@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -20,7 +19,6 @@ import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -33,19 +31,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.example.security.AppUserRole
 import com.example.security.InstallationCodeVerifier
 import com.example.security.OwnerInstallationActivationResult
-import com.example.security.PinCheckResult
-import com.example.security.PinVerificationResult
 import com.example.security.SessionPinLoginResult
 
 /**
@@ -190,19 +183,11 @@ fun InstallationAccessScreen(
 }
 
 
-private fun PinCheckResult.toDebugLabel(): String = when (this) {
-    PinCheckResult.Match -> "Match"
-    PinCheckResult.NoMatch -> "NoMatch"
-    PinCheckResult.NotConfigured -> "NotConfigured"
-    is PinCheckResult.LockedOut -> "LockedOut(${remainingSeconds}s)"
-}
-
 /** A single PIN field routes to the matching local role without showing account names. */
 @Composable
 fun SessionLoginScreen(onLogin: (String) -> SessionPinLoginResult) {
     var password by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
-    var debugChecks by remember { mutableStateOf<String?>(null) }
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp, vertical = 28.dp),
@@ -245,7 +230,6 @@ fun SessionLoginScreen(onLogin: (String) -> SessionPinLoginResult) {
                             if (normalized.length <= 64 && normalized.all(Char::isDigit)) {
                                 password = normalized
                                 error = null
-                                debugChecks = null
                             }
                         },
                         label = { Text("رمز الدخول") },
@@ -263,20 +247,16 @@ fun SessionLoginScreen(onLogin: (String) -> SessionPinLoginResult) {
                             when (val result = onLogin(password)) {
                                 SessionPinLoginResult.Success -> {
                                     password = ""
-                                    debugChecks = null
                                 }
-                                is SessionPinLoginResult.WrongPin -> {
+                                SessionPinLoginResult.WrongPin -> {
                                     error = "رمز الدخول غير صحيح."
-                                    debugChecks = "ديبغ: owner=${result.ownerCheck.toDebugLabel()} std=${result.standardCheck.toDebugLabel()}"
                                     password = ""
                                 }
-                                is SessionPinLoginResult.NotConfigured -> {
+                                SessionPinLoginResult.NotConfigured -> {
                                     error = "لا يوجد حساب مهيأ لهذا الرمز."
-                                    debugChecks = "ديبغ: owner=${result.ownerCheck.toDebugLabel()} std=${result.standardCheck.toDebugLabel()}"
                                 }
                                 is SessionPinLoginResult.LockedOut -> {
                                     error = "تم إيقاف محاولات الدخول مؤقتاً لمدة ${result.remainingSeconds} ثانية."
-                                    debugChecks = "ديبغ: owner=${result.ownerCheck.toDebugLabel()} std=${result.standardCheck.toDebugLabel()}"
                                     password = ""
                                 }
                             }
@@ -284,13 +264,6 @@ fun SessionLoginScreen(onLogin: (String) -> SessionPinLoginResult) {
                         modifier = Modifier.fillMaxWidth().testTag("session_login_button")
                     ) { Text("دخول") }
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                    if (com.example.BuildConfig.DEBUG && error != null && debugChecks != null) {
-                        Text(
-                            text = debugChecks!!,
-                            fontSize = 10.sp,
-                            color = Color.Gray
-                        )
-                    }
                 }
             }
         }
