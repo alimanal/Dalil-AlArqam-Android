@@ -113,10 +113,8 @@ fun HomeDashboardScreen(
                     ) {
                         Text(
                             text = "دليل الأرقام",
-                            style = MaterialTheme.typography.displaySmall.copy(
-                                fontSize = 32.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
+                            // TODO: Add displayLarge token for 32sp.
+                            style = MaterialTheme.typography.displaySmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
