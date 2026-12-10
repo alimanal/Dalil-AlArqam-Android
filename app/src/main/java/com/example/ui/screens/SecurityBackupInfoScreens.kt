@@ -245,7 +245,12 @@ fun BackupRestoreScreen(
                             .testTag("backup_recovery_input")
                     )
                     authError?.let {
-                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            it,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.testTag("auth_error_text")
+                        )
                     }
 
                     fun launchRestore() {

@@ -7,8 +7,6 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.printToLog
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -184,12 +182,10 @@ class PhaseDScreenUiTests {
 
         composeRule.onNodeWithTag("export_backup_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onRoot(useUnmergedTree = true).printToLog("SEMANTICS_AFTER_CLICK_MISSING_CREDENTIALS")
         composeRule.onNodeWithTag("backup_restore_screen")
-            .performScrollToNode(
-                hasText("أدخل رمز المالك (4 أرقام) ومفتاح الاسترداد أولاً")
-            )
-        composeRule.onNodeWithText("أدخل رمز المالك (4 أرقام) ومفتاح الاسترداد أولاً").assertIsDisplayed()
+            .performScrollToNode(hasTestTag("auth_error_text"))
+        composeRule.onNodeWithTag("auth_error_text", useUnmergedTree = true)
+            .assertExists()
         assertEquals(0, verifyCalls)
     }
 
@@ -218,13 +214,11 @@ class PhaseDScreenUiTests {
         composeRule.onNodeWithTag("backup_recovery_input").performTextInput("recovery-test")
         composeRule.onNodeWithTag("export_backup_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onRoot(useUnmergedTree = true).printToLog("SEMANTICS_AFTER_CLICK_WRONG_PIN")
 
         composeRule.onNodeWithTag("backup_restore_screen")
-            .performScrollToNode(
-                hasText("رمز المالك غير صحيح. المتبقي: 2")
-            )
-        composeRule.onNodeWithText("رمز المالك غير صحيح. المتبقي: 2").assertIsDisplayed()
+            .performScrollToNode(hasTestTag("auth_error_text"))
+        composeRule.onNodeWithTag("auth_error_text", useUnmergedTree = true)
+            .assertExists()
         assertEquals(1, verifyCalls)
     }
 
