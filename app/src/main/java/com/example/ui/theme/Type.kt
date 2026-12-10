@@ -46,11 +46,11 @@ val DaleelTypography = Typography(
     ),
     displayMedium = TextStyle(
         fontFamily = IbmPlexArabic, fontWeight = FontWeight.Bold,
-        fontSize = 30.sp, lineHeight = 38.sp, fontFeatureSettings = "tnum"
+        fontSize = 31.sp, lineHeight = 39.sp, fontFeatureSettings = "tnum"
     ),
     displaySmall = TextStyle(
         fontFamily = IbmPlexArabic, fontWeight = FontWeight.Bold,
-        fontSize = 28.sp, lineHeight = 36.sp, fontFeatureSettings = "tnum"
+        fontSize = 30.sp, lineHeight = 38.sp, fontFeatureSettings = "tnum"
     ),
     headlineLarge = TextStyle(
         fontFamily = IbmPlexArabic, fontWeight = FontWeight.SemiBold,
