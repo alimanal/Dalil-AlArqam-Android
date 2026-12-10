@@ -2,6 +2,7 @@ package com.example
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.example.data.db.dao.SmsArchiveAssociation
@@ -77,4 +78,32 @@ class SmsAssociationSearchScreenUiTests {
         composeRule.onNodeWithText("رسالة أخيرة").performClick()
         assertEquals(association, selected)
     }
+    @Test
+    fun internationalAssociationDisplaysItsResolvedCountry() {
+        val association = SmsArchiveAssociation(
+            archiveId = 14L, archiveName = "رسائل دولية",
+            sourceFileId = 51L, sourceFileName = "messages.xlsx",
+            peerPhone = "+966501234567", lastTimestamp = 1_700_000_000_000L,
+            messageCount = 4L, lastMessageBody = "Hello", peerName = "جهة خارجية"
+        )
+        composeRule.setContent {
+            DaleelTheme {
+                SmsAssociationSearchScreen(
+                    state = SmsArchiveUiState(
+                        associationQuery = "+966551234567",
+                        associations = listOf(association)
+                    ),
+                    onSearch = {},
+                    onOpenConversation = {},
+                    onCloseConversation = {},
+                    onLoadMoreMessages = {},
+                    onBack = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("رقم دولي", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("السعودية", substring = true).assertIsDisplayed()
+    }
+
 }
