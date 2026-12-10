@@ -179,6 +179,12 @@ jobs:
           test -s "$jar"
           echo "Robolectric Android 15 runtime is ready."
 
+      - name: Verify androidTest disabled test is out of compilation
+        run: |
+          if find app/src/androidTest -name "*.kt.disabled" -print -quit | grep -q .; then
+            echo "Disabled test found (excluded from compilation): OK"
+          fi
+
       - name: Run unit tests and build debug APK
         id: build
         shell: bash

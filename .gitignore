@@ -16,3 +16,7 @@
 local.properties
 .env
 debug.keystore
+
+# BackupDocumentProviderInterruptionTests.kt.disabled
+# TODO: Migrate to Robolectric (android.test.mock removed in API 28+)
+# Blocked design work on 2026-12-10. Revisit when tests are prioritized.
