@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Dataset
 import androidx.compose.material.icons.filled.Difference
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Preview
 import androidx.compose.material.icons.filled.TableChart
@@ -62,6 +63,7 @@ import com.example.domain.importer.SheetColumnMapping
 import com.example.domain.importer.SqliteJoinMode
 import com.example.domain.importer.SqliteMappingConfig
 import com.example.domain.importer.SqliteTableInfo
+import com.example.ui.components.DaleelSectionHeader
 import com.example.ui.viewmodel.DatabaseImportUiState
 import com.example.ui.viewmodel.SpreadsheetImportUiState
 
@@ -69,7 +71,8 @@ import com.example.ui.viewmodel.SpreadsheetImportUiState
 @Composable
 fun ImportSpreadsheetScreen(
     state: SpreadsheetImportUiState,
-    onFilePicked: (Uri) -> Unit,
+    onFilesPicked: (List<Uri>) -> Unit,
+    onFolderPicked: (Uri) -> Unit,
     onUpdateMapping: (SheetColumnMapping) -> Unit,
     onGeneratePreview: () -> Unit,
     onCommitImportWithPin: () -> Unit,
@@ -77,23 +80,40 @@ fun ImportSpreadsheetScreen(
     onCancelImport: () -> Unit,
     onReset: () -> Unit
 ) {
-    val pickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) onFilePicked(uri)
-    }
+    val filesPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris -> if (uris.isNotEmpty()) onFilesPicked(uris) }
+    val folderPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri -> if (uri != null) onFolderPicked(uri) }
 
     var applyAdd by remember { mutableStateOf(true) }
     var applyMod by remember { mutableStateOf(true) }
     var applyDel by remember { mutableStateOf(false) }
+    val sheetGroups = remember(state.sheets) {
+        state.sheets.groupBy { sheet ->
+            com.example.domain.importer.SpreadsheetTemplateIdentity.key(sheet.headers, sheet.hasHeaderRow)
+                ?: "individual:${sheet.name}"
+        }.values.map { group -> group.first() to group.size }
+    }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        modifier = Modifier.fillMaxSize().testTag("spreadsheet_import_screen"),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
+            DaleelSectionHeader(
+                title = "استيراد ملفات الدليل",
+                subtitle = "اختر ملفات Excel أو CSV أو VCF، أو حدد مجلداً كاملاً"
+            )
+        }
+
+        item {
             Card(
+                modifier = Modifier.fillMaxWidth().testTag("spreadsheet_import_source_card"),
+                shape = MaterialTheme.shapes.extraLarge,
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
             ) {
                 Column(
@@ -114,13 +134,17 @@ fun ImportSpreadsheetScreen(
                         )
                     }
                     Text(
-                        text = "يدعم جميع أوراق العمل، أعمدة الأرقام المتعددة، الأسماء بدون أرقام، وتوثيق اسم الملف والورقة ورقم الصف عبر Storage Access Framework.",
+                        text = "يقرأ أوراق العمل والأعمدة المحددة، ويحفظ أرقام الهاتف بصيغتها الأصلية كما وردت في الملف. عند البحث تُزال المسافات والشرطات والأقواس من قيمة المطابقة فقط، دون تغيير البيانات المحفوظة. كما تُقارن الملفات بمحتواها لا بأسمائها.",
                         style = MaterialTheme.typography.bodySmall
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "يمكن تحديد عدة ملفات في عملية واحدة، أو اختيار مجلد كامل بما في ذلك المجلدات الفرعية.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = {
-                                pickerLauncher.launch(
+                                filesPickerLauncher.launch(
                                     arrayOf(
                                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                                         "application/vnd.ms-excel",
@@ -137,13 +161,21 @@ fun ImportSpreadsheetScreen(
                                 .testTag("pick_spreadsheet_button")
                         ) {
                             Icon(Icons.Filled.UploadFile, contentDescription = null)
-                            Spacer(Modifier.size(6.dp))
-                            Text("اختيار ملف")
+                            Spacer(Modifier.size(4.dp))
+                            Text("ملفات متعددة")
                         }
-                        if (state.fileName != null) {
-                            OutlinedButton(onClick = onReset) {
-                                Text("ملف جديد")
-                            }
+                        OutlinedButton(
+                            onClick = { folderPickerLauncher.launch(null) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Filled.FolderOpen, contentDescription = null)
+                            Spacer(Modifier.size(4.dp))
+                            Text("اختيار مجلد")
+                        }
+                    }
+                    if (state.fileName != null) {
+                        OutlinedButton(onClick = onReset, modifier = Modifier.fillMaxWidth()) {
+                            Text("مجموعة جديدة")
                         }
                     }
                 }
@@ -193,14 +225,43 @@ fun ImportSpreadsheetScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        val hasKnownTotal = state.importProgressTotal > 0
+                        val progress = if (hasKnownTotal) {
+                            (state.importProgressDone.toFloat() / state.importProgressTotal.toFloat())
+                                .coerceIn(0f, 1f)
+                        } else null
                         Text(
-                            text = "جاري الاستيراد (${state.importProgressDone} / ${state.importProgressTotal})...",
+                            text = if (hasKnownTotal) {
+                                "تقدم استيراد الملفات: ${state.importProgressDone} / ${state.importProgressTotal}"
+                            } else {
+                                "جارٍ تجهيز ملفات الاستيراد..."
+                            },
                             fontWeight = FontWeight.Bold
                         )
-                        val progress = if (state.importProgressTotal > 0) {
-                            state.importProgressDone.toFloat() / state.importProgressTotal
-                        } else 0f
-                        LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                if (progress != null) "اكتمل ${(progress * 100).toInt()}٪" else "جارٍ تحديد إجمالي الملفات",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                if (hasKnownTotal) "ملفات" else "تحضير",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (progress != null) {
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
                         OutlinedButton(
                             onClick = onCancelImport,
                             colors = ButtonDefaults.outlinedButtonColors(
@@ -220,18 +281,19 @@ fun ImportSpreadsheetScreen(
         if (state.fileName != null && state.sheets.isNotEmpty() && !state.isImporting) {
             item {
                 Text(
-                    text = "الملف: ${state.fileName} (${state.sourceType?.arabicLabel.orEmpty()}) — ${state.sheets.size} أوراق",
+                    text = "الدفعة: ${state.fileName} (${state.sourceType?.arabicLabel.orEmpty()}) — ${state.sheets.size} ورقة ضمن ${sheetGroups.size} نماذج",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
             }
 
-            items(state.sheets, key = { it.name }) { sheet ->
+            items(sheetGroups, key = { it.first.name }) { (sheet, matchingCount) ->
                 val mapping = state.mappings.firstOrNull { it.sheetOrTableName == sheet.name }
                 if (mapping != null) {
                     SheetMappingCard(
                         sheet = sheet,
                         mapping = mapping,
+                        matchingSheetsCount = matchingCount,
                         onMappingChange = onUpdateMapping
                     )
                 }
@@ -305,15 +367,21 @@ fun ImportSpreadsheetScreen(
 private fun SheetMappingCard(
     sheet: ParsedSheetTable,
     mapping: SheetColumnMapping,
+    matchingSheetsCount: Int,
     onMappingChange: (SheetColumnMapping) -> Unit
 ) {
     var nameDropdownExpanded by remember { mutableStateOf(false) }
 
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
@@ -328,7 +396,8 @@ private fun SheetMappingCard(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "${sheet.rows.size} صف • ${sheet.headers.size} أعمدة",
+                        text = "${sheet.rows.size} صف • ${sheet.headers.size} أعمدة" +
+                            if (matchingSheetsCount > 1) " • ينطبق على $matchingSheetsCount جداول مطابقة" else "",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -340,16 +409,12 @@ private fun SheetMappingCard(
             }
 
             if (mapping.include) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Checkbox(
-                        checked = mapping.hasHeaderRow,
-                        onCheckedChange = { onMappingChange(mapping.copy(hasHeaderRow = it)) }
-                    )
-                    Text("الصف الأول يحتوي على أسماء الأعمدة", style = MaterialTheme.typography.bodySmall)
-                }
+                Text(
+                    if (mapping.hasHeaderRow) "تم اكتشاف صف العناوين تلقائياً بعد الصفوف التمهيدية."
+                    else "لم يُكتشف صف عناوين؛ عُيّنت الأعمدة حسب محتواها.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
 
                 ExposedDropdownMenuBox(
                     expanded = nameDropdownExpanded,
@@ -428,28 +493,61 @@ fun ImportDatabaseScreen(
     onUpdateMapping: (SqliteMappingConfig) -> Unit,
     onGeneratePreview: (String?) -> Unit,
     onCommitImportWithPin: () -> Unit,
+    onRegisterExternalSource: (Boolean) -> Unit,
     onApplyReimportWithPin: (Boolean, Boolean, Boolean) -> Unit,
     onCancelImport: () -> Unit,
-    onReset: () -> Unit
+    onReset: () -> Unit,
+    externalOnly: Boolean = false
 ) {
-    val pickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) onPickDatabase(uri)
-    }
-
+    // Keep Compose state declarations before callbacks that capture them.
     var dbPassphrase by remember { mutableStateOf("") }
     var applyAdd by remember { mutableStateOf(true) }
     var applyMod by remember { mutableStateOf(true) }
     var applyDel by remember { mutableStateOf(false) }
+    var rememberExternalPassphrase by remember { mutableStateOf(false) }
+
+    val pickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            // A consent decision applies only to the currently selected database.
+            rememberExternalPassphrase = false
+            dbPassphrase = ""
+            onPickDatabase(uri)
+        }
+    }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        modifier = Modifier.fillMaxSize().testTag("sqlite_import_screen"),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
+            DaleelSectionHeader(
+                title = if (externalOnly) "ربط قاعدة SQLite خارجية" else "استيراد قاعدة بيانات SQLite",
+                subtitle = if (externalOnly) {
+                    "اربط القاعدة للبحث كما هي، دون نقل سجلاتها إلى قاعدة التطبيق."
+                } else {
+                    "فحص الجداول ثم اختيار الربط أو الاستيراد مع الحفاظ على بنية المصدر"
+                }
+            )
+        }
+
+        if (externalOnly) {
+            item {
+                Text(
+                    "صلاحية المستخدم العادي تتيح ربط قواعد SQLite الخارجية والبحث فيها فقط. الاستيراد إلى الدليل الداخلي وتعديل السجلات يظلان من صلاحيات المدير.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+
+        item {
             Card(
+                modifier = Modifier.fillMaxWidth().testTag("sqlite_import_source_card"),
+                shape = MaterialTheme.shapes.extraLarge,
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
             ) {
                 Column(
@@ -464,13 +562,13 @@ fun ImportDatabaseScreen(
                     ) {
                         Icon(Icons.Filled.Dataset, contentDescription = null)
                         Text(
-                            text = "استيراد قواعد بيانات SQLite (.db)",
+                            text = if (externalOnly) "اختيار قاعدة SQLite للربط (.db أو ZIP)" else "استيراد قواعد بيانات SQLite (.db أو ZIP)",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold
                         )
                     }
                     Text(
-                        text = "يفحص الجداول والأعمدة والعلاقات (جدول واحد، 1:N، أو Many-to-Many) للقراءة فقط دون تعديل القاعدة الأصلية.",
+                        text = "يفحص الجداول والأعمدة والعلاقات للقراءة فقط. للحفاظ على قاعدة DB ببنيتها وسجلاتها دون تحويل أو تطبيع، استخدم الربط الخارجي؛ وهو الخيار الموصى به للقواعد الكبيرة لأنه لا ينسخ الصفوف إلى قاعدة التطبيق.",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -482,11 +580,12 @@ fun ImportDatabaseScreen(
                         ) {
                             Icon(Icons.Filled.UploadFile, contentDescription = null)
                             Spacer(Modifier.size(6.dp))
-                            Text("اختيار ملف DB")
+                            Text("اختيار DB أو ZIP")
                         }
                         if (state.fileName != null || state.needsPassphrase) {
                             OutlinedButton(onClick = {
                                 dbPassphrase = ""
+                                rememberExternalPassphrase = false
                                 onReset()
                             }) {
                                 Text("إعادة تعيين")
@@ -557,9 +656,14 @@ fun ImportDatabaseScreen(
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = "${table.name} (${table.rowCount} صف)",
+                            text = table.name,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (table.rowCount >= 0) "${table.rowCount} صف" else "عدد الصفوف سيُقرأ أثناء الاستيراد لتسريع الفحص",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
                             text = "الأعمدة: ${table.columns.joinToString("، ") { "${it.name} (${it.type.ifBlank { "TEXT" }})" }}",
@@ -585,17 +689,74 @@ fun ImportDatabaseScreen(
                 )
             }
 
+            if (state.mappingConfig?.joinMode == SqliteJoinMode.SINGLE_TABLE &&
+                !state.mappingConfig?.phoneColumns.isNullOrEmpty()
+            ) {
+                item {
+                    if (state.encryptedDatabase && !state.needsPassphrase && state.fileName != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = rememberExternalPassphrase,
+                                onCheckedChange = { rememberExternalPassphrase = it }
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("حفظ كلمة المرور لاستكمال العمل بالخلفية")
+                                Text(
+                                    "اختياري: تُشفّر بمفتاح Android Keystore وتُستثنى من النسخ الاحتياطي. لا تفعّله إلا إذا أردت أن يستأنف الفهرس بعد إغلاق التطبيق أو إعادة تشغيله.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val rememberForBackground = rememberExternalPassphrase
+                            rememberExternalPassphrase = false
+                            onRegisterExternalSource(rememberForBackground)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Filled.Dataset, contentDescription = null)
+                        Spacer(Modifier.size(6.dp))
+                        Text("ربط قاعدة DB كما هي (موصى به للقواعد الكبيرة)")
+                    }
+                }
+            } else {
+                item {
+                    Text(
+                        "الربط الخارجي يدعم عدة أعمدة أرقام داخل الجدول الواحد. دعم ربط عدة جداول سيضاف لاحقاً مع الحفاظ على ملف قاعدة البيانات الأصلي دون نسخ أو فهارس جانبية.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
             item {
-                Button(
-                    enabled = state.mappingConfig != null && state.mappingConfig.nameColumn.isNotBlank(),
-                    onClick = { onGeneratePreview(dbPassphrase.takeIf { it.isNotBlank() }) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("preview_sqlite_button")
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer
+                    )
                 ) {
-                    Icon(Icons.Filled.Preview, contentDescription = null)
-                    Spacer(Modifier.size(6.dp))
-                    Text("معاينة قبل الاستيراد")
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            "قواعد SQLite الخارجية تُحفظ كما هي",
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Text(
+                            "لن تُنسخ صفوفها إلى الدليل الداخلي، ولن يُنشأ لها أي فهرس أو ملف جانبي. استخدم «ربط قاعدة DB كما هي» لإضافتها كمصدر مستقل، ويقتصر البحث على الفهارس الأصلية الموجودة داخلها.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
                 }
             }
         }
@@ -603,15 +764,28 @@ fun ImportDatabaseScreen(
         if (state.isImporting) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    OutlinedButton(onClick = onCancelImport, modifier = Modifier.fillMaxWidth()) {
-                        Text("إلغاء والتراجع الكامل")
+                    val percent = if (state.progressTotalRows > 0L) {
+                        ((state.progressDoneRows * 100L) / state.progressTotalRows).coerceIn(0L, 100L).toInt()
+                    } else 0
+                    Text(state.infoMessage ?: "جاري الاستيراد", fontWeight = FontWeight.Bold)
+                    if (state.isIndexing) {
+                        Text("اكتملت قراءة الصفوف: 100% (${state.progressTotalRows} صف). جارٍ نشر السجلات وإعادة بناء فهارس البحث والفهرس النصي.")
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    } else {
+                        Text("تقدم الاستيراد: $percent% (${state.progressDoneRows} / ${state.progressTotalRows} صف)")
+                        if (state.progressTotalRows > 0L) LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
+                        else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    if (!externalOnly) {
+                        OutlinedButton(onClick = onCancelImport, modifier = Modifier.fillMaxWidth()) {
+                            Text("إلغاء والتراجع الكامل")
+                        }
                     }
                 }
             }
         }
 
-        state.previewSummary?.let { preview ->
+        if (!externalOnly) state.previewSummary?.let { preview ->
             item { ImportPreviewCard(summary = preview) }
             if (state.reimportDiff != null) {
                 item {
@@ -849,7 +1023,10 @@ fun ImportPreviewCard(summary: ImportPreviewSummary) {
             PreviewRow("الأرقام الصالحة", summary.validNumbersCount.toString())
             PreviewRow("الأرقام غير الصالحة", summary.invalidNumbersCount.toString())
             PreviewRow("سجلات بدون أرقام", summary.nameOnlyRecordsCount.toString())
-            PreviewRow("السجلات المكررة المكتشفة", summary.duplicateRecordsCount.toString())
+            PreviewRow(
+                "السجلات المكررة المكتشفة",
+                if (summary.duplicateRecordsCount < 0) "غير محسوب لهذا الحجم" else summary.duplicateRecordsCount.toString()
+            )
 
             if (summary.sampleRows.isNotEmpty()) {
                 Spacer(Modifier.height(6.dp))

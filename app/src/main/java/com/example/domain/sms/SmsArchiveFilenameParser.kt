@@ -1,0 +1,29 @@
+package com.example.domain.sms
+
+import com.example.domain.normalization.PhoneNormalizer
+
+/** Optional owner identity inferred from a consistently named source workbook. */
+data class SmsArchiveOwnerSuggestion(val ownerName: String?, val ownerPhone: String?)
+
+object SmsArchiveFilenameParser {
+    private val phoneCandidate = Regex(
+        "(?<![\\p{L}\\p{N}])(?:\\+|00)?[0-9٠-٩۰-۹](?:[0-9٠-٩۰-۹\\s().-]{4,}[0-9٠-٩۰-۹])?(?![\\p{L}\\p{N}])"
+    )
+
+    fun parse(fileName: String): SmsArchiveOwnerSuggestion {
+        val stem = fileName.substringAfterLast('/').substringAfterLast('\\')
+            .replace(Regex("\\.(xlsx|xlsm|xls|csv)$", RegexOption.IGNORE_CASE), "")
+            .trim()
+        if (stem.isBlank() || stem.startsWith("SMS_", ignoreCase = true)) {
+            return SmsArchiveOwnerSuggestion(null, null)
+        }
+        val match = phoneCandidate.find(stem)
+        val parsed = match?.value?.trim()?.let { PhoneNormalizer.normalize(it, "YE") }
+        val phone = parsed?.normalizedPhone?.takeIf { parsed.isValid && it.isNotBlank() }
+        val name = (if (match != null) stem.removeRange(match.range) else stem)
+            .replace(Regex("""[ _-]+"""), " ")
+            .trim()
+            .takeIf { candidate -> candidate.any(Char::isLetter) }
+        return SmsArchiveOwnerSuggestion(name, phone)
+    }
+}

@@ -1,0 +1,187 @@
+package com.example.data.repository
+
+import com.example.data.db.dao.SmsArchiveDao
+import com.example.data.db.dao.SmsArchiveOverview
+import com.example.data.db.dao.SmsConversationSummary
+import com.example.data.db.dao.SmsArchiveAssociation
+import com.example.data.db.dao.SmsMessageSearchHit
+import com.example.data.db.entity.SmsArchiveEntity
+import com.example.data.db.entity.SmsArchiveFileEntity
+import com.example.data.db.entity.SmsMessageEntity
+import com.example.data.db.dao.InternalDirectoryDao
+import com.example.domain.normalization.PhoneNormalizer
+import kotlinx.coroutines.flow.Flow
+
+class SmsArchiveRepository(
+    private val smsDao: SmsArchiveDao,
+    private val directoryDao: InternalDirectoryDao
+) {
+    fun observeArchives(): Flow<List<SmsArchiveOverview>> = smsDao.observeArchives()
+
+    fun observeFiles(archiveId: Long) = smsDao.observeFiles(archiveId)
+
+    suspend fun createArchive(name: String, folderUri: String? = null): Long {
+        val cleanName = name.trim()
+        require(cleanName.isNotEmpty()) { "اسم الأرشيف مطلوب." }
+        if (!folderUri.isNullOrBlank()) {
+            smsDao.findArchiveByFolderUri(folderUri)?.let { return it.id }
+        }
+        val now = System.currentTimeMillis()
+        return smsDao.insertArchive(
+            SmsArchiveEntity(
+                name = cleanName,
+                folderUri = folderUri,
+                createdAt = now,
+                updatedAt = now
+            )
+        )
+    }
+
+    suspend fun getArchive(archiveId: Long): SmsArchiveEntity? = smsDao.getArchive(archiveId)
+
+    suspend fun updateArchiveOwnerIdentity(archiveId: Long, ownerName: String?, ownerPhone: String?) {
+        require(smsDao.getArchive(archiveId) != null) { "الأرشيف المحدد غير موجود." }
+        smsDao.updateArchiveOwnerIdentity(archiveId, ownerName, ownerPhone, System.currentTimeMillis())
+    }
+
+    suspend fun renameArchive(archiveId: Long, rawName: String) {
+        val name = rawName.trim()
+        require(name.isNotEmpty()) { "اسم الأرشيف مطلوب." }
+        require(smsDao.getArchive(archiveId) != null) { "الأرشيف المحدد غير موجود." }
+        smsDao.renameArchive(archiveId, name, System.currentTimeMillis())
+    }
+
+    suspend fun hasCompletedSourceFile(archiveId: Long, contentHash: String): Boolean =
+        smsDao.findCompletedFileByHash(archiveId, contentHash) != null
+
+    suspend fun registerSourceFile(
+        archiveId: Long,
+        fileName: String,
+        contentHash: String
+    ): Long {
+        require(smsDao.getArchive(archiveId) != null) { "الأرشيف المحدد غير موجود." }
+        return smsDao.insertArchiveFile(
+            SmsArchiveFileEntity(
+                archiveId = archiveId,
+                fileName = fileName,
+                contentHash = contentHash,
+                importedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    /**
+     * Inserts bounded chunks without deduplicating. Repeated Excel rows remain distinct messages
+     * with their own source row provenance.
+     */
+    suspend fun insertMessageBatches(
+        archiveId: Long,
+        messages: Sequence<SmsMessageEntity>,
+        batchSize: Int = 40,
+        onBatchCommitted: suspend (Long) -> Unit = {}
+    ): Long {
+        require(batchSize in 1..100) { "حجم دفعة الرسائل خارج النطاق الآمن." }
+        var inserted = 0L
+        val batch = ArrayList<SmsMessageEntity>(batchSize)
+        for (message in messages) {
+            require(message.archiveId == archiveId) { "لا يجوز خلط رسائل أرشيفات مختلفة." }
+            batch.add(message)
+            if (batch.size >= batchSize) {
+                inserted += smsDao.insertMessages(batch.toList()).count { it != -1L }
+                batch.clear()
+                onBatchCommitted(inserted)
+            }
+        }
+        if (batch.isNotEmpty()) {
+            inserted += smsDao.insertMessages(batch.toList()).count { it != -1L }
+            onBatchCommitted(inserted)
+        }
+        smsDao.touchArchive(archiveId, System.currentTimeMillis())
+        return inserted
+    }
+
+    suspend fun findConversations(archiveId: Long, rawPhone: String): List<SmsConversationSummary> {
+        val normalized = PhoneNormalizer.normalize(rawPhone, "YE")
+        require(normalized.isValid && normalized.normalizedPhone.isNotBlank()) {
+            "رقم الهاتف غير صالح أو غير مكتمل."
+        }
+        return smsDao.findConversations(archiveId, normalized.normalizedPhone)
+    }
+
+    suspend fun findAssociationsAcrossArchives(rawPhone: String): List<SmsArchiveAssociation> {
+        val normalized = PhoneNormalizer.normalize(rawPhone, "YE")
+        require(normalized.isValid && normalized.normalizedPhone.isNotBlank()) {
+            "رقم الهاتف غير صالح أو غير مكتمل."
+        }
+        return smsDao.findAssociationsAcrossArchives(normalized.normalizedPhone)
+    }
+
+    suspend fun getAssociationConversation(
+        archiveId: Long,
+        sourceFileId: Long,
+        rawLookupPhone: String,
+        rawPeerPhone: String,
+        limit: Int = 500,
+        offset: Int = 0
+    ): List<SmsMessageEntity> {
+        val lookup = PhoneNormalizer.normalize(rawLookupPhone, "YE")
+        val peer = PhoneNormalizer.normalize(rawPeerPhone, "YE")
+        require(lookup.isValid && peer.isValid) { "تعذر التحقق من رقمي المحادثة." }
+        return smsDao.getAssociationConversationMessages(
+            archiveId, sourceFileId, lookup.normalizedPhone, peer.normalizedPhone,
+            limit.coerceIn(1, 1000), offset.coerceAtLeast(0)
+        )
+    }
+
+    suspend fun getConversation(
+        archiveId: Long,
+        rawLookupPhone: String,
+        rawPeerPhone: String,
+        limit: Int = 500,
+        offset: Int = 0
+    ): List<SmsMessageEntity> {
+        val lookup = PhoneNormalizer.normalize(rawLookupPhone, "YE")
+        val peer = PhoneNormalizer.normalize(rawPeerPhone, "YE")
+        require(lookup.isValid && peer.isValid) { "تعذر التحقق من رقمي المحادثة." }
+        return smsDao.getConversationMessages(
+            archiveId = archiveId,
+            lookupPhone = lookup.normalizedPhone,
+            peerPhone = peer.normalizedPhone,
+            limit = limit.coerceIn(1, 1000),
+            offset = offset.coerceAtLeast(0)
+        )
+    }
+
+    suspend fun searchMessagesAcrossArchives(rawQuery: String, limit: Int = 200): List<SmsMessageSearchHit> {
+        val query = rawQuery.trim()
+        require(query.length >= 2) { "أدخل حرفين على الأقل للبحث في نص الرسائل." }
+        return smsDao.searchMessagesAcrossArchives(query, limit.coerceIn(1, 200))
+    }
+
+    suspend fun getMessagePairConversation(
+        archiveId: Long,
+        senderPhone: String,
+        receiverPhone: String,
+        limit: Int = 1000,
+        offset: Int = 0
+    ): List<SmsMessageEntity> = smsDao.getMessagePairConversationMessages(
+        archiveId = archiveId,
+        senderPhone = senderPhone,
+        receiverPhone = receiverPhone,
+        limit = limit.coerceIn(1, 1000),
+        offset = offset.coerceAtLeast(0)
+    )
+
+    suspend fun namesForPhone(rawPhone: String): List<String> {
+        val normalized = PhoneNormalizer.normalize(rawPhone, "YE")
+        if (!normalized.isValid) return emptyList()
+        return directoryDao.lookupCallerNames(
+            normalizedPhone = normalized.normalizedPhone,
+            nationalDigits = normalized.nationalDigits
+        ).map { it.rawName }.distinct()
+    }
+
+    suspend fun deleteArchive(archiveId: Long) {
+        smsDao.deleteArchive(archiveId)
+    }
+}

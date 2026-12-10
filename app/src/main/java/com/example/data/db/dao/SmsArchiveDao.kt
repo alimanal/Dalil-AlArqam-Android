@@ -1,0 +1,299 @@
+package com.example.data.db.dao
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import com.example.data.db.entity.SmsArchiveEntity
+import com.example.data.db.entity.SmsArchiveFileEntity
+import com.example.data.db.entity.SmsMessageEntity
+import kotlinx.coroutines.flow.Flow
+
+data class SmsArchiveOverview(
+    val id: Long,
+    val name: String,
+    val folderUri: String?,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val ownerName: String?,
+    val ownerPhone: String?,
+    val fileCount: Int,
+    val messageCount: Long
+)
+
+data class SmsConversationSummary(
+    val peerPhone: String,
+    val lastTimestamp: Long,
+    val messageCount: Long,
+    val lastMessageBody: String,
+    val peerName: String? = null
+)
+
+data class SmsArchiveAssociation(
+    val archiveId: Long,
+    val archiveName: String,
+    val sourceFileId: Long,
+    val sourceFileName: String,
+    val peerPhone: String,
+    val lastTimestamp: Long,
+    val messageCount: Long,
+    val lastMessageBody: String,
+    val peerName: String?
+)
+
+data class SmsMessageSearchHit(
+    val messageId: Long,
+    val archiveId: Long,
+    val archiveName: String,
+    val sourceFileId: Long,
+    val sourceFileName: String,
+    val senderRaw: String,
+    val receiverRaw: String,
+    val senderNormalized: String,
+    val receiverNormalized: String,
+    val body: String,
+    val timestampMs: Long,
+    val peerNameRaw: String
+)
+
+@Dao
+interface SmsArchiveDao {
+
+    @Query("""
+        SELECT a.id, a.name, a.folderUri, a.createdAt, a.updatedAt, a.ownerName, a.ownerPhone,
+               (SELECT COUNT(*) FROM sms_archive_files f WHERE f.archiveId = a.id) AS fileCount,
+               (SELECT COUNT(*) FROM sms_messages m WHERE m.archiveId = a.id) AS messageCount
+        FROM sms_archives a
+        ORDER BY a.updatedAt DESC, a.id DESC
+    """)
+    fun observeArchives(): Flow<List<SmsArchiveOverview>>
+
+    @Query("SELECT * FROM sms_archives WHERE id = :archiveId LIMIT 1")
+    suspend fun getArchive(archiveId: Long): SmsArchiveEntity?
+
+    @Query("SELECT * FROM sms_archives WHERE folderUri = :folderUri LIMIT 1")
+    suspend fun findArchiveByFolderUri(folderUri: String): SmsArchiveEntity?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertArchive(archive: SmsArchiveEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun restoreArchives(items: List<SmsArchiveEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun restoreArchiveFiles(items: List<SmsArchiveFileEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun restoreMessages(items: List<SmsMessageEntity>)
+
+    @Query("DELETE FROM sms_messages")
+    suspend fun deleteAllMessages()
+
+    @Query("DELETE FROM sms_archive_files")
+    suspend fun deleteAllArchiveFiles()
+
+    @Query("DELETE FROM sms_archives")
+    suspend fun deleteAllArchives()
+
+    @Query("UPDATE sms_archives SET ownerName = :ownerName, ownerPhone = :ownerPhone, updatedAt = :updatedAt WHERE id = :archiveId")
+    suspend fun updateArchiveOwnerIdentity(archiveId: Long, ownerName: String?, ownerPhone: String?, updatedAt: Long)
+
+    @Query("UPDATE sms_archives SET name = :name, updatedAt = :updatedAt WHERE id = :archiveId")
+    suspend fun renameArchive(archiveId: Long, name: String, updatedAt: Long)
+
+    @Query("UPDATE sms_archives SET updatedAt = :updatedAt WHERE id = :archiveId")
+    suspend fun touchArchive(archiveId: Long, updatedAt: Long)
+
+    @Query("DELETE FROM sms_archives WHERE id = :archiveId")
+    suspend fun deleteArchive(archiveId: Long)
+
+    @Query("SELECT * FROM sms_archive_files WHERE archiveId = :archiveId AND contentHash = :contentHash AND status = 'COMPLETED' LIMIT 1")
+    suspend fun findCompletedFileByHash(archiveId: Long, contentHash: String): SmsArchiveFileEntity?
+
+    @Query("SELECT * FROM sms_archive_files WHERE archiveId = :archiveId ORDER BY importedAt DESC, id DESC")
+    fun observeFiles(archiveId: Long): Flow<List<SmsArchiveFileEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertArchiveFile(file: SmsArchiveFileEntity): Long
+
+    @Query("""
+        UPDATE sms_archive_files
+        SET totalRows = :totalRows, importedRows = :importedRows,
+            excludedRows = :excludedRows, invalidRows = :invalidRows, reviewRows = :reviewRows, status = :status
+        WHERE id = :fileId
+    """)
+    suspend fun updateFileStats(
+        fileId: Long,
+        totalRows: Long,
+        importedRows: Long,
+        excludedRows: Long,
+        invalidRows: Long,
+        reviewRows: Long,
+        status: String
+    )
+
+    /** No DISTINCT/REPLACE: repeated source rows are deliberately retained as separate messages. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertMessages(messages: List<SmsMessageEntity>): List<Long>
+
+    @Query("""
+        WITH matching AS (
+            SELECT
+                CASE WHEN senderNormalized = :lookupPhone
+                     THEN receiverNormalized ELSE senderNormalized END AS peerPhone,
+                timestampMs, body, peerNameRaw, id
+            FROM sms_messages
+            WHERE archiveId = :archiveId
+              AND (senderNormalized = :lookupPhone OR receiverNormalized = :lookupPhone)
+        )
+        SELECT m.peerPhone AS peerPhone,
+               MAX(m.timestampMs) AS lastTimestamp,
+               COUNT(*) AS messageCount,
+               (SELECT latest.body FROM matching latest
+                WHERE latest.peerPhone = m.peerPhone
+                ORDER BY latest.timestampMs DESC, latest.id DESC LIMIT 1) AS lastMessageBody,
+               (SELECT latest.peerNameRaw FROM matching latest
+                WHERE latest.peerPhone = m.peerPhone AND latest.peerNameRaw != ''
+                ORDER BY latest.timestampMs DESC, latest.id DESC LIMIT 1) AS peerName
+        FROM matching m
+        WHERE m.peerPhone != ''
+        GROUP BY m.peerPhone
+        ORDER BY lastTimestamp DESC, m.peerPhone
+    """)
+    suspend fun findConversations(archiveId: Long, lookupPhone: String): List<SmsConversationSummary>
+
+    @Query("""
+        WITH matching AS (
+            SELECT archiveId, sourceFileId,
+                   CASE WHEN senderNormalized = :lookupPhone
+                        THEN receiverNormalized ELSE senderNormalized END AS peerPhone,
+                   timestampMs, body, peerNameRaw, id
+            FROM sms_messages
+            WHERE senderNormalized = :lookupPhone OR receiverNormalized = :lookupPhone
+        )
+        SELECT m.archiveId AS archiveId,
+               a.name AS archiveName,
+               m.sourceFileId AS sourceFileId,
+               f.fileName AS sourceFileName,
+               m.peerPhone AS peerPhone,
+               MAX(m.timestampMs) AS lastTimestamp,
+               COUNT(*) AS messageCount,
+               (SELECT latest.body FROM matching latest
+                WHERE latest.archiveId = m.archiveId
+                  AND latest.sourceFileId = m.sourceFileId
+                  AND latest.peerPhone = m.peerPhone
+                ORDER BY latest.timestampMs DESC, latest.id DESC LIMIT 1) AS lastMessageBody,
+               (SELECT latest.peerNameRaw FROM matching latest
+                WHERE latest.archiveId = m.archiveId
+                  AND latest.sourceFileId = m.sourceFileId
+                  AND latest.peerPhone = m.peerPhone
+                  AND latest.peerNameRaw IS NOT NULL AND latest.peerNameRaw != ''
+                ORDER BY latest.timestampMs DESC, latest.id DESC LIMIT 1) AS peerName
+        FROM matching m
+        INNER JOIN sms_archives a ON a.id = m.archiveId
+        INNER JOIN sms_archive_files f ON f.id = m.sourceFileId
+        WHERE m.peerPhone IS NOT NULL AND m.peerPhone != ''
+        GROUP BY m.archiveId, m.sourceFileId, m.peerPhone
+        ORDER BY lastTimestamp DESC, a.name, f.fileName
+    """)
+    suspend fun findAssociationsAcrossArchives(lookupPhone: String): List<SmsArchiveAssociation>
+
+    @Query("""
+        SELECT * FROM sms_messages
+        WHERE archiveId = :archiveId AND sourceFileId = :sourceFileId
+          AND (
+              (senderNormalized = :lookupPhone AND receiverNormalized = :peerPhone)
+              OR (senderNormalized = :peerPhone AND receiverNormalized = :lookupPhone)
+          )
+        ORDER BY timestampMs ASC, id ASC
+        LIMIT :limit OFFSET :offset
+    """)
+    suspend fun getAssociationConversationMessages(
+        archiveId: Long, sourceFileId: Long, lookupPhone: String, peerPhone: String,
+        limit: Int = 500, offset: Int = 0
+    ): List<SmsMessageEntity>
+
+    @Query("""
+        SELECT * FROM sms_messages
+        WHERE archiveId = :archiveId
+          AND (
+              (senderNormalized = :lookupPhone AND receiverNormalized = :peerPhone)
+              OR (senderNormalized = :peerPhone AND receiverNormalized = :lookupPhone)
+          )
+        ORDER BY timestampMs ASC, id ASC
+        LIMIT :limit OFFSET :offset
+    """)
+    suspend fun getConversationMessages(
+        archiveId: Long,
+        lookupPhone: String,
+        peerPhone: String,
+        limit: Int = 500,
+        offset: Int = 0
+    ): List<SmsMessageEntity>
+
+    /** Literal substring/phrase search across all stored SMS archives. Results are newest first. */
+    @Query("""
+        SELECT m.id AS messageId, m.archiveId AS archiveId, a.name AS archiveName,
+               m.sourceFileId AS sourceFileId, f.fileName AS sourceFileName,
+               m.senderRaw AS senderRaw, m.receiverRaw AS receiverRaw,
+               m.senderNormalized AS senderNormalized, m.receiverNormalized AS receiverNormalized,
+               m.body AS body, m.timestampMs AS timestampMs,
+               COALESCE(m.peerNameRaw, '') AS peerNameRaw
+        FROM sms_messages m
+        INNER JOIN sms_archives a ON a.id = m.archiveId
+        INNER JOIN sms_archive_files f ON f.id = m.sourceFileId
+        WHERE instr(lower(m.body), lower(:query)) > 0
+        ORDER BY m.timestampMs DESC, m.id DESC
+        LIMIT :limit
+    """)
+    suspend fun searchMessagesAcrossArchives(query: String, limit: Int): List<SmsMessageSearchHit>
+
+    /** Conversation associated with a text-search hit, in chronological order. */
+    @Query("""
+        SELECT * FROM sms_messages
+        WHERE archiveId = :archiveId AND (
+            (senderNormalized = :senderPhone AND receiverNormalized = :receiverPhone)
+            OR (senderNormalized = :receiverPhone AND receiverNormalized = :senderPhone)
+        )
+        ORDER BY timestampMs ASC, id ASC
+        LIMIT :limit OFFSET :offset
+    """)
+    suspend fun getMessagePairConversationMessages(
+        archiveId: Long, senderPhone: String, receiverPhone: String, limit: Int, offset: Int
+    ): List<SmsMessageEntity>
+
+    // Backup APIs intentionally expose bounded pages and preserve exact row identities.
+    @Query("SELECT * FROM sms_archives WHERE id > :afterId ORDER BY id LIMIT :limit")
+    suspend fun exportArchivesAfter(afterId: Long, limit: Int): List<SmsArchiveEntity>
+
+    @Query("SELECT * FROM sms_archive_files WHERE id > :afterId ORDER BY id LIMIT :limit")
+    suspend fun exportFilesAfter(afterId: Long, limit: Int): List<SmsArchiveFileEntity>
+
+    @Query("SELECT * FROM sms_messages WHERE id > :afterId ORDER BY id LIMIT :limit")
+    suspend fun exportMessagesAfter(afterId: Long, limit: Int): List<SmsMessageEntity>
+
+    @Query("SELECT COUNT(*) FROM sms_archives")
+    suspend fun countArchives(): Long
+
+    @Query("SELECT COUNT(*) FROM sms_archive_files")
+    suspend fun countArchiveFiles(): Long
+
+    @Query("SELECT COUNT(*) FROM sms_messages")
+    suspend fun countAllMessages(): Long
+
+    @Query("""
+        SELECT COUNT(*) FROM sms_messages
+        WHERE archiveId = :archiveId
+          AND (senderNormalized = :lookupPhone OR receiverNormalized = :lookupPhone)
+    """)
+    suspend fun countMessagesForPhone(archiveId: Long, lookupPhone: String): Long
+
+    @Query("SELECT COUNT(*) FROM sms_messages WHERE sourceFileId = :sourceFileId")
+    suspend fun countMessagesForSourceFile(sourceFileId: Long): Long
+
+    @Query("DELETE FROM sms_messages WHERE sourceFileId = :sourceFileId")
+    suspend fun deleteMessagesForSourceFile(sourceFileId: Long)
+
+    @Query("SELECT COUNT(*) FROM sms_messages WHERE archiveId = :archiveId")
+    suspend fun countArchiveMessages(archiveId: Long): Long
+}

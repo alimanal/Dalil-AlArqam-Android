@@ -1,0 +1,563 @@
+package com.example
+
+import com.example.domain.importer.ExternalSqliteSourceRepository
+import com.example.domain.importer.SqliteMappingConfig
+import com.example.domain.importer.SqliteJoinMode
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.db.DaleelDatabase
+import com.example.data.db.entity.ExternalSqliteSourceEntity
+import com.example.data.db.entity.ExternalSqliteMappingEntity
+import kotlinx.coroutines.runBlocking
+import java.io.File
+import java.io.FileInputStream
+import java.security.MessageDigest
+import com.example.domain.normalization.PhoneNormalizer
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class ExternalSqliteSourceRepositoryTests {
+
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        FileInputStream(file).use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    @Test
+    fun externalLookupKeysIncludeDigitsOnlyFormForFormattedArabicPhone() {
+        val normalized = PhoneNormalizer.normalize("٧٧١٢٣٤٥٦٧", "YE")
+        val keys = PhoneNormalizer.externalLookupKeys("+967 77-123-4567", normalized)
+        assertEquals(true, keys.contains("967771234567"))
+        assertEquals(true, keys.contains("771234567"))
+    }
+
+    @Test
+    fun missingSidecarAlwaysResetsSavedCheckpoint() {
+        assertEquals(
+            null,
+            ExternalSqliteSourceRepository.checkpointForExistingIndex(
+                sidecarExists = false,
+                savedCheckpoint = 9_000_000L
+            )
+        )
+    }
+
+    @Test
+    fun existingSidecarPreservesCommittedCheckpoint() {
+        assertEquals(
+            9_000_000L,
+            ExternalSqliteSourceRepository.checkpointForExistingIndex(
+                sidecarExists = true,
+                savedCheckpoint = 9_000_000L
+            )
+        )
+    }
+
+    @Test
+    fun newSidecarStartsWithoutCheckpoint() {
+        assertEquals(
+            null,
+            ExternalSqliteSourceRepository.checkpointForExistingIndex(
+                sidecarExists = true,
+                savedCheckpoint = null
+            )
+        )
+    }
+
+
+    @Test
+    fun nameSidecarBuildIsLazyUntilNameSearchRequestsIt() {
+        assertEquals(
+            false,
+            ExternalSqliteSourceRepository.shouldBuildNameAuxiliaryIndex(
+                hasReadySidecar = false,
+                hasStructuralSidecar = false,
+                state = "PENDING"
+            )
+        )
+        assertEquals(
+            true,
+            ExternalSqliteSourceRepository.shouldBuildNameAuxiliaryIndex(
+                hasReadySidecar = false,
+                hasStructuralSidecar = false,
+                state = "REQUESTED"
+            )
+        )
+        assertEquals(
+            true,
+            ExternalSqliteSourceRepository.shouldBuildNameAuxiliaryIndex(
+                hasReadySidecar = false,
+                hasStructuralSidecar = true,
+                state = "PENDING"
+            )
+        )
+        assertEquals(
+            false,
+            ExternalSqliteSourceRepository.shouldBuildNameAuxiliaryIndex(
+                hasReadySidecar = true,
+                hasStructuralSidecar = true,
+                state = "BUILDING"
+            )
+        )
+    }
+
+    @Test
+    fun dictionaryLookupRequiresSingleColumnUniqueTokenIndex() {
+        android.database.sqlite.SQLiteDatabase.create(null).use { db ->
+            db.execSQL("CREATE TABLE name_token_dictionary(token TEXT NOT NULL UNIQUE)")
+            assertEquals(true, ExternalSqliteSourceRepository.hasUniqueTokenDictionaryIndex(db))
+
+            db.execSQL("DROP TABLE name_token_dictionary")
+            db.execSQL("CREATE TABLE name_token_dictionary(token TEXT NOT NULL)")
+            db.execSQL("CREATE INDEX idx_dictionary_token ON name_token_dictionary(token)")
+            assertEquals(false, ExternalSqliteSourceRepository.hasUniqueTokenDictionaryIndex(db))
+
+            db.execSQL("DROP INDEX idx_dictionary_token")
+            db.execSQL("ALTER TABLE name_token_dictionary ADD COLUMN locale TEXT NOT NULL DEFAULT 'ar'")
+            db.execSQL("CREATE UNIQUE INDEX idx_dictionary_composite ON name_token_dictionary(token, locale)")
+            assertEquals(false, ExternalSqliteSourceRepository.hasUniqueTokenDictionaryIndex(db))
+        }
+    }
+
+
+    @Test
+    fun nameSearchDoesNotRequireAnIndexOnProjectedPhoneColumn() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val sourceFile = File(context.cacheDir, "external-name-search-unindexed-phone.db")
+        sourceFile.delete()
+        try {
+            SQLiteDatabase.openOrCreateDatabase(sourceFile, null).use { db ->
+                db.execSQL("CREATE TABLE contacts(name TEXT NOT NULL, phone TEXT NOT NULL)")
+                db.execSQL("CREATE INDEX idx_contacts_name_only ON contacts(name)")
+                db.execSQL("INSERT INTO contacts(name, phone) VALUES('أحمد علي', '777123')")
+            }
+            val room = Room.inMemoryDatabaseBuilder(context, DaleelDatabase::class.java)
+                .addCallback(DaleelDatabase.SEED_CALLBACK)
+                .build()
+            try {
+                room.externalSqliteSourceDao().insert(
+                    ExternalSqliteSourceEntity(
+                        displayName = "مصدر اختبار",
+                        filePath = sourceFile.absolutePath,
+                        contentHash = "name-search-unindexed-phone",
+                        fileSizeBytes = sourceFile.length(),
+                        tableName = "contacts",
+                        nameColumn = "name",
+                        phoneColumn = "phone",
+                        phoneColumnsJson = """["phone"]"""
+                    )
+                )
+                val repository = ExternalSqliteSourceRepository(
+                    context.contentResolver,
+                    room,
+                    context,
+                    File(context.cacheDir, "external-name-search-files").apply { mkdirs() }
+                )
+                val results = repository.searchEnabledName("أحمد")
+                assertEquals(1, results.size)
+                assertEquals("أحمد علي", results.single().name)
+                assertEquals("777123", results.single().phone)
+            } finally {
+                room.close()
+            }
+        } finally {
+            sourceFile.delete()
+        }
+    }
+
+    @Test
+    fun exactPhoneLookupChecksEverySelectedPhoneColumn() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val sourceFile = File(context.cacheDir, "external-multi-phone-columns.db")
+        sourceFile.delete()
+        try {
+            SQLiteDatabase.openOrCreateDatabase(sourceFile, null).use { db ->
+                db.execSQL("CREATE TABLE contacts(name TEXT NOT NULL, phone_a TEXT, phone_b TEXT)")
+                db.execSQL("CREATE INDEX idx_contacts_phone_a ON contacts(phone_a)")
+                db.execSQL("CREATE INDEX idx_contacts_phone_b ON contacts(phone_b)")
+                db.execSQL("INSERT INTO contacts(name, phone_a, phone_b) VALUES('محمد', '777123', '700456')")
+            }
+            val room = Room.inMemoryDatabaseBuilder(context, DaleelDatabase::class.java)
+                .addCallback(DaleelDatabase.SEED_CALLBACK)
+                .build()
+            try {
+                val sourceId = room.externalSqliteSourceDao().insert(
+                    ExternalSqliteSourceEntity(
+                        displayName = "مصدر أعمدة متعددة",
+                        filePath = sourceFile.absolutePath,
+                        contentHash = "multi-phone-columns",
+                        fileSizeBytes = sourceFile.length(),
+                        tableName = "contacts",
+                        nameColumn = "name",
+                        phoneColumn = "phone_a",
+                        phoneColumnsJson = """["phone_a","phone_b"]"""
+                    )
+                )
+                val repository = ExternalSqliteSourceRepository(
+                    context.contentResolver,
+                    room,
+                    context,
+                    File(context.cacheDir, "external-multi-phone-files").apply { mkdirs() }
+                )
+                val results = repository.lookupEnabledExactPhone(listOf("700456"))
+                assertEquals(1, results.size)
+                assertEquals("محمد", results.single().name)
+                assertEquals(1L, results.single().occurrences)
+
+                repository.refreshSourceStatistics(sourceId)
+                val sourceStats = room.externalSqliteSourceDao().getById(sourceId)!!
+                assertEquals("READY", sourceStats.statisticsState)
+                assertEquals(1L, sourceStats.sourceRowCount)
+                assertEquals(1L, sourceStats.nonEmptyNameCount)
+                assertEquals(2L, sourceStats.nonEmptyPhoneCount)
+            } finally {
+                room.close()
+            }
+        } finally {
+            sourceFile.delete()
+        }
+    }
+
+
+    @Test
+    fun storesMultipleLogicalMappingsForOneExternalDatabaseFile() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val sourceFile = File(context.cacheDir, "external-multi-table-mappings.db")
+        sourceFile.delete()
+        try {
+            SQLiteDatabase.openOrCreateDatabase(sourceFile, null).use { db ->
+                db.execSQL("CREATE TABLE people(person_id INTEGER PRIMARY KEY, display_name TEXT NOT NULL)")
+                db.execSQL("CREATE TABLE numbers(number_id INTEGER PRIMARY KEY, person_ref INTEGER NOT NULL, phone TEXT NOT NULL)")
+                db.execSQL("CREATE INDEX idx_numbers_phone ON numbers(phone)")
+                db.execSQL("CREATE INDEX idx_numbers_person_ref ON numbers(person_ref)")
+                db.execSQL("CREATE INDEX idx_people_person_id ON people(person_id)")
+                db.execSQL("CREATE INDEX idx_people_display_name ON people(display_name)")
+                db.execSQL("INSERT INTO people(person_id, display_name) VALUES(1, 'محمد')")
+                db.execSQL("INSERT INTO numbers(number_id, person_ref, phone) VALUES(1, 1, '777123')")
+            }
+            val originalSize = sourceFile.length()
+            val originalHash = sha256(sourceFile)
+            val room = Room.inMemoryDatabaseBuilder(context, DaleelDatabase::class.java)
+                .addCallback(DaleelDatabase.SEED_CALLBACK)
+                .build()
+            try {
+                val sourceId = room.externalSqliteSourceDao().insert(
+                    ExternalSqliteSourceEntity(
+                        displayName = "قاعدة متعددة الجداول",
+                        filePath = sourceFile.absolutePath,
+                        contentHash = "multi-table-mapping-test",
+                        fileSizeBytes = originalSize,
+                        tableName = "people",
+                        nameColumn = "display_name",
+                        phoneColumn = "phone"
+                    )
+                )
+                val repository = ExternalSqliteSourceRepository(
+                    context.contentResolver,
+                    room,
+                    context,
+                    File(context.cacheDir, "external-multi-table-mapping-store").apply { mkdirs() }
+                )
+                val mappingId = repository.saveMappingConfig(
+                    sourceId,
+                    SqliteMappingConfig(
+                        joinMode = SqliteJoinMode.ONE_TO_MANY,
+                        namesTable = "people",
+                        nameColumn = "display_name",
+                        namesJoinKeyColumn = "person_id",
+                        phonesTable = "numbers",
+                        phoneColumns = listOf("phone"),
+                        phonesJoinKeyColumn = "person_ref"
+                    )
+                )
+                val mappings = repository.getMappingConfigs(sourceId)
+                assertEquals(true, mappingId > 0L)
+                assertEquals(1, mappings.size)
+                assertEquals(SqliteJoinMode.ONE_TO_MANY, mappings.single().joinMode)
+                assertEquals("people", mappings.single().namesTable)
+                assertEquals("numbers", mappings.single().phonesTable)
+                assertEquals(listOf("phone"), mappings.single().phoneColumns)
+                // The legacy source row deliberately points at a phone column absent from
+                // the names table. Preparation must validate the logical mapping instead.
+                repository.prepareSource(sourceId)
+                val prepared = room.externalSqliteSourceDao().getById(sourceId)!!
+                assertEquals("READY", prepared.indexingState)
+                assertEquals("NATIVE_READY", prepared.nameIndexState)
+                val lookup = repository.lookupEnabledExactPhone(listOf("777123"))
+                assertEquals(1, lookup.size)
+                assertEquals("محمد", lookup.single().name)
+                assertEquals(1L, lookup.single().occurrences)
+                val nameMatches = repository.searchEnabledName("محمد")
+                assertEquals(1, nameMatches.size)
+                assertEquals("777123", nameMatches.single().phone)
+                assertEquals(originalSize, sourceFile.length())
+                assertEquals(originalHash, sha256(sourceFile))
+                assertEquals(listOf("numbers", "people"), SQLiteDatabase.openDatabase(
+                    sourceFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY
+                ).use { db ->
+                    db.rawQuery(
+                        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('people','numbers') ORDER BY name",
+                        null
+                    ).use { cursor ->
+                        buildList { while (cursor.moveToNext()) add(cursor.getString(0)) }
+                    }
+                })
+            } finally {
+                room.close()
+            }
+        } finally {
+            sourceFile.delete()
+        }
+    }
+    @Test
+    fun integerPrimaryKeyPhoneColumnIsRecognizedAsNativeLookupIndex() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val sourceFile = File(context.cacheDir, "external-integer-primary-phone.db")
+        sourceFile.delete()
+        try {
+            SQLiteDatabase.openOrCreateDatabase(sourceFile, null).use { db ->
+                db.execSQL("CREATE TABLE contacts(phone_id INTEGER PRIMARY KEY, name TEXT NOT NULL)")
+                db.execSQL("INSERT INTO contacts(phone_id, name) VALUES(777123456, 'سالم')")
+            }
+            val room = Room.inMemoryDatabaseBuilder(context, DaleelDatabase::class.java)
+                .addCallback(DaleelDatabase.SEED_CALLBACK)
+                .build()
+            try {
+                val repository = ExternalSqliteSourceRepository(
+                    context.contentResolver,
+                    room,
+                    context,
+                    File(context.cacheDir, "external-integer-primary-store").apply { mkdirs() }
+                )
+                val registration = repository.registerStagedFile(
+                    stagedFile = sourceFile,
+                    contentHash = sha256(sourceFile),
+                    sizeBytes = sourceFile.length(),
+                    displayName = "قاعدة مفتاح رقم أساسي",
+                    tableName = "contacts",
+                    nameColumn = "name",
+                    phoneColumn = "phone_id"
+                )
+                assertEquals("READY", registration.source.indexingState)
+                repository.prepareSource(registration.source.id)
+                val page = repository.searchPage(registration.source.id, "777123456")
+                assertEquals(1, page.rows.size)
+                assertEquals("سالم", page.rows.single().name)
+
+                // Caller-ID lookup must accept SQLite's native INTEGER PRIMARY KEY path too.
+                val exactMatches = repository.lookupEnabledExactPhone(listOf("777123456"))
+                assertEquals(1, exactMatches.size)
+                assertEquals("سالم", exactMatches.single().name)
+            } finally {
+                room.close()
+            }
+        } finally {
+            sourceFile.delete()
+        }
+    }
+
+    @Test
+    fun singleTableMappingWithoutNameIndexStillAllowsIndexedPhoneLookup() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val sourceFile = File(context.cacheDir, "external-phone-index-only.db")
+        sourceFile.delete()
+        try {
+            SQLiteDatabase.openOrCreateDatabase(sourceFile, null).use { db ->
+                db.execSQL("CREATE TABLE nambers_thabeet(names TEXT, phone TEXT)")
+                db.execSQL("CREATE INDEX idx_nambers_phone ON nambers_thabeet(phone)")
+                db.execSQL("INSERT INTO nambers_thabeet(names, phone) VALUES('محمد', '777123456')")
+            }
+            val room = Room.inMemoryDatabaseBuilder(context, DaleelDatabase::class.java)
+                .addCallback(DaleelDatabase.SEED_CALLBACK)
+                .build()
+            try {
+                val sourceId = room.externalSqliteSourceDao().insert(
+                    ExternalSqliteSourceEntity(
+                        displayName = "قاعدة بلا فهرس أسماء",
+                        filePath = sourceFile.absolutePath,
+                        contentHash = "phone-index-only-test",
+                        fileSizeBytes = sourceFile.length(),
+                        tableName = "nambers_thabeet",
+                        nameColumn = "names",
+                        phoneColumn = "phone"
+                    )
+                )
+                val repository = ExternalSqliteSourceRepository(
+                    context.contentResolver,
+                    room,
+                    context,
+                    File(context.cacheDir, "external-phone-index-only-store").apply { mkdirs() }
+                )
+                val mappingId = repository.saveMappingConfig(
+                    sourceId,
+                    SqliteMappingConfig(
+                        joinMode = SqliteJoinMode.SINGLE_TABLE,
+                        namesTable = "nambers_thabeet",
+                        nameColumn = "names",
+                        phoneColumns = listOf("phone")
+                    )
+                )
+                assertEquals(true, mappingId > 0L)
+
+                repository.prepareSource(sourceId)
+                val prepared = room.externalSqliteSourceDao().getById(sourceId)!!
+                assertEquals("READY", prepared.indexingState)
+                assertEquals("NO_NATIVE_INDEX", prepared.nameIndexState)
+
+                repository.refreshSourceStatistics(sourceId)
+                val withStats = room.externalSqliteSourceDao().getById(sourceId)!!
+                assertEquals("READY", withStats.statisticsState)
+                assertEquals(1L, withStats.sourceRowCount)
+                assertEquals(1L, withStats.nonEmptyNameCount)
+                assertEquals(1L, withStats.nonEmptyPhoneCount)
+
+                val phoneMatches = repository.lookupEnabledExactPhone(listOf("777123456"))
+                assertEquals(1, phoneMatches.size)
+                assertEquals("محمد", phoneMatches.single().name)
+
+                // Name-prefix search is intentionally unavailable without a native name index.
+                assertEquals(true, repository.searchEnabledName("محمد").isEmpty())
+            } finally {
+                room.close()
+            }
+        } finally {
+            sourceFile.delete()
+        }
+    }
+    @Test
+    fun manyToManyLookupUsesNativeIndexesAcrossAllThreeTables() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val sourceFile = File(context.cacheDir, "external-many-to-many-lookup.db")
+        sourceFile.delete()
+        try {
+            SQLiteDatabase.openOrCreateDatabase(sourceFile, null).use { db ->
+                db.execSQL("CREATE TABLE people(person_id INTEGER PRIMARY KEY, display_name TEXT NOT NULL)")
+                db.execSQL("CREATE TABLE numbers(number_id INTEGER PRIMARY KEY, phone TEXT NOT NULL)")
+                db.execSQL("CREATE TABLE person_number(person_ref INTEGER NOT NULL, number_ref INTEGER NOT NULL)")
+                db.execSQL("CREATE INDEX idx_numbers_phone ON numbers(phone)")
+                db.execSQL("CREATE INDEX idx_bridge_number ON person_number(number_ref)")
+                db.execSQL("CREATE INDEX idx_people_person ON people(person_id)")
+                db.execSQL("CREATE INDEX idx_people_display_name ON people(display_name)")
+                db.execSQL("CREATE INDEX idx_bridge_person ON person_number(person_ref)")
+                db.execSQL("INSERT INTO people(person_id, display_name) VALUES(7, 'سالم')")
+                db.execSQL("INSERT INTO numbers(number_id, phone) VALUES(9, '771234567')")
+                db.execSQL("INSERT INTO person_number(person_ref, number_ref) VALUES(7, 9)")
+            }
+            val originalSize = sourceFile.length()
+            val originalHash = sha256(sourceFile)
+            val room = Room.inMemoryDatabaseBuilder(context, DaleelDatabase::class.java)
+                .addCallback(DaleelDatabase.SEED_CALLBACK)
+                .build()
+            try {
+                val sourceId = room.externalSqliteSourceDao().insert(
+                    ExternalSqliteSourceEntity(
+                        displayName = "مصدر متعدد لمتعدد",
+                        filePath = sourceFile.absolutePath,
+                        contentHash = "many-to-many-lookup",
+                        fileSizeBytes = originalSize,
+                        tableName = "people",
+                        nameColumn = "display_name",
+                        phoneColumn = "phone"
+                    )
+                )
+                val repository = ExternalSqliteSourceRepository(
+                    context.contentResolver,
+                    room,
+                    context,
+                    File(context.cacheDir, "external-many-to-many-store").apply { mkdirs() }
+                )
+                repository.saveMappingConfig(
+                    sourceId,
+                    SqliteMappingConfig(
+                        joinMode = SqliteJoinMode.MANY_TO_MANY,
+                        namesTable = "people",
+                        nameColumn = "display_name",
+                        namesJoinKeyColumn = "person_id",
+                        phonesTable = "numbers",
+                        phoneColumns = listOf("phone"),
+                        phonesJoinKeyColumn = "number_id",
+                        bridgeTable = "person_number",
+                        bridgeToNamesColumn = "person_ref",
+                        bridgeToPhonesColumn = "number_ref"
+                    )
+                )
+                val lookup = repository.lookupEnabledExactPhone(listOf("771234567"))
+                assertEquals(1, lookup.size)
+                assertEquals("سالم", lookup.single().name)
+                assertEquals(1L, lookup.single().occurrences)
+                val nameMatches = repository.searchEnabledName("سالم")
+                assertEquals(1, nameMatches.size)
+                assertEquals("771234567", nameMatches.single().phone)
+                assertEquals(originalSize, sourceFile.length())
+                assertEquals(originalHash, sha256(sourceFile))
+            } finally {
+                room.close()
+            }
+        } finally {
+            sourceFile.delete()
+        }
+    }
+
+
+    @Test
+    fun legacyMappingFallsBackToOriginalPhoneColumnWithoutJsonEscaping() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val room = Room.inMemoryDatabaseBuilder(context, DaleelDatabase::class.java)
+            .addCallback(DaleelDatabase.SEED_CALLBACK)
+            .build()
+        try {
+            val originalColumnName = """phone\backup"""
+            val sourceId = room.externalSqliteSourceDao().insert(
+                ExternalSqliteSourceEntity(
+                    displayName = "مصدر قديم",
+                    filePath = File(context.cacheDir, "legacy-mapping-placeholder.db").absolutePath,
+                    contentHash = "legacy-empty-phone-json",
+                    fileSizeBytes = 0L,
+                    tableName = "contacts",
+                    nameColumn = "name",
+                    phoneColumn = originalColumnName,
+                    phoneColumnsJson = "[]"
+                )
+            )
+            room.externalSqliteMappingDao().put(
+                ExternalSqliteMappingEntity(
+                    sourceId = sourceId,
+                    mappingKey = "legacy:$sourceId",
+                    joinMode = SqliteJoinMode.SINGLE_TABLE.name,
+                    namesTable = "contacts",
+                    nameColumn = "name",
+                    phoneColumnsJson = "[]"
+                )
+            )
+            val repository = ExternalSqliteSourceRepository(
+                context.contentResolver,
+                room,
+                context,
+                File(context.cacheDir, "legacy-mapping-fallback-store").apply { mkdirs() }
+            )
+            val mappings = repository.getMappingConfigs(sourceId)
+            assertEquals(1, mappings.size)
+            assertEquals(listOf(originalColumnName), mappings.single().phoneColumns)
+        } finally {
+            room.close()
+        }
+    }
+
+
+}

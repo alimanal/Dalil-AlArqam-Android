@@ -1,13 +1,17 @@
 package com.example.domain.search
 
 import com.example.data.db.dao.DirectoryDao
+import com.example.domain.importer.ExternalSqliteSourceRepository
 import com.example.data.db.dao.ExceptionDao
+import com.example.data.db.dao.InternalDirectoryDao
 import com.example.data.db.model.CallerLookupResult
 import com.example.data.db.model.DirectoryEntryWithDetails
 import com.example.data.db.model.NameFrequency
+import com.example.data.db.model.InternalDirectorySearchHit
 import com.example.domain.normalization.ArabicNormalizer
 import com.example.domain.normalization.PhoneNormalizer
 import kotlin.math.max
+import kotlinx.coroutines.CancellationException
 
 data class SearchResultItem(
     val details: DirectoryEntryWithDetails,
@@ -25,17 +29,35 @@ data class GroupedPhoneResult(
     val bestScore: Double
 )
 
+data class ExternalPhoneSearchResult(
+    val name: String,
+    val phone: String,
+    val occurrences: Long,
+    val sourceName: String
+)
+
+data class ExternalNameSearchResult(
+    val name: String,
+    val phone: String,
+    val sourceName: String
+)
+
 data class SearchResponse(
     val query: String,
     val isPhoneQuery: Boolean,
     val individualResults: List<SearchResultItem>,
     val groupedByPhone: List<GroupedPhoneResult>,
-    val elapsedMillis: Long
+    val elapsedMillis: Long,
+    val externalPhoneResults: List<ExternalPhoneSearchResult> = emptyList(),
+    val externalNameResults: List<ExternalNameSearchResult> = emptyList(),
+    val internalDirectoryResults: List<InternalDirectorySearchHit> = emptyList()
 )
 
 class SearchEngine(
     private val directoryDao: DirectoryDao,
-    private val exceptionDao: ExceptionDao
+    private val exceptionDao: ExceptionDao,
+    private val externalSqliteSources: ExternalSqliteSourceRepository? = null,
+    private val internalDirectoryDao: InternalDirectoryDao? = null
 ) {
     suspend fun search(
         query: String,
@@ -61,6 +83,108 @@ class SearchEngine(
             searchByNameQuery(trimmed, limit)
         }
 
+        // External SQLite sources are part of the normal search screen, not caller-ID only.
+        // The repository queries only native indexes in the original source file; it never
+        // creates a sidecar, scans an unindexed table, or materializes the database in Room.
+        val externalPhoneResults = if (isPhone) {
+            val matches = try {
+                val normalized = PhoneNormalizer.normalize(trimmed, defaultRegion)
+                externalSqliteSources?.searchEnabledPhone(
+                    PhoneNormalizer.externalLookupKeys(trimmed, normalized),
+                    limit = limit.coerceIn(1, 250)
+                ).orEmpty()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                emptyList()
+            }
+            matches.map { match ->
+                ExternalPhoneSearchResult(
+                    name = match.name,
+                    phone = match.phone,
+                    occurrences = match.occurrences,
+                    sourceName = match.sourceName
+                )
+            }
+        } else {
+            emptyList()
+        }
+
+        val externalNameResults = if (!isPhone) {
+            val matches = try {
+                externalSqliteSources?.searchEnabledName(trimmed, limit = limit.coerceIn(1, 250))
+                    .orEmpty()
+                    // Keep name order significant in external sources too; the SQL query
+                    // supplies indexed prefix candidates, and this score rejects any
+                    // token-reordered candidate before it is presented to the user.
+                    .filter { ArabicNormalizer.computeNameMatchScore(trimmed, it.name) >= MIN_NAME_MATCH_SCORE }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                emptyList()
+            }
+            matches.map { match ->
+                ExternalNameSearchResult(
+                    name = match.name,
+                    phone = match.phone,
+                    sourceName = match.sourceName
+                )
+            }
+        } else {
+            emptyList()
+        }
+
+        val internalResults = try {
+            val internalDao = internalDirectoryDao
+            if (internalDao == null) {
+                emptyList()
+            } else if (isPhone) {
+                val normalized = PhoneNormalizer.normalize(trimmed, defaultRegion)
+                val rawDigits = PhoneNormalizer.extractDigitsQuery(trimmed)
+                val nationalDigits = normalized.nationalDigits.ifBlank {
+                    when {
+                        rawDigits.startsWith("00967") -> rawDigits.removePrefix("00967")
+                        rawDigits.startsWith("967") && rawDigits.length > 3 -> rawDigits.removePrefix("967")
+                        rawDigits.startsWith("0") && rawDigits.length > 1 -> rawDigits.removePrefix("0")
+                        else -> rawDigits
+                    }
+                }
+                internalDao.searchPhonePrefix(
+                    normalizedPhone = normalized.normalizedPhone,
+                    nationalDigits = nationalDigits,
+                    digitsUpperBound = digitPrefixUpperBound(nationalDigits),
+                    limit = limit.coerceIn(1, 500)
+                )
+            } else {
+                val normalizedName = ArabicNormalizer.normalizeAndCondense(trimmed).first
+                val ftsQuery = ArabicNormalizer.buildFtsQuery(normalizedName)
+                if (ftsQuery.isBlank()) {
+                    emptyList()
+                } else {
+                    // FTS token queries are order-insensitive. Re-score candidates against
+                    // the full normalized phrase before showing them, so "حسن محمد" is not
+                    // presented as a direct match for the query "محمد حسن".
+                    (internalDao.searchNameHitsFts(ftsQuery, limit.coerceIn(1, 500)) +
+                        internalDao.searchNameOnlyHitsFts(ftsQuery, limit.coerceIn(1, 500)))
+                        .mapNotNull { hit ->
+                            val score = ArabicNormalizer.computeNameMatchScore(trimmed, hit.rawName)
+                            if (score >= MIN_NAME_MATCH_SCORE) score to hit else null
+                        }
+                        .sortedWith(
+                            compareByDescending<Pair<Double, InternalDirectorySearchHit>> { it.first }
+                                .thenByDescending { it.second.occurrences }
+                                .thenBy { it.second.rawName }
+                        )
+                        .take(limit.coerceIn(1, 500))
+                        .map { it.second }
+                }
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            emptyList()
+        }
+
         val grouped = buildGroupedByPhone(scoredResults)
         val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
         return SearchResponse(
@@ -68,9 +192,17 @@ class SearchEngine(
             isPhoneQuery = isPhone,
             individualResults = scoredResults,
             groupedByPhone = grouped,
-            elapsedMillis = elapsedMs
+            elapsedMillis = elapsedMs,
+            externalPhoneResults = externalPhoneResults,
+            externalNameResults = externalNameResults,
+            internalDirectoryResults = internalResults
         )
     }
+
+    // National digits are ASCII 0-9. A lexicographic upper bound gives SQLite
+    // a sargable range predicate over the existing nationalDigits index.
+    private fun digitPrefixUpperBound(prefix: String): String =
+        if (prefix.isEmpty()) "" else prefix.dropLast(1) + prefix.last().inc()
 
     private suspend fun searchByPhoneQuery(
         query: String,
@@ -86,25 +218,48 @@ class SearchEngine(
             digits.trimStart('0').ifEmpty { digits }
         }
 
-        val rawMatches = directoryDao.searchByPhone(
+        // Prefer indexed exact/prefix lookups. A leading-wildcard contains scan is
+        // intentionally deferred so common caller-ID/search queries do not scan the table.
+        val primaryFastMatches = directoryDao.searchByPhoneFast(
             digits = searchDigits,
-            rawQuery = query,
+            digitsUpperBound = digitPrefixUpperBound(searchDigits),
             e164Query = e164,
             limit = limit
         )
-
-        val extraMatches = if (searchDigits != digits && digits.isNotEmpty()) {
-            directoryDao.searchByPhone(
+        val extraFastMatches = if (searchDigits != digits && digits.isNotEmpty()) {
+            directoryDao.searchByPhoneFast(
                 digits = digits,
-                rawQuery = query,
+                digitsUpperBound = digitPrefixUpperBound(digits),
                 e164Query = e164,
                 limit = limit
             )
         } else {
             emptyList()
         }
+        val fastMatches = primaryFastMatches + extraFastMatches
 
-        val merged = (rawMatches + extraMatches).distinctBy { it.entry.id }
+        // Preserve the previous embedded-digit behavior as a fallback for short/partial queries.
+        val containsMatches = if (!normalized.isValid && fastMatches.size < limit) {
+            val primaryContains = directoryDao.searchByPhoneContains(
+                digits = searchDigits,
+                rawQuery = query,
+                limit = limit
+            )
+            val extraContains = if (searchDigits != digits && digits.isNotEmpty()) {
+                directoryDao.searchByPhoneContains(
+                    digits = digits,
+                    rawQuery = query,
+                    limit = limit
+                )
+            } else {
+                emptyList()
+            }
+            primaryContains + extraContains
+        } else {
+            emptyList()
+        }
+
+        val merged = (fastMatches + containsMatches).distinctBy { it.entry.id }
         return merged.map { item ->
             val e = item.entry
             val score = when {
@@ -135,9 +290,14 @@ class SearchEngine(
         // 1. Fast FTS4 indexed search
         val ftsQuery = ArabicNormalizer.buildFtsQuery(normQuery)
         if (ftsQuery.isNotEmpty()) {
-            runCatching { directoryDao.searchByFts(ftsQuery, limit) }
-                .getOrNull()
-                ?.forEach { candidateMap[it.entry.id] = it }
+            try {
+                directoryDao.searchByFts(ftsQuery, limit)
+                    .forEach { candidateMap[it.entry.id] = it }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                // FTS can be unavailable on a damaged/rebuilding index; continue with indexed LIKE.
+            }
         }
 
         // 2. Indexed normalized / condensed LIKE (handles "عبدالرحمن" <-> "عبد الرحمن")
@@ -208,7 +368,7 @@ class SearchEngine(
                 val firstEntry = entries.first().entry
                 GroupedPhoneResult(
                     normalizedPhone = normPhone,
-                    displayPhone = firstEntry.rawPhone.ifBlank { normPhone },
+                    displayPhone = PhoneNormalizer.cleanForDisplay(firstEntry.rawPhone).ifBlank { normPhone },
                     countryCode = firstEntry.countryCode,
                     primaryName = byNormalizedName.firstOrNull()?.rawName ?: "بدون اسم",
                     namesByFrequency = byNormalizedName,
@@ -217,6 +377,10 @@ class SearchEngine(
                 )
             }
             .sortedByDescending { it.bestScore }
+    }
+
+    private companion object {
+        const val MIN_NAME_MATCH_SCORE = 0.42
     }
 
     suspend fun lookupForCaller(
@@ -242,17 +406,61 @@ class SearchEngine(
             )
         }
 
-        val names = if (normPhone.isNotEmpty() || natDigits.isNotEmpty()) {
+        val localNames = if (normPhone.isNotEmpty() || natDigits.isNotEmpty()) {
             directoryDao.lookupCallerNamesByPhone(normPhone, natDigits)
         } else {
             emptyList()
         }
 
-        val totalEntries = if (normPhone.isNotEmpty() || natDigits.isNotEmpty()) {
-            directoryDao.countMatchingEntriesByPhone(normPhone, natDigits)
+        // External SQLite records are aggregated inside their own indexed source files.
+        // Only exact matches are queried; no source-wide scan or row materialization occurs.
+        val externalMatches = if (normPhone.isNotEmpty() || natDigits.isNotEmpty()) {
+            try {
+                externalSqliteSources?.lookupEnabledExactPhone(
+                    PhoneNormalizer.externalLookupKeys(rawNumber, norm)
+                ).orEmpty()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                emptyList()
+            }
         } else {
-            0
+            emptyList()
         }
+        val externalNames = externalMatches.map { match ->
+            val rawName = match.name.ifBlank { "بدون اسم" }
+            val normalizedName = ArabicNormalizer.normalizeAndCondense(rawName).first.ifBlank { "بدون اسم" }
+            NameFrequency(
+                rawName = rawName,
+                normalizedName = normalizedName,
+                occurrenceCount = match.occurrences.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                sourcesSummary = match.sourceName,
+                categoryName = null
+            )
+        }
+
+        val compactNames = if (normPhone.isNotEmpty() || natDigits.isNotEmpty()) {
+            internalDirectoryDao?.lookupCallerNames(normPhone, natDigits).orEmpty()
+        } else emptyList()
+
+        val names = (localNames + compactNames + externalNames)
+            .groupBy { it.normalizedName to it.rawName.trim() }
+            .map { (_, group) ->
+                val representative = group.maxByOrNull { it.occurrenceCount } ?: group.first()
+                NameFrequency(
+                    rawName = representative.rawName,
+                    normalizedName = representative.normalizedName,
+                    occurrenceCount = group.sumOf { it.occurrenceCount.toLong() }
+                        .coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                    sourcesSummary = group.flatMap { it.sourcesSummary.split("، ") }
+                        .filter { it.isNotBlank() }.distinct().joinToString("، "),
+                    categoryName = group.firstNotNullOfOrNull { it.categoryName }
+                )
+            }
+            .sortedWith(compareByDescending<NameFrequency> { it.occurrenceCount }.thenBy { it.rawName })
+
+        val totalEntries = names.sumOf { it.occurrenceCount.toLong() }
+            .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 
         return CallerLookupResult(
             queriedRawNumber = rawNumber,

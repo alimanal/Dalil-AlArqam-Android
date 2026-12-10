@@ -1,4 +1,5 @@
 package com.example.ui.components
+import androidx.compose.ui.text.input.ImeAction
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -9,9 +10,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -72,6 +77,8 @@ import com.example.data.db.model.DirectoryEntryWithDetails
 import com.example.data.db.model.NameFrequency
 import com.example.security.PinVerificationResult
 import com.example.security.SecurityManager
+import com.example.ui.theme.DaleelElevation
+import com.example.ui.theme.DaleelSpacing
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -109,7 +116,9 @@ fun FirstRunSecuritySetupScreen(
     var acknowledgedSavedOutside by remember { mutableStateOf(false) }
 
     Surface(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing),
         color = MaterialTheme.colorScheme.background
     ) {
         Box(
@@ -152,7 +161,7 @@ fun FirstRunSecuritySetupScreen(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "تُشفَّر قاعدة البيانات محلياً عبر SQLCipher و Android Keystore دون اتصال بالإنترنت. أنشئ رمز المالك (6 أرقام على الأقل) لحماية الإعدادات والاستيراد والنسخ الاحتياطي.",
+                    text = "تُشفَّر قاعدة البيانات محلياً عبر SQLCipher و Android Keystore دون اتصال بالإنترنت. أنشئ رمز المالك (4 أرقام) لحماية الإعدادات والاستيراد والنسخ الاحتياطي.",
                     style = MaterialTheme.typography.bodyMedium,
                     textAlign = TextAlign.Center,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -170,9 +179,9 @@ fun FirstRunSecuritySetupScreen(
                             OutlinedTextField(
                                 value = pin,
                                 onValueChange = { if (it.all(Char::isDigit)) pin = it },
-                                label = { Text("رمز المالك (6 أرقام على الأقل)") },
+                                label = { Text("رمز المالك (4 أرقام)") },
                                 singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
                                 visualTransformation = if (showPin) VisualTransformation.None else PasswordVisualTransformation(),
                                 trailingIcon = {
                                     IconButton(onClick = { showPin = !showPin }) {
@@ -182,6 +191,7 @@ fun FirstRunSecuritySetupScreen(
                                         )
                                     }
                                 },
+                                keyboardActions = rememberKeyboardDismissActions(),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("setup_pin_input")
@@ -192,8 +202,9 @@ fun FirstRunSecuritySetupScreen(
                                 onValueChange = { if (it.all(Char::isDigit)) confirmPin = it },
                                 label = { Text("تأكيد رمز المالك") },
                                 singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
                                 visualTransformation = if (showPin) VisualTransformation.None else PasswordVisualTransformation(),
+                                keyboardActions = rememberKeyboardDismissActions(),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("setup_confirm_pin_input")
@@ -345,7 +356,10 @@ fun ManualLockScreen(
             contentAlignment = Alignment.Center
         ) {
             Column(
-                modifier = Modifier.widthIn(max = 460.dp),
+                modifier = Modifier
+                    .widthIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState())
+                    .imePadding(),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -372,8 +386,9 @@ fun ManualLockScreen(
                         onValueChange = { if (it.all(Char::isDigit)) pin = it },
                         label = { Text("رمز المالك") },
                         singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
                         visualTransformation = PasswordVisualTransformation(),
+                        keyboardActions = rememberKeyboardDismissActions(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("manual_lock_pin_input")
@@ -415,15 +430,18 @@ fun ManualLockScreen(
                         onValueChange = { recKey = it },
                         label = { Text("مفتاح الاسترداد") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = rememberKeyboardDismissActions(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = newPin,
                         onValueChange = { if (it.all(Char::isDigit)) newPin = it },
-                        label = { Text("رمز مالك جديد (6+ أرقام)") },
+                        label = { Text("رمز مالك جديد (4 أرقام)") },
                         singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
                         visualTransformation = PasswordVisualTransformation(),
+                        keyboardActions = rememberKeyboardDismissActions(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     errorMsg?.let {
@@ -432,7 +450,7 @@ fun ManualLockScreen(
                     Button(
                         onClick = {
                             if (newPin.length < SecurityManager.MIN_PIN_LENGTH) {
-                                errorMsg = "الرمز الجديد يجب أن يكون 6 أرقام على الأقل"
+                                errorMsg = "الرمز الجديد يجب أن يكون 4 أرقام"
                             } else if (onResetPinWithRecovery(recKey, newPin)) {
                                 errorMsg = null
                                 showRecoveryReset = false
@@ -474,10 +492,11 @@ fun PinGateDialog(
                 OutlinedTextField(
                     value = pin,
                     onValueChange = { if (it.all(Char::isDigit)) pin = it },
-                    label = { Text("رمز المالك (6+ أرقام)") },
+                    label = { Text("رمز المالك (4 أرقام)") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
                     visualTransformation = PasswordVisualTransformation(),
+                    keyboardActions = rememberKeyboardDismissActions(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("pin_gate_input")
@@ -524,7 +543,8 @@ fun PhoneDetailsBottomSheet(
     names: List<NameFrequency>,
     entries: List<DirectoryEntryWithDetails>,
     onDismiss: () -> Unit,
-    onEditEntry: (DirectoryEntryEntity) -> Unit
+    onEditEntry: (DirectoryEntryEntity) -> Unit,
+    canEdit: Boolean = true
 ) {
     val first = entries.firstOrNull()
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -548,11 +568,6 @@ fun PhoneDetailsBottomSheet(
             }
 
             HorizontalDivider()
-            Text(
-                text = "الأسماء المرتبطة بالرقم (مرتبة حسب التكرار):",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
-            )
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -629,8 +644,10 @@ fun PhoneDetailsBottomSheet(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            TextButton(onClick = { onEditEntry(item.entry) }) {
-                                Text("تعديل")
+                            if (canEdit) {
+                                TextButton(onClick = { onEditEntry(item.entry) }) {
+                                    Text("تعديل")
+                                }
                             }
                         }
                     }
@@ -676,6 +693,8 @@ fun EntryEditorDialog(
                     onValueChange = { name = it },
                     label = { Text("الاسم") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = rememberKeyboardDismissActions(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -683,7 +702,8 @@ fun EntryEditorDialog(
                     onValueChange = { phone = it },
                     label = { Text("رقم الهاتف (اختياري للسجلات بدون رقم)") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Done),
+                    keyboardActions = rememberKeyboardDismissActions(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 ExposedDropdownMenuBox(
@@ -696,6 +716,8 @@ fun EntryEditorDialog(
                         readOnly = true,
                         label = { Text("التصنيف") },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = rememberKeyboardDismissActions(),
                         modifier = Modifier
                             .menuAnchor()
                             .fillMaxWidth()
@@ -753,12 +775,13 @@ fun StatMetricCard(
         onClick = { onClick?.invoke() },
         enabled = onClick != null,
         modifier = modifier,
+        shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = DaleelElevation.subtle)
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(DaleelSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -769,11 +792,11 @@ fun StatMetricCard(
                     imageVector = icon,
                     contentDescription = null,
                     tint = accentColor,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(24.dp)
                 )
                 Text(
                     text = value,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                     color = accentColor
                 )
@@ -797,14 +820,16 @@ fun EmptyStateCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+        shape = MaterialTheme.shapes.extraLarge,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = DaleelElevation.flat)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(24.dp),
+                .padding(DaleelSpacing.xl),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
         ) {
             Icon(
                 imageVector = icon,

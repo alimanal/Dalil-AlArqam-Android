@@ -1,0 +1,56 @@
+package com.example.security
+
+import android.content.Context
+import java.util.UUID
+
+data class BackupExportDiagnostic(
+    val workId: UUID, val state: String, val stage: String,
+    val done: Long, val total: Long, val error: String?,
+    val errorClass: String?, val updatedAt: Long
+)
+
+/** Durable, non-secret journal. WorkManager progress alone can be lost on abrupt OS stops. */
+class BackupExportDiagnostics(context: Context) {
+    private val preferences = context.applicationContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+
+    @Synchronized
+    fun record(workId: UUID, state: String, stage: String, done: Long = 0L, total: Long = 0L, error: String? = null, errorClass: String? = null): Boolean =
+        preferences.edit()
+            .putString(KEY_WORK_ID, workId.toString())
+            .putString(KEY_STATE, state)
+            .putString(KEY_STAGE, stage.take(500))
+            .putLong(KEY_DONE, done.coerceAtLeast(0L))
+            .putLong(KEY_TOTAL, total.coerceAtLeast(0L))
+            .putString(KEY_ERROR, error?.take(1_500))
+            .putString(KEY_ERROR_CLASS, errorClass?.take(250))
+            .putLong(KEY_UPDATED_AT, System.currentTimeMillis())
+            .commit()
+
+    @Synchronized
+    fun latestWorkId(): UUID? = preferences.getString(KEY_WORK_ID, null)?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+
+    @Synchronized
+    fun read(workId: UUID): BackupExportDiagnostic? {
+        if (preferences.getString(KEY_WORK_ID, null) != workId.toString()) return null
+        return BackupExportDiagnostic(
+            workId,
+            preferences.getString(KEY_STATE, "UNKNOWN") ?: "UNKNOWN",
+            preferences.getString(KEY_STAGE, "لم تسجل مرحلة تنفيذ") ?: "لم تسجل مرحلة تنفيذ",
+            preferences.getLong(KEY_DONE, 0L), preferences.getLong(KEY_TOTAL, 0L),
+            preferences.getString(KEY_ERROR, null), preferences.getString(KEY_ERROR_CLASS, null),
+            preferences.getLong(KEY_UPDATED_AT, 0L)
+        )
+    }
+
+    companion object {
+        private const val PREFERENCES = "backup_export_diagnostics_v1"
+        private const val KEY_WORK_ID = "work_id"
+        private const val KEY_STATE = "state"
+        private const val KEY_STAGE = "stage"
+        private const val KEY_DONE = "done"
+        private const val KEY_TOTAL = "total"
+        private const val KEY_ERROR = "error"
+        private const val KEY_ERROR_CLASS = "error_class"
+        private const val KEY_UPDATED_AT = "updated_at"
+    }
+}

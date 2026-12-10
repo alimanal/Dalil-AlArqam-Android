@@ -29,6 +29,18 @@ interface ImportSourceDao {
     @Query("SELECT * FROM import_sources WHERE fileUriHash = :uriHash OR fileName = :fileName ORDER BY importedAt DESC LIMIT 1")
     suspend fun findMatchingSource(uriHash: String, fileName: String): ImportSourceEntity?
 
+    /** Match the exact logical file contents, never its display name. */
+    @Query("SELECT * FROM import_sources WHERE contentHash = :contentHash ORDER BY importedAt DESC LIMIT 1")
+    suspend fun findByContentHash(contentHash: String): ImportSourceEntity?
+
+    /** Return the completed SQLite import committed by this exact WorkManager request. */
+    @Query("SELECT * FROM import_sources WHERE importTaskId = :taskId LIMIT 1")
+    suspend fun findByImportTaskId(taskId: String): ImportSourceEntity?
+
+    /** Supports sources created by old builds that stored raw bytes in contentHash. */
+    @Query("SELECT * FROM import_sources WHERE fileUriHash = :uriHash AND contentHash = :legacyHash ORDER BY importedAt DESC LIMIT 1")
+    suspend fun findByLegacyUriAndContentHash(uriHash: String, legacyHash: String): ImportSourceEntity?
+
     @Query("DELETE FROM import_sources WHERE id = :id")
     suspend fun deleteById(id: Long)
 

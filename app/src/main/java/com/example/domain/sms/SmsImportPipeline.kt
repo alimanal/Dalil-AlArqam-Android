@@ -1,0 +1,337 @@
+package com.example.domain.sms
+
+import com.example.data.db.entity.SmsMessageEntity
+import com.example.domain.importer.PhoneCellValueExtractor
+import com.example.domain.normalization.ArabicNormalizer
+import com.example.domain.normalization.PhoneNormalizer
+import java.text.ParsePosition
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
+
+data class SmsColumnMapping(
+    val senderColumn: Int? = null,
+    val receiverColumn: Int? = null,
+    val bodyColumn: Int,
+    val dateColumn: Int,
+    val timeColumn: Int? = null,
+    val peerPhoneColumn: Int? = null,
+    val directionColumn: Int? = null,
+    val peerNameColumn: Int? = null,
+    val ownerPhone: String? = null,
+    val receivedTimestampColumn: Int? = null,
+    val sentTimestampColumn: Int? = null,
+    val ownerPhoneRequired: Boolean = false
+) {
+    init {
+        val direct = senderColumn != null && receiverColumn != null
+        val handsetDump = peerPhoneColumn != null && directionColumn != null
+        require(direct || handsetDump) { "حدد طرفي الرسالة أو رقم الطرف الآخر والاتجاه ورقم صاحب الهاتف." }
+        require(listOfNotNull(senderColumn, receiverColumn, bodyColumn, dateColumn, timeColumn, peerPhoneColumn, directionColumn, peerNameColumn, receivedTimestampColumn, sentTimestampColumn).all { it >= 0 })
+    }
+}
+
+data class SmsRawSpreadsheetRow(
+    val sheetName: String,
+    val rowNumber: Long,
+    val cells: List<String>
+)
+
+data class SmsRowImportResult(
+    val message: SmsMessageEntity?,
+    val excluded: Boolean,
+    val needsReview: Boolean,
+    val reason: String?,
+    val error: String? = null
+)
+
+/**
+ * Converts mapped spreadsheet rows into archive messages. It never deduplicates rows:
+ * identical messages on different source rows remain distinct archive records.
+ */
+object SmsImportPipeline {
+
+    fun mapRow(
+        row: SmsRawSpreadsheetRow,
+        mapping: SmsColumnMapping,
+        archiveId: Long,
+        sourceFileId: Long,
+        importedAt: Long = System.currentTimeMillis(),
+        timeZone: TimeZone = TimeZone.getDefault(),
+        filterSettings: SmsImportFilter.Settings = SmsImportFilter.Settings()
+    ): SmsRowImportResult {
+        fun cell(index: Int): String = row.cells.getOrNull(index)?.trim().orEmpty()
+
+        val body = cleanMessageBody(cell(mapping.bodyColumn))
+        if (body.isBlank()) return SmsRowImportResult(null, false, false, null, "نص الرسالة فارغ.")
+        fun extractOnePhone(raw: String): String? =
+            PhoneCellValueExtractor.extractDistinctValid(raw, "YE").singleOrNull()
+        val ownerRaw = mapping.ownerPhone.orEmpty().trim()
+        fun resolveEndpoint(raw: String): String {
+            if (isOwnerMarker(raw)) return ownerRaw
+            return extractOnePhone(raw) ?: raw.trim()
+        }
+        fun directionKind(raw: String): String? {
+            val normalized = ArabicNormalizer.normalize(raw).lowercase(Locale.ROOT)
+                .replace(Regex("[\\s_\\-]+"), "")
+            return when (normalized) {
+                "inbox", "incoming", "received", "receive", "in", "وارد", "واردة", "وارده", "استلام" -> "IN"
+                "sent", "outbox", "outgoing", "send", "out", "صادر", "صادرة", "صادره", "ارسال" -> "OUT"
+                else -> null
+            }
+        }
+
+        val sender: String
+        val receiver: String
+        if (mapping.peerPhoneColumn != null && mapping.directionColumn != null) {
+            val peerCell = cell(mapping.peerPhoneColumn)
+            // Keep non-phone sender labels temporarily: the shared filter will reject them
+            // as non-personal endpoints without inventing a numeric identity.
+            val peerRaw = extractOnePhone(peerCell) ?: peerCell
+            val owner = PhoneNormalizer.normalize(ownerRaw, "YE")
+            if (!owner.isValid) {
+                return SmsRowImportResult(
+                    null, false, false, "INVALID_HANDSET_PHONE",
+                    "رقم صاحب الهاتف غير صالح. أدرج رمز الدولة للأرقام الدولية."
+                )
+            }
+            when (directionKind(cell(mapping.directionColumn))) {
+                "IN" -> { sender = peerRaw; receiver = ownerRaw }
+                "OUT" -> { sender = ownerRaw; receiver = peerRaw }
+                else -> return SmsRowImportResult(null, false, false, "UNKNOWN_MESSAGE_DIRECTION", "قيمة اتجاه الرسالة غير معروفة؛ لم يتم تخمين اتجاهها.")
+            }
+        } else {
+            val senderCell = mapping.senderColumn?.let(::cell).orEmpty()
+            val receiverCell = mapping.receiverColumn?.let(::cell).orEmpty()
+            // Preserve service IDs until the filter has had a chance to exclude carrier messages.
+            var resolvedSender = resolveEndpoint(senderCell)
+            var resolvedReceiver = resolveEndpoint(receiverCell)
+            val owner = PhoneNormalizer.normalize(ownerRaw, "YE")
+            val direction = mapping.directionColumn?.let { directionKind(cell(it)) }
+            if (owner.isValid) {
+                // Incoming records omit the handset from the receiver column; outgoing
+                // records omit it from the sender column.
+                val senderMissing = senderCell.isBlank() || isOwnerMarker(senderCell)
+                val receiverMissing = receiverCell.isBlank() || isOwnerMarker(receiverCell)
+                // A single omitted endpoint identifies the handset side more reliably than a stale direction field.
+                when {
+                    senderMissing && !receiverMissing -> resolvedSender = ownerRaw
+                    receiverMissing && !senderMissing -> resolvedReceiver = ownerRaw
+                    else -> {
+                        if (resolvedReceiver.isBlank() && direction == "IN") resolvedReceiver = ownerRaw
+                        if (resolvedSender.isBlank() && direction == "OUT") resolvedSender = ownerRaw
+                    }
+                }
+            }
+            sender = resolvedSender
+            receiver = resolvedReceiver
+        }
+        if (sender.isBlank() || receiver.isBlank()) return SmsRowImportResult(null, false, false, null, "رقم المرسل أو المستقبل فارغ.")
+        val decision = SmsImportFilter.classify(SmsImportFilter.Message(sender, receiver, body), filterSettings)
+        if (!decision.shouldImport) return SmsRowImportResult(null, true, false, decision.reason.name)
+        val senderPhone = PhoneNormalizer.normalize(sender, "YE")
+        val receiverPhone = PhoneNormalizer.normalize(receiver, "YE")
+        if (!senderPhone.isValid || !receiverPhone.isValid) {
+            return SmsRowImportResult(
+                null, false, decision.decision == SmsImportFilter.Decision.REVIEW,
+                decision.reason.name,
+                "تعذر التحقق من رقم المرسل أو المستقبل. للأرقام الدولية أدرج رمز الدولة مثل +966 أو +971."
+            )
+        }
+
+        val internationalCountries = listOf(senderPhone, receiverPhone)
+            .filter { it.isInternational }
+            .map { it.countryName }
+            .filter(String::isNotBlank)
+            .distinct()
+        val storedDecisionReason = buildString {
+            append(decision.reason.name)
+            if (internationalCountries.isNotEmpty()) {
+                append(" • الدولة: ")
+                append(internationalCountries.joinToString("، "))
+            }
+        }
+
+        var timestampNeedsReview = false
+        val receivedColumn = mapping.receivedTimestampColumn
+        val sentColumn = mapping.sentTimestampColumn
+        val selectedDateValue = if (receivedColumn != null && sentColumn != null) {
+            val owner = PhoneNormalizer.normalize(ownerRaw, "YE")
+            val senderNormalized = PhoneNormalizer.normalize(sender, "YE")
+            val receiverNormalized = PhoneNormalizer.normalize(receiver, "YE")
+            when {
+                owner.isValid && senderNormalized.isValid && senderNormalized.normalizedPhone == owner.normalizedPhone -> cell(sentColumn)
+                owner.isValid && receiverNormalized.isValid && receiverNormalized.normalizedPhone == owner.normalizedPhone -> cell(receivedColumn)
+                else -> {
+                    timestampNeedsReview = true
+                    cell(receivedColumn)
+                }
+            }
+        } else cell(mapping.dateColumn)
+        val timestamp = parseTimestamp(
+            dateValue = selectedDateValue,
+            timeValue = mapping.timeColumn?.let(::cell).orEmpty(),
+            timeZone = timeZone
+        ) ?: return SmsRowImportResult(
+            null,
+            false,
+            decision.decision == SmsImportFilter.Decision.REVIEW || timestampNeedsReview,
+            decision.reason.name,
+            "صيغة التاريخ أو الوقت غير مفهومة."
+        )
+
+        return SmsRowImportResult(
+            message = SmsMessageEntity(
+                archiveId = archiveId,
+                sourceFileId = sourceFileId,
+                sheetName = row.sheetName,
+                rowNumber = row.rowNumber,
+                senderRaw = sender,
+                receiverRaw = receiver,
+                senderNormalized = senderPhone.normalizedPhone,
+                receiverNormalized = receiverPhone.normalizedPhone,
+                body = body,
+                timestampMs = timestamp,
+                importDecision = decision.decision.name,
+                decisionReason = storedDecisionReason,
+                importedAt = importedAt
+            ),
+            excluded = false,
+            needsReview = decision.decision == SmsImportFilter.Decision.REVIEW || timestampNeedsReview,
+            reason = decision.reason.name
+        )
+    }
+
+    fun parseTimestamp(
+        dateValue: String,
+        timeValue: String = "",
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): Long? {
+        val effectiveTimeZone = explicitUtcOffsetTimeZone(dateValue)
+            ?: explicitUtcOffsetTimeZone(timeValue)
+            ?: timeZone
+        val offsetSuffix = Regex("""\s*\(UTC[+-]\d{1,2}(?::?\d{2})?\)\s*$""", RegexOption.IGNORE_CASE)
+        var date = ArabicNormalizer.normalizeDigitsToAscii(dateValue.trim())
+        date = date.replace(offsetSuffix, "").trim()
+        if (date.isEmpty()) return null
+        // SMS Backup: "الأحد ٣١/١٠/٢٠٢١ at ٠٩:٥٩:٣٥ ص".
+        date = date.replace(Regex("""^\s*[\p{L}]+\s+"""), "")
+        date = date.replace(Regex("""\s+at\s+""", RegexOption.IGNORE_CASE), " ").trim()
+        date = normalizeArabicTime(date)
+        val time = normalizeArabicTime(
+            ArabicNormalizer.normalizeDigitsToAscii(timeValue.trim().replace(offsetSuffix, "").trim())
+        )
+
+        // Excel's 1900 date system stores dates as day fractions. The 1899-12-30
+        // epoch accounts for Excel's historical leap-year compatibility behavior.
+        val serial = date.toDoubleOrNull()
+        if (serial != null && serial in 1.0..2_958_465.0) {
+            val excelUtcMillis = ((serial - 25_569.0) * MILLIS_PER_DAY).toLong()
+            // Excel serials have no zone. Interpret them in the export/device zone so
+            // their wall-clock time matches the textual timestamps in the same workbook.
+            val millis = excelUtcMillis - effectiveTimeZone.getOffset(excelUtcMillis)
+            val embeddedTime = serial % 1.0
+            // A serial with a fractional day already contains its time. Several export
+            // templates label a second full date-time string as the adjacent "time" field.
+            if (embeddedTime > 0.0000001) return millis
+            if (time.isBlank()) return millis
+            parseCompleteDateTime(time, effectiveTimeZone)?.let { return it }
+            val explicitTime = parseTimeFraction(time) ?: return null
+            return millis + explicitTime
+        }
+
+        val combined = if (time.isBlank()) date else "$date $time"
+        val patterns = if (time.isBlank()) DATE_ONLY_OR_TIME_PATTERNS else DATE_AND_TIME_PATTERNS
+        for (pattern in patterns) {
+            val formatter = SimpleDateFormat(pattern, Locale.US).apply {
+                isLenient = false
+                this.timeZone = effectiveTimeZone
+            }
+            val position = ParsePosition(0)
+            val parsed = formatter.parse(combined, position)
+            if (parsed != null && position.index == combined.length) return parsed.time
+        }
+        return null
+    }
+
+    private fun normalizeArabicTime(value: String): String =
+        value.replace("صباحا", "AM").replace("صباحًا", "AM")
+            .replace("مساء", "PM").replace("مساءً", "PM")
+            .replace("ص", "AM").replace("م", "PM").trim()
+
+    private fun explicitUtcOffsetTimeZone(value: String): TimeZone? {
+        val match = Regex("""\(UTC([+-])(\d{1,2})(?::?(\d{2}))?\)""", RegexOption.IGNORE_CASE)
+            .find(value) ?: return null
+        val hours = match.groupValues[2].toIntOrNull() ?: return null
+        val minutes = match.groupValues[3].takeIf(String::isNotBlank)?.toIntOrNull() ?: 0
+        if (hours > 14 || minutes > 59) return null
+        val sign = match.groupValues[1]
+        val zoneId = "GMT$sign${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}"
+        return TimeZone.getTimeZone(zoneId)
+    }
+
+    private fun parseCompleteDateTime(value: String, timeZone: TimeZone): Long? {
+        val cleaned = ArabicNormalizer.normalizeDigitsToAscii(value.trim())
+            .replace(Regex("""\s*\(UTC[+-]\d{1,2}(?::?\d{2})?\)\s*$""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s+at\s+""", RegexOption.IGNORE_CASE), " ")
+        val normalized = normalizeArabicTime(cleaned)
+        for (pattern in DATE_AND_TIME_PATTERNS + DATE_ONLY_OR_TIME_PATTERNS) {
+            val formatter = SimpleDateFormat(pattern, Locale.US).apply {
+                isLenient = false
+                this.timeZone = timeZone
+            }
+            val position = ParsePosition(0)
+            val parsed = formatter.parse(normalized, position)
+            if (parsed != null && position.index == normalized.length) return parsed.time
+        }
+        return null
+    }
+
+    private fun cleanMessageBody(value: String): String = value
+        .replace("_x000d_", "\n", ignoreCase = true)
+        .replace("&#0;", "")
+        .replace("\u0000", "")
+        .trim()
+
+    private fun isOwnerMarker(value: String): Boolean {
+        val normalized = ArabicNormalizer.normalize(value).lowercase(Locale.ROOT)
+        return normalized.contains("المالك") || normalized.contains("owner")
+    }
+
+    private fun parseTimeFraction(value: String): Long? {
+        if (value.isBlank()) return 0L
+        val formats = listOf("H:mm:ss", "H:mm", "h:mm:ss a", "hh:mm:ss a", "h:mm a", "hh:mm a")
+        for (pattern in formats) {
+            val formatter = SimpleDateFormat(pattern, Locale.US).apply { isLenient = false }
+            val position = ParsePosition(0)
+            val parsed = formatter.parse(value, position)
+            if (parsed != null && position.index == value.length) {
+                val calendar = java.util.Calendar.getInstance().apply { time = parsed }
+                return ((calendar.get(java.util.Calendar.HOUR_OF_DAY) * 3600L +
+                    calendar.get(java.util.Calendar.MINUTE) * 60L +
+                    calendar.get(java.util.Calendar.SECOND)) * 1000L)
+            }
+        }
+        return null
+    }
+
+    private val DATE_ONLY_OR_TIME_PATTERNS = listOf(
+        "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy/MM/dd HH:mm:ss", "yyyy/MM/dd HH:mm",
+        "dd/MM/yyyy HH:mm:ss", "dd/MM/yyyy HH:mm", "d/M/yyyy H:mm", "dd-MM-yyyy HH:mm:ss",
+        "dd-MM-yyyy HH:mm", "MM/dd/yyyy HH:mm:ss", "MM/dd/yyyy HH:mm",
+        "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss.SSS",
+        "dd/MM/yyyy h:mm:ss a", "d/M/yyyy h:mm:ss a", "MM/dd/yyyy h:mm:ss a",
+        "dd/MM/yyyy h:mm:ss a", "d/M/yyyy h:mm:ss a", "MM/dd/yyyy h:mm:ss a",
+        "yyyy-MM-dd", "yyyy/MM/dd", "dd/MM/yyyy", "d/M/yyyy", "dd-MM-yyyy", "MM/dd/yyyy"
+    )
+
+    private val DATE_AND_TIME_PATTERNS = listOf(
+        "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy/MM/dd HH:mm:ss", "yyyy/MM/dd HH:mm",
+        "dd/MM/yyyy HH:mm:ss", "dd/MM/yyyy HH:mm", "d/M/yyyy H:mm", "dd-MM-yyyy HH:mm:ss",
+        "dd-MM-yyyy HH:mm", "MM/dd/yyyy HH:mm:ss", "MM/dd/yyyy HH:mm",
+        "dd/MM/yyyy h:mm:ss a", "d/M/yyyy h:mm:ss a", "MM/dd/yyyy h:mm:ss a", "yyyy-MM-dd h:mm:ss a",
+        "dd/MM/yyyy h:mm a", "MM/dd/yyyy h:mm a", "yyyy-MM-dd h:mm a"
+    )
+
+    private const val MILLIS_PER_DAY = 86_400_000.0
+}

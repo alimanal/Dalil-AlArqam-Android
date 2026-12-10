@@ -10,6 +10,7 @@ object ArabicNormalizer {
     private val TATWEEL_REGEX = Regex("\u0640")
     private val MULTI_SPACE_REGEX = Regex("\\s+")
     private val NON_ALPHANUM_ARABIC_REGEX = Regex("[^\\p{L}\\p{N}\\s]")
+    private const val ORDER_CONFLICT_PENALTY = 0.35
 
     fun normalizeDigitsToAscii(input: String): String {
         if (input.isEmpty()) return ""
@@ -64,6 +65,13 @@ object ArabicNormalizer {
         return tokens.joinToString(" ") { "$it*" }
     }
 
+    /** Normalizes both names and computes an order-aware phrase match score. */
+    fun computeNameMatchScore(query: String, candidate: String): Double {
+        val (queryNorm, queryCondensed) = normalizeAndCondense(query)
+        val (targetNorm, targetCondensed) = normalizeAndCondense(candidate)
+        return computeSimilarity(queryNorm, queryCondensed, targetNorm, targetCondensed)
+    }
+
     fun computeSimilarity(
         queryNorm: String,
         queryCondensed: String,
@@ -94,13 +102,65 @@ object ArabicNormalizer {
                 matchedTokens += bestTokenMatch
             }
         }
-        val tokenScore = if (qTokens.isNotEmpty()) (matchedTokens / qTokens.size) * 0.78 else 0.0
+        // Token-set similarity alone treats reordered names as good candidates.
+        // Penalize candidates where most query words exist but cannot be matched in order.
+        val orderedCount = orderedTokenMatchCount(qTokens, tTokens)
+        val orderedCoverage = if (qTokens.isEmpty()) 0.0
+            else orderedCount.toDouble() / qTokens.size.toDouble()
+        val matchedCoverage = if (qTokens.isEmpty()) 0.0
+            else matchedTokens / qTokens.size.toDouble()
+        val orderConflict = qTokens.size >= 2 &&
+            matchedCoverage >= 0.75 &&
+            orderedCoverage + 0.05 < matchedCoverage
+        val orderPenalty = if (orderConflict) ORDER_CONFLICT_PENALTY else 1.0
+
+        val tokenScore = if (qTokens.isNotEmpty()) {
+            (matchedTokens / qTokens.size) * 0.78 * orderedCoverage * orderPenalty
+        } else 0.0
         val wholeLevenshtein = max(
             levenshteinSimilarity(queryNorm, targetNorm),
             levenshteinSimilarity(queryCondensed, targetCondensed)
-        ) * 0.75
+        ) * 0.75 * orderPenalty
 
         return max(tokenScore, wholeLevenshtein)
+    }
+
+    /** Longest common subsequence count used to compare word order. */
+    private fun orderedTokenMatchCount(queryTokens: List<String>, targetTokens: List<String>): Int {
+        if (queryTokens.isEmpty()) return 0
+        val dp = Array(queryTokens.size + 1) { IntArray(targetTokens.size + 1) }
+        for (i in 1..queryTokens.size) {
+            for (j in 1..targetTokens.size) {
+                val q = queryTokens[i - 1]
+                val t = targetTokens[j - 1]
+                val matches = q == t || (q.length >= 3 && t.startsWith(q))
+                dp[i][j] = if (matches) dp[i - 1][j - 1] + 1
+                else max(dp[i - 1][j], dp[i][j - 1])
+            }
+        }
+        return dp[queryTokens.size][targetTokens.size]
+    }
+
+    /**
+     * Character trigrams with boundary markers for bounded fuzzy-token candidate generation.
+     * Tokens shorter than three characters deliberately produce no fuzzy keys.
+     */
+    fun characterTrigrams(token: String): Set<String> {
+        if (token.length < 3) return emptySet()
+        val padded = "^$token$"
+        return (0..padded.length - 3).mapTo(linkedSetOf()) { index ->
+            padded.substring(index, index + 3)
+        }
+    }
+
+    /** Jaccard overlap used to rank a small trigram-derived token candidate set. */
+    fun trigramSimilarity(a: String, b: String): Double {
+        val left = characterTrigrams(a)
+        val right = characterTrigrams(b)
+        if (left.isEmpty() || right.isEmpty()) return 0.0
+        val intersection = left.count { it in right }
+        val union = left.size + right.size - intersection
+        return if (union == 0) 0.0 else intersection.toDouble() / union.toDouble()
     }
 
     fun levenshteinSimilarity(a: String, b: String): Double {

@@ -3,6 +3,7 @@ package com.example.domain.normalization
 import com.google.i18n.phonenumbers.NumberParseException
 import com.google.i18n.phonenumbers.PhoneNumberUtil
 import com.google.i18n.phonenumbers.Phonenumber
+import java.util.Locale
 
 enum class PhoneValidationStatus(val arabicLabel: String) {
     VALID("صالح"),
@@ -22,19 +23,21 @@ data class NormalizedPhoneResult(
     val isInternational: Boolean,
     val isValid: Boolean,
     val hasPhone: Boolean,
-    val validationStatus: PhoneValidationStatus
+    val validationStatus: PhoneValidationStatus,
+    /** Arabic display name for the resolved numbering region, e.g. المملكة العربية السعودية. */
+    val countryName: String = ""
 )
 
 object PhoneNormalizer {
 
     private val phoneUtil: PhoneNumberUtil by lazy { PhoneNumberUtil.getInstance() }
-    private val YEMEN_MOBILE_PREFIXES = setOf("70", "71", "73", "77", "78", "79")
+    private val YEMEN_MOBILE_PREFIXES = setOf("70", "71", "72", "73", "77", "78")
     private val YEMEN_LANDLINE_PREFIXES = setOf("01", "02", "03", "04", "05", "06", "07")
-    private val STRIP_FORMATTING_REGEX = Regex("[\\s\\-().\\u200E\\u200F\\u202A-\\u202E]")
+    private val STRIP_FORMATTING_REGEX = Regex("[\\s\\p{Z}\\-‐‑‒–—―()./\\u200E\\u200F\\u202A-\\u202E]")
 
     fun normalize(rawInput: String, defaultRegion: String = "YE"): NormalizedPhoneResult {
-        val raw = rawInput.trim()
-        if (raw.isEmpty()) {
+        val original = rawInput.trim()
+        if (original.isEmpty()) {
             return NormalizedPhoneResult(
                 rawPhone = "",
                 normalizedPhone = "",
@@ -48,9 +51,23 @@ object PhoneNormalizer {
             )
         }
 
-        val ascii = ArabicNormalizer.normalizeDigitsToAscii(raw)
+        val ascii = ArabicNormalizer.normalizeDigitsToAscii(original)
+        // Keep the source representation for auditability; parse a separate formatting-free copy.
+        val raw = original
         val cleaned = STRIP_FORMATTING_REGEX.replace(ascii, "")
-
+        if (cleaned.isBlank() || cleaned == "+") {
+            return NormalizedPhoneResult(
+                rawPhone = "",
+                normalizedPhone = "",
+                nationalDigits = "",
+                countryCode = "",
+                isYemeni = false,
+                isInternational = false,
+                isValid = false,
+                hasPhone = false,
+                validationStatus = PhoneValidationStatus.MISSING
+            )
+        }
         // Reject strings with unexpected letters (except leading + or standard extension markers if not pure phone)
         val hasLetters = cleaned.any { it.isLetter() }
         if (hasLetters) {
@@ -68,6 +85,12 @@ object PhoneNormalizer {
         if (digitsOnly.toSet().size == 1 && digitsOnly.length >= 6) {
             return invalidResult(raw, PhoneValidationStatus.INVALID_NUMBER)
         }
+
+        // Most imported Yemeni records use these local or +967 patterns. Validate them
+        // with the existing strict rules before invoking libphonenumber's general parser.
+        // This keeps phone formatting and validation identical while avoiding a heavy parse
+        // for the common case in large Yemeni address books.
+        evaluateYemeniFallback(raw, digitsOnly, defaultRegion)?.let { return it }
 
         val candidateForParse = prepareCandidate(cleaned, digitsOnly, defaultRegion)
 
@@ -89,7 +112,8 @@ object PhoneNormalizer {
                     isInternational = !isYe,
                     isValid = true,
                     hasPhone = true,
-                    validationStatus = PhoneValidationStatus.VALID
+                    validationStatus = PhoneValidationStatus.VALID,
+                    countryName = countryDisplayName(region)
                 )
             } else {
                 // Check strict Yemeni fallback only when number matches exact official Yemeni structure
@@ -107,24 +131,42 @@ object PhoneNormalizer {
         digitsOnly: String,
         defaultRegion: String
     ): String {
-        return when {
-            cleaned.startsWith("+") -> cleaned
-            cleaned.startsWith("00") && digitsOnly.length >= 9 -> "+" + digitsOnly.substring(2)
-            // Explicit Yemen country code without + (e.g. 967777123456)
-            digitsOnly.startsWith("967") && digitsOnly.length in 11..12 -> "+$digitsOnly"
-            // Common Saudi/Gulf country codes without + when full international length
-            digitsOnly.startsWith("966") && digitsOnly.length == 12 -> "+$digitsOnly"
-            digitsOnly.startsWith("971") && digitsOnly.length == 12 -> "+$digitsOnly"
-            digitsOnly.startsWith("968") && digitsOnly.length == 11 -> "+$digitsOnly"
-            digitsOnly.startsWith("974") && digitsOnly.length == 11 -> "+$digitsOnly"
-            digitsOnly.startsWith("965") && digitsOnly.length == 11 -> "+$digitsOnly"
-            digitsOnly.startsWith("973") && digitsOnly.length == 11 -> "+$digitsOnly"
-            digitsOnly.startsWith("20") && digitsOnly.length == 12 -> "+$digitsOnly"
-            defaultRegion.equals("YE", ignoreCase = true) &&
-                digitsOnly.length == 10 &&
-                digitsOnly.startsWith("07") -> digitsOnly.substring(1)
-            else -> cleaned
+        if (cleaned.startsWith("+")) return cleaned
+        if (cleaned.startsWith("00") && digitsOnly.length >= 9) {
+            return "+" + digitsOnly.substring(2)
         }
+
+        // Explicit country calling codes without '+' are common in Excel/SMS exports.
+        // Keep the established Yemen and Gulf fast paths, then validate any other
+        // E.164-looking candidate against libphonenumber instead of assuming Yemen.
+        when {
+            digitsOnly.startsWith("967") && digitsOnly.length in 11..12 -> return "+$digitsOnly"
+            digitsOnly.startsWith("966") && digitsOnly.length == 12 -> return "+$digitsOnly"
+            digitsOnly.startsWith("971") && digitsOnly.length == 12 -> return "+$digitsOnly"
+            digitsOnly.startsWith("968") && digitsOnly.length == 11 -> return "+$digitsOnly"
+            digitsOnly.startsWith("974") && digitsOnly.length == 11 -> return "+$digitsOnly"
+            digitsOnly.startsWith("965") && digitsOnly.length == 11 -> return "+$digitsOnly"
+            digitsOnly.startsWith("973") && digitsOnly.length == 11 -> return "+$digitsOnly"
+            digitsOnly.startsWith("20") && digitsOnly.length == 12 -> return "+$digitsOnly"
+        }
+
+        if (defaultRegion.equals("YE", ignoreCase = true) &&
+            digitsOnly.length == 10 && digitsOnly.startsWith("07")
+        ) {
+            return digitsOnly.substring(1)
+        }
+
+        // Some exports omit the '+' but retain the international calling code.
+        // Accept this interpretation only when the complete number is valid in
+        // libphonenumber. National numbers without a country prefix remain ambiguous.
+        if (!digitsOnly.startsWith("0") && digitsOnly.length in 9..15) {
+            val internationalCandidate = "+$digitsOnly"
+            val validInternational = runCatching {
+                phoneUtil.isValidNumber(phoneUtil.parse(internationalCandidate, defaultRegion))
+            }.getOrDefault(false)
+            if (validInternational) return internationalCandidate
+        }
+        return cleaned
     }
 
     private fun evaluateYemeniFallback(
@@ -132,29 +174,74 @@ object PhoneNormalizer {
         digitsOnly: String,
         defaultRegion: String
     ): NormalizedPhoneResult? {
-        if (!defaultRegion.equals("YE", ignoreCase = true) && !digitsOnly.startsWith("967")) {
+        val candidateDigits = if (digitsOnly.startsWith("00")) digitsOnly.substring(2) else digitsOnly
+        if (!defaultRegion.equals("YE", ignoreCase = true) && !candidateDigits.startsWith("967")) {
             return null
         }
-        val national = when {
-            digitsOnly.startsWith("967") && digitsOnly.length == 12 -> digitsOnly.substring(3)
-            digitsOnly.startsWith("0") && digitsOnly.length == 10 -> digitsOnly.substring(1)
-            digitsOnly.length == 9 -> digitsOnly
-            digitsOnly.length == 8 && YEMEN_LANDLINE_PREFIXES.contains(digitsOnly.substring(0, 2)) ->
-                digitsOnly.substring(1)
-            else -> null
-        } ?: return null
 
-        val isYemeniMobile = national.length == 9 && YEMEN_MOBILE_PREFIXES.contains(national.substring(0, 2))
-        val isYemeniLandline = national.length == 7 && national.first() in '1'..'7'
-        if (!isYemeniMobile && !isYemeniLandline) {
-            return null
+        // First resolve the national significant number (NSN), removing only a
+        // recognized Yemen international or domestic access prefix.
+        val nsn = when {
+            candidateDigits.startsWith("967") && candidateDigits.length in 10..12 ->
+                candidateDigits.substring(3)
+            candidateDigits.startsWith("0") && candidateDigits.length in 8..10 ->
+                candidateDigits.substring(1)
+            candidateDigits.length in 7..9 -> candidateDigits
+            else -> return null
         }
+
+        // ITU 2026 mobile ranges plus Yemen Mobile's separately announced 78 allocation (Dec 2022).
+        val isYemeniMobile = nsn.length == 9 &&
+            YEMEN_MOBILE_PREFIXES.contains(nsn.substring(0, 2))
+        if (isYemeniMobile) {
+            return NormalizedPhoneResult(
+                rawPhone = raw,
+                normalizedPhone = "+967$nsn",
+                nationalDigits = nsn,
+                countryCode = "YE",
+                countryName = "اليمن",
+                isYemeni = true,
+                isInternational = false,
+                isValid = true,
+                hasPhone = true,
+                validationStatus = PhoneValidationStatus.VALID
+            )
+        }
+
+        // TeleYemen Yemen-4G fixed-wireless modem numbers are reported in the
+        // northern market as 9-digit NSNs beginning 101. They are not ordinary
+        // mobile SIM numbers and must not be confused with MCC/MNC 421-10.
+        val isYemen4gFixedWireless = nsn.length == 9 && nsn.startsWith("101")
+        if (isYemen4gFixedWireless) {
+            return NormalizedPhoneResult(
+                rawPhone = raw,
+                normalizedPhone = "+967$nsn",
+                nationalDigits = nsn,
+                countryCode = "YE",
+                countryName = "اليمن",
+                isYemeni = true,
+                isInternational = false,
+                isValid = true,
+                hasPhone = true,
+                validationStatus = PhoneValidationStatus.VALID
+            )
+        }
+
+        // Conventional fixed services: NSN is normally 7 digits; Sana'a includes
+        // an 8-digit range beginning 175. Do not apply mobile rules to fixed lines.
+        val isYemeniFixed = when {
+            nsn.length == 7 -> nsn.firstOrNull()?.let { it in '1'..'7' } == true
+            nsn.length == 8 -> nsn.startsWith("175")
+            else -> false
+        }
+        if (!isYemeniFixed) return null
 
         return NormalizedPhoneResult(
             rawPhone = raw,
-            normalizedPhone = "+967$national",
-            nationalDigits = national,
+            normalizedPhone = "+967$nsn",
+            nationalDigits = nsn,
             countryCode = "YE",
+            countryName = "اليمن",
             isYemeni = true,
             isInternational = false,
             isValid = true,
@@ -194,6 +281,71 @@ object PhoneNormalizer {
             hasPhone = true,
             validationStatus = status
         )
+    }
+
+    /** Resolve the Arabic country/region name without changing the stored raw phone value. */
+    fun countryName(rawInput: String, defaultRegion: String = "YE"): String? {
+        val normalized = normalize(rawInput, defaultRegion)
+        return normalized.countryName.takeIf { normalized.isValid && it.isNotBlank() }
+    }
+
+    private fun countryDisplayName(regionCode: String): String {
+        if (regionCode == "001") return "رقم دولي غير جغرافي"
+        return Locale("", regionCode).getDisplayCountry(Locale("ar"))
+            .takeIf { it.isNotBlank() }
+            ?: regionCode
+    }
+
+    /** Returns a readable phone string for result cards without altering the stored source value. */
+    fun cleanForDisplay(rawInput: String): String {
+        val ascii = ArabicNormalizer.normalizeDigitsToAscii(rawInput.trim())
+        return STRIP_FORMATTING_REGEX.replace(ascii, "")
+    }
+
+    /**
+     * Exact-match keys for external databases that commonly store the same Yemeni
+     * number in local, national, or international notation. The source DB is never
+     * rewritten; callers probe these alternatives through its existing index/sidecar.
+     */
+    fun externalLookupKeys(rawInput: String, normalized: NormalizedPhoneResult): List<String> {
+        val keys = linkedSetOf<String>()
+        fun add(value: String) {
+            if (value.isNotBlank()) keys += value
+        }
+
+        val asciiRaw = ArabicNormalizer.normalizeDigitsToAscii(rawInput.trim())
+        val rawDigits = asciiRaw.filter { it.isDigit() }
+        add(rawDigits)
+        add(STRIP_FORMATTING_REGEX.replace(asciiRaw, ""))
+
+        val national = normalized.nationalDigits
+        val countryCode = when (normalized.countryCode.uppercase()) {
+            "YE" -> "967"
+            else -> normalized.normalizedPhone.removePrefix("+")
+                .takeIf { it != normalized.nationalDigits }
+                ?.removeSuffix(national)
+                .orEmpty()
+        }
+        add(national)
+        add(normalized.normalizedPhone)
+        if (countryCode.isNotBlank() && national.isNotBlank()) {
+            val internationalDigits = countryCode + national
+            add(internationalDigits)
+            add("00$internationalDigits")
+            if (normalized.countryCode.equals("YE", true)) add("0$national")
+        }
+
+        // Some legacy SQLite directories store Arabic-Indic or Eastern Arabic digits.
+        val asciiKeys = keys.toList()
+        asciiKeys.forEach { value ->
+            add(value.map { ch ->
+                if (ch in '0'..'9') ('\u0660'.code + (ch.code - '0'.code)).toChar() else ch
+            }.joinToString(""))
+            add(value.map { ch ->
+                if (ch in '0'..'9') ('\u06F0'.code + (ch.code - '0'.code)).toChar() else ch
+            }.joinToString(""))
+        }
+        return keys.toList()
     }
 
     fun extractDigitsQuery(query: String): String {

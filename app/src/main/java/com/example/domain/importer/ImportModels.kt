@@ -7,7 +7,8 @@ enum class ImportSourceType(val arabicLabel: String) {
     XLS("ملف Excel (XLS)"),
     CSV("ملف نصي (CSV)"),
     SQLITE_DB("قاعدة بيانات SQLite"),
-    VCF("ملف جهات اتصال (VCF)")
+    VCF("ملف جهات اتصال (VCF)"),
+    BATCH("مجموعة ملفات")
 }
 
 data class ParsedSheetTable(
@@ -16,7 +17,9 @@ data class ParsedSheetTable(
     val rows: List<List<String>>,
     val hasHeaderRow: Boolean,
     val detectedNameColumn: Int?,
-    val detectedPhoneColumns: List<Int>
+    val detectedPhoneColumns: List<Int>,
+    /** One-based source row where the first importable data row starts. */
+    val firstDataRowNumber: Int = if (hasHeaderRow) 2 else 1
 )
 
 data class SheetColumnMapping(
@@ -53,13 +56,17 @@ data class ImportPreviewSummary(
     val nameOnlyRecordsCount: Int,
     val duplicateRecordsCount: Int,
     val sampleRows: List<ParsedContactCandidate>,
-    val existingSourceIdForReimport: Long? = null
+    val existingSourceIdForReimport: Long? = null,
+    /** Number of SQLite query rows; distinct from expanded candidate count. */
+    val sourceRowsCount: Long = -1L
 )
 
 data class SqliteColumnInfo(
     val name: String,
     val type: String,
-    val isPrimaryKey: Boolean
+    val isPrimaryKey: Boolean,
+    /** 1-based position in the declared composite PRIMARY KEY; zero means not a key. */
+    val primaryKeyPosition: Int = 0
 )
 
 data class SqliteForeignKeyInfo(
@@ -75,7 +82,9 @@ data class SqliteTableInfo(
     val rowCount: Int,
     val sampleRows: List<List<String>>,
     val suggestedNameCol: String? = null,
-    val suggestedPhoneCols: List<String> = emptyList()
+    val suggestedPhoneCols: List<String> = emptyList(),
+    /** False for views and WITHOUT ROWID tables; used for deterministic resume ordering. */
+    val supportsRowId: Boolean = true
 )
 
 enum class SqliteJoinMode(val arabicLabel: String) {
@@ -119,3 +128,14 @@ data class ImportExecutionResult(
     val invalidPhonesCount: Int,
     val nameOnlyCount: Int
 )
+
+
+/** Stable identity for worksheets with the same declared headers and column order. */
+object SpreadsheetTemplateIdentity {
+    fun key(headers: List<String>, hasHeaderRow: Boolean): String? {
+        if (!hasHeaderRow || headers.isEmpty()) return null
+        return headers.joinToString("|") {
+            com.example.domain.normalization.ArabicNormalizer.normalize(it).replace(" ", "").trim()
+        }
+    }
+}

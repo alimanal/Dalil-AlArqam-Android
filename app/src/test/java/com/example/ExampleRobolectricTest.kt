@@ -22,7 +22,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [35])
 class ExampleRobolectricTest {
 
     @get:Rule
@@ -63,7 +63,7 @@ class ExampleRobolectricTest {
         val resolved = context.packageManager.queryIntentServices(intent, 0)
         assertTrue("DaleelCallScreeningService must be resolved in manifest", resolved.isNotEmpty())
         assertEquals(
-            "android.permission.BIND_CALL_SCREENING_SERVICE",
+            "android.permission.BIND_SCREENING_SERVICE",
             resolved.first().serviceInfo.permission
         )
     }

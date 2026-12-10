@@ -29,12 +29,14 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -54,13 +56,16 @@ import com.example.data.db.entity.CategoryEntity
 import com.example.data.db.entity.DirectoryEntryEntity
 import com.example.data.db.entity.ExceptionNumberEntity
 import com.example.data.db.entity.ImportSourceEntity
+import com.example.data.db.entity.ExternalSqliteSourceEntity
 import com.example.data.db.model.CategoryWithCount
+import com.example.data.db.model.CompactDirectoryManagementEntry
 import com.example.data.db.model.DirectoryEntryWithDetails
 import com.example.data.db.model.DuplicateRecordSummary
 import com.example.data.db.model.MultiNamePhoneSummary
 import com.example.data.db.model.MultiPhoneNameSummary
 import com.example.domain.normalization.PhoneValidationStatus
 import com.example.ui.components.ArabicFormatters
+import com.example.ui.components.DaleelSectionHeader
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.EntryEditorDialog
 
@@ -68,7 +73,9 @@ import com.example.ui.components.EntryEditorDialog
 fun ManageDatabaseScreen(
     initialTab: Int,
     allEntries: List<DirectoryEntryWithDetails>,
+    compactEntries: List<CompactDirectoryManagementEntry>,
     nameOnlyEntries: List<DirectoryEntryWithDetails>,
+    compactNameOnlyEntries: List<CompactDirectoryManagementEntry>,
     duplicates: List<DuplicateRecordSummary>,
     phonesMultiNames: List<MultiNamePhoneSummary>,
     namesMultiPhones: List<MultiPhoneNameSummary>,
@@ -83,8 +90,8 @@ fun ManageDatabaseScreen(
     var editingEntry by remember { mutableStateOf<DirectoryEntryEntity?>(null) }
 
     val tabs = listOf(
-        "جميع السجلات (${allEntries.size})",
-        "بدون أرقام (${nameOnlyEntries.size})",
+        "جميع السجلات (${allEntries.size + compactEntries.size})",
+        "بدون أرقام (${nameOnlyEntries.size + compactNameOnlyEntries.size})",
         "المكررة (${duplicates.size})",
         "أرقام بأكثر من اسم (${phonesMultiNames.size})",
         "أسماء بأكثر من رقم (${namesMultiPhones.size})"
@@ -103,9 +110,15 @@ fun ManageDatabaseScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .testTag("manage_database_screen")
                 .padding(padding)
         ) {
-            ScrollableTabRow(selectedTabIndex = selectedTab) {
+            DaleelSectionHeader(
+                title = "إدارة سجلات الدليل",
+                subtitle = "راجع السجلات والتكرارات والعلاقات بين الأسماء والأرقام",
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)
+            )
+            ScrollableTabRow(selectedTabIndex = selectedTab, modifier = Modifier.testTag("manage_database_tabs")) {
                 tabs.forEachIndexed { idx, title ->
                     Tab(
                         selected = selectedTab == idx,
@@ -116,13 +129,13 @@ fun ManageDatabaseScreen(
             }
 
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.fillMaxSize().testTag("manage_database_list"),
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 when (selectedTab) {
                     0 -> {
-                        if (allEntries.isEmpty()) {
+                        if (allEntries.isEmpty() && compactEntries.isEmpty()) {
                             item {
                                 EmptyStateCard(
                                     icon = Icons.Filled.Storage,
@@ -131,7 +144,10 @@ fun ManageDatabaseScreen(
                                 )
                             }
                         } else {
-                            items(allEntries, key = { it.entry.id }) { item ->
+                            items(compactEntries, key = { "compact-${it.id}" }) { item ->
+                                CompactEntryManageCard(item = item, onInspectPhone = onInspectPhone)
+                            }
+                            items(allEntries, key = { "legacy-${it.entry.id}" }) { item ->
                                 EntryManageCard(
                                     item = item,
                                     onEdit = { editingEntry = item.entry },
@@ -142,7 +158,7 @@ fun ManageDatabaseScreen(
                     }
 
                     1 -> {
-                        if (nameOnlyEntries.isEmpty()) {
+                        if (nameOnlyEntries.isEmpty() && compactNameOnlyEntries.isEmpty()) {
                             item {
                                 EmptyStateCard(
                                     icon = Icons.Filled.Storage,
@@ -151,7 +167,10 @@ fun ManageDatabaseScreen(
                                 )
                             }
                         } else {
-                            items(nameOnlyEntries, key = { it.entry.id }) { item ->
+                            items(compactNameOnlyEntries, key = { "compact-name-only-${it.id}" }) { item ->
+                                CompactEntryManageCard(item = item, onInspectPhone = onInspectPhone)
+                            }
+                            items(nameOnlyEntries, key = { "legacy-name-only-${it.entry.id}" }) { item ->
                                 EntryManageCard(
                                     item = item,
                                     onEdit = { editingEntry = item.entry },
@@ -172,7 +191,11 @@ fun ManageDatabaseScreen(
                             }
                         } else {
                             items(duplicates) { dup ->
-                                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                                Card(
+                                    shape = MaterialTheme.shapes.large,
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                                ) {
                                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -203,6 +226,8 @@ fun ManageDatabaseScreen(
                             items(phonesMultiNames, key = { it.normalizedPhone }) { item ->
                                 Card(
                                     onClick = { onInspectPhone(item.normalizedPhone, "") },
+                                    shape = MaterialTheme.shapes.large,
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                                 ) {
                                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -283,6 +308,56 @@ fun ManageDatabaseScreen(
 }
 
 @Composable
+private fun CompactEntryManageCard(
+    item: CompactDirectoryManagementEntry,
+    onInspectPhone: (String, String) -> Unit
+) {
+    Card(
+        onClick = { item.normalizedPhone.takeIf(String::isNotBlank)?.let { onInspectPhone(it, "") } },
+        enabled = item.normalizedPhone.isNotBlank(),
+        modifier = Modifier.testTag("compact_directory_entry_${item.id}"),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                item.rawName.ifBlank { "بدون اسم" },
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                item.rawPhone.ifBlank { "بدون رقم هاتف" },
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (item.rawPhone.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant
+                    else if (item.isValidPhone) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.error
+            )
+            if (item.normalizedPhone.isNotBlank() && item.normalizedPhone != item.rawPhone) {
+                Text(
+                    "المفتاح الموحّد: ${item.normalizedPhone}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Text(
+                "المصدر: ${item.sourceNames.replace(",", "، ").ifBlank { "غير محدد" }}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (item.occurrenceCount > 1) {
+                Text(
+                    "مرتبط بـ ${item.occurrenceCount} مصادر",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun EntryManageCard(
     item: DirectoryEntryWithDetails,
     onEdit: () -> Unit,
@@ -329,27 +404,170 @@ private fun EntryManageCard(
 fun ManageSourcesScreen(
     sources: List<ImportSourceEntity>,
     selectedSourceEntries: List<DirectoryEntryWithDetails>,
+    externalSqliteSources: List<ExternalSqliteSourceEntity> = emptyList(),
     onSelectSource: (Long) -> Unit,
-    onDeleteSource: (Long) -> Unit
+    onDeleteSource: (Long) -> Unit,
+    onToggleExternalSource: (Long, Boolean) -> Unit = { _, _ -> },
+    onDeleteExternalSource: (Long) -> Unit = {},
+    onUnlockExternalSource: (Long, String, (String?) -> Unit) -> Unit = { _, _, _ -> },
+    isOwner: Boolean = true
 ) {
+    val visibleImportedSources = if (isOwner) sources else emptyList()
     var inspectedSourceId by remember { mutableStateOf<Long?>(null) }
+    var unlockSource by remember { mutableStateOf<ExternalSqliteSourceEntity?>(null) }
+    var unlockPassword by remember { mutableStateOf("") }
+    var unlockError by remember { mutableStateOf<String?>(null) }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        modifier = Modifier.fillMaxSize().testTag("manage_sources_screen"),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        if (sources.isEmpty()) {
+        if (externalSqliteSources.isNotEmpty()) {
+            item {
+                DaleelSectionHeader(
+                    title = "قواعد SQLite الخارجية",
+                    subtitle = "حالة الاتصال والفهارس والإحصاءات ومهام المعالجة"
+                )
+            }
+            items(externalSqliteSources, key = { "external-${it.id}" }) { source ->
+                Card(
+                    modifier = Modifier.testTag("external_source_card_${source.id}"),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(source.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text("${source.tableName} • ${source.phoneColumn} • ${source.fileSizeBytes / (1024L * 1024L)} MB", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Switch(checked = source.enabled, onCheckedChange = { onToggleExternalSource(source.id, it) })
+                        }
+                        val phoneIndexLabel = when (source.indexingState) {
+                            "READY", "AUXILIARY_READY" -> "جاهز"
+                            "INDEX_REQUIRED" -> "يتطلب بناء فهرس"
+                            "AUXILIARY_INDEXING" -> "جارٍ البناء"
+                            "AUXILIARY_FAILED", "SEARCH_FAILED" -> "تعذر الإكمال"
+                            "LOCKED_NEEDS_UNLOCK" -> "متوقف مؤقتاً؛ يلزم فتح القاعدة المشفرة"
+                            else -> source.indexingState
+                        }
+                        Text(
+                            (if (source.encrypted) "قاعدة مشفرة" else "قاعدة غير مشفرة") +
+                                " • فهرس الأرقام: $phoneIndexLabel" +
+                                (source.lastError?.let { " • $it" } ?: ""),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (source.indexingState == "LOCKED_NEEDS_UNLOCK" || source.indexingState == "AUXILIARY_FAILED") {
+                                MaterialTheme.colorScheme.error
+                            } else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        val nameIndexLabel = when (source.nameIndexState) {
+                            "PENDING" -> "بانتظار البدء"
+                            "REQUESTED" -> "مطلوب"
+                            "BUILDING" -> "جارٍ البناء"
+                            "READY" -> "جاهز"
+                            "NATIVE_READY" -> "بحث مباشر بفهرس القاعدة"
+                            "NO_NATIVE_INDEX" -> "لا يوجد فهرس أسماء أصلي؛ البحث بالاسم غير متاح"
+                            "FAILED" -> "فشل"
+                            "LOCKED_NEEDS_UNLOCK" -> "متوقف مؤقتاً؛ يلزم فتح القاعدة المشفرة"
+                            else -> source.nameIndexState
+                        }
+                        Text(
+                            "فهرس الأسماء: $nameIndexLabel" +
+                                (source.nameIndexError?.let { " • $it" } ?: ""),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (source.nameIndexState == "FAILED" || source.nameIndexState == "LOCKED_NEEDS_UNLOCK") MaterialTheme.colorScheme.error
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (source.nameIndexState == "BUILDING" || source.nameIndexState == "READY") {
+                            val nameIndexPercent = if (source.nameIndexingProgressTotal > 0L) {
+                                ((source.nameIndexingProgressDone * 100L) / source.nameIndexingProgressTotal)
+                                    .coerceIn(0L, 100L).toInt()
+                            } else if (source.nameIndexState == "READY") 100 else 0
+                            Text(
+                                "تقدم فهرسة الأسماء: $nameIndexPercent% " +
+                                    "(${source.nameIndexingProgressDone} / ${source.nameIndexingProgressTotal} صف)",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            if (source.nameIndexState == "READY" || source.nameIndexingProgressTotal > 0L) {
+                                LinearProgressIndicator(
+                                    progress = { nameIndexPercent / 100f },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            } else {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            }
+                        }
+                        when (source.statisticsState) {
+                            "READY" -> Text(
+                                "الإحصاءات: ${source.sourceRowCount} صف • ${source.nonEmptyNameCount} صفًا به اسم • ${source.nonEmptyPhoneCount} خانة رقم ممتلئة عبر الأعمدة المحددة",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            "MAPPING_STATS_UNAVAILABLE" -> Text(
+                                "إحصاءات العدد غير متاحة لهذا النوع من ربط الجداول؛ لم يُجرَ مسح شامل لتجنب تحميل القاعدة.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            "FAILED" -> Text(
+                                "تعذر حساب إحصاءات المصدر. افتح القاعدة المشفرة إن كانت مشفرة، أو أعد المحاولة.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                            else -> Text(
+                                if (source.statisticsState == "CALCULATING") "جارٍ حساب الإحصاءات من قراءة القاعدة مرة واحدة..." else "إحصاءات المصدر بانتظار الحساب.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (source.indexingState == "AUXILIARY_INDEXING" || source.indexingState == "AUXILIARY_READY") {
+                            val indexPercent = if (source.indexingProgressTotal > 0L) ((source.indexingProgressDone * 100L) / source.indexingProgressTotal).coerceIn(0L, 100L).toInt() else 0
+                            Text("تقدم الفهرسة: $indexPercent% (${source.indexingProgressDone} / ${source.indexingProgressTotal} صف)", style = MaterialTheme.typography.bodySmall)
+                            if (source.indexingProgressTotal > 0L) LinearProgressIndicator(progress = { indexPercent / 100f }, modifier = Modifier.fillMaxWidth())
+                            else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (source.encrypted) OutlinedButton(onClick = { unlockSource = source; unlockPassword = ""; unlockError = null }) { Text("فتح القاعدة المشفرة") }
+                            if (isOwner) {
+                                OutlinedButton(onClick = { onDeleteExternalSource(source.id) }) {
+                                    Icon(Icons.Filled.Delete, contentDescription = null)
+                                    Text("حذف")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (visibleImportedSources.isEmpty() && externalSqliteSources.isEmpty()) {
             item {
                 EmptyStateCard(
                     icon = Icons.Filled.FolderOpen,
-                    title = "لا توجد ملفات أو قواعد مستوردة",
-                    subtitle = "ستظهر هنا جميع ملفات Excel و CSV و VCF وقواعد SQLite مع تفاصيل التتبع لكل مصدر."
+                    title = if (isOwner) "لا توجد ملفات أو قواعد مستوردة" else "لا توجد قواعد SQLite مرتبطة",
+                    subtitle = if (isOwner) {
+                        "ستظهر هنا جميع ملفات Excel و CSV و VCF وقواعد SQLite مع تفاصيل التتبع لكل مصدر."
+                    } else {
+                        "اربط قاعدة SQLite خارجية من شاشة ربط قاعدة SQLite لتظهر هنا."
+                    }
                 )
             }
         } else {
-            items(sources, key = { it.id }) { src ->
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            if (visibleImportedSources.isNotEmpty()) {
+                item {
+                    DaleelSectionHeader(
+                        title = "ملفات الاستيراد",
+                        subtitle = "ملفات Excel وCSV وVCF ومعلومات السجلات ومصادرها"
+                    )
+                }
+            }
+            items(visibleImportedSources, key = { it.id }) { src ->
+                Card(
+                    modifier = Modifier.testTag("import_source_card_${src.id}"),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -411,11 +629,30 @@ fun ManageSourcesScreen(
             }
         }
     }
+    if (unlockSource != null) {
+        AlertDialog(
+            onDismissRequest = { unlockSource = null },
+            title = { Text("فتح قاعدة SQLite المشفرة") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(unlockSource?.displayName.orEmpty())
+                    OutlinedTextField(value = unlockPassword, onValueChange = { unlockPassword = it; unlockError = null }, label = { Text("كلمة مرور قاعدة البيانات") }, singleLine = true)
+                    unlockError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val selected = unlockSource ?: return@TextButton
+                    onUnlockExternalSource(selected.id, unlockPassword) { error -> unlockError = error; if (error == null) unlockSource = null }
+                }) { Text("فتح") }
+            },
+            dismissButton = { TextButton(onClick = { unlockSource = null }) { Text("إلغاء") } }
+        )
+    }
 }
 
 @Composable
-fun InvalidNumbersScreen(
-    invalidEntries: List<DirectoryEntryWithDetails>,
+fun InvalidNumbersScreen(    invalidEntries: List<DirectoryEntryWithDetails>,
     categories: List<CategoryWithCount>,
     onEditEntry: (DirectoryEntryEntity, String, String, Long?) -> Unit,
     onDeleteEntry: (Long) -> Unit
@@ -423,9 +660,9 @@ fun InvalidNumbersScreen(
     var editing by remember { mutableStateOf<DirectoryEntryEntity?>(null) }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        modifier = Modifier.fillMaxSize().testTag("invalid_numbers_screen"),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (invalidEntries.isEmpty()) {
             item {
@@ -493,7 +730,7 @@ fun ExceptionsScreen(
 
     Scaffold(
         floatingActionButton = {
-            FloatingActionButton(onClick = { showAdd = true }) {
+            FloatingActionButton(onClick = { showAdd = true }, modifier = Modifier.testTag("add_exception_fab")) {
                 Icon(Icons.Filled.Add, contentDescription = "إضافة استثناء")
             }
         }
@@ -501,9 +738,10 @@ fun ExceptionsScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(padding)
+                .testTag("exceptions_screen"),
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (exceptions.isEmpty()) {
                 item {
@@ -611,9 +849,10 @@ fun CategoriesScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(padding)
+                .testTag("categories_screen"),
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (categories.isEmpty()) {
                 item {

@@ -14,7 +14,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.unit.dp
 
 enum class ThemeMode {
     SYSTEM,
@@ -23,63 +22,63 @@ enum class ThemeMode {
 }
 
 private val LightColorScheme = lightColorScheme(
-    primary = EmeraldPrimaryLight,
-    onPrimary = EmeraldOnPrimaryLight,
-    primaryContainer = EmeraldPrimaryContainerLight,
-    onPrimaryContainer = EmeraldOnPrimaryContainerLight,
-    secondary = GoldSecondaryLight,
-    onSecondary = GoldOnSecondaryLight,
-    secondaryContainer = GoldSecondaryContainerLight,
-    onSecondaryContainer = GoldOnSecondaryContainerLight,
-    tertiary = SlateTertiaryLight,
-    onTertiary = SlateOnTertiaryLight,
-    tertiaryContainer = SlateTertiaryContainerLight,
-    onTertiaryContainer = SlateOnTertiaryContainerLight,
-    error = ErrorLight,
-    onError = OnErrorLight,
-    errorContainer = ErrorContainerLight,
-    onErrorContainer = OnErrorContainerLight,
-    background = BackgroundLight,
-    onBackground = OnBackgroundLight,
-    surface = SurfaceLight,
-    onSurface = OnSurfaceLight,
-    surfaceVariant = SurfaceVariantLight,
-    onSurfaceVariant = OnSurfaceVariantLight,
-    outline = OutlineLight
+    primary = DaleelPrimaryLight,
+    onPrimary = DaleelOnPrimaryLight,
+    primaryContainer = DaleelPrimaryContainerLight,
+    onPrimaryContainer = DaleelOnPrimaryContainerLight,
+    secondary = DaleelSecondaryLight,
+    onSecondary = DaleelOnSecondaryLight,
+    secondaryContainer = DaleelSecondaryContainerLight,
+    onSecondaryContainer = DaleelOnSecondaryContainerLight,
+    tertiary = DaleelTertiaryLight,
+    onTertiary = DaleelOnTertiaryLight,
+    tertiaryContainer = DaleelTertiaryContainerLight,
+    onTertiaryContainer = DaleelOnTertiaryContainerLight,
+    error = DaleelErrorLight,
+    onError = DaleelOnErrorLight,
+    errorContainer = DaleelErrorContainerLight,
+    onErrorContainer = DaleelOnErrorContainerLight,
+    background = DaleelBackgroundLight,
+    onBackground = DaleelOnBackgroundLight,
+    surface = DaleelSurfaceLight,
+    onSurface = DaleelOnSurfaceLight,
+    surfaceVariant = DaleelSurfaceVariantLight,
+    onSurfaceVariant = DaleelOnSurfaceVariantLight,
+    outline = DaleelOutlineLight
 )
 
 private val DarkColorScheme = darkColorScheme(
-    primary = EmeraldPrimaryDark,
-    onPrimary = EmeraldOnPrimaryDark,
-    primaryContainer = EmeraldPrimaryContainerDark,
-    onPrimaryContainer = EmeraldOnPrimaryContainerDark,
-    secondary = GoldSecondaryDark,
-    onSecondary = GoldOnSecondaryDark,
-    secondaryContainer = GoldSecondaryContainerDark,
-    onSecondaryContainer = GoldOnSecondaryContainerDark,
-    tertiary = SlateTertiaryDark,
-    onTertiary = SlateOnTertiaryDark,
-    tertiaryContainer = SlateTertiaryContainerDark,
-    onTertiaryContainer = SlateOnTertiaryContainerDark,
-    error = ErrorDark,
-    onError = OnErrorDark,
-    errorContainer = ErrorContainerDark,
-    onErrorContainer = OnErrorContainerDark,
-    background = BackgroundDark,
-    onBackground = OnBackgroundDark,
-    surface = SurfaceDark,
-    onSurface = OnSurfaceDark,
-    surfaceVariant = SurfaceVariantDark,
-    onSurfaceVariant = OnSurfaceVariantDark,
-    outline = OutlineDark
+    primary = DaleelPrimaryDark,
+    onPrimary = DaleelOnPrimaryDark,
+    primaryContainer = DaleelPrimaryContainerDark,
+    onPrimaryContainer = DaleelOnPrimaryContainerDark,
+    secondary = DaleelSecondaryDark,
+    onSecondary = DaleelOnSecondaryDark,
+    secondaryContainer = DaleelSecondaryContainerDark,
+    onSecondaryContainer = DaleelOnSecondaryContainerDark,
+    tertiary = DaleelTertiaryDark,
+    onTertiary = DaleelOnTertiaryDark,
+    tertiaryContainer = DaleelTertiaryContainerDark,
+    onTertiaryContainer = DaleelOnTertiaryContainerDark,
+    error = DaleelErrorDark,
+    onError = DaleelOnErrorDark,
+    errorContainer = DaleelErrorContainerDark,
+    onErrorContainer = DaleelOnErrorContainerDark,
+    background = DaleelBackgroundDark,
+    onBackground = DaleelOnBackgroundDark,
+    surface = DaleelSurfaceDark,
+    onSurface = DaleelOnSurfaceDark,
+    surfaceVariant = DaleelSurfaceVariantDark,
+    onSurfaceVariant = DaleelOnSurfaceVariantDark,
+    outline = DaleelOutlineDark
 )
 
 val DaleelShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+    extraSmall = RoundedCornerShape(DaleelCorners.extraSmall),
+    small = RoundedCornerShape(DaleelCorners.small),
+    medium = RoundedCornerShape(DaleelCorners.medium),
+    large = RoundedCornerShape(DaleelCorners.large),
+    extraLarge = RoundedCornerShape(DaleelCorners.extraLarge)
 )
 
 @Composable
@@ -103,7 +102,7 @@ fun DaleelTheme(
         else -> LightColorScheme
     }
 
-    // Enforce RTL layout direction across the entire Arabic interface
+    // The app is Arabic-first: use native RTL layout direction throughout Compose.
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         MaterialTheme(
             colorScheme = colorScheme,

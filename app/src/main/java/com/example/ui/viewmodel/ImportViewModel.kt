@@ -1,12 +1,26 @@
 package com.example.ui.viewmodel
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import android.system.Os
+import android.system.OsConstants
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.LiveData
+import androidx.lifecycle.Observer
 import androidx.lifecycle.viewModelScope
+import androidx.work.BackoffPolicy
+import androidx.work.Data
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.workDataOf
 import com.example.DaleelApplication
 import com.example.data.db.entity.DirectoryEntryEntity
+import com.example.data.db.entity.ExternalSqliteSourceEntity
 import com.example.domain.importer.ImportEngine
 import com.example.domain.importer.ImportExecutionResult
 import com.example.domain.importer.ImportPreviewSummary
@@ -16,34 +30,55 @@ import com.example.domain.importer.ReimportDiffReport
 import com.example.domain.importer.SheetColumnMapping
 import com.example.domain.importer.SpreadsheetImporter
 import com.example.domain.importer.SqliteDbImporter
+import com.example.domain.importer.SqliteSourceFileStore
 import com.example.domain.importer.SqliteDbInspectionException
 import com.example.domain.importer.SqliteMappingConfig
+import com.example.domain.importer.SqliteJoinMode
 import com.example.domain.importer.SqliteTableInfo
+import com.example.domain.importer.ImportWorker
+import com.example.domain.importer.SqliteImportSecretStore
+import com.example.domain.importer.SqliteImportTaskJournal
+import com.example.domain.importer.SpreadsheetImportTaskJournal
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 data class SpreadsheetImportUiState(
     val isLoading: Boolean = false,
     val fileName: String? = null,
     val fileUriHash: String = "",
     val contentHash: String = "",
+    val legacyContentHash: String = "",
     val sourceType: ImportSourceType? = null,
     val sheets: List<ParsedSheetTable> = emptyList(),
     val mappings: List<SheetColumnMapping> = emptyList(),
     val previewSummary: ImportPreviewSummary? = null,
     val preparedEntries: List<DirectoryEntryEntity> = emptyList(),
+    val stagedSources: List<ImportWorker.SerializableSpreadsheetSource> = emptyList(),
+    val stagedDirectoryPath: String? = null,
     val reimportDiff: ReimportDiffReport? = null,
     val isImporting: Boolean = false,
     val importProgressDone: Int = 0,
     val importProgressTotal: Int = 0,
+    val progressDoneRows: Long = 0L,
+    val progressTotalRows: Long = 0L,
+    val isIndexing: Boolean = false,
     val executionResult: ImportExecutionResult? = null,
     val errorMessage: String? = null,
     val infoMessage: String? = null
@@ -55,7 +90,9 @@ data class DatabaseImportUiState(
     val fileUriHash: String = "",
     val contentHash: String = "",
     val tempFilePath: String? = null,
+    val isStreamingImport: Boolean = false,
     val needsPassphrase: Boolean = false,
+    val encryptedDatabase: Boolean = false,
     val tables: List<SqliteTableInfo> = emptyList(),
     val mappingConfig: SqliteMappingConfig? = null,
     val previewSummary: ImportPreviewSummary? = null,
@@ -64,6 +101,9 @@ data class DatabaseImportUiState(
     val isImporting: Boolean = false,
     val importProgressDone: Int = 0,
     val importProgressTotal: Int = 0,
+    val progressDoneRows: Long = 0L,
+    val progressTotalRows: Long = 0L,
+    val isIndexing: Boolean = false,
     val executionResult: ImportExecutionResult? = null,
     val errorMessage: String? = null,
     val infoMessage: String? = null
@@ -74,6 +114,20 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     private val app = application as DaleelApplication
     private val importEngine = app.container.importEngine
     private val prefs = app.container.preferences
+    private val userAccounts = app.container.userAccounts
+    private val sqliteSourceFileStore = SqliteSourceFileStore(app.contentResolver, app.filesDir)
+    private val workManager = WorkManager.getInstance(app)
+    private val sqliteImportSecretStore = SqliteImportSecretStore(app)
+    private val sqliteImportTaskJournal = SqliteImportTaskJournal(app)
+    private val spreadsheetImportTaskJournal = SpreadsheetImportTaskJournal(app)
+    private var activeSqliteWorkId: UUID? = null
+    private var activeSqliteWorkLiveData: LiveData<WorkInfo?>? = null
+    private var activeSqliteWorkObserver: Observer<WorkInfo?>? = null
+    private var activeSqliteFileForCleanup: File? = null
+    private var activeSqliteSecretId: String? = null
+    private var activeSpreadsheetWorkId: UUID? = null
+    private var activeSpreadsheetWorkLiveData: LiveData<WorkInfo?>? = null
+    private var activeSpreadsheetWorkObserver: Observer<WorkInfo?>? = null
 
     private val _sheetState = MutableStateFlow(SpreadsheetImportUiState())
     val sheetState: StateFlow<SpreadsheetImportUiState> = _sheetState.asStateFlow()
@@ -81,78 +135,667 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     private val _dbState = MutableStateFlow(DatabaseImportUiState())
     val dbState: StateFlow<DatabaseImportUiState> = _dbState.asStateFlow()
 
+    val externalSqliteSources: StateFlow<List<ExternalSqliteSourceEntity>> =
+        app.container.externalSqliteSources.observeAll().stateIn(
+            viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList()
+        )
+
+    fun setExternalSqliteSourceEnabled(id: Long, enabled: Boolean) {
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_EXTERNAL_DATABASE)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { app.container.externalSqliteSources.setEnabled(id, enabled) }
+        }
+    }
+
+    fun unlockExternalSqliteSource(id: Long, passphrase: String, onResult: (String?) -> Unit = {}) {
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_EXTERNAL_DATABASE)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val error = runCatching {
+                app.container.externalSqliteSources.unlockSource(id, passphrase)
+            }.exceptionOrNull()?.message
+            withContext(Dispatchers.Main) {
+                onResult(error)
+            }
+        }
+    }
+
+    fun lockExternalSqliteSource(id: Long) {
+        app.container.externalSqliteSources.lockSource(id)
+    }
+
+    fun deleteExternalSqliteSource(id: Long) {
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_DATA)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { app.container.externalSqliteSources.remove(id) }
+        }
+    }
+
     private var activeImportJob: Job? = null
     private var cancelFlag = AtomicBoolean(false)
+    private var stagedDbFile: File? = null
+    private var activeDbPassphrase: String? = null
+    private var activeDbSource: OpenedSqliteSource? = null
 
-    // ==================== SPREADSHEET / CSV / VCF ====================
+    private data class OpenedSqliteSource(
+        val file: File,
+        val contentHash: String,
+        val sizeBytes: Long
+    )
 
-    fun loadSpreadsheetUri(uri: Uri) {
+    init {
+        // Recover older external sources whose metadata/statistics were left PENDING by
+        // previous builds. This runs off the UI thread and does not create indexes or alter DBs.
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { app.container.externalSqliteSources.refreshPendingSources() }
+        }
+        // WorkInfo does not expose inputData. The local journal maps its UUID to staged input
+        // metadata and the encrypted one-time secret handle after process recreation.
+        viewModelScope.launch(Dispatchers.IO) {
+            restoreSpreadsheetWork()
+            val workInfos = runCatching {
+                workManager.getWorkInfosForUniqueWork(ImportWorker.SQLITE_UNIQUE_WORK_NAME).get()
+            }.getOrDefault(emptyList())
+            val knownIds = workInfos.map { it.id.toString() }.toSet()
+            sqliteImportTaskJournal.list().filter { it.workId !in knownIds }.forEach {
+                cleanupSqliteJournalEntry(it)
+            }
+
+            val active = workInfos.firstOrNull { !it.state.isFinished }
+            if (active == null) {
+                workInfos.filter { it.state.isFinished }.forEach { cleanupFinishedSqliteWork(it.id) }
+                return@launch
+            }
+            val entry = sqliteImportTaskJournal.get(active.id)
+            withContext(Dispatchers.Main.immediate) {
+                activeSqliteWorkId = active.id
+                activeSqliteFileForCleanup = entry?.filePath?.let(::File)
+                activeSqliteSecretId = entry?.secretId
+                _dbState.value = DatabaseImportUiState(
+                    fileName = entry?.fileName,
+                    fileUriHash = entry?.fileUriHash.orEmpty(),
+                    contentHash = entry?.contentHash.orEmpty(),
+                    tempFilePath = entry?.filePath,
+                    isStreamingImport = true,
+                    isImporting = true,
+                    progressDoneRows = active.progress.getLong(ImportWorker.KEY_ROW_PROGRESS_DONE, 0L),
+                    progressTotalRows = active.progress.getLong(ImportWorker.KEY_ROW_PROGRESS_TOTAL, 0L),
+                    isIndexing = active.progress.getBoolean(ImportWorker.KEY_IS_INDEXING, false),
+                    infoMessage = active.progress.getString(ImportWorker.KEY_STAGE)
+                        ?: "تستمر مهمة استيراد SQLite في الخلفية."
+                )
+                observeSqliteWork(active.id)
+            }
+        }
+    }
+
+    private suspend fun cleanupFinishedSqliteWork(workId: UUID) {
+        sqliteImportTaskJournal.get(workId)?.let { cleanupSqliteJournalEntry(it) }
+    }
+
+    private suspend fun cleanupSqliteJournalEntry(entry: SqliteImportTaskJournal.Entry) {
+        runCatching { importEngine.discardSqliteImportCheckpoint(entry.workId) }
+        runCatching { sqliteSourceFileStore.delete(File(entry.filePath)) }
+        runCatching { sqliteImportSecretStore.delete(entry.secretId) }
+        sqliteImportTaskJournal.delete(entry.workId)
+    }
+
+    private fun clearSqliteWorkObservation() {
+        val liveData = activeSqliteWorkLiveData
+        val observer = activeSqliteWorkObserver
+        if (liveData != null && observer != null) liveData.removeObserver(observer)
+        activeSqliteWorkLiveData = null
+        activeSqliteWorkObserver = null
+    }
+
+    private fun observeSqliteWork(workId: UUID) {
+        clearSqliteWorkObservation()
+        val liveData = workManager.getWorkInfoByIdLiveData(workId)
+        val observer = Observer<WorkInfo?> { info ->
+            if (info == null) return@Observer
+            val current = _dbState.value
+            val rowDone = info.progress.getLong(ImportWorker.KEY_ROW_PROGRESS_DONE, 0L)
+            val rowTotal = info.progress.getLong(ImportWorker.KEY_ROW_PROGRESS_TOTAL, 0L)
+            val stage = info.progress.getString(ImportWorker.KEY_STAGE) ?: current.infoMessage
+            when (info.state) {
+                WorkInfo.State.SUCCEEDED -> {
+                    val output = info.outputData
+                    val result = ImportExecutionResult(
+                        sourceId = output.getLong(ImportWorker.KEY_RESULT_SOURCE_ID, 0L),
+                        fileName = output.getString(ImportWorker.KEY_FILE_NAME) ?: current.fileName.orEmpty(),
+                        insertedCount = output.getInt(ImportWorker.KEY_RESULT_COUNT, 0),
+                        validPhonesCount = output.getInt(ImportWorker.KEY_RESULT_VALID_COUNT, 0),
+                        invalidPhonesCount = output.getInt(ImportWorker.KEY_RESULT_INVALID_COUNT, 0),
+                        nameOnlyCount = output.getInt(ImportWorker.KEY_RESULT_NAME_ONLY_COUNT, 0)
+                    )
+                    _dbState.value = current.copy(
+                        isImporting = false,
+                        isIndexing = false,
+                        tempFilePath = null,
+                        progressDoneRows = rowDone,
+                        progressTotalRows = rowTotal,
+                        executionResult = result,
+                        infoMessage = "اكتمل الاستيراد في الخلفية: ${result.insertedCount} سجل."
+                    )
+                    finishSqliteWorkOwnership(deleteStagedInput = false)
+                }
+                WorkInfo.State.FAILED -> {
+                    val error = info.outputData.getString(ImportWorker.KEY_ERROR) ?: "فشل الاستيراد بعد محاولات إعادة التنفيذ."
+                    _dbState.value = current.copy(isImporting = false, isIndexing = false, errorMessage = error, infoMessage = null)
+                    finishSqliteWorkOwnership(deleteStagedInput = true)
+                }
+                WorkInfo.State.CANCELLED -> {
+                    _dbState.value = current.copy(isImporting = false, isIndexing = false, infoMessage = "تم تأكيد إلغاء مهمة الاستيراد.")
+                    finishSqliteWorkOwnership(deleteStagedInput = true)
+                }
+                else -> {
+                    _dbState.value = current.copy(
+                        isImporting = true,
+                        isIndexing = info.progress.getBoolean(ImportWorker.KEY_IS_INDEXING, false),
+                        progressDoneRows = rowDone,
+                        progressTotalRows = rowTotal,
+                        infoMessage = stage ?: "مهمة الاستيراد تعمل في الخلفية."
+                    )
+                }
+            }
+        }
+        activeSqliteWorkLiveData = liveData
+        activeSqliteWorkObserver = observer
+        liveData.observeForever(observer)
+    }
+
+    private fun finishSqliteWorkOwnership(deleteStagedInput: Boolean) {
+        val file = activeSqliteFileForCleanup
+        val secretId = activeSqliteSecretId
+        val workId = activeSqliteWorkId
+        activeSqliteWorkId = null
+        activeSqliteFileForCleanup = null
+        activeSqliteSecretId = null
+        activeDbPassphrase = null
+        clearSqliteWorkObservation()
+        viewModelScope.launch(Dispatchers.IO) {
+            if (deleteStagedInput && workId != null) {
+                runCatching { importEngine.discardSqliteImportCheckpoint(workId.toString()) }
+            }
+            if (deleteStagedInput && file != null) runCatching { sqliteSourceFileStore.delete(file) }
+            if (secretId != null) runCatching { sqliteImportSecretStore.delete(secretId) }
+            if (workId != null) sqliteImportTaskJournal.delete(workId.toString())
+        }
+    }
+
+    private suspend fun enqueueSqliteBackgroundImport(state: DatabaseImportUiState, fileName: String) {
+        val filePath = state.tempFilePath ?: throw IllegalStateException("نسخة قاعدة المصدر المؤقتة غير موجودة")
+        val config = state.mappingConfig ?: throw IllegalStateException("لم يتم تحديد ربط جداول SQLite")
+        val existing = workManager.getWorkInfosForUniqueWork(ImportWorker.SQLITE_UNIQUE_WORK_NAME).get()
+        currentCoroutineContext().ensureActive()
+        if (existing.any { !it.state.isFinished }) {
+            throw IllegalStateException("توجد مهمة استيراد SQLite أخرى قيد التنفيذ؛ انتظر اكتمالها أو ألغها أولاً.")
+        }
+
+        val secretId = activeDbPassphrase?.takeIf { it.isNotEmpty() }?.let(sqliteImportSecretStore::store)
+        var journalWorkId: UUID? = null
+        var transferredToWorker = false
+        try {
+            // WorkManager Data cannot contain null values; omit this handle for plaintext DB files.
+            val inputBuilder = Data.Builder()
+                .putString(ImportWorker.KEY_TEMP_FILE_PATH, filePath)
+                .putString(ImportWorker.KEY_FILE_NAME, fileName)
+                .putString(ImportWorker.KEY_URI_HASH, state.fileUriHash)
+                .putString(ImportWorker.KEY_CONTENT_HASH, state.contentHash)
+                .putString(ImportWorker.KEY_SOURCE_TYPE, ImportSourceType.SQLITE_DB.name)
+                .putString(ImportWorker.KEY_DEFAULT_REGION, prefs.preferencesFlow.first().defaultRegionCode)
+                .putString(ImportWorker.KEY_SQLITE_MAPPING_JSON, ImportWorker.encodeSqliteMapping(config))
+                .putLong(ImportWorker.KEY_EXPECTED_TOTAL_ROWS, state.previewSummary?.sourceRowsCount?.coerceAtLeast(0L) ?: 0L)
+            if (secretId != null) inputBuilder.putString(ImportWorker.KEY_PASSPHRASE_SECRET_ID, secretId)
+            val input = inputBuilder.build()
+            currentCoroutineContext().ensureActive()
+
+            val request = OneTimeWorkRequestBuilder<ImportWorker>()
+                .setInputData(input)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                .addTag(ImportWorker.TAG)
+                .addTag(ImportWorker.SQLITE_TAG)
+                .build()
+
+            sqliteImportTaskJournal.put(
+                workId = request.id,
+                filePath = filePath,
+                fileName = fileName,
+                fileUriHash = state.fileUriHash,
+                contentHash = state.contentHash,
+                secretId = secretId
+            )
+            journalWorkId = request.id
+
+            val operation = workManager.enqueueUniqueWork(
+                ImportWorker.SQLITE_UNIQUE_WORK_NAME,
+                ExistingWorkPolicy.KEEP,
+                request
+            )
+
+            // Transfer ownership immediately after enqueue returns, before waiting on its Future.
+            activeSqliteWorkId = request.id
+            activeSqliteFileForCleanup = File(filePath)
+            activeSqliteSecretId = secretId
+            stagedDbFile = null
+            activeDbSource = null
+            activeDbPassphrase = null
+            transferredToWorker = true
+            _dbState.value = state.copy(
+                isLoading = false,
+                isImporting = true,
+                tempFilePath = filePath,
+                importProgressDone = 0,
+                importProgressTotal = 0,
+                progressDoneRows = 0L,
+                progressTotalRows = 0L,
+                infoMessage = "بدأت مهمة استيراد SQLite في الخلفية. ستواصل العمل عند مغادرة التطبيق."
+            )
+            // LiveData observers must be attached on the main thread even though enqueue runs on IO.
+            withContext(Dispatchers.Main.immediate) {
+                observeSqliteWork(request.id)
+            }
+            operation.result.get()
+        } catch (error: Throwable) {
+            if (!transferredToWorker) {
+                journalWorkId?.let { sqliteImportTaskJournal.delete(it.toString()) }
+                sqliteImportSecretStore.delete(secretId)
+            }
+            // Once transferred, both the journal and encrypted secret handle belong to the worker.
+            throw error
+        }
+    }
+
+      fun loadSpreadsheetUri(uri: Uri) = loadSpreadsheetUris(listOf(uri))
+
+    fun loadSpreadsheetUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            processSpreadsheetUris(uris.distinctBy { it.toString() })
+        }
+    }
+
+    fun loadSpreadsheetTree(treeUri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
             _sheetState.value = SpreadsheetImportUiState(isLoading = true)
             try {
-                val fileName = resolveFileName(uri) ?: "imported_file"
-                val tempFile = copyUriToTempFile(uri, "imp_sheet_")
-                val bytesHeader = tempFile.inputStream().use {
-                    val b = ByteArray(32)
-                    val n = it.read(b)
-                    if (n > 0) b.copyOf(n) else ByteArray(0)
+                runCatching {
+                    app.contentResolver.takePersistableUriPermission(
+                        treeUri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
                 }
-                val detectedType = SpreadsheetImporter.detectSourceType(fileName, bytesHeader)
-                if (detectedType == null || detectedType == ImportSourceType.SQLITE_DB) {
-                    tempFile.delete()
+                val files = collectSpreadsheetUrisFromTree(treeUri)
+                if (files.isEmpty()) {
                     _sheetState.value = SpreadsheetImportUiState(
-                        errorMessage = "صيغة الملف غير مدعومة في هذا القسم. استخدم XLSX أو XLS أو CSV أو VCF."
+                        errorMessage = "لم يُعثر على ملفات XLSX أو XLS أو CSV أو VCF داخل المجلد."
                     )
                     return@launch
                 }
-
-                val parsedSheets = SpreadsheetImporter.parseFile(tempFile, detectedType)
-                val contentHash = ImportEngine.sha256(tempFile.readBytes())
-                tempFile.delete()
-
-                if (parsedSheets.isEmpty()) {
-                    _sheetState.value = SpreadsheetImportUiState(
-                        errorMessage = "لم يتم العثور على صفوف أو أوراق عمل صالحة داخل الملف."
-                    )
-                    return@launch
-                }
-
-                val defaultMappings = parsedSheets.map { sheet ->
-                    SheetColumnMapping(
-                        sheetOrTableName = sheet.name,
-                        include = true,
-                        hasHeaderRow = sheet.hasHeaderRow,
-                        nameColumnIndex = sheet.detectedNameColumn,
-                        phoneColumnIndices = sheet.detectedPhoneColumns
-                    )
-                }
-
+                processSpreadsheetUris(files)
+            } catch (error: Exception) {
                 _sheetState.value = SpreadsheetImportUiState(
-                    isLoading = false,
-                    fileName = fileName,
-                    fileUriHash = ImportEngine.sha256(uri.toString()),
-                    contentHash = contentHash,
-                    sourceType = detectedType,
-                    sheets = parsedSheets,
-                    mappings = defaultMappings
-                )
-            } catch (e: Exception) {
-                _sheetState.value = SpreadsheetImportUiState(
-                    errorMessage = "فشل قراءة الملف: ${e.message ?: "خطأ غير متوقع"}"
+                    errorMessage = "تعذر قراءة المجلد المحدد: " + (error.message ?: "خطأ غير متوقع")
                 )
             }
         }
     }
 
+    private suspend fun restoreSpreadsheetWork() {
+        val workInfos = runCatching {
+            workManager.getWorkInfosForUniqueWork(ImportWorker.SPREADSHEET_UNIQUE_WORK_NAME).get()
+        }.getOrDefault(emptyList())
+        val knownIds = workInfos.map { it.id.toString() }.toSet()
+        spreadsheetImportTaskJournal.list().filter { it.workId !in knownIds }.forEach { entry ->
+            runCatching { File(entry.directoryPath).deleteRecursively() }
+            spreadsheetImportTaskJournal.delete(entry.workId)
+        }
+        val active = workInfos.firstOrNull { !it.state.isFinished }
+        if (active == null) {
+            workInfos.filter { it.state.isFinished }.forEach { info ->
+                spreadsheetImportTaskJournal.get(info.id)?.let { entry ->
+                    runCatching { File(entry.directoryPath).deleteRecursively() }
+                    spreadsheetImportTaskJournal.delete(entry.workId)
+                }
+            }
+            return
+        }
+        val entry = spreadsheetImportTaskJournal.get(active.id)
+        if (entry == null) {
+            workManager.cancelWorkById(active.id)
+            return
+        }
+        activeSpreadsheetWorkId = active.id
+        withContext(Dispatchers.Main.immediate) {
+            _sheetState.value = SpreadsheetImportUiState(
+                fileName = entry.fileName,
+                fileUriHash = entry.fileUriHash,
+                contentHash = entry.contentHash,
+                isImporting = true,
+                importProgressDone = active.progress.getInt(ImportWorker.KEY_PROGRESS_DONE, 0),
+                importProgressTotal = active.progress.getInt(ImportWorker.KEY_PROGRESS_TOTAL, 0),
+                infoMessage = active.progress.getString(ImportWorker.KEY_STAGE)
+                    ?: "تستمر مهمة استيراد الملفات في الخلفية."
+            )
+            observeSpreadsheetWork(active.id)
+        }
+    }
+
+    private fun clearSpreadsheetWorkObservation() {
+        val liveData = activeSpreadsheetWorkLiveData
+        val observer = activeSpreadsheetWorkObserver
+        if (liveData != null && observer != null) liveData.removeObserver(observer)
+        activeSpreadsheetWorkLiveData = null
+        activeSpreadsheetWorkObserver = null
+    }
+
+    private fun observeSpreadsheetWork(workId: UUID) {
+        clearSpreadsheetWorkObservation()
+        val liveData = workManager.getWorkInfoByIdLiveData(workId)
+        val observer = Observer<WorkInfo?> { info ->
+            if (info == null) return@Observer
+            val current = _sheetState.value
+            val done = info.progress.getInt(ImportWorker.KEY_PROGRESS_DONE, 0)
+            val total = info.progress.getInt(ImportWorker.KEY_PROGRESS_TOTAL, 0)
+            val stage = info.progress.getString(ImportWorker.KEY_STAGE)
+            when (info.state) {
+                WorkInfo.State.SUCCEEDED -> {
+                    val output = info.outputData
+                    val result = ImportExecutionResult(
+                        sourceId = output.getLong(ImportWorker.KEY_RESULT_SOURCE_ID, 0L),
+                        fileName = output.getString(ImportWorker.KEY_FILE_NAME) ?: current.fileName.orEmpty(),
+                        insertedCount = output.getInt(ImportWorker.KEY_RESULT_COUNT, 0),
+                        validPhonesCount = output.getInt(ImportWorker.KEY_RESULT_VALID_COUNT, 0),
+                        invalidPhonesCount = output.getInt(ImportWorker.KEY_RESULT_INVALID_COUNT, 0),
+                        nameOnlyCount = output.getInt(ImportWorker.KEY_RESULT_NAME_ONLY_COUNT, 0)
+                    )
+                    _sheetState.value = current.copy(
+                        isImporting = false,
+                        importProgressDone = done,
+                        importProgressTotal = total,
+                        executionResult = result,
+                        infoMessage = "اكتمل الاستيراد في الخلفية: ${result.insertedCount} سجل."
+                    )
+                    spreadsheetImportTaskJournal.delete(workId.toString())
+                    activeSpreadsheetWorkId = null
+                    clearSpreadsheetWorkObservation()
+                }
+                WorkInfo.State.FAILED -> {
+                    val entry = spreadsheetImportTaskJournal.get(workId)
+                    if (entry != null) {
+                        viewModelScope.launch(Dispatchers.IO) {
+                            runCatching { File(entry.directoryPath).deleteRecursively() }
+                            spreadsheetImportTaskJournal.delete(entry.workId)
+                        }
+                    }
+                    _sheetState.value = current.copy(
+                        isImporting = false,
+                        errorMessage = info.outputData.getString(ImportWorker.KEY_ERROR)
+                            ?: "فشل استيراد الملفات بعد محاولات إعادة التنفيذ."
+                    )
+                    spreadsheetImportTaskJournal.delete(workId.toString())
+                    activeSpreadsheetWorkId = null
+                    clearSpreadsheetWorkObservation()
+                }
+                WorkInfo.State.CANCELLED -> {
+                    val entry = spreadsheetImportTaskJournal.get(workId)
+                    if (entry != null) {
+                        viewModelScope.launch(Dispatchers.IO) {
+                            runCatching { File(entry.directoryPath).deleteRecursively() }
+                            spreadsheetImportTaskJournal.delete(entry.workId)
+                        }
+                    }
+                    _sheetState.value = current.copy(
+                        isImporting = false,
+                        infoMessage = "تم إلغاء الاستيراد وتنظيف الملفات المرحلية."
+                    )
+                    activeSpreadsheetWorkId = null
+                    clearSpreadsheetWorkObservation()
+                }
+                else -> {
+                    _sheetState.value = current.copy(
+                        isImporting = true,
+                        importProgressDone = done,
+                        importProgressTotal = total,
+                        infoMessage = stage ?: "مهمة استيراد الملفات تعمل في الخلفية."
+                    )
+                }
+            }
+        }
+        activeSpreadsheetWorkLiveData = liveData
+        activeSpreadsheetWorkObserver = observer
+        liveData.observeForever(observer)
+    }
+
+    private suspend fun processSpreadsheetUris(uris: List<Uri>) {
+        val activeSpreadsheetWork = runCatching {
+            workManager.getWorkInfosForUniqueWork(ImportWorker.SPREADSHEET_UNIQUE_WORK_NAME).get()
+                .any { !it.state.isFinished }
+        }.getOrDefault(false)
+        if (activeSpreadsheetWork) {
+            _sheetState.value = _sheetState.value.copy(
+                isLoading = false,
+                errorMessage = "هناك استيراد ملفات يعمل في الخلفية؛ انتظر اكتماله أو ألغِه قبل اختيار دفعة جديدة."
+            )
+            return
+        }
+        _sheetState.value.stagedDirectoryPath?.let { oldPath ->
+            runCatching { File(oldPath).deleteRecursively() }
+        }
+        val stagingDirectory = File(
+            app.noBackupFilesDir,
+            "spreadsheet-import-staging/${UUID.randomUUID()}"
+        )
+        check(stagingDirectory.mkdirs()) { "تعذر إنشاء مساحة مرحلية آمنة لملفات الاستيراد." }
+        val stagedSources = mutableListOf<ImportWorker.SerializableSpreadsheetSource>()
+        _sheetState.value = SpreadsheetImportUiState(isLoading = true)
+        val combinedSheets = mutableListOf<ParsedSheetTable>()
+        val usedTypes = mutableListOf<ImportSourceType>()
+        val logicalHashes = mutableListOf<String>()
+        val rawHashes = mutableListOf<String>()
+        val successfulFileNames = mutableListOf<String>()
+        val skippedFiles = mutableListOf<String>()
+
+        try {
+            uris.forEachIndexed { index, uri ->
+                coroutineContext.ensureActive()
+                val fileName = resolveFileName(uri) ?: ("import_" + (index + 1))
+                _sheetState.value = _sheetState.value.copy(
+                    infoMessage = "تحليل الملف " + (index + 1) + " من " + uris.size + ": " + fileName
+                )
+                var tempFile: File? = null
+                val stagedFile = File(stagingDirectory, "${index + 1}.source")
+                val partialStagedFile = File(stagingDirectory, "${index + 1}.source.part")
+                try {
+                    // Opening/copying the SAF document is part of this file's isolated attempt.
+                    // A provider failure must not abort the remaining files in the selected batch.
+                    tempFile = copyUriToTempFile(uri, "imp_sheet_")
+                    val sourceFile = tempFile
+                    val header = sourceFile.inputStream().use { input ->
+                        val bytes = ByteArray(32)
+                        val count = input.read(bytes)
+                        if (count > 0) bytes.copyOf(count) else ByteArray(0)
+                    }
+                    val detectedType = SpreadsheetImporter.detectSourceType(fileName, header)
+                    if (detectedType == null || detectedType == ImportSourceType.SQLITE_DB) {
+                        skippedFiles.add(fileName)
+                        return@forEachIndexed
+                    }
+
+                    val parsed = SpreadsheetImporter.parseFile(sourceFile, detectedType)
+                    if (parsed.isEmpty()) {
+                        skippedFiles.add(fileName)
+                        return@forEachIndexed
+                    }
+
+                    // Publish a staged source atomically: the worker must never observe a
+                    // partially copied file after a process interruption or storage error.
+                    sourceFile.copyTo(partialStagedFile, overwrite = true)
+                    check(partialStagedFile.renameTo(stagedFile)) {
+                        "تعذر تثبيت النسخة المرحلية للملف: $fileName"
+                    }
+                    parsed.forEach { sheet ->
+                        combinedSheets.add(
+                            sheet.copy(name = (index + 1).toString() + " • " + fileName + " • " + sheet.name)
+                        )
+                    }
+                    stagedSources.add(
+                        ImportWorker.SerializableSpreadsheetSource(
+                            order = index + 1,
+                            fileName = fileName,
+                            sourceType = detectedType.name,
+                            filePath = stagedFile.absolutePath
+                        )
+                    )
+                    usedTypes.add(detectedType)
+                    logicalHashes.add(SpreadsheetImporter.computeContentHash(parsed))
+                    rawHashes.add(ImportEngine.sha256(sourceFile))
+                    successfulFileNames.add(fileName)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    // A damaged, unreadable, or partially copied file must not discard valid
+                    // files from the same selected folder/batch.
+                    stagedFile.delete()
+                    partialStagedFile.delete()
+                    skippedFiles.add(fileName)
+                } finally {
+                    tempFile?.delete()
+                }
+            }
+
+            if (combinedSheets.isEmpty()) {
+                stagingDirectory.deleteRecursively()
+                _sheetState.value = SpreadsheetImportUiState(
+                    errorMessage = if (skippedFiles.isEmpty()) {
+                        "لم يتم العثور على صفوف أو أوراق عمل صالحة داخل الملفات المحددة."
+                    } else {
+                        "لم يمكن تحليل الملفات المحددة. الصيغ المدعومة: XLSX و XLS و CSV و VCF."
+                    }
+                )
+                return
+            }
+
+            val mappings = combinedSheets.map { sheet ->
+                SheetColumnMapping(
+                    sheetOrTableName = sheet.name,
+                    include = true,
+                    hasHeaderRow = sheet.hasHeaderRow,
+                    nameColumnIndex = sheet.detectedNameColumn,
+                    phoneColumnIndices = sheet.detectedPhoneColumns
+                )
+            }
+            val contentHash = ImportEngine.sha256(logicalHashes.sorted().joinToString("|"))
+            val legacyHash = ImportEngine.sha256(rawHashes.sorted().joinToString("|"))
+            val uriHash = ImportEngine.sha256(uris.map { it.toString() }.sorted().joinToString("|"))
+            val sourceType = if (successfulFileNames.size == 1 && uris.size == 1) {
+                usedTypes.first()
+            } else {
+                ImportSourceType.BATCH
+            }
+            val displayName = if (successfulFileNames.size == 1) {
+                successfulFileNames.first()
+            } else {
+                "مجموعة ملفات (" + successfulFileNames.size + ")"
+            }
+            val skippedMessage = if (skippedFiles.isEmpty()) null else {
+                val sample = skippedFiles.take(5).joinToString("، ")
+                val remainder = skippedFiles.size - minOf(skippedFiles.size, 5)
+                "تم تجاوز " + skippedFiles.size + " ملف غير مدعوم أو فارغ أو تعذر قراءته: " +
+                    sample + if (remainder > 0) "، وملفات أخرى (" + remainder + ")" else ""
+            }
+
+            _sheetState.value = SpreadsheetImportUiState(
+                isLoading = false,
+                fileName = displayName,
+                fileUriHash = uriHash,
+                contentHash = contentHash,
+                legacyContentHash = legacyHash,
+                sourceType = sourceType,
+                sheets = combinedSheets,
+                mappings = mappings,
+                stagedSources = stagedSources,
+                stagedDirectoryPath = stagingDirectory.absolutePath,
+                infoMessage = skippedMessage
+            )
+        } catch (cancelled: CancellationException) {
+            stagingDirectory.deleteRecursively()
+            _sheetState.value = SpreadsheetImportUiState(
+                errorMessage = "أُلغيت قراءة الملفات قبل اكتمالها."
+            )
+            throw cancelled
+        } catch (error: Exception) {
+            stagingDirectory.deleteRecursively()
+            _sheetState.value = SpreadsheetImportUiState(
+                errorMessage = "فشل تحليل الملفات: " + (error.message ?: "خطأ غير متوقع")
+            )
+        }
+    }
+
+    private fun collectSpreadsheetUrisFromTree(treeUri: Uri): List<Uri> {
+        val resolver = app.contentResolver
+        val found = mutableListOf<Uri>()
+        val visited = HashSet<String>()
+
+        fun visit(parentDocumentId: String, depth: Int) {
+            if (depth > MAX_FOLDER_DEPTH) {
+                throw IllegalStateException("المجلد يحتوي على تداخل أعمق من الحد الآمن.")
+            }
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocumentId)
+            resolver.query(
+                childrenUri,
+                arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    DocumentsContract.Document.COLUMN_MIME_TYPE
+                ),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                val idIndex = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameIndex = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeIndex = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                while (cursor.moveToNext()) {
+                    val id = if (idIndex >= 0) cursor.getString(idIndex) else null
+                    val name = if (nameIndex >= 0) cursor.getString(nameIndex).orEmpty() else ""
+                    val mime = if (mimeIndex >= 0) cursor.getString(mimeIndex).orEmpty() else ""
+                    if (id.isNullOrBlank() || !visited.add(id)) continue
+
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        visit(id, depth + 1)
+                    } else if (SUPPORTED_SPREADSHEET_EXTENSIONS.any { name.endsWith(it, ignoreCase = true) }) {
+                        found.add(DocumentsContract.buildDocumentUriUsingTree(treeUri, id))
+                        if (found.size > MAX_FOLDER_FILES) {
+                            throw IllegalStateException(
+                                "المجلد يتجاوز الحد الآمن البالغ " + MAX_FOLDER_FILES + " ملفاً في الدفعة الواحدة."
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        visit(DocumentsContract.getTreeDocumentId(treeUri), 0)
+        return found
+    }
+
+
     fun updateSheetMapping(updated: SheetColumnMapping) {
         val current = _sheetState.value
-        _sheetState.value = current.copy(
-            mappings = current.mappings.map {
-                if (it.sheetOrTableName == updated.sheetOrTableName) updated else it
-            },
-            previewSummary = null,
-            reimportDiff = null
-        )
+        val source = current.sheets.firstOrNull { it.name == updated.sheetOrTableName }
+        val templateKey = source?.let {
+            com.example.domain.importer.SpreadsheetTemplateIdentity.key(it.headers, it.hasHeaderRow)
+        }
+        val mappings = current.mappings.map { mapping ->
+            val target = current.sheets.firstOrNull { it.name == mapping.sheetOrTableName }
+            val sameTemplate = templateKey != null && target != null &&
+                com.example.domain.importer.SpreadsheetTemplateIdentity.key(target.headers, target.hasHeaderRow) == templateKey
+            if (mapping.sheetOrTableName == updated.sheetOrTableName || sameTemplate) {
+                mapping.copy(include = updated.include, hasHeaderRow = updated.hasHeaderRow,
+                    nameColumnIndex = updated.nameColumnIndex, phoneColumnIndices = updated.phoneColumnIndices)
+            } else mapping
+        }
+        _sheetState.value = current.copy(mappings = mappings, previewSummary = null, reimportDiff = null)
     }
 
     fun generateSpreadsheetPreview() {
@@ -173,7 +816,9 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                         s.mappings.firstOrNull { it.sheetOrTableName == sh.name }?.include != false
                     },
                     candidates = candidates,
-                    defaultRegion = region
+                    defaultRegion = region,
+                    contentHash = s.contentHash,
+                    legacyContentHash = s.legacyContentHash
                 )
 
                 val diff = summary.existingSourceIdForReimport?.let { existingId ->
@@ -196,50 +841,95 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun executeSpreadsheetImport() {
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_DATA)) return
         val s = _sheetState.value
         val sourceType = s.sourceType ?: return
         val fileName = s.fileName ?: return
-        if (s.preparedEntries.isEmpty()) return
+        if (s.isImporting) return
+        if (s.stagedSources.isEmpty() || s.stagedDirectoryPath.isNullOrBlank()) {
+            _sheetState.value = s.copy(errorMessage = "ملفات الاستيراد المرحلية غير موجودة؛ أعد اختيار الملفات.")
+            return
+        }
+        _sheetState.value = s.copy(isImporting = true, errorMessage = null, infoMessage = "جارٍ تجهيز مهمة الاستيراد الخلفية...")
 
-        cancelFlag = AtomicBoolean(false)
-        activeImportJob = viewModelScope.launch(Dispatchers.IO) {
-            _sheetState.value = _sheetState.value.copy(
-                isImporting = true,
-                importProgressDone = 0,
-                importProgressTotal = s.preparedEntries.size,
-                errorMessage = null
-            )
+        viewModelScope.launch(Dispatchers.IO) {
+            var transferredToWorker = false
+            var stagedWorkId: UUID? = null
             try {
-                val result = importEngine.commitImportTransaction(
+                val existing = workManager.getWorkInfosForUniqueWork(
+                    ImportWorker.SPREADSHEET_UNIQUE_WORK_NAME
+                ).get()
+                currentCoroutineContext().ensureActive()
+                if (existing.any { !it.state.isFinished }) {
+                    throw IllegalStateException("توجد مهمة استيراد ملفات جداول تعمل بالفعل؛ انتظر اكتمالها أو ألغها.")
+                }
+                val directory = File(s.stagedDirectoryPath)
+                check(directory.isDirectory) { "مجلد الملفات المرحلية غير موجود." }
+                val inputFile = if (sourceType == ImportSourceType.BATCH) {
+                    val manifest = File(directory, "manifest.json")
+                    manifest.writeText(
+                        ImportWorker.encodeSpreadsheetBatchManifest(s.stagedSources),
+                        Charsets.UTF_8
+                    )
+                    manifest
+                } else {
+                    File(s.stagedSources.single().filePath)
+                }
+                check(inputFile.isFile) { "ملف المصدر المرحلي غير موجود." }
+                val region = prefs.preferencesFlow.first().defaultRegionCode
+                val input = workDataOf(
+                    ImportWorker.KEY_TEMP_FILE_PATH to inputFile.absolutePath,
+                    ImportWorker.KEY_FILE_NAME to fileName,
+                    ImportWorker.KEY_URI_HASH to s.fileUriHash,
+                    ImportWorker.KEY_CONTENT_HASH to s.contentHash,
+                    ImportWorker.KEY_SOURCE_TYPE to sourceType.name,
+                    ImportWorker.KEY_DEFAULT_REGION to region
+                )
+                val request = OneTimeWorkRequestBuilder<ImportWorker>()
+                    .setInputData(input)
+                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                    .addTag(ImportWorker.TAG)
+                    .addTag(ImportWorker.SPREADSHEET_TAG)
+                    .build()
+                currentCoroutineContext().ensureActive()
+                stagedWorkId = request.id
+                spreadsheetImportTaskJournal.put(
+                    workId = request.id,
+                    directoryPath = directory.absolutePath,
+                    filePath = inputFile.absolutePath,
                     fileName = fileName,
                     fileUriHash = s.fileUriHash,
                     contentHash = s.contentHash,
-                    sourceType = sourceType,
-                    sheetOrTableCount = s.previewSummary?.sheetOrTableCount ?: s.sheets.size,
-                    preparedEntries = s.preparedEntries,
-                    cancelFlag = cancelFlag,
-                    onProgress = { done, total ->
+                    mappingsJson = ImportWorker.encodeMappings(s.mappings)
+                )
+                val operation = workManager.enqueueUniqueWork(
+                    ImportWorker.SPREADSHEET_UNIQUE_WORK_NAME,
+                    ExistingWorkPolicy.KEEP,
+                    request
+                )
+                operation.result.get()
+                activeSpreadsheetWorkId = request.id
+                transferredToWorker = true
+                withContext(Dispatchers.Main.immediate) {
+                    _sheetState.value = s.copy(
+                        isImporting = true,
+                        importProgressDone = 0,
+                        importProgressTotal = s.preparedEntries.size,
+                        errorMessage = null,
+                        infoMessage = "بدأ الاستيراد في الخلفية؛ سيستمر عند مغادرة التطبيق."
+                    )
+                    observeSpreadsheetWork(request.id)
+                }
+            } catch (error: Throwable) {
+                if (!transferredToWorker) {
+                    stagedWorkId?.let { spreadsheetImportTaskJournal.delete(it.toString()) }
+                    withContext(Dispatchers.Main.immediate) {
                         _sheetState.value = _sheetState.value.copy(
-                            importProgressDone = done,
-                            importProgressTotal = total
+                            isImporting = false,
+                            errorMessage = "تعذر بدء الاستيراد في الخلفية: ${error.message}"
                         )
                     }
-                )
-                _sheetState.value = _sheetState.value.copy(
-                    isImporting = false,
-                    executionResult = result,
-                    infoMessage = "تم استيراد ${result.insertedCount} سجل بنجاح داخل المعاملة الآمنة."
-                )
-            } catch (_: CancellationException) {
-                _sheetState.value = _sheetState.value.copy(
-                    isImporting = false,
-                    infoMessage = "تم إلغاء الاستيراد والتراجع الكامل عن كافة التغييرات دون ترك أي بيانات جزئية."
-                )
-            } catch (e: Exception) {
-                _sheetState.value = _sheetState.value.copy(
-                    isImporting = false,
-                    errorMessage = "فشل حفظ البيانات (تم التراجع التلقائي): ${e.message}"
-                )
+                }
             }
         }
     }
@@ -249,6 +939,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         applyModifications: Boolean,
         applyDeletions: Boolean
     ) {
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_DATA)) return
         val s = _sheetState.value
         val diff = s.reimportDiff ?: return
         viewModelScope.launch(Dispatchers.IO) {
@@ -278,57 +969,112 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun cancelActiveImport() {
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_DATA)) return
+        val spreadsheetWorkId = activeSpreadsheetWorkId
+        if (spreadsheetWorkId != null) {
+            workManager.cancelWorkById(spreadsheetWorkId)
+            _sheetState.value = _sheetState.value.copy(
+                infoMessage = "طلبنا إلغاء الاستيراد؛ سيُنظف العامل الملفات المرحلية بعد تأكيد التوقف."
+            )
+            return
+        }
+        val workId = activeSqliteWorkId
+        if (workId != null) {
+            workManager.cancelWorkById(workId)
+            _dbState.value = _dbState.value.copy(
+                infoMessage = "طلبنا إلغاء المهمة؛ سيُحذف الملف المؤقت بعد تأكيد WorkManager توقف العامل."
+            )
+            return
+        }
         cancelFlag.set(true)
         activeImportJob?.cancel()
     }
 
     fun resetSpreadsheetImport() {
+        val workId = activeSpreadsheetWorkId
+        if (workId != null) {
+            workManager.cancelWorkById(workId)
+            _sheetState.value = _sheetState.value.copy(
+                infoMessage = "طلبنا إلغاء الاستيراد؛ سيُنظف العامل الملفات المرحلية بعد تأكيد الإلغاء."
+            )
+            return
+        }
+        _sheetState.value.stagedDirectoryPath?.let { path ->
+            viewModelScope.launch(Dispatchers.IO) { runCatching { File(path).deleteRecursively() } }
+        }
         _sheetState.value = SpreadsheetImportUiState()
     }
 
     // ==================== SQLITE DATABASE IMPORT ====================
 
     fun loadDatabaseUri(uri: Uri, passphrase: String? = null) {
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_EXTERNAL_DATABASE)) return
         viewModelScope.launch(Dispatchers.IO) {
-            val prevTemp = _dbState.value.tempFilePath
+            val activeWork = runCatching {
+                workManager.getWorkInfosForUniqueWork(ImportWorker.SQLITE_UNIQUE_WORK_NAME).get()
+                    .any { !it.state.isFinished }
+            }.getOrDefault(false)
+            if (activeWork) {
+                _dbState.value = DatabaseImportUiState(
+                    errorMessage = "هناك عملية استيراد SQLite تعمل في الخلفية؛ لا يمكن استبدال ملفها قبل اكتمالها أو إلغائها."
+                )
+                return@launch
+            }
+            if (!cleanupDbTempFile()) {
+                _dbState.value = DatabaseImportUiState(
+                    errorMessage = "تعذر تحرير مساحة قاعدة البيانات السابقة؛ لم يبدأ الاستيراد الجديد حتى لا تتراكم الملفات."
+                )
+                return@launch
+            }
             _dbState.value = DatabaseImportUiState(isLoading = true)
+            activeDbPassphrase = passphrase
             try {
                 val fileName = resolveFileName(uri) ?: "external.db"
-                val tempFile = if (passphrase != null && prevTemp != null && File(prevTemp).exists()) {
-                    File(prevTemp)
-                } else {
-                    if (prevTemp != null) File(prevTemp).delete()
-                    copyUriToTempFile(uri, "imp_db_")
-                }
-                val contentHash = ImportEngine.sha256(tempFile.readBytes())
-                val tables = SqliteDbImporter.inspectDatabase(tempFile, passphrase)
+                val isZipArchive = fileName.endsWith(".zip", ignoreCase = true)
+                val source = openSqliteSource(uri, isZipArchive)
+                activeDbSource = source
+                val tables = SqliteDbImporter.inspectDatabase(source.file, passphrase)
                 val suggested = SqliteDbImporter.autoSuggestMapping(tables)
+                // Use the bounded-memory path for every DB; skip a full preview pass.
+                val streaming = true
 
                 _dbState.value = DatabaseImportUiState(
                     isLoading = false,
                     fileName = fileName,
                     fileUriHash = ImportEngine.sha256(uri.toString()),
-                    contentHash = contentHash,
-                    tempFilePath = tempFile.absolutePath,
+                    contentHash = source.contentHash,
+                    tempFilePath = source.file.absolutePath,
+                    isStreamingImport = streaming,
                     needsPassphrase = false,
+                    encryptedDatabase = !passphrase.isNullOrEmpty(),
                     tables = tables,
-                    mappingConfig = suggested
+                    mappingConfig = suggested,
+                    infoMessage = "تم فحص بنية القاعدة فقط دون عدّ الصفوف. بعد تحديد الجداول والأعمدة سيبدأ الاستيراد مباشرة على دفعات."
                 )
             } catch (e: SqliteDbInspectionException) {
-                _dbState.value = _dbState.value.copy(
+                val source = activeDbSource
+                _dbState.value = DatabaseImportUiState(
                     isLoading = false,
+                    fileName = resolveFileName(uri) ?: "external.db",
+                    fileUriHash = ImportEngine.sha256(uri.toString()),
+                    contentHash = source?.contentHash.orEmpty(),
+                    tempFilePath = source?.file?.absolutePath,
+                    isStreamingImport = true,
                     needsPassphrase = e.isPossiblyEncrypted,
                     errorMessage = e.message
                 )
             } catch (e: Exception) {
+                cleanupDbTempFile()
                 _dbState.value = DatabaseImportUiState(
-                    errorMessage = "فشل فحص قاعدة البيانات: ${e.message}"
+                    errorMessage = "فشل فحص قاعدة البيانات: ${e.message ?: "خطأ غير متوقع"}"
                 )
             }
         }
     }
 
     fun inspectTempDatabaseWithPassphrase(passphrase: String) {
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_EXTERNAL_DATABASE)) return
+        activeDbPassphrase = passphrase
         val current = _dbState.value
         val path = current.tempFilePath ?: return
         viewModelScope.launch(Dispatchers.IO) {
@@ -339,7 +1085,9 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 val suggested = SqliteDbImporter.autoSuggestMapping(tables)
                 _dbState.value = current.copy(
                     isLoading = false,
+                    isStreamingImport = true,
                     needsPassphrase = false,
+                    encryptedDatabase = true,
                     tables = tables,
                     mappingConfig = suggested,
                     errorMessage = null
@@ -354,6 +1102,87 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /**
+     * Links a single-table SQLite source without copying its rows into Room.
+     * Multi-table relationships remain on the normal import path until the external
+     * query planner supports their join mapping.
+     */
+    fun registerExternalSqliteSource(rememberPassphraseForBackground: Boolean = false) {
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_EXTERNAL_DATABASE)) return
+        val state = _dbState.value
+        val config = state.mappingConfig
+        val source = activeDbSource
+        val fileName = state.fileName
+        if (config == null || source == null || fileName.isNullOrBlank() || state.needsPassphrase) return
+        if (config.phoneColumns.isEmpty()) {
+            _dbState.value = state.copy(errorMessage = "حدد عمود رقم واحداً على الأقل قبل تسجيل قاعدة SQLite.")
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _dbState.value = state.copy(isLoading = true, errorMessage = null)
+            try {
+                val registration = app.container.externalSqliteSources.registerStagedFile(
+                    stagedFile = source.file,
+                    contentHash = source.contentHash,
+                    sizeBytes = source.sizeBytes,
+                    displayName = fileName,
+                    tableName = config.namesTable,
+                    nameColumn = config.nameColumn,
+                    phoneColumn = config.phoneColumns.first(),
+                    phoneColumns = config.phoneColumns,
+                    passphrase = activeDbPassphrase,
+                    rememberPassphraseForBackground = rememberPassphraseForBackground,
+                    validatePhoneColumnsInSourceTable = config.joinMode == SqliteJoinMode.SINGLE_TABLE,
+                    persistLegacySingleTableMapping = config.joinMode == SqliteJoinMode.SINGLE_TABLE
+                )
+                app.container.externalSqliteSources.saveMappingConfig(
+                    sourceId = registration.source.id,
+                    config = config
+                )
+                // Re-check the final saved mapping so the UI reports the actual native
+                // phone/name index states (rather than leaving the default PENDING label).
+                app.container.externalSqliteSources.prepareSource(registration.source.id)
+                // Ownership has moved to the registry, or the duplicate staging copy was removed.
+                stagedDbFile = null
+                activeDbSource = null
+                activeDbPassphrase = null
+                _dbState.value = _dbState.value.copy(
+                    isLoading = false,
+                    tempFilePath = null,
+                    infoMessage = buildString {
+                        append(
+                            if (registration.alreadyRegistered) {
+                                "قاعدة البيانات مسجلة مسبقاً: ${registration.source.displayName}."
+                            } else {
+                                "تم ربط قاعدة البيانات كمصدر خارجي للبحث دون نسخ سجلاتها إلى قاعدة التطبيق. حالة الفهرسة: ${registration.source.indexingState}."
+                            }
+                        )
+                        if (rememberPassphraseForBackground && registration.source.encrypted) {
+                            append(
+                                if (registration.backgroundCredentialSaved) {
+                                    " حُفظت كلمة المرور مشفرة بمفتاح Android Keystore لاستئناف الفهرسة بالخلفية."
+                                } else {
+                                    " تعذر حفظ كلمة المرور بأمان؛ افتح المصدر يدوياً بعد إعادة تشغيل التطبيق لاستكمال الفهرسة."
+                                }
+                            )
+                        }
+                    },
+                    errorMessage = null
+                )
+                // Exact aggregate statistics are calculated separately from search/indexing.
+                // This may read the source table once, but never writes to the external DB.
+                runCatching {
+                    app.container.externalSqliteSources.refreshSourceStatistics(registration.source.id)
+                }
+            } catch (error: Exception) {
+                _dbState.value = _dbState.value.copy(
+                    isLoading = false,
+                    errorMessage = "تعذر ربط قاعدة البيانات الخارجية: ${error.message ?: "خطأ غير متوقع"}"
+                )
+            }
+        }
+    }
+
     fun updateDatabaseMapping(config: SqliteMappingConfig) {
         _dbState.value = _dbState.value.copy(
             mappingConfig = config,
@@ -363,95 +1192,88 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun generateDatabasePreview(passphrase: String? = null) {
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_DATA)) return
         val d = _dbState.value
         val path = d.tempFilePath ?: return
         val config = d.mappingConfig ?: return
         val fileName = d.fileName ?: return
+        val effectivePassphrase = passphrase ?: activeDbPassphrase
+        if (passphrase != null) activeDbPassphrase = passphrase
 
         viewModelScope.launch(Dispatchers.IO) {
             _dbState.value = d.copy(isLoading = true, errorMessage = null)
             try {
                 val region = prefs.preferencesFlow.first().defaultRegionCode
-                val candidates = SqliteDbImporter.extractCandidates(
-                    file = File(path),
-                    tables = d.tables,
-                    config = config,
-                    passphrase = passphrase
-                )
-                val (summary, entities) = importEngine.buildPreview(
-                    fileName = fileName,
-                    fileUriHash = d.fileUriHash,
-                    sourceType = ImportSourceType.SQLITE_DB,
-                    sheetOrTableCount = d.tables.size,
-                    candidates = candidates,
-                    defaultRegion = region
-                )
-                val diff = summary.existingSourceIdForReimport?.let { existingId ->
-                    importEngine.computeReimportDiff(existingId, fileName, entities)
+                if (d.isStreamingImport) {
+                    val summary = importEngine.buildStreamingSqlitePreview(
+                        fileName = fileName,
+                        fileUriHash = d.fileUriHash,
+                        file = File(path),
+                        tables = d.tables,
+                        config = config,
+                        passphrase = effectivePassphrase,
+                        defaultRegion = region
+                    )
+                    _dbState.value = _dbState.value.copy(
+                        isLoading = false,
+                        previewSummary = summary,
+                        preparedEntries = emptyList(),
+                        reimportDiff = null,
+                        infoMessage = "اكتملت المعاينة المتدرجة. لم تُنشأ قائمة ضخمة في الذاكرة؛ عدد التكرارات التفصيلي غير محسوب لهذا الحجم، وأي استيراد سابق سيبقى محفوظاً كمصدر مستقل."
+                    )
+                } else {
+                    val candidates = SqliteDbImporter.extractCandidates(
+                        file = File(path),
+                        tables = d.tables,
+                        config = config,
+                        passphrase = effectivePassphrase
+                    )
+                    val (summary, entities) = importEngine.buildPreview(
+                        fileName = fileName,
+                        fileUriHash = d.fileUriHash,
+                        sourceType = ImportSourceType.SQLITE_DB,
+                        sheetOrTableCount = d.tables.size,
+                        candidates = candidates,
+                        defaultRegion = region,
+                        contentHash = d.contentHash
+                    )
+                    val diff = summary.existingSourceIdForReimport?.let { existingId ->
+                        importEngine.computeReimportDiff(existingId, fileName, entities)
+                    }
+                    _dbState.value = _dbState.value.copy(
+                        isLoading = false,
+                        previewSummary = summary,
+                        preparedEntries = entities,
+                        reimportDiff = diff,
+                        infoMessage = null
+                    )
                 }
-
-                _dbState.value = _dbState.value.copy(
-                    isLoading = false,
-                    previewSummary = summary,
-                    preparedEntries = entities,
-                    reimportDiff = diff
-                )
             } catch (e: Exception) {
                 _dbState.value = _dbState.value.copy(
                     isLoading = false,
-                    errorMessage = "فشل استخراج السجلات للمعاينة: ${e.message}"
+                    errorMessage = "فشل استخراج السجلات للمعاينة: ${e.message ?: "خطأ غير متوقع"}"
                 )
             }
         }
     }
 
     fun executeDatabaseImport() {
-        val d = _dbState.value
-        val fileName = d.fileName ?: return
-        if (d.preparedEntries.isEmpty()) return
-
-        cancelFlag = AtomicBoolean(false)
-        activeImportJob = viewModelScope.launch(Dispatchers.IO) {
-            _dbState.value = _dbState.value.copy(
-                isImporting = true,
-                importProgressDone = 0,
-                importProgressTotal = d.preparedEntries.size,
-                errorMessage = null
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_DATA)) return
+        val state = _dbState.value
+        val config = state.mappingConfig
+        val source = activeDbSource
+        val fileName = state.fileName
+        if (config == null || source == null || fileName.isNullOrBlank() || state.needsPassphrase) {
+            _dbState.value = state.copy(
+                isImporting = false,
+                errorMessage = "تعذر تسجيل قاعدة SQLite كمصدر خارجي؛ أكمل تحديد الجداول والأعمدة وافتح القاعدة أولاً."
             )
-            try {
-                val result = importEngine.commitImportTransaction(
-                    fileName = fileName,
-                    fileUriHash = d.fileUriHash,
-                    contentHash = d.contentHash,
-                    sourceType = ImportSourceType.SQLITE_DB,
-                    sheetOrTableCount = d.tables.size,
-                    preparedEntries = d.preparedEntries,
-                    cancelFlag = cancelFlag,
-                    onProgress = { done, total ->
-                        _dbState.value = _dbState.value.copy(
-                            importProgressDone = done,
-                            importProgressTotal = total
-                        )
-                    }
-                )
-                cleanupDbTempFile()
-                _dbState.value = _dbState.value.copy(
-                    isImporting = false,
-                    executionResult = result,
-                    infoMessage = "تم استيراد ${result.insertedCount} سجل من قاعدة البيانات بنجاح."
-                )
-            } catch (_: CancellationException) {
-                _dbState.value = _dbState.value.copy(
-                    isImporting = false,
-                    infoMessage = "تم إلغاء الاستيراد والتراجع الكامل عن كافة السجلات."
-                )
-            } catch (e: Exception) {
-                _dbState.value = _dbState.value.copy(
-                    isImporting = false,
-                    errorMessage = "فشل الاستيراد (تم التراجع التلقائي): ${e.message}"
-                )
-            }
+            return
         }
+
+        // SQLite databases are immutable external sources. They must never be published
+        // into Room's file-fed internal directory, regardless of file size or preview mode.
+        registerExternalSqliteSource()
     }
 
     fun applyDatabaseReimportDiff(
@@ -459,42 +1281,77 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         applyModifications: Boolean,
         applyDeletions: Boolean
     ) {
-        val d = _dbState.value
-        val diff = d.reimportDiff ?: return
-        viewModelScope.launch(Dispatchers.IO) {
-            _dbState.value = d.copy(isImporting = true, errorMessage = null)
-            try {
-                importEngine.applyApprovedReimportDiff(
-                    report = diff,
-                    newContentHash = d.contentHash,
-                    newSheetCount = d.tables.size,
-                    applyAdditions = applyAdditions,
-                    applyModifications = applyModifications,
-                    applyDeletions = applyDeletions
-                )
-                cleanupDbTempFile()
-                _dbState.value = _dbState.value.copy(
-                    isImporting = false,
-                    reimportDiff = null,
-                    previewSummary = null,
-                    infoMessage = "تم تطبيق التغييرات المعتمدة على قاعدة المصدر بنجاح."
-                )
-            } catch (e: Exception) {
-                _dbState.value = _dbState.value.copy(
-                    isImporting = false,
-                    errorMessage = "تعذر تطبيق التحديث: ${e.message}"
-                )
-            }
-        }
+        // External SQLite sources are immutable; re-import diff application is forbidden.
+        _dbState.value = _dbState.value.copy(
+            isImporting = false,
+            errorMessage = "قواعد SQLite الخارجية للقراءة والبحث فقط؛ لا يمكن تطبيق إضافات أو تعديلات أو حذف على بياناتها."
+        )
     }
 
     fun resetDatabaseImport() {
-        cleanupDbTempFile()
+        if (activeSqliteWorkId != null) {
+            // Linking a separate external source is allowed for the standard role, but
+            // cancelling an in-progress import worker remains an owner-only operation.
+            if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_DATA)) return
+            cancelActiveImport()
+            return
+        }
+        if (!cleanupDbTempFile()) {
+            _dbState.value = _dbState.value.copy(
+                errorMessage = "تعذر حذف النسخة المؤقتة؛ لم يتم تصفير حالة الاستيراد حتى لا نفقد مرجع الملف."
+            )
+            return
+        }
         _dbState.value = DatabaseImportUiState()
     }
 
-    private fun cleanupDbTempFile() {
-        _dbState.value.tempFilePath?.let { runCatching { File(it).delete() } }
+    /**
+     * Keep the staged-file reference until deletion is confirmed. Previously a failed
+     * File.delete() was swallowed and the reference cleared, leaving an untracked large DB
+     * copy in app-private storage.
+     */
+    private fun cleanupDbTempFile(): Boolean {
+        val file = stagedDbFile ?: return true
+        val deleted = runCatching { sqliteSourceFileStore.delete(file) }.getOrDefault(false)
+        if (deleted) {
+            stagedDbFile = null
+            if (activeDbSource?.file == file) activeDbSource = null
+        }
+        return deleted
+    }
+
+    /**
+     * SAF providers may expose a document as /proc/self/fd/N, but SQLite opens database paths
+     * natively and may receive EACCES for that procfs descriptor (notably on Android/OEM builds).
+     * Stage a private, seekable copy instead; SQLite and SQLCipher then receive a normal app-owned
+     * path. The source document is opened read-only and is never modified.
+     */
+    private suspend fun openSqliteSource(uri: Uri, isZipArchive: Boolean): OpenedSqliteSource {
+        val staged = if (isZipArchive) {
+            sqliteSourceFileStore.stageZip(uri) { extracted ->
+                _dbState.value = _dbState.value.copy(
+                    infoMessage = "استخراج قاعدة البيانات من ZIP: ${formatSize(extracted)}"
+                )
+            }
+        } else {
+            val sourceSize = app.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
+                runCatching { Os.fstat(descriptor.fileDescriptor).st_size }.getOrDefault(-1L)
+            } ?: throw IllegalStateException("تعذر فتح ملف قاعدة البيانات من منتقي الملفات")
+            sqliteSourceFileStore.stage(uri, expectedSizeBytes = sourceSize) { copied ->
+                _dbState.value = _dbState.value.copy(
+                    infoMessage = "تجهيز نسخة آمنة من قاعدة البيانات: ${formatSize(copied)}"
+                )
+            }
+        }
+        stagedDbFile = staged.file
+        return OpenedSqliteSource(staged.file, staged.sha256, staged.sizeBytes)
+    }
+
+    private fun formatSize(bytes: Long): String {
+        if (bytes < 1024L) return "$bytes بايت"
+        val gb = bytes / (1024.0 * 1024.0 * 1024.0)
+        return if (gb >= 1.0) String.format(java.util.Locale.US, "%.2f GB", gb)
+        else String.format(java.util.Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
     }
 
     private fun resolveFileName(uri: Uri): String? {
@@ -519,7 +1376,18 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
+        clearSqliteWorkObservation()
+        clearSpreadsheetWorkObservation()
         super.onCleared()
-        cleanupDbTempFile()
+        // A file transferred to WorkManager belongs to the worker, not this ViewModel.
+        if (activeSqliteWorkId == null) runCatching { cleanupDbTempFile() }
+    }
+
+    companion object {
+        private const val STREAMING_SQLITE_THRESHOLD_BYTES = 64L * 1024L * 1024L
+        private const val MAX_FOLDER_DEPTH = 32
+        private const val MAX_FOLDER_FILES = 500
+        private val SUPPORTED_SPREADSHEET_EXTENSIONS = listOf(".xlsx", ".xls", ".csv", ".vcf")
+        private const val MIN_FREE_SPACE_AFTER_STAGING_BYTES = 128L * 1024L * 1024L
     }
 }
