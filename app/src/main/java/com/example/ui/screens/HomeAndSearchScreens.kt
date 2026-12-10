@@ -77,6 +77,9 @@ import com.example.domain.search.SearchResultItem
 import com.example.data.db.model.InternalDirectorySearchHit
 import com.example.ui.components.ArabicFormatters
 import com.example.ui.components.DaleelBadge
+import com.example.ui.components.DaleelTimestamp
+import com.example.ui.components.DaleelStatCard
+import com.example.ui.components.DaleelDataRow
 import com.example.ui.components.DaleelBadgeVariant
 import com.example.ui.components.DaleelButton
 import com.example.ui.components.DaleelButtonVariant
@@ -220,96 +223,115 @@ fun HomeDashboardScreen(
             }
         }
 
+        // SMS archive and association search retain their existing destinations and tags.
         item {
-                Card(
-                    modifier = Modifier.fillMaxWidth().testTag("home_internal_number_total"),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+            Column(verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("home_sms_association_search")
+                        .clickable { onNavigate(AppRoute.SmsAssociationSearch) }
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                    DaleelCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        variant = DaleelCardVariant.Selected,
+                        onClick = { onNavigate(AppRoute.SmsAssociationSearch) }
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text("إجمالي أرقام القاعدة الداخلية", style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                "يمني ${stats.yemeniNumbersCount}  •  دولي ${stats.internationalNumbersCount}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
+                        ) {
+                            Icon(
+                                Icons.Filled.Search,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(DaleelSpacing.xl)
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
+                            ) {
+                                Text("البحث عن ارتباطات الرقم", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "ابحث في جميع الأرشيفات وملفات التفريغ",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("home_sms_archive")
+                        .clickable { onNavigate(AppRoute.SmsArchives) }
+                ) {
+                    DaleelCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { onNavigate(AppRoute.SmsArchives) }
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
+                        ) {
+                            Icon(
+                                Icons.Filled.Sms,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(DaleelSpacing.xl)
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
+                            ) {
+                                Text("أرشيف الرسائل", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "استعراض الرسائل المستوردة",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            DaleelButton(
+                                text = "فتح الأرشيف",
+                                onClick = { onNavigate(AppRoute.SmsArchives) },
+                                variant = DaleelButtonVariant.Secondary,
+                                icon = Icons.Filled.FolderOpen
                             )
                         }
-                        Text(stats.totalDistinctNumbers.toString(), style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.ExtraBold)
-                    }
-                }
-        }
-
-        // SMS association search and archive remain available without changing their behavior.
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Card(
-                    onClick = { onNavigate(AppRoute.SmsAssociationSearch) },
-                    modifier = Modifier.fillMaxWidth().testTag("home_sms_association_search"),
-                    shape = RoundedCornerShape(17.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(11.dp)
-                    ) {
-                        Icon(Icons.Filled.Search, null, tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.padding(8.dp).size(22.dp))
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text("البحث عن ارتباطات الرقم", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            Text("ابحث في جميع الأرشيفات وملفات التفريغ", style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer)
-                        }
-                    }
-                }
-                Card(
-                    onClick = { onNavigate(AppRoute.SmsArchives) },
-                    modifier = Modifier.fillMaxWidth().testTag("home_sms_archive"),
-                    shape = RoundedCornerShape(17.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(11.dp)
-                    ) {
-                        Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(11.dp)) {
-                            Icon(Icons.Filled.Sms, null, tint = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.padding(10.dp).size(20.dp))
-                        }
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text("أرشيف الرسائل", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            Text("استعراض الرسائل المستوردة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Icon(Icons.Filled.FolderOpen, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
         }
 
+        // Caller status is presented from the existing ViewModel-provided permission state.
         item {
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = if (callerStatus.hasCallScreeningRole)
-                        MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
-                )
+            DaleelCard(
+                modifier = Modifier.fillMaxWidth(),
+                variant = if (callerStatus.hasCallScreeningRole) {
+                    DaleelCardVariant.Selected
+                } else {
+                    DaleelCardVariant.Standard
+                }
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(15.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
                 ) {
-                    Surface(color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f), shape = RoundedCornerShape(12.dp)) {
-                        Icon(Icons.Filled.Phone, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(11.dp).size(22.dp))
-                    }
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Icon(
+                        Icons.Filled.Phone,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(DaleelSpacing.xl)
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
+                    ) {
                         Text(
                             if (callerStatus.hasCallScreeningRole) "كاشف المتصل جاهز" else "إعداد كاشف المتصل",
                             style = MaterialTheme.typography.titleSmall,
@@ -325,7 +347,243 @@ fun HomeDashboardScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    if (isOwner) {
+                    DaleelBadge(
+                        text = if (callerStatus.hasCallScreeningRole) "نشط" else "متوقف",
+                        variant = if (callerStatus.hasCallScreeningRole) DaleelBadgeVariant.Success else DaleelBadgeVariant.Warning
+                    )
+                }
+                if (isOwner) {
+                    DaleelButton(
+                        text = "إعدادات كاشف المتصل",
+                        onClick = { onNavigate(AppRoute.SecuritySettings) },
+                        variant = DaleelButtonVariant.Secondary,
+                        icon = Icons.Filled.Badge,
+                        modifier = Modifier.fillMaxWidth().padding(top = DaleelSpacing.sm)
+                    )
+                }
+            }
+        }
+
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)) {
+                        Text("نظرة عامة على الدليل", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text(
+                            "إحصاءات الدليل الداخلي والقواعد الخارجية",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    androidx.compose.material3.TextButton(onClick = { showAllStats = !showAllStats }) {
+                        Text(if (showAllStats) "عرض أقل" else "كل الإحصائيات")
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
+                ) {
+                    Box(
+                        modifier = Modifier.weight(1f).testTag("home_internal_number_total")
+                    ) {
+                        DashboardStatTile(
+                            label = "إجمالي الأرقام",
+                            value = stats.totalDistinctNumbers.toString(),
+                            icon = Icons.Filled.Phone,
+                            modifier = Modifier.fillMaxWidth(),
+                            supportingText = "يمني ${stats.yemeniNumbersCount} • دولي ${stats.internationalNumbersCount}"
+                        )
+                    }
+                    Box(
+                        modifier = Modifier.weight(1f).testTag("home_sources_count")
+                    ) {
+                        DashboardStatTile(
+                            label = "مصادر البيانات",
+                            value = (
+                                stats.importedFilesCount +
+                                    stats.importedDatabasesCount +
+                                    stats.externalSqliteSourcesCount
+                                ).toString(),
+                            icon = Icons.Filled.Dataset,
+                            modifier = Modifier.fillMaxWidth(),
+                            supportingText = "ملفات وقواعد داخلية وخارجية",
+                            onClick = { onNavigate(AppRoute.ManageSources) }
+                        )
+                    }
+                }
+
+                val externalSubtitle = when {
+                    stats.externalSqliteSourcesCount == 0 -> "لا توجد قواعد خارجية مرتبطة"
+                    else -> buildString {
+                        append("${stats.externalSqliteSourcesCount} قاعدة مرتبطة")
+                        if (stats.externalSqliteStatisticsPendingCount > 0) {
+                            append(" • ${stats.externalSqliteStatisticsPendingCount} بانتظار الحساب")
+                        }
+                        if (stats.externalSqliteStatisticsUnavailableCount > 0) {
+                            append(" • إحصاء ${stats.externalSqliteStatisticsUnavailableCount} غير متاح")
+                        }
+                        if (
+                            stats.externalSqliteStatisticsPendingCount > 0 ||
+                            stats.externalSqliteStatisticsUnavailableCount > 0
+                        ) {
+                            append(" • العداد يشمل المصادر التي اكتملت إحصاءاتها فقط")
+                        } else {
+                            append(" • الأعداد تشمل التكرارات من القواعد المفعّلة")
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("dashboard_external_sqlite_phone_count")
+                            .clickable { onNavigate(AppRoute.ManageSources) }
+                    ) {
+                        DashboardStatTile(
+                            label = "أرقام القواعد الخارجية",
+                            value = stats.externalSqlitePhoneCellsCount.toString(),
+                            icon = Icons.Filled.Dataset,
+                            modifier = Modifier.fillMaxWidth(),
+                            supportingText = externalSubtitle,
+                            onClick = { onNavigate(AppRoute.ManageSources) }
+                        )
+                    }
+                    DashboardStatTile(
+                        label = "إجمالي السجلات",
+                        value = stats.totalRecords.toString(),
+                        icon = Icons.Filled.Storage,
+                        modifier = Modifier.weight(1f),
+                        supportingText = "كل سجلات الدليل"
+                    )
+                }
+
+                if (showAllStats) {
+                    Column(verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
+                        ) {
+                            DashboardStatTile(
+                                "الأسماء",
+                                stats.totalDistinctNames.toString(),
+                                Icons.Filled.People,
+                                Modifier.weight(1f)
+                            )
+                            DashboardStatTile(
+                                "السجلات المكررة",
+                                stats.duplicateRecordsCount.toString(),
+                                Icons.Filled.ContentCopy,
+                                Modifier.weight(1f),
+                                onClick = if (isOwner) ({ onNavigate(AppRoute.ManageDatabase(2)) }) else null
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
+                        ) {
+                            DashboardStatTile(
+                                "أرقام بأكثر من اسم",
+                                stats.numbersWithMultipleNames.toString(),
+                                Icons.Filled.Badge,
+                                Modifier.weight(1f),
+                                onClick = if (isOwner) ({ onNavigate(AppRoute.ManageDatabase(3)) }) else null
+                            )
+                            DashboardStatTile(
+                                "أسماء بأكثر من رقم",
+                                stats.namesWithMultipleNumbers.toString(),
+                                Icons.Filled.Call,
+                                Modifier.weight(1f),
+                                onClick = if (isOwner) ({ onNavigate(AppRoute.ManageDatabase(4)) }) else null
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
+                        ) {
+                            DashboardStatTile(
+                                "أرقام يمنية",
+                                stats.yemeniNumbersCount.toString(),
+                                Icons.Filled.Phone,
+                                Modifier.weight(1f)
+                            )
+                            DashboardStatTile(
+                                "أرقام دولية",
+                                stats.internationalNumbersCount.toString(),
+                                Icons.Filled.Public,
+                                Modifier.weight(1f)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
+                        ) {
+                            DashboardStatTile(
+                                "ملفات مستوردة",
+                                stats.importedFilesCount.toString(),
+                                Icons.Filled.Description,
+                                Modifier.weight(1f),
+                                onClick = if (isOwner) ({ onNavigate(AppRoute.ManageSources) }) else null
+                            )
+                            DashboardStatTile(
+                                "قواعد بيانات",
+                                stats.importedDatabasesCount.toString(),
+                                Icons.Filled.Dataset,
+                                Modifier.weight(1f),
+                                onClick = if (isOwner) ({ onNavigate(AppRoute.ManageSources) }) else null
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
+                        ) {
+                            DashboardStatTile(
+                                "أرقام غير صالحة",
+                                stats.invalidNumbersCount.toString(),
+                                Icons.Filled.ErrorOutline,
+                                Modifier.weight(1f),
+                                onClick = if (isOwner) ({ onNavigate(AppRoute.InvalidNumbers) }) else null
+                            )
+                            DashboardStatTile(
+                                "حجم التخزين",
+                                ArabicFormatters.formatBytes(stats.databaseSizeBytes),
+                                Icons.Filled.Storage,
+                                Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Recent activity is shown only when the existing stats projection provides a timestamp.
+        stats.lastImportTimestamp?.let { lastImportTimestamp ->
+            item {
+                DaleelCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)) {
+                        DaleelDataRow(
+                            title = "آخر عملية استيراد",
+                            subtitle = "وقت آخر استيراد مسجل"
+                        )
+                        DaleelTimestamp(
+                            utcIso = java.time.Instant.ofEpochMilli(lastImportTimestamp).toString(),
+                            showLocal = true,
+                            copyable = false
+                        )
+                    }
+                }
+            }
+        }
+
+        if (isOwner) {
                         androidx.compose.material3.TextButton(onClick = { onNavigate(AppRoute.SecuritySettings) }) {
                             Text("الإعدادات")
                         }
@@ -461,6 +719,38 @@ fun HomeDashboardScreen(
                     Icons.Filled.Dataset,
                     Modifier.fillMaxWidth().testTag("home_external_sqlite_link")
                 ) { onNavigate(AppRoute.ImportDatabase) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DashboardStatTile(
+    label: String,
+    value: String,
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    supportingText: String? = null,
+    onClick: (() -> Unit)? = null
+) {
+    DaleelCard(
+        modifier = modifier,
+        variant = DaleelCardVariant.Standard,
+        onClick = onClick
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)) {
+            DaleelStatCard(
+                label = label,
+                value = value,
+                icon = icon,
+                modifier = Modifier.fillMaxWidth()
+            )
+            supportingText?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }
