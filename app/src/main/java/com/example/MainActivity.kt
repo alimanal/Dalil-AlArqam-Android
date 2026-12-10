@@ -1,4 +1,10 @@
 package com.example
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.runtime.SideEffect
+import android.graphics.drawable.ColorDrawable
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -132,6 +138,12 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 @Composable
 private fun PreScaffoldSafeArea(content: @Composable () -> Unit) {
     Surface(
@@ -174,6 +186,11 @@ fun DaleelRootApp(
     var pendingRecoveryKey by remember { mutableStateOf(mainVm.pendingOwnerRecoveryKey()) }
 
     DaleelTheme(themeMode = prefs.themeMode) {
+        val window = context.findActivity()?.window
+        val windowBackground = MaterialTheme.colorScheme.background
+        SideEffect {
+            window?.setBackgroundDrawable(ColorDrawable(windowBackground.toArgb()))
+        }
         if (session == null) {
             if (securityState.isOwnerConfigured || accountManager.isStandardUserConfigured()) {
                 PreScaffoldSafeArea {

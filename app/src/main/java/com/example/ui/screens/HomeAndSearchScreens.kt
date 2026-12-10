@@ -1,4 +1,5 @@
 package com.example.ui.screens
+import com.example.ui.components.rememberKeyboardDismissActions
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -705,6 +706,7 @@ fun SearchScreen(
                 else androidx.compose.ui.text.input.KeyboardType.Text,
                 imeAction = androidx.compose.ui.text.input.ImeAction.Search
             ),
+            keyboardActions = rememberKeyboardDismissActions(),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 10.dp)

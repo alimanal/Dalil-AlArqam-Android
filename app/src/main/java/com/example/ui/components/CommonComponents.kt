@@ -1,4 +1,5 @@
 package com.example.ui.components
+import androidx.compose.ui.text.input.ImeAction
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -180,7 +181,7 @@ fun FirstRunSecuritySetupScreen(
                                 onValueChange = { if (it.all(Char::isDigit)) pin = it },
                                 label = { Text("رمز المالك (4 أرقام)") },
                                 singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
                                 visualTransformation = if (showPin) VisualTransformation.None else PasswordVisualTransformation(),
                                 trailingIcon = {
                                     IconButton(onClick = { showPin = !showPin }) {
@@ -190,6 +191,7 @@ fun FirstRunSecuritySetupScreen(
                                         )
                                     }
                                 },
+                                keyboardActions = rememberKeyboardDismissActions(),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("setup_pin_input")
@@ -200,8 +202,9 @@ fun FirstRunSecuritySetupScreen(
                                 onValueChange = { if (it.all(Char::isDigit)) confirmPin = it },
                                 label = { Text("تأكيد رمز المالك") },
                                 singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
                                 visualTransformation = if (showPin) VisualTransformation.None else PasswordVisualTransformation(),
+                                keyboardActions = rememberKeyboardDismissActions(),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("setup_confirm_pin_input")
@@ -383,8 +386,9 @@ fun ManualLockScreen(
                         onValueChange = { if (it.all(Char::isDigit)) pin = it },
                         label = { Text("رمز المالك") },
                         singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
                         visualTransformation = PasswordVisualTransformation(),
+                        keyboardActions = rememberKeyboardDismissActions(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("manual_lock_pin_input")
@@ -426,6 +430,8 @@ fun ManualLockScreen(
                         onValueChange = { recKey = it },
                         label = { Text("مفتاح الاسترداد") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = rememberKeyboardDismissActions(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
@@ -433,8 +439,9 @@ fun ManualLockScreen(
                         onValueChange = { if (it.all(Char::isDigit)) newPin = it },
                         label = { Text("رمز مالك جديد (4 أرقام)") },
                         singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
                         visualTransformation = PasswordVisualTransformation(),
+                        keyboardActions = rememberKeyboardDismissActions(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     errorMsg?.let {
@@ -487,8 +494,9 @@ fun PinGateDialog(
                     onValueChange = { if (it.all(Char::isDigit)) pin = it },
                     label = { Text("رمز المالك (4 أرقام)") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
                     visualTransformation = PasswordVisualTransformation(),
+                    keyboardActions = rememberKeyboardDismissActions(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("pin_gate_input")
@@ -685,6 +693,8 @@ fun EntryEditorDialog(
                     onValueChange = { name = it },
                     label = { Text("الاسم") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = rememberKeyboardDismissActions(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -692,7 +702,8 @@ fun EntryEditorDialog(
                     onValueChange = { phone = it },
                     label = { Text("رقم الهاتف (اختياري للسجلات بدون رقم)") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Done),
+                    keyboardActions = rememberKeyboardDismissActions(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 ExposedDropdownMenuBox(
@@ -705,6 +716,8 @@ fun EntryEditorDialog(
                         readOnly = true,
                         label = { Text("التصنيف") },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = rememberKeyboardDismissActions(),
                         modifier = Modifier
                             .menuAnchor()
                             .fillMaxWidth()

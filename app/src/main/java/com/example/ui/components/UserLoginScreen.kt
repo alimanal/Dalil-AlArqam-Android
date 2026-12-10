@@ -1,4 +1,5 @@
 package com.example.ui.components
+import androidx.compose.ui.text.input.ImeAction
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -145,9 +146,10 @@ fun InstallationAccessScreen(
                         },
                         label = { Text("كلمة المرور") },
                         leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
+                        keyboardActions = rememberKeyboardDismissActions(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("installation_password_input")
@@ -248,9 +250,10 @@ fun SessionLoginScreen(onLogin: (String) -> SessionPinLoginResult) {
                         },
                         label = { Text("رمز الدخول") },
                         leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
+                        keyboardActions = rememberKeyboardDismissActions(),
                         modifier = Modifier.fillMaxWidth().testTag("session_login_password_input")
                     )
                     Button(

@@ -1,4 +1,6 @@
 package com.example.ui.screens
+import com.example.ui.components.rememberKeyboardDismissActions
+import androidx.compose.ui.text.input.ImeAction
 
 import android.net.Uri
 import androidx.core.net.toUri
@@ -223,9 +225,10 @@ fun BackupRestoreScreen(
                         value = ownerPin,
                         onValueChange = { if (it.all(Char::isDigit)) ownerPin = it },
                         label = { Text("رمز المالك (4 أرقام)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
+                        keyboardActions = rememberKeyboardDismissActions(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("backup_pin_input")
@@ -235,6 +238,8 @@ fun BackupRestoreScreen(
                         onValueChange = { recoveryKey = it },
                         label = { Text("مفتاح الاسترداد") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = rememberKeyboardDismissActions(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("backup_recovery_input")
@@ -588,8 +593,9 @@ fun SecuritySettingsScreen(
                         value = testPhone,
                         onValueChange = { testPhone = it },
                         label = { Text("أدخل رقم هاتف للاختبار (مثلاً 777123456)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Done),
                         singleLine = true,
+                        keyboardActions = rememberKeyboardDismissActions(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -709,18 +715,20 @@ fun SecuritySettingsScreen(
                         value = standardPin,
                         onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) standardPin = it },
                         label = { Text("رمز المستخدم (4 أرقام)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
+                        keyboardActions = rememberKeyboardDismissActions(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = standardPinConfirm,
                         onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) standardPinConfirm = it },
                         label = { Text("تأكيد الرمز") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
+                        keyboardActions = rememberKeyboardDismissActions(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     standardUserMsg?.let {
@@ -763,18 +771,20 @@ fun SecuritySettingsScreen(
                         value = currentPin,
                         onValueChange = { if (it.all(Char::isDigit)) currentPin = it },
                         label = { Text("الرمز الحالي") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
+                        keyboardActions = rememberKeyboardDismissActions(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = newPin,
                         onValueChange = { if (it.all(Char::isDigit)) newPin = it },
                         label = { Text("الرمز الجديد (4 أرقام)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
+                        keyboardActions = rememberKeyboardDismissActions(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     pinChangeMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
@@ -820,15 +830,18 @@ fun SecuritySettingsScreen(
                         onValueChange = { recKeyInput = it },
                         label = { Text("مفتاح الاسترداد") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = rememberKeyboardDismissActions(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = recNewPin,
                         onValueChange = { if (it.all(Char::isDigit)) recNewPin = it },
                         label = { Text("رمز مالك جديد (4 أرقام)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
+                        keyboardActions = rememberKeyboardDismissActions(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     recMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
