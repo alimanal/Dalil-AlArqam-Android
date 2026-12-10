@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import com.example.security.AppUserRole
 import com.example.security.InstallationCodeVerifier
 import com.example.security.OwnerInstallationActivationResult
+import com.example.security.PinCheckResult
 import com.example.security.PinVerificationResult
 import com.example.security.SessionPinLoginResult
 
@@ -187,6 +188,13 @@ fun InstallationAccessScreen(
 }
 
 
+private fun PinCheckResult.toDebugLabel(): String = when (this) {
+    PinCheckResult.Match -> "Match"
+    PinCheckResult.NoMatch -> "NoMatch"
+    PinCheckResult.NotConfigured -> "NotConfigured"
+    is PinCheckResult.LockedOut -> "LockedOut(${remainingSeconds}s)"
+}
+
 /** A single PIN field routes to the matching local role without showing account names. */
 @Composable
 fun SessionLoginScreen(onLogin: (String) -> SessionPinLoginResult) {
@@ -256,16 +264,16 @@ fun SessionLoginScreen(onLogin: (String) -> SessionPinLoginResult) {
                                 }
                                 is SessionPinLoginResult.WrongPin -> {
                                     error = "رمز الدخول غير صحيح."
-                                    debugChecks = "ديبغ: owner=${result.ownerCheck.name} std=${result.standardCheck.name}"
+                                    debugChecks = "ديبغ: owner=${result.ownerCheck.toDebugLabel()} std=${result.standardCheck.toDebugLabel()}"
                                     password = ""
                                 }
                                 is SessionPinLoginResult.NotConfigured -> {
                                     error = "لا يوجد حساب مهيأ لهذا الرمز."
-                                    debugChecks = "ديبغ: owner=${result.ownerCheck.name} std=${result.standardCheck.name}"
+                                    debugChecks = "ديبغ: owner=${result.ownerCheck.toDebugLabel()} std=${result.standardCheck.toDebugLabel()}"
                                 }
                                 is SessionPinLoginResult.LockedOut -> {
                                     error = "تم إيقاف محاولات الدخول مؤقتاً لمدة ${result.remainingSeconds} ثانية."
-                                    debugChecks = "ديبغ: owner=${result.ownerCheck.name} std=${result.standardCheck.name}"
+                                    debugChecks = "ديبغ: owner=${result.ownerCheck.toDebugLabel()} std=${result.standardCheck.toDebugLabel()}"
                                     password = ""
                                 }
                             }
