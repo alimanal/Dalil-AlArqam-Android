@@ -89,7 +89,6 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.example.caller.CallCapabilitiesHelper
-import com.example.ui.components.ManualLockScreen
 import com.example.ui.components.PhoneDetailsBottomSheet
 import com.example.ui.components.InstallationAccessScreen
 import com.example.ui.components.SessionLoginScreen
@@ -175,16 +174,6 @@ fun DaleelRootApp(
     var pendingRecoveryKey by remember { mutableStateOf(mainVm.pendingOwnerRecoveryKey()) }
 
     DaleelTheme(themeMode = prefs.themeMode) {
-        if (securityState.isAppManuallyLocked) {
-            PreScaffoldSafeArea {
-                ManualLockScreen(
-                    onVerifyPin = { pin -> mainVm.verifyPin(pin) },
-                    onResetPinWithRecovery = { key, newPin -> mainVm.resetPinWithRecoveryKey(key, newPin) }
-                )
-            }
-            return@DaleelTheme
-        }
-
         if (session == null) {
             if (securityState.isOwnerConfigured || accountManager.isStandardUserConfigured()) {
                 PreScaffoldSafeArea {
@@ -493,14 +482,6 @@ fun DaleelRootApp(
                                             color = MaterialTheme.colorScheme.onSecondaryContainer)
                                     }
                                 }
-                                if (isOwner) {
-                                    IconButton(
-                                        onClick = { mainVm.lockAppManually() },
-                                        modifier = Modifier.testTag("topbar_manual_lock_button")
-                                    ) {
-                                        Icon(Icons.Filled.Lock, contentDescription = "قفل الواجهة يدوياً")
-                                    }
-                                }
                             }
                         )
                     },
@@ -608,7 +589,6 @@ fun DaleelRootApp(
                                             it == AppRoute.ImportDatabase || it == AppRoute.ManageSources
                                         ) navigateTo(it)
                                     },
-                                    onManualLock = { if (isOwner) mainVm.lockAppManually() }
                                 )
                             }
 
@@ -963,7 +943,6 @@ fun DaleelRootApp(
                                         mainVm.configureStandardUserPin(pin, confirmation)
                                     },
                                     onRefreshCallerStatus = { callerStatus = CallCapabilitiesHelper.getStatus(context) },
-                                    onManualLock = { mainVm.lockAppManually() },
                                     onChangePin = { cur, next -> mainVm.changeOwnerPin(cur, next) },
                                     onResetPinWithRecovery = { rec, next -> mainVm.resetPinWithRecoveryKey(rec, next) },
                                     onThemeModeChange = { mainVm.setThemeMode(it) },
