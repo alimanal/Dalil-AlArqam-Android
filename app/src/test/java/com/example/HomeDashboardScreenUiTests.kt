@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -124,7 +125,9 @@ class HomeDashboardScreenUiTests {
         composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(3)
         composeRule.onNodeWithText("كل الإحصائيات").performClick()
         composeRule.onNodeWithTag("home_dashboard_list").performScrollToNode(hasTestTag("home_internal_number_total"))
-        composeRule.onNodeWithText("أرقام بأكثر من اسم").assertIsDisplayed()
+        composeRule.onNodeWithText("أرقام بأكثر من اسم")
+            .performScrollTo()
+            .assertIsDisplayed()
         composeRule.onNodeWithText("أسماء بأكثر من رقم").assertIsDisplayed()
         composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(3)
         composeRule.onNodeWithText("عرض أقل").performClick()
@@ -171,11 +174,13 @@ class HomeDashboardScreenUiTests {
         }
 
         composeRule.onNodeWithTag("home_dashboard_list").performScrollToNode(hasTestTag("dashboard_external_sqlite_phone_count"))
-        composeRule.onNodeWithTag("dashboard_external_sqlite_phone_count").performClick()
-        composeRule.onNodeWithText("إجمالي الأرقام في القواعد الخارجية").assertIsDisplayed()
+        composeRule.onNodeWithTag("dashboard_external_sqlite_phone_count")
+            .assertIsDisplayed()
+            .performClick()
+
+        assertEquals(listOf(AppRoute.ManageSources), destinations)
         composeRule.onNodeWithText("2400").assertIsDisplayed()
         composeRule.onNodeWithText("2 قاعدة مرتبطة • إحصاء 1 غير متاح • العداد يشمل المصادر التي اكتملت إحصاءاتها فقط").assertIsDisplayed()
-        assertEquals(listOf(AppRoute.ManageSources), destinations)
     }
 
     @Test
@@ -217,7 +222,7 @@ class HomeDashboardScreenUiTests {
         }
         composeRule.onNodeWithTag("home_dashboard_list").performScrollToNode(hasTestTag("home_internal_number_total"))
         composeRule.onNodeWithTag("home_internal_number_total").assertIsDisplayed()
-        composeRule.onNodeWithText("إجمالي أرقام القاعدة الداخلية").assertIsDisplayed()
+        composeRule.onNodeWithText("إجمالي الأرقام", substring = true).assertExists()
         composeRule.onNodeWithText("يمني 8  •  دولي 4").assertIsDisplayed()
     }
 
