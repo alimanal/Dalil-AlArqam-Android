@@ -63,6 +63,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
@@ -865,18 +866,17 @@ fun SearchScreen(
                             .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .clickable { if (query.isNotEmpty()) onQueryChange(query.dropLast(1)) }
+                            .clickable {
+                                if (query.isNotEmpty()) onQueryChange(query.dropLast(1))
+                            }
+                            .semantics { contentDescription = "حذف آخر رقم" }
                             .testTag("search_phone_key_backspace"),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             Icons.Filled.Backspace,
-                            contentDescription = "حذف آخر رقم",
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clickable {
-                                    if (query.isNotEmpty()) onQueryChange(query.dropLast(1))
-                                }
+                            contentDescription = null,
+                            modifier = Modifier.fillMaxSize()
                         )
                     }
                 }
