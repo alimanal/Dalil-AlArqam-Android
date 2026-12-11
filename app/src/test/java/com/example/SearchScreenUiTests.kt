@@ -8,8 +8,8 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performClick
 import com.example.domain.search.SearchResponse
@@ -18,7 +18,6 @@ import com.example.ui.screens.SearchScreenMode
 import com.example.ui.navigation.AppRoute
 import com.example.ui.theme.DaleelTheme
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -139,30 +138,37 @@ class SearchScreenUiTests {
     @Test
     fun tabsNavigateToCorrectRoutes() {
         val navigatedRoutes = mutableListOf<AppRoute>()
+        val mode = mutableStateOf(SearchScreenMode.BOTH)
 
-        fun render(mode: SearchScreenMode) {
-            composeRule.setContent {
-                DaleelTheme {
-                    SearchScreen(
-                        query = "",
-                        response = null,
-                        isSearching = false,
-                        onQueryChange = {},
-                        onInspectPhone = { _, _ -> },
-                        onNavigateToImport = {},
-                        onNavigate = { navigatedRoutes += it },
-                        mode = mode
-                    )
-                }
+        composeRule.setContent {
+            DaleelTheme {
+                SearchScreen(
+                    query = "",
+                    response = null,
+                    isSearching = false,
+                    onQueryChange = {},
+                    onInspectPhone = { _, _ -> },
+                    onNavigateToImport = {},
+                    onNavigate = { route ->
+                        navigatedRoutes += route
+                        mode.value = when (route) {
+                            AppRoute.Search -> SearchScreenMode.BOTH
+                            AppRoute.SearchByName -> SearchScreenMode.NAME
+                            AppRoute.SearchByPhone -> SearchScreenMode.PHONE
+                            else -> mode.value
+                        }
+                    },
+                    mode = mode.value
+                )
             }
         }
 
-        render(SearchScreenMode.BOTH)
         composeRule.onNodeWithTag("search_tab_name").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_tab_phone").performClick()
-
-        render(SearchScreenMode.PHONE)
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_tab_all").performClick()
+        composeRule.waitForIdle()
 
         assertEquals(
             listOf(AppRoute.SearchByName, AppRoute.SearchByPhone, AppRoute.Search),
@@ -172,71 +178,103 @@ class SearchScreenUiTests {
 
     @Test
     fun activeTabReflectsInitialMode() {
-        fun verifyActiveTab(mode: SearchScreenMode, activeTag: String) {
-            composeRule.setContent {
-                DaleelTheme {
-                    SearchScreen(
-                        query = "",
-                        response = null,
-                        isSearching = false,
-                        onQueryChange = {},
-                        onInspectPhone = { _, _ -> },
-                        onNavigateToImport = {},
-                        onNavigate = {},
-                        mode = mode
-                    )
-                }
+        val mode = mutableStateOf(SearchScreenMode.BOTH)
+
+        composeRule.setContent {
+            DaleelTheme {
+                SearchScreen(
+                    query = "",
+                    response = null,
+                    isSearching = false,
+                    onQueryChange = {},
+                    onInspectPhone = { _, _ -> },
+                    onNavigateToImport = {},
+                    onNavigate = {},
+                    mode = mode.value
+                )
             }
-            composeRule.waitForIdle()
-
-            fun sampleTabColor(tag: String) =
-                composeRule.onNodeWithTag(tag).captureToImage().toPixelMap().let { pixels ->
-                    pixels[pixels.width / 2, pixels.height - 4]
-                }
-
-            val activeColor = sampleTabColor(activeTag)
-            listOf("search_tab_all", "search_tab_name", "search_tab_phone")
-                .filterNot { it == activeTag }
-                .forEach { inactiveTag ->
-                    assertNotEquals(
-                        "Active tab $activeTag must use the selected color, unlike $inactiveTag",
-                        activeColor,
-                        sampleTabColor(inactiveTag)
-                    )
-                }
         }
 
-        verifyActiveTab(SearchScreenMode.BOTH, "search_tab_all")
-        verifyActiveTab(SearchScreenMode.NAME, "search_tab_name")
-        verifyActiveTab(SearchScreenMode.PHONE, "search_tab_phone")
+        fun assertSelectedTab(expectedTag: String) {
+            listOf("search_tab_all", "search_tab_name", "search_tab_phone").forEach { tag ->
+                val node = composeRule.onNodeWithTag(tag)
+                if (tag == expectedTag) {
+                    node.assertIsSelected()
+                } else {
+                    node.assertIsNotSelected()
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        assertSelectedTab("search_tab_all")
+
+        mode.value = SearchScreenMode.NAME
+        composeRule.waitForIdle()
+        assertSelectedTab("search_tab_name")
+
+        mode.value = SearchScreenMode.PHONE
+        composeRule.waitForIdle()
+        assertSelectedTab("search_tab_phone")
     }
 
     @Test
-    fun numericKeypadVisibleOnlyInPhoneMode() {
-        fun render(mode: SearchScreenMode) {
-            composeRule.setContent {
-                DaleelTheme {
-                    SearchScreen(
-                        query = "",
-                        response = null,
-                        isSearching = false,
-                        onQueryChange = {},
-                        onInspectPhone = { _, _ -> },
-                        onNavigateToImport = {},
-                        onNavigate = {},
-                        mode = mode
-                    )
-                }
+    fun keypadVisibleInPhoneMode() {
+        composeRule.setContent {
+            DaleelTheme {
+                SearchScreen(
+                    query = "",
+                    response = null,
+                    isSearching = false,
+                    onQueryChange = {},
+                    onInspectPhone = { _, _ -> },
+                    onNavigateToImport = {},
+                    onNavigate = {},
+                    mode = SearchScreenMode.PHONE
+                )
             }
         }
 
-        render(SearchScreenMode.PHONE)
         composeRule.onNodeWithTag("search_phone_key_5").assertExists()
+    }
 
-        render(SearchScreenMode.BOTH)
+    @Test
+    fun keypadHiddenInBothMode() {
+        composeRule.setContent {
+            DaleelTheme {
+                SearchScreen(
+                    query = "",
+                    response = null,
+                    isSearching = false,
+                    onQueryChange = {},
+                    onInspectPhone = { _, _ -> },
+                    onNavigateToImport = {},
+                    onNavigate = {},
+                    mode = SearchScreenMode.BOTH
+                )
+            }
+        }
+
         composeRule.onAllNodesWithTag("search_phone_key_5").assertCountEquals(0)
+    }
 
-        render(SearchScreenMode.NAME)
+    @Test
+    fun keypadHiddenInNameMode() {
+        composeRule.setContent {
+            DaleelTheme {
+                SearchScreen(
+                    query = "",
+                    response = null,
+                    isSearching = false,
+                    onQueryChange = {},
+                    onInspectPhone = { _, _ -> },
+                    onNavigateToImport = {},
+                    onNavigate = {},
+                    mode = SearchScreenMode.NAME
+                )
+            }
+        }
+
         composeRule.onAllNodesWithTag("search_phone_key_5").assertCountEquals(0)
     }
 
@@ -281,9 +319,14 @@ class SearchScreenUiTests {
         }
 
         composeRule.onNodeWithTag("search_phone_key_1").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_phone_key_2").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_phone_key_3").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_phone_key_backspace").performClick()
+        composeRule.waitForIdle()
+        println("Query after backspace: ${query.value}")
         assertEquals("12", query.value)
     }
 
