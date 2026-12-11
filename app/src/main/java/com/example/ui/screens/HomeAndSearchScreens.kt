@@ -869,12 +869,15 @@ fun SearchScreen(
                             .clickable {
                                 if (query.isNotEmpty()) onQueryChange(query.dropLast(1))
                             }
+                            .semantics {
+                                contentDescription = "حذف آخر رقم"
+                            }
                             .testTag("search_phone_key_backspace"),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             Icons.Filled.Backspace,
-                            contentDescription = "حذف آخر رقم",
+                            contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
