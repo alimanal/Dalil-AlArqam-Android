@@ -860,24 +860,20 @@ fun SearchScreen(
                     ) {
                         Text("0", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     }
-                    Box(
+                    IconButton(
+                        onClick = {
+                            if (query.isNotEmpty()) onQueryChange(query.dropLast(1))
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .clickable {
-                                if (query.isNotEmpty()) onQueryChange(query.dropLast(1))
-                            }
-                            .semantics {
-                                contentDescription = "حذف آخر رقم"
-                            }
-                            .testTag("search_phone_key_backspace"),
-                        contentAlignment = Alignment.Center
+                            .testTag("search_phone_key_backspace")
                     ) {
                         Icon(
                             Icons.Filled.Backspace,
-                            contentDescription = null,
+                            contentDescription = "حذف آخر رقم",
                             tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
