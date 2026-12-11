@@ -304,13 +304,17 @@ class SearchScreenUiTests {
     @Test
     fun numericKeypadBackspaceRemovesLastDigit() {
         val query = mutableStateOf("")
+        val queryChanges = mutableListOf<String>()
         composeRule.setContent {
             DaleelTheme {
                 SearchScreen(
                     query = query.value,
                     response = null,
                     isSearching = false,
-                    onQueryChange = { query.value = it },
+                    onQueryChange = {
+                        queryChanges += it
+                        query.value = it
+                    },
                     onInspectPhone = { _, _ -> },
                     onNavigateToImport = {},
                     onNavigate = {},
@@ -329,6 +333,7 @@ class SearchScreenUiTests {
         composeRule.onNodeWithTag("search_phone_key_backspace").assertHasClickAction()
         composeRule.onNodeWithTag("search_phone_key_backspace").performClick()
         composeRule.waitForIdle()
+        assertEquals("12", queryChanges.lastOrNull())
         assertEquals("12", query.value)
     }
 
