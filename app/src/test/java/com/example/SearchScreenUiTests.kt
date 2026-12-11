@@ -4,7 +4,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertHasNoClickAction
@@ -14,7 +13,7 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.printToLog
+import androidx.compose.ui.test.performScrollTo
 import com.example.domain.search.SearchResponse
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SearchScreenMode
@@ -333,12 +332,7 @@ class SearchScreenUiTests {
         composeRule.waitForIdle()
         assertEquals("123", query.value)
         composeRule.onNodeWithTag("search_phone_key_backspace").assertHasClickAction()
-        composeRule.onRoot(useUnmergedTree = true).printToLog("BACKSPACE_SEMANTICS")
-        val backspaceBounds = composeRule.onNodeWithTag("search_phone_key_backspace")
-            .fetchSemanticsNode().boundsInRoot
-        val rootBounds = composeRule.onRoot().fetchSemanticsNode().boundsInRoot
-        println("BACKSPACE_BOUNDS root=$rootBounds node=$backspaceBounds")
-        composeRule.onNodeWithTag("search_phone_key_backspace").performClick()
+        composeRule.onNodeWithTag("search_phone_key_backspace").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals("12", queryChanges.lastOrNull())
         assertEquals("12", query.value)
