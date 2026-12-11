@@ -786,6 +786,81 @@ fun SearchScreen(
             )
         }
 
+        if (mode == SearchScreenMode.PHONE) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)
+            ) {
+                listOf(
+                    listOf("1", "2", "3"),
+                    listOf("4", "5", "6"),
+                    listOf("7", "8", "9")
+                ).forEach { row ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)
+                    ) {
+                        row.forEach { digit ->
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { onQueryChange(query + digit) }
+                                    .testTag("search_phone_key_$digit"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    digit,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { if (query.isBlank()) onQueryChange("+") }
+                            .testTag("search_phone_key_plus"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("+", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onQueryChange(query + "0") }
+                            .testTag("search_phone_key_0"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("0", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { if (query.isNotEmpty()) onQueryChange(query.dropLast(1)) }
+                            .testTag("search_phone_key_backspace"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Filled.Backspace, contentDescription = "حذف آخر رقم")
+                    }
+                }
+            }
+        }
+
         if (detectedNetwork != null) {
             DaleelCard(modifier = Modifier.fillMaxWidth(), variant = DaleelCardVariant.Compact) {
                 Row(
