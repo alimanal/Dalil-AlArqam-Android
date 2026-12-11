@@ -38,7 +38,7 @@ class SearchScreenUiTests {
                     onQueryChange = { query.value = it },
                     onInspectPhone = { _, _ -> },
                     onNavigateToImport = {},
-                    onNavigate = {}
+                    onNavigate = {},
                     mode = SearchScreenMode.PHONE
                 )
             }
@@ -64,7 +64,7 @@ class SearchScreenUiTests {
                     onQueryChange = { query.value = it },
                     onInspectPhone = { _, _ -> },
                     onNavigateToImport = {},
-                    onNavigate = {}
+                    onNavigate = {},
                     mode = SearchScreenMode.NAME
                 )
             }
@@ -90,7 +90,7 @@ class SearchScreenUiTests {
                     onQueryChange = { query.value = it },
                     onInspectPhone = { _, _ -> },
                     onNavigateToImport = {},
-                    onNavigate = {}
+                    onNavigate = {},
                     mode = SearchScreenMode.BOTH
                 )
             }
@@ -118,7 +118,7 @@ class SearchScreenUiTests {
                     onQueryChange = {},
                     onInspectPhone = { _, _ -> },
                     onNavigateToImport = null,
-                    onNavigate = {}
+                    onNavigate = {},
                     mode = SearchScreenMode.NAME
                 )
             }
