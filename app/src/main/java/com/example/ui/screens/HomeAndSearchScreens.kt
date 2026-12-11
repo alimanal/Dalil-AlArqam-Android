@@ -2,6 +2,7 @@ package com.example.ui.screens
 import com.example.ui.components.rememberKeyboardDismissActions
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -807,6 +808,7 @@ fun SearchScreen(
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
                                     .clip(RoundedCornerShape(14.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
                                     .clickable { onQueryChange(query + digit) }
                                     .testTag("search_phone_key_$digit"),
                                 contentAlignment = Alignment.Center
@@ -830,6 +832,7 @@ fun SearchScreen(
                             .weight(1f)
                             .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
                             .clickable { if (query.isBlank()) onQueryChange("+") }
                             .testTag("search_phone_key_plus"),
                         contentAlignment = Alignment.Center
@@ -841,6 +844,7 @@ fun SearchScreen(
                             .weight(1f)
                             .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
                             .clickable { onQueryChange(query + "0") }
                             .testTag("search_phone_key_0"),
                         contentAlignment = Alignment.Center
@@ -852,6 +856,7 @@ fun SearchScreen(
                             .weight(1f)
                             .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
                             .clickable { if (query.isNotEmpty()) onQueryChange(query.dropLast(1)) }
                             .testTag("search_phone_key_backspace"),
                         contentAlignment = Alignment.Center
