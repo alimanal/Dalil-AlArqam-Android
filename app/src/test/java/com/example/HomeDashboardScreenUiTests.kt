@@ -223,7 +223,9 @@ class HomeDashboardScreenUiTests {
         composeRule.onNodeWithTag("home_dashboard_list").performScrollToNode(hasTestTag("home_internal_number_total"))
         composeRule.onNodeWithTag("home_internal_number_total").assertIsDisplayed()
         composeRule.onNodeWithText("إجمالي الأرقام", substring = true).assertExists()
-        composeRule.onNodeWithText("يمني 8  •  دولي 4").assertIsDisplayed()
+        composeRule.onNodeWithText("يمني 8  •  دولي 4")
+            .performScrollTo()
+            .assertIsDisplayed()
     }
 
 
