@@ -3,6 +3,8 @@ import com.example.ui.components.rememberKeyboardDismissActions
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -671,6 +673,7 @@ fun SearchScreen(
 
     Column(
         modifier = Modifier.fillMaxSize().testTag("search_screen")
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.md),
         verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
     ) {
