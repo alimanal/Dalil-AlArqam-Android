@@ -4,9 +4,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertHasNoClickAction
-import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.performTextInput
@@ -233,10 +234,10 @@ class SearchScreenUiTests {
         composeRule.onNodeWithTag("search_phone_key_5").assertExists()
 
         render(SearchScreenMode.BOTH)
-        composeRule.onNodeWithTag("search_phone_key_5").assertDoesNotExist()
+        composeRule.onAllNodesWithTag("search_phone_key_5").assertCountEquals(0)
 
         render(SearchScreenMode.NAME)
-        composeRule.onNodeWithTag("search_phone_key_5").assertDoesNotExist()
+        composeRule.onAllNodesWithTag("search_phone_key_5").assertCountEquals(0)
     }
 
     @Test
