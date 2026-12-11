@@ -70,8 +70,8 @@ class YemenOperatorLogoUiTests {
                     isSearching = false,
                     onQueryChange = {},
                     onInspectPhone = { _, _ -> },
-                    onNavigateToImport = {},
-                    onNavigate = {}
+                    onNavigateToImport = {}
+                    , onNavigate = {}
                 )
             }
         }
