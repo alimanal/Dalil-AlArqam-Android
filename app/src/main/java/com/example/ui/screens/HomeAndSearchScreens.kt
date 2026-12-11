@@ -64,7 +64,6 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
@@ -861,37 +860,18 @@ fun SearchScreen(
                     ) {
                         Text("0", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     }
-                    Box(
+                    DaleelButton(
+                        text = "",
+                        onClick = {
+                            if (query.isNotEmpty()) onQueryChange(query.dropLast(1))
+                        },
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .pointerInput(Unit) {
-                                awaitEachGesture {
-                                    awaitFirstDown(pass = PointerEventPass.Initial)
-                                    val upEvent = waitForUpOrCancellation(pass = PointerEventPass.Initial)
-                                    if (upEvent != null) {
-                                        if (query.isNotEmpty()) onQueryChange(query.dropLast(1))
-                                    }
-                                }
-                            }
-                            .semantics {
-                                contentDescription = "حذف آخر رقم"
-                                onClick {
-                                    if (query.isNotEmpty()) onQueryChange(query.dropLast(1))
-                                    true
-                                }
-                            }
+                            .semantics { contentDescription = "حذف آخر رقم" }
                             .testTag("search_phone_key_backspace"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            Icons.Filled.Backspace,
-                            contentDescription = null,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
+                        variant = DaleelButtonVariant.Secondary,
+                        icon = Icons.Filled.Backspace
+                    )
                 }
             }
         }
