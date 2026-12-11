@@ -309,10 +309,7 @@ class SearchScreenUiTests {
                     query = query.value,
                     response = null,
                     isSearching = false,
-                    onQueryChange = { newValue ->
-                        println("onQueryChange called with: '$newValue'")
-                        query.value = newValue
-                    },
+                    onQueryChange = { query.value = it },
                     onInspectPhone = { _, _ -> },
                     onNavigateToImport = {},
                     onNavigate = {},
@@ -329,65 +326,7 @@ class SearchScreenUiTests {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_phone_key_backspace").performClick()
         composeRule.waitForIdle()
-        println("Query after backspace: '${query.value}'")
-        println("Backspace node exists: ${composeRule.onAllNodesWithTag("search_phone_key_backspace").fetchSemanticsNodes().size}")
-        println("Backspace node has OnClick: ${composeRule.onAllNodesWithTag("search_phone_key_backspace").fetchSemanticsNodes().firstOrNull()?.config?.contains(androidx.compose.ui.semantics.SemanticsActions.OnClick) == true}")
         assertEquals("12", query.value)
-    }
-
-    @Test
-    fun diagnosticBackspaceWithPresetQuery() {
-        val query = mutableStateOf("123")
-        composeRule.setContent {
-            DaleelTheme {
-                SearchScreen(
-                    query = query.value,
-                    response = null,
-                    isSearching = false,
-                    onQueryChange = { println("DIAG onQueryChange: '$it'"); query.value = it },
-                    onInspectPhone = { _, _ -> },
-                    onNavigateToImport = {},
-                    onNavigate = {},
-                    mode = SearchScreenMode.PHONE
-                )
-            }
-        }
-        composeRule.waitForIdle()
-        println("DIAG after PHONE mode initialization: '${query.value}'")
-        query.value = "123"
-        composeRule.waitForIdle()
-        println("DIAG before click: '${query.value}'")
-        composeRule.onNodeWithTag("search_phone_key_backspace", useUnmergedTree = true).performClick()
-        composeRule.waitForIdle()
-        println("DIAG after click (useUnmergedTree=true): '${query.value}'")
-
-    }
-
-    @Test
-    fun diagnosticBackspaceByContentDescription() {
-        val query = mutableStateOf("123")
-        composeRule.setContent {
-            DaleelTheme {
-                SearchScreen(
-                    query = query.value,
-                    response = null,
-                    isSearching = false,
-                    onQueryChange = { println("CONTENT_DESCRIPTION onQueryChange: '$it'"); query.value = it },
-                    onInspectPhone = { _, _ -> },
-                    onNavigateToImport = {},
-                    onNavigate = {},
-                    mode = SearchScreenMode.PHONE
-                )
-            }
-        }
-        composeRule.waitForIdle()
-        println("CONTENT_DESCRIPTION after PHONE mode initialization: '${query.value}'")
-        query.value = "123"
-        composeRule.waitForIdle()
-        println("CONTENT_DESCRIPTION before click: '${query.value}'")
-        composeRule.onNodeWithContentDescription("حذف آخر رقم").performClick()
-        composeRule.waitForIdle()
-        println("CONTENT_DESCRIPTION after click: '${query.value}'")
     }
 
     @Test
