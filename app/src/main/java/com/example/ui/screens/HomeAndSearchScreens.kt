@@ -153,10 +153,9 @@ fun HomeDashboardScreen(
                             label = "البحث السريع",
                             placeholder = "ابحث بالاسم أو الرقم",
                             readOnly = true,
-                            leadingIcon = Icons.Filled.Search,
+                            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("home_search_entry")
                                 .pointerInput(Unit) {
                                     awaitEachGesture {
                                         awaitFirstDown(pass = PointerEventPass.Initial)
@@ -165,7 +164,8 @@ fun HomeDashboardScreen(
                                             onNavigate(AppRoute.Search)
                                         }
                                     }
-                                }
+                                },
+                            testTag = "home_search_entry"
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -760,8 +760,15 @@ fun SearchScreen(
                         androidx.compose.ui.text.input.KeyboardType.Phone
                     else androidx.compose.ui.text.input.KeyboardType.Text,
                     imeAction = androidx.compose.ui.text.input.ImeAction.Search,
-                    leadingIcon = if (detectedNetwork == null) Icons.Filled.Search else null,
-                    modifier = Modifier.weight(1f).testTag("search_query_input")
+                    leadingIcon = {
+                        if (detectedNetwork != null) {
+                            YemenOperatorLogo(operator = detectedNetwork.operator)
+                        } else {
+                            Icon(Icons.Filled.Search, contentDescription = null)
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                    testTag = "search_query_input"
                 )
                 if (query.isNotEmpty()) {
                     IconButton(

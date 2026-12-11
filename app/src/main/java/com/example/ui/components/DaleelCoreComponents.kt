@@ -195,10 +195,11 @@ fun DaleelTextField(
     readOnly: Boolean = false,
     keyboardType: KeyboardType = KeyboardType.Text,
     imeAction: ImeAction = ImeAction.Next,
-    leadingIcon: ImageVector? = null
+    leadingIcon: (@Composable () -> Unit)? = null,
+    testTag: String = "daleel_text_field"
 ) {
     Column(
-        modifier = modifier.testTag("daleel_text_field"),
+        modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
     ) {
         OutlinedTextField(
@@ -206,20 +207,14 @@ fun DaleelTextField(
             onValueChange = onValueChange,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(DaleelControlSize.input),
+                .height(DaleelControlSize.input)
+                .testTag(testTag),
             enabled = enabled,
             readOnly = readOnly,
             singleLine = true,
             label = { Text(label) },
             placeholder = placeholder?.let { hint -> { Text(hint) } },
-            leadingIcon = leadingIcon?.let { image ->
-                {
-                    Icon(
-                        imageVector = image,
-                        contentDescription = null
-                    )
-                }
-            },
+            leadingIcon = leadingIcon,
             isError = error != null,
             keyboardOptions = KeyboardOptions(
                 keyboardType = keyboardType,
