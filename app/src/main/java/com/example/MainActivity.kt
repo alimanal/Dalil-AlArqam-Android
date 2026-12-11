@@ -619,7 +619,8 @@ fun DaleelRootApp(
                                     isSearching = isSearching,
                                     onQueryChange = { mainVm.onSearchQueryChanged(it) },
                                     onInspectPhone = { norm, nat -> mainVm.openPhoneDetails(norm, nat) },
-                                    onNavigateToImport = if (isOwner) ({ navigateTo(AppRoute.ImportSpreadsheet) }) else null
+                                    onNavigateToImport = if (isOwner) ({ navigateTo(AppRoute.ImportSpreadsheet) }) else null,
+                                    onNavigate = { navigateTo(it) }
                                 )
                             }
 
@@ -636,6 +637,7 @@ fun DaleelRootApp(
                                     },
                                     onInspectPhone = { norm, nat -> mainVm.openPhoneDetails(norm, nat) },
                                     onNavigateToImport = if (isOwner) ({ navigateTo(AppRoute.ImportSpreadsheet) }) else null,
+                                    onNavigate = { navigateTo(it) },
                                     mode = SearchScreenMode.NAME
                                 )
                             }
@@ -653,6 +655,7 @@ fun DaleelRootApp(
                                     },
                                     onInspectPhone = { norm, nat -> mainVm.openPhoneDetails(norm, nat) },
                                     onNavigateToImport = if (isOwner) ({ navigateTo(AppRoute.ImportSpreadsheet) }) else null,
+                                    onNavigate = { navigateTo(it) },
                                     mode = SearchScreenMode.PHONE
                                 )
                             }

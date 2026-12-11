@@ -80,6 +80,8 @@ import com.example.ui.components.DaleelBadge
 import com.example.ui.components.DaleelTimestamp
 import com.example.ui.components.DaleelStatCard
 import com.example.ui.components.DaleelDataRow
+import com.example.ui.components.DaleelEmptyState
+import com.example.ui.components.DaleelLoading
 import com.example.ui.components.DaleelBadgeVariant
 import com.example.ui.components.DaleelButton
 import com.example.ui.components.DaleelButtonVariant
@@ -646,6 +648,7 @@ fun SearchScreen(
     onQueryChange: (String) -> Unit,
     onInspectPhone: (normalizedPhone: String, nationalDigits: String) -> Unit,
     onNavigateToImport: (() -> Unit)?,
+    onNavigate: (AppRoute) -> Unit,
     mode: SearchScreenMode = SearchScreenMode.BOTH
 ) {
     var groupedMode by remember { mutableStateOf(true) }
@@ -653,105 +656,113 @@ fun SearchScreen(
     val detectedNetwork = remember(query) {
         if (PhoneNormalizer.looksLikePhoneQuery(query)) {
             YemenOperatorDetector.detectPrefix(query).takeIf { it.lineType != YemenLineType.UNKNOWN }
-        } else {
-            null
-        }
+        } else null
+    }
+    val activeRoute = when (mode) {
+        SearchScreenMode.BOTH -> AppRoute.Search
+        SearchScreenMode.NAME -> AppRoute.SearchByName
+        SearchScreenMode.PHONE -> AppRoute.SearchByPhone
     }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag("search_screen")
-            .padding(horizontal = 18.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        modifier = Modifier.fillMaxSize().testTag("search_screen")
+            .padding(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.md),
+        verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
     ) {
-        Surface(
+        DaleelCard(
             modifier = Modifier.fillMaxWidth().testTag("search_header_card"),
-            color = MaterialTheme.colorScheme.primaryContainer,
-            shape = MaterialTheme.shapes.extraLarge,
-            tonalElevation = 3.dp
+            variant = DaleelCardVariant.Selected
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
             ) {
-                Surface(
-                    color = MaterialTheme.colorScheme.primary,
-                    shape = MaterialTheme.shapes.large
-                ) {
-                    Icon(
-                        Icons.Filled.Search,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.padding(13.dp).size(25.dp)
-                    )
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Icon(Icons.Filled.Search, contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(DaleelSpacing.xl))
+                Column(verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)) {
                     Text(
                         when (mode) {
                             SearchScreenMode.NAME -> "البحث بالاسم"
-                            SearchScreenMode.PHONE -> "البحث برقم الهاتف"
+                            SearchScreenMode.PHONE -> "البحث بالرقم"
                             SearchScreenMode.BOTH -> "البحث في الدليل"
                         },
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                        style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold
                     )
                     Text(
                         when (mode) {
-                            SearchScreenMode.NAME -> "اعثر على الاسم حتى لو كتبت جزءاً منه"
-                            SearchScreenMode.PHONE -> "مطابقة الرقم مع اختلاف المسافات والرموز"
-                            SearchScreenMode.BOTH -> "بياناتك المحلية في مكان واحد وبخصوصية تامة"
+                            SearchScreenMode.NAME -> "اعثر على الاسم كاملاً أو بجزء منه"
+                            SearchScreenMode.PHONE -> "طابق الرقم مهما اختلف تنسيقه"
+                            SearchScreenMode.BOTH -> "ابحث في جميع مصادر الدليل المحلية"
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
         }
 
-        Card(
-            modifier = Modifier.fillMaxWidth().testTag("search_input_card"),
-            shape = MaterialTheme.shapes.extraLarge,
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-        ) {
-            OutlinedTextField(
-            value = query,
-            onValueChange = { value ->
-                val allowed = when (mode) {
-                    SearchScreenMode.BOTH -> true
-                    SearchScreenMode.NAME -> value.isBlank() || !PhoneNormalizer.looksLikePhoneQuery(value)
-                    SearchScreenMode.PHONE -> value.isBlank() || value.all { it.isDigit() || it in "+()- ./٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹" }
-                }
-                if (allowed) onQueryChange(value)
-            },
-            label = {
-                Text(when (mode) {
-                    SearchScreenMode.NAME -> "اكتب الاسم"
-                    SearchScreenMode.PHONE -> "اكتب رقم الهاتف"
-                    SearchScreenMode.BOTH -> "اكتب اسماً أو رقماً هاتفياً"
-                })
-            },
-            placeholder = {
-                Text(when (mode) {
-                    SearchScreenMode.NAME -> "مثال: محمد علي"
-                    SearchScreenMode.PHONE -> "مثال: 0777 123 456"
-                    SearchScreenMode.BOTH -> "مثال: محمد علي أو 0777 123 456"
-                })
-            },
-            supportingText = {
-                Text("المسافات والشرطات والأقواس لا تؤثر في البحث.")
-            },
-            leadingIcon = {
-                if (detectedNetwork != null) {
-                    YemenOperatorLogo(detectedNetwork.operator)
-                } else {
-                    Icon(Icons.Filled.Search, contentDescription = null)
-                }
-            },
-            trailingIcon = {
+        DaleelCard(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)
+            ) {
+                DaleelButton(
+                    text = "الكل",
+                    onClick = { if (activeRoute != AppRoute.Search) onNavigate(AppRoute.Search) },
+                    modifier = Modifier.weight(1f).testTag("search_tab_all"),
+                    variant = if (mode == SearchScreenMode.BOTH) DaleelButtonVariant.Primary else DaleelButtonVariant.Secondary
+                )
+                DaleelButton(
+                    text = "الاسم",
+                    onClick = { if (activeRoute != AppRoute.SearchByName) onNavigate(AppRoute.SearchByName) },
+                    modifier = Modifier.weight(1f).testTag("search_tab_name"),
+                    variant = if (mode == SearchScreenMode.NAME) DaleelButtonVariant.Primary else DaleelButtonVariant.Secondary
+                )
+                DaleelButton(
+                    text = "الرقم",
+                    onClick = { if (activeRoute != AppRoute.SearchByPhone) onNavigate(AppRoute.SearchByPhone) },
+                    modifier = Modifier.weight(1f).testTag("search_tab_phone"),
+                    variant = if (mode == SearchScreenMode.PHONE) DaleelButtonVariant.Primary else DaleelButtonVariant.Secondary
+                )
+            }
+        }
+
+        DaleelCard(modifier = Modifier.fillMaxWidth().testTag("search_input_card")) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)
+            ) {
+                DaleelTextField(
+                    value = query,
+                    onValueChange = { value ->
+                        val allowed = when (mode) {
+                            SearchScreenMode.BOTH -> true
+                            SearchScreenMode.NAME -> value.isBlank() || !PhoneNormalizer.looksLikePhoneQuery(value)
+                            SearchScreenMode.PHONE -> value.isBlank() || value.all {
+                                it.isDigit() || it in "+()- ./٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹"
+                            }
+                        }
+                        if (allowed) onQueryChange(value)
+                    },
+                    label = when (mode) {
+                        SearchScreenMode.NAME -> "اكتب الاسم"
+                        SearchScreenMode.PHONE -> "اكتب رقم الهاتف"
+                        SearchScreenMode.BOTH -> "اكتب اسماً أو رقماً"
+                    },
+                    placeholder = when (mode) {
+                        SearchScreenMode.NAME -> "مثال: محمد علي"
+                        SearchScreenMode.PHONE -> "مثال: 0777 123 456"
+                        SearchScreenMode.BOTH -> "مثال: محمد علي أو 0777 123 456"
+                    },
+                    keyboardType = if (mode == SearchScreenMode.PHONE)
+                        androidx.compose.ui.text.input.KeyboardType.Phone
+                    else androidx.compose.ui.text.input.KeyboardType.Text,
+                    imeAction = androidx.compose.ui.text.input.ImeAction.Search,
+                    leadingIcon = if (detectedNetwork == null) Icons.Filled.Search else null,
+                    modifier = Modifier.weight(1f).testTag("search_query_input")
+                )
                 if (query.isNotEmpty()) {
                     IconButton(
                         onClick = { onQueryChange("") },
@@ -760,41 +771,24 @@ fun SearchScreen(
                         Icon(Icons.Filled.Clear, contentDescription = "مسح البحث")
                     }
                 }
-            },
-            singleLine = true,
-            shape = MaterialTheme.shapes.large,
-            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                keyboardType = if (mode == SearchScreenMode.PHONE)
-                    androidx.compose.ui.text.input.KeyboardType.Phone
-                else androidx.compose.ui.text.input.KeyboardType.Text,
-                imeAction = androidx.compose.ui.text.input.ImeAction.Search
-            ),
-            keyboardActions = rememberKeyboardDismissActions(),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp)
-                .testTag("search_query_input")
+            }
+            Text(
+                "المسافات والشرطات والأقواس لا تؤثر في البحث.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
         if (detectedNetwork != null) {
-            Surface(
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                shape = MaterialTheme.shapes.large,
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            DaleelCard(modifier = Modifier.fillMaxWidth(), variant = DaleelCardVariant.Compact) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(9.dp)
+                    horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
                 ) {
                     YemenOperatorLogo(detectedNetwork.operator)
-                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                        Text(
-                            detectedNetwork.operator.arabicName,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold
-                        )
+                    Column(verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)) {
+                        Text(detectedNetwork.operator.arabicName, fontWeight = FontWeight.Bold)
                         Text(
                             when (detectedNetwork.lineType) {
                                 YemenLineType.MOBILE -> "محمول • ${operatorEvidenceLabel(detectedNetwork.evidence)}"
@@ -813,170 +807,145 @@ fun SearchScreen(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)
         ) {
-            FilterChip(
-                selected = groupedMode,
+            DaleelButton(
+                text = "تجميع حسب الرقم",
                 onClick = { groupedMode = true },
-                label = { Text("تجميع حسب الرقم") },
-                modifier = Modifier.testTag("search_grouped_chip")
+                modifier = Modifier.weight(1f).testTag("search_grouped_chip"),
+                variant = if (groupedMode) DaleelButtonVariant.Primary else DaleelButtonVariant.Secondary
             )
-            FilterChip(
-                selected = !groupedMode,
+            DaleelButton(
+                text = "كل السجلات",
                 onClick = { groupedMode = false },
-                label = { Text("كل السجلات") },
-                modifier = Modifier.testTag("search_individual_chip")
+                modifier = Modifier.weight(1f).testTag("search_individual_chip"),
+                variant = if (!groupedMode) DaleelButtonVariant.Primary else DaleelButtonVariant.Secondary
             )
         }
 
-        if (isSearching) {
-            LinearProgressIndicator(
-                modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.surfaceVariant
-            )
-        }
+        if (isSearching) DaleelLoading(modifier = Modifier.fillMaxWidth(), message = "جارٍ البحث…")
 
         if (response == null) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            EmptyStateCard(
-                icon = Icons.Filled.Search,
-                title = "بحث محلي ذكي",
-                subtitle = when (mode) {
-                    SearchScreenMode.NAME -> "اكتب الاسم كاملاً أو جزءاً منه للبحث في الأسماء."
-                    SearchScreenMode.PHONE -> "أدخل رقم الهاتف بأي تنسيق؛ ستتم مطابقة صيغ الأرقام المعروفة."
-                    SearchScreenMode.BOTH -> "ابحث بالاسم الكامل أو جزء منه، أو أدخل الرقم بأي تنسيق. تبقى صيغة الرقم الأصلية محفوظة، ويُوحّد التنسيق للمطابقة والعرض."
-                },
-                actionLabel = if (onNavigateToImport != null) "استيراد ملفات للبحث" else null,
-                onAction = onNavigateToImport
-            )
+                DaleelEmptyState(
+                    title = "بحث محلي ذكي",
+                    message = when (mode) {
+                        SearchScreenMode.NAME -> "اكتب الاسم كاملاً أو جزءاً منه للبحث في الأسماء."
+                        SearchScreenMode.PHONE -> "أدخل رقم الهاتف بأي تنسيق؛ ستتم مطابقة صيغ الأرقام المعروفة."
+                        SearchScreenMode.BOTH -> "ابحث بالاسم الكامل أو جزء منه، أو أدخل الرقم بأي تنسيق."
+                    },
+                    icon = Icons.Filled.Search,
+                    action = onNavigateToImport?.let { action ->
+                        { DaleelButton(text = "استيراد ملفات للبحث", onClick = action, variant = DaleelButtonVariant.Secondary) }
+                    }
+                )
             }
         } else {
             val count = (if (groupedMode) response.groupedByPhone.size else response.individualResults.size) +
                 response.externalPhoneResults.size + response.externalNameResults.size +
                 response.internalDirectoryResults.size
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                DaleelSectionHeader(
-                    title = "نتائج البحث",
-                    subtitle = "زمن التنفيذ ${response.elapsedMillis} مللي ثانية",
-                    modifier = Modifier.weight(1f)
-                )
-                Surface(
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    shape = MaterialTheme.shapes.small
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(Icons.Filled.Dataset, contentDescription = null)
-                        Text("$count نتيجة", style = MaterialTheme.typography.labelLarge)
-                    }
-                }
-            }
-
+            DaleelSectionHeader(
+                title = "نتائج البحث",
+                subtitle = "${count} نتيجة • زمن التنفيذ ${response.elapsedMillis} مللي ثانية"
+            )
             if (count == 0) {
-                EmptyStateCard(
-                    icon = Icons.Filled.Search,
+                DaleelEmptyState(
                     title = "لا توجد نتائج مطابقة",
-                    subtitle = "جرّب كتابة جزء أقصر من الاسم أو الرقم، وتأكد من عدم وجود خطأ إملائي."
+                    message = "جرّب كتابة جزء أقصر من الاسم أو الرقم، وتأكد من عدم وجود خطأ إملائي.",
+                    icon = Icons.Filled.Search
                 )
             } else {
                 LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth().testTag("search_results_list"),
-                    contentPadding = PaddingValues(bottom = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(11.dp)
+                    contentPadding = PaddingValues(bottom = DaleelSpacing.md),
+                    verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
                 ) {
                     if (response.internalDirectoryResults.isNotEmpty()) {
-                        item {
-                            Text(
-                                "نتائج الدليل الداخلي المضغوط",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        items(
-                            response.internalDirectoryResults,
-                            key = { "internal|${it.phoneKey}|${it.rawName}" }
-                        ) { hit ->
-                            InternalDirectorySearchCard(hit) {
-                                if (hit.phoneKey.isNotBlank() || hit.nationalDigits.isNotBlank()) {
-                                    onInspectPhone(hit.phoneKey, hit.nationalDigits)
+                        item { DaleelSectionHeader(title = "نتائج الدليل الداخلي المضغوط") }
+                        items(response.internalDirectoryResults, key = { "internal|${it.phoneKey}|${it.rawName}" }) { hit ->
+                            DaleelDataRow(
+                                title = hit.rawName.ifBlank { "بدون اسم" },
+                                subtitle = hit.rawPhone.ifBlank { "لا يوجد رقم" },
+                                trailing = { DaleelBadge(text = "داخلي", variant = DaleelBadgeVariant.Info) },
+                                onClick = {
+                                    if (hit.phoneKey.isNotBlank() || hit.nationalDigits.isNotBlank())
+                                        onInspectPhone(hit.phoneKey, hit.nationalDigits)
                                 }
-                            }
+                            )
+                            if (hit.sourceNames.isNotBlank()) Text("المصدر: ${hit.sourceNames}",
+                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     if (response.externalNameResults.isNotEmpty()) {
-                        item {
-                            Text(
-                                "نتائج الأسماء من قواعد SQLite الخارجية",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        items(
-                            response.externalNameResults,
-                            key = { "name|${it.sourceName}|${it.phone}|${it.name}" }
-                        ) { match ->
+                        item { DaleelSectionHeader(title = "نتائج الأسماء من قواعد SQLite الخارجية") }
+                        items(response.externalNameResults, key = { "name|${it.sourceName}|${it.phone}|${it.name}" }) { match ->
                             val normalized = PhoneNormalizer.normalize(match.phone)
-                            ExternalNameSearchCard(match) {
-                                if (match.phone.isNotBlank()) {
-                                    onInspectPhone(normalized.normalizedPhone, normalized.nationalDigits)
-                                }
-                            }
+                            DaleelDataRow(
+                                title = match.name.ifBlank { "بدون اسم" },
+                                subtitle = match.phone.ifBlank { "لا يوجد رقم" },
+                                trailing = { DaleelBadge(text = "خارجي", variant = DaleelBadgeVariant.Neutral) },
+                                onClick = { if (match.phone.isNotBlank()) onInspectPhone(normalized.normalizedPhone, normalized.nationalDigits) }
+                            )
+                            Text("المصدر: ${match.sourceName}", style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     if (response.externalPhoneResults.isNotEmpty()) {
-                        item {
-                            Text(
-                                "نتائج من قواعد SQLite الخارجية",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        items(
-                            response.externalPhoneResults,
-                            key = { "${it.sourceName}|${it.phone}|${it.name}" }
-                        ) { match ->
+                        item { DaleelSectionHeader(title = "نتائج من قواعد SQLite الخارجية") }
+                        items(response.externalPhoneResults, key = { "${it.sourceName}|${it.phone}|${it.name}" }) { match ->
                             val normalized = PhoneNormalizer.normalize(match.phone)
-                            ExternalPhoneSearchCard(match) {
-                                if (match.phone.isNotBlank()) {
-                                    onInspectPhone(normalized.normalizedPhone, normalized.nationalDigits)
-                                }
-                            }
+                            DaleelDataRow(
+                                title = match.name.ifBlank { "بدون اسم" },
+                                subtitle = match.phone,
+                                trailing = { DaleelBadge(text = "خارجي", variant = DaleelBadgeVariant.Neutral) },
+                                onClick = { if (match.phone.isNotBlank()) onInspectPhone(normalized.normalizedPhone, normalized.nationalDigits) }
+                            )
+                            Text("المصدر: ${match.sourceName} • مرات الظهور: ${match.occurrences}",
+                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     if (groupedMode) {
                         items(response.groupedByPhone, key = { it.normalizedPhone }) { group ->
-                            GroupedPhoneCard(
-                                group = group,
-                                onClick = {
-                                    val nat = group.entries.firstOrNull()?.entry?.nationalDigits.orEmpty()
-                                    onInspectPhone(group.normalizedPhone, nat)
+                            DaleelCard(modifier = Modifier.fillMaxWidth(), onClick = {
+                                val nat = group.entries.firstOrNull()?.entry?.nationalDigits.orEmpty()
+                                onInspectPhone(group.normalizedPhone, nat)
+                            }) {
+                                DaleelDataRow(
+                                    title = group.primaryName.ifBlank { "بدون اسم" },
+                                    subtitle = group.displayPhone,
+                                    trailing = { DaleelBadge(text = "${group.entries.size} سجل", variant = DaleelBadgeVariant.Info) }
+                                )
+                                if (group.namesByFrequency.size > 1) {
+                                    Text("جميع الأسماء المرتبطة (${group.namesByFrequency.size})",
+                                        style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                    group.namesByFrequency.forEach { nf ->
+                                        DaleelDataRow(
+                                            title = nf.rawName.ifBlank { "بدون اسم" },
+                                            subtitle = nf.sourcesSummary,
+                                            trailing = { DaleelBadge(text = "${nf.occurrenceCount}×", variant = DaleelBadgeVariant.Neutral) }
+                                        )
+                                    }
                                 }
-                            )
+                            }
                         }
                     } else {
                         items(response.individualResults, key = { it.details.entry.id }) { item ->
-                            IndividualSearchCard(
-                                item = item,
+                            val e = item.details.entry
+                            DaleelCard(
+                                modifier = Modifier.fillMaxWidth(),
                                 onClick = {
-                                    val e = item.details.entry
-                                    if (e.normalizedPhone.isNotBlank() || e.nationalDigits.isNotBlank()) {
+                                    if (e.normalizedPhone.isNotBlank() || e.nationalDigits.isNotBlank())
                                         onInspectPhone(e.normalizedPhone, e.nationalDigits)
-                                    }
                                 }
-                            )
+                            ) {
+                                DaleelDataRow(
+                                    title = e.rawName.ifBlank { "بدون اسم" },
+                                    subtitle = if (e.hasPhone) e.rawPhone else "سجل باسم فقط • لا يوجد رقم هاتف",
+                                    trailing = { DaleelBadge(text = item.matchLabel, variant = DaleelBadgeVariant.Info) }
+                                )
+                                Text("${item.details.sourceFileName} • ${e.sheetOrTableName} • صف ${e.rowNumber}",
+                                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                     }
                 }
