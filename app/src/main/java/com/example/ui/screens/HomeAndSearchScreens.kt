@@ -63,6 +63,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -712,19 +714,25 @@ fun SearchScreen(
                 DaleelButton(
                     text = "الكل",
                     onClick = { if (activeRoute != AppRoute.Search) onNavigate(AppRoute.Search) },
-                    modifier = Modifier.weight(1f).testTag("search_tab_all"),
+                    modifier = Modifier.weight(1f)
+                        .semantics { selected = (mode == SearchScreenMode.BOTH) }
+                        .testTag("search_tab_all"),
                     variant = if (mode == SearchScreenMode.BOTH) DaleelButtonVariant.Primary else DaleelButtonVariant.Secondary
                 )
                 DaleelButton(
                     text = "الاسم",
                     onClick = { if (activeRoute != AppRoute.SearchByName) onNavigate(AppRoute.SearchByName) },
-                    modifier = Modifier.weight(1f).testTag("search_tab_name"),
+                    modifier = Modifier.weight(1f)
+                        .semantics { selected = (mode == SearchScreenMode.NAME) }
+                        .testTag("search_tab_name"),
                     variant = if (mode == SearchScreenMode.NAME) DaleelButtonVariant.Primary else DaleelButtonVariant.Secondary
                 )
                 DaleelButton(
                     text = "الرقم",
                     onClick = { if (activeRoute != AppRoute.SearchByPhone) onNavigate(AppRoute.SearchByPhone) },
-                    modifier = Modifier.weight(1f).testTag("search_tab_phone"),
+                    modifier = Modifier.weight(1f)
+                        .semantics { selected = (mode == SearchScreenMode.PHONE) }
+                        .testTag("search_tab_phone"),
                     variant = if (mode == SearchScreenMode.PHONE) DaleelButtonVariant.Primary else DaleelButtonVariant.Secondary
                 )
             }
