@@ -7,6 +7,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
@@ -324,6 +325,8 @@ class SearchScreenUiTests {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_phone_key_3").performClick()
         composeRule.waitForIdle()
+        assertEquals("123", query.value)
+        composeRule.onNodeWithTag("search_phone_key_backspace").assertHasClickAction()
         composeRule.onNodeWithTag("search_phone_key_backspace").performClick()
         composeRule.waitForIdle()
         assertEquals("12", query.value)

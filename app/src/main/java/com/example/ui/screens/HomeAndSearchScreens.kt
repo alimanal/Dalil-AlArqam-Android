@@ -54,7 +54,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -657,7 +656,6 @@ fun SearchScreen(
     onNavigate: (AppRoute) -> Unit,
     mode: SearchScreenMode = SearchScreenMode.BOTH
 ) {
-    val currentQuery by rememberUpdatedState(query)
     var groupedMode by remember { mutableStateOf(true) }
     LaunchedEffect(mode) { if (mode != SearchScreenMode.BOTH) onQueryChange("") }
     val detectedNetwork = remember(query) {
@@ -862,20 +860,24 @@ fun SearchScreen(
                     ) {
                         Text("0", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     }
-                    DaleelButton(
-                        text = "",
-                        onClick = {
-                            if (currentQuery.isNotEmpty()) {
-                                onQueryChange(currentQuery.dropLast(1))
-                            }
-                        },
+                    Box(
                         modifier = Modifier
                             .weight(1f)
-                            .semantics { contentDescription = "حذف آخر رقم" }
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .clickable {
+                                if (query.isNotEmpty()) onQueryChange(query.dropLast(1))
+                            }
                             .testTag("search_phone_key_backspace"),
-                        variant = DaleelButtonVariant.Secondary,
-                        icon = Icons.Filled.Backspace
-                    )
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Filled.Backspace,
+                            contentDescription = "حذف آخر رقم",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
             }
         }

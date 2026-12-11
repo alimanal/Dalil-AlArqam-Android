@@ -507,7 +507,7 @@ jobs:
           gradle --no-daemon --stacktrace testDebugUnitTest --tests '*SqliteScaleBenchmarkTests'
 
       - name: Report 20-million-row SQLite benchmark metrics
-        if: ${{ !cancelled() && (github.event_name == 'push' || inputs.run_sqlite_20m) }}
+        if: ${{ !cancelled() && steps.sqlite-scale.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
