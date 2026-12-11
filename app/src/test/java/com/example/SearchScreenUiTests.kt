@@ -331,7 +331,7 @@ class SearchScreenUiTests {
         composeRule.waitForIdle()
         println("Query after backspace: '${query.value}'")
         println("Backspace node exists: ${composeRule.onAllNodesWithTag("search_phone_key_backspace").fetchSemanticsNodes().size}")
-        println("Backspace node has OnClick: ${composeRule.onAllNodesWithTag("search_phone_key_backspace").fetchSemanticsNodes().firstOrNull()?.config?.getOrNull(androidx.compose.ui.semantics.SemanticsActions.OnClick) != null}")
+        println("Backspace node has OnClick: ${composeRule.onAllNodesWithTag("search_phone_key_backspace").fetchSemanticsNodes().firstOrNull()?.config?.contains(androidx.compose.ui.semantics.SemanticsActions.OnClick) == true}")
         assertEquals("12", query.value)
     }
 
@@ -361,11 +361,6 @@ class SearchScreenUiTests {
         composeRule.waitForIdle()
         println("DIAG after click (useUnmergedTree=true): '${query.value}'")
 
-        // Attempt the semantics action directly as a second activation path.
-        composeRule.onNodeWithTag("search_phone_key_backspace")
-            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
-        composeRule.waitForIdle()
-        println("DIAG after performSemanticsAction: '${query.value}'")
     }
 
     @Test
