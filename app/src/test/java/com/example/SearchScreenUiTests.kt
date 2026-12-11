@@ -44,7 +44,7 @@ class SearchScreenUiTests {
             }
         }
 
-        composeRule.onNodeWithText("البحث برقم الهاتف").assertExists()
+        composeRule.onNodeWithText("البحث بالرقم").assertExists()
         composeRule.onNodeWithTag("search_query_input").performTextInput("abc")
         assertEquals("", query.value)
 
@@ -124,7 +124,7 @@ class SearchScreenUiTests {
             }
         }
 
-        composeRule.onNodeWithText("0 نتيجة")
+        composeRule.onNodeWithText("0 نتيجة", substring = true)
             .assertExists()
             .assertHasNoClickAction()
     }

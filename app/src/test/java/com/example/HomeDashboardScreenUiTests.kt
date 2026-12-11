@@ -4,6 +4,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -121,7 +122,7 @@ class HomeDashboardScreenUiTests {
         composeRule.onAllNodesWithText("أرقام بأكثر من اسم").assertCountEquals(0)
         composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(3)
         composeRule.onNodeWithText("كل الإحصائيات").performClick()
-        composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(7)
+        composeRule.onNodeWithTag("home_dashboard_list").performScrollToNode(hasTestTag("home_internal_number_total"))
         composeRule.onNodeWithText("أرقام بأكثر من اسم").assertIsDisplayed()
         composeRule.onNodeWithText("أسماء بأكثر من رقم").assertIsDisplayed()
         composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(3)
@@ -168,7 +169,7 @@ class HomeDashboardScreenUiTests {
             }
         }
 
-        composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(6)
+        composeRule.onNodeWithTag("home_dashboard_list").performScrollToNode(hasTestTag("dashboard_external_sqlite_phone_count"))
         composeRule.onNodeWithTag("dashboard_external_sqlite_phone_count").performClick()
         composeRule.onNodeWithText("إجمالي الأرقام في القواعد الخارجية").assertIsDisplayed()
         composeRule.onNodeWithText("2400").assertIsDisplayed()
@@ -191,7 +192,7 @@ class HomeDashboardScreenUiTests {
             }
         }
 
-        composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(7)
+        composeRule.onNodeWithTag("home_dashboard_list").performScrollToNode(hasTestTag("home_external_sqlite_link"))
         composeRule.onNodeWithTag("home_external_sqlite_link").performClick()
         assertEquals(listOf(AppRoute.ImportDatabase), destinations)
     }
@@ -213,6 +214,7 @@ class HomeDashboardScreenUiTests {
                 )
             }
         }
+        composeRule.onNodeWithTag("home_dashboard_list").performScrollToNode(hasTestTag("home_internal_number_total"))
         composeRule.onNodeWithTag("home_internal_number_total").assertIsDisplayed()
         composeRule.onNodeWithText("إجمالي أرقام القاعدة الداخلية").assertIsDisplayed()
         composeRule.onNodeWithText("يمني 8  •  دولي 4").assertIsDisplayed()
