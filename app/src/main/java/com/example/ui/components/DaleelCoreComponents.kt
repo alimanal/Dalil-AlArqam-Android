@@ -182,6 +182,7 @@ fun DaleelButton(
                 }
                 Text(
                     text = text,
+                    modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.labelLarge,
                     maxLines = 2,
                     softWrap = true,
