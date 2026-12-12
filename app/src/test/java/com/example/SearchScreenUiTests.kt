@@ -463,6 +463,8 @@ class SearchScreenUiTests {
             }
         }
 
+        // Results are intentionally lazy: scroll the main list until its results section is composed.
+        composeRule.onNodeWithTag("search_screen").performScrollToNode(hasText("نتائج البحث"))
         composeRule.onNodeWithTag("search_results_list").assertExists()
         composeRule.onNodeWithTag("search_screen").performScrollToNode(hasText("الاسم الأخير"))
         composeRule.onNodeWithText("الاسم الأخير").performClick()
