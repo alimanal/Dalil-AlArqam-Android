@@ -669,11 +669,17 @@ fun SearchScreen(
         SearchScreenMode.PHONE -> AppRoute.SearchByPhone
     }
 
-    Column(
+    LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("search_screen")
             .padding(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.md),
+        contentPadding = PaddingValues(bottom = DaleelSpacing.md),
         verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
     ) {
+        item {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
+            ) {
         DaleelCard(
             modifier = Modifier.fillMaxWidth().testTag("search_header_card"),
             variant = DaleelCardVariant.Selected
@@ -927,8 +933,12 @@ fun SearchScreen(
 
         if (isSearching) DaleelLoading(modifier = Modifier.fillMaxWidth(), message = "جارٍ البحث…")
 
+            }
+        }
+
         if (response == null) {
-            Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            item {
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 DaleelEmptyState(
                     title = "بحث محلي ذكي",
                     message = when (mode) {
@@ -941,27 +951,29 @@ fun SearchScreen(
                         { DaleelButton(text = "استيراد ملفات للبحث", onClick = action, variant = DaleelButtonVariant.Secondary) }
                     }
                 )
+                }
             }
         } else {
             val count = (if (groupedMode) response.groupedByPhone.size else response.individualResults.size) +
                 response.externalPhoneResults.size + response.externalNameResults.size +
                 response.internalDirectoryResults.size
-            DaleelSectionHeader(
-                title = "نتائج البحث",
-                subtitle = "${count} نتيجة • زمن التنفيذ ${response.elapsedMillis} مللي ثانية"
-            )
+            item {
+                Box(modifier = Modifier.fillMaxWidth().testTag("search_results_list")) {
+                    DaleelSectionHeader(
+                        title = "نتائج البحث",
+                        subtitle = "${count} نتيجة • زمن التنفيذ ${response.elapsedMillis} مللي ثانية"
+                    )
+                }
+            }
             if (count == 0) {
-                DaleelEmptyState(
-                    title = "لا توجد نتائج مطابقة",
-                    message = "جرّب كتابة جزء أقصر من الاسم أو الرقم، وتأكد من عدم وجود خطأ إملائي.",
-                    icon = Icons.Filled.Search
-                )
+                item {
+                    DaleelEmptyState(
+                        title = "لا توجد نتائج مطابقة",
+                        message = "جرّب كتابة جزء أقصر من الاسم أو الرقم، وتأكد من عدم وجود خطأ إملائي.",
+                        icon = Icons.Filled.Search
+                    )
+                }
             } else {
-                LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth().testTag("search_results_list"),
-                    contentPadding = PaddingValues(bottom = DaleelSpacing.md),
-                    verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
-                ) {
                     if (response.internalDirectoryResults.isNotEmpty()) {
                         item { DaleelSectionHeader(title = "نتائج الدليل الداخلي المضغوط") }
                         items(response.internalDirectoryResults, key = { "internal|${it.phoneKey}|${it.rawName}" }) { hit ->
@@ -1050,7 +1062,6 @@ fun SearchScreen(
                             }
                         }
                     }
-                }
             }
         }
     }

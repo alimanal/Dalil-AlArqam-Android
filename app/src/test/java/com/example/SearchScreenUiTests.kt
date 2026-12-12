@@ -13,7 +13,14 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.hasText
 import com.example.domain.search.SearchResponse
+import com.example.domain.search.GroupedPhoneResult
+import com.example.data.db.model.DirectoryEntryWithDetails
+import com.example.data.db.model.NameFrequency
+import com.example.data.db.entity.DirectoryEntryEntity
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SearchScreenMode
 import com.example.ui.navigation.AppRoute
@@ -331,7 +338,7 @@ class SearchScreenUiTests {
         composeRule.waitForIdle()
         assertEquals("123", query.value)
         composeRule.onNodeWithTag("search_phone_key_backspace").assertHasClickAction()
-        composeRule.onNodeWithTag("search_phone_key_backspace").performClick()
+        composeRule.onNodeWithTag("search_phone_key_backspace").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals("12", queryChanges.lastOrNull())
         assertEquals("12", query.value)
@@ -381,6 +388,89 @@ class SearchScreenUiTests {
 
         composeRule.onNodeWithTag("search_query_input").performTextInput("7712")
         assertEquals("7712", query.value)
+    }
+
+    @Test
+    fun populatedPhoneResultsShareTheMainScrollAndRemainClickable() {
+        val inspected = mutableListOf<Pair<String, String>>()
+        val groups = (1..18).map { index ->
+            val digits = "7712345" + index.toString().padStart(2, '0')
+            val displayName = if (index == 18) "الاسم الأخير" else "اسم $index"
+            val entry = DirectoryEntryEntity(
+                sourceId = 1L,
+                rawName = displayName,
+                normalizedName = displayName,
+                condensedName = displayName.replace(" ", ""),
+                rawPhone = digits,
+                normalizedPhone = "+967$digits",
+                nationalDigits = digits,
+                countryCode = "YE",
+                isYemeni = true,
+                isInternational = false,
+                isValidPhone = true,
+                hasPhone = true,
+                phoneValidationReason = "",
+                sheetOrTableName = "Sheet1",
+                rowNumber = index,
+                sourceColumnName = "Phone",
+                recordFingerprint = "search-ui-$index"
+            )
+            val details = DirectoryEntryWithDetails(
+                entry = entry,
+                sourceFileName = "sample.xlsx",
+                sourceType = "XLSX",
+                categoryName = null,
+                categoryColorHex = null
+            )
+            GroupedPhoneResult(
+                normalizedPhone = "+967$digits",
+                displayPhone = digits,
+                countryCode = "YE",
+                primaryName = displayName,
+                namesByFrequency = listOf(
+                    NameFrequency(
+                        rawName = displayName,
+                        normalizedName = displayName,
+                        occurrenceCount = index,
+                        sourcesSummary = "sample.xlsx",
+                        categoryName = null
+                    )
+                ),
+                entries = listOf(details),
+                bestScore = 1.0
+            )
+        }
+        val response = SearchResponse(
+            query = "7712",
+            isPhoneQuery = true,
+            individualResults = emptyList(),
+            groupedByPhone = groups,
+            elapsedMillis = 4L
+        )
+
+        composeRule.setContent {
+            DaleelTheme {
+                SearchScreen(
+                    query = "7712",
+                    response = response,
+                    isSearching = false,
+                    onQueryChange = {},
+                    onInspectPhone = { phone, digits -> inspected += phone to digits },
+                    onNavigateToImport = null,
+                    onNavigate = {},
+                    mode = SearchScreenMode.PHONE
+                )
+            }
+        }
+
+        // Results are intentionally lazy: scroll the main list until its results section is composed.
+        composeRule.onNodeWithTag("search_screen").performScrollToNode(hasText("نتائج البحث"))
+        composeRule.onNodeWithTag("search_results_list").assertExists()
+        composeRule.onNodeWithTag("search_screen").performScrollToNode(hasText("الاسم الأخير"))
+        composeRule.onNodeWithText("الاسم الأخير").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf("+967771234518" to "771234518"), inspected)
     }
 
 }
