@@ -2,6 +2,7 @@ package com.example.ui.screens
 import com.example.ui.components.rememberKeyboardDismissActions
 
 import androidx.compose.foundation.clickable
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -113,7 +114,7 @@ fun HomeDashboardScreen(
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("home_dashboard_list"),
         contentPadding = PaddingValues(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
+        verticalArrangement = Arrangement.spacedBy(DaleelSpacing.md)
     ) {
         // Dashboard identity and search entry are one cohesive hero section.
         item {
@@ -129,7 +130,7 @@ fun HomeDashboardScreen(
                         Text(
                             text = "دليل الأرقام",
                             // TODO: Add displayLarge token for 32sp.
-                            style = MaterialTheme.typography.displaySmall,
+                            style = MaterialTheme.typography.headlineMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
@@ -221,77 +222,56 @@ fun HomeDashboardScreen(
                             }
                         }
                         Text(
-                            text = "بحث محلي سريع في جميع مصادر الدليل",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                                                }
                 }
             }
         }
 
-        // SMS archive and association search retain their existing destinations and tags.
+        // Keep the two messaging destinations together in one quiet, compact surface.
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)) {
-                Box(
-                    modifier = Modifier.fillMaxWidth()
-                        .testTag("home_sms_association_search")
-                        .clickable { onNavigate(AppRoute.SmsAssociationSearch) }
-                ) {
-                    DaleelCard(
-                        modifier = Modifier.fillMaxWidth(),
-                        variant = DaleelCardVariant.Selected,
-                        onClick = { onNavigate(AppRoute.SmsAssociationSearch) }
+            DaleelCard(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(DaleelSpacing.md)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .testTag("home_sms_association_search")
+                            .clickable { onNavigate(AppRoute.SmsAssociationSearch) },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
-                        ) {
-                            Icon(Icons.Filled.Search, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(DaleelSpacing.xl))
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)) {
-                                Text("البحث عن ارتباطات الرقم", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                Text("ابحث في جميع الأرشيفات وملفات التفريغ", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
+                        Icon(Icons.Filled.Search, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(DaleelSpacing.xl))
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)) {
+                            Text("البحث في ارتباطات الأرقام", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text("الوصول إلى الأرقام المرتبطة برسائل SMS", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                }
-                Box(
-                    modifier = Modifier.fillMaxWidth()
-                        .testTag("home_sms_archive")
-                        .clickable { onNavigate(AppRoute.SmsArchives) }
-                ) {
-                    DaleelCard(
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = { onNavigate(AppRoute.SmsArchives) }
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .testTag("home_sms_archive")
+                            .clickable { onNavigate(AppRoute.SmsArchives) },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
-                        ) {
-                            Icon(Icons.Filled.Sms, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(DaleelSpacing.xl))
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)) {
-                                Text("أرشيف الرسائل", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                Text("استعراض الرسائل المستوردة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            DaleelButton(
-                                text = "فتح الأرشيف",
-                                onClick = { onNavigate(AppRoute.SmsArchives) },
-                                variant = DaleelButtonVariant.Secondary,
-                                icon = Icons.Filled.FolderOpen
-                            )
+                        Icon(Icons.Filled.Sms, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(DaleelSpacing.xl))
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)) {
+                            Text("أرشيف الرسائل", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text("استعراض المحادثات المستوردة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        Icon(Icons.Filled.FolderOpen, contentDescription = "فتح الأرشيف", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
         }
 
         item {
-            DaleelCard(
+            Surface(
                 modifier = Modifier.fillMaxWidth(),
-                variant = if (callerStatus.hasCallScreeningRole) DaleelCardVariant.Selected else DaleelCardVariant.Standard
+                color = if (callerStatus.hasCallScreeningRole) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.42f) else MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(DaleelCorners.xl)
             ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(DaleelSpacing.md),
+                    verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
+                ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -328,11 +308,15 @@ fun HomeDashboardScreen(
                         modifier = Modifier.fillMaxWidth().padding(top = DaleelSpacing.sm)
                     )
                 }
+                }
             }
         }
 
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)) {
+            Column(
+                modifier = Modifier.animateContentSize(),
+                verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
