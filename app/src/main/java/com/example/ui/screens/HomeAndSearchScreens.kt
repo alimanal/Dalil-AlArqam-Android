@@ -317,22 +317,15 @@ fun HomeDashboardScreen(
                 modifier = Modifier.animateContentSize(),
                 verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
-                ) {
-                        Text("نظرة عامة على الدليل", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Text("إحصاءات الدليل الداخلي والقواعد الخارجية", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                DaleelSectionHeader(
+                    title = "نظرة عامة على الدليل",
+                    subtitle = "إحصاءات الدليل الداخلي والقواعد الخارجية",
+                    action = {
+                        androidx.compose.material3.TextButton(onClick = { showAllStats = !showAllStats }) {
+                            Text(if (showAllStats) "عرض أقل" else "كل الإحصائيات")
+                        }
                     }
-                    androidx.compose.material3.TextButton(onClick = { showAllStats = !showAllStats }) {
-                        Text(if (showAllStats) "عرض أقل" else "كل الإحصائيات")
-                    }
-                }
+                )
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)) {
                     Box(modifier = Modifier.weight(1f).testTag("home_internal_number_total")) {
@@ -464,10 +457,10 @@ fun HomeDashboardScreen(
 
         if (isOwner) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text("إدارة الدليل", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text("أدوات استيراد البيانات وتنظيمها", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                DaleelSectionHeader(
+                    title = "إدارة الدليل",
+                    subtitle = "أدوات استيراد البيانات وتنظيمها"
+                )
             }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
@@ -483,14 +476,10 @@ fun HomeDashboardScreen(
             }
         } else {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text("إضافة مصدر خارجي", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text(
-                        "اربط قاعدة SQLite للبحث دون نقل سجلاتها إلى الدليل الداخلي.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                DaleelSectionHeader(
+                    title = "إضافة مصدر خارجي",
+                    subtitle = "اربط قاعدة SQLite للبحث دون نقل سجلاتها إلى الدليل الداخلي."
+                )
             }
             item {
                 DashboardActionCard(
@@ -686,7 +675,7 @@ fun SearchScreen(
                         when (mode) {
                             SearchScreenMode.NAME -> "البحث بالاسم"
                             SearchScreenMode.PHONE -> "البحث بالرقم"
-                            SearchScreenMode.BOTH -> "البحث في الدليل"
+                            SearchScreenMode.BOTH -> "بحث سريع"
                         },
                         style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold
                     )
@@ -694,7 +683,7 @@ fun SearchScreen(
                         when (mode) {
                             SearchScreenMode.NAME -> "اعثر على الاسم كاملاً أو بجزء منه"
                             SearchScreenMode.PHONE -> "طابق الرقم مهما اختلف تنسيقه"
-                            SearchScreenMode.BOTH -> "ابحث في جميع مصادر الدليل المحلية"
+                            SearchScreenMode.BOTH -> "أدخل الاسم أو الرقم للوصول إلى النتائج المحلية"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -706,31 +695,25 @@ fun SearchScreen(
         DaleelCard(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)
+                horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
             ) {
                 DaleelButton(
-                    text = "الكل",
-                    onClick = { if (activeRoute != AppRoute.Search) onNavigate(AppRoute.Search) },
-                    modifier = Modifier.weight(1f)
-                        .semantics { selected = (mode == SearchScreenMode.BOTH) }
-                        .testTag("search_tab_all"),
-                    variant = if (mode == SearchScreenMode.BOTH) DaleelButtonVariant.Primary else DaleelButtonVariant.Secondary
-                )
-                DaleelButton(
-                    text = "الاسم",
+                    text = "البحث بالاسم",
                     onClick = { if (activeRoute != AppRoute.SearchByName) onNavigate(AppRoute.SearchByName) },
                     modifier = Modifier.weight(1f)
                         .semantics { selected = (mode == SearchScreenMode.NAME) }
                         .testTag("search_tab_name"),
-                    variant = if (mode == SearchScreenMode.NAME) DaleelButtonVariant.Primary else DaleelButtonVariant.Secondary
+                    variant = if (mode == SearchScreenMode.NAME) DaleelButtonVariant.Primary else DaleelButtonVariant.Secondary,
+                    icon = Icons.Filled.People
                 )
                 DaleelButton(
-                    text = "الرقم",
+                    text = "البحث بالرقم",
                     onClick = { if (activeRoute != AppRoute.SearchByPhone) onNavigate(AppRoute.SearchByPhone) },
                     modifier = Modifier.weight(1f)
                         .semantics { selected = (mode == SearchScreenMode.PHONE) }
                         .testTag("search_tab_phone"),
-                    variant = if (mode == SearchScreenMode.PHONE) DaleelButtonVariant.Primary else DaleelButtonVariant.Secondary
+                    variant = if (mode == SearchScreenMode.PHONE) DaleelButtonVariant.Primary else DaleelButtonVariant.Secondary,
+                    icon = Icons.Filled.Phone
                 )
             }
         }
@@ -756,12 +739,12 @@ fun SearchScreen(
                     label = when (mode) {
                         SearchScreenMode.NAME -> "اكتب الاسم"
                         SearchScreenMode.PHONE -> "اكتب رقم الهاتف"
-                        SearchScreenMode.BOTH -> "اكتب اسماً أو رقماً"
+                        SearchScreenMode.BOTH -> "أدخل الاسم أو الرقم"
                     },
                     placeholder = when (mode) {
                         SearchScreenMode.NAME -> "مثال: محمد علي"
                         SearchScreenMode.PHONE -> "مثال: 0777 123 456"
-                        SearchScreenMode.BOTH -> "مثال: محمد علي أو 0777 123 456"
+                        SearchScreenMode.BOTH -> "مثال: اسم أو رقم هاتف"
                     },
                     keyboardType = if (mode == SearchScreenMode.PHONE)
                         androidx.compose.ui.text.input.KeyboardType.Phone
@@ -850,7 +833,7 @@ fun SearchScreen(
                     message = when (mode) {
                         SearchScreenMode.NAME -> "اكتب الاسم كاملاً أو جزءاً منه للبحث في الأسماء."
                         SearchScreenMode.PHONE -> "أدخل رقم الهاتف بأي تنسيق؛ ستتم مطابقة صيغ الأرقام المعروفة."
-                        SearchScreenMode.BOTH -> "ابحث بالاسم الكامل أو جزء منه، أو أدخل الرقم بأي تنسيق."
+                        SearchScreenMode.BOTH -> "أدخل اسماً أو رقماً للبحث في المصادر المحلية."
                     },
                     icon = Icons.Filled.Search,
                     action = onNavigateToImport?.let { action ->

@@ -145,8 +145,9 @@ class SearchScreenUiTests {
     }
 
 
+
     @Test
-    fun tabsNavigateToCorrectRoutes() {
+    fun tabsNavigateToNameAndPhoneOnly() {
         val navigatedRoutes = mutableListOf<AppRoute>()
         val mode = mutableStateOf(SearchScreenMode.BOTH)
 
@@ -162,7 +163,6 @@ class SearchScreenUiTests {
                     onNavigate = { route ->
                         navigatedRoutes += route
                         mode.value = when (route) {
-                            AppRoute.Search -> SearchScreenMode.BOTH
                             AppRoute.SearchByName -> SearchScreenMode.NAME
                             AppRoute.SearchByPhone -> SearchScreenMode.PHONE
                             else -> mode.value
@@ -173,21 +173,21 @@ class SearchScreenUiTests {
             }
         }
 
+        composeRule.onAllNodesWithTag("search_tab_all").assertCountEquals(0)
         composeRule.onNodeWithTag("search_tab_name").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_tab_phone").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("search_tab_all").performClick()
-        composeRule.waitForIdle()
 
         assertEquals(
-            listOf(AppRoute.SearchByName, AppRoute.SearchByPhone, AppRoute.Search),
+            listOf(AppRoute.SearchByName, AppRoute.SearchByPhone),
             navigatedRoutes
         )
     }
 
+
     @Test
-    fun activeTabReflectsInitialMode() {
+    fun activeTabOnlyMarksNameOrPhoneMode() {
         val mode = mutableStateOf(SearchScreenMode.BOTH)
 
         composeRule.setContent {
@@ -205,19 +205,16 @@ class SearchScreenUiTests {
             }
         }
 
-        fun assertSelectedTab(expectedTag: String) {
-            listOf("search_tab_all", "search_tab_name", "search_tab_phone").forEach { tag ->
+        fun assertSelectedTab(expectedTag: String?) {
+            listOf("search_tab_name", "search_tab_phone").forEach { tag ->
                 val node = composeRule.onNodeWithTag(tag)
-                if (tag == expectedTag) {
-                    node.assertIsSelected()
-                } else {
-                    node.assertIsNotSelected()
-                }
+                if (tag == expectedTag) node.assertIsSelected() else node.assertIsNotSelected()
             }
+            composeRule.onAllNodesWithTag("search_tab_all").assertCountEquals(0)
         }
 
         composeRule.waitForIdle()
-        assertSelectedTab("search_tab_all")
+        assertSelectedTab(null)
 
         mode.value = SearchScreenMode.NAME
         composeRule.waitForIdle()
