@@ -14,6 +14,8 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.hasText
 import com.example.domain.search.SearchResponse
 import com.example.domain.search.GroupedPhoneResult
 import com.example.data.db.model.DirectoryEntryWithDetails
@@ -462,7 +464,8 @@ class SearchScreenUiTests {
         }
 
         composeRule.onNodeWithTag("search_results_list").assertExists()
-        composeRule.onNodeWithText("الاسم الأخير").performScrollTo().performClick()
+        composeRule.onNodeWithTag("search_screen").performScrollToNode(hasText("الاسم الأخير"))
+        composeRule.onNodeWithText("الاسم الأخير").performClick()
         composeRule.waitForIdle()
 
         assertEquals(listOf("+967771234518" to "771234518"), inspected)
