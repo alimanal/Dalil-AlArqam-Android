@@ -9,8 +9,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
@@ -22,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -64,13 +67,15 @@ fun DaleelCard(
     val colorScheme = MaterialTheme.colorScheme
     val containerColor = when (variant) {
         DaleelCardVariant.Standard, DaleelCardVariant.Compact -> colorScheme.surface
-        DaleelCardVariant.Selected -> colorScheme.primaryContainer
-        DaleelCardVariant.Warning -> colorScheme.errorContainer
+        DaleelCardVariant.Selected -> colorScheme.primaryContainer.copy(alpha = 0.62f)
+        DaleelCardVariant.Warning -> colorScheme.errorContainer.copy(alpha = 0.26f)
     }
-    val borderColor = when (variant) {
-        DaleelCardVariant.Selected -> colorScheme.primary
-        DaleelCardVariant.Warning -> colorScheme.error
-        DaleelCardVariant.Standard, DaleelCardVariant.Compact -> colorScheme.outline
+    // Keep card outlines subtle and consistent; semantic states only change the tint.
+    val border = when (variant) {
+        DaleelCardVariant.Selected -> BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.24f))
+        DaleelCardVariant.Warning -> BorderStroke(1.dp, colorScheme.error.copy(alpha = 0.24f))
+        DaleelCardVariant.Standard, DaleelCardVariant.Compact ->
+            BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.28f))
     }
     val innerPadding = if (variant == DaleelCardVariant.Compact) {
         DaleelSpacing.sm
@@ -78,9 +83,12 @@ fun DaleelCard(
         DaleelSpacing.md
     }
     val cardModifier = modifier.testTag("daleel_card")
-    val shape = MaterialTheme.shapes.medium
-    val border = BorderStroke(1.dp, borderColor)
+    val shape = MaterialTheme.shapes.extraLarge
     val colors = CardDefaults.cardColors(containerColor = containerColor)
+    val elevation = CardDefaults.cardElevation(
+        defaultElevation = 0.dp,
+        pressedElevation = 3.dp
+    )
 
     if (onClick != null) {
         Card(
@@ -88,7 +96,8 @@ fun DaleelCard(
             modifier = cardModifier,
             shape = shape,
             colors = colors,
-            border = border
+            border = border,
+            elevation = elevation
         ) {
             Column(
                 modifier = Modifier
@@ -102,7 +111,8 @@ fun DaleelCard(
             modifier = cardModifier,
             shape = shape,
             colors = colors,
-            border = border
+            border = border,
+            elevation = elevation
         ) {
             Column(
                 modifier = Modifier
@@ -139,7 +149,7 @@ fun DaleelButton(
         DaleelButtonVariant.Danger -> colorScheme.onError
     }
     val border = if (variant == DaleelButtonVariant.Secondary) {
-        BorderStroke(1.dp, colorScheme.outline)
+        BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.52f))
     } else {
         null
     }
@@ -147,7 +157,7 @@ fun DaleelButton(
     Button(
         onClick = onClick,
         modifier = modifier
-            .height(DaleelControlSize.button)
+            .heightIn(min = DaleelControlSize.button)
             .testTag("daleel_button"),
         enabled = enabled && !loading,
         shape = RoundedCornerShape(DaleelCorners.md),
@@ -164,6 +174,7 @@ fun DaleelButton(
             )
         } else {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.xs),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -174,7 +185,13 @@ fun DaleelButton(
                         modifier = Modifier.size(DaleelSpacing.lg)
                     )
                 }
-                Text(text = text, style = MaterialTheme.typography.labelLarge)
+                Text(
+                    text = text,
+                    modifier = Modifier.weight(1f).widthIn(min = 0.dp),
+                    style = MaterialTheme.typography.labelLarge,
+                    softWrap = true,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
             }
         }
     }
@@ -207,7 +224,7 @@ fun DaleelTextField(
             onValueChange = onValueChange,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(DaleelControlSize.input)
+                .heightIn(min = DaleelControlSize.input)
                 .testTag(testTag),
             enabled = enabled,
             readOnly = readOnly,
@@ -249,33 +266,39 @@ fun DaleelSectionHeader(
     subtitle: String? = null,
     action: (@Composable () -> Unit)? = null
 ) {
-    Row(
+    Surface(
         modifier = modifier
             .fillMaxWidth()
             .testTag("daleel_section_header"),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.58f),
+        shape = RoundedCornerShape(DaleelCorners.md)
     ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.sm),
+            horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            if (!subtitle.isNullOrBlank()) {
+            Column(
+                modifier = Modifier.weight(1f).widthIn(min = 0.dp),
+                verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
+            ) {
                 Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
-        }
-        if (action != null) {
-            Spacer(modifier = Modifier.size(DaleelSpacing.sm))
-            action()
+            if (action != null) action()
         }
     }
 }

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
@@ -38,6 +39,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
 import com.example.ui.theme.DaleelCorners
 import com.example.ui.theme.DaleelControlSize
 import com.example.ui.theme.DaleelSpacing
@@ -81,26 +83,28 @@ fun DaleelDataRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (subtitle.isNullOrBlank()) DaleelControlSize.button else DaleelControlSize.input)
+                .heightIn(min = if (subtitle.isNullOrBlank()) DaleelControlSize.button else DaleelControlSize.input)
                 .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-                .padding(horizontal = DaleelSpacing.md),
+                .padding(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.xs),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
         ) {
             Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.Center
+                modifier = Modifier.weight(1f).widthIn(min = 0.dp),
+                verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
             ) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    softWrap = true
                 )
                 if (!subtitle.isNullOrBlank()) {
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        softWrap = true
                     )
                 }
             }
@@ -160,12 +164,13 @@ fun DaleelBadge(
 
     Row(
         modifier = modifier
-            .height(DaleelSpacing.xl)
+            .heightIn(min = DaleelSpacing.xl)
+            .widthIn(max = 144.dp)
             .background(
                 color = containerColor,
-                shape = RoundedCornerShape(DaleelCorners.xs)
+                shape = RoundedCornerShape(DaleelCorners.sm)
             )
-            .padding(horizontal = DaleelSpacing.xs)
+            .padding(horizontal = DaleelSpacing.sm, vertical = DaleelSpacing.xxs)
             .testTag("daleel_badge"),
         horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs),
         verticalAlignment = Alignment.CenterVertically
@@ -182,7 +187,7 @@ fun DaleelBadge(
             text = text,
             style = MaterialTheme.typography.labelSmall,
             color = contentColor,
-            maxLines = 1
+            softWrap = true
         )
     }
 }
@@ -267,8 +272,10 @@ fun DaleelLoading(
                 if (!message.isNullOrBlank()) {
                     Text(
                         text = message,
+                        modifier = Modifier.weight(1f).widthIn(min = 0.dp),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        softWrap = true
                     )
                 }
                 Text(
@@ -361,8 +368,10 @@ fun DaleelError(
             )
             Text(
                 text = message,
+                modifier = Modifier.weight(1f).widthIn(min = 0.dp),
                 style = MaterialTheme.typography.bodyLarge,
-                color = contentColor
+                color = contentColor,
+                softWrap = true
             )
         }
         if (!details.isNullOrBlank()) {
@@ -406,23 +415,31 @@ fun DaleelStatCard(
     } else {
         MaterialTheme.colorScheme.error
     }
+    val displayValue = ArabicFormatters.formatMetricCount(value)
+    val valueStyle = when {
+        displayValue.length <= 6 -> MaterialTheme.typography.headlineSmall
+        displayValue.length <= 10 -> MaterialTheme.typography.titleLarge
+        else -> MaterialTheme.typography.labelLarge
+    }
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .height(DaleelSpacing.huge + DaleelSpacing.xxxl)
+            .heightIn(min = 104.dp)
             .padding(DaleelSpacing.md)
             .testTag("daleel_stat_card"),
-        verticalArrangement = Arrangement.SpaceBetween
+        verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.xs),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = label,
+                modifier = Modifier.weight(1f).widthIn(min = 0.dp),
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                softWrap = true
             )
             if (icon != null) {
                 Icon(
@@ -433,33 +450,30 @@ fun DaleelStatCard(
                 )
             }
         }
-        Row(
+        Text(
+            text = displayValue,
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Bottom
-        ) {
-            Text(
-                text = value,
-                style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            if (!trend.isNullOrBlank()) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = if (trendPositive) Icons.Filled.ArrowUpward else Icons.Filled.ArrowDownward,
-                        contentDescription = null,
-                        tint = trendColor,
-                        modifier = Modifier.size(DaleelSpacing.sm)
-                    )
-                    Text(
-                        text = trend,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = trendColor
-                    )
-                }
+            style = valueStyle.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.onSurface,
+            softWrap = true
+        )
+        if (!trend.isNullOrBlank()) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = if (trendPositive) Icons.Filled.ArrowUpward else Icons.Filled.ArrowDownward,
+                    contentDescription = null,
+                    tint = trendColor,
+                    modifier = Modifier.size(DaleelSpacing.sm)
+                )
+                Text(
+                    text = trend,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = trendColor,
+                    softWrap = true
+                )
             }
         }
     }

@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -308,7 +309,10 @@ fun DaleelRootApp(
         ModalNavigationDrawer(
             drawerState = drawerState,
             drawerContent = {
-                ModalDrawerSheet(modifier = Modifier.width(300.dp).testTag("app_navigation_drawer")) {
+                ModalDrawerSheet(
+                    modifier = Modifier.width(320.dp).testTag("app_navigation_drawer"),
+                    drawerContainerColor = MaterialTheme.colorScheme.surface
+                ) {
                     Column(
                         modifier = Modifier
                             .verticalScroll(rememberScrollState())
@@ -319,17 +323,35 @@ fun DaleelRootApp(
                                 .fillMaxWidth()
                                 .padding(horizontal = 14.dp, vertical = 10.dp)
                                 .background(
-                                    Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)),
+                                    Brush.linearGradient(
+                                        listOf(
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.94f),
+                                            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.86f)
+                                        )
+                                    ),
                                     shape = MaterialTheme.shapes.extraLarge
                                 )
-                                .padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                                .padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Icon(Icons.Filled.Storage, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(27.dp))
-                                Column {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.14f),
+                                    shape = MaterialTheme.shapes.large
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Storage,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.padding(11.dp).size(26.dp)
+                                    )
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text("دليل الأرقام", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimary)
-                                    Text("قاعدة محلية مشفّرة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.84f))
+                                    Text("دليل محلي • خصوصية أولاً", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.84f))
                                 }
                             }
                             Surface(
@@ -338,15 +360,15 @@ fun DaleelRootApp(
                                 shape = MaterialTheme.shapes.large
                             ) {
                                 Text(
-                                    if (isOwner) "وضع المدير • صلاحيات كاملة" else "وضع المستخدم • البحث والربط الخارجي",
+                                    if (isOwner) "جلسة المدير • إدارة كاملة" else "جلسة المستخدم • البحث",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
                                 )
                             }
                             Text(
-                                "الصفحة الحالية: $screenTitle",
-                                style = MaterialTheme.typography.labelSmall,
+                                "أنت الآن في  •  $screenTitle",
+                                style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.82f)
                             )
                         }
@@ -360,10 +382,10 @@ fun DaleelRootApp(
                         visibleItems.groupBy { it.section }.forEach { (section, sectionItems) ->
                             Text(
                                 section,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 12.dp, bottom = 5.dp)
+                                modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 18.dp, bottom = 7.dp)
                             )
                             sectionItems.forEach { item ->
                                 NavigationDrawerItem(
@@ -398,14 +420,15 @@ fun DaleelRootApp(
                                     },
                                     shape = MaterialTheme.shapes.large,
                                     colors = NavigationDrawerItemDefaults.colors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                        selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        selectedTextColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.62f),
+                                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
                                         unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                         unselectedTextColor = MaterialTheme.colorScheme.onSurface
                                     ),
                                     modifier = Modifier
-                                        .padding(horizontal = 12.dp, vertical = 3.dp)
+                                        .padding(horizontal = 10.dp, vertical = 3.dp)
+                                        .heightIn(min = 52.dp)
                                         .testTag(item.testTag)
                                 )
                             }
