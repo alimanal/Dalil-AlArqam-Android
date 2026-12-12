@@ -393,6 +393,10 @@ class SearchScreenUiTests {
             }
         }
 
+        // The results are rendered by LazyColumn; bring the matching rows into
+        // composition before asserting that both duplicate records remain visible.
+        composeRule.onNodeWithTag("search_screen")
+            .performScrollToNode(hasText("محمد علي"))
         composeRule.onAllNodesWithText("محمد علي", substring = false).assertCountEquals(2)
     }
 
