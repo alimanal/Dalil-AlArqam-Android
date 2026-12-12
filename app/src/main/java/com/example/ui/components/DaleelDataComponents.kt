@@ -81,9 +81,9 @@ fun DaleelDataRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (subtitle.isNullOrBlank()) DaleelControlSize.button else DaleelControlSize.input)
+                .heightIn(min = if (subtitle.isNullOrBlank()) DaleelControlSize.button else DaleelControlSize.input)
                 .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-                .padding(horizontal = DaleelSpacing.md),
+                .padding(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.xs),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
         ) {
