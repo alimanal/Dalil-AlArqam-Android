@@ -42,6 +42,12 @@ class SmsArchiveFilenameParserTests {
     }
 
     @Test
+    fun archiveDisplayNameKeepsOwnerAndNumberTogether() {
+        assertEquals("حسين حسن — +967771234567", SmsArchiveFilenameParser.archiveDisplayName(" حسين حسن ", "+967771234567"))
+        assertEquals("+966501234567", SmsArchiveFilenameParser.archiveDisplayName(null, "+966501234567"))
+    }
+
+    @Test
     fun acceptsPersianDigitsInOwnerPhone() {
         val result = SmsArchiveFilenameParser.parse("حسين حسن ۷۷۱۲۳۴۵۶۷.xlsx")
         assertEquals("حسين حسن", result.ownerName)

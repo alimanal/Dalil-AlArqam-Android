@@ -18,7 +18,8 @@ data class SmsArchiveOverview(
     val ownerName: String?,
     val ownerPhone: String?,
     val fileCount: Int,
-    val messageCount: Long
+    val messageCount: Long,
+    val collectionName: String? = null
 )
 
 data class SmsConversationSummary(
@@ -60,7 +61,7 @@ data class SmsMessageSearchHit(
 interface SmsArchiveDao {
 
     @Query("""
-        SELECT a.id, a.name, a.folderUri, a.createdAt, a.updatedAt, a.ownerName, a.ownerPhone,
+        SELECT a.id, a.name, a.folderUri, a.createdAt, a.updatedAt, a.ownerName, a.ownerPhone, a.collectionName,
                (SELECT COUNT(*) FROM sms_archive_files f WHERE f.archiveId = a.id) AS fileCount,
                (SELECT COUNT(*) FROM sms_messages m WHERE m.archiveId = a.id) AS messageCount
         FROM sms_archives a
@@ -73,6 +74,9 @@ interface SmsArchiveDao {
 
     @Query("SELECT * FROM sms_archives WHERE folderUri = :folderUri LIMIT 1")
     suspend fun findArchiveByFolderUri(folderUri: String): SmsArchiveEntity?
+
+    @Query("SELECT * FROM sms_archives WHERE collectionName = :collectionName AND ownerPhone = :ownerPhone ORDER BY updatedAt DESC, id DESC LIMIT 1")
+    suspend fun findArchiveByCollectionAndOwnerPhone(collectionName: String, ownerPhone: String): SmsArchiveEntity?
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertArchive(archive: SmsArchiveEntity): Long

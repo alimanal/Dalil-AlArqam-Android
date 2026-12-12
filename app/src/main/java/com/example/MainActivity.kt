@@ -177,8 +177,14 @@ fun DaleelRootApp(
     smsVm: SmsArchiveViewModel = viewModel()
 ) {
     val context = LocalContext.current
+    var pendingSmsCollectionName by remember { mutableStateOf<String?>(null) }
     val smsExcelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) smsVm.inspectImports(uris)
+        val collectionName = pendingSmsCollectionName
+        pendingSmsCollectionName = null
+        if (uris.isNotEmpty()) {
+            if (collectionName.isNullOrBlank()) smsVm.inspectImports(uris)
+            else smsVm.inspectCollectionImports(uris, collectionName)
+        }
     }
     val securityState by mainVm.securityState.collectAsStateWithLifecycle()
     val accountManager = (context.applicationContext as DaleelApplication).container.userAccounts
@@ -744,11 +750,20 @@ fun DaleelRootApp(
                                             arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
                                         )
                                     },
+                                    onPickCollectionFiles = { collectionName ->
+                                        if (isOwner && collectionName.isNotBlank()) {
+                                            pendingSmsCollectionName = collectionName
+                                            smsExcelPicker.launch(
+                                                arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                                            )
+                                        }
+                                    },
                                     onPickExcelFolder = { if (isOwner) smsFolderPicker.launch(null) },
                                     onStartImport = {
                                         pendingPinAction = PendingPinAction(
                                             title = "تأكيد استيراد رسائل SMS",
-                                            subtitle = "أدخل رمز المالك لحفظ الرسائل في الأرشيف المحدد"
+                                            subtitle = smsState.preview?.collectionName?.let { "أدخل رمز المالك لأرشفة كل ملف تحت الهاتف المطابق لاسمه ورقمه ضمن المسار: $it" }
+                                                ?: "أدخل رمز المالك لحفظ الرسائل في الأرشيف المحدد"
                                         ) { smsVm.startImport() }
                                     },
                                     onUpdateColumn = { sheet, role, index -> smsVm.updateSheetColumn(sheet, role, index) },

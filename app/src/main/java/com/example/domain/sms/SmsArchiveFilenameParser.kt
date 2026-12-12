@@ -26,4 +26,11 @@ object SmsArchiveFilenameParser {
             .takeIf { candidate -> candidate.any(Char::isLetter) }
         return SmsArchiveOwnerSuggestion(name, phone)
     }
+
+    fun archiveDisplayName(ownerName: String?, ownerPhone: String): String {
+        val name = ownerName?.trim().orEmpty()
+        val phone = ownerPhone.trim()
+        require(phone.isNotEmpty()) { "رقم الهاتف مطلوب لإنشاء أرشيف مستقل." }
+        return if (name.isNotEmpty()) "$name — $phone" else phone
+    }
 }

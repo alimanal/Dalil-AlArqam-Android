@@ -67,9 +67,12 @@ fun SmsArchiveScreen(
     onSearchMessagesAcrossArchives: (String) -> Unit = {},
     onOpenMessageSearchConversation: (SmsMessageSearchHit) -> Unit = {},
     onLoadMoreMessageSearchMessages: () -> Unit = {},
-    onCloseMessageSearchConversation: () -> Unit = {}
+    onCloseMessageSearchConversation: () -> Unit = {},
+    onPickCollectionFiles: (String) -> Unit = {}
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
+    var showCreateCollectionDialog by remember { mutableStateOf(false) }
+    var collectionName by remember { mutableStateOf("") }
     var archiveName by remember { mutableStateOf("") }
     var renameArchiveId by remember { mutableStateOf<Long?>(null) }
     var renameArchiveName by remember { mutableStateOf("") }
@@ -101,11 +104,19 @@ fun SmsArchiveScreen(
                             ) {
                                 Text("اختيار مجلد الهاتف")
                             }
+                            OutlinedButton(
+                                onClick = { showCreateCollectionDialog = true },
+                                modifier = Modifier.fillMaxWidth().testTag("sms_archive_batch_button")
+                            ) {
+                                Icon(Icons.Filled.UploadFile, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("إنشاء مسار واستيراد عدة تفريغات")
+                            }
                             TextButton(
                                 onClick = { showCreateDialog = true },
                                 modifier = Modifier.fillMaxWidth().testTag("sms_archive_create_button")
                             ) {
-                                Text("إنشاء باسم يدوي")
+                                Text("إنشاء أرشيف هاتف يدوياً")
                             }
                         }
                     }
@@ -170,7 +181,7 @@ fun SmsArchiveScreen(
                         Text("تحميل رسائل أقدم")
                     }
                 }
-            } else if (state.selectedArchiveId == null) {
+            } else if (state.selectedArchiveId == null && state.preview == null) {
                 if (isOwner) {
                     item(key = "sms_archive_text_search_item") {
                         OutlinedTextField(
@@ -213,26 +224,49 @@ fun SmsArchiveScreen(
                             )
                         }
                     }
-                    items(state.archives, key = { it.id }) { archive ->
-                        ArchiveCard(archive, isOwner, { onSelectArchive(archive.id) }, { onDeleteArchive(archive.id) }, {
-                            renameArchiveId = archive.id
-                            renameArchiveName = archive.name
-                        })
+                    val archiveGroups = state.archives.groupBy { it.collectionName?.trim().orEmpty() }
+                    items(archiveGroups.entries.toList(), key = { "sms_archive_group_${it.key}" }) { group ->
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionHeading(
+                                group.key.ifBlank { "أرشيفات مستقلة" },
+                                if (group.key.isBlank()) "أرشيفات لم تُربط بمسار جماعي."
+                                else "${group.value.size} أرشيف هاتف ضمن هذا المسار. كل هاتف يحتفظ بملفاته ورسائله مستقلة."
+                            )
+                            group.value.forEach { archive ->
+                                ArchiveCard(archive, isOwner, { onSelectArchive(archive.id) }, { onDeleteArchive(archive.id) }, {
+                                    renameArchiveId = archive.id
+                                    renameArchiveName = archive.name
+                                })
+                            }
+                        }
                     }
                 }
             } else {
                 item {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = onBackToArchives) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "العودة") }
-                        Column(Modifier.weight(1f)) {
-                            Text(state.selectedArchiveName ?: "أرشيف الهاتف", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(
-                                state.files.size.toString() + " ملف • " + state.files.sumOf { it.importedRows } + " رسالة محفوظة",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                if (state.selectedArchiveId == null) "مراجعة مسار الأرشفة"
+                                else state.selectedArchiveName ?: "أرشيف الهاتف",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
                             )
+                            if (state.selectedArchiveId == null) {
+                                Text(
+                                    "المسار: ${state.preview?.collectionName.orEmpty()} • سيُنشأ أرشيف مستقل لكل رقم هاتف مستخرج من اسم الملف.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                Text(
+                                    state.files.size.toString() + " ملف • " + state.files.sumOf { it.importedRows } + " رسالة محفوظة",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
-                        if (isOwner) {
+                        if (isOwner && state.selectedArchiveId != null) {
                             IconButton(onClick = { state.selectedArchiveId?.let(onDeleteArchive) }) {
                                 Icon(Icons.Filled.Delete, "حذف الأرشيف", tint = MaterialTheme.colorScheme.error)
                             }
@@ -240,26 +274,26 @@ fun SmsArchiveScreen(
                     }
                 }
 
-                item {
-                    SectionHeading("ملفات هذا الأرشيف", "يمكن إضافة ملفات أخرى لاحقاً إلى الأرشيف نفسه.")
-                    if (state.files.isEmpty()) {
-                        Text("لم تتم إضافة ملفات إلى هذا الأرشيف بعد.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                            state.files.forEach { ArchiveFileRow(it) }
-                        }
-                    }
-                    if (isOwner) {
-                        OutlinedButton(
-                            onClick = onPickExcel,
-                            enabled = !state.isImporting && !state.isInspectingFile,
-                            modifier = Modifier.fillMaxWidth().testTag("sms_archive_add_excel_button")
-                        ) {
-                            Icon(Icons.Filled.UploadFile, null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("إضافة ملف أو ملفات Excel")
+                if (state.selectedArchiveId != null) {
+                    item {
+                        SectionHeading("ملفات هذا الأرشيف", "يمكن إضافة ملفات أخرى لاحقاً إلى الأرشيف نفسه.")
+                        if (state.files.isEmpty()) {
+                            Text("لم تتم إضافة ملفات إلى هذا الأرشيف بعد.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                state.files.forEach { ArchiveFileRow(it) }
+                            }
                         }
                         if (isOwner) {
+                            OutlinedButton(
+                                onClick = onPickExcel,
+                                enabled = !state.isImporting && !state.isInspectingFile,
+                                modifier = Modifier.fillMaxWidth().testTag("sms_archive_add_excel_button")
+                            ) {
+                                Icon(Icons.Filled.UploadFile, null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("إضافة ملف أو ملفات Excel")
+                            }
                             OutlinedButton(onClick = onPickExcelFolder, modifier = Modifier.fillMaxWidth(), enabled = !state.isImporting && !state.isInspectingFile) {
                                 Icon(Icons.Filled.Folder, null)
                                 Spacer(Modifier.width(8.dp))
@@ -318,6 +352,35 @@ fun SmsArchiveScreen(
                 ) { Text("حفظ") }
             },
             dismissButton = { TextButton(onClick = { renameArchiveId = null }) { Text("إلغاء") } }
+        )
+    }
+
+    if (showCreateCollectionDialog) {
+        AlertDialog(
+            onDismissRequest = { showCreateCollectionDialog = false },
+            title = { Text("إنشاء مسار أرشيف") },
+            text = {
+                OutlinedTextField(
+                    value = collectionName,
+                    onValueChange = { collectionName = it },
+                    modifier = Modifier.fillMaxWidth().testTag("sms_archive_collection_name"),
+                    singleLine = true,
+                    label = { Text("اسم المسار") },
+                    placeholder = { Text("مثلاً: تفريغات عام 2020") },
+                    supportingText = { Text("سيُحفظ كل ملف في أرشيف الهاتف الخاص بالاسم والرقم الموجودين في اسم الملف.") }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onPickCollectionFiles(collectionName.trim())
+                        collectionName = ""
+                        showCreateCollectionDialog = false
+                    },
+                    enabled = collectionName.isNotBlank()
+                ) { Text("اختيار ملفات متعددة") }
+            },
+            dismissButton = { TextButton(onClick = { showCreateCollectionDialog = false }) { Text("إلغاء") } }
         )
     }
 
@@ -470,8 +533,11 @@ private fun ImportPreviewCard(
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("مراجعة ملف الاستيراد", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(if (preview.collectionName != null) "مراجعة ملف ضمن مسار جماعي" else "مراجعة ملف الاستيراد", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Text(preview.fileName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            preview.collectionName?.let { collection ->
+                Text("المسار: $collection • سيُنشأ أو يُستخدم أرشيف مستقل لهذا الرقم.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+            }
             if (queuedFileCount > 1) {
                 Text(
                     "معاينة دفعة تضم $queuedFileCount ملفات. تُطبّق تعديلات الأعمدة على كل الملفات ذات الرؤوس المطابقة، وتُعالج بقية الملفات المكتشفة تلقائياً بالتتابع.",
@@ -480,14 +546,14 @@ private fun ImportPreviewCard(
                 )
             }
             OutlinedTextField(value = preview.ownerName.orEmpty(), onValueChange = { onOwnerIdentityChange(it, preview.ownerPhone.orEmpty()) }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("اسم صاحب الهاتف (اختياري)") })
-            val ownerPhoneRequired = preview.sheets.any { it.include && it.requiresOwnerPhone }
+            val ownerPhoneRequired = preview.collectionName != null || preview.sheets.any { it.include && it.requiresOwnerPhone }
             OutlinedTextField(
                 value = preview.ownerPhone.orEmpty(),
                 onValueChange = { onOwnerIdentityChange(preview.ownerName.orEmpty(), it) },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                label = { Text(if (ownerPhoneRequired) "رقم صاحب الهاتف — مطلوب لتحديد اتجاه الرسائل" else "رقم صاحب الهاتف (اختياري)") },
-                supportingText = { Text("يُستخرج من اسم الملف متى أمكن، ولا يُستنتج من التاريخ أو نص الرسائل أو رقم مركز الرسائل SMSC.") }
+                label = { Text(if (preview.collectionName != null) "رقم الهاتف — مطلوب لفصل أرشيف هذا الملف" else if (ownerPhoneRequired) "رقم صاحب الهاتف — مطلوب لتحديد اتجاه الرسائل" else "رقم صاحب الهاتف (اختياري)") },
+                supportingText = { Text(if (preview.collectionName != null) "يُستخرج من اسم الملف، ويحدد الأرشيف الذي سيُحفظ فيه هذا التفريغ. صححه يدوياً عند الحاجة." else "يُستخرج من اسم الملف متى أمكن، ولا يُستنتج من التاريخ أو نص الرسائل أو رقم مركز الرسائل SMSC.") }
             )
             Text("تنقية الرسائل", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -583,7 +649,7 @@ private fun ImportPreviewCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Button(onClick = onStartImport, enabled = enabled && preview.sheets.any { it.include && it.isComplete }, modifier = Modifier.fillMaxWidth()) {
-                Text("بدء الاستيراد في الخلفية")
+                Text(if (preview.collectionName != null) "أرشفة هذا الملف ومتابعة الدفعة" else "بدء الاستيراد في الخلفية")
             }
         }
     }

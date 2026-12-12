@@ -10,6 +10,7 @@ import com.example.data.db.entity.SmsArchiveFileEntity
 import com.example.data.db.entity.SmsMessageEntity
 import com.example.data.db.dao.InternalDirectoryDao
 import com.example.domain.normalization.PhoneNormalizer
+import com.example.domain.sms.SmsArchiveFilenameParser
 import kotlinx.coroutines.flow.Flow
 
 class SmsArchiveRepository(
@@ -20,7 +21,7 @@ class SmsArchiveRepository(
 
     fun observeFiles(archiveId: Long) = smsDao.observeFiles(archiveId)
 
-    suspend fun createArchive(name: String, folderUri: String? = null): Long {
+    suspend fun createArchive(name: String, folderUri: String? = null, collectionName: String? = null): Long {
         val cleanName = name.trim()
         require(cleanName.isNotEmpty()) { "اسم الأرشيف مطلوب." }
         if (!folderUri.isNullOrBlank()) {
@@ -31,6 +32,7 @@ class SmsArchiveRepository(
             SmsArchiveEntity(
                 name = cleanName,
                 folderUri = folderUri,
+                collectionName = collectionName?.trim()?.takeIf(String::isNotBlank),
                 createdAt = now,
                 updatedAt = now
             )
@@ -38,6 +40,34 @@ class SmsArchiveRepository(
     }
 
     suspend fun getArchive(archiveId: Long): SmsArchiveEntity? = smsDao.getArchive(archiveId)
+
+    /** Reuses a handset archive inside one named collection; source workbooks remain separate files. */
+    suspend fun getOrCreateArchiveForCollection(collectionName: String, ownerName: String?, ownerPhone: String): Long {
+        val cleanCollection = collectionName.trim()
+        require(cleanCollection.isNotEmpty()) { "اسم مسار الأرشفة مطلوب." }
+        val normalized = PhoneNormalizer.normalize(ownerPhone, "YE")
+        require(normalized.isValid && normalized.normalizedPhone.isNotBlank()) { "رقم الهاتف المستخرج من اسم الملف غير صالح؛ صححه قبل المتابعة." }
+        val cleanPhone = normalized.normalizedPhone
+        val cleanName = ownerName?.trim()?.takeIf(String::isNotBlank)
+        val existing = smsDao.findArchiveByCollectionAndOwnerPhone(cleanCollection, cleanPhone)
+        if (existing != null) {
+            if (existing.ownerName.isNullOrBlank() && cleanName != null) {
+                smsDao.updateArchiveOwnerIdentity(existing.id, cleanName, cleanPhone, System.currentTimeMillis())
+            }
+            return existing.id
+        }
+        val now = System.currentTimeMillis()
+        return smsDao.insertArchive(
+            SmsArchiveEntity(
+                name = SmsArchiveFilenameParser.archiveDisplayName(cleanName, cleanPhone),
+                ownerName = cleanName,
+                ownerPhone = cleanPhone,
+                createdAt = now,
+                updatedAt = now,
+                collectionName = cleanCollection
+            )
+        )
+    }
 
     suspend fun updateArchiveOwnerIdentity(archiveId: Long, ownerName: String?, ownerPhone: String?) {
         require(smsDao.getArchive(archiveId) != null) { "الأرشيف المحدد غير موجود." }

@@ -13,6 +13,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.runtime.mutableStateOf
 import com.example.data.db.dao.SmsMessageSearchHit
+import com.example.data.db.dao.SmsArchiveOverview
 import com.example.ui.screens.SmsArchiveScreen
 import com.example.ui.theme.DaleelTheme
 import com.example.ui.viewmodel.SmsArchiveUiState
@@ -327,4 +328,88 @@ class SmsArchiveScreenUiTests {
         composeRule.onNodeWithText("تمت معالجة 25 من 100 صفاً (25٪)").assertIsDisplayed()
         composeRule.onNodeWithText("أرشيف هاتف الاختبار").assertIsDisplayed()
     }
+    @Test
+    fun managerCanCreateNamedCollectionAndPickSeveralSmsFiles() {
+        var selectedCollection: String? = null
+        composeRule.setContent {
+            DaleelTheme {
+                SmsArchiveScreen(
+                    state = SmsArchiveUiState(),
+                    isOwner = true,
+                    onCreateArchive = {},
+                    onPickArchiveFolder = {},
+                    onDeleteArchive = {},
+                    onRenameArchive = { _, _ -> },
+                    onSelectArchive = {},
+                    onPickExcel = {},
+                    onPickExcelFolder = {},
+                    onStartImport = {},
+                    onUpdateColumn = { _, _, _ -> },
+                    onOwnerIdentityChange = { _, _ -> },
+                    onIncludeSheet = { _, _ -> },
+                    onExcludeCarriersChange = {},
+                    onExcludeAdvertisementsChange = {},
+                    onAllowedSendersChange = {},
+                    onAllowedPhrasesChange = {},
+                    onSearchPhone = {},
+                    onOpenConversation = {},
+                    onLoadMoreMessages = {},
+                    onCloseConversation = {},
+                    onBackToArchives = {},
+                    onPickCollectionFiles = { selectedCollection = it }
+                )
+            }
+        }
+        composeRule.onNodeWithTag("sms_archive_batch_button").performClick()
+        composeRule.onNodeWithTag("sms_archive_collection_name").performTextInput("تفريغات عام 2020")
+        composeRule.onNodeWithText("اختيار ملفات متعددة").performClick()
+        assertEquals("تفريغات عام 2020", selectedCollection)
+    }
+
+    @Test
+    fun archiveListGroupsHandsetsUnderTheirNamedCollection() {
+        val archive = SmsArchiveOverview(
+            id = 21L,
+            name = "حسين حسن — +967771234567",
+            folderUri = null,
+            createdAt = 1L,
+            updatedAt = 2L,
+            ownerName = "حسين حسن",
+            ownerPhone = "+967771234567",
+            fileCount = 1,
+            messageCount = 12L,
+            collectionName = "تفريغات عام 2020"
+        )
+        composeRule.setContent {
+            DaleelTheme {
+                SmsArchiveScreen(
+                    state = SmsArchiveUiState(archives = listOf(archive)),
+                    isOwner = true,
+                    onCreateArchive = {},
+                    onPickArchiveFolder = {},
+                    onDeleteArchive = {},
+                    onRenameArchive = { _, _ -> },
+                    onSelectArchive = {},
+                    onPickExcel = {},
+                    onPickExcelFolder = {},
+                    onStartImport = {},
+                    onUpdateColumn = { _, _, _ -> },
+                    onOwnerIdentityChange = { _, _ -> },
+                    onIncludeSheet = { _, _ -> },
+                    onExcludeCarriersChange = {},
+                    onExcludeAdvertisementsChange = {},
+                    onAllowedSendersChange = {},
+                    onAllowedPhrasesChange = {},
+                    onSearchPhone = {},
+                    onOpenConversation = {},
+                    onLoadMoreMessages = {},
+                    onCloseConversation = {},
+                    onBackToArchives = {}
+                )
+            }
+        }
+        composeRule.onNodeWithText("تفريغات عام 2020").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("حسين حسن — +967771234567").performScrollTo().assertIsDisplayed()
+    }
+
 }
