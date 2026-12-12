@@ -678,7 +678,10 @@ fun SearchScreen(
             ) {
                 Icon(Icons.Filled.Search, contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(DaleelSpacing.xl))
-                Column(verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
+                ) {
                     Text(
                         when (mode) {
                             SearchScreenMode.NAME -> "البحث بالاسم"
