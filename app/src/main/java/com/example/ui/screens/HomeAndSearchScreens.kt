@@ -125,6 +125,7 @@ fun HomeDashboardScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(
+                        modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
                     ) {
                         Text(
