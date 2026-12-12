@@ -19,9 +19,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Badge
-import androidx.compose.material.icons.filled.Backspace
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.CloudOff
@@ -338,7 +338,10 @@ fun HomeDashboardScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)) {
+                    Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
+                ) {
                         Text("نظرة عامة على الدليل", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Text("إحصاءات الدليل الداخلي والقواعد الخارجية", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -803,90 +806,6 @@ fun SearchScreen(
             )
         }
 
-        if (mode == SearchScreenMode.PHONE) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)
-            ) {
-                listOf(
-                    listOf("1", "2", "3"),
-                    listOf("4", "5", "6"),
-                    listOf("7", "8", "9")
-                ).forEach { row ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)
-                    ) {
-                        row.forEach { digit ->
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                                    .clickable { onQueryChange(query + digit) }
-                                    .testTag("search_phone_key_$digit"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    digit,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .clickable { if (query.isBlank()) onQueryChange("+") }
-                            .testTag("search_phone_key_plus"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("+", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                    }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .clickable { onQueryChange(query + "0") }
-                            .testTag("search_phone_key_0"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("0", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                    }
-                    IconButton(
-                        onClick = {
-                            if (query.isNotEmpty()) onQueryChange(query.dropLast(1))
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .testTag("search_phone_key_backspace")
-                    ) {
-                        Icon(
-                            Icons.Filled.Backspace,
-                            contentDescription = "حذف آخر رقم",
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-            }
-        }
-
         if (detectedNetwork != null) {
             DaleelCard(modifier = Modifier.fillMaxWidth(), variant = DaleelCardVariant.Compact) {
                 Row(
@@ -976,7 +895,7 @@ fun SearchScreen(
             } else {
                     if (response.internalDirectoryResults.isNotEmpty()) {
                         item { DaleelSectionHeader(title = "نتائج الدليل الداخلي المضغوط") }
-                        items(response.internalDirectoryResults, key = { "internal|${it.phoneKey}|${it.rawName}" }) { hit ->
+                        itemsIndexed(response.internalDirectoryResults, key = { index, hit -> "internal|$index|${hit.phoneKey}|${hit.rawName}" }) { _, hit ->
                             DaleelDataRow(
                                 title = hit.rawName.ifBlank { "بدون اسم" },
                                 subtitle = hit.rawPhone.ifBlank { "لا يوجد رقم" },
@@ -992,7 +911,7 @@ fun SearchScreen(
                     }
                     if (response.externalNameResults.isNotEmpty()) {
                         item { DaleelSectionHeader(title = "نتائج الأسماء من قواعد SQLite الخارجية") }
-                        items(response.externalNameResults, key = { "name|${it.sourceName}|${it.phone}|${it.name}" }) { match ->
+                        itemsIndexed(response.externalNameResults, key = { index, match -> "name|$index|${match.sourceName}|${match.phone}|${match.name}" }) { _, match ->
                             val normalized = PhoneNormalizer.normalize(match.phone)
                             DaleelDataRow(
                                 title = match.name.ifBlank { "بدون اسم" },
@@ -1006,7 +925,7 @@ fun SearchScreen(
                     }
                     if (response.externalPhoneResults.isNotEmpty()) {
                         item { DaleelSectionHeader(title = "نتائج من قواعد SQLite الخارجية") }
-                        items(response.externalPhoneResults, key = { "${it.sourceName}|${it.phone}|${it.name}" }) { match ->
+                        itemsIndexed(response.externalPhoneResults, key = { index, match -> "phone|$index|${match.sourceName}|${match.phone}|${match.name}" }) { _, match ->
                             val normalized = PhoneNormalizer.normalize(match.phone)
                             DaleelDataRow(
                                 title = match.name.ifBlank { "بدون اسم" },
