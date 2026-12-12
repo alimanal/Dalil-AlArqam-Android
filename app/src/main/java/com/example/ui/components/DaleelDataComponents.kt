@@ -414,9 +414,10 @@ fun DaleelStatCard(
     } else {
         MaterialTheme.colorScheme.error
     }
+    val displayValue = ArabicFormatters.formatMetricCount(value)
     val valueStyle = when {
-        value.length <= 6 -> MaterialTheme.typography.headlineSmall
-        value.length <= 10 -> MaterialTheme.typography.titleLarge
+        displayValue.length <= 6 -> MaterialTheme.typography.headlineSmall
+        displayValue.length <= 10 -> MaterialTheme.typography.titleLarge
         else -> MaterialTheme.typography.labelLarge
     }
     Column(
@@ -449,7 +450,7 @@ fun DaleelStatCard(
             }
         }
         Text(
-            text = value,
+            text = displayValue,
             modifier = Modifier.fillMaxWidth(),
             style = valueStyle.copy(fontWeight = FontWeight.Bold),
             color = MaterialTheme.colorScheme.onSurface,

@@ -698,7 +698,7 @@ fun SearchScreen(
                 horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
             ) {
                 DaleelButton(
-                    text = "البحث بالاسم",
+                    text = "الاسم",
                     onClick = { if (activeRoute != AppRoute.SearchByName) onNavigate(AppRoute.SearchByName) },
                     modifier = Modifier.weight(1f)
                         .semantics { selected = (mode == SearchScreenMode.NAME) }
@@ -707,7 +707,7 @@ fun SearchScreen(
                     icon = Icons.Filled.People
                 )
                 DaleelButton(
-                    text = "البحث بالرقم",
+                    text = "الرقم",
                     onClick = { if (activeRoute != AppRoute.SearchByPhone) onNavigate(AppRoute.SearchByPhone) },
                     modifier = Modifier.weight(1f)
                         .semantics { selected = (mode == SearchScreenMode.PHONE) }

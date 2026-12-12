@@ -97,6 +97,11 @@ object ArabicFormatters {
         }
     }
 
+    fun formatMetricCount(value: String): String {
+        if (value.length <= 6 || !value.all { it.isDigit() }) return value
+        return value.reversed().chunked(3).joinToString(" ").reversed()
+    }
+
     fun formatTimestamp(epochMs: Long?): String {
         if (epochMs == null || epochMs <= 0L) return "لا توجد عمليات استيراد بعد"
         val fmt = SimpleDateFormat("yyyy/MM/dd - hh:mm a", Locale("ar"))
@@ -773,11 +778,7 @@ fun StatMetricCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null
 ) {
-    val displayValue = if (value.length > 6 && value.all { it.isDigit() }) {
-        value.reversed().chunked(3).joinToString(" ").reversed()
-    } else {
-        value
-    }
+    val displayValue = ArabicFormatters.formatMetricCount(value)
     val valueStyle = when {
         displayValue.length <= 6 -> MaterialTheme.typography.headlineSmall
         displayValue.length <= 10 -> MaterialTheme.typography.titleLarge

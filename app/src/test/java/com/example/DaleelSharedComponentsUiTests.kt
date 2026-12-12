@@ -103,7 +103,7 @@ class DaleelSharedComponentsUiTests {
             }
         }
 
-        composeRule.onNodeWithText("123456789012345").assertIsDisplayed()
+        composeRule.onNodeWithText("123 456 789 012 345").assertIsDisplayed()
     }
 
     @Test
