@@ -225,19 +225,19 @@ fun SmsArchiveScreen(
                         }
                     }
                     val archiveGroups = state.archives.groupBy { it.collectionName?.trim().orEmpty() }
-                    items(archiveGroups.entries.toList(), key = { "sms_archive_group_${it.key}" }) { group ->
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    archiveGroups.forEach { (groupName, groupArchives) ->
+                        item(key = "sms_archive_group_header_$groupName") {
                             SectionHeading(
-                                group.key.ifBlank { "أرشيفات مستقلة" },
-                                if (group.key.isBlank()) "أرشيفات لم تُربط بمسار جماعي."
-                                else "${group.value.size} أرشيف هاتف ضمن هذا المسار. كل هاتف يحتفظ بملفاته ورسائله مستقلة."
+                                groupName.ifBlank { "أرشيفات مستقلة" },
+                                if (groupName.isBlank()) "أرشيفات لم تُربط بمسار جماعي."
+                                else "${groupArchives.size} أرشيف هاتف ضمن هذا المسار. كل هاتف يحتفظ بملفاته ورسائله مستقلة."
                             )
-                            group.value.forEach { archive ->
-                                ArchiveCard(archive, isOwner, { onSelectArchive(archive.id) }, { onDeleteArchive(archive.id) }, {
-                                    renameArchiveId = archive.id
-                                    renameArchiveName = archive.name
-                                })
-                            }
+                        }
+                        items(groupArchives, key = { it.id }) { archive ->
+                            ArchiveCard(archive, isOwner, { onSelectArchive(archive.id) }, { onDeleteArchive(archive.id) }, {
+                                renameArchiveId = archive.id
+                                renameArchiveName = archive.name
+                            })
                         }
                     }
                 }
