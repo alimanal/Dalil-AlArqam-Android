@@ -5,6 +5,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertHasClickAction
@@ -17,6 +18,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasText
 import com.example.domain.search.SearchResponse
+import com.example.domain.search.ExternalNameSearchResult
 import com.example.domain.search.GroupedPhoneResult
 import com.example.data.db.model.DirectoryEntryWithDetails
 import com.example.data.db.model.NameFrequency
@@ -227,7 +229,7 @@ class SearchScreenUiTests {
     }
 
     @Test
-    fun keypadVisibleInPhoneMode() {
+    fun phoneSearchDoesNotRenderAnInAppNumericKeypad() {
         composeRule.setContent {
             DaleelTheme {
                 SearchScreen(
@@ -243,129 +245,15 @@ class SearchScreenUiTests {
             }
         }
 
-        composeRule.onNodeWithTag("search_phone_key_5").assertExists()
-    }
-
-    @Test
-    fun keypadHiddenInBothMode() {
-        composeRule.setContent {
-            DaleelTheme {
-                SearchScreen(
-                    query = "",
-                    response = null,
-                    isSearching = false,
-                    onQueryChange = {},
-                    onInspectPhone = { _, _ -> },
-                    onNavigateToImport = {},
-                    onNavigate = {},
-                    mode = SearchScreenMode.BOTH
-                )
-            }
+        listOf(
+            "search_phone_key_0",
+            "search_phone_key_1",
+            "search_phone_key_5",
+            "search_phone_key_backspace",
+            "search_phone_key_plus"
+        ).forEach { tag ->
+            composeRule.onAllNodesWithTag(tag).assertCountEquals(0)
         }
-
-        composeRule.onAllNodesWithTag("search_phone_key_5").assertCountEquals(0)
-    }
-
-    @Test
-    fun keypadHiddenInNameMode() {
-        composeRule.setContent {
-            DaleelTheme {
-                SearchScreen(
-                    query = "",
-                    response = null,
-                    isSearching = false,
-                    onQueryChange = {},
-                    onInspectPhone = { _, _ -> },
-                    onNavigateToImport = {},
-                    onNavigate = {},
-                    mode = SearchScreenMode.NAME
-                )
-            }
-        }
-
-        composeRule.onAllNodesWithTag("search_phone_key_5").assertCountEquals(0)
-    }
-
-    @Test
-    fun numericKeypadDigitsAppendToQuery() {
-        val query = mutableStateOf("")
-        composeRule.setContent {
-            DaleelTheme {
-                SearchScreen(
-                    query = query.value,
-                    response = null,
-                    isSearching = false,
-                    onQueryChange = { query.value = it },
-                    onInspectPhone = { _, _ -> },
-                    onNavigateToImport = {},
-                    onNavigate = {},
-                    mode = SearchScreenMode.PHONE
-                )
-            }
-        }
-
-        composeRule.onNodeWithTag("search_phone_key_5").performClick()
-        assertEquals("5", query.value)
-    }
-
-    @Test
-    fun numericKeypadBackspaceRemovesLastDigit() {
-        val query = mutableStateOf("")
-        val queryChanges = mutableListOf<String>()
-        composeRule.setContent {
-            DaleelTheme {
-                SearchScreen(
-                    query = query.value,
-                    response = null,
-                    isSearching = false,
-                    onQueryChange = {
-                        queryChanges += it
-                        query.value = it
-                    },
-                    onInspectPhone = { _, _ -> },
-                    onNavigateToImport = {},
-                    onNavigate = {},
-                    mode = SearchScreenMode.PHONE
-                )
-            }
-        }
-
-        composeRule.onNodeWithTag("search_phone_key_1").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("search_phone_key_2").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("search_phone_key_3").performClick()
-        composeRule.waitForIdle()
-        assertEquals("123", query.value)
-        composeRule.onNodeWithTag("search_phone_key_backspace").assertHasClickAction()
-        composeRule.onNodeWithTag("search_phone_key_backspace").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        assertEquals("12", queryChanges.lastOrNull())
-        assertEquals("12", query.value)
-    }
-
-    @Test
-    fun numericKeypadClearEmptiesQuery() {
-        val query = mutableStateOf("")
-        composeRule.setContent {
-            DaleelTheme {
-                SearchScreen(
-                    query = query.value,
-                    response = null,
-                    isSearching = false,
-                    onQueryChange = { query.value = it },
-                    onInspectPhone = { _, _ -> },
-                    onNavigateToImport = {},
-                    onNavigate = {},
-                    mode = SearchScreenMode.PHONE
-                )
-            }
-        }
-
-        composeRule.onNodeWithTag("search_phone_key_5").performClick()
-        assertEquals("5", query.value)
-        composeRule.onNodeWithTag("search_clear_button").performClick()
-        assertEquals("", query.value)
     }
 
     @Test
@@ -471,6 +359,41 @@ class SearchScreenUiTests {
         composeRule.waitForIdle()
 
         assertEquals(listOf("+967771234518" to "771234518"), inspected)
+    }
+
+
+    @Test
+    fun duplicateExternalNameRowsDoNotCrashTheSearchResultsList() {
+        val duplicate = ExternalNameSearchResult(
+            name = "محمد علي",
+            phone = "771234567",
+            sourceName = "external.db"
+        )
+        val response = SearchResponse(
+            query = "محمد",
+            isPhoneQuery = false,
+            individualResults = emptyList(),
+            groupedByPhone = emptyList(),
+            elapsedMillis = 2L,
+            externalNameResults = listOf(duplicate, duplicate)
+        )
+
+        composeRule.setContent {
+            DaleelTheme {
+                SearchScreen(
+                    query = "محمد",
+                    response = response,
+                    isSearching = false,
+                    onQueryChange = {},
+                    onInspectPhone = { _, _ -> },
+                    onNavigateToImport = null,
+                    onNavigate = {},
+                    mode = SearchScreenMode.NAME
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithText("محمد علي", substring = false).assertCountEquals(2)
     }
 
 }
