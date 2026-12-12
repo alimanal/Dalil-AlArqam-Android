@@ -225,8 +225,6 @@ fun HomeDashboardScreen(
                         }
                     }
                 }
-            }
-        }
 
         // Keep the two messaging destinations together in one quiet, compact surface.
         item {
