@@ -79,6 +79,40 @@ class SmsAssociationSearchScreenUiTests {
         assertEquals(association, selected)
     }
     @Test
+    fun openedAssociationHeaderWrapsLongIdentityAndSourceMetadata() {
+        val association = SmsArchiveAssociation(
+            archiveId = 15L,
+            archiveName = "أرشيف الرسائل النصية المحفوظة لعام 2026",
+            sourceFileId = 52L,
+            sourceFileName = "تفريغ رسائل محمد أحمد محسن والجهات المرتبطة به.xlsx",
+            peerPhone = "+967771234567",
+            lastTimestamp = 1_700_000_000_000L,
+            messageCount = 14L,
+            lastMessageBody = "هذه آخر رسالة محفوظة في الأرشيف",
+            peerName = "محمد أحمد محسن صاحب الاسم الطويل"
+        )
+
+        composeRule.setContent {
+            DaleelTheme {
+                SmsAssociationSearchScreen(
+                    state = SmsArchiveUiState(selectedAssociation = association),
+                    onSearch = {},
+                    onOpenConversation = {},
+                    onCloseConversation = {},
+                    onLoadMoreMessages = {},
+                    onBack = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("محمد أحمد محسن صاحب الاسم الطويل").assertIsDisplayed()
+        composeRule.onNodeWithText(
+            "محادثة محفوظة • ${association.archiveName} • ${association.sourceFileName}"
+        ).assertIsDisplayed()
+        composeRule.onNodeWithText(association.peerPhone).assertIsDisplayed()
+    }
+
+    @Test
     fun internationalAssociationDisplaysItsResolvedCountry() {
         val association = SmsArchiveAssociation(
             archiveId = 14L, archiveName = "رسائل دولية",

@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.db.dao.SmsArchiveAssociation
 import com.example.data.db.entity.SmsMessageEntity
@@ -106,14 +107,14 @@ fun SmsAssociationSearchScreen(
                         }
                     }
                     Column(
-                        Modifier.weight(1f).padding(horizontal = 11.dp),
+                        Modifier.weight(1f).widthIn(min = 0.dp).padding(horizontal = 11.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
                             association.peerName?.takeIf(String::isNotBlank) ?: association.peerPhone,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
+                            softWrap = true
                         )
                         Text(
                             association.peerPhone,
@@ -135,10 +136,10 @@ fun SmsAssociationSearchScreen(
             ) {
                 Text(
                     "محادثة محفوظة • ${association.archiveName} • ${association.sourceFileName}",
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 7.dp),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
+                    softWrap = true
                 )
             }
             if (state.isLoadingMoreMessages && state.messages.isEmpty()) {
@@ -183,7 +184,7 @@ private fun AssociationCard(association: SmsArchiveAssociation, onClick: () -> U
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
         Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.Message, null, tint = MaterialTheme.colorScheme.primary)
-            Column(Modifier.weight(1f).padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(Modifier.weight(1f).widthIn(min = 0.dp).padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(association.peerName?.takeIf(String::isNotBlank) ?: association.peerPhone,
                     style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 Text(association.peerPhone, style = MaterialTheme.typography.labelSmall)
@@ -195,14 +196,28 @@ private fun AssociationCard(association: SmsArchiveAssociation, onClick: () -> U
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Icon(Icons.Filled.Folder, null, modifier = Modifier.size(13.dp), tint = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.width(4.dp))
-                    Text(association.archiveName + " / " + association.sourceFileName,
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        association.archiveName + " / " + association.sourceFileName,
+                        modifier = Modifier.weight(1f).widthIn(min = 0.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        softWrap = true
+                    )
                 }
-                Text(association.lastMessageBody, maxLines = 1, style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    association.lastMessageBody,
+                    modifier = Modifier.fillMaxWidth(),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(association.messageCount.toString() + " رسالة", style = MaterialTheme.typography.labelSmall)

@@ -165,6 +165,7 @@ fun DaleelBadge(
     Row(
         modifier = modifier
             .heightIn(min = DaleelSpacing.xl)
+            .widthIn(max = 144.dp)
             .background(
                 color = containerColor,
                 shape = RoundedCornerShape(DaleelCorners.sm)
