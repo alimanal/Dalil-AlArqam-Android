@@ -64,13 +64,13 @@ fun DaleelCard(
     val colorScheme = MaterialTheme.colorScheme
     val containerColor = when (variant) {
         DaleelCardVariant.Standard, DaleelCardVariant.Compact -> colorScheme.surface
-        DaleelCardVariant.Selected -> colorScheme.primaryContainer
-        DaleelCardVariant.Warning -> colorScheme.errorContainer
+        DaleelCardVariant.Selected -> colorScheme.secondaryContainer.copy(alpha = 0.48f)
+        DaleelCardVariant.Warning -> colorScheme.errorContainer.copy(alpha = 0.58f)
     }
-    val borderColor = when (variant) {
-        DaleelCardVariant.Selected -> colorScheme.primary
-        DaleelCardVariant.Warning -> colorScheme.error
-        DaleelCardVariant.Standard, DaleelCardVariant.Compact -> colorScheme.outline
+    val border = when (variant) {
+        DaleelCardVariant.Selected -> BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.18f))
+        DaleelCardVariant.Warning -> BorderStroke(1.dp, colorScheme.error.copy(alpha = 0.20f))
+        DaleelCardVariant.Standard, DaleelCardVariant.Compact -> null
     }
     val innerPadding = if (variant == DaleelCardVariant.Compact) {
         DaleelSpacing.sm
@@ -78,9 +78,12 @@ fun DaleelCard(
         DaleelSpacing.md
     }
     val cardModifier = modifier.testTag("daleel_card")
-    val shape = MaterialTheme.shapes.medium
-    val border = BorderStroke(1.dp, borderColor)
+    val shape = MaterialTheme.shapes.extraLarge
     val colors = CardDefaults.cardColors(containerColor = containerColor)
+    val elevation = CardDefaults.cardElevation(
+        defaultElevation = if (variant == DaleelCardVariant.Compact) 0.dp else 1.dp,
+        pressedElevation = 3.dp
+    )
 
     if (onClick != null) {
         Card(
@@ -88,7 +91,8 @@ fun DaleelCard(
             modifier = cardModifier,
             shape = shape,
             colors = colors,
-            border = border
+            border = border,
+            elevation = elevation
         ) {
             Column(
                 modifier = Modifier
@@ -102,7 +106,8 @@ fun DaleelCard(
             modifier = cardModifier,
             shape = shape,
             colors = colors,
-            border = border
+            border = border,
+            elevation = elevation
         ) {
             Column(
                 modifier = Modifier
@@ -147,7 +152,7 @@ fun DaleelButton(
     Button(
         onClick = onClick,
         modifier = modifier
-            .height(DaleelControlSize.button)
+            .heightIn(min = DaleelControlSize.button)
             .testTag("daleel_button"),
         enabled = enabled && !loading,
         shape = RoundedCornerShape(DaleelCorners.md),
@@ -174,7 +179,13 @@ fun DaleelButton(
                         modifier = Modifier.size(DaleelSpacing.lg)
                     )
                 }
-                Text(text = text, style = MaterialTheme.typography.labelLarge)
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 2,
+                    softWrap = true,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
             }
         }
     }
