@@ -221,8 +221,9 @@ fun HomeDashboardScreen(
                                 )
                             }
                         }
-                        Text(
-                                                }
+                            }
+                        }
+                    }
                 }
             }
         }
