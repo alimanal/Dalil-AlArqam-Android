@@ -1,4 +1,6 @@
 package com.example.ui.components
+
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.text.input.ImeAction
 
 import android.content.ClipData
@@ -771,22 +773,36 @@ fun StatMetricCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null
 ) {
+    val displayValue = if (value.length > 6 && value.all { it.isDigit() }) {
+        value.reversed().chunked(3).joinToString(" ").reversed()
+    } else {
+        value
+    }
+    val valueStyle = when {
+        displayValue.length <= 6 -> MaterialTheme.typography.headlineSmall
+        displayValue.length <= 10 -> MaterialTheme.typography.titleLarge
+        else -> MaterialTheme.typography.titleMedium
+    }
+
     Card(
         onClick = { onClick?.invoke() },
         enabled = onClick != null,
         modifier = modifier,
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = DaleelElevation.subtle)
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(
-            modifier = Modifier.padding(DaleelSpacing.md),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(DaleelSpacing.md),
             verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
         ) {
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     imageVector = icon,
@@ -795,16 +811,20 @@ fun StatMetricCard(
                     modifier = Modifier.size(24.dp)
                 )
                 Text(
-                    text = value,
-                    style = MaterialTheme.typography.headlineSmall,
+                    text = displayValue,
+                    modifier = Modifier.weight(1f).widthIn(min = 0.dp),
+                    style = valueStyle,
                     fontWeight = FontWeight.Bold,
-                    color = accentColor
+                    color = accentColor,
+                    softWrap = true
                 )
             }
             Text(
                 text = title,
+                modifier = Modifier.fillMaxWidth(),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                softWrap = true
             )
         }
     }

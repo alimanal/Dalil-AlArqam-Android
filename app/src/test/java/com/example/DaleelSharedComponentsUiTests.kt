@@ -167,6 +167,24 @@ class DaleelSharedComponentsUiTests {
     }
 
     @Test
+    fun longMetricCountIsGroupedAndRemainsVisible() {
+        composeRule.setContent {
+            DaleelTheme {
+                Box(modifier = Modifier.width(170.dp)) {
+                    StatMetricCard(
+                        title = "إجمالي السجلات",
+                        value = "123456789012345",
+                        icon = Icons.Filled.Search
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("123 456 789 012 345").assertIsDisplayed()
+        composeRule.onNodeWithText("إجمالي السجلات").assertIsDisplayed()
+    }
+
+    @Test
     fun emptyStateCardRendersMessageAndDispatchesOptionalAction() {
         var actions = 0
         composeRule.setContent {
