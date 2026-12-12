@@ -15,6 +15,10 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.example.domain.search.SearchResponse
+import com.example.domain.search.GroupedPhoneResult
+import com.example.data.db.model.DirectoryEntryWithDetails
+import com.example.data.db.model.NameFrequency
+import com.example.data.db.entity.DirectoryEntryEntity
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SearchScreenMode
 import com.example.ui.navigation.AppRoute
@@ -382,6 +386,86 @@ class SearchScreenUiTests {
 
         composeRule.onNodeWithTag("search_query_input").performTextInput("7712")
         assertEquals("7712", query.value)
+    }
+
+    @Test
+    fun populatedPhoneResultsShareTheMainScrollAndRemainClickable() {
+        val inspected = mutableListOf<Pair<String, String>>()
+        val groups = (1..18).map { index ->
+            val digits = "7712345" + index.toString().padStart(2, '0')
+            val displayName = if (index == 18) "الاسم الأخير" else "اسم $index"
+            val entry = DirectoryEntryEntity(
+                sourceId = 1L,
+                rawName = displayName,
+                normalizedName = displayName,
+                condensedName = displayName.replace(" ", ""),
+                rawPhone = digits,
+                normalizedPhone = "+967$digits",
+                nationalDigits = digits,
+                countryCode = "YE",
+                isYemeni = true,
+                isInternational = false,
+                isValidPhone = true,
+                hasPhone = true,
+                phoneValidationReason = "",
+                sheetOrTableName = "Sheet1",
+                rowNumber = index,
+                sourceColumnName = "Phone",
+                recordFingerprint = "search-ui-$index"
+            )
+            val details = DirectoryEntryWithDetails(
+                entry = entry,
+                sourceFileName = "sample.xlsx",
+                sourceType = "XLSX",
+                categoryName = null,
+                categoryColorHex = null
+            )
+            GroupedPhoneResult(
+                normalizedPhone = "+967$digits",
+                displayPhone = digits,
+                countryCode = "YE",
+                primaryName = displayName,
+                namesByFrequency = listOf(
+                    NameFrequency(
+                        rawName = displayName,
+                        normalizedName = displayName,
+                        occurrenceCount = index,
+                        sourcesSummary = "sample.xlsx",
+                        categoryName = null
+                    )
+                ),
+                entries = listOf(details),
+                bestScore = 1.0
+            )
+        }
+        val response = SearchResponse(
+            query = "7712",
+            isPhoneQuery = true,
+            individualResults = emptyList(),
+            groupedByPhone = groups,
+            elapsedMillis = 4L
+        )
+
+        composeRule.setContent {
+            DaleelTheme {
+                SearchScreen(
+                    query = "7712",
+                    response = response,
+                    isSearching = false,
+                    onQueryChange = {},
+                    onInspectPhone = { phone, digits -> inspected += phone to digits },
+                    onNavigateToImport = null,
+                    onNavigate = {},
+                    mode = SearchScreenMode.PHONE
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("search_results_list").assertExists()
+        composeRule.onNodeWithText("الاسم الأخير").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf("+967771234518" to "771234518"), inspected)
     }
 
 }
