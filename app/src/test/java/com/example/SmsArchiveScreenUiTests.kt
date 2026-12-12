@@ -10,6 +10,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.runtime.mutableStateOf
 import com.example.data.db.dao.SmsMessageSearchHit
@@ -79,7 +81,7 @@ class SmsArchiveScreenUiTests {
         }
 
         composeRule.onNodeWithText("اختيار مجلد الهاتف").assertIsDisplayed().performClick()
-        composeRule.onNodeWithText("إنشاء باسم يدوي").assertIsDisplayed()
+        composeRule.onNodeWithText("إنشاء أرشيف هاتف يدوياً").assertIsDisplayed()
         assertEquals(1, folderPickerCalls)
     }
 
@@ -245,8 +247,10 @@ class SmsArchiveScreenUiTests {
                 )
             }
         }
-        composeRule.onNodeWithText("أرشيف الاختبار الخاص").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("موعد الاجتماع غداً الساعة العاشرة").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("sms_archive_screen").performScrollToNode(hasText("أرشيف الاختبار الخاص"))
+        composeRule.onNodeWithText("أرشيف الاختبار الخاص").assertIsDisplayed()
+        composeRule.onNodeWithTag("sms_archive_screen").performScrollToNode(hasText("موعد الاجتماع غداً الساعة العاشرة"))
+        composeRule.onNodeWithText("موعد الاجتماع غداً الساعة العاشرة").assertIsDisplayed()
         composeRule.onNodeWithText("فتح المحادثة").performScrollTo().performClick()
         assertEquals(19L, openedMessageId)
     }
@@ -408,8 +412,10 @@ class SmsArchiveScreenUiTests {
                 )
             }
         }
-        composeRule.onNodeWithText("تفريغات عام 2020").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("حسين حسن — +967771234567").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("sms_archive_screen").performScrollToNode(hasText("تفريغات عام 2020"))
+        composeRule.onNodeWithText("تفريغات عام 2020").assertIsDisplayed()
+        composeRule.onNodeWithTag("sms_archive_screen").performScrollToNode(hasText("حسين حسن — +967771234567"))
+        composeRule.onNodeWithText("حسين حسن — +967771234567").assertIsDisplayed()
     }
 
 }
