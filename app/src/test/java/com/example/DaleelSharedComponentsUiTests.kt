@@ -3,6 +3,9 @@ package com.example
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
@@ -11,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.example.ui.components.DaleelActionTile
+import com.example.ui.components.DaleelButton
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.StatMetricCard
 import com.example.ui.components.DaleelSectionHeader
@@ -28,6 +32,25 @@ class DaleelSharedComponentsUiTests {
 
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Test
+    fun longArabicButtonLabelRemainsVisibleInConstrainedWidth() {
+        var clicks = 0
+        composeRule.setContent {
+            DaleelTheme {
+                Box(modifier = Modifier.width(220.dp)) {
+                    DaleelButton(
+                        text = "إعدادات كاشف المتصل والخصوصية",
+                        onClick = { clicks++ }
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("إعدادات كاشف المتصل والخصوصية").assertIsDisplayed()
+        composeRule.onNodeWithText("إعدادات كاشف المتصل والخصوصية").performClick()
+        assertEquals(1, clicks)
+    }
 
     @Test
     fun sectionHeaderRendersTitleAndOptionalSubtitle() {
