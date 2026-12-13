@@ -222,7 +222,7 @@ interface SmsArchiveDao {
             FROM sms_messages m
             INNER JOIN sms_archives a ON a.id = m.archiveId
             WHERE a.ownerPhone IS NULL
-              AND TRIM(COALESCE(a.ownerName, '')) = TRIM(:ownerName) COLLATE NOCASE
+              AND TRIM(COALESCE(NULLIF(a.ownerName, ''), a.name, '')) = TRIM(:ownerName) COLLATE NOCASE
               AND (
                   ((m.senderNormalized IS NULL OR m.senderNormalized = '') AND m.receiverNormalized IS NOT NULL AND m.receiverNormalized != '')
                   OR
@@ -247,7 +247,7 @@ interface SmsArchiveDao {
                   AND latest.peerPhone = m.peerPhone
                   AND latest.peerNameRaw IS NOT NULL AND latest.peerNameRaw != ''
                 ORDER BY latest.timestampMs DESC, latest.id DESC LIMIT 1) AS peerName,
-               a.ownerName AS ownerName
+               COALESCE(NULLIF(a.ownerName, ''), a.name, '') AS ownerName
         FROM matching m
         INNER JOIN sms_archives a ON a.id = m.archiveId
         INNER JOIN sms_archive_files f ON f.id = m.sourceFileId
