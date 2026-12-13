@@ -504,7 +504,7 @@ jobs:
           )
           missing = [
               name for name in required_classes
-              if not any("started:" in line and f"({name})" in line for line in runner_lines)
+              if not any(re.search(rf"started: .+\(com\.example\.{re.escape(name)}\)\s*$", line) for line in runner_lines)
           ]
           if missing:
               raise SystemExit(
