@@ -206,7 +206,7 @@ jobs:
             printf 'Verified debugRuntimeClasspath: %s\n' "$dependency"
           done
 
-          test_report="$(./gradlew --no-daemon --no-parallel --max-workers=1 --console=plain :app:dependencies --configuration debugUnitTestRuntimeClasspath)"
+          test_report="$(./gradlew --no-daemon --no-parallel --max-workers=1 --console=plain :app:dependencies --configuration testDebugRuntimeClasspath)"
           for dependency in \
             "org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0" \
             "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0" \
@@ -216,7 +216,7 @@ jobs:
               printf '%s\n' "$test_report" | grep -E 'kotlinx-coroutines|kotlin-stdlib' || true
               exit 1
             fi
-            printf 'Verified debugUnitTestRuntimeClasspath: %s\n' "$dependency"
+            printf 'Verified testDebugRuntimeClasspath: %s\n' "$dependency"
           done
 
       - name: Run unit tests and build debug APK
