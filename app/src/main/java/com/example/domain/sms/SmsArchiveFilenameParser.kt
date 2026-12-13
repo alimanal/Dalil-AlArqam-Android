@@ -27,10 +27,21 @@ object SmsArchiveFilenameParser {
         return SmsArchiveOwnerSuggestion(name, phone)
     }
 
-    fun archiveDisplayName(ownerName: String?, ownerPhone: String): String {
+    fun fallbackDisplayName(fileName: String): String {
+        val stem = fileName.substringAfterLast('/').substringAfterLast('\\\\')
+            .replace(Regex("\\.(xlsx|xlsm|xls|csv)$", RegexOption.IGNORE_CASE), "")
+            .trim()
+        return stem.ifBlank { "تفريغ رسائل SMS" }
+    }
+
+    fun archiveDisplayName(ownerName: String?, ownerPhone: String?): String {
         val name = ownerName?.trim().orEmpty()
-        val phone = ownerPhone.trim()
-        require(phone.isNotEmpty()) { "رقم الهاتف مطلوب لإنشاء أرشيف مستقل." }
-        return if (name.isNotEmpty()) "$name — $phone" else phone
+        val phone = ownerPhone?.trim().orEmpty()
+        return when {
+            name.isNotEmpty() && phone.isNotEmpty() -> "$name — $phone"
+            name.isNotEmpty() -> name
+            phone.isNotEmpty() -> phone
+            else -> "أرشيف هاتف"
+        }
     }
 }
