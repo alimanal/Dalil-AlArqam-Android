@@ -92,7 +92,7 @@ class BackupExportWorker(
 
         // Keep the last failed-attempt details until this attempt succeeds or records
         // a newer failure. A process crash during retry must not erase the useful cause.
-        val previousDiagnostic = diagnostics.read(id)
+        val previousDiagnostic = runCatching { diagnostics.read(id) }.getOrNull()
         val retainedError = previousDiagnostic?.error
         val retainedErrorClass = previousDiagnostic?.errorClass
         val retainedDone = previousDiagnostic?.done ?: 0L
