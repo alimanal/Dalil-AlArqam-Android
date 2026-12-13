@@ -89,6 +89,12 @@ class BackupExportWorker(
         val diagnostics = BackupExportDiagnostics(applicationContext)
         var lastProgressPersistedAt = 0L
         var lastPersistedStage = ""
+        var lastProgressDone = retainedDone
+        var lastProgressTotal = retainedTotal
+        var lastProgressStage = "بدأ عامل النسخ الاحتياطي"
+        val runtime = Runtime.getRuntime()
+        var lastHeapUsedBytes = runtime.totalMemory() - runtime.freeMemory()
+        var lastHeapMaxBytes = runtime.maxMemory()
 
         // Keep the last failed-attempt details until this attempt succeeds or records
         // a newer failure. A process crash during retry must not erase the useful cause.
@@ -120,6 +126,11 @@ class BackupExportWorker(
             val manifest = destination.use { output ->
                 val progressStage = if (backupType == "SMS_ARCHIVES") "جاري تصدير أرشيفات الرسائل وتشفيرها..." else "جاري تصدير دليل الأرقام وتشفيره..."
                 val progress: (Long, Long) -> Unit = { done, total ->
+                    lastProgressDone = done.coerceAtLeast(0L)
+                    lastProgressTotal = total.coerceAtLeast(0L)
+                    lastProgressStage = progressStage
+                    lastHeapUsedBytes = runtime.totalMemory() - runtime.freeMemory()
+                    lastHeapMaxBytes = runtime.maxMemory()
                     val now = SystemClock.elapsedRealtime()
                     val shouldPersist = progressStage != lastPersistedStage || now - lastProgressPersistedAt >= DIAGNOSTIC_PROGRESS_INTERVAL_MS || done >= total
                     if (shouldPersist) {
@@ -178,6 +189,31 @@ class BackupExportWorker(
             recordDiagnosticSafely(diagnostics, "STOPPED_OR_CANCELLED", "أوقف Android أو ألغيت المهمة أثناء التنفيذ؛ آخر نقطة محفوظة قبل التوقف", error = cancelled.message ?: "CancellationException", errorClass = cancelled.javaClass.name)
             // Keep the encrypted credential envelope; WorkManager may reschedule after a stop.
             throw cancelled
+        } catch (fatal: VirtualMachineError) {
+            // Fatal VM errors (especially OOM) are rethrown so Android/WorkManager
+            // cannot mistake a damaged process for a successful export. Persist the
+            // cause first because WorkManager otherwise records FAILED without outputData.
+            val fatalDescription = try {
+                describeFatalBackupWorkerError(fatal, lastHeapUsedBytes, lastHeapMaxBytes)
+            } catch (_: Throwable) {
+                "حدث خطأ حرج في ذاكرة أو آلة تشغيل التطبيق أثناء تصدير النسخة الاحتياطية."
+            }
+            try {
+                diagnostics.record(
+                    id,
+                    if (fatal is OutOfMemoryError) "FATAL_OUT_OF_MEMORY" else "FATAL_VM_ERROR",
+                    lastProgressStage,
+                    lastProgressDone,
+                    lastProgressTotal,
+                    fatalDescription,
+                    fatal.javaClass.name
+                )
+            } catch (diagnosticFailure: Throwable) {
+                // Never replace the original fatal error with a second failure while
+                // attempting to persist diagnostics under memory pressure.
+                if (diagnosticFailure is ThreadDeath) throw diagnosticFailure
+            }
+            throw fatal
         } catch (error: Throwable) {
             // WorkManager otherwise converts uncaught non-Exception failures into an
             // empty FAILED WorkInfo, hiding the actual cause from the owner.
