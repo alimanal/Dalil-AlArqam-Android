@@ -169,12 +169,18 @@ class SmsArchiveRepository(
         return smsDao.findConversations(archiveId, normalized.normalizedPhone)
     }
 
-    suspend fun findAssociationsAcrossArchives(rawPhone: String): List<SmsArchiveAssociation> {
-        val normalized = PhoneNormalizer.normalize(rawPhone, "YE")
-        require(normalized.isValid && normalized.normalizedPhone.isNotBlank()) {
-            "رقم الهاتف غير صالح أو غير مكتمل."
+    suspend fun findAssociationsAcrossArchives(rawQuery: String): List<SmsArchiveAssociation> {
+        val query = rawQuery.trim()
+        require(query.isNotEmpty()) { "أدخل رقم الهاتف أو اسم صاحب الأرشيف." }
+        val normalized = PhoneNormalizer.normalize(query, "YE")
+        return if (normalized.isValid && normalized.normalizedPhone.isNotBlank()) {
+            smsDao.findAssociationsAcrossArchives(normalized.normalizedPhone)
+        } else {
+            require(query.any(Char::isLetter)) {
+                "أدخل رقم هاتف صالحاً أو اسم صاحب الأرشيف كما يظهر في اسم ملف التفريغ."
+            }
+            smsDao.findNameOnlyAssociationsAcrossArchives(query)
         }
-        return smsDao.findAssociationsAcrossArchives(normalized.normalizedPhone)
     }
 
     suspend fun getAssociationConversation(
@@ -185,11 +191,21 @@ class SmsArchiveRepository(
         limit: Int = 500,
         offset: Int = 0
     ): List<SmsMessageEntity> {
-        val lookup = PhoneNormalizer.normalize(rawLookupPhone, "YE")
+        val normalizedLookup = PhoneNormalizer.normalize(rawLookupPhone, "YE")
+        val lookupPhone = if (normalizedLookup.isValid && normalizedLookup.normalizedPhone.isNotBlank()) {
+            normalizedLookup.normalizedPhone
+        } else {
+            require(rawLookupPhone.any(Char::isLetter)) {
+                "أدخل رقم صاحب الأرشيف صالحاً أو اسمه."
+            }
+            ""
+        }
         val peer = PhoneNormalizer.normalize(rawPeerPhone, "YE")
-        require(lookup.isValid && peer.isValid) { "تعذر التحقق من رقمي المحادثة." }
+        require(peer.isValid && peer.normalizedPhone.isNotBlank()) {
+            "تعذر التحقق من رقم جهة الاتصال في المحادثة."
+        }
         return smsDao.getAssociationConversationMessages(
-            archiveId, sourceFileId, lookup.normalizedPhone, peer.normalizedPhone,
+            archiveId, sourceFileId, lookupPhone, peer.normalizedPhone,
             limit.coerceIn(1, 1000), offset.coerceAtLeast(0)
         )
     }
