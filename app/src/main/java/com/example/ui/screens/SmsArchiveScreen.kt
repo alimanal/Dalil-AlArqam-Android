@@ -146,6 +146,28 @@ fun SmsArchiveScreen(
                 }
             }
 
+            // Keep the controlled text field mounted while results update.
+            // Removing it at the 2-character threshold drops focus and truncates input.
+            if (
+                isOwner &&
+                state.selectedArchiveId == null &&
+                state.preview == null &&
+                state.selectedCollectionName.isNullOrBlank() &&
+                state.selectedMessageSearchHit == null
+            ) {
+                item(key = "sms_archive_text_search_item") {
+                    OutlinedTextField(
+                        value = state.messageSearchQuery,
+                        onValueChange = onSearchMessagesAcrossArchives,
+                        modifier = Modifier.fillMaxWidth().testTag("sms_archive_text_search"),
+                        label = { Text("بحث في جميع أرشيفات الرسائل") },
+                        placeholder = { Text("ابحث عن نص أو جملة في محتوى الرسائل") },
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                        singleLine = true
+                    )
+                }
+            }
+
             if (isOwner && state.selectedMessageSearchHit != null) {
                 val searchHit = state.selectedMessageSearchHit
                 item {
@@ -256,19 +278,6 @@ fun SmsArchiveScreen(
                         SmsMessageSearchResultCard(hit) { onOpenMessageSearchConversation(hit) }
                     }
                 } else {
-                    if (isOwner) {
-                        item(key = "sms_archive_text_search_item") {
-                            OutlinedTextField(
-                                value = state.messageSearchQuery,
-                                onValueChange = onSearchMessagesAcrossArchives,
-                                modifier = Modifier.fillMaxWidth().testTag("sms_archive_text_search"),
-                                label = { Text("بحث في جميع أرشيفات الرسائل") },
-                                placeholder = { Text("ابحث عن نص أو جملة في محتوى الرسائل") },
-                                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                                singleLine = true
-                            )
-                        }
-                    }
                     item { SectionHeading("مسارات وأرشيفات SMS", "افتح المسار لإضافة تفريغات أخرى إلى المجموعة نفسها.") }
                     val namedGroups = state.archives
                         .filter { !it.collectionName.isNullOrBlank() }
