@@ -81,9 +81,6 @@ interface SmsArchiveDao {
     @Query("SELECT * FROM sms_archives WHERE collectionName = :collectionName AND ownerPhone IS NULL AND ownerName = :ownerName ORDER BY updatedAt DESC, id DESC LIMIT 1")
     suspend fun findArchiveByCollectionAndOwnerName(collectionName: String, ownerName: String): SmsArchiveEntity?
 
-    @Query("SELECT * FROM sms_archives WHERE collectionName = :collectionName AND ownerPhone IS NULL AND ownerName IS NULL AND name = :fallbackName ORDER BY updatedAt DESC, id DESC LIMIT 1")
-    suspend fun findArchiveByCollectionAndFallbackName(collectionName: String, fallbackName: String): SmsArchiveEntity?
-
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertArchive(archive: SmsArchiveEntity): Long
 
