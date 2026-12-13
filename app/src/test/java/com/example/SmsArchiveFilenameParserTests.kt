@@ -36,14 +36,13 @@ class SmsArchiveFilenameParserTests {
 
     @Test
     fun treatsCommonSmsBackupAndMessagesExportNamesAsAutomaticLabels() {
-        assertEquals(
-            SmsArchiveOwnerSuggestion(null, null),
-            SmsArchiveFilenameParser.parse("SMS Backup 2020.xlsx")
-        )
-        assertEquals(
-            SmsArchiveOwnerSuggestion(null, null),
-            SmsArchiveFilenameParser.parse("messages_export_2020.xlsx")
-        )
+        val smsBackup = SmsArchiveFilenameParser.parse("SMS Backup 2020.xlsx")
+        assertNull(smsBackup.ownerName)
+        assertNull(smsBackup.ownerPhone)
+
+        val messagesExport = SmsArchiveFilenameParser.parse("messages_export_2020.xlsx")
+        assertNull(messagesExport.ownerName)
+        assertNull(messagesExport.ownerPhone)
     }
 
     @Test
