@@ -138,7 +138,7 @@ dependencies {
   implementation(libs.sqlcipher.android)
   implementation(libs.libphonenumber)
   implementation(libs.jxl)
-  implementation(libs.androidx.work.runtime.ktx)
+  implementation(libs.androidx.work.runtime)
   implementation(libs.kotlinx.serialization.json)
   // implementation(libs.coil.compose)
   // implementation(libs.converter.moshi)
