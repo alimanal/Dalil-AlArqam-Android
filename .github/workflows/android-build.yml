@@ -163,14 +163,14 @@ jobs:
       - name: Restore Robolectric Android 15 runtime
         uses: actions/cache@v4
         with:
-          path: ~/.m2/repository/org/robolectric/android-all-instrumented/15-robolectric-13954326-i7
-          key: robolectric-android-15-4.18.1-13954326-i7
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented/15-robolectric-14663667-2-i7
+          key: robolectric-android-15-4.18.1-14663667-2-i7
 
       - name: Prepare Robolectric Android 15 runtime
         shell: bash
         run: |
           set -euo pipefail
-          version="15-robolectric-13954326-i7"
+          version="15-robolectric-14663667-2-i7"
           directory="$HOME/.m2/repository/org/robolectric/android-all-instrumented/$version"
           jar="$directory/android-all-instrumented-$version.jar"
           mkdir -p "$directory"
