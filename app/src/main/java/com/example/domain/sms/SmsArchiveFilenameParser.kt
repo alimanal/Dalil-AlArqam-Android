@@ -14,7 +14,7 @@ object SmsArchiveFilenameParser {
         val stem = fileName.substringAfterLast('/').substringAfterLast('\\')
             .replace(Regex("\\.(xlsx|xlsm|xls|csv)$", RegexOption.IGNORE_CASE), "")
             .trim()
-        if (stem.isBlank() || stem.startsWith("SMS_", ignoreCase = true)) {
+        if (stem.isBlank()) {
             return SmsArchiveOwnerSuggestion(null, null)
         }
         val match = phoneCandidate.find(stem)
