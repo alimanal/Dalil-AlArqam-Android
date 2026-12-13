@@ -252,7 +252,7 @@ class SmsImportPipelineTests {
         assertNotNull(inbox.message)
         assertEquals("+967770250520", inbox.message?.senderNormalized)
         assertEquals("+967771234567", inbox.message?.receiverNormalized)
-        assertEquals("", inbox.message?.peerNameRaw)
+        assertEquals("ابومرتضى الحمزي", inbox.message?.peerNameRaw)
         assertNotNull(inbox.message?.timestampMs)
 
         val sent = SmsImportPipeline.mapRow(
@@ -262,6 +262,47 @@ class SmsImportPipelineTests {
         assertNotNull(sent.message)
         assertEquals("+967771234567", sent.message?.senderNormalized)
         assertEquals("+967770250520", sent.message?.receiverNormalized)
+    }
+
+    @Test
+    fun importsInboxAndSentRowsWhenFilenameProvidesOwnerNameWithoutPhone() {
+        val mapping = SmsColumnMapping(
+            bodyColumn = 3,
+            dateColumn = 4,
+            peerPhoneColumn = 2,
+            directionColumn = 5,
+            peerNameColumn = 1,
+            ownerName = "صاحب الهاتف من اسم الملف"
+        )
+        val inbox = SmsImportPipeline.mapRow(
+            SmsRawSpreadsheetRow(
+                "SMS Backup", 2,
+                listOf("1", "أحمد جهة الاتصال", "770250520", "رسالة واردة", "2026-12-05 10:15:00", "inbox")
+            ),
+            mapping, archiveId = 3, sourceFileId = 9,
+            timeZone = TimeZone.getTimeZone("UTC")
+        )
+        assertNotNull(inbox.message)
+        assertEquals("+967770250520", inbox.message?.senderNormalized)
+        assertEquals("", inbox.message?.receiverNormalized)
+        assertEquals("770250520", inbox.message?.senderRaw)
+        assertEquals("صاحب الهاتف من اسم الملف", inbox.message?.receiverRaw)
+        assertEquals("أحمد جهة الاتصال", inbox.message?.peerNameRaw)
+
+        val sent = SmsImportPipeline.mapRow(
+            SmsRawSpreadsheetRow(
+                "SMS Backup", 3,
+                listOf("2", "أحمد جهة الاتصال", "770250520", "رسالة صادرة", "2026-12-05 10:16:00", "sent")
+            ),
+            mapping, archiveId = 3, sourceFileId = 9,
+            timeZone = TimeZone.getTimeZone("UTC")
+        )
+        assertNotNull(sent.message)
+        assertEquals("", sent.message?.senderNormalized)
+        assertEquals("+967770250520", sent.message?.receiverNormalized)
+        assertEquals("صاحب الهاتف من اسم الملف", sent.message?.senderRaw)
+        assertEquals("770250520", sent.message?.receiverRaw)
+        assertEquals("أحمد جهة الاتصال", sent.message?.peerNameRaw)
     }
 
     @Test
