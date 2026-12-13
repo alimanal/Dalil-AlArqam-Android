@@ -482,8 +482,57 @@ jobs:
           adb shell settings put global window_animation_scale 0 || true
           adb shell settings put global transition_animation_scale 0 || true
           adb shell settings put global animator_duration_scale 0 || true
-          gradle --no-daemon --stacktrace connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.example.SqlCipherImportBenchmarkTest,com.example.SqliteSourceSearchEngineCipherTests,com.example.BackupStreamingSafetyTests 2>&1 | tee "$RUNNER_TEMP/sqlcipher-instrumentation.log"
+          # Run the complete androidTest source set; filtering through Gradle's class argument
+          # had selected only the first class in the previous workflow invocation.
+          gradle --no-daemon --stacktrace connectedDebugAndroidTest 2>&1 | tee "$RUNNER_TEMP/sqlcipher-instrumentation.log"
           adb logcat -d -v time | tee -a "$RUNNER_TEMP/sqlcipher-instrumentation.log" >/dev/null
+
+          # Require all critical suites to actually execute; a green Gradle task alone is insufficient
+          # if an argument accidentally narrows the instrumentation selection.
+          python3 - "$RUNNER_TEMP/sqlcipher-instrumentation.log" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          log = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
+          runner_lines = [line for line in log.splitlines() if "I/TestRunner" in line]
+          required_classes = (
+              "SqlCipherImportBenchmarkTest",
+              "SqliteSourceSearchEngineCipherTests",
+              "BackupStreamingSafetyTests",
+          )
+          missing = [
+              name for name in required_classes
+              if not any("started:" in line and f"({name})" in line for line in runner_lines)
+          ]
+          if missing:
+              raise SystemExit(
+                  "Required Android instrumentation suites did not execute: "
+                  + ", ".join(missing)
+              )
+
+          summaries = []
+          for line in runner_lines:
+              match = re.search(
+                  r"run finished:\\s*(\\d+)\\s+tests?,\\s*(\\d+)\\s+failed,\\s*(\\d+)\\s+ignored",
+                  line,
+              )
+              if match:
+                  summaries.append(tuple(map(int, match.groups())))
+          if not summaries:
+              raise SystemExit("AndroidJUnitRunner completion summary is missing from logcat.")
+          tests, failures, ignored = summaries[-1]
+          if tests < 7:
+              raise SystemExit(f"Expected at least 7 instrumentation tests, but runner reported {tests}.")
+          if failures or ignored:
+              raise SystemExit(
+                  f"Instrumentation tests are not clean: tests={tests}, failures={failures}, ignored={ignored}"
+              )
+          print(
+              "Verified SQLCipher instrumentation suites: "
+              f"{', '.join(required_classes)}; tests={tests}, failures=0, ignored=0."
+          )
+          PY
           echo "SQLCipher external-source instrumentation tests completed successfully."
 
 
