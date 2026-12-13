@@ -20,6 +20,7 @@ data class SmsSheetImportMapping(
     val directionColumn: Int? = null,
     val peerNameColumn: Int? = null,
     val ownerPhone: String? = null,
+    val ownerName: String? = null,
     val hasHeaderRow: Boolean = false,
     val headerRowNumber: Long = 1L,
     val receivedTimestampColumn: Int? = null,
@@ -36,6 +37,7 @@ data class SmsSheetImportMapping(
         directionColumn = directionColumn,
         peerNameColumn = peerNameColumn,
         ownerPhone = ownerPhone,
+        ownerName = ownerName,
         receivedTimestampColumn = receivedTimestampColumn,
         sentTimestampColumn = sentTimestampColumn,
         ownerPhoneRequired = ownerPhoneRequired

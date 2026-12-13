@@ -49,9 +49,44 @@ class SmsAssociationSearchScreenUiTests {
                 )
             }
         }
-        composeRule.onNodeWithText("البحث عن ارتباطات الرقم").assertIsDisplayed()
+        composeRule.onNodeWithText("البحث عن ارتباطات الرسائل").assertIsDisplayed()
         composeRule.onNodeWithText("تفريغات عام 2020 / رسائل محمد أحمد محسن.xlsx").assertIsDisplayed()
         composeRule.onNodeWithText("محمد أحمد محسن").assertIsDisplayed()
+    }
+
+    @Test
+    fun nameOnlyArchiveAssociationShowsOwnerAndCanBeFoundByName() {
+        val association = SmsArchiveAssociation(
+            archiveId = 31L,
+            archiveName = "حسين حسن",
+            sourceFileId = 80L,
+            sourceFileName = "SMS_2020_11.xlsx",
+            peerPhone = "+967770250520",
+            lastTimestamp = 1_700_000_000_000L,
+            messageCount = 6L,
+            lastMessageBody = "رسالة محفوظة",
+            peerName = "أحمد جهة الاتصال",
+            ownerName = "حسين حسن"
+        )
+        composeRule.setContent {
+            DaleelTheme {
+                SmsAssociationSearchScreen(
+                    state = SmsArchiveUiState(
+                        associationQuery = "حسين حسن",
+                        associations = listOf(association)
+                    ),
+                    onSearch = {},
+                    onOpenConversation = {},
+                    onCloseConversation = {},
+                    onLoadMoreMessages = {},
+                    onBack = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("رقم الهاتف أو اسم صاحب الهاتف").assertIsDisplayed()
+        composeRule.onNodeWithText("صاحب التفريغ: حسين حسن").assertIsDisplayed()
+        composeRule.onNodeWithText("+967770250520").assertIsDisplayed()
     }
 
     @Test

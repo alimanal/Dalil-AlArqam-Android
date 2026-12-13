@@ -28,6 +28,38 @@ class SmsArchiveFilenameParserTests {
     }
 
     @Test
+    fun keepsValidPhoneInAutomaticFilenameButDoesNotInventName() {
+        val result = SmsArchiveFilenameParser.parse("SMS_2020_771234567.xlsx")
+        assertEquals("+967771234567", result.ownerPhone)
+        assertNull(result.ownerName)
+    }
+
+    @Test
+    fun treatsCommonSmsBackupAndMessagesExportNamesAsAutomaticLabels() {
+        val smsBackup = SmsArchiveFilenameParser.parse("SMS Backup 2020.xlsx")
+        assertNull(smsBackup.ownerName)
+        assertNull(smsBackup.ownerPhone)
+
+        val messagesExport = SmsArchiveFilenameParser.parse("messages_export_2020.xlsx")
+        assertNull(messagesExport.ownerName)
+        assertNull(messagesExport.ownerPhone)
+    }
+
+    @Test
+    fun usesOriginalFilenameAsFallbackDisplayName() {
+        assertEquals(
+            "SMS_٢٤-نوفمبر-٢٠٢١-١٢_٣٤",
+            SmsArchiveFilenameParser.fallbackDisplayName("SMS_٢٤-نوفمبر-٢٠٢١-١٢_٣٤.xlsx")
+        )
+        assertEquals("تفريغ رسائل SMS", SmsArchiveFilenameParser.fallbackDisplayName(".xlsx"))
+    }
+
+    @Test
+    fun supportsNameOnlyArchiveDisplayName() {
+        assertEquals("حسين حسن", SmsArchiveFilenameParser.archiveDisplayName("حسين حسن", null))
+    }
+
+    @Test
     fun acceptsArabicDigitsInOwnerPhone() {
         val result = SmsArchiveFilenameParser.parse("حسين حسن ٧٧١٢٣٤٥٦٧.xlsx")
         assertEquals("حسين حسن", result.ownerName)

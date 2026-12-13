@@ -1,6 +1,7 @@
 package com.example.security
 
 import android.content.Context
+import androidx.work.WorkInfo
 import java.util.UUID
 
 data class BackupExportDiagnostic(
@@ -8,6 +9,31 @@ data class BackupExportDiagnostic(
     val done: Long, val total: Long, val error: String?,
     val errorClass: String?, val updatedAt: Long
 )
+
+internal fun describeBackupWorkStopReason(stopReason: Int): String = when (stopReason) {
+    WorkInfo.STOP_REASON_NOT_STOPPED ->
+        "رمز -256 يعني أن WorkManager لا يسجل إيقاف العامل؛ وليس سبباً لفشل التصدير."
+    WorkInfo.STOP_REASON_UNKNOWN ->
+        "WorkManager لا يعرف سبب الإيقاف؛ راجع سجل العامل المرتبط بمعرّف المهمة."
+    else -> "رمز إيقاف Android/WorkManager: $stopReason"
+}
+
+internal fun describeFatalBackupWorkerError(
+    error: VirtualMachineError,
+    heapUsedBytes: Long,
+    heapMaxBytes: Long
+): String {
+    val reason = if (error is OutOfMemoryError) {
+        "نفدت ذاكرة التطبيق أثناء تصدير النسخة الاحتياطية (OutOfMemoryError)."
+    } else {
+        "حدث خطأ حرج في آلة تشغيل التطبيق أثناء تصدير النسخة الاحتياطية."
+    }
+    if (heapMaxBytes <= 0L) return reason
+    val mebibyte = 1024L * 1024L
+    val used = (heapUsedBytes.coerceAtLeast(0L) / mebibyte)
+    val maximum = heapMaxBytes / mebibyte
+    return "$reason آخر قياس لذاكرة Java: $used من $maximum ميغابايت."
+}
 
 /** Durable, non-secret journal. WorkManager progress alone can be lost on abrupt OS stops. */
 class BackupExportDiagnostics(context: Context) {

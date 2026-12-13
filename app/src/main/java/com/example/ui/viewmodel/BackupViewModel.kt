@@ -14,6 +14,7 @@ import com.example.security.BackupManifest
 import com.example.security.BackupPreviewResult
 import com.example.security.BackupExportSecretStore
 import com.example.security.BackupExportDiagnostics
+import com.example.security.describeBackupWorkStopReason
 import com.example.security.BackupExportWorker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -183,15 +184,25 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                         info.javaClass.getMethod("getStopReason").invoke(info) as? Int
                     }.getOrNull()
                     val diagnostic = buildString {
-                        if (!workerError.isNullOrBlank()) append(workerError)
-                        else append("لم يُرجع عامل النسخ سبب خطأ تفصيلياً.")
+                        when {
+                            !workerError.isNullOrBlank() -> append(workerError)
+                            savedDiagnostic?.state == "RUNNING" || savedDiagnostic?.state == "RETRY_PENDING" ->
+                                append("انتهى عامل النسخ بحالة FAILED قبل حفظ نتيجة الفشل التفصيلية. بقي سجل التشخيص في حالة ")
+                                    .append(savedDiagnostic?.state).append("؛ قد يكون العامل قد تعطل خارج مسار معالجة الاستثناء.")
+                            else -> append("فشل تصدير النسخة، لكن لم تتوفر رسالة خطأ محفوظة من العامل.")
+                        }
                         append("\nعدد المحاولات: ").append(info.runAttemptCount)
                         append("\nمرحلة التنفيذ الأخيرة: ").append(lastStage)
                         if (total > 0L) append("\nآخر تقدم محفوظ: ").append(done).append(" من ").append(total)
                         if (errorClass != null) append("\nنوع الخطأ: ").append(errorClass)
+                        savedDiagnostic?.state?.let { append("\nحالة سجل التشخيص: ").append(it) }
+                        append("\nمعرّف مهمة النسخ: ").append(info.id)
                         append("\nحالة المهمة: ").append(info.state)
-                        append("\nرمز إيقاف النظام: ").append(stopReason?.toString() ?: "غير متاح")
-                        append("\nإذا كان رمز الإيقاف غير صفري، فهذا يدل على سبب إيقاف من Android/WorkManager؛ وإذا كان صفراً أو غير متاح فسنحتاج سجل العامل لتحديد السبب.")
+                        if (stopReason == null) {
+                            append("\nتعذر الحصول على رمز الإيقاف من إصدار WorkManager الحالي.")
+                        } else {
+                            append("\n").append(describeBackupWorkStopReason(stopReason))
+                        }
                     }
                     _uiState.value = current.copy(
                         isWorking = false,

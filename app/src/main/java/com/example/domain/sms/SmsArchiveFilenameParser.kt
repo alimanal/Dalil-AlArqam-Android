@@ -14,23 +14,43 @@ object SmsArchiveFilenameParser {
         val stem = fileName.substringAfterLast('/').substringAfterLast('\\')
             .replace(Regex("\\.(xlsx|xlsm|xls|csv)$", RegexOption.IGNORE_CASE), "")
             .trim()
-        if (stem.isBlank() || stem.startsWith("SMS_", ignoreCase = true)) {
+        if (stem.isBlank()) {
             return SmsArchiveOwnerSuggestion(null, null)
         }
         val match = phoneCandidate.find(stem)
         val parsed = match?.value?.trim()?.let { PhoneNormalizer.normalize(it, "YE") }
         val phone = parsed?.normalizedPhone?.takeIf { parsed.isValid && it.isNotBlank() }
+        val automaticNameToken = stem.lowercase()
+            .filter(Char::isLetterOrDigit)
+        val isAutomaticName = listOf(
+            "sms",
+            "messagesbackup",
+            "messagesexport",
+            "messagedump",
+            "exportedsms"
+        ).any(automaticNameToken::startsWith)
         val name = (if (match != null) stem.removeRange(match.range) else stem)
             .replace(Regex("""[ _-]+"""), " ")
             .trim()
-            .takeIf { candidate -> candidate.any(Char::isLetter) }
+            .takeIf { candidate -> !isAutomaticName && candidate.any(Char::isLetter) }
         return SmsArchiveOwnerSuggestion(name, phone)
     }
 
-    fun archiveDisplayName(ownerName: String?, ownerPhone: String): String {
+    fun fallbackDisplayName(fileName: String): String {
+        val stem = fileName.substringAfterLast('/').substringAfterLast('\\')
+            .replace(Regex("\\.(xlsx|xlsm|xls|csv)$", RegexOption.IGNORE_CASE), "")
+            .trim()
+        return stem.ifBlank { "تفريغ رسائل SMS" }
+    }
+
+    fun archiveDisplayName(ownerName: String?, ownerPhone: String?): String {
         val name = ownerName?.trim().orEmpty()
-        val phone = ownerPhone.trim()
-        require(phone.isNotEmpty()) { "رقم الهاتف مطلوب لإنشاء أرشيف مستقل." }
-        return if (name.isNotEmpty()) "$name — $phone" else phone
+        val phone = ownerPhone?.trim().orEmpty()
+        return when {
+            name.isNotEmpty() && phone.isNotEmpty() -> "$name — $phone"
+            name.isNotEmpty() -> name
+            phone.isNotEmpty() -> phone
+            else -> "أرشيف هاتف"
+        }
     }
 }
