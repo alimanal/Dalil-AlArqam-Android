@@ -39,7 +39,8 @@ data class SmsArchiveAssociation(
     val lastTimestamp: Long,
     val messageCount: Long,
     val lastMessageBody: String,
-    val peerName: String?
+    val peerName: String?,
+    val ownerName: String? = null
 )
 
 data class SmsMessageSearchHit(
@@ -195,7 +196,8 @@ interface SmsArchiveDao {
                   AND latest.sourceFileId = m.sourceFileId
                   AND latest.peerPhone = m.peerPhone
                   AND latest.peerNameRaw IS NOT NULL AND latest.peerNameRaw != ''
-                ORDER BY latest.timestampMs DESC, latest.id DESC LIMIT 1) AS peerName
+                ORDER BY latest.timestampMs DESC, latest.id DESC LIMIT 1) AS peerName,
+               a.ownerName AS ownerName
         FROM matching m
         INNER JOIN sms_archives a ON a.id = m.archiveId
         INNER JOIN sms_archive_files f ON f.id = m.sourceFileId
@@ -204,6 +206,56 @@ interface SmsArchiveDao {
         ORDER BY lastTimestamp DESC, a.name, f.fileName
     """)
     suspend fun findAssociationsAcrossArchives(lookupPhone: String): List<SmsArchiveAssociation>
+
+    /**
+     * Name-only handset exports retain a blank normalized owner endpoint. Search those
+     * archives by their stored owner name and return the verified contact endpoint.
+     */
+    @Query("""
+        WITH matching AS (
+            SELECT m.archiveId, m.sourceFileId,
+                   CASE
+                       WHEN m.senderNormalized IS NULL OR m.senderNormalized = '' THEN m.receiverNormalized
+                       ELSE m.senderNormalized
+                   END AS peerPhone,
+                   m.timestampMs, m.body, m.peerNameRaw, m.id
+            FROM sms_messages m
+            INNER JOIN sms_archives a ON a.id = m.archiveId
+            WHERE a.ownerPhone IS NULL
+              AND TRIM(COALESCE(a.ownerName, '')) = TRIM(:ownerName) COLLATE NOCASE
+              AND (
+                  ((m.senderNormalized IS NULL OR m.senderNormalized = '') AND m.receiverNormalized IS NOT NULL AND m.receiverNormalized != '')
+                  OR
+                  ((m.receiverNormalized IS NULL OR m.receiverNormalized = '') AND m.senderNormalized IS NOT NULL AND m.senderNormalized != '')
+              )
+        )
+        SELECT m.archiveId AS archiveId,
+               a.name AS archiveName,
+               m.sourceFileId AS sourceFileId,
+               f.fileName AS sourceFileName,
+               m.peerPhone AS peerPhone,
+               MAX(m.timestampMs) AS lastTimestamp,
+               COUNT(*) AS messageCount,
+               (SELECT latest.body FROM matching latest
+                WHERE latest.archiveId = m.archiveId
+                  AND latest.sourceFileId = m.sourceFileId
+                  AND latest.peerPhone = m.peerPhone
+                ORDER BY latest.timestampMs DESC, latest.id DESC LIMIT 1) AS lastMessageBody,
+               (SELECT latest.peerNameRaw FROM matching latest
+                WHERE latest.archiveId = m.archiveId
+                  AND latest.sourceFileId = m.sourceFileId
+                  AND latest.peerPhone = m.peerPhone
+                  AND latest.peerNameRaw IS NOT NULL AND latest.peerNameRaw != ''
+                ORDER BY latest.timestampMs DESC, latest.id DESC LIMIT 1) AS peerName,
+               a.ownerName AS ownerName
+        FROM matching m
+        INNER JOIN sms_archives a ON a.id = m.archiveId
+        INNER JOIN sms_archive_files f ON f.id = m.sourceFileId
+        WHERE m.peerPhone IS NOT NULL AND m.peerPhone != ''
+        GROUP BY m.archiveId, m.sourceFileId, m.peerPhone
+        ORDER BY lastTimestamp DESC, a.name, f.fileName
+    """)
+    suspend fun findNameOnlyAssociationsAcrossArchives(ownerName: String): List<SmsArchiveAssociation>
 
     @Query("""
         SELECT * FROM sms_messages
