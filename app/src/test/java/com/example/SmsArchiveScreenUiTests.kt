@@ -3,6 +3,7 @@ package com.example
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -49,14 +50,13 @@ class SmsArchiveScreenUiTests {
     )
 
     @Test
-    fun ownerCanOpenFolderPickerAndCreateArchiveActions() {
+    fun ownerCanOpenFolderPickerAndCreateCollectionActions() {
         var folderPickerCalls = 0
         composeRule.setContent {
             DaleelTheme {
                 SmsArchiveScreen(
                     state = SmsArchiveUiState(),
                     isOwner = true,
-                    onCreateArchive = {},
                     onPickArchiveFolder = { folderPickerCalls++ },
                     onDeleteArchive = {},
                     onRenameArchive = { _, _ -> },
@@ -81,7 +81,8 @@ class SmsArchiveScreenUiTests {
         }
 
         composeRule.onNodeWithText("اختيار مجلد الهاتف").assertIsDisplayed().performClick()
-        composeRule.onNodeWithText("إنشاء أرشيف هاتف يدوياً").assertIsDisplayed()
+        composeRule.onNodeWithText("إنشاء مسار أرشيف").assertIsDisplayed()
+        composeRule.onNodeWithText("إنشاء أرشيف هاتف يدوياً").assertDoesNotExist()
         assertEquals(1, folderPickerCalls)
     }
 
@@ -371,7 +372,7 @@ class SmsArchiveScreenUiTests {
     }
 
     @Test
-    fun archiveListGroupsHandsetsUnderTheirNamedCollection() {
+    fun archiveCollectionCanBeReopenedAndAcceptAnotherDumpLater() {
         val archive = SmsArchiveOverview(
             id = 21L,
             name = "حسين حسن — +967771234567",
@@ -380,16 +381,17 @@ class SmsArchiveScreenUiTests {
             updatedAt = 2L,
             ownerName = "حسين حسن",
             ownerPhone = "+967771234567",
-            fileCount = 1,
+            fileCount = 2,
             messageCount = 12L,
             collectionName = "تفريغات عام 2020"
         )
+        var pickedCollection: String? = null
+        val state = mutableStateOf(SmsArchiveUiState(archives = listOf(archive)))
         composeRule.setContent {
             DaleelTheme {
                 SmsArchiveScreen(
-                    state = SmsArchiveUiState(archives = listOf(archive)),
+                    state = state.value,
                     isOwner = true,
-                    onCreateArchive = {},
                     onPickArchiveFolder = {},
                     onDeleteArchive = {},
                     onRenameArchive = { _, _ -> },
@@ -408,14 +410,19 @@ class SmsArchiveScreenUiTests {
                     onOpenConversation = {},
                     onLoadMoreMessages = {},
                     onCloseConversation = {},
-                    onBackToArchives = {}
+                    onBackToArchives = { state.value = state.value.copy(selectedCollectionName = null) },
+                    onPickCollectionFiles = { pickedCollection = it },
+                    onSelectCollection = { name -> state.value = state.value.copy(selectedCollectionName = name) }
                 )
             }
         }
-        composeRule.onNodeWithTag("sms_archive_screen").performScrollToNode(hasText("تفريغات عام 2020"))
-        composeRule.onNodeWithText("تفريغات عام 2020").assertIsDisplayed()
-        composeRule.onNodeWithTag("sms_archive_screen").performScrollToNode(hasText("حسين حسن — +967771234567"))
-        composeRule.onNodeWithText("حسين حسن — +967771234567").assertIsDisplayed()
-    }
 
+        composeRule.onNodeWithTag("sms_archive_screen")
+            .performScrollToNode(hasText("تفريغات عام 2020"))
+        composeRule.onNodeWithTag("sms_archive_collection_تفريغات عام 2020").performClick()
+        composeRule.onNodeWithText("حسين حسن — +967771234567").assertIsDisplayed()
+        composeRule.onNodeWithTag("sms_archive_add_dump_to_collection").assertIsDisplayed()
+        composeRule.onNodeWithText("إضافة تفريغ").performClick()
+        assertEquals("تفريغات عام 2020", pickedCollection)
+    }
 }
