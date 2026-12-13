@@ -723,12 +723,6 @@ fun DaleelRootApp(
                                 SmsArchiveScreen(
                                     state = smsState,
                                     isOwner = isOwner,
-                                    onCreateArchive = { name ->
-                                        pendingPinAction = PendingPinAction(
-                                            title = "تأكيد إنشاء أرشيف رسائل",
-                                            subtitle = "أدخل رمز المالك لإنشاء أرشيف هاتف جديد"
-                                        ) { smsVm.createArchive(name) }
-                                    },
                                     onPickArchiveFolder = {
                                         if (isOwner) smsFolderPicker.launch(null)
                                     },
@@ -758,6 +752,7 @@ fun DaleelRootApp(
                                             )
                                         }
                                     },
+                                    onSelectCollection = { collectionName -> smsVm.selectCollection(collectionName) },
                                     onPickExcelFolder = { if (isOwner) smsFolderPicker.launch(null) },
                                     onStartImport = {
                                         pendingPinAction = PendingPinAction(
