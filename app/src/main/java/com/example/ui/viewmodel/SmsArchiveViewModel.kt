@@ -1139,8 +1139,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         val currentState = _state.value
         cleanupPendingPreviews(currentState)
         filesJob?.cancel()
-        val returnToCollection = currentState.selectedArchiveId != null &&
-            !currentState.selectedCollectionName.isNullOrBlank()
+        val returnToCollection = !currentState.selectedCollectionName.isNullOrBlank() &&
+            (currentState.selectedArchiveId != null || currentState.preview != null)
         _state.update {
             it.copy(
                 selectedArchiveId = null,
