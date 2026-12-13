@@ -7,7 +7,7 @@
 - الفرع المرجعي: `fix/backup-export-and-sms-collections`
 - الالتزام المرجعي: `8757c90dca078c9d583baf739c8a58dd63508b98`
 - وحدة التطبيق: `:app`
-- `minSdk=24`, baseline `compileSdk=36 (minor 1)`, `targetSdk=36`; ترقية compile SDK إلى 37 في مرحلة A مع إبقاء target SDK على 36.
+- `minSdk=24`, `compileSdk=36 (minor 1)`, `targetSdk=36`.
 - Java source/target 11، وCI على JDK 17.
 - التطبيق يستخدم Jetpack Compose وMaterial 3 بالفعل؛ حزمة `androidx.compose.material.icons` مستخدمة للأيقونات ولا تعني أن الشاشات تستخدم Material 2.
 - اتجاه التصميم المعتمد: RTL، IBM Plex Sans Arabic، `dynamicColor=false`، primary `#0E6B5E`، gold `#C9A227`، background `#F7F9F8`.
@@ -49,8 +49,7 @@
 - Kotlin 2.5.0
 - KSP 2.3.15
 - Gradle 9.9.4
-- Compose BOM 2026.12.00
-- Android compile SDK 37 (needed by Material 3 1.5.0; target SDK stays 36)
+- Compose BOM 2026.06.01 (Compose 1.11.4 / Material 3 1.4.0؛ المجموعة الأحدث المتوافقة مع compileSdk 36)
 - تحديث Gradle wrapper scripts وJAR إلى النسخة الرسمية 9.9.4.
 - تثبيت SHA-256 لتوزيعة Gradle الثنائية: `b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b`.
 
@@ -58,7 +57,7 @@
 
 لا نحدّث إصدارات Compose الفردية يدوياً؛ BOM هو مصدر تنسيق إصدارات UI/Foundation/Runtime/Material 3، لتجنّب خلط نسخ غير متوافقة.
 
-**بوابة Android API:** Material 3 1.5.0 يطلب compileSdk 37. AGP 9.4 يدعم API 37، ولذلك نرفع compileSdk إلى 37 فقط ونثبت targetSdk=36 في هذه المرحلة. إعدادات CI تثبت platform 37، وتظل محاكاة SQLCipher الأساسية على API 36 حتى تمر مرحلة البناء؛ بعدها نضيف تشغيل API 37 منفصلاً. لا نرفع targetSdk إلى 37 قبل اختبار تغييرات Android 17 الخاصة بالتطبيق والشاشات الكبيرة والإشعارات.
+**بوابة Android API:** BOM 2026.12.00 / Compose 1.13 / Material 3 1.5.0 يتطلب compileSdk 37. Android 17 SDK ما زال Preview ولا توفره قناة SDK المستقرة التي يعتمد عليها CI؛ لذلك لا نربط التطبيق الإنتاجي حالياً بمنصة Preview. نثبت BOM 2026.06.01 (Compose 1.11.4 / Material 3 1.4.0) مع compileSdk 36.1 وtargetSdk 36. عند استقرار Android 17 وتوفر المنصة في قناة CI المستقرة، نحدث compileSdk إلى 37 في دفعة مستقلة، ثم ندرس targetSdk 37 بعد اختبارات تغيير السلوك.
 
 ## 5. الدفعة B — AndroidX والواجهة
 بعد نجاح A:
