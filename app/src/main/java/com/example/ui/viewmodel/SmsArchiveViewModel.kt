@@ -679,7 +679,6 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         val included = preview.sheets.filter { it.include }
-        val needsHandsetIdentity = included.any { it.peerPhoneColumn != null || it.requiresOwnerPhone }
         val ownerNormalized = PhoneNormalizer.normalize(preview.ownerPhone.orEmpty(), "YE")
         val existingOwnerNormalized = if (collectionName == null) PhoneNormalizer.normalize(current.archiveOwnerPhone, "YE") else null
         if (existingOwnerNormalized?.isValid == true && ownerNormalized.isValid &&
