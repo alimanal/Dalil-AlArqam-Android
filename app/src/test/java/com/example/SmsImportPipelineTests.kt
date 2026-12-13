@@ -233,6 +233,9 @@ class SmsImportPipelineTests {
         assertEquals(3, detected.mapping?.bodyColumn)
         assertEquals(4, detected.mapping?.dateColumn)
         assertEquals(5, detected.mapping?.directionColumn)
+        assertEquals(1, detected.mapping?.peerNameColumn)
+        assertNull(detected.mapping?.senderColumn)
+        assertNull(detected.mapping?.receiverColumn)
     }
 
     @Test
