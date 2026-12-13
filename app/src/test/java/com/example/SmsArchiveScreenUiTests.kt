@@ -93,7 +93,6 @@ class SmsArchiveScreenUiTests {
                 SmsArchiveScreen(
                     state = SmsArchiveUiState(),
                     isOwner = false,
-                    onCreateArchive = {},
                     onPickArchiveFolder = {},
                     onDeleteArchive = {},
                     onRenameArchive = { _, _ -> },
@@ -132,7 +131,6 @@ class SmsArchiveScreenUiTests {
                 SmsArchiveScreen(
                     state = SmsArchiveUiState(),
                     isOwner = true,
-                    onCreateArchive = {},
                     onPickArchiveFolder = {},
                     onDeleteArchive = {},
                     onRenameArchive = { _, _ -> },
@@ -169,7 +167,6 @@ class SmsArchiveScreenUiTests {
                 SmsArchiveScreen(
                     state = screenState.value,
                     isOwner = true,
-                    onCreateArchive = {},
                     onPickArchiveFolder = {},
                     onDeleteArchive = {},
                     onRenameArchive = { _, _ -> },
@@ -224,7 +221,6 @@ class SmsArchiveScreenUiTests {
                         messageSearchResults = listOf(sampleTextSearchHit())
                     ),
                     isOwner = true,
-                    onCreateArchive = {},
                     onPickArchiveFolder = {},
                     onDeleteArchive = {},
                     onRenameArchive = { _, _ -> },
@@ -263,7 +259,6 @@ class SmsArchiveScreenUiTests {
                 SmsArchiveScreen(
                     state = SmsArchiveUiState(selectedMessageSearchHit = sampleTextSearchHit()),
                     isOwner = false,
-                    onCreateArchive = {},
                     onPickArchiveFolder = {},
                     onDeleteArchive = {},
                     onRenameArchive = { _, _ -> },
@@ -305,7 +300,6 @@ class SmsArchiveScreenUiTests {
                         importStage = "جاري حفظ رسائل Excel..."
                     ),
                     isOwner = true,
-                    onCreateArchive = {},
                     onPickArchiveFolder = {},
                     onDeleteArchive = {},
                     onRenameArchive = { _, _ -> },
@@ -341,7 +335,6 @@ class SmsArchiveScreenUiTests {
                 SmsArchiveScreen(
                     state = SmsArchiveUiState(),
                     isOwner = true,
-                    onCreateArchive = {},
                     onPickArchiveFolder = {},
                     onDeleteArchive = {},
                     onRenameArchive = { _, _ -> },
