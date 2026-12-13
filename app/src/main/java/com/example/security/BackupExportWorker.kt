@@ -90,11 +90,25 @@ class BackupExportWorker(
         var lastProgressPersistedAt = 0L
         var lastPersistedStage = ""
 
-        recordDiagnosticSafely(diagnostics, "RUNNING", "بدأ عامل النسخ الاحتياطي؛ تجهيز الخدمة الأمامية")
+        // Keep the last failed-attempt details until this attempt succeeds or records
+        // a newer failure. A process crash during retry must not erase the useful cause.
+        val previousDiagnostic = diagnostics.read(id)
+        val retainedError = previousDiagnostic?.error
+        val retainedErrorClass = previousDiagnostic?.errorClass
+        val retainedDone = previousDiagnostic?.done ?: 0L
+        val retainedTotal = previousDiagnostic?.total ?: 0L
+
+        recordDiagnosticSafely(
+            diagnostics, "RUNNING", "بدأ عامل النسخ الاحتياطي؛ تجهيز الخدمة الأمامية",
+            retainedDone, retainedTotal, retainedError, retainedErrorClass
+        )
         return try {
             setForeground(getForegroundInfo())
             val preparingStage = "جاري تجهيز النسخة الاحتياطية المشفرة..."
-            recordDiagnosticSafely(diagnostics, "RUNNING", preparingStage)
+            recordDiagnosticSafely(
+                diagnostics, "RUNNING", preparingStage,
+                retainedDone, retainedTotal, retainedError, retainedErrorClass
+            )
             setProgress(workDataOf(KEY_STAGE to preparingStage))
             val credentials = secretStore.read(secretId)
 
@@ -111,7 +125,10 @@ class BackupExportWorker(
                     if (shouldPersist) {
                         val data = workDataOf(KEY_PROGRESS_DONE to done, KEY_PROGRESS_TOTAL to total, KEY_STAGE to progressStage)
                         runCatching { setProgressAsync(data) }
-                        recordDiagnosticSafely(diagnostics, "RUNNING", progressStage, done, total)
+                        recordDiagnosticSafely(
+                            diagnostics, "RUNNING", progressStage, done, total,
+                            retainedError, retainedErrorClass
+                        )
                         lastProgressPersistedAt = now
                         lastPersistedStage = progressStage
                     }
