@@ -501,6 +501,7 @@ jobs:
               "SqliteSourceSearchEngineCipherTests",
               "BackupStreamingSafetyTests",
               "RoomSqlCipherMigrationTests",
+              "SqlCipherLegacyFixtureGeneratorTest",
           )
           missing = [
               name for name in required_classes
@@ -523,8 +524,8 @@ jobs:
           if not summaries:
               raise SystemExit("AndroidJUnitRunner completion summary is missing from logcat.")
           tests, failures, ignored = summaries[-1]
-          if tests < 8:
-              raise SystemExit(f"Expected at least 8 instrumentation tests, but runner reported {tests}.")
+          if tests < 10:
+              raise SystemExit(f"Expected at least 10 instrumentation tests, but runner reported {tests}.")
           if failures or ignored:
               raise SystemExit(
                   f"Instrumentation tests are not clean: tests={tests}, failures={failures}, ignored={ignored}"
@@ -535,6 +536,10 @@ jobs:
           )
           PY
           echo "SQLCipher external-source instrumentation tests completed successfully."
+          legacy_fixture="$RUNNER_TEMP/sqlcipher-4.6.1-room22-legacy-fixture.db"
+          adb exec-out run-as com.aistudio.daleel.alarqam cat files/sqlcipher-4.6.1-room22-legacy-fixture.db > "$legacy_fixture"
+          test -s "$legacy_fixture"
+          echo "Extracted SQLCipher 4.6.1 encrypted Room fixture ($(stat -c '%s bytes' "$legacy_fixture"))."
 
 
       - name: Upload SQLCipher emulator diagnostics
@@ -545,6 +550,7 @@ jobs:
           path: |
             ${{ runner.temp }}/daleel-emulator.log
             ${{ runner.temp }}/sqlcipher-instrumentation.log
+            ${{ runner.temp }}/sqlcipher-4.6.1-room22-legacy-fixture.db
           if-no-files-found: ignore
           retention-days: 7
 
