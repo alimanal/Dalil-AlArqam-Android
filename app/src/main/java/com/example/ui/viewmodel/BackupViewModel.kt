@@ -14,6 +14,7 @@ import com.example.security.BackupManifest
 import com.example.security.BackupPreviewResult
 import com.example.security.BackupExportSecretStore
 import com.example.security.BackupExportDiagnostics
+import com.example.security.describeBackupWorkStopReason
 import com.example.security.BackupExportWorker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -197,15 +198,10 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                         savedDiagnostic?.state?.let { append("\nحالة سجل التشخيص: ").append(it) }
                         append("\nمعرّف مهمة النسخ: ").append(info.id)
                         append("\nحالة المهمة: ").append(info.state)
-                        when (stopReason) {
-                            WorkInfo.STOP_REASON_NOT_STOPPED -> append(
-                                "\nرمز الإيقاف -256 يعني أن WorkManager لا يسجل إيقاف العامل؛ وليس سبباً لفشل التصدير."
-                            )
-                            WorkInfo.STOP_REASON_UNKNOWN -> append(
-                                "\nWorkManager لا يعرف سبب الإيقاف؛ راجع سجل العامل المرتبط بمعرّف المهمة أعلاه."
-                            )
-                            null -> append("\nتعذر الحصول على رمز الإيقاف من إصدار WorkManager الحالي.")
-                            else -> append("\nرمز إيقاف Android/WorkManager: ").append(stopReason)
+                        if (stopReason == null) {
+                            append("\nتعذر الحصول على رمز الإيقاف من إصدار WorkManager الحالي.")
+                        } else {
+                            append("\n").append(describeBackupWorkStopReason(stopReason))
                         }
                     }
                     _uiState.value = current.copy(
