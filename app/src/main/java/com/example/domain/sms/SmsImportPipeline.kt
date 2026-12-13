@@ -116,7 +116,6 @@ object SmsImportPipeline {
             // Preserve service IDs until the filter has had a chance to exclude carrier messages.
             var resolvedSender = resolveEndpoint(senderCell)
             var resolvedReceiver = resolveEndpoint(receiverCell)
-            val owner = PhoneNormalizer.normalize(ownerRaw, "YE")
             val direction = mapping.directionColumn?.let { directionKind(cell(it)) }
             if (ownerHasVerifiedPhone) {
                 // When owner number is known, retain the existing endpoint resolution rules.
