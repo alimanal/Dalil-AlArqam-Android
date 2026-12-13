@@ -3,7 +3,6 @@ package com.example
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -82,7 +81,7 @@ class SmsArchiveScreenUiTests {
 
         composeRule.onNodeWithText("اختيار مجلد الهاتف").assertIsDisplayed().performClick()
         composeRule.onNodeWithText("إنشاء مسار أرشيف").assertIsDisplayed()
-        composeRule.onNodeWithText("إنشاء أرشيف هاتف يدوياً").assertDoesNotExist()
+        composeRule.onAllNodesWithText("إنشاء أرشيف هاتف يدوياً").assertCountEquals(0)
         assertEquals(1, folderPickerCalls)
     }
 
