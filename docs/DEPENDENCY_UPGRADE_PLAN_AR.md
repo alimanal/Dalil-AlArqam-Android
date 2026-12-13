@@ -61,10 +61,12 @@
 
 ## 5. الدفعة B — AndroidX والواجهة
 بعد نجاح A:
-- Lifecycle Runtime/Compose/ViewModel إلى 2.11.1.
+- Lifecycle Runtime/Compose/ViewModel إلى 2.10.0، وهو خط التوافق المختار مع compileSdk 36.1.
 - Activity Compose إلى 1.13.0.
-- Navigation Compose إلى 2.10.2 (البقاء على 2.x؛ لا قفز إلى Navigation 3).
-- Core KTX إلى 1.19.1 وDataStore Preferences إلى 1.2.1.
+- Navigation Compose إلى 2.9.8 (البقاء على 2.x؛ لا قفز إلى Navigation 3).
+- Core KTX إلى 1.18.0، وDataStore Preferences إلى 1.2.1.
+- **سبب التثبيت على هذه الإصدارات:** فشل التجربة الأولى للدفعة B في CI #1367 عند `:app:checkDebugAarMetadata`: أظهرت خمسة AARs متطلبات compileSdk 37 (Navigation Compose 2.10.2، Core/Core KTX 1.19.1، Lifecycle ViewModel Compose وRuntime Compose 2.11.1)، بينما المشروع يبني على API 36.1. لا نتجاوز فحص AAR ولا نرفع المنصة إلى Preview. نثبت مؤقتاً آخر خطوط الإصدارات التي لا تفرض API 37، ثم نعيد CI كاملاً.
+- Activity Compose 1.13.0 وDataStore 1.2.1 لم يظهرا ضمن أخطاء AAR metadata في هذا الفشل، لذلك نحتفظ بترقيتهما.
 - نراجع APIs المتغيرة مع اختبارات دورة الحياة والتنقل والعودة من الخلفية.
 - مراجعة تغييرات APIs ونتائج البناء قبل اعتماد كل مجموعة.
 هذه الدفعة لا تغيّر ألوان أو تخطيط الشاشات؛ هدفها تحديث APIs والبنية الداعمة فقط.
