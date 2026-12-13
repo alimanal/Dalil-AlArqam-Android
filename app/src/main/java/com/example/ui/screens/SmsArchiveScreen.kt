@@ -68,12 +68,11 @@ fun SmsArchiveScreen(
     onOpenMessageSearchConversation: (SmsMessageSearchHit) -> Unit = {},
     onLoadMoreMessageSearchMessages: () -> Unit = {},
     onCloseMessageSearchConversation: () -> Unit = {},
-    onPickCollectionFiles: (String) -> Unit = {}
+    onPickCollectionFiles: (String) -> Unit = {},
+    onSelectCollection: (String) -> Unit = {}
 ) {
-    var showCreateDialog by remember { mutableStateOf(false) }
     var showCreateCollectionDialog by remember { mutableStateOf(false) }
     var collectionName by remember { mutableStateOf("") }
-    var archiveName by remember { mutableStateOf("") }
     var renameArchiveId by remember { mutableStateOf<Long?>(null) }
     var renameArchiveName by remember { mutableStateOf("") }
 
@@ -94,29 +93,36 @@ fun SmsArchiveScreen(
                         modifier = Modifier.testTag("sms_archive_header")
                     )
                     if (isOwner && state.selectedArchiveId == null) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Button(
-                                onClick = onPickArchiveFolder,
-                                modifier = Modifier.fillMaxWidth().testTag("sms_archive_folder_button")
-                            ) {
-                                Text("اختيار مجلد الهاتف")
-                            }
+                        if (!state.selectedCollectionName.isNullOrBlank()) {
                             OutlinedButton(
-                                onClick = { showCreateCollectionDialog = true },
-                                modifier = Modifier.fillMaxWidth().testTag("sms_archive_batch_button")
+                                onClick = { onPickCollectionFiles(state.selectedCollectionName) },
+                                enabled = !state.isImporting && !state.isInspectingFile,
+                                modifier = Modifier.fillMaxWidth().testTag("sms_archive_add_dump_to_collection")
                             ) {
                                 Icon(Icons.Filled.UploadFile, contentDescription = null)
                                 Spacer(Modifier.width(8.dp))
-                                Text("إنشاء مسار واستيراد عدة تفريغات")
+                                Text("إضافة تفريغ")
                             }
-                            TextButton(
-                                onClick = { showCreateDialog = true },
-                                modifier = Modifier.fillMaxWidth().testTag("sms_archive_create_button")
+                        } else {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Text("إنشاء أرشيف هاتف يدوياً")
+                                Button(
+                                    onClick = onPickArchiveFolder,
+                                    modifier = Modifier.fillMaxWidth().testTag("sms_archive_folder_button")
+                                ) {
+                                    Text("اختيار مجلد الهاتف")
+                                }
+                                OutlinedButton(
+                                    onClick = { showCreateCollectionDialog = true },
+                                    enabled = !state.isImporting && !state.isInspectingFile,
+                                    modifier = Modifier.fillMaxWidth().testTag("sms_archive_batch_button")
+                                ) {
+                                    Icon(Icons.Filled.UploadFile, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("إنشاء مسار أرشيف")
+                                }
                             }
                         }
                     }
@@ -182,20 +188,68 @@ fun SmsArchiveScreen(
                     }
                 }
             } else if (state.selectedArchiveId == null && state.preview == null) {
-                if (isOwner) {
-                    item(key = "sms_archive_text_search_item") {
-                        OutlinedTextField(
-                            value = state.messageSearchQuery,
-                            onValueChange = onSearchMessagesAcrossArchives,
-                            modifier = Modifier.fillMaxWidth().testTag("sms_archive_text_search"),
-                            label = { Text("بحث في جميع أرشيفات الرسائل") },
-                            placeholder = { Text("ابحث عن نص أو جملة في محتوى الرسائل") },
-                            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                            singleLine = true
+                if (!state.selectedCollectionName.isNullOrBlank()) {
+                    item(key = "sms_archive_collection_detail_header") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(onClick = onBackToArchives) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "العودة إلى المسارات")
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(state.selectedCollectionName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "مجلد دائم؛ يمكنك إضافة ملفات تفريغ أخرى الآن أو لاحقاً.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    if (isOwner) {
+                        item(key = "sms_archive_collection_add_dump") {
+                            OutlinedButton(
+                                onClick = { onPickCollectionFiles(state.selectedCollectionName) },
+                                enabled = !state.isImporting && !state.isInspectingFile,
+                                modifier = Modifier.fillMaxWidth().testTag("sms_archive_add_dump_to_collection")
+                            ) {
+                                Icon(Icons.Filled.UploadFile, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("إضافة تفريغ")
+                            }
+                        }
+                    }
+                    val groupArchives = state.archives.filter {
+                        it.collectionName?.trim() == state.selectedCollectionName.trim()
+                    }
+                    item(key = "sms_archive_collection_handsets_header") {
+                        SectionHeading(
+                            "أرشيفات الهواتف في هذا المسار",
+                            "${groupArchives.size} هاتف • كل ملف ورسائله محفوظة بصورة مستقلة."
                         )
                     }
-                }
-                if (isOwner && state.messageSearchQuery.trim().length >= 2) {
+                    if (groupArchives.isEmpty()) {
+                        item {
+                            EmptyArchiveCard(
+                                "لا توجد تفريغات في هذا المسار بعد",
+                                "أضف ملفاً أو عدة ملفات؛ سيُنشأ أرشيف هاتف لكل هوية يتم التعرف عليها."
+                            )
+                        }
+                    } else {
+                        items(groupArchives, key = { it.id }) { archive ->
+                            ArchiveCard(
+                                archive, isOwner,
+                                { onSelectArchive(archive.id) },
+                                { onDeleteArchive(archive.id) },
+                                {
+                                    renameArchiveId = archive.id
+                                    renameArchiveName = archive.name
+                                }
+                            )
+                        }
+                    }
+                } else if (isOwner && state.messageSearchQuery.trim().length >= 2) {
                     item(key = "sms_archive_text_search_results_header") {
                         SectionHeading(
                             "نتائج البحث في الرسائل",
@@ -215,29 +269,73 @@ fun SmsArchiveScreen(
                         SmsMessageSearchResultCard(hit) { onOpenMessageSearchConversation(hit) }
                     }
                 } else {
-                    item { SectionHeading("أرشيفات الهواتف", "كل أرشيف مستقل ولا تُدمج رسائله مع أرشيف آخر.") }
-                    if (state.archives.isEmpty()) {
-                        item {
-                            EmptyArchiveCard(
-                                "لا توجد أرشيفات بعد",
-                                if (isOwner) "أنشئ أرشيفاً باسم الهاتف ثم أضف ملفات Excel الخاصة به." else "لم يشارك المالك أي أرشيف رسائل بعد."
+                    if (isOwner) {
+                        item(key = "sms_archive_text_search_item") {
+                            OutlinedTextField(
+                                value = state.messageSearchQuery,
+                                onValueChange = onSearchMessagesAcrossArchives,
+                                modifier = Modifier.fillMaxWidth().testTag("sms_archive_text_search"),
+                                label = { Text("بحث في جميع أرشيفات الرسائل") },
+                                placeholder = { Text("ابحث عن نص أو جملة في محتوى الرسائل") },
+                                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                                singleLine = true
                             )
                         }
                     }
-                    val archiveGroups = state.archives.groupBy { it.collectionName?.trim().orEmpty() }
-                    archiveGroups.forEach { (groupName, groupArchives) ->
-                        item(key = "sms_archive_group_header_$groupName") {
-                            SectionHeading(
-                                groupName.ifBlank { "أرشيفات مستقلة" },
-                                if (groupName.isBlank()) "أرشيفات لم تُربط بمسار جماعي."
-                                else "${groupArchives.size} أرشيف هاتف ضمن هذا المسار. كل هاتف يحتفظ بملفاته ورسائله مستقلة."
+                    item { SectionHeading("مسارات وأرشيفات SMS", "افتح المسار لإضافة تفريغات أخرى إلى المجموعة نفسها.") }
+                    val namedGroups = state.archives
+                        .filter { !it.collectionName.isNullOrBlank() }
+                        .groupBy { it.collectionName!!.trim() }
+                        .toList()
+                        .sortedByDescending { (_, group) -> group.maxOfOrNull { it.updatedAt } ?: 0L }
+                    if (namedGroups.isEmpty() && state.archives.isEmpty()) {
+                        item {
+                            EmptyArchiveCard(
+                                "لا توجد أرشيفات بعد",
+                                if (isOwner) "أنشئ مساراً مثل «تفريغات عام 2020» ثم أضف ملفات التفريغ إليه." else "لم يشارك المالك أي أرشيف رسائل بعد."
                             )
                         }
-                        items(groupArchives, key = { it.id }) { archive ->
-                            ArchiveCard(archive, isOwner, { onSelectArchive(archive.id) }, { onDeleteArchive(archive.id) }, {
-                                renameArchiveId = archive.id
-                                renameArchiveName = archive.name
-                            })
+                    }
+                    items(namedGroups, key = { "sms_collection_${it.first}" }) { (groupName, groupArchives) ->
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelectCollection(groupName) }
+                                .testTag("sms_archive_collection_${groupName}"),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(Icons.Filled.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(groupName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        "${groupArchives.size} أرشيف هاتف • ${groupArchives.sumOf { it.fileCount }} ملف تفريغ • ${groupArchives.sumOf { it.messageCount }} رسالة",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "فتح المسار")
+                            }
+                        }
+                    }
+                    val standaloneArchives = state.archives.filter { it.collectionName.isNullOrBlank() }
+                    if (standaloneArchives.isNotEmpty()) {
+                        item { SectionHeading("أرشيفات مستقلة", "هذه الأرشيفات غير مرتبطة بمسار جماعي.") }
+                        items(standaloneArchives, key = { it.id }) { archive ->
+                            ArchiveCard(
+                                archive, isOwner,
+                                { onSelectArchive(archive.id) },
+                                { onDeleteArchive(archive.id) },
+                                {
+                                    renameArchiveId = archive.id
+                                    renameArchiveName = archive.name
+                                }
+                            )
                         }
                     }
                 }
@@ -284,7 +382,7 @@ fun SmsArchiveScreen(
                                 state.files.forEach { ArchiveFileRow(it) }
                             }
                         }
-                        if (isOwner) {
+                        if (isOwner && state.selectedCollectionName.isNullOrBlank()) {
                             OutlinedButton(
                                 onClick = onPickExcel,
                                 enabled = !state.isImporting && !state.isInspectingFile,
@@ -384,29 +482,7 @@ fun SmsArchiveScreen(
         )
     }
 
-    if (showCreateDialog) {
-        AlertDialog(
-            onDismissRequest = { showCreateDialog = false },
-            title = { Text("إنشاء أرشيف هاتف") },
-            text = {
-                OutlinedTextField(
-                    value = archiveName,
-                    onValueChange = { archiveName = it },
-                    singleLine = true,
-                    label = { Text("اسم الأرشيف أو الهاتف") },
-                    placeholder = { Text("مثلاً: هاتف العمل") }
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    onCreateArchive(archiveName)
-                    archiveName = ""
-                    showCreateDialog = false
-                }, enabled = archiveName.isNotBlank()) { Text("إنشاء") }
-            },
-            dismissButton = { TextButton(onClick = { showCreateDialog = false }) { Text("إلغاء") } }
-        )
-    }
+
 }
 
 @Composable
