@@ -693,10 +693,6 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             }
             return
         }
-        if (needsHandsetIdentity && preview.ownerName.isNullOrBlank() && preview.fallbackDisplayName.isBlank()) {
-            _state.update { it.copy(errorMessage = "لم تُحدد هوية صاحب التفريغ. أدخل اسماً أو استخدم اسم الملف كاسم عرض.") }
-            return
-        }
         if (included.isEmpty() || included.any { !it.isComplete }) {
             _state.update { it.copy(errorMessage = "أكمل تعيين المرسل والمستقبل ونص الرسالة والتاريخ لكل ورقة محددة.") }
             return
@@ -731,13 +727,18 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 val archive = repository.getArchive(archiveId)
                     ?: throw IllegalStateException("تعذر العثور على أرشيف الهاتف المستهدف.")
                 val taskId = UUID.randomUUID().toString()
-                val mappings = included.mapNotNull { it.toSerializable(ownerNormalized.normalizedPhone.takeIf { ownerNormalized.isValid }, preview.ownerName ?: preview.fallbackDisplayName) }
                 val persistedName = preview.ownerName?.trim()?.takeIf(String::isNotBlank)
                     ?: archive.ownerName?.takeIf(String::isNotBlank)
                     ?: current.archiveOwnerName.takeIf { collectionName == null && it.isNotBlank() }
                 val persistedPhone = ownerNormalized.normalizedPhone.takeIf { ownerNormalized.isValid }
                     ?: archive.ownerPhone?.takeIf(String::isNotBlank)
                     ?: current.archiveOwnerPhone.takeIf { collectionName == null && it.isNotBlank() }
+                val mappings = included.mapNotNull {
+                    it.toSerializable(
+                        persistedPhone,
+                        persistedName ?: preview.fallbackDisplayName
+                    )
+                }
                 repository.updateArchiveOwnerIdentity(archiveId, persistedName, persistedPhone)
 
                 _state.update { state ->
