@@ -67,7 +67,8 @@ class SmsArchiveRepository(
         val existing = when {
             cleanPhone != null -> smsDao.findArchiveByCollectionAndOwnerPhone(cleanCollection, cleanPhone)
             cleanName != null -> smsDao.findArchiveByCollectionAndOwnerName(cleanCollection, cleanName)
-            else -> smsDao.findArchiveByCollectionAndFallbackName(cleanCollection, cleanFallbackName)
+            // An automatic filename is not a handset identity; never merge unknown phones by title.
+            else -> null
         }
         if (existing != null) {
             if ((existing.ownerName.isNullOrBlank() && cleanName != null) ||
