@@ -93,24 +93,23 @@ fun SmsArchiveScreen(
                     )
                     if (isOwner && state.selectedArchiveId == null && state.selectedCollectionName.isNullOrBlank()) {
                         Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Button(
+                                onClick = onPickArchiveFolder,
+                                modifier = Modifier.fillMaxWidth().testTag("sms_archive_folder_button")
                             ) {
-                                Button(
-                                    onClick = onPickArchiveFolder,
-                                    modifier = Modifier.fillMaxWidth().testTag("sms_archive_folder_button")
-                                ) {
-                                    Text("اختيار مجلد الهاتف")
-                                }
-                                OutlinedButton(
-                                    onClick = { showCreateCollectionDialog = true },
-                                    enabled = !state.isImporting && !state.isInspectingFile,
-                                    modifier = Modifier.fillMaxWidth().testTag("sms_archive_batch_button")
-                                ) {
-                                    Icon(Icons.Filled.UploadFile, contentDescription = null)
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("إنشاء مسار أرشيف")
-                                }
+                                Text("اختيار مجلد الهاتف")
+                            }
+                            OutlinedButton(
+                                onClick = { showCreateCollectionDialog = true },
+                                enabled = !state.isImporting && !state.isInspectingFile,
+                                modifier = Modifier.fillMaxWidth().testTag("sms_archive_batch_button")
+                            ) {
+                                Icon(Icons.Filled.UploadFile, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("إنشاء مسار أرشيف")
                             }
                         }
                     }
@@ -453,7 +452,7 @@ fun SmsArchiveScreen(
                     singleLine = true,
                     label = { Text("اسم المسار") },
                     placeholder = { Text("مثلاً: تفريغات عام 2020") },
-                    supportingText = { Text("سيُحفظ كل ملف في أرشيف الهاتف الخاص بالاسم والرقم الموجودين في اسم الملف.") }
+                    supportingText = { Text("يُستخدم الاسم والرقم إن وُجدا، ويُسمح بالاستيراد باسم الملف عند عدم توافر هوية.") }
                 )
             },
             confirmButton = {
@@ -611,7 +610,6 @@ private fun ImportPreviewCard(
             }
             OutlinedTextField(value = preview.ownerName.orEmpty(), onValueChange = { onOwnerIdentityChange(it, preview.ownerPhone.orEmpty()) }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("اسم صاحب الهاتف (اختياري)") },
                 supportingText = { Text("يُقرأ الاسم من اسم الملف إن وُجد، ويمكنك تصحيحه لهذا الملف فقط.") })
-            val ownerPhoneRequired = preview.collectionName != null || preview.sheets.any { it.include && it.requiresOwnerPhone }
             OutlinedTextField(
                 value = preview.ownerPhone.orEmpty(),
                 onValueChange = { onOwnerIdentityChange(preview.ownerName.orEmpty(), it) },
