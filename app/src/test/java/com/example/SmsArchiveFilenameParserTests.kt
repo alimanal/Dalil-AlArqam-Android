@@ -35,6 +35,18 @@ class SmsArchiveFilenameParserTests {
     }
 
     @Test
+    fun treatsCommonSmsBackupAndMessagesExportNamesAsAutomaticLabels() {
+        assertEquals(
+            SmsArchiveOwnerSuggestion(null, null),
+            SmsArchiveFilenameParser.parse("SMS Backup 2020.xlsx")
+        )
+        assertEquals(
+            SmsArchiveOwnerSuggestion(null, null),
+            SmsArchiveFilenameParser.parse("messages_export_2020.xlsx")
+        )
+    }
+
+    @Test
     fun usesOriginalFilenameAsFallbackDisplayName() {
         assertEquals(
             "SMS_٢٤-نوفمبر-٢٠٢١-١٢_٣٤",
