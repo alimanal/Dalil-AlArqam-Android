@@ -143,6 +143,8 @@ jobs:
           set -euo pipefail
           keystore="$RUNNER_TEMP/dalil-ci-release.jks"
           password="$(openssl rand -hex 24)"
+          # GitHub does not automatically mask values generated during a workflow run.
+          echo "::add-mask::$password"
           keytool -genkeypair -noprompt \
             -keystore "$keystore" \
             -storepass "$password" \
