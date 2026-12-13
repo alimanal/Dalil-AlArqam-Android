@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.data.db.DaleelDatabase
 import com.example.data.db.entity.SmsArchiveEntity
+import kotlinx.coroutines.runBlocking
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -22,7 +23,7 @@ import java.io.File
 class SqlCipherLegacyFixtureGeneratorTest {
 
     @Test
-    fun generateEncryptedRoom22FixtureWithSqlCipher461() {
+    fun generateEncryptedRoom22FixtureWithSqlCipher461() = runBlocking {
         System.loadLibrary("sqlcipher")
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val databaseName = "legacy-fixture-source-${System.nanoTime()}.db"
