@@ -514,7 +514,7 @@ jobs:
           summaries = []
           for line in runner_lines:
               match = re.search(
-                  r"run finished:\\s*(\\d+)\\s+tests?,\\s*(\\d+)\\s+failed,\\s*(\\d+)\\s+ignored",
+                  r"run finished:\s*(\d+)\s+tests?,\s*(\d+)\s+failed,\s*(\d+)\s+ignored",
                   line,
               )
               if match:
