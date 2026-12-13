@@ -47,8 +47,8 @@ fun SmsAssociationSearchScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             DaleelSectionHeader(
-                title = "البحث عن ارتباطات الرقم",
-                subtitle = "ابحث في جميع أرشيفات الرسائل وملفات التفريغ، دون خلطها برسائل الهاتف."
+                title = "البحث عن ارتباطات الرسائل",
+                subtitle = "ابحث برقم الهاتف أو باسم صاحب الأرشيف، بما في ذلك التفريغات التي لا تحتوي على رقم صاحب الهاتف."
             )
             Spacer(Modifier.height(12.dp))
             OutlinedTextField(
@@ -56,8 +56,8 @@ fun SmsAssociationSearchScreen(
                 onValueChange = { phone = it },
                 modifier = Modifier.fillMaxWidth().testTag("sms_association_phone_input"),
                 singleLine = true,
-                label = { Text("رقم الهاتف") },
-                placeholder = { Text("+967 أو +966 أو الرقم المحلي") }
+                label = { Text("رقم الهاتف أو اسم صاحب الهاتف") },
+                placeholder = { Text("+967 أو +966 أو اسم صاحب التفريغ") }
             )
             Spacer(Modifier.height(8.dp))
             Button(
@@ -188,6 +188,13 @@ private fun AssociationCard(association: SmsArchiveAssociation, onClick: () -> U
                 Text(association.peerName?.takeIf(String::isNotBlank) ?: association.peerPhone,
                     style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 Text(association.peerPhone, style = MaterialTheme.typography.labelSmall)
+                association.ownerName?.takeIf(String::isNotBlank)?.let { owner ->
+                    Text(
+                        "صاحب التفريغ: $owner",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 if (peerPhone.isValid && peerPhone.countryName.isNotBlank()) {
                     Text(
                         "الدولة: ${peerPhone.countryName}" +
