@@ -20,10 +20,12 @@ object SmsArchiveFilenameParser {
         val match = phoneCandidate.find(stem)
         val parsed = match?.value?.trim()?.let { PhoneNormalizer.normalize(it, "YE") }
         val phone = parsed?.normalizedPhone?.takeIf { parsed.isValid && it.isNotBlank() }
+        val isAutomaticName = stem.startsWith("SMS_", ignoreCase = true) ||
+            stem.startsWith("SMS-", ignoreCase = true)
         val name = (if (match != null) stem.removeRange(match.range) else stem)
             .replace(Regex("""[ _-]+"""), " ")
             .trim()
-            .takeIf { candidate -> candidate.any(Char::isLetter) }
+            .takeIf { candidate -> !isAutomaticName && candidate.any(Char::isLetter) }
         return SmsArchiveOwnerSuggestion(name, phone)
     }
 
