@@ -45,7 +45,7 @@ sqliteKtx = "2.7.1"
 libphonenumber = "9.0.45"
 jxl = "2.6.12"
 workRuntime = "2.12.0"
-kotlinxSerialization = "1.8.0"
+kotlinxSerialization = "1.13.0"
 
 
 [libraries]
