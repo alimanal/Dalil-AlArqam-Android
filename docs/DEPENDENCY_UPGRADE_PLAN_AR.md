@@ -7,7 +7,7 @@
 - الفرع المرجعي: `fix/backup-export-and-sms-collections`
 - الالتزام المرجعي: `8757c90dca078c9d583baf739c8a58dd63508b98`
 - وحدة التطبيق: `:app`
-- `minSdk=24`, `compileSdk=36 (minor 1)`, `targetSdk=36`
+- `minSdk=24`, baseline `compileSdk=36 (minor 1)`, `targetSdk=36`; ترقية compile SDK إلى 37 في مرحلة A مع إبقاء target SDK على 36.
 - Java source/target 11، وCI على JDK 17.
 - التطبيق يستخدم Jetpack Compose وMaterial 3 بالفعل؛ حزمة `androidx.compose.material.icons` مستخدمة للأيقونات ولا تعني أن الشاشات تستخدم Material 2.
 - اتجاه التصميم المعتمد: RTL، IBM Plex Sans Arabic، `dynamicColor=false`، primary `#0E6B5E`، gold `#C9A227`، background `#F7F9F8`.
@@ -50,6 +50,7 @@
 - KSP 2.3.15
 - Gradle 9.9.4
 - Compose BOM 2026.12.00
+- Android compile SDK 37 (needed by Material 3 1.5.0; target SDK stays 36)
 - تحديث Gradle wrapper scripts وJAR إلى النسخة الرسمية 9.9.4.
 - تثبيت SHA-256 لتوزيعة Gradle الثنائية: `b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b`.
 
@@ -57,32 +58,41 @@
 
 لا نحدّث إصدارات Compose الفردية يدوياً؛ BOM هو مصدر تنسيق إصدارات UI/Foundation/Runtime/Material 3، لتجنّب خلط نسخ غير متوافقة.
 
+**بوابة Android API:** Material 3 1.5.0 يطلب compileSdk 37. AGP 9.4 يدعم API 37، ولذلك نرفع compileSdk إلى 37 فقط ونثبت targetSdk=36 في هذه المرحلة. إعدادات CI تثبت platform 37، وتظل محاكاة SQLCipher الأساسية على API 36 حتى تمر مرحلة البناء؛ بعدها نضيف تشغيل API 37 منفصلاً. لا نرفع targetSdk إلى 37 قبل اختبار تغييرات Android 17 الخاصة بالتطبيق والشاشات الكبيرة والإشعارات.
+
 ## 5. الدفعة B — AndroidX والواجهة
 بعد نجاح A:
-- Lifecycle (Runtime/Compose/ViewModel) إلى أحدث خط مستقر متوافق.
-- Activity Compose إلى إصدار مستقر متوافق.
-- Navigation Compose إلى إصدار مستقر ضمن 2.x؛ لا نقفز إلى Navigation 3 الآن.
-- Core KTX وDataStore إلى الإصدارات المستقرة المتوافقة.
+- Lifecycle Runtime/Compose/ViewModel إلى 2.11.1.
+- Activity Compose إلى 1.13.0.
+- Navigation Compose إلى 2.10.2 (البقاء على 2.x؛ لا قفز إلى Navigation 3).
+- Core KTX إلى 1.19.1 وDataStore Preferences إلى 1.2.1.
+- نراجع APIs المتغيرة مع اختبارات دورة الحياة والتنقل والعودة من الخلفية.
 - مراجعة تغييرات APIs ونتائج البناء قبل اعتماد كل مجموعة.
 هذه الدفعة لا تغيّر ألوان أو تخطيط الشاشات؛ هدفها تحديث APIs والبنية الداعمة فقط.
 
 ## 6. الدفعة C — Room وSQLite وKSP
 دفعة منفصلة بسبب حساسية قاعدة البيانات:
-- تحديث Room Runtime وKTX وCompiler كحزمة واحدة إلى الإصدار المستقر نفسه.
-- تحديث AndroidX SQLite بالتوافق مع Room وSQLCipher.
+- تحديث Room Runtime وKTX وCompiler معاً إلى 2.8.5 (عدم الانتقال إلى Room 3 بسبب `SupportSQLiteDatabase` المستعمل حالياً).
+- تحديث AndroidX SQLite KTX إلى 2.7.1 بعد التأكد من التوافق مع Room 2.8.5 وSQLCipher.
 - مراجعة KSP incremental processing ومخرجات Room schemas.
 - اختبار فتح قواعد البيانات القديمة، migrations، FTS، الفهارس الأصلية، قواعد البيانات الخارجية، الاستعلامات، الاستيراد والاستئناف.
 - لا نغيّر أي schema أو query أو index إلا عند وجود علة مثبتة واختبارات تغطيها.
 
 ## 7. الدفعة D — SQLCipher والنسخ الاحتياطي
-- فحص إصدار SQLCipher Android المستقر وملاحظات التوافق قبل التحديث.
+- تقييم SQLCipher Android 4.21.0 كترقية داخل خط 4.x بعد مراجعة سجل التغييرات.
 - لا نعتمد SQLCipher 5 RC ولا تغيير خوارزمية/تنسيق التشفير ضمن هذه الخطة.
+- WorkManager 2.12.0 في التزام مستقل، مع اختبارات إيقاف Worker وإعادة المحاولة والاستئناف والنسخ الاحتياطي.
 - التحقق من فتح قاعدة قديمة مشفرة، النسخ الاحتياطي والاستعادة، قواعد البيانات المرتبطة، والاستمرار بعد إعادة تشغيل التطبيق.
 - تحديث WorkManager في دفعة منفصلة بعد مراجعة سلوك القيود وإعادة المحاولة والإلغاء والجدولة.
 - نجاح محاكي CI لا يغني عن اختبار قاعدة مستخدم فعلية متعددة الجيجابايت على Galaxy S24 Ultra.
 
 ## 8. الدفعة E — بقية المكتبات
-مراجعة منفصلة لـ Coroutines، Serialization، Robolectric، AndroidX Test، desugaring، JXL، وأي مكتبة مستخدمة فعلياً. لا نحدّث مكتبة موجودة في version catalog لكنها غير مستخدمة في التطبيق لمجرد أن Lint يقترح إصداراً أحدث. المكتبات المعلقة/غير المستخدمة تبقى معلقة ما لم توجد حاجة وظيفية موثقة.
+مراجعة منفصلة تشمل:
+- libphonenumber 9.0.45 (مع اختبارات Yemen/967 وبيانات المشغلين والتطبيع).
+- kotlinx.serialization 1.13.0 (مع fixtures نسخ احتياطي قديمة/جديدة).
+- Robolectric 4.18.1، AndroidX Test Core 1.7.0 وRunner 1.7.0.
+- Coroutines 1.11.0 فقط بعد مراجعة التوافق، وdesugar_jdk_libs يبقى 2.1.5 ما لم تظهر حاجة.
+- JXL يبقى كما هو حتى يثبت بديل يدعم XLS الحالي دون فقد بيانات. لا نحدّث مكتبة موجودة في version catalog لكنها غير مستخدمة في التطبيق لمجرد أن Lint يقترح إصداراً أحدث. المكتبات المعلقة/غير المستخدمة تبقى معلقة ما لم توجد حاجة وظيفية موثقة.
 
 ## 9. الدفعة F — إعادة صقل التصميم
 بعد استقرار الاعتماديات:
@@ -94,7 +104,10 @@
 - اختبار RTL، تكبير الخط، الشاشات الصغيرة والكبيرة، الوضع الداكن، IME، edge-to-edge، TalkBack والتباين.
 - عدم استخدام dynamic color؛ هوية الألوان تبقى ثابتة.
 
-## 10. بوابات القبول
+## 10. الدفعة G — تحديث GitHub Actions
+بعد ثبات بناء التطبيق، حدّث Actions في جميع workflows دفعة منفصلة إلى إصدارات Node 24 المستقرة المدعومة، مع اختبار تنزيل/رفع artifacts وGradle cache وAndroid SDK setup. لا نخلط تحديث CI runners مع تغييرات مكتبات Android.
+
+## 11. بوابات القبول
 لا تنتقل أي دفعة إلى التالية قبل:
 - نجاح `lintDebug` و`assembleDebug` و`testDebugUnitTest` و`compileDebugAndroidTestKotlin`.
 - عدم وجود اختبارات جديدة متخطاة أو معطلة.
@@ -104,7 +117,7 @@
 - توثيق اختلاف حجم APK، وقت البناء، تحذيرات Lint ومخرجات Room schema.
 - اختبار جهاز فعلي بعد التحديثات التي تمس لوحة المفاتيح أو قواعد البيانات أو التشفير أو النسخ الاحتياطي.
 
-## 11. خارج النطاق حالياً
+## 12. خارج النطاق حالياً
 - تغيير منطق البحث أو مصادر البيانات.
 - تغيير تنسيق قواعد البيانات أو بنية SQLCipher.
 - ترحيل Navigation إلى إصدار رئيسي جديد.
