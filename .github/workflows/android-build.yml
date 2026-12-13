@@ -500,6 +500,7 @@ jobs:
               "SqlCipherImportBenchmarkTest",
               "SqliteSourceSearchEngineCipherTests",
               "BackupStreamingSafetyTests",
+              "RoomSqlCipherMigrationTests",
           )
           missing = [
               name for name in required_classes
@@ -522,8 +523,8 @@ jobs:
           if not summaries:
               raise SystemExit("AndroidJUnitRunner completion summary is missing from logcat.")
           tests, failures, ignored = summaries[-1]
-          if tests < 7:
-              raise SystemExit(f"Expected at least 7 instrumentation tests, but runner reported {tests}.")
+          if tests < 8:
+              raise SystemExit(f"Expected at least 8 instrumentation tests, but runner reported {tests}.")
           if failures or ignored:
               raise SystemExit(
                   f"Instrumentation tests are not clean: tests={tests}, failures={failures}, ignored={ignored}"
