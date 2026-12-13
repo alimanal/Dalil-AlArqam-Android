@@ -44,7 +44,6 @@ import java.util.Locale
 fun SmsArchiveScreen(
     state: SmsArchiveUiState,
     isOwner: Boolean,
-    onCreateArchive: (String) -> Unit,
     onPickArchiveFolder: () -> Unit,
     onDeleteArchive: (Long) -> Unit,
     onRenameArchive: (Long, String) -> Unit,
@@ -89,10 +88,10 @@ fun SmsArchiveScreen(
                 ) {
                     DaleelSectionHeader(
                         title = "أرشيف رسائل SMS",
-                        subtitle = "أرشيفات مستقلة لكل هاتف، مع عرض المحادثات زمنياً.",
+                        subtitle = "مجلدات أرشيف دائمة؛ أضف تفريغات الهواتف إليها على دفعات متباعدة.",
                         modifier = Modifier.testTag("sms_archive_header")
                     )
-                    if (isOwner && state.selectedArchiveId == null) {
+                    if (isOwner && state.selectedArchiveId == null && state.selectedCollectionName.isNullOrBlank()) {
                         if (!state.selectedCollectionName.isNullOrBlank()) {
                             OutlinedButton(
                                 onClick = { onPickCollectionFiles(state.selectedCollectionName) },
