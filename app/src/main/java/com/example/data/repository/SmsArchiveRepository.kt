@@ -41,25 +41,54 @@ class SmsArchiveRepository(
 
     suspend fun getArchive(archiveId: Long): SmsArchiveEntity? = smsDao.getArchive(archiveId)
 
-    /** Reuses a handset archive inside one named collection; source workbooks remain separate files. */
-    suspend fun getOrCreateArchiveForCollection(collectionName: String, ownerName: String?, ownerPhone: String): Long {
+    /**
+     * Reuses an archive by verified phone, or by exact owner name when no phone is
+     * available. A filename-only dump gets its own archive so unknown handsets are
+     * never silently merged.
+     */
+    suspend fun getOrCreateArchiveForCollection(
+        collectionName: String,
+        ownerName: String?,
+        ownerPhone: String?,
+        fallbackDisplayName: String
+    ): Long {
         val cleanCollection = collectionName.trim()
         require(cleanCollection.isNotEmpty()) { "اسم مسار الأرشفة مطلوب." }
-        val normalized = PhoneNormalizer.normalize(ownerPhone, "YE")
-        require(normalized.isValid && normalized.normalizedPhone.isNotBlank()) { "رقم الهاتف المستخرج من اسم الملف غير صالح؛ صححه قبل المتابعة." }
-        val cleanPhone = normalized.normalizedPhone
+
+        val suppliedPhone = ownerPhone?.trim().orEmpty()
+        val normalized = suppliedPhone.takeIf(String::isNotBlank)?.let { PhoneNormalizer.normalize(it, "YE") }
+        require(normalized == null || normalized.isValid) {
+            "رقم الهاتف المدخل غير صالح؛ صححه أو اتركه فارغاً للربط بالاسم فقط."
+        }
+        val cleanPhone = normalized?.normalizedPhone?.takeIf(String::isNotBlank)
         val cleanName = ownerName?.trim()?.takeIf(String::isNotBlank)
-        val existing = smsDao.findArchiveByCollectionAndOwnerPhone(cleanCollection, cleanPhone)
+
+        val existing = when {
+            cleanPhone != null -> smsDao.findArchiveByCollectionAndOwnerPhone(cleanCollection, cleanPhone)
+            cleanName != null -> smsDao.findArchiveByCollectionAndOwnerName(cleanCollection, cleanName)
+            else -> null
+        }
         if (existing != null) {
-            if (existing.ownerName.isNullOrBlank() && cleanName != null) {
-                smsDao.updateArchiveOwnerIdentity(existing.id, cleanName, cleanPhone, System.currentTimeMillis())
+            if ((existing.ownerName.isNullOrBlank() && cleanName != null) ||
+                (existing.ownerPhone.isNullOrBlank() && cleanPhone != null)
+            ) {
+                smsDao.updateArchiveOwnerIdentity(
+                    existing.id,
+                    cleanName ?: existing.ownerName,
+                    cleanPhone ?: existing.ownerPhone,
+                    System.currentTimeMillis()
+                )
             }
             return existing.id
         }
+
         val now = System.currentTimeMillis()
+        val displayName = SmsArchiveFilenameParser.archiveDisplayName(cleanName, cleanPhone)
+            .takeUnless { cleanName == null && cleanPhone == null }
+            ?: fallbackDisplayName.trim().ifBlank { "تفريغ رسائل SMS" }
         return smsDao.insertArchive(
             SmsArchiveEntity(
-                name = SmsArchiveFilenameParser.archiveDisplayName(cleanName, cleanPhone),
+                name = displayName,
                 ownerName = cleanName,
                 ownerPhone = cleanPhone,
                 createdAt = now,
