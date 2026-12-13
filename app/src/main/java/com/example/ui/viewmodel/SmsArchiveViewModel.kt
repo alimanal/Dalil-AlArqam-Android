@@ -1013,8 +1013,15 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 .onSuccess { found ->
                     _state.update {
                         it.copy(associations = found, isSearching = false,
-                            infoMessage = if (found.isEmpty()) "لا توجد ارتباطات لهذا الرقم في الأرشيفات المحفوظة."
-                            else "عُثر على ${found.size} ارتباطاً عبر الأرشيفات وملفات التفريغ.")
+                            infoMessage = if (found.isEmpty()) {
+                                if (PhoneNormalizer.normalize(value, "YE").isValid) "لا توجد ارتباطات لهذا الرقم في الأرشيفات المحفوظة."
+                                else "لا توجد أرشيفات مرتبطة باسم صاحب الهاتف هذا."
+                            } else {
+                                if (PhoneNormalizer.normalize(value, "YE").isValid)
+                                    "عُثر على ${found.size} ارتباطاً لهذا الرقم عبر الأرشيفات وملفات التفريغ."
+                                else
+                                    "عُثر على ${found.size} ارتباطاً في أرشيفات الهواتف المرتبطة بالاسم."
+                            })
                     }
                 }
                 .onFailure { error ->
