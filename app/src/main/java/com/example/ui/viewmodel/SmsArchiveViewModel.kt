@@ -76,8 +76,8 @@ data class SmsSheetMappingDraft(
     val isComplete: Boolean
         get() = bodyColumn != null && dateColumn != null &&
             ((senderColumn != null && receiverColumn != null) || (peerPhoneColumn != null && directionColumn != null)) &&
-            listOfNotNull(senderColumn, receiverColumn, peerPhoneColumn, directionColumn, bodyColumn, dateColumn, timeColumn).distinct().size ==
-            listOfNotNull(senderColumn, receiverColumn, peerPhoneColumn, directionColumn, bodyColumn, dateColumn, timeColumn).size
+            listOfNotNull(senderColumn, receiverColumn, peerPhoneColumn, directionColumn, peerNameColumn, bodyColumn, dateColumn, timeColumn).distinct().size ==
+            listOfNotNull(senderColumn, receiverColumn, peerPhoneColumn, directionColumn, peerNameColumn, bodyColumn, dateColumn, timeColumn).size
 
     fun toSerializable(ownerPhone: String?, ownerName: String?): SmsSheetImportMapping? {
         if (!include || !isComplete) return null
