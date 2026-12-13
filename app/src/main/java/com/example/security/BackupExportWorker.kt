@@ -87,14 +87,6 @@ class BackupExportWorker(
         var deleteSecret = false
         var releaseDestinationPermission = false
         val diagnostics = BackupExportDiagnostics(applicationContext)
-        var lastProgressPersistedAt = 0L
-        var lastPersistedStage = ""
-        var lastProgressDone = retainedDone
-        var lastProgressTotal = retainedTotal
-        var lastProgressStage = "بدأ عامل النسخ الاحتياطي"
-        val runtime = Runtime.getRuntime()
-        var lastHeapUsedBytes = runtime.totalMemory() - runtime.freeMemory()
-        var lastHeapMaxBytes = runtime.maxMemory()
 
         // Keep the last failed-attempt details until this attempt succeeds or records
         // a newer failure. A process crash during retry must not erase the useful cause.
@@ -103,6 +95,15 @@ class BackupExportWorker(
         val retainedErrorClass = previousDiagnostic?.errorClass
         val retainedDone = previousDiagnostic?.done ?: 0L
         val retainedTotal = previousDiagnostic?.total ?: 0L
+
+        var lastProgressPersistedAt = 0L
+        var lastPersistedStage = ""
+        var lastProgressDone = retainedDone
+        var lastProgressTotal = retainedTotal
+        var lastProgressStage = "بدأ عامل النسخ الاحتياطي"
+        val runtime = Runtime.getRuntime()
+        var lastHeapUsedBytes = runtime.totalMemory() - runtime.freeMemory()
+        var lastHeapMaxBytes = runtime.maxMemory()
 
         recordDiagnosticSafely(
             diagnostics, "RUNNING", "بدأ عامل النسخ الاحتياطي؛ تجهيز الخدمة الأمامية",
