@@ -92,18 +92,7 @@ fun SmsArchiveScreen(
                         modifier = Modifier.testTag("sms_archive_header")
                     )
                     if (isOwner && state.selectedArchiveId == null && state.selectedCollectionName.isNullOrBlank()) {
-                        if (!state.selectedCollectionName.isNullOrBlank()) {
-                            OutlinedButton(
-                                onClick = { onPickCollectionFiles(state.selectedCollectionName) },
-                                enabled = !state.isImporting && !state.isInspectingFile,
-                                modifier = Modifier.fillMaxWidth().testTag("sms_archive_add_dump_to_collection")
-                            ) {
-                                Icon(Icons.Filled.UploadFile, contentDescription = null)
-                                Spacer(Modifier.width(8.dp))
-                                Text("إضافة تفريغ")
-                            }
-                        } else {
-                            Column(
+                        Column(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
@@ -620,15 +609,16 @@ private fun ImportPreviewCard(
                     color = MaterialTheme.colorScheme.primary
                 )
             }
-            OutlinedTextField(value = preview.ownerName.orEmpty(), onValueChange = { onOwnerIdentityChange(it, preview.ownerPhone.orEmpty()) }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("اسم صاحب الهاتف (اختياري)") })
+            OutlinedTextField(value = preview.ownerName.orEmpty(), onValueChange = { onOwnerIdentityChange(it, preview.ownerPhone.orEmpty()) }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("اسم صاحب الهاتف (اختياري)") },
+                supportingText = { Text("يُقرأ الاسم من اسم الملف إن وُجد، ويمكنك تصحيحه لهذا الملف فقط.") })
             val ownerPhoneRequired = preview.collectionName != null || preview.sheets.any { it.include && it.requiresOwnerPhone }
             OutlinedTextField(
                 value = preview.ownerPhone.orEmpty(),
                 onValueChange = { onOwnerIdentityChange(preview.ownerName.orEmpty(), it) },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                label = { Text(if (preview.collectionName != null) "رقم الهاتف — مطلوب لفصل أرشيف هذا الملف" else if (ownerPhoneRequired) "رقم صاحب الهاتف — مطلوب لتحديد اتجاه الرسائل" else "رقم صاحب الهاتف (اختياري)") },
-                supportingText = { Text(if (preview.collectionName != null) "يُستخرج من اسم الملف، ويحدد الأرشيف الذي سيُحفظ فيه هذا التفريغ. صححه يدوياً عند الحاجة." else "يُستخرج من اسم الملف متى أمكن، ولا يُستنتج من التاريخ أو نص الرسائل أو رقم مركز الرسائل SMSC.") }
+                label = { Text("رقم صاحب الهاتف (اختياري إذا توفر الاسم)") },
+                supportingText = { Text("يُستخرج من اسم الملف إن وُجد. عند غيابه يمكن الربط بالاسم فقط؛ لن ينشئ التطبيق رقماً افتراضياً.") }
             )
             Text("تنقية الرسائل", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             Row(verticalAlignment = Alignment.CenterVertically) {
