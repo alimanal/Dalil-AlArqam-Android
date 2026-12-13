@@ -18,6 +18,23 @@ internal fun describeBackupWorkStopReason(stopReason: Int): String = when (stopR
     else -> "رمز إيقاف Android/WorkManager: $stopReason"
 }
 
+internal fun describeFatalBackupWorkerError(
+    error: VirtualMachineError,
+    heapUsedBytes: Long,
+    heapMaxBytes: Long
+): String {
+    val reason = if (error is OutOfMemoryError) {
+        "نفدت ذاكرة التطبيق أثناء تصدير النسخة الاحتياطية (OutOfMemoryError)."
+    } else {
+        "حدث خطأ حرج في آلة تشغيل التطبيق أثناء تصدير النسخة الاحتياطية."
+    }
+    if (heapMaxBytes <= 0L) return reason
+    val mebibyte = 1024L * 1024L
+    val used = (heapUsedBytes.coerceAtLeast(0L) / mebibyte)
+    val maximum = heapMaxBytes / mebibyte
+    return "$reason آخر قياس لذاكرة Java: $used من $maximum ميغابايت."
+}
+
 /** Durable, non-secret journal. WorkManager progress alone can be lost on abrupt OS stops. */
 class BackupExportDiagnostics(context: Context) {
     private val preferences = context.applicationContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
