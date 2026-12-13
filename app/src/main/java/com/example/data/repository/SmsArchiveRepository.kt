@@ -63,10 +63,11 @@ class SmsArchiveRepository(
         val cleanPhone = normalized?.normalizedPhone?.takeIf(String::isNotBlank)
         val cleanName = ownerName?.trim()?.takeIf(String::isNotBlank)
 
+        val cleanFallbackName = fallbackDisplayName.trim().ifBlank { "تفريغ رسائل SMS" }
         val existing = when {
             cleanPhone != null -> smsDao.findArchiveByCollectionAndOwnerPhone(cleanCollection, cleanPhone)
             cleanName != null -> smsDao.findArchiveByCollectionAndOwnerName(cleanCollection, cleanName)
-            else -> null
+            else -> smsDao.findArchiveByCollectionAndFallbackName(cleanCollection, cleanFallbackName)
         }
         if (existing != null) {
             if ((existing.ownerName.isNullOrBlank() && cleanName != null) ||
@@ -85,7 +86,7 @@ class SmsArchiveRepository(
         val now = System.currentTimeMillis()
         val displayName = SmsArchiveFilenameParser.archiveDisplayName(cleanName, cleanPhone)
             .takeUnless { cleanName == null && cleanPhone == null }
-            ?: fallbackDisplayName.trim().ifBlank { "تفريغ رسائل SMS" }
+            ?: cleanFallbackName
         return smsDao.insertArchive(
             SmsArchiveEntity(
                 name = displayName,
