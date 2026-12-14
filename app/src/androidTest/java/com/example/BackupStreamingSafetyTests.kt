@@ -126,10 +126,32 @@ class BackupStreamingSafetyTests {
             originalExternalFile = externalFile
             val externalDatabase = SQLiteDatabase.openOrCreateDatabase(externalFile, null)
             externalDatabase.execSQL("CREATE TABLE contacts (name TEXT NOT NULL, phone TEXT NOT NULL)")
+            externalDatabase.execSQL("CREATE TABLE payloads (id INTEGER PRIMARY KEY NOT NULL, data BLOB NOT NULL)")
             externalDatabase.execSQL("INSERT INTO contacts(name, phone) VALUES ('اسم محفوظ', '777123456')")
             externalDatabase.execSQL("INSERT INTO contacts(name, phone) VALUES ('اسم آخر', '711987654')")
+            // Force the V6 attachment writer through hundreds of 32 KiB chunks,
+            // including non-compressible bytes and Base64 padding boundaries.
+            repeat(8) { index ->
+                val payload = ByteArray(1024 * 1024)
+                java.util.Random(0xDA1EEL + index).nextBytes(payload)
+                val statement = externalDatabase.compileStatement(
+                    "INSERT INTO payloads(id, data) VALUES (?, ?)"
+                )
+                try {
+                    statement.bindLong(1, index.toLong() + 1L)
+                    statement.bindBlob(2, payload)
+                    statement.executeInsert()
+                } finally {
+                    statement.close()
+                    payload.fill(0)
+                }
+            }
             externalDatabase.close()
             val expectedExternalSize = externalFile.length()
+            assertTrue(
+                "Attachment fixture must span many bounded chunks.",
+                expectedExternalSize >= 8L * 1024L * 1024L
+            )
             val externalHash = sha256(externalFile)
             val externalSourceId = database.externalSqliteSourceDao().insert(
                 ExternalSqliteSourceEntity(
