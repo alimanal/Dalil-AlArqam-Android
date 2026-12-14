@@ -35,6 +35,25 @@ class DesignSystemAccessibilityTests {
             "dark background" to (DaleelOnBackgroundDark to DaleelBackgroundDark),
             "dark surface" to (DaleelOnSurfaceDark to DaleelSurfaceDark),
             "dark surface variant" to (DaleelOnSurfaceVariantDark to DaleelSurfaceVariantDark),
+            // Active Design System v2 palette actually installed by DaleelTheme.
+            "active light primary" to (DaleelV2OnPrimaryLight to DaleelV2PrimaryLight),
+            "active light primary container" to (DaleelV2OnPrimaryContainerLight to DaleelV2PrimaryContainerLight),
+            "active light gold" to (DaleelV2OnAccentLight to DaleelV2AccentLight),
+            "active light gold container" to (DaleelV2OnAccentContainerLight to DaleelV2AccentContainerLight),
+            "active light tertiary" to (DaleelV2OnTertiaryLight to DaleelV2TertiaryLight),
+            "active light tertiary container" to (DaleelV2OnTertiaryContainerLight to DaleelV2TertiaryContainerLight),
+            "active light background" to (DaleelV2TextPrimaryLight to DaleelV2BackgroundLight),
+            "active light surface" to (DaleelV2TextPrimaryLight to DaleelV2SurfaceLight),
+            "active light surface variant" to (DaleelV2TextSecondaryLight to DaleelV2SurfaceVariantLight),
+            "active dark primary" to (DaleelV2OnPrimaryDark to DaleelV2PrimaryDark),
+            "active dark primary container" to (DaleelV2OnPrimaryContainerDark to DaleelV2PrimaryContainerDark),
+            "active dark gold" to (DaleelV2OnAccentDark to DaleelV2AccentDark),
+            "active dark gold container" to (DaleelV2OnAccentContainerDark to DaleelV2AccentContainerDark),
+            "active dark tertiary" to (DaleelV2OnTertiaryDark to DaleelV2TertiaryDark),
+            "active dark tertiary container" to (DaleelV2OnTertiaryContainerDark to DaleelV2TertiaryContainerDark),
+            "active dark background" to (DaleelV2TextPrimaryDark to DaleelV2BackgroundDark),
+            "active dark surface" to (DaleelV2TextPrimaryDark to DaleelV2SurfaceDark),
+            "active dark surface variant" to (DaleelV2TextSecondaryDark to DaleelV2SurfaceVariantDark),
             "success" to (DaleelOnSuccess to DaleelSuccess),
             "success container" to (DaleelOnSuccessContainer to DaleelSuccessContainer),
             "warning" to (DaleelOnWarning to DaleelWarning),
@@ -46,6 +65,15 @@ class DesignSystemAccessibilityTests {
             val ratio = contrastRatio(colors.first, colors.second)
             assertTrue("$name contrast was $ratio:1; WCAG AA requires 4.5:1", ratio >= 4.5)
         }
+    }
+
+    @Test
+    fun activeBrandPaletteMatchesApprovedTealGoldIdentity() {
+        assertTrue(DaleelV2PrimaryLight == Color(0xFF0E6B5E))
+        assertTrue(DaleelV2AccentLight == Color(0xFFC9A227))
+        assertTrue(DaleelV2BackgroundLight == Color(0xFFF7F9F8))
+        assertTrue(DaleelV2SurfaceLight == Color.White)
+        assertTrue(DaleelCorners.large.value == 16f)
     }
 
     @Test

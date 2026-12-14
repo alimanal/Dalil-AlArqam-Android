@@ -83,7 +83,7 @@ fun DaleelCard(
         DaleelSpacing.md
     }
     val cardModifier = modifier.testTag("daleel_card")
-    val shape = MaterialTheme.shapes.extraLarge
+    val shape = MaterialTheme.shapes.large
     val colors = CardDefaults.cardColors(containerColor = containerColor)
     val elevation = CardDefaults.cardElevation(
         defaultElevation = 0.dp,
