@@ -83,7 +83,7 @@ import java.util.Locale
 fun BackupRestoreScreen(
     state: BackupUiState,
     isOwner: Boolean,
-    canRestoreDirectory: Boolean,
+    canRestoreDirectory: Boolean = false,
     onVerifyPin: (String) -> PinVerificationResult,
     onExportBackup: (Uri, String, String) -> Unit,
     onExportSmsBackup: (Uri, String, String) -> Unit,
