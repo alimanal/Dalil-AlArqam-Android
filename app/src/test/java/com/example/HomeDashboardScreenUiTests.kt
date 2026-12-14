@@ -7,7 +7,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertIsDisplayed
@@ -230,9 +229,9 @@ class HomeDashboardScreenUiTests {
         }
         composeRule.onNodeWithTag("home_dashboard_list").performScrollToNode(hasTestTag("home_internal_number_total"))
         composeRule.onNodeWithTag("home_internal_number_total").assertIsDisplayed()
-        composeRule.onNodeWithText("إجمالي الأرقام", substring = true).assertExists()
+        composeRule.onNodeWithText("إجمالي الأرقام", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("يمني 8 • دولي 4", substring = true)
-            .assertExists()
+            .assertIsDisplayed()
     }
 
 
@@ -260,9 +259,9 @@ class HomeDashboardScreenUiTests {
         composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(3)
         composeRule.onNodeWithTag("home_internal_number_total").assertIsDisplayed()
         composeRule.onNodeWithTag("home_sources_count").assertIsDisplayed()
-        composeRule.onNodeWithText("إجمالي الأرقام").assertExists()
-        composeRule.onNodeWithText("يمني 123456 • دولي 987654").assertExists()
-        composeRule.onNodeWithText("ملفات وقواعد داخلية وخارجية").assertExists()
+        composeRule.onNodeWithText("إجمالي الأرقام").assertIsDisplayed()
+        composeRule.onNodeWithText("يمني 123456 • دولي 987654").assertIsDisplayed()
+        composeRule.onNodeWithText("ملفات وقواعد داخلية وخارجية").assertIsDisplayed()
         composeRule.onAllNodesWithTag("daleel_stat_card").assertCountEquals(0)
     }
 
