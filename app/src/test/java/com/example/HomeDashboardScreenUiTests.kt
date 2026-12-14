@@ -8,6 +8,7 @@ import androidx.compose.ui.unit.dp
 
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertExists
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
