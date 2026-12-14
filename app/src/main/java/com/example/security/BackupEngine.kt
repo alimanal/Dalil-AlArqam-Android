@@ -1032,7 +1032,7 @@ class BackupEngine(
         }
         val stageKey = ByteArray(32).also(rng::nextBytes)
         val stageIv = ByteArray(GCM_IV_BYTES).also(rng::nextBytes)
-        val stageCipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
+        val stageCipher = streamingAesGcmCipher().apply {
             init(Cipher.ENCRYPT_MODE, SecretKeySpec(stageKey, "AES"), GCMParameterSpec(GCM_TAG_BITS, stageIv))
         }
         val digest = MessageDigest.getInstance("SHA-256")
@@ -1088,7 +1088,7 @@ class BackupEngine(
             if (read == 0) continue
             offset += read
         }
-        val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
+        val cipher = streamingAesGcmCipher().apply {
             init(Cipher.DECRYPT_MODE, SecretKeySpec(stageKey, "AES"), GCMParameterSpec(GCM_TAG_BITS, stageIv))
         }
         val decrypted = CipherInputStream(fileInput, cipher)
@@ -1808,7 +1808,7 @@ class BackupEngine(
         dataOutput.write(payloadIv)
 
         val chunkedOutput = ChunkedBackupOutputStream(dataOutput, IO_BUFFER_SIZE)
-        val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
+        val cipher = streamingAesGcmCipher().apply {
             init(
                 Cipher.ENCRYPT_MODE,
                 SecretKeySpec(payloadKey, "AES"),
