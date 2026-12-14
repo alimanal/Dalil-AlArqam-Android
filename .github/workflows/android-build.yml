@@ -214,7 +214,7 @@ jobs:
 
               cat "$report_file"
               if ! grep -Eqi \
-                "Plugin \\[id: .*] was not found|could not resolve plugin artifact|Could not resolve .*|Could not GET|Could not HEAD|Received status code 429|HTTP response code: 5[0-9]{2}|Connection reset|UnknownHostException|Read timed out|timed out" \
+                "Plugin \[id: .*] was not found|could not resolve plugin artifact|Could not resolve .*|Could not GET|Could not HEAD|Received status code 429|HTTP response code: 5[0-9]{2}|Connection reset|UnknownHostException|Read timed out|timed out" \
                 "$report_file"; then
                 echo "::error::Gradle $report_name report failed for a non-transient reason; not retrying."
                 return "$exit_code"
@@ -241,7 +241,7 @@ jobs:
             "org.jetbrains.kotlin:kotlin-stdlib:2.5.0"; do
             if ! grep -Fq "$dependency" <<< "$runtime_report"; then
               echo "::error::Unexpected runtimeClasspath resolution; missing $dependency"
-              printf '%s\\n' "$runtime_report" | grep -E 'kotlinx-coroutines|kotlin-stdlib' || true
+              printf '%s\n' "$runtime_report" | grep -E 'kotlinx-coroutines|kotlin-stdlib' || true
               exit 1
             fi
             printf 'Verified debugRuntimeClasspath: %s\\n' "$dependency"
@@ -251,9 +251,9 @@ jobs:
             ./gradlew --no-daemon --no-parallel --max-workers=1 --console=plain :app:dependencies
           test_report="$(cat "$RUNNER_TEMP/gradle-dependencies-test.log")"
 
-          if ! grep -Eq 'org\\.jetbrains\\.kotlinx:kotlinx-coroutines-test:1\\.11\\.0([[:space:]]+\\(\\*\\))?[[:space:]]*$' <<< "$test_report"; then
+          if ! grep -Eq 'org\.jetbrains\\.kotlinx:kotlinx-coroutines-test:1\.11\.0([[:space:]]+\(\*\))?[[:space:]]*$' <<< "$test_report"; then
             echo "::error::kotlinx-coroutines-test 1.11.0 was not selected in the app dependency graph."
-            printf '%s\\n' "$test_report" | grep -E 'kotlinx-coroutines-(test|core|android)|kotlin-stdlib' || true
+            printf '%s\n' "$test_report" | grep -E 'kotlinx-coroutines-(test|core|android)|kotlin-stdlib' || true
             exit 1
           fi
           echo "Verified selected dependency: org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0"
