@@ -134,12 +134,13 @@ class PhaseDScreenUiTests {
     }
 
     @Test
-    fun ordinaryUserCannotCreateOrRestoreBackups() {
+    fun ordinaryUserWithoutDirectoryRestorePermissionCannotRestoreOrCreateBackups() {
         composeRule.setContent {
             DaleelTheme {
                 BackupRestoreScreen(
                     state = BackupUiState(),
                     isOwner = false,
+                    canRestoreDirectory = false,
                     onVerifyPin = { PinVerificationResult.NotConfigured },
                     onExportBackup = { _, _, _ -> },
                     onExportSmsBackup = { _, _, _ -> },
@@ -153,10 +154,43 @@ class PhaseDScreenUiTests {
         composeRule.onNodeWithTag("backup_restore_screen").assertIsDisplayed()
         composeRule.onAllNodesWithTag("restore_backup_button").assertCountEquals(0)
         composeRule.onAllNodesWithTag("export_backup_button").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("export_sms_backup_button").assertCountEquals(0)
         composeRule.onAllNodesWithTag("backup_pin_input").assertCountEquals(0)
         composeRule.onAllNodesWithTag("backup_recovery_input").assertCountEquals(0)
         composeRule.onNodeWithText(
-            "إجراءات إنشاء النسخ الاحتياطية واستعادتها متاحة للمدير فقط",
+            "استيراد النسخ الاحتياطية غير متاح لهذا الحساب.",
+            substring = true
+        ).assertIsDisplayed()
+    }
+
+    @Test
+    fun ordinaryUserWithDirectoryRestorePermissionCanRestoreOnlyDirectoryBackup() {
+        composeRule.setContent {
+            DaleelTheme {
+                BackupRestoreScreen(
+                    state = BackupUiState(),
+                    isOwner = false,
+                    canRestoreDirectory = true,
+                    onVerifyPin = { PinVerificationResult.NotConfigured },
+                    onExportBackup = { _, _, _ -> },
+                    onExportSmsBackup = { _, _, _ -> },
+                    onInspectBackup = { _, _, _ -> },
+                    onConfirmRestore = {},
+                    onCancelRestore = {}
+                )
+            }
+        }
+
+        val backupList = composeRule.onNodeWithTag("backup_restore_screen")
+        backupList.assertIsDisplayed()
+        backupList.performScrollToNode(hasTestTag("restore_backup_button"))
+        composeRule.onNodeWithTag("restore_backup_button").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("export_backup_button").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("export_sms_backup_button").assertCountEquals(0)
+        composeRule.onNodeWithTag("backup_pin_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("backup_recovery_input").assertIsDisplayed()
+        composeRule.onNodeWithText(
+            "يمكن للمستخدم العادي استيراد نسخة دليل الأرقام فقط",
             substring = true
         ).assertIsDisplayed()
     }
