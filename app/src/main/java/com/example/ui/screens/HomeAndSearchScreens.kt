@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -215,7 +216,7 @@ fun HomeDashboardScreen(
                                 )
                                 Text(
                                     text = "يعمل دون إنترنت • بياناتك تبقى على جهازك",
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.weight(1f).widthIn(min = 0.dp),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     softWrap = true
@@ -527,7 +528,7 @@ private fun DashboardStatTile(
             ) {
                 Text(
                     text = label,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).widthIn(min = 0.dp),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     softWrap = true
@@ -663,7 +664,7 @@ private fun DashboardActionCard(
                 )
             }
             Column(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).widthIn(min = 0.dp),
                 verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
             ) {
                 Text(
