@@ -613,7 +613,7 @@ jobs:
           from pathlib import Path
 
           log = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
-          runner_lines = [line for line in log.splitlines() if re.search(r"\\bI(?:/|\\s+)TestRunner:", line)]
+          runner_lines = [line for line in log.splitlines() if re.search(r"\bI(?:/|\s+)TestRunner:", line)]
           required_classes = (
               "SqlCipherImportBenchmarkTest",
               "SqliteSourceSearchEngineCipherTests",
