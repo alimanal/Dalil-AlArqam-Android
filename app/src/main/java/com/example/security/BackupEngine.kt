@@ -51,6 +51,7 @@ import javax.crypto.CipherInputStream
 import javax.crypto.CipherOutputStream
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import org.bouncycastle.jce.provider.BouncyCastleProvider
 
 @Serializable
 data class BackupManifest(
@@ -449,6 +450,9 @@ class BackupEngine(
             )
         }
     }
+
+    private fun streamingAesGcmCipher(): Cipher =
+        Cipher.getInstance(AES_GCM_TRANSFORMATION, BouncyCastleProvider())
 
     private val json = Json { ignoreUnknownKeys = true }
     private val rng = SecureRandom()
@@ -1023,7 +1027,7 @@ class BackupEngine(
         destination: File,
         expectedHash: String?
     ): Pair<ByteArray, String> {
-        val sourceCipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
+        val sourceCipher = streamingAesGcmCipher().apply {
             init(Cipher.DECRYPT_MODE, SecretKeySpec(payloadKey, "AES"), GCMParameterSpec(GCM_TAG_BITS, payloadIv))
         }
         val stageKey = ByteArray(32).also(rng::nextBytes)
