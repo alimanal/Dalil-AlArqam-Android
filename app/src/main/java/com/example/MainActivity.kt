@@ -269,7 +269,13 @@ fun DaleelRootApp(
             }
         }
 
-        fun navigateTo(route: AppRoute) {
+        fun navigateTo(
+            route: AppRoute,
+            clearSearchQuery: Boolean = true
+        ) {
+            if (clearSearchQuery && (route == AppRoute.SearchByName || route == AppRoute.SearchByPhone)) {
+                mainVm.onSearchQueryChanged("")
+            }
             navController.navigate(route) {
                 launchSingleTop = true
             }
@@ -641,10 +647,7 @@ fun DaleelRootApp(
 
                             composable<AppRoute.Search> {
                                 SearchModeChooserScreen(
-                                    onNavigate = { route ->
-                                        mainVm.onSearchQueryChanged("")
-                                        navigateTo(route)
-                                    }
+                                    onNavigate = { route -> navigateTo(route) }
                                 )
                             }
 
@@ -661,7 +664,7 @@ fun DaleelRootApp(
                                     },
                                     onInspectPhone = { norm, nat -> mainVm.openPhoneDetails(norm, nat) },
                                     onNavigateToImport = if (isOwner) ({ navigateTo(AppRoute.ImportSpreadsheet) }) else null,
-                                    onNavigate = { navigateTo(it) },
+                                    onNavigate = { navigateTo(it, clearSearchQuery = false) },
                                     mode = SearchScreenMode.NAME
                                 )
                             }

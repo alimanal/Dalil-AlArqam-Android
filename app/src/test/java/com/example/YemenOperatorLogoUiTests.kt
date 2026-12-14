@@ -71,7 +71,8 @@ class YemenOperatorLogoUiTests {
                     onQueryChange = {},
                     onInspectPhone = { _, _ -> },
                     onNavigate = {},
-                    onNavigateToImport = {}
+                    onNavigateToImport = {},
+                    mode = com.example.ui.screens.SearchScreenMode.PHONE
                 )
             }
         }
