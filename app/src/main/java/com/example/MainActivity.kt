@@ -113,6 +113,7 @@ import com.example.ui.screens.ManageDatabaseScreen
 import com.example.ui.screens.ManageSourcesScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SearchScreenMode
+import com.example.ui.screens.SearchModeChooserScreen
 import com.example.ui.screens.SmsArchiveScreen
 import com.example.ui.screens.SmsAssociationSearchScreen
 import com.example.ui.screens.SecuritySettingsScreen
@@ -257,7 +258,7 @@ fun DaleelRootApp(
         LaunchedEffect(initialLookupPhone) {
             if (!initialLookupPhone.isNullOrBlank()) {
                 mainVm.onSearchQueryChanged(initialLookupPhone)
-                navController.navigate(AppRoute.Search)
+                navController.navigate(AppRoute.SearchByPhone)
             }
         }
 
@@ -639,17 +640,11 @@ fun DaleelRootApp(
                             }
 
                             composable<AppRoute.Search> {
-                                val searchQuery by mainVm.searchQuery.collectAsStateWithLifecycle()
-                                val searchResponse by mainVm.searchResponse.collectAsStateWithLifecycle()
-                                val isSearching by mainVm.isSearching.collectAsStateWithLifecycle()
-                                SearchScreen(
-                                    query = searchQuery,
-                                    response = searchResponse,
-                                    isSearching = isSearching,
-                                    onQueryChange = { mainVm.onSearchQueryChanged(it) },
-                                    onInspectPhone = { norm, nat -> mainVm.openPhoneDetails(norm, nat) },
-                                    onNavigateToImport = if (isOwner) ({ navigateTo(AppRoute.ImportSpreadsheet) }) else null,
-                                    onNavigate = { navigateTo(it) }
+                                SearchModeChooserScreen(
+                                    onNavigate = { route ->
+                                        mainVm.onSearchQueryChanged("")
+                                        navigateTo(route)
+                                    }
                                 )
                             }
 

@@ -25,6 +25,7 @@ import com.example.data.db.model.NameFrequency
 import com.example.data.db.entity.DirectoryEntryEntity
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SearchScreenMode
+import com.example.ui.screens.SearchModeChooserScreen
 import com.example.ui.navigation.AppRoute
 import com.example.ui.theme.DaleelTheme
 import org.junit.Assert.assertEquals
@@ -94,6 +95,27 @@ class SearchScreenUiTests {
     }
 
     @Test
+    fun searchModeChooserProvidesOnlySeparateNameAndPhoneDestinations() {
+        val destinations = mutableListOf<AppRoute>()
+        composeRule.setContent {
+            DaleelTheme {
+                SearchModeChooserScreen(onNavigate = { destinations += it })
+            }
+        }
+
+        composeRule.onNodeWithTag("search_mode_chooser").assertExists()
+        composeRule.onAllNodesWithTag("search_query_input").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("search_tab_all").assertCountEquals(0)
+        composeRule.onNodeWithTag("search_mode_name_card").performClick()
+        composeRule.onNodeWithTag("search_mode_phone_card").performClick()
+
+        assertEquals(
+            listOf(AppRoute.SearchByName, AppRoute.SearchByPhone),
+            destinations
+        )
+    }
+
+    @Test
     fun clearSearchActionIsVisibleForNonEmptyQuery() {
         val query = mutableStateOf("771234567")
         composeRule.setContent {
@@ -106,7 +128,7 @@ class SearchScreenUiTests {
                     onInspectPhone = { _, _ -> },
                     onNavigateToImport = {},
                     onNavigate = {},
-                    mode = SearchScreenMode.BOTH
+                    mode = SearchScreenMode.PHONE
                 )
             }
         }
@@ -147,17 +169,18 @@ class SearchScreenUiTests {
 
 
     @Test
-    fun tabsNavigateToNameAndPhoneOnly() {
+    fun tabsNavigateBetweenDedicatedModesAndClearThePreviousQuery() {
         val navigatedRoutes = mutableListOf<AppRoute>()
-        val mode = mutableStateOf(SearchScreenMode.BOTH)
+        val query = mutableStateOf("محمد")
+        val mode = mutableStateOf(SearchScreenMode.NAME)
 
         composeRule.setContent {
             DaleelTheme {
                 SearchScreen(
-                    query = "",
+                    query = query.value,
                     response = null,
                     isSearching = false,
-                    onQueryChange = {},
+                    onQueryChange = { query.value = it },
                     onInspectPhone = { _, _ -> },
                     onNavigateToImport = {},
                     onNavigate = { route ->
@@ -174,21 +197,22 @@ class SearchScreenUiTests {
         }
 
         composeRule.onAllNodesWithTag("search_tab_all").assertCountEquals(0)
-        composeRule.onNodeWithTag("search_tab_name").performClick()
-        composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_tab_phone").performClick()
+        composeRule.waitForIdle()
+        assertEquals("", query.value)
+        composeRule.onNodeWithTag("search_tab_name").performClick()
         composeRule.waitForIdle()
 
         assertEquals(
-            listOf(AppRoute.SearchByName, AppRoute.SearchByPhone),
+            listOf(AppRoute.SearchByPhone, AppRoute.SearchByName),
             navigatedRoutes
         )
     }
 
 
     @Test
-    fun activeTabOnlyMarksNameOrPhoneMode() {
-        val mode = mutableStateOf(SearchScreenMode.BOTH)
+    fun activeTabAlwaysMarksOneOfTheTwoDedicatedSearchModes() {
+        val mode = mutableStateOf(SearchScreenMode.NAME)
 
         composeRule.setContent {
             DaleelTheme {
@@ -205,7 +229,7 @@ class SearchScreenUiTests {
             }
         }
 
-        fun assertSelectedTab(expectedTag: String?) {
+        fun assertSelectedTab(expectedTag: String) {
             listOf("search_tab_name", "search_tab_phone").forEach { tag ->
                 val node = composeRule.onNodeWithTag(tag)
                 if (tag == expectedTag) node.assertIsSelected() else node.assertIsNotSelected()
@@ -213,10 +237,6 @@ class SearchScreenUiTests {
             composeRule.onAllNodesWithTag("search_tab_all").assertCountEquals(0)
         }
 
-        composeRule.waitForIdle()
-        assertSelectedTab(null)
-
-        mode.value = SearchScreenMode.NAME
         composeRule.waitForIdle()
         assertSelectedTab("search_tab_name")
 
