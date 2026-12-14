@@ -17,7 +17,7 @@ enum class AppUserRole { OWNER, STANDARD }
 enum class OwnerPermission {
     SEARCH, VIEW_DIRECTORY, CALLER_ID, ADD_RECORD, EDIT_RECORD, DELETE_RECORD,
     IMPORT_DATA, IMPORT_EXTERNAL_DATABASE, MANAGE_CATEGORIES, MANAGE_EXCEPTIONS, MANAGE_USERS,
-    BACKUP_EXPORT, BACKUP_RESTORE, SECURITY_SETTINGS, SEARCH_SMS_ARCHIVES
+    BACKUP_EXPORT, BACKUP_RESTORE, BACKUP_RESTORE_DIRECTORY, SECURITY_SETTINGS, SEARCH_SMS_ARCHIVES
 }
 data class UserSession(val role: AppUserRole, val lastActivityElapsedRealtime: Long)
 
@@ -182,6 +182,7 @@ class UserAccountManager(
             OwnerPermission.SEARCH, OwnerPermission.VIEW_DIRECTORY, OwnerPermission.CALLER_ID,
             OwnerPermission.IMPORT_EXTERNAL_DATABASE -> true
             OwnerPermission.SEARCH_SMS_ARCHIVES -> role == AppUserRole.OWNER
+            OwnerPermission.BACKUP_RESTORE_DIRECTORY -> role == AppUserRole.OWNER || role == AppUserRole.STANDARD
             else -> role == AppUserRole.OWNER
         }
     }

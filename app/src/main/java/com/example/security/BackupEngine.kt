@@ -425,9 +425,28 @@ class BackupEngine(
         }
     }
 
-    private fun requireBackupRestorePermission() {
-        if (userAccounts != null && !userAccounts.isAllowed(OwnerPermission.BACKUP_RESTORE)) {
-            throw SecurityException("لا تملك صلاحية استعادة النسخ الاحتياطية")
+    private fun requireBackupRestoreInspectionPermission() {
+        if (userAccounts != null &&
+            !userAccounts.isAllowed(OwnerPermission.BACKUP_RESTORE) &&
+            !userAccounts.isAllowed(OwnerPermission.BACKUP_RESTORE_DIRECTORY)
+        ) {
+            throw SecurityException("لا تملك صلاحية استيراد نسخة احتياطية")
+        }
+    }
+
+    private fun requireBackupRestorePermission(backupType: String) {
+        if (userAccounts == null) return
+        val hasFullRestorePermission = userAccounts.isAllowed(OwnerPermission.BACKUP_RESTORE)
+        val hasDirectoryRestorePermission = backupType == BACKUP_TYPE_DIRECTORY &&
+            userAccounts.isAllowed(OwnerPermission.BACKUP_RESTORE_DIRECTORY)
+        if (!hasFullRestorePermission && !hasDirectoryRestorePermission) {
+            throw SecurityException(
+                if (backupType == BACKUP_TYPE_SMS) {
+                    "استعادة أرشيف SMS متاحة للمدير فقط"
+                } else {
+                    "لا تملك صلاحية استعادة نسخة دليل الأرقام"
+                }
+            )
         }
     }
 
@@ -443,7 +462,8 @@ class BackupEngine(
         outputStream: OutputStream,
         ownerPin: String,
         recoveryKey: String,
-        onProgress: (Long, Long) -> Unit = { _, _ -> }
+        onProgress: (Long, Long) -> Unit = { _, _ -> },
+        onStage: (String) -> Unit = { }
     ): BackupManifest {
         requireBackupExportPermission()
         // A worker killed by Android may leave an unfinished encrypted payload behind.
@@ -508,7 +528,9 @@ class BackupEngine(
             var lastProgressReported = 0L
             // WorkManager progress updates are persisted. Throttle them so copying a
             // multi-gigabyte SQLite file does not enqueue one database write per 32 KiB chunk.
-            val progressReportInterval = maxOf(1L, totalProgressUnits / 200L)
+            // Keep memory checkpoints fresh while copying very large SQLite files.
+            // A total/200 interval was ~39 MiB on the reported 7.7 GiB backup.
+            val progressReportInterval = minOf(4L * 1024L * 1024L, maxOf(1L, totalProgressUnits / 200L))
             fun reportProgress(force: Boolean = false) {
                 val done = entriesCount + externalBytesWritten + externalMappingsWritten +
                     compactPhonesWritten + compactNamesWritten + compactNameOnlyWritten +
@@ -518,6 +540,7 @@ class BackupEngine(
                     lastProgressReported = done
                 }
             }
+            onStage("تهيئة تدفق النسخة الاحتياطية المشفرة")
             onProgress(0L, totalProgressUnits)
             val digest = MessageDigest.getInstance("SHA-256")
             val (dataOutput, writer) = openChunkedPayloadWriter(
@@ -529,8 +552,9 @@ class BackupEngine(
                     categories.forEach { writeRecord(writer, RECORD_CATEGORY, json.encodeToString(it)) }
                     exceptions.forEach { writeRecord(writer, RECORD_EXCEPTION, json.encodeToString(it)) }
 
-                    externalSources.forEach { source ->
+                    externalSources.forEachIndexed { sourceIndex, source ->
                         currentCoroutineContext().ensureActive()
+                        onStage("نسخ مرفق SQLite رقم ${sourceIndex + 1} من ${externalSources.size}")
                         val sourceFile = resolveExternalSqliteSourceFile(source)
                         writeRecord(
                             writer,
@@ -573,6 +597,7 @@ class BackupEngine(
                         "لم تُقرأ جميع بايتات قواعد SQLite الخارجية أثناء إنشاء النسخة."
                     }
 
+                    onStage("تصدير فهارس الأرقام والأسماء")
                     var afterPhoneKey = ""
                     while (true) {
                         currentCoroutineContext().ensureActive()
@@ -651,6 +676,7 @@ class BackupEngine(
                         "تغيرت بيانات الدليل أثناء النسخ الاحتياطي؛ أعد المحاولة لضمان نسخة متسقة"
                     }
 
+                    onStage("تصدير سجلات الدليل التفصيلية")
                     var afterId = 0L
                     while (true) {
                         currentCoroutineContext().ensureActive()
@@ -676,6 +702,7 @@ class BackupEngine(
                     }
             }
 
+            onStage("إنهاء ضغط وتشفير النسخة الاحتياطية")
             reportProgress(force = true)
             val manifest = BackupManifest(
                 formatVersion = FORMAT_VERSION,
@@ -812,7 +839,7 @@ class BackupEngine(
         ownerPin: String,
         recoveryKey: String
     ): BackupPreviewResult {
-        requireBackupRestorePermission()
+        requireBackupRestoreInspectionPermission()
         cleanupStaleBackupTemps()
         DataInputStream(BufferedInputStream(inputStream, IO_BUFFER_SIZE)).use { dis ->
             val magic = ByteArray(MAGIC_HEADER.size)
@@ -851,6 +878,7 @@ class BackupEngine(
                 throw SecurityException("فشل التحقق: رمز المالك أو مفتاح الاسترداد غير صحيح، أو النسخة تالفة")
             }
             require(manifest.formatVersion == version) { "إصدار بيان النسخة لا يطابق تنسيق الملف" }
+            requireBackupRestorePermission(manifest.backupType)
 
             return if (version == LEGACY_FORMAT_VERSION) {
                 inspectLegacyPayload(dis, payloadKey, manifest)
@@ -907,6 +935,7 @@ class BackupEngine(
             require(manifest.formatVersion == CHUNKED_FORMAT_VERSION) {
                 "إصدار بيان النسخة لا يطابق تنسيق الملف"
             }
+            requireBackupRestorePermission(manifest.backupType)
             require(decryptedStage.second.equals(manifest.payloadSha256Hex, ignoreCase = true)) {
                 "فشل التحقق من بصمة SHA-256 لبيانات النسخة الاحتياطية"
             }
@@ -1249,7 +1278,7 @@ class BackupEngine(
     }
 
     suspend fun restoreVerifiedBackup(preview: BackupPreviewResult) {
-        requireBackupRestorePermission()
+        requireBackupRestorePermission(preview.manifest.backupType)
         val stagedPath = preview.stagedPayloadFile
         if (stagedPath.isNullOrBlank()) restoreLegacyPayload(preview)
         else restoreStreamingPayload(preview, File(stagedPath))
@@ -1258,7 +1287,7 @@ class BackupEngine(
     private suspend fun restoreLegacyPayload(preview: BackupPreviewResult) {
         val payload = preview.payload
         database.withTransaction {
-            requireBackupRestorePermission()
+            requireBackupRestorePermission(preview.manifest.backupType)
             database.directoryDao().deleteAll()
             val compactDao = database.internalDirectoryDao()
             compactDao.deleteAllOrigins()
@@ -1272,7 +1301,7 @@ class BackupEngine(
 
             val categoryIdMap = HashMap<Long, Long>()
             for (category in payload.categories) {
-                requireBackupRestorePermission()
+                requireBackupRestorePermission(preview.manifest.backupType)
                 val newId = database.categoryDao().insert(
                     CategoryEntity(
                         name = category.name,
@@ -1287,7 +1316,7 @@ class BackupEngine(
 
             val sourceIdMap = HashMap<Long, Long>()
             for (source in payload.sources) {
-                requireBackupRestorePermission()
+                requireBackupRestorePermission(preview.manifest.backupType)
                 sourceIdMap[source.id] = database.importSourceDao().insert(source.toEntity())
             }
 
@@ -1296,16 +1325,16 @@ class BackupEngine(
                 entry.toEntity(mappedSourceId, categoryIdMap[entry.categoryId])
             }
             restoredEntries.chunked(RESTORE_BATCH_SIZE).forEach { chunk ->
-                requireBackupRestorePermission()
+                requireBackupRestorePermission(preview.manifest.backupType)
                 database.directoryDao().insertAll(chunk)
             }
 
             val restoredExceptions = payload.exceptions.map { it.toEntity() }
             if (restoredExceptions.isNotEmpty()) {
-                requireBackupRestorePermission()
+                requireBackupRestorePermission(preview.manifest.backupType)
                 database.exceptionDao().insertAll(restoredExceptions)
             }
-            requireBackupRestorePermission()
+            requireBackupRestorePermission(preview.manifest.backupType)
         }
     }
 
@@ -1318,7 +1347,7 @@ class BackupEngine(
         var messagesRestored = 0L
         val dao = database.smsArchiveDao()
         database.withTransaction {
-            requireBackupRestorePermission()
+            requireBackupRestorePermission(BACKUP_TYPE_SMS)
             dao.deleteAllMessages()
             dao.deleteAllArchiveFiles()
             dao.deleteAllArchives()
@@ -1391,7 +1420,7 @@ class BackupEngine(
             require(archivesRestored == preview.manifest.smsArchivesCount) { "عدد أرشيفات الرسائل المستعادة غير مكتمل" }
             require(filesRestored == preview.manifest.smsArchiveFilesCount) { "عدد ملفات الرسائل المستعادة غير مكتمل" }
             require(messagesRestored == preview.manifest.smsMessagesCount) { "عدد الرسائل المستعادة غير مكتمل" }
-            requireBackupRestorePermission()
+            requireBackupRestorePermission(BACKUP_TYPE_SMS)
         }
         disposePreview(preview)
     }
@@ -1420,7 +1449,7 @@ class BackupEngine(
         val installedExternalFiles = mutableListOf<Pair<File, File>>()
         try {
             database.withTransaction {
-            requireBackupRestorePermission()
+            requireBackupRestorePermission(preview.manifest.backupType)
             database.directoryDao().deleteAll()
             val compactDao = database.internalDirectoryDao()
             // Remove compact child/link rows before their referenced sources and phone rows.
@@ -1443,7 +1472,7 @@ class BackupEngine(
                     "تعذر إنشاء مجلد قواعد SQLite المستعادة"
                 }
                 preview.stagedExternalSqliteSources.forEach { staged ->
-                    requireBackupRestorePermission()
+                    requireBackupRestorePermission(preview.manifest.backupType)
                     check(staged.file.isFile && staged.file.length() == staged.metadata.fileSizeBytes) {
                         "ملف SQLite المرحلي غير مكتمل: ${staged.metadata.displayName}"
                     }
@@ -1499,7 +1528,7 @@ class BackupEngine(
                                 ?: throw IllegalArgumentException("سجل مرتبط بمصدر غير موجود في النسخة")
                             entryBatch += entry.toEntity(sourceId, categoryIdMap[entry.categoryId])
                             if (entryBatch.size >= RESTORE_BATCH_SIZE) {
-                                requireBackupRestorePermission()
+                                requireBackupRestorePermission(preview.manifest.backupType)
                                 currentCoroutineContext().ensureActive()
                                 database.directoryDao().insertAll(entryBatch.toList())
                                 entriesRestored += entryBatch.size
@@ -1510,7 +1539,7 @@ class BackupEngine(
                             val item = json.decodeFromString<BackupExceptionDto>(recordJson)
                             exceptionBatch += item.toEntity()
                             if (exceptionBatch.size >= RESTORE_BATCH_SIZE) {
-                                requireBackupRestorePermission()
+                                requireBackupRestorePermission(preview.manifest.backupType)
                                 currentCoroutineContext().ensureActive()
                                 database.exceptionDao().insertAll(exceptionBatch.toList())
                                 exceptionsRestored += exceptionBatch.size
@@ -1628,12 +1657,12 @@ class BackupEngine(
                 compactPhoneOriginsRestored += compactPhoneOriginBatch.size
             }
             if (entryBatch.isNotEmpty()) {
-                requireBackupRestorePermission()
+                requireBackupRestorePermission(preview.manifest.backupType)
                 database.directoryDao().insertAll(entryBatch)
                 entriesRestored += entryBatch.size
             }
             if (exceptionBatch.isNotEmpty()) {
-                requireBackupRestorePermission()
+                requireBackupRestorePermission(preview.manifest.backupType)
                 database.exceptionDao().insertAll(exceptionBatch)
                 exceptionsRestored += exceptionBatch.size
             }
@@ -1649,7 +1678,7 @@ class BackupEngine(
             require(externalMappingsRestored == preview.manifest.externalSqliteMappingsCount) {
                 "لم تستعد جميع إعدادات ربط قواعد SQLite الخارجية"
             }
-            requireBackupRestorePermission()
+            requireBackupRestorePermission(preview.manifest.backupType)
             }
         } catch (error: Throwable) {
             // A failed database transaction must leave the verified preview usable

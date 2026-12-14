@@ -363,7 +363,9 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
 
     fun inspectBackupForRestore(uri: Uri, ownerPin: String, recoveryKey: String) {
         _uiState.value.restorePreview?.let(backupEngine::disposePreview)
-        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.BACKUP_RESTORE)) return
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.BACKUP_RESTORE) &&
+            !userAccounts.isAllowed(com.example.security.OwnerPermission.BACKUP_RESTORE_DIRECTORY)
+        ) return
         viewModelScope.launch(Dispatchers.IO) {
             _uiState.value = BackupUiState(isWorking = true)
             try {
@@ -382,7 +384,9 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun confirmRestoreBackup() {
-        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.BACKUP_RESTORE)) return
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.BACKUP_RESTORE) &&
+            !userAccounts.isAllowed(com.example.security.OwnerPermission.BACKUP_RESTORE_DIRECTORY)
+        ) return
         val preview = _uiState.value.restorePreview ?: return
         viewModelScope.launch(Dispatchers.IO) {
             _uiState.value = _uiState.value.copy(isWorking = true, error = null)
