@@ -241,9 +241,9 @@ class HomeDashboardScreenUiTests {
                 Box(modifier = Modifier.width(320.dp).height(760.dp)) {
                     HomeDashboardScreen(
                         stats = DatabaseStats(
-                            totalDistinctNumbers = 123456789L,
-                            yemeniNumbersCount = 123456L,
-                            internationalNumbersCount = 987654L,
+                            totalDistinctNumbers = 123456789,
+                            yemeniNumbersCount = 123456,
+                            internationalNumbersCount = 987654,
                             importedFilesCount = 12345,
                             importedDatabasesCount = 6789
                         ),
