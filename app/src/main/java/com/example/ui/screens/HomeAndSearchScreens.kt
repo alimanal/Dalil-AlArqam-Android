@@ -53,7 +53,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -66,7 +65,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -619,7 +617,128 @@ private fun TextButton(onClick: () -> Unit, content: @Composable () -> Unit) {
     androidx.compose.material3.TextButton(onClick = onClick) { content() }
 }
 
-enum class SearchScreenMode { BOTH, NAME, PHONE }
+/** Search entry point with separate name and phone workflows. */
+@Composable
+fun SearchModeSelectionScreen(onNavigate: (AppRoute) -> Unit) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().testTag("search_mode_selection_screen"),
+        contentPadding = PaddingValues(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.lg),
+        verticalArrangement = Arrangement.spacedBy(DaleelSpacing.md)
+    ) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)) {
+                Text(
+                    "البحث في الدليل",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    "اختر نوع البحث",
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    "لكل نوع بحث حقل مستقل وطريقة مطابقة مخصصة.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        item {
+            SearchModeOptionCard(
+                title = "البحث بالاسم",
+                description = "ابحث بالاسم كاملاً أو بجزء منه، واعرض الأسماء المطابقة من مصادر الدليل.",
+                icon = Icons.Filled.People,
+                testTag = "search_mode_by_name",
+                onClick = { onNavigate(AppRoute.SearchByName) }
+            )
+        }
+        item {
+            SearchModeOptionCard(
+                title = "البحث بالرقم",
+                description = "طابق الرقم بصيغته المحلية أو الدولية، مع التعرف على بادئة شبكة الاتصالات.",
+                icon = Icons.Filled.Phone,
+                testTag = "search_mode_by_phone",
+                onClick = { onNavigate(AppRoute.SearchByPhone) }
+            )
+        }
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(DaleelCorners.lg)
+            ) {
+                Row(
+                    modifier = Modifier.padding(DaleelSpacing.md),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
+                ) {
+                    Icon(
+                        Icons.Filled.CloudOff,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        "يعمل البحث محلياً على قواعد البيانات المرتبطة دون الحاجة إلى اتصال بالإنترنت.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchModeOptionCard(
+    title: String,
+    description: String,
+    icon: ImageVector,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    DaleelCard(
+        modifier = Modifier.fillMaxWidth().testTag(testTag),
+        onClick = onClick,
+        variant = DaleelCardVariant.Standard
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.md)
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                shape = RoundedCornerShape(DaleelCorners.lg)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(DaleelSpacing.md).size(28.dp)
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
+            ) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    description,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+enum class SearchScreenMode { NAME, PHONE }
 
 @Composable
 fun SearchScreen(
@@ -629,22 +748,14 @@ fun SearchScreen(
     onQueryChange: (String) -> Unit,
     onInspectPhone: (normalizedPhone: String, nationalDigits: String) -> Unit,
     onNavigateToImport: (() -> Unit)?,
-    onNavigate: (AppRoute) -> Unit,
-    mode: SearchScreenMode = SearchScreenMode.BOTH
+    mode: SearchScreenMode
 ) {
     var groupedMode by remember { mutableStateOf(true) }
-    LaunchedEffect(mode) { if (mode != SearchScreenMode.BOTH) onQueryChange("") }
     val detectedNetwork = remember(query) {
         if (PhoneNormalizer.looksLikePhoneQuery(query)) {
             YemenOperatorDetector.detectPrefix(query).takeIf { it.lineType != YemenLineType.UNKNOWN }
         } else null
     }
-    val activeRoute = when (mode) {
-        SearchScreenMode.BOTH -> AppRoute.Search
-        SearchScreenMode.NAME -> AppRoute.SearchByName
-        SearchScreenMode.PHONE -> AppRoute.SearchByPhone
-    }
-
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("search_screen")
             .padding(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.md),
@@ -672,49 +783,19 @@ fun SearchScreen(
                     verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
                 ) {
                     Text(
-                        when (mode) {
-                            SearchScreenMode.NAME -> "البحث بالاسم"
-                            SearchScreenMode.PHONE -> "البحث بالرقم"
-                            SearchScreenMode.BOTH -> "بحث سريع"
-                        },
+                        if (mode == SearchScreenMode.NAME) "البحث بالاسم" else "البحث بالرقم",
                         style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold
                     )
                     Text(
-                        when (mode) {
-                            SearchScreenMode.NAME -> "اعثر على الاسم كاملاً أو بجزء منه"
-                            SearchScreenMode.PHONE -> "طابق الرقم مهما اختلف تنسيقه"
-                            SearchScreenMode.BOTH -> "أدخل الاسم أو الرقم للوصول إلى النتائج المحلية"
+                        if (mode == SearchScreenMode.NAME) {
+                            "اعثر على الاسم كاملاً أو بجزء منه"
+                        } else {
+                            "طابق الرقم مهما اختلف تنسيقه"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-            }
-        }
-
-        DaleelCard(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
-            ) {
-                DaleelButton(
-                    text = "الاسم",
-                    onClick = { if (activeRoute != AppRoute.SearchByName) onNavigate(AppRoute.SearchByName) },
-                    modifier = Modifier.weight(1f)
-                        .semantics { selected = (mode == SearchScreenMode.NAME) }
-                        .testTag("search_tab_name"),
-                    variant = if (mode == SearchScreenMode.NAME) DaleelButtonVariant.Primary else DaleelButtonVariant.Secondary,
-                    icon = Icons.Filled.People
-                )
-                DaleelButton(
-                    text = "الرقم",
-                    onClick = { if (activeRoute != AppRoute.SearchByPhone) onNavigate(AppRoute.SearchByPhone) },
-                    modifier = Modifier.weight(1f)
-                        .semantics { selected = (mode == SearchScreenMode.PHONE) }
-                        .testTag("search_tab_phone"),
-                    variant = if (mode == SearchScreenMode.PHONE) DaleelButtonVariant.Primary else DaleelButtonVariant.Secondary,
-                    icon = Icons.Filled.Phone
-                )
             }
         }
 
@@ -728,7 +809,6 @@ fun SearchScreen(
                     value = query,
                     onValueChange = { value ->
                         val allowed = when (mode) {
-                            SearchScreenMode.BOTH -> true
                             SearchScreenMode.NAME -> value.isBlank() || !PhoneNormalizer.looksLikePhoneQuery(value)
                             SearchScreenMode.PHONE -> value.isBlank() || value.all {
                                 it.isDigit() || it in "+()- ./٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹"
@@ -736,16 +816,8 @@ fun SearchScreen(
                         }
                         if (allowed) onQueryChange(value)
                     },
-                    label = when (mode) {
-                        SearchScreenMode.NAME -> "اكتب الاسم"
-                        SearchScreenMode.PHONE -> "اكتب رقم الهاتف"
-                        SearchScreenMode.BOTH -> "أدخل الاسم أو الرقم"
-                    },
-                    placeholder = when (mode) {
-                        SearchScreenMode.NAME -> "مثال: محمد علي"
-                        SearchScreenMode.PHONE -> "مثال: 0777 123 456"
-                        SearchScreenMode.BOTH -> "مثال: اسم أو رقم هاتف"
-                    },
+                    label = if (mode == SearchScreenMode.NAME) "اكتب الاسم" else "اكتب رقم الهاتف",
+                    placeholder = if (mode == SearchScreenMode.NAME) "مثال: محمد علي" else "مثال: 0777 123 456",
                     keyboardType = if (mode == SearchScreenMode.PHONE)
                         androidx.compose.ui.text.input.KeyboardType.Phone
                     else androidx.compose.ui.text.input.KeyboardType.Text,
@@ -830,10 +902,10 @@ fun SearchScreen(
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 DaleelEmptyState(
                     title = "بحث محلي ذكي",
-                    message = when (mode) {
-                        SearchScreenMode.NAME -> "اكتب الاسم كاملاً أو جزءاً منه للبحث في الأسماء."
-                        SearchScreenMode.PHONE -> "أدخل رقم الهاتف بأي تنسيق؛ ستتم مطابقة صيغ الأرقام المعروفة."
-                        SearchScreenMode.BOTH -> "أدخل اسماً أو رقماً للبحث في المصادر المحلية."
+                    message = if (mode == SearchScreenMode.NAME) {
+                        "اكتب الاسم كاملاً أو جزءاً منه للبحث في الأسماء."
+                    } else {
+                        "أدخل رقم الهاتف بأي تنسيق؛ ستتم مطابقة صيغ الأرقام المعروفة."
                     },
                     icon = Icons.Filled.Search,
                     action = onNavigateToImport?.let { action ->

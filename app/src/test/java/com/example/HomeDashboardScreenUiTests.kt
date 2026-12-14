@@ -38,7 +38,7 @@ class HomeDashboardScreenUiTests {
     )
 
     @Test
-    fun dashboardUniversalSearchEntryOpensCombinedSearch() {
+    fun dashboardSearchEntryOpensSearchModePicker() {
         val destinations = mutableListOf<AppRoute>()
         composeRule.setContent {
             DaleelTheme {

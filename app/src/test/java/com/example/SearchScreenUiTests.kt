@@ -10,8 +10,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.assertIsNotSelected
-import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -23,6 +21,7 @@ import com.example.domain.search.GroupedPhoneResult
 import com.example.data.db.model.DirectoryEntryWithDetails
 import com.example.data.db.model.NameFrequency
 import com.example.data.db.entity.DirectoryEntryEntity
+import com.example.ui.screens.SearchModeSelectionScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SearchScreenMode
 import com.example.ui.navigation.AppRoute
@@ -53,7 +52,6 @@ class SearchScreenUiTests {
                     onQueryChange = { query.value = it },
                     onInspectPhone = { _, _ -> },
                     onNavigateToImport = {},
-                    onNavigate = {},
                     mode = SearchScreenMode.PHONE
                 )
             }
@@ -79,7 +77,6 @@ class SearchScreenUiTests {
                     onQueryChange = { query.value = it },
                     onInspectPhone = { _, _ -> },
                     onNavigateToImport = {},
-                    onNavigate = {},
                     mode = SearchScreenMode.NAME
                 )
             }
@@ -105,8 +102,7 @@ class SearchScreenUiTests {
                     onQueryChange = { query.value = it },
                     onInspectPhone = { _, _ -> },
                     onNavigateToImport = {},
-                    onNavigate = {},
-                    mode = SearchScreenMode.BOTH
+                    mode = SearchScreenMode.PHONE
                 )
             }
         }
@@ -133,7 +129,6 @@ class SearchScreenUiTests {
                     onQueryChange = {},
                     onInspectPhone = { _, _ -> },
                     onNavigateToImport = null,
-                    onNavigate = {},
                     mode = SearchScreenMode.NAME
                 )
             }
@@ -147,37 +142,17 @@ class SearchScreenUiTests {
 
 
     @Test
-    fun tabsNavigateToNameAndPhoneOnly() {
+    fun searchModePickerNavigatesToDedicatedNameAndPhoneScreens() {
         val navigatedRoutes = mutableListOf<AppRoute>()
-        val mode = mutableStateOf(SearchScreenMode.BOTH)
-
         composeRule.setContent {
             DaleelTheme {
-                SearchScreen(
-                    query = "",
-                    response = null,
-                    isSearching = false,
-                    onQueryChange = {},
-                    onInspectPhone = { _, _ -> },
-                    onNavigateToImport = {},
-                    onNavigate = { route ->
-                        navigatedRoutes += route
-                        mode.value = when (route) {
-                            AppRoute.SearchByName -> SearchScreenMode.NAME
-                            AppRoute.SearchByPhone -> SearchScreenMode.PHONE
-                            else -> mode.value
-                        }
-                    },
-                    mode = mode.value
-                )
+                SearchModeSelectionScreen(onNavigate = { navigatedRoutes += it })
             }
         }
 
-        composeRule.onAllNodesWithTag("search_tab_all").assertCountEquals(0)
-        composeRule.onNodeWithTag("search_tab_name").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("search_tab_phone").performClick()
-        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_mode_selection_screen").assertExists()
+        composeRule.onNodeWithTag("search_mode_by_name").performClick()
+        composeRule.onNodeWithTag("search_mode_by_phone").performClick()
 
         assertEquals(
             listOf(AppRoute.SearchByName, AppRoute.SearchByPhone),
@@ -185,11 +160,8 @@ class SearchScreenUiTests {
         )
     }
 
-
     @Test
-    fun activeTabOnlyMarksNameOrPhoneMode() {
-        val mode = mutableStateOf(SearchScreenMode.BOTH)
-
+    fun dedicatedSearchScreenDoesNotRenderModeSwitchTabs() {
         composeRule.setContent {
             DaleelTheme {
                 SearchScreen(
@@ -198,31 +170,15 @@ class SearchScreenUiTests {
                     isSearching = false,
                     onQueryChange = {},
                     onInspectPhone = { _, _ -> },
-                    onNavigateToImport = {},
-                    onNavigate = {},
-                    mode = mode.value
+                    onNavigateToImport = null,
+                    mode = SearchScreenMode.PHONE
                 )
             }
         }
 
-        fun assertSelectedTab(expectedTag: String?) {
-            listOf("search_tab_name", "search_tab_phone").forEach { tag ->
-                val node = composeRule.onNodeWithTag(tag)
-                if (tag == expectedTag) node.assertIsSelected() else node.assertIsNotSelected()
-            }
-            composeRule.onAllNodesWithTag("search_tab_all").assertCountEquals(0)
-        }
-
-        composeRule.waitForIdle()
-        assertSelectedTab(null)
-
-        mode.value = SearchScreenMode.NAME
-        composeRule.waitForIdle()
-        assertSelectedTab("search_tab_name")
-
-        mode.value = SearchScreenMode.PHONE
-        composeRule.waitForIdle()
-        assertSelectedTab("search_tab_phone")
+        composeRule.onAllNodesWithTag("search_tab_name").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("search_tab_phone").assertCountEquals(0)
+        composeRule.onAllNodesWithText("الكل").assertCountEquals(0)
     }
 
     @Test
@@ -236,7 +192,6 @@ class SearchScreenUiTests {
                     onQueryChange = {},
                     onInspectPhone = { _, _ -> },
                     onNavigateToImport = {},
-                    onNavigate = {},
                     mode = SearchScreenMode.PHONE
                 )
             }
@@ -265,7 +220,6 @@ class SearchScreenUiTests {
                     onQueryChange = { query.value = it },
                     onInspectPhone = { _, _ -> },
                     onNavigateToImport = {},
-                    onNavigate = {},
                     mode = SearchScreenMode.PHONE
                 )
             }
@@ -342,7 +296,6 @@ class SearchScreenUiTests {
                     onQueryChange = {},
                     onInspectPhone = { phone, digits -> inspected += phone to digits },
                     onNavigateToImport = null,
-                    onNavigate = {},
                     mode = SearchScreenMode.PHONE
                 )
             }
@@ -384,7 +337,6 @@ class SearchScreenUiTests {
                     onQueryChange = {},
                     onInspectPhone = { _, _ -> },
                     onNavigateToImport = null,
-                    onNavigate = {},
                     mode = SearchScreenMode.NAME
                 )
             }

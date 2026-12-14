@@ -111,6 +111,7 @@ import com.example.ui.screens.ImportSpreadsheetScreen
 import com.example.ui.screens.InvalidNumbersScreen
 import com.example.ui.screens.ManageDatabaseScreen
 import com.example.ui.screens.ManageSourcesScreen
+import com.example.ui.screens.SearchModeSelectionScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SearchScreenMode
 import com.example.ui.screens.SmsArchiveScreen
@@ -257,7 +258,7 @@ fun DaleelRootApp(
         LaunchedEffect(initialLookupPhone) {
             if (!initialLookupPhone.isNullOrBlank()) {
                 mainVm.onSearchQueryChanged(initialLookupPhone)
-                navController.navigate(AppRoute.Search)
+                navController.navigate(AppRoute.SearchByPhone)
             }
         }
 
@@ -269,6 +270,9 @@ fun DaleelRootApp(
         }
 
         fun navigateTo(route: AppRoute) {
+            if (route == AppRoute.SearchByName || route == AppRoute.SearchByPhone) {
+                mainVm.onSearchQueryChanged("")
+            }
             navController.navigate(route) {
                 launchSingleTop = true
             }
@@ -639,18 +643,7 @@ fun DaleelRootApp(
                             }
 
                             composable<AppRoute.Search> {
-                                val searchQuery by mainVm.searchQuery.collectAsStateWithLifecycle()
-                                val searchResponse by mainVm.searchResponse.collectAsStateWithLifecycle()
-                                val isSearching by mainVm.isSearching.collectAsStateWithLifecycle()
-                                SearchScreen(
-                                    query = searchQuery,
-                                    response = searchResponse,
-                                    isSearching = isSearching,
-                                    onQueryChange = { mainVm.onSearchQueryChanged(it) },
-                                    onInspectPhone = { norm, nat -> mainVm.openPhoneDetails(norm, nat) },
-                                    onNavigateToImport = if (isOwner) ({ navigateTo(AppRoute.ImportSpreadsheet) }) else null,
-                                    onNavigate = { navigateTo(it) }
-                                )
+                                SearchModeSelectionScreen(onNavigate = { navigateTo(it) })
                             }
 
                             composable<AppRoute.SearchByName> {
@@ -666,7 +659,6 @@ fun DaleelRootApp(
                                     },
                                     onInspectPhone = { norm, nat -> mainVm.openPhoneDetails(norm, nat) },
                                     onNavigateToImport = if (isOwner) ({ navigateTo(AppRoute.ImportSpreadsheet) }) else null,
-                                    onNavigate = { navigateTo(it) },
                                     mode = SearchScreenMode.NAME
                                 )
                             }
@@ -684,7 +676,6 @@ fun DaleelRootApp(
                                     },
                                     onInspectPhone = { norm, nat -> mainVm.openPhoneDetails(norm, nat) },
                                     onNavigateToImport = if (isOwner) ({ navigateTo(AppRoute.ImportSpreadsheet) }) else null,
-                                    onNavigate = { navigateTo(it) },
                                     mode = SearchScreenMode.PHONE
                                 )
                             }
