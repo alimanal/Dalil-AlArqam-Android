@@ -83,7 +83,6 @@ import com.example.data.db.model.InternalDirectorySearchHit
 import com.example.ui.components.ArabicFormatters
 import com.example.ui.components.DaleelBadge
 import com.example.ui.components.DaleelTimestamp
-import com.example.ui.components.DaleelStatCard
 import com.example.ui.components.DaleelDataRow
 import com.example.ui.components.DaleelEmptyState
 import com.example.ui.components.DaleelLoading
@@ -216,8 +215,10 @@ fun HomeDashboardScreen(
                                 )
                                 Text(
                                     text = "يعمل دون إنترنت • بياناتك تبقى على جهازك",
+                                    modifier = Modifier.weight(1f),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    softWrap = true
                                 )
                             }
                         }
@@ -501,23 +502,65 @@ private fun DashboardStatTile(
     supportingText: String? = null,
     onClick: (() -> Unit)? = null
 ) {
+    val displayValue = ArabicFormatters.formatMetricCount(value)
+    val valueStyle = when {
+        displayValue.length <= 6 -> MaterialTheme.typography.headlineSmall
+        displayValue.length <= 10 -> MaterialTheme.typography.titleLarge
+        else -> MaterialTheme.typography.labelLarge
+    }
+
     DaleelCard(
         modifier = modifier,
         variant = DaleelCardVariant.Standard,
         onClick = onClick
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)) {
-            DaleelStatCard(
-                label = label,
-                value = value,
-                icon = icon,
-                modifier = Modifier.fillMaxWidth()
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 112.dp),
+            verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.xs),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = label,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    softWrap = true
+                )
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(DaleelCorners.md)
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier
+                            .padding(DaleelSpacing.xs)
+                            .size(DaleelSpacing.lg)
+                    )
+                }
+            }
+            Text(
+                text = displayValue,
+                modifier = Modifier.fillMaxWidth(),
+                style = valueStyle,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                softWrap = true
             )
             supportingText?.let {
                 Text(
                     text = it,
+                    modifier = Modifier.fillMaxWidth(),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    softWrap = true
                 )
             }
         }
@@ -596,19 +639,46 @@ private fun DashboardActionCard(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    Card(
-        onClick = onClick,
+    DaleelCard(
         modifier = modifier,
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+        variant = DaleelCardVariant.Standard,
+        onClick = onClick
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(15.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
         ) {
-            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
-            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                shape = RoundedCornerShape(DaleelCorners.md)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier
+                        .padding(DaleelSpacing.sm)
+                        .size(DaleelSpacing.lg)
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    softWrap = true
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    softWrap = true
+                )
+            }
         }
     }
 }
