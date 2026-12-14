@@ -682,7 +682,7 @@ fun DaleelRootApp(
                                     },
                                     onInspectPhone = { norm, nat -> mainVm.openPhoneDetails(norm, nat) },
                                     onNavigateToImport = if (isOwner) ({ navigateTo(AppRoute.ImportSpreadsheet) }) else null,
-                                    onNavigate = { navigateTo(it) },
+                                    onNavigate = { navigateTo(it, clearSearchQuery = false) },
                                     mode = SearchScreenMode.PHONE
                                 )
                             }
