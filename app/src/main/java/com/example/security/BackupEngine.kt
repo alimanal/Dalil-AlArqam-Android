@@ -294,6 +294,80 @@ private class ChunkedBackupOutputStream(
     }
 }
 
+
+/**
+ * Writes the existing V6 external-SQLite JSON record without materializing a
+ * Base64 String and a second JSON String for every 32 KiB source chunk.
+ * The field order and Base64 alphabet/padding intentionally match
+ * BackupExternalSqliteChunkDto serialization, keeping old readers compatible.
+ */
+private class ExternalSqliteChunkRecordWriter(
+    private val writer: BufferedWriter,
+    private val recordType: Char
+) {
+    private val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    private val encodedBuffer = CharArray(4096)
+    private var encodedBufferSize = 0
+
+    fun write(sourceId: Long, chunkIndex: Long, bytes: ByteArray, length: Int) {
+        require(length in 0..bytes.size) { "حجم مقطع SQLite غير صالح" }
+        writer.write(recordType.code)
+        writer.write('\t'.code)
+        writer.write("{\"sourceId\":")
+        writer.write(sourceId.toString())
+        writer.write(",\"chunkIndex\":")
+        writer.write(chunkIndex.toString())
+        writer.write(",\"dataBase64\":\"")
+        writeBase64(bytes, length)
+        writer.write("\"}")
+        writer.newLine()
+    }
+
+    private fun writeBase64(bytes: ByteArray, length: Int) {
+        var offset = 0
+        while (offset + 2 < length) {
+            val first = bytes[offset].toInt() and 0xff
+            val second = bytes[offset + 1].toInt() and 0xff
+            val third = bytes[offset + 2].toInt() and 0xff
+            append(alphabet[first ushr 2])
+            append(alphabet[((first and 0x03) shl 4) or (second ushr 4)])
+            append(alphabet[((second and 0x0f) shl 2) or (third ushr 6)])
+            append(alphabet[third and 0x3f])
+            offset += 3
+        }
+
+        when (length - offset) {
+            1 -> {
+                val first = bytes[offset].toInt() and 0xff
+                append(alphabet[first ushr 2])
+                append(alphabet[(first and 0x03) shl 4])
+                append('=')
+                append('=')
+            }
+            2 -> {
+                val first = bytes[offset].toInt() and 0xff
+                val second = bytes[offset + 1].toInt() and 0xff
+                append(alphabet[first ushr 2])
+                append(alphabet[((first and 0x03) shl 4) or (second ushr 4)])
+                append(alphabet[(second and 0x0f) shl 2])
+                append('=')
+            }
+        }
+        flushEncodedBuffer()
+    }
+
+    private fun append(value: Char) {
+        encodedBuffer[encodedBufferSize++] = value
+        if (encodedBufferSize == encodedBuffer.size) flushEncodedBuffer()
+    }
+
+    private fun flushEncodedBuffer() {
+        if (encodedBufferSize == 0) return
+        writer.write(encodedBuffer, 0, encodedBufferSize)
+        encodedBufferSize = 0
+    }
+}
+
 /** Reads V6 ciphertext chunks and stops before the trailing encrypted manifest. */
 private class ChunkedBackupInputStream(
     private val source: DataInputStream,
@@ -375,6 +449,7 @@ class BackupEngine(
         // A worker killed by Android may leave an unfinished encrypted payload behind.
         // A new unique export owns this staging slot, so discard orphaned export payloads first.
         cleanupStaleBackupTemps(removeAbandonedExportPayloads = true)
+        val exportBatchSize = backupExportBatchSize()
         val salt = ByteArray(32).also(rng::nextBytes)
         val (manifestKey, payloadKey) = deriveBackupKeys(ownerPin, recoveryKey, salt)
         val payloadIv = ByteArray(GCM_IV_BYTES).also(rng::nextBytes)
@@ -449,6 +524,7 @@ class BackupEngine(
                 outputStream, salt, payloadIv, payloadKey, digest
             )
             writer.use { writer ->
+                    val externalChunkWriter = ExternalSqliteChunkRecordWriter(writer, RECORD_EXTERNAL_CHUNK)
                     sources.forEach { writeRecord(writer, RECORD_SOURCE, json.encodeToString(it)) }
                     categories.forEach { writeRecord(writer, RECORD_CATEGORY, json.encodeToString(it)) }
                     exceptions.forEach { writeRecord(writer, RECORD_EXCEPTION, json.encodeToString(it)) }
@@ -472,18 +548,7 @@ class BackupEngine(
                                 if (count < 0) break
                                 if (count == 0) continue
                                 digestForSource.update(buffer, 0, count)
-                                val chunk = BackupExternalSqliteChunkDto(
-                                    sourceId = source.id,
-                                    chunkIndex = chunkIndex++,
-                                    dataBase64 = Base64.encodeToString(
-                                        buffer, 0, count, Base64.NO_WRAP
-                                    )
-                                )
-                                writeRecord(
-                                    writer,
-                                    RECORD_EXTERNAL_CHUNK,
-                                    json.encodeToString(chunk)
-                                )
+                                externalChunkWriter.write(source.id, chunkIndex++, buffer, count)
                                 copiedBytes += count
                                 externalBytesWritten += count
                                 reportProgress()
@@ -511,7 +576,7 @@ class BackupEngine(
                     var afterPhoneKey = ""
                     while (true) {
                         currentCoroutineContext().ensureActive()
-                        val page = compactDao.exportPhonesAfter(afterPhoneKey, BACKUP_ENTRY_BATCH_SIZE)
+                        val page = compactDao.exportPhonesAfter(afterPhoneKey, exportBatchSize)
                         if (page.isEmpty()) break
                         page.forEach { item ->
                             writeRecord(writer, RECORD_COMPACT_PHONE, json.encodeToString(item.toBackupDto()))
@@ -523,7 +588,7 @@ class BackupEngine(
                     }
                     var afterNameId = 0L
                     while (true) {
-                        val page = compactDao.exportNamesAfter(afterNameId, BACKUP_ENTRY_BATCH_SIZE)
+                        val page = compactDao.exportNamesAfter(afterNameId, exportBatchSize)
                         if (page.isEmpty()) break
                         page.forEach { item ->
                             writeRecord(writer, RECORD_COMPACT_NAME, json.encodeToString(item.toBackupDto()))
@@ -535,7 +600,7 @@ class BackupEngine(
                     }
                     var afterNameOnlyId = 0L
                     while (true) {
-                        val page = compactDao.exportNameOnlyAfter(afterNameOnlyId, BACKUP_ENTRY_BATCH_SIZE)
+                        val page = compactDao.exportNameOnlyAfter(afterNameOnlyId, exportBatchSize)
                         if (page.isEmpty()) break
                         page.forEach { item ->
                             writeRecord(writer, RECORD_COMPACT_NAME_ONLY, json.encodeToString(item.toBackupDto()))
@@ -548,7 +613,7 @@ class BackupEngine(
                     var afterOriginSourceId = 0L
                     var afterOriginNameId = 0L
                     while (true) {
-                        val page = compactDao.exportOriginsAfter(afterOriginSourceId, afterOriginNameId, BACKUP_ENTRY_BATCH_SIZE)
+                        val page = compactDao.exportOriginsAfter(afterOriginSourceId, afterOriginNameId, exportBatchSize)
                         if (page.isEmpty()) break
                         page.forEach { item ->
                             writeRecord(writer, RECORD_COMPACT_ORIGIN, json.encodeToString(item.toBackupDto()))
@@ -564,7 +629,7 @@ class BackupEngine(
                     var afterPhoneOriginRaw = ""
                     while (true) {
                         val page = compactDao.exportPhoneOriginsAfter(
-                            afterPhoneOriginSourceId, afterPhoneOriginKey, afterPhoneOriginRaw, BACKUP_ENTRY_BATCH_SIZE
+                            afterPhoneOriginSourceId, afterPhoneOriginKey, afterPhoneOriginRaw, exportBatchSize
                         )
                         if (page.isEmpty()) break
                         page.forEach { item ->
@@ -590,7 +655,7 @@ class BackupEngine(
                     while (true) {
                         currentCoroutineContext().ensureActive()
                         val page = database.directoryDao().getEntriesAfterId(
-                            afterId = afterId, maxId = maxEntryId, limit = BACKUP_ENTRY_BATCH_SIZE
+                            afterId = afterId, maxId = maxEntryId, limit = exportBatchSize
                         )
                         if (page.isEmpty()) break
                         for (entry in page) {
@@ -648,6 +713,7 @@ class BackupEngine(
         // Remove a payload orphaned by a process death before staging the next export.
         cleanupStaleBackupTemps(removeAbandonedExportPayloads = true)
         val dao = database.smsArchiveDao()
+        val exportBatchSize = backupExportBatchSize()
         val archivesTotal = dao.countArchives()
         val filesTotal = dao.countArchiveFiles()
         val messagesTotal = dao.countAllMessages()
@@ -677,7 +743,7 @@ class BackupEngine(
                     var afterId = 0L
                     while (true) {
                         currentCoroutineContext().ensureActive()
-                        val page = dao.exportArchivesAfter(afterId, BACKUP_ENTRY_BATCH_SIZE)
+                        val page = dao.exportArchivesAfter(afterId, exportBatchSize)
                         if (page.isEmpty()) break
                         page.forEach { item ->
                             writeRecord(writer, RECORD_SMS_ARCHIVE, json.encodeToString(item.toBackupDto()))
@@ -690,7 +756,7 @@ class BackupEngine(
                     afterId = 0L
                     while (true) {
                         currentCoroutineContext().ensureActive()
-                        val page = dao.exportFilesAfter(afterId, BACKUP_ENTRY_BATCH_SIZE)
+                        val page = dao.exportFilesAfter(afterId, exportBatchSize)
                         if (page.isEmpty()) break
                         page.forEach { item ->
                             writeRecord(writer, RECORD_SMS_FILE, json.encodeToString(item.toBackupDto()))
@@ -703,7 +769,7 @@ class BackupEngine(
                     afterId = 0L
                     while (true) {
                         currentCoroutineContext().ensureActive()
-                        val page = dao.exportMessagesAfter(afterId, BACKUP_ENTRY_BATCH_SIZE)
+                        val page = dao.exportMessagesAfter(afterId, exportBatchSize)
                         if (page.isEmpty()) break
                         page.forEach { item ->
                             writeRecord(writer, RECORD_SMS_MESSAGE, json.encodeToString(item.toBackupDto()))
@@ -1613,6 +1679,15 @@ class BackupEngine(
         }
     }
 
+    private fun backupExportBatchSize(): Int {
+        val heapLimitBytes = Runtime.getRuntime().maxMemory()
+        return when {
+            heapLimitBytes <= 256L * 1024L * 1024L -> 128
+            heapLimitBytes <= 512L * 1024L * 1024L -> 256
+            else -> 512
+        }
+    }
+
     private fun cleanupStaleBackupTemps(removeAbandonedExportPayloads: Boolean = false) {
         val now = System.currentTimeMillis()
         tempDirectory().listFiles { file -> file.isFile && file.name.startsWith(TEMP_PREFIX) }
@@ -1975,11 +2050,10 @@ class BackupEngine(
         private const val AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding"
         private const val GCM_IV_BYTES = 12
         private const val GCM_TAG_BITS = 128
-        private const val IO_BUFFER_SIZE = 128 * 1024
+        private const val IO_BUFFER_SIZE = 64 * 1024
         private const val EXTERNAL_SQLITE_CHUNK_BYTES = 32 * 1024
         private const val MIN_EXTERNAL_SQLITE_FILE_BYTES = 512L
         private const val EXTERNAL_SQLITE_DIRECTORY = "sqlite-sources"
-        private const val BACKUP_ENTRY_BATCH_SIZE = 1000
         private const val RESTORE_BATCH_SIZE = 500
         private const val MAX_MANIFEST_BYTES = 5_000_000
         private const val LEGACY_MAX_ENCRYPTED_PAYLOAD_BYTES = 500_000_000
