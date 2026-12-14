@@ -236,7 +236,9 @@ interface DirectoryDao {
     )
     suspend fun searchByFts(ftsQuery: String, limit: Int = 300): List<DirectoryEntryWithDetails>
 
-    // Fast indexed LIKE search for partial/condensed Arabic names
+    // Infix fallback for partial/condensed Arabic names. The leading wildcard can
+    // scan the legacy directory table, so SearchEngine calls this only when FTS did
+    // not already produce the requested number of sufficiently-scored results.
     @Query(
         """
         SELECT e.*, s.fileName AS sourceFileName, s.sourceType AS sourceType,
