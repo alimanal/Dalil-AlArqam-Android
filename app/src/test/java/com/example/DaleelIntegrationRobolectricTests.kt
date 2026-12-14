@@ -6,6 +6,8 @@ import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.db.DaleelDatabase
+import com.example.data.db.dao.DirectoryDao
+import com.example.data.db.model.DirectoryEntryWithDetails
 import com.example.data.db.entity.DirectoryEntryEntity
 import com.example.data.db.entity.ImportSourceEntity
 import com.example.domain.importer.ExternalSqliteSourceRepository
@@ -139,6 +141,76 @@ class DaleelIntegrationRobolectricTests {
         assertEquals(2, caller.namesByFrequency.size)
         assertTrue(caller.namesByFrequency.any { it.rawName == "محمد أحمد" })
         assertEquals(result.sourceId, db.importSourceDao().getAllSync().single().id)
+    }
+
+    @Test
+    fun nameSearchSkipsInfixScanWhenFtsFillsPageAndKeepsInfixFallbackWhenNeeded() = runBlocking {
+        val sourceId = db.importSourceDao().insert(
+            ImportSourceEntity(
+                fileName = "search-names.csv",
+                fileUriHash = "search-names-uri",
+                contentHash = "search-names-content",
+                sourceType = "CSV",
+                sheetOrTableCount = 1,
+                totalRecordsImported = 4,
+                validPhoneCount = 4,
+                invalidPhoneCount = 0,
+                nameOnlyCount = 0
+            )
+        )
+        val rawNames = listOf("محمد علي", "محمد أحمد", "محمد صالح", "عبدالرحمن")
+        val entries = rawNames.mapIndexed { index, rawName ->
+            val normalizedName = ArabicNormalizer.normalize(rawName)
+            DirectoryEntryEntity(
+                sourceId = sourceId,
+                rawName = rawName,
+                normalizedName = normalizedName,
+                condensedName = ArabicNormalizer.condense(normalizedName),
+                rawPhone = "077700000$index",
+                normalizedPhone = "+96777700000$index",
+                nationalDigits = "77700000$index",
+                countryCode = "YE",
+                isYemeni = true,
+                isInternational = false,
+                isValidPhone = true,
+                hasPhone = true,
+                phoneValidationReason = "",
+                sheetOrTableName = "Contacts",
+                rowNumber = index + 1,
+                sourceColumnName = "Phone",
+                recordFingerprint = "name-search-bounded-$index"
+            )
+        }
+        db.directoryDao().insertAll(entries)
+
+        val delegate = db.directoryDao()
+        var infixFallbackCalls = 0
+        val countedDao = object : DirectoryDao by delegate {
+            override suspend fun searchByNormalizedLike(
+                normalizedQuery: String,
+                condensedQuery: String,
+                limit: Int
+            ): List<DirectoryEntryWithDetails> {
+                infixFallbackCalls++
+                return delegate.searchByNormalizedLike(normalizedQuery, condensedQuery, limit)
+            }
+        }
+        val engine = SearchEngine(
+            directoryDao = countedDao,
+            exceptionDao = db.exceptionDao(),
+            internalDirectoryDao = db.internalDirectoryDao()
+        )
+
+        // FTS supplies the full requested page, so the legacy infix scan is unnecessary.
+        val prefixResponse = engine.search("محمد", limit = 3)
+        assertEquals(3, prefixResponse.individualResults.size)
+        assertEquals(0, infixFallbackCalls)
+
+        // A mid-token fragment is not an FTS prefix; the infix fallback must still find it.
+        val infixResponse = engine.search("رح", limit = 3)
+        assertEquals(1, infixResponse.individualResults.size)
+        assertEquals("عبدالرحمن", infixResponse.individualResults.single().details.entry.rawName)
+        assertEquals(1, infixFallbackCalls)
     }
 
     @Test

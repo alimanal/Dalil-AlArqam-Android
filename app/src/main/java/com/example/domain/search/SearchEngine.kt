@@ -287,7 +287,7 @@ class SearchEngine(
 
         val candidateMap = LinkedHashMap<Long, DirectoryEntryWithDetails>()
 
-        // 1. Fast FTS4 indexed search
+        // 1. Fast FTS4 indexed search.
         val ftsQuery = ArabicNormalizer.buildFtsQuery(normQuery)
         if (ftsQuery.isNotEmpty()) {
             try {
@@ -296,17 +296,47 @@ class SearchEngine(
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
-                // FTS can be unavailable on a damaged/rebuilding index; continue with indexed LIKE.
+                // FTS can be unavailable on a damaged/rebuilding index; continue with fallback search.
             }
         }
 
-        // 2. Indexed normalized / condensed LIKE (handles "عبدالرحمن" <-> "عبد الرحمن")
-        directoryDao.searchByNormalizedLike(normQuery, condensedQuery, limit).forEach {
-            candidateMap.putIfAbsent(it.entry.id, it)
+        fun scoreCandidates(): List<SearchResultItem> =
+            candidateMap.values.mapNotNull { item ->
+                val score = ArabicNormalizer.computeSimilarity(
+                    queryNorm = normQuery,
+                    queryCondensed = condensedQuery,
+                    targetNorm = item.entry.normalizedName,
+                    targetCondensed = item.entry.condensedName
+                )
+                if (score >= MIN_NAME_MATCH_SCORE) {
+                    val label = when {
+                        score >= 0.97 -> "تطابق تام"
+                        score >= 0.85 -> "تطابق مباشر"
+                        score >= 0.68 -> "تطابق جزئي"
+                        else -> "تطابق تقريبي"
+                    }
+                    SearchResultItem(item, score, label)
+                } else {
+                    null
+                }
+            }.sortedWith(
+                compareByDescending<SearchResultItem> { it.score }
+                    .thenBy { it.details.entry.rawName }
+            )
+
+        var scoredCandidates = scoreCandidates()
+
+        // 2. Infix fallback. Its leading-wildcard LIKE cannot use the name B-tree indexes.
+        // Avoid scanning the full legacy table when FTS already filled the requested result page.
+        if (scoredCandidates.size < limit) {
+            directoryDao.searchByNormalizedLike(normQuery, condensedQuery, limit).forEach {
+                candidateMap.putIfAbsent(it.entry.id, it)
+            }
+            scoredCandidates = scoreCandidates()
         }
 
-        // 3. Fuzzy candidate retrieval when results are sparse
-        if (candidateMap.size < 40) {
+        // 3. Fuzzy candidate retrieval only while the scored result set is still sparse.
+        if (scoredCandidates.size < minOf(40, limit)) {
             val firstToken = normQuery.split(' ').firstOrNull().orEmpty()
             val prefix = firstToken.take(2).ifEmpty { normQuery.take(2) }
             val condensedPrefix = condensedQuery.take(2)
@@ -317,29 +347,10 @@ class SearchEngine(
                 token = fuzzyToken,
                 limit = 600
             ).forEach { candidateMap.putIfAbsent(it.entry.id, it) }
+            scoredCandidates = scoreCandidates()
         }
 
-        return candidateMap.values.mapNotNull { item ->
-            val score = ArabicNormalizer.computeSimilarity(
-                queryNorm = normQuery,
-                queryCondensed = condensedQuery,
-                targetNorm = item.entry.normalizedName,
-                targetCondensed = item.entry.condensedName
-            )
-            if (score >= 0.42) {
-                val label = when {
-                    score >= 0.97 -> "تطابق تام"
-                    score >= 0.85 -> "تطابق مباشر"
-                    score >= 0.68 -> "تطابق جزئي"
-                    else -> "تطابق تقريبي"
-                }
-                SearchResultItem(item, score, label)
-            } else {
-                null
-            }
-        }
-            .sortedWith(compareByDescending<SearchResultItem> { it.score }.thenBy { it.details.entry.rawName })
-            .take(limit)
+        return scoredCandidates.take(limit)
     }
 
     private fun buildGroupedByPhone(items: List<SearchResultItem>): List<GroupedPhoneResult> {
