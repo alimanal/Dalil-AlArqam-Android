@@ -1,5 +1,11 @@
 package com.example
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertIsDisplayed
@@ -227,5 +233,35 @@ class HomeDashboardScreenUiTests {
             .assertExists()
     }
 
+
+    @Test
+    fun dashboardMetricTilesAvoidNestedCardsAndKeepLongValuesReadableAtNarrowWidth() {
+        composeRule.setContent {
+            DaleelTheme {
+                Box(modifier = Modifier.width(320.dp).height(760.dp)) {
+                    HomeDashboardScreen(
+                        stats = DatabaseStats(
+                            totalDistinctNumbers = 123456789L,
+                            yemeniNumbersCount = 123456L,
+                            internationalNumbersCount = 987654L,
+                            importedFilesCount = 12345,
+                            importedDatabasesCount = 6789
+                        ),
+                        callerStatus = noCallerPermissions,
+                        onNavigate = {},
+                        isOwner = false
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(3)
+        composeRule.onNodeWithTag("home_internal_number_total").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_sources_count").assertIsDisplayed()
+        composeRule.onNodeWithText("إجمالي الأرقام").assertExists()
+        composeRule.onNodeWithText("يمني 123456 • دولي 987654").assertExists()
+        composeRule.onNodeWithText("ملفات وقواعد داخلية وخارجية").assertExists()
+        composeRule.onAllNodesWithTag("daleel_stat_card").assertCountEquals(0)
+    }
 
 }
