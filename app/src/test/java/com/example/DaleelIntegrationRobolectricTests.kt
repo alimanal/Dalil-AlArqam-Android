@@ -10,6 +10,8 @@ import com.example.data.db.dao.DirectoryDao
 import com.example.data.db.model.DirectoryEntryWithDetails
 import com.example.data.db.entity.DirectoryEntryEntity
 import com.example.data.db.entity.ImportSourceEntity
+import com.example.data.db.entity.SmsMessageEntity
+import com.example.data.repository.SmsArchiveRepository
 import com.example.domain.importer.ExternalSqliteSourceRepository
 import com.example.domain.importer.ImportEngine
 import com.example.domain.importer.ImportWorker
@@ -952,5 +954,130 @@ class DaleelIntegrationRobolectricTests {
         assertFalse("Receiver-to-sender lookup must not scan the SMS table: $receiverFirst", receiverFirst.contains("SCAN sms_messages"))
     }
 
+
+
+    @Test
+    fun smsCollectionKeepsHandsetsSeparateAndScopesDuplicateDetection() = runBlocking {
+        val repository = SmsArchiveRepository(db.smsArchiveDao(), db.internalDirectoryDao())
+        val collection = "تفريغات عام 2020"
+
+        val ahmedArchive = repository.getOrCreateArchiveForCollection(
+            collectionName = collection,
+            ownerName = "أحمد",
+            ownerPhone = "+967 777 123 456",
+            fallbackDisplayName = "ahmed-export"
+        )
+        val sameAhmedArchive = repository.getOrCreateArchiveForCollection(
+            collectionName = collection,
+            ownerName = "أحمد علي",
+            ownerPhone = "0777123456",
+            fallbackDisplayName = "ahmed-second-export"
+        )
+        assertEquals("Phone formatting must resolve to the same handset archive.", ahmedArchive, sameAhmedArchive)
+
+        val saraArchive = repository.getOrCreateArchiveForCollection(
+            collectionName = collection,
+            ownerName = "سارة",
+            ownerPhone = "+967771234567",
+            fallbackDisplayName = "sara-export"
+        )
+        assertTrue("Different verified phone numbers must never share an archive.", ahmedArchive != saraArchive)
+
+        val nameOnlyArchive = repository.getOrCreateArchiveForCollection(
+            collectionName = collection,
+            ownerName = "صاحب بلا رقم",
+            ownerPhone = null,
+            fallbackDisplayName = "name-only-export"
+        )
+        val sameNameOnlyArchive = repository.getOrCreateArchiveForCollection(
+            collectionName = collection,
+            ownerName = "صاحب بلا رقم",
+            ownerPhone = null,
+            fallbackDisplayName = "another-name-only-export"
+        )
+        assertEquals("Name-only identity should reuse only the exact owner name.", nameOnlyArchive, sameNameOnlyArchive)
+
+        val unknownArchiveOne = repository.getOrCreateArchiveForCollection(
+            collectionName = collection,
+            ownerName = null,
+            ownerPhone = null,
+            fallbackDisplayName = "sms-export"
+        )
+        val unknownArchiveTwo = repository.getOrCreateArchiveForCollection(
+            collectionName = collection,
+            ownerName = null,
+            ownerPhone = null,
+            fallbackDisplayName = "sms-export"
+        )
+        assertTrue("Filename-only exports must not be merged as if the filename were a handset identity.", unknownArchiveOne != unknownArchiveTwo)
+
+        val sourceFileId = repository.registerSourceFile(ahmedArchive, "ahmed.xlsx", "shared-content-hash")
+        db.smsArchiveDao().updateFileStats(
+            fileId = sourceFileId,
+            totalRows = 1,
+            importedRows = 1,
+            excludedRows = 0,
+            invalidRows = 0,
+            reviewRows = 0,
+            status = "COMPLETED"
+        )
+        assertTrue(repository.hasCompletedSourceFile(ahmedArchive, "shared-content-hash"))
+        assertFalse("The same content hash in another handset archive must remain importable.",
+            repository.hasCompletedSourceFile(saraArchive, "shared-content-hash"))
+    }
+
+    @Test
+    fun smsArchiveRepositoryRejectsMessagesRoutedToAnotherHandsetArchive() = runBlocking {
+        val repository = SmsArchiveRepository(db.smsArchiveDao(), db.internalDirectoryDao())
+        val firstArchive = repository.getOrCreateArchiveForCollection(
+            collectionName = "دفعة اختبار",
+            ownerName = "أحمد",
+            ownerPhone = "+967777000001",
+            fallbackDisplayName = "ahmed"
+        )
+        val secondArchive = repository.getOrCreateArchiveForCollection(
+            collectionName = "دفعة اختبار",
+            ownerName = "سارة",
+            ownerPhone = "+967777000002",
+            fallbackDisplayName = "sara"
+        )
+        val firstFile = repository.registerSourceFile(firstArchive, "ahmed.xlsx", "ahmed-hash")
+        val secondFile = repository.registerSourceFile(secondArchive, "sara.xlsx", "sara-hash")
+
+        val firstMessage = SmsMessageEntity(
+            archiveId = firstArchive,
+            sourceFileId = firstFile,
+            sheetName = "SMS",
+            rowNumber = 2,
+            senderRaw = "+967777000001",
+            receiverRaw = "+967777123456",
+            senderNormalized = "+967777000001",
+            receiverNormalized = "+967777123456",
+            body = "رسالة أحمد",
+            timestampMs = 1_700_000_000_000,
+            importedAt = 1_700_000_000_000
+        )
+        val foreignMessage = firstMessage.copy(
+            archiveId = secondArchive,
+            sourceFileId = secondFile,
+            rowNumber = 3,
+            body = "رسالة سارة"
+        )
+
+        var rejected = false
+        try {
+            repository.insertMessageBatches(firstArchive, sequenceOf(firstMessage, foreignMessage), batchSize = 10)
+        } catch (_: IllegalArgumentException) {
+            rejected = true
+        }
+        assertTrue("A batch containing another handset's message must be rejected before insertion.", rejected)
+        assertTrue("The rejected mixed batch must not partially insert messages.",
+            repository.findConversations(firstArchive, "+967777000001").isEmpty())
+
+        repository.insertMessageBatches(firstArchive, sequenceOf(firstMessage), batchSize = 10)
+        assertTrue(repository.findConversations(firstArchive, "+967777000001").isNotEmpty())
+        assertTrue("Messages must not appear in the other handset archive.",
+            repository.findConversations(secondArchive, "+967777000002").isEmpty())
+    }
 
 }
