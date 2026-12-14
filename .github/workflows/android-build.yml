@@ -58,7 +58,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
 
       # Partner logos are committed locally so CI is deterministic and offline.
       - name: Verify bundled Yemen operator logos
@@ -78,18 +78,20 @@ jobs:
           echo "All six operator artwork resources are bundled and verified offline."
       
       - name: Set up Java 17
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6.3.0
         with:
           distribution: temurin
           java-version: '17'
+          problem-matcher: true
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4.0.4
         with:
+          cmdline-tools-version: '12266719'
           packages: 'platform-tools emulator platforms;android-36 build-tools;36.0.0 system-images;android-36;google_apis;x86_64'
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6.5.0
         with:
           gradle-version: '9.9.4'
 
@@ -107,7 +109,7 @@ jobs:
           gradle --version
 
       - name: Restore stable debug signing key
-        uses: actions/cache@v4
+        uses: actions/cache@v6.1.0
         with:
           path: debug.keystore
           key: dalil-al-arqam-debug-signing-v1
@@ -161,7 +163,7 @@ jobs:
           echo "Ephemeral release-signing material is available only to this CI job."
 
       - name: Restore Robolectric Android 15 runtime
-        uses: actions/cache@v4
+        uses: actions/cache@v6.1.0
         with:
           path: ~/.m2/repository/org/robolectric/android-all-instrumented/15-robolectric-14663667-2-i7
           key: robolectric-android-15-4.18.1-14663667-2-i7
@@ -302,7 +304,7 @@ jobs:
 
       - name: Upload unit test JUnit reports
         if: always() && steps.build.outcome == 'success'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: unit-test-junit-reports
           path: app/build/test-results/testDebugUnitTest/**/*.xml
@@ -348,7 +350,7 @@ jobs:
 
       - name: Upload lintDebug report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: lintDebug-report
           path: |
@@ -607,7 +609,7 @@ jobs:
 
       - name: Upload SQLCipher emulator diagnostics
         if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.run_sqlcipher) }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: sqlcipher-emulator-diagnostics
           path: |
@@ -669,7 +671,7 @@ jobs:
       - name: Upload debug APK
         # Preserve a usable debug build even when an emulator-only test fails.
         if: always() && steps.build.outcome == 'success'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: Dalil-AlArqam-debug-apk
           path: app/build/outputs/apk/debug/*.apk
