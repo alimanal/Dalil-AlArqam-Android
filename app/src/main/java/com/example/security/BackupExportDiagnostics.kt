@@ -28,11 +28,20 @@ internal fun describeFatalBackupWorkerError(
     } else {
         "حدث خطأ حرج في آلة تشغيل التطبيق أثناء تصدير النسخة الاحتياطية."
     }
-    if (heapMaxBytes <= 0L) return reason
-    val mebibyte = 1024L * 1024L
-    val used = (heapUsedBytes.coerceAtLeast(0L) / mebibyte)
-    val maximum = heapMaxBytes / mebibyte
-    return "$reason آخر قياس لذاكرة Java: $used من $maximum ميغابايت."
+    val detail = error.message?.takeIf { it.isNotBlank() }?.take(320)
+        ?.let { "تفاصيل الخطأ: $it." }
+    val origin = error.stackTrace.firstOrNull()?.let {
+        "موضع الخطأ: ${it.className}.${it.methodName}:${it.lineNumber}."
+    }
+    val memory = if (heapMaxBytes > 0L) {
+        val mebibyte = 1024L * 1024L
+        val used = heapUsedBytes.coerceAtLeast(0L) / mebibyte
+        val maximum = heapMaxBytes / mebibyte
+        "آخر قياس لذاكرة Java: $used من $maximum ميغابايت."
+    } else {
+        null
+    }
+    return listOfNotNull(reason, detail, origin, memory).joinToString(" ")
 }
 
 /** Durable, non-secret journal. WorkManager progress alone can be lost on abrupt OS stops. */

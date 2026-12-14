@@ -31,13 +31,15 @@ class BackupExportDiagnosticsTests {
 
     @Test
     fun fatalOutOfMemoryDiagnosticIncludesLastHeapCheckpoint() {
+        val fatal = OutOfMemoryError("Failed to allocate 1048576 bytes with 65536 free bytes")
         val message = describeFatalBackupWorkerError(
-            OutOfMemoryError("simulated allocation failure"),
+            fatal,
             heapUsedBytes = 256L * 1024L * 1024L,
             heapMaxBytes = 512L * 1024L * 1024L
         )
         assertTrue(message.contains("نفدت ذاكرة التطبيق"))
         assertTrue(message.contains("256 من 512 ميغابايت"))
+        assertTrue(message.contains("Failed to allocate 1048576 bytes"))
     }
 
     @Test

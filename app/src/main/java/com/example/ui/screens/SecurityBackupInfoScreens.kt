@@ -83,6 +83,7 @@ import java.util.Locale
 fun BackupRestoreScreen(
     state: BackupUiState,
     isOwner: Boolean,
+    canRestoreDirectory: Boolean = false,
     onVerifyPin: (String) -> PinVerificationResult,
     onExportBackup: (Uri, String, String) -> Unit,
     onExportSmsBackup: (Uri, String, String) -> Unit,
@@ -121,7 +122,7 @@ fun BackupRestoreScreen(
 
     fun validateCredentials(): Boolean {
         if (ownerPin.length < SecurityManager.MIN_PIN_LENGTH || recoveryKey.isBlank()) {
-            authError = "أدخل رمز المالك (4 أرقام) ومفتاح الاسترداد أولاً"
+            authError = "أدخل رمز المالك المستخدم عند إنشاء النسخة ومفتاح الاسترداد أولاً"
             return false
         }
         return true
@@ -152,8 +153,10 @@ fun BackupRestoreScreen(
                     Text(
                         text = if (isOwner) {
                             "يمكن للمدير إنشاء نسخة مشفرة بـ AES-256-GCM أو استعادة نسخة سابقة باستخدام رمز المالك ومفتاح الاسترداد."
+                        } else if (canRestoreDirectory) {
+                            "يمكن للمستخدم العادي استيراد نسخة دليل الأرقام فقط، بما فيها قواعد SQLite الخارجية. لا تشمل هذه الصلاحية أرشيف SMS أو إدارة الحسابات أو إعدادات التطبيق."
                         } else {
-                            "إنشاء النسخ الاحتياطية واستعادتها من صلاحيات المدير فقط؛ يستطيع المستخدم العادي استخدام البحث وكشف المتصل وبقية الوظائف المسموح بها."
+                            "استيراد النسخ الاحتياطية غير متاح لهذا الحساب."
                         },
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -209,59 +212,54 @@ fun BackupRestoreScreen(
             }
         }
 
-        if (isOwner) {
-        item {
-            Card(
-                shape = MaterialTheme.shapes.extraLarge,
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+        if (isOwner || canRestoreDirectory) {
+            item {
+                Card(
+                    shape = MaterialTheme.shapes.extraLarge,
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
-                    Text("بيانات المصادقة للنسخ أو الاستعادة", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    OutlinedTextField(
-                        value = ownerPin,
-                        onValueChange = { if (it.all(Char::isDigit)) ownerPin = it },
-                        label = { Text("رمز المالك (4 أرقام)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        keyboardActions = rememberKeyboardDismissActions(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("backup_pin_input")
-                    )
-                    OutlinedTextField(
-                        value = recoveryKey,
-                        onValueChange = { recoveryKey = it },
-                        label = { Text("مفتاح الاسترداد") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = rememberKeyboardDismissActions(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("backup_recovery_input")
-                    )
-                    authError?.let {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                         Text(
-                            it,
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.testTag("auth_error_text")
+                            if (isOwner) "بيانات المصادقة للنسخ أو الاستعادة" else "بيانات فتح النسخة الاحتياطية",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
                         )
-                    }
-
-                    fun launchRestore() {
-                        if (validateCredentials()) {
-                            authError = null
-                            openBackupLauncher.launch(arrayOf("*/*"))
+                        if (!isOwner) {
+                            Text(
+                                "أدخل رمز المالك ومفتاح الاسترداد اللذين استُخدما لتشفير النسخة. هذا لا يحوّل جلستك إلى حساب مدير.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                    }
-
-                    if (isOwner) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = ownerPin,
+                            onValueChange = { if (it.all(Char::isDigit)) ownerPin = it },
+                            label = { Text("رمز المالك (4 أرقام)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            keyboardActions = rememberKeyboardDismissActions(),
+                            modifier = Modifier.fillMaxWidth().testTag("backup_pin_input")
+                        )
+                        OutlinedTextField(
+                            value = recoveryKey,
+                            onValueChange = { recoveryKey = it },
+                            label = { Text("مفتاح الاسترداد") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = rememberKeyboardDismissActions(),
+                            modifier = Modifier.fillMaxWidth().testTag("backup_recovery_input")
+                        )
+                        authError?.let {
+                            Text(it, color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.testTag("auth_error_text"))
+                        }
+                        if (isOwner) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -309,20 +307,23 @@ fun BackupRestoreScreen(
                                     Text("نسخ أرشيف SMS")
                                 }
                             }
-                            OutlinedButton(
-                                onClick = { launchRestore() },
-                                modifier = Modifier.fillMaxWidth().testTag("restore_backup_button")
-                            ) {
-                                Icon(Icons.Filled.Restore, contentDescription = null)
-                                Spacer(Modifier.size(6.dp))
-                                Text("استعادة نسخة")
-                            }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                if (validateCredentials()) {
+                                    authError = null
+                                    openBackupLauncher.launch(arrayOf("*/*"))
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().testTag("restore_backup_button")
+                        ) {
+                            Icon(Icons.Filled.Restore, contentDescription = null)
+                            Spacer(Modifier.size(6.dp))
+                            Text(if (isOwner) "استعادة نسخة" else "استيراد نسخة دليل الأرقام")
                         }
                     }
                 }
             }
-        }
-
         } else {
             item {
                 Card(
@@ -330,7 +331,7 @@ fun BackupRestoreScreen(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                 ) {
                     Text(
-                        "إجراءات إنشاء النسخ الاحتياطية واستعادتها متاحة للمدير فقط؛ لا يمكن للحساب العادي استبدال قاعدة بيانات الدليل.",
+                        "لا تتوفر صلاحية استيراد النسخ الاحتياطية لهذا الحساب.",
                         modifier = Modifier.padding(16.dp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium
@@ -339,7 +340,7 @@ fun BackupRestoreScreen(
             }
         }
 
-        if (isOwner) state.restorePreview?.let { preview ->
+        if (isOwner || canRestoreDirectory) state.restorePreview?.let { preview ->
             val m = preview.manifest
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) {

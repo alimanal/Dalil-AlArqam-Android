@@ -119,6 +119,7 @@ import com.example.ui.screens.SmsAssociationSearchScreen
 import com.example.ui.screens.SecuritySettingsScreen
 import com.example.ui.theme.DaleelTheme
 import com.example.security.AppUserRole
+import com.example.security.OwnerPermission
 import com.example.security.OwnerInstallationActivationResult
 import com.example.security.UserAccountManager
 import com.example.ui.viewmodel.BackupViewModel
@@ -975,6 +976,7 @@ fun DaleelRootApp(
                                 BackupRestoreScreen(
                                     state = backupState,
                                     isOwner = isOwner,
+                                    canRestoreDirectory = accountManager.isAllowed(OwnerPermission.BACKUP_RESTORE_DIRECTORY),
                                     onVerifyPin = { mainVm.verifyPin(it) },
                                     onExportBackup = { uri, pin, rec -> backupVm.exportEncryptedBackup(uri, pin, rec) },
                                     onExportSmsBackup = { uri, pin, rec -> backupVm.exportEncryptedBackup(uri, pin, rec, "SMS_ARCHIVES") },

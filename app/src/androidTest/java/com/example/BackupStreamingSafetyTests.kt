@@ -296,6 +296,86 @@ class BackupStreamingSafetyTests {
         }
     }
 
+
+    @Test
+    fun encryptedBackupStreamsExternalAttachmentPastPreviousOutOfMemoryOffset() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val databaseName = "backup-oom-regression-${System.nanoTime()}.db"
+        val backupFile = File(context.cacheDir, "backup-oom-regression-${System.nanoTime()}.daleel")
+        val database = Room.databaseBuilder(context, DaleelDatabase::class.java, databaseName)
+            .addCallback(DaleelDatabase.SEED_CALLBACK)
+            .build()
+        val externalDirectory = File(context.filesDir, "sqlite-sources").apply { mkdirs() }
+        val externalFile = File(externalDirectory, "large-oom-regression-${System.nanoTime()}.db")
+        var restoredFile: File? = null
+        val fixtureSize = 160L * 1024L * 1024L
+        try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            val block = ByteArray(32 * 1024)
+            val random = java.util.Random(0xD411EE5L)
+            FileOutputStream(externalFile).use { output ->
+                var written = 0L
+                while (written < fixtureSize) {
+                    val count = minOf(block.size.toLong(), fixtureSize - written).toInt()
+                    random.nextBytes(block)
+                    output.write(block, 0, count)
+                    digest.update(block, 0, count)
+                    written += count
+                }
+            }
+            val expectedHash = digest.digest().joinToString("") { "%02x".format(it) }
+            database.externalSqliteSourceDao().insert(
+                ExternalSqliteSourceEntity(
+                    displayName = "large-oom-regression.db",
+                    filePath = externalFile.absolutePath,
+                    contentHash = expectedHash,
+                    fileSizeBytes = externalFile.length(),
+                    tableName = "contacts",
+                    nameColumn = "name",
+                    phoneColumn = "phone"
+                )
+            )
+            assertTrue("Synthetic external source must exceed the previous OOM checkpoint.", externalFile.length() > 155_451_392L)
+            val engine = BackupEngine(database, filesDir = context.filesDir)
+            var lastProgress = 0L
+            var progressReports = 0
+            val manifest = FileOutputStream(backupFile).use { output ->
+                engine.createEncryptedBackup(
+                    outputStream = output,
+                    ownerPin = "backup-oom-owner-9381",
+                    recoveryKey = "A1B2-C3D4-E5F6",
+                    onProgress = { done, _ ->
+                        lastProgress = done
+                        progressReports++
+                    }
+                )
+            }
+            assertEquals(1L, manifest.externalSqliteSourcesCount)
+            assertEquals(fixtureSize, manifest.externalSqliteBytes)
+            assertEquals(fixtureSize, lastProgress)
+            assertTrue("Progress must be reported in bounded increments.", progressReports >= 20)
+            assertTrue(
+                "The encrypted archive must retain almost all incompressible source bytes; compression can make it slightly smaller than the raw SQLite attachment.",
+                backupFile.isFile && backupFile.length() >= fixtureSize * 9L / 10L
+            )
+            val preview = FileInputStream(backupFile).use { input ->
+                engine.inspectAndVerifyBackup(input, "backup-oom-owner-9381", "A1B2-C3D4-E5F6")
+            }
+            assertEquals(fixtureSize, preview.manifest.externalSqliteBytes)
+            engine.restoreVerifiedBackup(preview)
+            val restored = database.externalSqliteSourceDao().getAll().single()
+            restoredFile = File(restored.filePath)
+            assertEquals(fixtureSize, restoredFile!!.length())
+            assertEquals(expectedHash, sha256(restoredFile!!))
+        } finally {
+            database.close()
+            backupFile.delete()
+            externalFile.delete()
+            restoredFile?.delete()
+            context.deleteDatabase(databaseName)
+        }
+    }
+
     @Test
     fun smsArchiveBackupRestoresOnlySmsDataAndLeavesDirectoryUntouched() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

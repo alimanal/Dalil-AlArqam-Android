@@ -552,10 +552,58 @@ jobs:
           adb shell settings put global window_animation_scale 0 || true
           adb shell settings put global transition_animation_scale 0 || true
           adb shell settings put global animator_duration_scale 0 || true
-          # Run the complete androidTest source set; filtering through Gradle's class argument
-          # had selected only the first class in the previous workflow invocation.
+          # Clear stale runner output so the captured log belongs only to this test invocation.
+          adb -s "$emulator_serial" logcat -c
+          # Keep the Gradle exit code, but always collect logcat and instrumentation XML/HTML
+          # before failing the job. With set -euo pipefail alone, the old pipeline exited at
+          # connectedDebugAndroidTest and hid the actual AndroidJUnitRunner failure from artifacts.
+          set +e
           gradle --no-daemon --stacktrace connectedDebugAndroidTest 2>&1 | tee "$RUNNER_TEMP/sqlcipher-instrumentation.log"
-          adb logcat -d -v time | tee -a "$RUNNER_TEMP/sqlcipher-instrumentation.log" >/dev/null
+          gradle_status=${PIPESTATUS[0]}
+          set -e
+          adb -s "$emulator_serial" logcat -d -b all -v threadtime \
+            | tee -a "$RUNNER_TEMP/sqlcipher-instrumentation.log" >/dev/null || true
+          if (( gradle_status != 0 )); then
+            echo "::error::connectedDebugAndroidTest failed with exit code $gradle_status; collecting per-test diagnostics before returning the failure."
+            python3 - <<'PYTESTREPORT'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          report_roots = (
+              Path("app/build/outputs/androidTest-results/connected/debug"),
+              Path("app/build/reports/androidTests/connected/debug"),
+          )
+          found = False
+          for root_dir in report_roots:
+              if not root_dir.exists():
+                  continue
+              for report in sorted(root_dir.rglob("*.xml")):
+                  found = True
+                  try:
+                      root = ET.parse(report).getroot()
+                  except Exception as error:
+                      print(f"Could not parse {report}: {error}")
+                      continue
+                  print(f"INSTRUMENTATION_REPORT {report}: {root.attrib}")
+                  for case in root.iter("testcase"):
+                      failures = [node for node in list(case) if node.tag in ("failure", "error")]
+                      for failure in failures:
+                          print(
+                              "INSTRUMENTATION_FAILURE "
+                              f"{case.attrib.get('classname', '')}."
+                              f"{case.attrib.get('name', '')}: "
+                              f"{failure.attrib.get('message', '')}"
+                          )
+                          if failure.text:
+                              print(failure.text[:12000])
+          if not found:
+              print("No Android instrumentation XML report was generated; use the attached logcat artifact.")
+          PYTESTREPORT
+            echo "Recent AndroidJUnitRunner and fatal process diagnostics:"
+            grep -E "I/TestRunner|E/TestRunner|FATAL EXCEPTION|AndroidRuntime|Process .* has died|INSTRUMENTATION_" \
+              "$RUNNER_TEMP/sqlcipher-instrumentation.log" | tail -n 240 || true
+            exit "$gradle_status"
+          fi
 
           # Require all critical suites to actually execute; a green Gradle task alone is insufficient
           # if an argument accidentally narrows the instrumentation selection.
@@ -565,7 +613,7 @@ jobs:
           from pathlib import Path
 
           log = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
-          runner_lines = [line for line in log.splitlines() if "I/TestRunner" in line]
+          runner_lines = [line for line in log.splitlines() if re.search(r"\bI(?:/|\s+)TestRunner:", line)]
           required_classes = (
               "SqlCipherImportBenchmarkTest",
               "SqliteSourceSearchEngineCipherTests",
@@ -615,6 +663,8 @@ jobs:
           path: |
             ${{ runner.temp }}/daleel-emulator.log
             ${{ runner.temp }}/sqlcipher-instrumentation.log
+            app/build/outputs/androidTest-results/connected/debug/**
+            app/build/reports/androidTests/connected/debug/**
           if-no-files-found: ignore
           retention-days: 7
 

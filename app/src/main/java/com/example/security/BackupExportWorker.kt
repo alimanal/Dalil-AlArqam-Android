@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.util.Log
@@ -25,9 +26,8 @@ import java.io.IOException
 import java.io.OutputStream
 
 /**
- * Opens the selected document only when BackupEngine has finished serializing,
- * compressing, hashing and encrypting the full payload. This avoids leaving an
- * empty SAF document during preparation and avoids a second archive-sized temp copy.
+ * Lazily opens the selected document on the first write and forwards bytes
+ * directly to its file descriptor. It never retains archive data in memory.
  */
 internal class DeferredCountingOutputStream(
     private val openDestination: () -> OutputStream
@@ -120,31 +120,48 @@ class BackupExportWorker(
             val credentials = secretStore.read(secretId)
 
             val destination = DeferredCountingOutputStream {
-                applicationContext.contentResolver.openOutputStream(destinationUri, "wt")
-                    ?: throw IllegalStateException("تعذر فتح الملف المحدد للكتابة")
+                val descriptor = applicationContext.contentResolver.openFileDescriptor(destinationUri, "wt")
+                    ?: throw IllegalStateException("تعذر فتح واصف الملف المحدد للكتابة")
+                ParcelFileDescriptor.AutoCloseOutputStream(descriptor)
             }
             val backupType = inputData.getString(KEY_BACKUP_TYPE) ?: "DIRECTORY"
             val manifest = destination.use { output ->
-                val progressStage = if (backupType == "SMS_ARCHIVES") "جاري تصدير أرشيفات الرسائل وتشفيرها..." else "جاري تصدير دليل الأرقام وتشفيره..."
-                val progress: (Long, Long) -> Unit = { done, total ->
+                val defaultStage = if (backupType == "SMS_ARCHIVES") {
+                    "جاري تصدير أرشيفات الرسائل وتشفيرها..."
+                } else {
+                    "جاري تصدير دليل الأرقام وتشفيرها..."
+                }
+                var currentStage = defaultStage
+                fun persistProgress(done: Long, total: Long, force: Boolean = false) {
                     lastProgressDone = done.coerceAtLeast(0L)
                     lastProgressTotal = total.coerceAtLeast(0L)
-                    lastProgressStage = progressStage
+                    lastProgressStage = currentStage
                     lastHeapUsedBytes = runtime.totalMemory() - runtime.freeMemory()
                     lastHeapMaxBytes = runtime.maxMemory()
                     val now = SystemClock.elapsedRealtime()
-                    val shouldPersist = progressStage != lastPersistedStage || now - lastProgressPersistedAt >= DIAGNOSTIC_PROGRESS_INTERVAL_MS || done >= total
+                    val shouldPersist = force || currentStage != lastPersistedStage ||
+                        now - lastProgressPersistedAt >= DIAGNOSTIC_PROGRESS_INTERVAL_MS || done >= total
                     if (shouldPersist) {
-                        val data = workDataOf(KEY_PROGRESS_DONE to done, KEY_PROGRESS_TOTAL to total, KEY_STAGE to progressStage)
+                        val data = workDataOf(
+                            KEY_PROGRESS_DONE to lastProgressDone,
+                            KEY_PROGRESS_TOTAL to lastProgressTotal,
+                            KEY_STAGE to currentStage
+                        )
                         runCatching { setProgressAsync(data) }
                         recordDiagnosticSafely(
-                            diagnostics, "RUNNING", progressStage, done, total,
+                            diagnostics, "RUNNING", currentStage, lastProgressDone, lastProgressTotal,
                             retainedError, retainedErrorClass
                         )
                         lastProgressPersistedAt = now
-                        lastPersistedStage = progressStage
+                        lastPersistedStage = currentStage
                     }
                 }
+                val progress: (Long, Long) -> Unit = { done, total -> persistProgress(done, total) }
+                val stage: (String) -> Unit = { value ->
+                    currentStage = value.take(180)
+                    persistProgress(lastProgressDone, lastProgressTotal, force = true)
+                }
+                persistProgress(lastProgressDone, lastProgressTotal, force = true)
                 if (backupType == "SMS_ARCHIVES") {
                     app.container.backupEngine.createEncryptedSmsArchiveBackup(
                         output, credentials.ownerPin, credentials.recoveryKey, progress
@@ -154,7 +171,8 @@ class BackupExportWorker(
                         outputStream = output,
                         ownerPin = credentials.ownerPin,
                         recoveryKey = credentials.recoveryKey,
-                        onProgress = progress
+                        onProgress = progress,
+                        onStage = stage
                     )
                 }
             }
