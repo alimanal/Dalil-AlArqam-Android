@@ -48,7 +48,7 @@ class BackupRecoveryIndexStore(context: Context) {
             val encrypted = input.readBytes()
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
-            cipher.updateAAD(FILE_AAD)
+            cipher.updateAAD(FILE_AAD.toByteArray(Charsets.UTF_8))
             val plain = cipher.doFinal(encrypted)
             try {
                 val array = JSONArray(String(plain, Charsets.UTF_8))
@@ -114,7 +114,7 @@ class BackupRecoveryIndexStore(context: Context) {
         val plain = json.toString().toByteArray(Charsets.UTF_8)
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
-        cipher.updateAAD(FILE_AAD)
+        cipher.updateAAD(FILE_AAD.toByteArray(Charsets.UTF_8))
         val encrypted = try {
             cipher.doFinal(plain)
         } finally {

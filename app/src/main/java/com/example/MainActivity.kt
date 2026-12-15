@@ -800,7 +800,7 @@ fun DaleelRootApp(
                                     onStartImport = {
                                         pendingPinAction = PendingPinAction(
                                             title = "تأكيد استيراد رسائل SMS",
-                                            subtitle = smsState.preview?.collectionName?.let { "أدخل رمز المالك لإضافة هذا التفريغ إلى المسار «$it» وربطه بهوية الاسم/الرقم المكتشفة إن توفرت." }
+                                            subtitle = smsNavigationState.preview?.collectionName?.let { "أدخل رمز المالك لإضافة هذا التفريغ إلى المسار «$it» وربطه بهوية الاسم/الرقم المكتشفة إن توفرت." }
                                                 ?: "أدخل رمز المالك لحفظ الرسائل في الأرشيف المحدد"
                                         ) { smsVm.startImport() }
                                     },
@@ -828,7 +828,7 @@ fun DaleelRootApp(
 
                             composable<AppRoute.SmsAssociationSearch> {
                                 SmsAssociationSearchScreen(
-                                    state = smsState,
+                                    state = smsNavigationState,
                                     isOwner = isOwner,
                                     onSearch = { smsVm.searchAssociationsAcrossArchives(it) },
                                     onOpenConversation = { smsVm.openAssociationConversation(it) },
