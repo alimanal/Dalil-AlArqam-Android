@@ -67,7 +67,12 @@ class AppContainer(
     }
 
     val backupEngine: BackupEngine by lazy {
-        BackupEngine(databaseManager.getDatabase(), userAccounts, context.applicationContext.filesDir)
+        BackupEngine(
+            database = databaseManager.getDatabase(),
+            userAccounts = userAccounts,
+            filesDir = context.applicationContext.filesDir,
+            deviceKeyProvider = securityManager::getOrCreateDatabaseKey
+        )
     }
 }
 

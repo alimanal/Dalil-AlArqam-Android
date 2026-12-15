@@ -16,6 +16,8 @@ import com.example.security.BackupExportSecretStore
 import com.example.security.BackupExportDiagnostics
 import com.example.security.describeBackupWorkStopReason
 import com.example.security.BackupExportWorker
+import com.example.security.AppUserRole
+import com.example.security.StandardPinResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -259,7 +261,13 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
     }
 
 
-    fun exportEncryptedBackup(uri: Uri, ownerPin: String, recoveryKey: String, backupType: String = "DIRECTORY") {
+    fun exportEncryptedBackup(
+        uri: Uri,
+        ownerPin: String,
+        recoveryKey: String,
+        backupType: String = "DIRECTORY",
+        selectedExternalSourceIds: Set<Long> = emptySet()
+    ) {
         if (!userAccounts.isAllowed(com.example.security.OwnerPermission.BACKUP_EXPORT)) {
             runCatching { app.contentResolver.delete(uri, null, null) }
             return
@@ -303,7 +311,9 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                         workDataOf(
                             BackupExportWorker.KEY_OUTPUT_URI to uri.toString(),
                             BackupExportWorker.KEY_SECRET_ID to secretHandle,
-                            BackupExportWorker.KEY_BACKUP_TYPE to backupType
+                            BackupExportWorker.KEY_BACKUP_TYPE to backupType,
+                            BackupExportWorker.KEY_SELECTED_EXTERNAL_SOURCE_IDS to
+                                selectedExternalSourceIds.map(Long::toString).toTypedArray()
                         )
                     )
                     .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
@@ -361,16 +371,35 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun inspectBackupForRestore(uri: Uri, ownerPin: String, recoveryKey: String) {
+    fun inspectBackupForRestore(
+        uri: Uri,
+        ownerPin: String,
+        recoveryKey: String,
+        standardPin: String? = null
+    ) {
         _uiState.value.restorePreview?.let(backupEngine::disposePreview)
+        val isStandardUser = userAccounts.currentRole() == AppUserRole.STANDARD
         if (!userAccounts.isAllowed(com.example.security.OwnerPermission.BACKUP_RESTORE) &&
-            !userAccounts.isAllowed(com.example.security.OwnerPermission.BACKUP_RESTORE_DIRECTORY)
+            !userAccounts.isAllowed(com.example.security.OwnerPermission.BACKUP_RESTORE_DIRECTORY) &&
+            !userAccounts.isAllowed(com.example.security.OwnerPermission.BACKUP_RESTORE_SMS_ARCHIVES)
         ) return
         viewModelScope.launch(Dispatchers.IO) {
             _uiState.value = BackupUiState(isWorking = true)
             try {
+                if (isStandardUser) {
+                    when (userAccounts.verifyStandardPin(standardPin.orEmpty())) {
+                        StandardPinResult.Success -> Unit
+                        StandardPinResult.NotConfigured -> throw SecurityException("حساب المستخدم العادي غير مُعد على هذا الجهاز.")
+                        StandardPinResult.WrongPin -> throw SecurityException("رمز حساب المستخدم العادي غير صحيح.")
+                        is StandardPinResult.LockedOut -> {
+                            val result = userAccounts.verifyStandardPin(standardPin.orEmpty())
+                            val seconds = (result as? StandardPinResult.LockedOut)?.remainingSeconds ?: 0L
+                            throw SecurityException("تم إيقاف المحاولة مؤقتاً؛ حاول بعد $seconds ثانية.")
+                        }
+                    }
+                }
                 val preview = app.contentResolver.openInputStream(uri)?.use { input ->
-                    backupEngine.inspectAndVerifyBackup(input, ownerPin, recoveryKey)
+                    backupEngine.inspectAndVerifyBackup(input, ownerPin, recoveryKey, useDeviceCredential = isStandardUser)
                 } ?: throw IllegalStateException("تعذر قراءة ملف النسخة الاحتياطية")
 
                 _uiState.value = BackupUiState(
@@ -385,7 +414,8 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
 
     fun confirmRestoreBackup() {
         if (!userAccounts.isAllowed(com.example.security.OwnerPermission.BACKUP_RESTORE) &&
-            !userAccounts.isAllowed(com.example.security.OwnerPermission.BACKUP_RESTORE_DIRECTORY)
+            !userAccounts.isAllowed(com.example.security.OwnerPermission.BACKUP_RESTORE_DIRECTORY) &&
+            !userAccounts.isAllowed(com.example.security.OwnerPermission.BACKUP_RESTORE_SMS_ARCHIVES)
         ) return
         val preview = _uiState.value.restorePreview ?: return
         viewModelScope.launch(Dispatchers.IO) {

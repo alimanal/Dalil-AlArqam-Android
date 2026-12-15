@@ -125,6 +125,13 @@ class BackupExportWorker(
                 ParcelFileDescriptor.AutoCloseOutputStream(descriptor)
             }
             val backupType = inputData.getString(KEY_BACKUP_TYPE) ?: "DIRECTORY"
+            val selectedExternalSourceIds = inputData.getStringArray(KEY_SELECTED_EXTERNAL_SOURCE_IDS)
+                .orEmpty()
+                .mapNotNull { it.toLongOrNull()?.takeIf { id -> id > 0L } }
+                .toSet()
+            require(backupType != "SMS_ARCHIVES" || selectedExternalSourceIds.isEmpty()) {
+                "نسخة SMS لا تقبل مرفقات قواعد SQLite الخارجية."
+            }
             val manifest = destination.use { output ->
                 val defaultStage = if (backupType == "SMS_ARCHIVES") {
                     "جاري تصدير أرشيفات الرسائل وتشفيرها..."
@@ -172,7 +179,8 @@ class BackupExportWorker(
                         ownerPin = credentials.ownerPin,
                         recoveryKey = credentials.recoveryKey,
                         onProgress = progress,
-                        onStage = stage
+                        onStage = stage,
+                        includeExternalSourceIds = selectedExternalSourceIds
                     )
                 }
             }
@@ -392,6 +400,7 @@ class BackupExportWorker(
         const val KEY_OUTPUT_URI_TAG_PREFIX = "backup_output_uri:"
         const val KEY_SECRET_ID = "backup_credentials_secret_id"
         const val KEY_BACKUP_TYPE = "backup_type"
+        const val KEY_SELECTED_EXTERNAL_SOURCE_IDS = "backup_selected_external_source_ids"
         const val KEY_PROGRESS_DONE = "backup_progress_done"
         const val KEY_PROGRESS_TOTAL = "backup_progress_total"
         const val KEY_STAGE = "backup_stage"
