@@ -303,6 +303,101 @@ class BackupStreamingSafetyTests {
 
 
     @Test
+    fun backupSelectionExcludesUnselectedExternalDatabasesAndRestorePreservesThem() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val databaseName = "backup-selection-${System.nanoTime()}.db"
+        val internalOnlyFile = File(context.cacheDir, "backup-internal-only-${System.nanoTime()}.daleel")
+        val selectedFile = File(context.cacheDir, "backup-selected-${System.nanoTime()}.daleel")
+        val database = Room.databaseBuilder(context, DaleelDatabase::class.java, databaseName)
+            .addCallback(DaleelDatabase.SEED_CALLBACK)
+            .build()
+        val externalDirectory = File(context.filesDir, "sqlite-sources").apply { mkdirs() }
+        val selectedSourceFile = File(externalDirectory, "selected-${System.nanoTime()}.db")
+        val unselectedSourceFile = File(externalDirectory, "unselected-${System.nanoTime()}.db")
+        try {
+            FileOutputStream(selectedSourceFile).use { it.write(ByteArray(4096) { (it * 13).toByte() }) }
+            FileOutputStream(unselectedSourceFile).use { it.write(ByteArray(2048) { (it * 7 + 3).toByte() }) }
+            val selectedHash = sha256(selectedSourceFile)
+            val unselectedHash = sha256(unselectedSourceFile)
+            val selectedId = database.externalSqliteSourceDao().insert(
+                ExternalSqliteSourceEntity(
+                    displayName = "selected-source.db",
+                    filePath = selectedSourceFile.absolutePath,
+                    contentHash = selectedHash,
+                    fileSizeBytes = selectedSourceFile.length(),
+                    tableName = "contacts",
+                    nameColumn = "name",
+                    phoneColumn = "phone"
+                )
+            )
+            val unselectedId = database.externalSqliteSourceDao().insert(
+                ExternalSqliteSourceEntity(
+                    displayName = "unselected-source.db",
+                    filePath = unselectedSourceFile.absolutePath,
+                    contentHash = unselectedHash,
+                    fileSizeBytes = unselectedSourceFile.length(),
+                    tableName = "contacts",
+                    nameColumn = "name",
+                    phoneColumn = "phone"
+                )
+            )
+            val engine = BackupEngine(
+                database = database,
+                filesDir = context.filesDir,
+                deviceKeyProvider = { ByteArray(32) { 0x5A.toByte() } }
+            )
+            val ownerPin = "93817364"
+            val recoveryKey = "A1B2-C3D4-E5F6"
+
+            // Empty selection means internal directory only, never "all external sources".
+            val internalOnlyManifest = FileOutputStream(internalOnlyFile).use { output ->
+                engine.createEncryptedBackup(output, ownerPin, recoveryKey)
+            }
+            assertEquals(0L, internalOnlyManifest.externalSqliteSourcesCount)
+            assertEquals(0L, internalOnlyManifest.externalSqliteBytes)
+            val internalPreview = FileInputStream(internalOnlyFile).use { input ->
+                engine.inspectAndVerifyBackup(input, ownerPin, recoveryKey)
+            }
+            engine.restoreVerifiedBackup(internalPreview)
+            var currentlyLinked = database.externalSqliteSourceDao().getAll()
+            assertTrue("Internal-only restore must preserve every current external source.",
+                currentlyLinked.any { it.id == selectedId && it.filePath == selectedSourceFile.absolutePath })
+            assertTrue("Internal-only restore must preserve unselected source metadata.",
+                currentlyLinked.any { it.id == unselectedId && it.filePath == unselectedSourceFile.absolutePath })
+
+            // Explicitly select only the first source. The other linked database must survive restore.
+            val selectedManifest = FileOutputStream(selectedFile).use { output ->
+                engine.createEncryptedBackup(
+                    outputStream = output,
+                    ownerPin = ownerPin,
+                    recoveryKey = recoveryKey,
+                    includeExternalSourceIds = setOf(selectedId)
+                )
+            }
+            assertEquals(1L, selectedManifest.externalSqliteSourcesCount)
+            assertEquals(selectedSourceFile.length(), selectedManifest.externalSqliteBytes)
+            val selectedPreview = FileInputStream(selectedFile).use { input ->
+                engine.inspectAndVerifyBackup(input, ownerPin, recoveryKey)
+            }
+            engine.restoreVerifiedBackup(selectedPreview)
+            currentlyLinked = database.externalSqliteSourceDao().getAll()
+            assertEquals("Exactly one selected source should be restored.", 1,
+                currentlyLinked.count { it.contentHash.equals(selectedHash, ignoreCase = true) })
+            val preserved = currentlyLinked.single { it.id == unselectedId }
+            assertEquals(unselectedHash, preserved.contentHash)
+            assertEquals(unselectedSourceFile.absolutePath, preserved.filePath)
+            assertTrue("The unselected external database file must remain untouched.", unselectedSourceFile.isFile)
+        } finally {
+            database.close()
+            internalOnlyFile.delete()
+            selectedFile.delete()
+            selectedSourceFile.delete()
+            unselectedSourceFile.delete()
+            context.deleteDatabase(databaseName)
+        }
+    }
+
+    @Test
     fun encryptedBackupStreamsExternalAttachmentPastPreviousOutOfMemoryOffset() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val databaseName = "backup-oom-regression-${System.nanoTime()}.db"
