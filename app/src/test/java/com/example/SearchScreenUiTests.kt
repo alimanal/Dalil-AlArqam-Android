@@ -199,8 +199,10 @@ class SearchScreenUiTests {
             }
         }
 
+        composeRule.onNodeWithTag("search_screen")
+            .performScrollToNode(hasText("اسم تجريبي"))
         composeRule.onNodeWithText("1.").assertExists()
-        composeRule.onNodeWithText("اسم تجريبي").assertExists()
+        composeRule.onNodeWithText("اسم تجريبي").assertIsDisplayed()
     }
 
     @Test
