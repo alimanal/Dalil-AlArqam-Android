@@ -78,6 +78,8 @@ class UserAccountManagerTests {
         assertTrue(manager.isAllowed(OwnerPermission.CALLER_ID))
         assertTrue(manager.isAllowed(OwnerPermission.IMPORT_EXTERNAL_DATABASE))
         assertFalse(manager.isAllowed(OwnerPermission.SEARCH_SMS_ARCHIVES))
+        assertTrue(manager.isAllowed(OwnerPermission.SEARCH_SMS_ASSOCIATIONS))
+        assertTrue(manager.isAllowed(OwnerPermission.BACKUP_RESTORE_SMS_ARCHIVES))
         assertFalse(manager.isAllowed(OwnerPermission.IMPORT_DATA))
         assertTrue(manager.isAllowed(OwnerPermission.BACKUP_RESTORE_DIRECTORY))
         assertFalse(manager.isAllowed(OwnerPermission.BACKUP_RESTORE))

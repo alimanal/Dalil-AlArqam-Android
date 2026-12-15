@@ -34,7 +34,8 @@ fun SmsAssociationSearchScreen(
     onOpenConversation: (SmsArchiveAssociation) -> Unit,
     onCloseConversation: () -> Unit,
     onLoadMoreMessages: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    isOwner: Boolean = true
 ) {
     var phone by remember { mutableStateOf(state.associationQuery) }
     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 14.dp)) {
@@ -48,7 +49,7 @@ fun SmsAssociationSearchScreen(
             }
             DaleelSectionHeader(
                 title = "البحث عن ارتباطات الرسائل",
-                subtitle = "ابحث برقم الهاتف أو باسم صاحب الأرشيف، بما في ذلك التفريغات التي لا تحتوي على رقم صاحب الهاتف."
+                subtitle = "أدخل رقم الهاتف؛ تُستخرج كل الرسائل التي يظهر فيها الرقم مرسلاً أو مستقبلاً عبر جميع التفريغات."
             )
             Spacer(Modifier.height(12.dp))
             OutlinedTextField(
@@ -56,8 +57,8 @@ fun SmsAssociationSearchScreen(
                 onValueChange = { phone = it },
                 modifier = Modifier.fillMaxWidth().testTag("sms_association_phone_input"),
                 singleLine = true,
-                label = { Text("رقم الهاتف أو اسم صاحب الهاتف") },
-                placeholder = { Text("+967 أو +966 أو اسم صاحب التفريغ") }
+                label = { Text("رقم الهاتف") },
+                placeholder = { Text("712345678 أو +967712345678") }
             )
             Spacer(Modifier.height(8.dp))
             Button(
@@ -74,7 +75,7 @@ fun SmsAssociationSearchScreen(
                 verticalArrangement = Arrangement.spacedBy(9.dp)
             ) {
                 items(state.associations, key = { "${it.archiveId}:${it.sourceFileId}:${it.peerPhone}" }) { association ->
-                    AssociationCard(association) { onOpenConversation(association) }
+                    AssociationCard(association, showArchiveContext = isOwner) { onOpenConversation(association) }
                 }
             }
         } else {
@@ -130,17 +131,19 @@ fun SmsAssociationSearchScreen(
                     )
                 }
             }
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-            ) {
-                Text(
-                    "محادثة محفوظة • ${association.archiveName} • ${association.sourceFileName}",
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 7.dp),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    softWrap = true
-                )
+            if (isOwner) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                ) {
+                    Text(
+                        "محادثة محفوظة • ${association.archiveName} • ${association.sourceFileName}",
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 7.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        softWrap = true
+                    )
+                }
             }
             if (state.isLoadingMoreMessages && state.messages.isEmpty()) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -175,7 +178,11 @@ fun SmsAssociationSearchScreen(
 }
 
 @Composable
-private fun AssociationCard(association: SmsArchiveAssociation, onClick: () -> Unit) {
+private fun AssociationCard(
+    association: SmsArchiveAssociation,
+    showArchiveContext: Boolean,
+    onClick: () -> Unit
+) {
     val peerPhone = remember(association.peerPhone) {
         PhoneNormalizer.normalize(association.peerPhone, "YE")
     }
@@ -188,12 +195,14 @@ private fun AssociationCard(association: SmsArchiveAssociation, onClick: () -> U
                 Text(association.peerName?.takeIf(String::isNotBlank) ?: association.peerPhone,
                     style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 Text(association.peerPhone, style = MaterialTheme.typography.labelSmall)
-                association.ownerName?.takeIf(String::isNotBlank)?.let { owner ->
-                    Text(
-                        "صاحب التفريغ: $owner",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                if (showArchiveContext) {
+                    association.ownerName?.takeIf(String::isNotBlank)?.let { owner ->
+                        Text(
+                            "صاحب التفريغ: $owner",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
                 if (peerPhone.isValid && peerPhone.countryName.isNotBlank()) {
                     Text(
@@ -203,19 +212,21 @@ private fun AssociationCard(association: SmsArchiveAssociation, onClick: () -> U
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Filled.Folder, null, modifier = Modifier.size(13.dp), tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        association.archiveName + " / " + association.sourceFileName,
-                        modifier = Modifier.weight(1f).widthIn(min = 0.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        softWrap = true
-                    )
+                if (showArchiveContext) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.Folder, null, modifier = Modifier.size(13.dp), tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            association.archiveName + " / " + association.sourceFileName,
+                            modifier = Modifier.weight(1f).widthIn(min = 0.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            softWrap = true
+                        )
+                    }
                 }
                 Text(
                     association.lastMessageBody,

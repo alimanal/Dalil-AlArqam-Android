@@ -1004,24 +1004,30 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun searchAssociationsAcrossArchives(value: String) {
+        if (!userAccounts.isAllowed(OwnerPermission.SEARCH_SMS_ASSOCIATIONS)) {
+            _state.update { it.copy(associationQuery = "", associations = emptyList(), selectedAssociation = null,
+                messages = emptyList(), isSearching = false, errorMessage = "لا تملك صلاحية البحث في ارتباطات أرقام SMS.") }
+            return
+        }
+        val normalized = PhoneNormalizer.normalize(value, "YE")
+        if (!normalized.isValid || normalized.normalizedPhone.isBlank()) {
+            _state.update { it.copy(associationQuery = value, associations = emptyList(), selectedAssociation = null,
+                messages = emptyList(), isSearching = false, errorMessage = "أدخل رقم هاتف صالحاً مثل 712345678 أو +967712345678.",
+                infoMessage = null) }
+            return
+        }
+        val lookupPhone = normalized.normalizedPhone
         _state.update {
-            it.copy(associationQuery = value, isSearching = true, errorMessage = null,
+            it.copy(associationQuery = lookupPhone, isSearching = true, errorMessage = null,
                 infoMessage = null, associations = emptyList(), selectedAssociation = null, messages = emptyList())
         }
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching { repository.findAssociationsAcrossArchives(value) }
+            runCatching { repository.findAssociationsAcrossArchives(lookupPhone) }
                 .onSuccess { found ->
                     _state.update {
                         it.copy(associations = found, isSearching = false,
-                            infoMessage = if (found.isEmpty()) {
-                                if (PhoneNormalizer.normalize(value, "YE").isValid) "لا توجد ارتباطات لهذا الرقم في الأرشيفات المحفوظة."
-                                else "لا توجد أرشيفات مرتبطة باسم صاحب الهاتف هذا."
-                            } else {
-                                if (PhoneNormalizer.normalize(value, "YE").isValid)
-                                    "عُثر على ${found.size} ارتباطاً لهذا الرقم عبر الأرشيفات وملفات التفريغ."
-                                else
-                                    "عُثر على ${found.size} ارتباطاً في أرشيفات الهواتف المرتبطة بالاسم."
-                            })
+                            infoMessage = if (found.isEmpty()) "لا توجد محادثات أو رسائل لهذا الرقم في أرشيفات SMS."
+                                else "عُثر على ${found.size} ارتباطاً لهذا الرقم في الرسائل المرسلة أو المستقبلة.")
                     }
                 }
                 .onFailure { error ->
@@ -1031,6 +1037,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun openAssociationConversation(association: SmsArchiveAssociation) {
+        if (!userAccounts.isAllowed(OwnerPermission.SEARCH_SMS_ASSOCIATIONS)) return
         val lookup = _state.value.associationQuery
         _state.update { it.copy(selectedAssociation = association, messages = emptyList(), isLoadingMoreMessages = true) }
         viewModelScope.launch(Dispatchers.IO) {
@@ -1052,6 +1059,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun loadMoreAssociationMessages() {
+        if (!userAccounts.isAllowed(OwnerPermission.SEARCH_SMS_ASSOCIATIONS)) return
         val current = _state.value
         val association = current.selectedAssociation ?: return
         if (current.isLoadingMoreMessages || !current.hasMoreMessages) return

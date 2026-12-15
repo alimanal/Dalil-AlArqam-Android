@@ -289,6 +289,7 @@ fun DaleelRootApp(
                 DrawerNavItem("البحث بالرقم", Icons.Filled.Search, AppRoute.SearchByPhone, "nav_search_phone", "ابدأ"),
                 DrawerNavItem("استيراد Excel وCSV", Icons.Filled.TableChart, AppRoute.ImportSpreadsheet, "nav_import_sheet", "إضافة البيانات"),
                 DrawerNavItem("أرشيف رسائل SMS", Icons.Filled.Sms, AppRoute.SmsArchives, "nav_sms_archive", "الرسائل"),
+                DrawerNavItem("ارتباطات أرقام SMS", Icons.Filled.Message, AppRoute.SmsAssociationSearch, "nav_sms_associations", "الرسائل"),
                 DrawerNavItem("استيراد قاعدة SQLite", Icons.Filled.Dataset, AppRoute.ImportDatabase, "nav_import_db", "إضافة البيانات"),
                 DrawerNavItem("إدارة الدليل", Icons.Filled.Storage, AppRoute.ManageDatabase(0), "nav_manage_db", "إدارة الدليل"),
                 DrawerNavItem("المصادر المستوردة", Icons.Filled.FolderOpen, AppRoute.ManageSources, "nav_sources", "إدارة الدليل"),
@@ -308,6 +309,7 @@ fun DaleelRootApp(
             currentDestination?.hasRoute<AppRoute.Search>() == true -> "البحث"
             currentDestination?.hasRoute<AppRoute.ImportSpreadsheet>() == true -> "استيراد الجداول"
             currentDestination?.hasRoute<AppRoute.SmsArchives>() == true -> "أرشيف رسائل SMS"
+            currentDestination?.hasRoute<AppRoute.SmsAssociationSearch>() == true -> "ارتباطات أرقام SMS"
             currentDestination?.hasRoute<AppRoute.ImportDatabase>() == true -> "استيراد SQLite"
             currentDestination?.hasRoute<AppRoute.ManageDatabase>() == true -> "إدارة قاعدة البيانات"
             currentDestination?.hasRoute<AppRoute.ManageSources>() == true -> "الملفات المستوردة"
@@ -390,7 +392,7 @@ fun DaleelRootApp(
                             it.route == AppRoute.Home || it.route == AppRoute.Search ||
                                 it.route == AppRoute.SearchByName || it.route == AppRoute.SearchByPhone ||
                                 it.route == AppRoute.BackupRestore || it.route == AppRoute.AppInfo ||
-                                it.route == AppRoute.SmsArchives || it.route == AppRoute.ImportDatabase ||
+                                it.route == AppRoute.SmsAssociationSearch || it.route == AppRoute.ImportDatabase ||
                                 it.route == AppRoute.ManageSources
                         }
                         visibleItems.groupBy { it.section }.forEach { (section, sectionItems) ->
@@ -417,6 +419,7 @@ fun DaleelRootApp(
                                         "nav_search_phone" -> currentDestination?.hasRoute<AppRoute.SearchByPhone>() == true
                                         "nav_import_sheet" -> currentDestination?.hasRoute<AppRoute.ImportSpreadsheet>() == true
                                         "nav_sms_archive" -> currentDestination?.hasRoute<AppRoute.SmsArchives>() == true
+                                        "nav_sms_associations" -> currentDestination?.hasRoute<AppRoute.SmsAssociationSearch>() == true
                                         "nav_import_db" -> currentDestination?.hasRoute<AppRoute.ImportDatabase>() == true
                                         "nav_manage_db" -> currentDestination?.hasRoute<AppRoute.ManageDatabase>() == true
                                         "nav_sources" -> currentDestination?.hasRoute<AppRoute.ManageSources>() == true
@@ -718,6 +721,7 @@ fun DaleelRootApp(
                             }
 
                             composable<AppRoute.SmsArchives> {
+                                if (isOwner) {
                                 val smsState by smsVm.state.collectAsStateWithLifecycle()
                                 SmsArchiveScreen(
                                     state = smsState,
@@ -777,12 +781,16 @@ fun DaleelRootApp(
                                     onLoadMoreMessageSearchMessages = { smsVm.loadMoreMessageSearchConversation() },
                                     onCloseMessageSearchConversation = { smsVm.closeMessageSearchConversation() }
                                 )
+                                } else {
+                                    Text("استعراض أرشيف الرسائل متاح لحساب المالك فقط.")
+                                }
                             }
 
                             composable<AppRoute.SmsAssociationSearch> {
                                 val smsState by smsVm.state.collectAsStateWithLifecycle()
                                 SmsAssociationSearchScreen(
                                     state = smsState,
+                                    isOwner = isOwner,
                                     onSearch = { smsVm.searchAssociationsAcrossArchives(it) },
                                     onOpenConversation = { smsVm.openAssociationConversation(it) },
                                     onCloseConversation = { smsVm.closeAssociationConversation() },

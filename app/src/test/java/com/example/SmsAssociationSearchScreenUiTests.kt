@@ -1,6 +1,7 @@
 package com.example
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -113,6 +114,32 @@ class SmsAssociationSearchScreenUiTests {
         composeRule.onNodeWithText("رسالة أخيرة").performClick()
         assertEquals(association, selected)
     }
+    @Test
+    fun standardUserAssociationResultsDoNotExposeArchiveBrowsingMetadata() {
+        val association = SmsArchiveAssociation(
+            archiveId = 21L, archiveName = "مسار خاص", sourceFileId = 91L,
+            sourceFileName = "تفريغ خاص.xlsx", peerPhone = "+967771234567",
+            lastTimestamp = 1_700_000_000_000L, messageCount = 3L,
+            lastMessageBody = "رسالة مرتبطة بالرقم", peerName = "جهة الاتصال",
+            ownerName = "صاحب الأرشيف"
+        )
+        composeRule.setContent {
+            DaleelTheme {
+                SmsAssociationSearchScreen(
+                    state = SmsArchiveUiState(associationQuery = "+967712345678", associations = listOf(association)),
+                    isOwner = false,
+                    onSearch = {}, onOpenConversation = {}, onCloseConversation = {},
+                    onLoadMoreMessages = {}, onBack = {}
+                )
+            }
+        }
+        composeRule.onNodeWithText("رقم الهاتف").assertIsDisplayed()
+        composeRule.onNodeWithText("مسار خاص").assertDoesNotExist()
+        composeRule.onNodeWithText("تفريغ خاص.xlsx").assertDoesNotExist()
+        composeRule.onNodeWithText("صاحب التفريغ: صاحب الأرشيف").assertDoesNotExist()
+        composeRule.onNodeWithText("رسالة مرتبطة بالرقم").assertIsDisplayed()
+    }
+
     @Test
     fun openedAssociationHeaderWrapsLongIdentityAndSourceMetadata() {
         val association = SmsArchiveAssociation(
