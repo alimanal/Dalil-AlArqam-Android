@@ -115,9 +115,9 @@ class PhaseDScreenUiTests {
                     state = BackupUiState(),
                     isOwner = true,
                     onVerifyPin = { PinVerificationResult.NotConfigured },
-                    onExportBackup = { _, _, _ -> },
+                    onExportBackup = { _, _, _, _ -> },
                     onExportSmsBackup = { _, _, _ -> },
-                    onInspectBackup = { _, _, _ -> },
+                    onInspectBackup = { _, _, _, _ -> },
                     onConfirmRestore = {},
                     onCancelRestore = {}
                 )
@@ -142,9 +142,9 @@ class PhaseDScreenUiTests {
                     isOwner = false,
                     canRestoreDirectory = false,
                     onVerifyPin = { PinVerificationResult.NotConfigured },
-                    onExportBackup = { _, _, _ -> },
+                    onExportBackup = { _, _, _, _ -> },
                     onExportSmsBackup = { _, _, _ -> },
-                    onInspectBackup = { _, _, _ -> },
+                    onInspectBackup = { _, _, _, _ -> },
                     onConfirmRestore = {},
                     onCancelRestore = {}
                 )
@@ -172,9 +172,9 @@ class PhaseDScreenUiTests {
                     isOwner = false,
                     canRestoreDirectory = true,
                     onVerifyPin = { PinVerificationResult.NotConfigured },
-                    onExportBackup = { _, _, _ -> },
+                    onExportBackup = { _, _, _, _ -> },
                     onExportSmsBackup = { _, _, _ -> },
-                    onInspectBackup = { _, _, _ -> },
+                    onInspectBackup = { _, _, _, _ -> },
                     onConfirmRestore = {},
                     onCancelRestore = {}
                 )
@@ -184,16 +184,46 @@ class PhaseDScreenUiTests {
         val backupList = composeRule.onNodeWithTag("backup_restore_screen")
         backupList.assertIsDisplayed()
         composeRule.onNodeWithText(
-            "يمكن للمستخدم العادي استيراد نسخة دليل الأرقام فقط",
+            "يمكن للمستخدم العادي استيراد نسخة الدليل الداخلي",
             substring = true
         ).assertExists()
         backupList.performScrollToNode(hasTestTag("restore_backup_button"))
         composeRule.onNodeWithTag("restore_backup_button").assertIsDisplayed()
         composeRule.onAllNodesWithTag("export_backup_button").assertCountEquals(0)
         composeRule.onAllNodesWithTag("export_sms_backup_button").assertCountEquals(0)
-        composeRule.onAllNodesWithTag("backup_pin_input").assertCountEquals(1)
-        composeRule.onAllNodesWithTag("backup_recovery_input").assertCountEquals(1)
+        composeRule.onAllNodesWithTag("backup_standard_pin_input").assertCountEquals(1)
+        composeRule.onAllNodesWithTag("backup_pin_input").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("backup_recovery_input").assertCountEquals(0)
     }
+    @Test
+    fun ordinaryUserWithSmsRestorePermissionCanImportSmsUsingOnlyTheirOwnPin() {
+        composeRule.setContent {
+            DaleelTheme {
+                BackupRestoreScreen(
+                    state = BackupUiState(),
+                    isOwner = false,
+                    canRestoreDirectory = false,
+                    canRestoreSmsArchives = true,
+                    onVerifyPin = { PinVerificationResult.NotConfigured },
+                    onExportBackup = { _, _, _, _ -> },
+                    onExportSmsBackup = { _, _, _ -> },
+                    onInspectBackup = { _, _, _, _ -> },
+                    onConfirmRestore = {},
+                    onCancelRestore = {}
+                )
+            }
+        }
+
+        val backupList = composeRule.onNodeWithTag("backup_restore_screen")
+        backupList.assertIsDisplayed()
+        composeRule.onNodeWithText("استيراد نسخة أرشيف SMS").assertIsDisplayed()
+        backupList.performScrollToNode(hasTestTag("restore_backup_button"))
+        composeRule.onNodeWithTag("restore_backup_button").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("backup_standard_pin_input").assertCountEquals(1)
+        composeRule.onAllNodesWithTag("backup_pin_input").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("backup_recovery_input").assertCountEquals(0)
+    }
+
     @Ignore("TODO: Compose UI test cannot find auth_error_text in LazyColumn. Production code verified working. Revisit when test infrastructure improves.")
     @Test
     fun ownerExportRequiresPinAndRecoveryKeyBeforeVerification() {
@@ -207,9 +237,9 @@ class PhaseDScreenUiTests {
                         verifyCalls++
                         PinVerificationResult.Success
                     },
-                    onExportBackup = { _, _, _ -> },
+                    onExportBackup = { _, _, _, _ -> },
                     onExportSmsBackup = { _, _, _ -> },
-                    onInspectBackup = { _, _, _ -> },
+                    onInspectBackup = { _, _, _, _ -> },
                     onConfirmRestore = {},
                     onCancelRestore = {}
                 )
@@ -238,9 +268,9 @@ class PhaseDScreenUiTests {
                         verifyCalls++
                         PinVerificationResult.WrongPin(remainingAttempts = 2)
                     },
-                    onExportBackup = { _, _, _ -> },
+                    onExportBackup = { _, _, _, _ -> },
                     onExportSmsBackup = { _, _, _ -> },
-                    onInspectBackup = { _, _, _ -> },
+                    onInspectBackup = { _, _, _, _ -> },
                     onConfirmRestore = {},
                     onCancelRestore = {}
                 )

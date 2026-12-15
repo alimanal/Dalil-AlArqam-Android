@@ -443,6 +443,17 @@ class BackupEngine(
         }
     }
 
+    private fun requireStandardUserBackupContentsPermission(manifest: BackupManifest) {
+        if (userAccounts?.currentRole() == AppUserRole.STANDARD &&
+            manifest.backupType == BACKUP_TYPE_DIRECTORY &&
+            manifest.externalSqliteSourcesCount > 0L
+        ) {
+            throw SecurityException(
+                "استيراد المستخدم العادي يقتصر على الدليل الداخلي؛ لا يمكن استيراد أو استبدال قواعد SQLite الخارجية."
+            )
+        }
+    }
+
     private fun requireBackupRestorePermission(backupType: String) {
         if (userAccounts == null) return
         val hasFullRestorePermission = userAccounts.isAllowed(OwnerPermission.BACKUP_RESTORE)
@@ -967,6 +978,7 @@ class BackupEngine(
             }
             require(manifest.formatVersion == version) { "إصدار بيان النسخة لا يطابق تنسيق الملف" }
             requireBackupRestorePermission(manifest.backupType)
+            requireStandardUserBackupContentsPermission(manifest)
 
             return if (version == LEGACY_FORMAT_VERSION) {
                 inspectLegacyPayload(dis, payloadKey, manifest)
@@ -1025,6 +1037,7 @@ class BackupEngine(
                 "إصدار بيان النسخة لا يطابق تنسيق الملف"
             }
             requireBackupRestorePermission(manifest.backupType)
+            requireStandardUserBackupContentsPermission(manifest)
             require(decryptedStage.second.equals(manifest.payloadSha256Hex, ignoreCase = true)) {
                 "فشل التحقق من بصمة SHA-256 لبيانات النسخة الاحتياطية"
             }
@@ -1368,6 +1381,7 @@ class BackupEngine(
 
     suspend fun restoreVerifiedBackup(preview: BackupPreviewResult) {
         requireBackupRestorePermission(preview.manifest.backupType)
+        requireStandardUserBackupContentsPermission(preview.manifest)
         val stagedPath = preview.stagedPayloadFile
         if (stagedPath.isNullOrBlank()) restoreLegacyPayload(preview)
         else restoreStreamingPayload(preview, File(stagedPath))

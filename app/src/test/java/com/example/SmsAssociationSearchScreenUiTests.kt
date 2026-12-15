@@ -1,7 +1,8 @@
 package com.example
 
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -56,7 +57,7 @@ class SmsAssociationSearchScreenUiTests {
     }
 
     @Test
-    fun nameOnlyArchiveAssociationShowsOwnerAndCanBeFoundByName() {
+    fun ownerCanSearchByPhoneAndStillSeeArchiveContext() {
         val association = SmsArchiveAssociation(
             archiveId = 31L,
             archiveName = "حسين حسن",
@@ -73,7 +74,7 @@ class SmsAssociationSearchScreenUiTests {
             DaleelTheme {
                 SmsAssociationSearchScreen(
                     state = SmsArchiveUiState(
-                        associationQuery = "حسين حسن",
+                        associationQuery = "+967770250520",
                         associations = listOf(association)
                     ),
                     onSearch = {},
@@ -85,7 +86,7 @@ class SmsAssociationSearchScreenUiTests {
             }
         }
 
-        composeRule.onNodeWithText("رقم الهاتف أو اسم صاحب الهاتف").assertIsDisplayed()
+        composeRule.onNodeWithText("رقم الهاتف").assertIsDisplayed()
         composeRule.onNodeWithText("صاحب التفريغ: حسين حسن").assertIsDisplayed()
         composeRule.onNodeWithText("+967770250520").assertIsDisplayed()
     }
@@ -134,9 +135,9 @@ class SmsAssociationSearchScreenUiTests {
             }
         }
         composeRule.onNodeWithText("رقم الهاتف").assertIsDisplayed()
-        composeRule.onNodeWithText("مسار خاص").assertDoesNotExist()
-        composeRule.onNodeWithText("تفريغ خاص.xlsx").assertDoesNotExist()
-        composeRule.onNodeWithText("صاحب التفريغ: صاحب الأرشيف").assertDoesNotExist()
+        composeRule.onAllNodesWithText("مسار خاص").assertCountEquals(0)
+        composeRule.onAllNodesWithText("تفريغ خاص.xlsx").assertCountEquals(0)
+        composeRule.onAllNodesWithText("صاحب التفريغ: صاحب الأرشيف").assertCountEquals(0)
         composeRule.onNodeWithText("رسالة مرتبطة بالرقم").assertIsDisplayed()
     }
 

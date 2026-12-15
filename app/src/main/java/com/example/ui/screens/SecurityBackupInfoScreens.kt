@@ -127,13 +127,13 @@ fun BackupRestoreScreen(
         }
     }
 
-    fun validateCredentials(): Boolean {
+    fun validateCredentials(requireExternalSourceSelection: Boolean = false): Boolean {
         if (isOwner) {
             if (ownerPin.length < SecurityManager.MIN_PIN_LENGTH || recoveryKey.isBlank()) {
                 authError = "أدخل رمز المالك المستخدم عند إنشاء النسخة ومفتاح الاسترداد أولاً"
                 return false
             }
-            if (includeExternalDatabases && selectedExternalDatabaseIds.isEmpty()) {
+            if (requireExternalSourceSelection && includeExternalDatabases && selectedExternalDatabaseIds.isEmpty()) {
                 authError = "حدد قاعدة SQLite خارجية واحدة على الأقل، أو اختر الدليل الداخلي فقط."
                 return false
             }
@@ -169,8 +169,12 @@ fun BackupRestoreScreen(
                     Text(
                         text = if (isOwner) {
                             "يمكن للمدير إنشاء نسخة مشفرة بـ AES-256-GCM أو استعادة نسخة سابقة باستخدام رمز المالك ومفتاح الاسترداد."
-                        } else if (canRestoreDirectory || canRestoreSmsArchives) {
-                            "يمكن للمستخدم العادي استيراد نسخة الدليل ونسخة أرشيف SMS باستخدام رمز حسابه العادي فقط، دون رمز المالك أو مفتاح الاسترداد. ولا تمنحه هذه الصلاحية استعراض الأرشيف أو تعديل محتوى الدليل."
+                        } else if (canRestoreDirectory && canRestoreSmsArchives) {
+                            "يمكن للمستخدم العادي استيراد نسخة الدليل الداخلي ونسخة أرشيف SMS باستخدام رمز حسابه العادي فقط، دون رمز المالك أو مفتاح الاسترداد. وتبقى قواعد SQLite الخارجية واستعراض الأرشيف وصلاحيات التعديل خارج نطاق حسابه."
+                        } else if (canRestoreSmsArchives) {
+                            "يمكن للمستخدم العادي استيراد نسخة أرشيف SMS باستخدام رمز حسابه العادي فقط، دون رمز المالك أو مفتاح الاسترداد. ولا تمنحه هذه الصلاحية استعراض قائمة الأرشيف أو إدارته."
+                        } else if (canRestoreDirectory) {
+                            "يمكن للمستخدم العادي استيراد نسخة الدليل الداخلي باستخدام رمز حسابه العادي فقط، دون رمز المالك أو مفتاح الاسترداد. ولا تشمل الصلاحية قواعد SQLite الخارجية أو تعديل بيانات الدليل."
                         } else {
                             "استيراد النسخ الاحتياطية غير متاح لهذا الحساب."
                         },
@@ -344,7 +348,7 @@ fun BackupRestoreScreen(
                             ) {
                                 Button(
                                     onClick = {
-                                        if (validateCredentials()) {
+                                        if (validateCredentials(requireExternalSourceSelection = true)) {
                                             when (val res = onVerifyPin(ownerPin)) {
                                                 is PinVerificationResult.Success -> {
                                                     authError = null
@@ -397,7 +401,14 @@ fun BackupRestoreScreen(
                         ) {
                             Icon(Icons.Filled.Restore, contentDescription = null)
                             Spacer(Modifier.size(6.dp))
-                            Text(if (isOwner) "استعادة نسخة" else "استيراد نسخة الدليل أو أرشيف SMS")
+                            Text(
+                                when {
+                                    isOwner -> "استعادة نسخة"
+                                    canRestoreDirectory && canRestoreSmsArchives -> "استيراد نسخة الدليل أو أرشيف SMS"
+                                    canRestoreSmsArchives -> "استيراد نسخة أرشيف SMS"
+                                    else -> "استيراد نسخة الدليل"
+                                }
+                            )
                         }
                     }
                 }
