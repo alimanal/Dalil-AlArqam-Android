@@ -42,7 +42,7 @@ class BackupStreamingSafetyTests {
         val database = Room.databaseBuilder(context, DaleelDatabase::class.java, databaseName)
             .addCallback(DaleelDatabase.SEED_CALLBACK)
             .build()
-        val ownerPin = "test-owner-pin-9381"
+        val ownerPin = "93817362"
         val recoveryKey = "A1B2-C3D4-E5F6"
         // Deliberately leave a one-row tail in each 500-row compact batch so restore must flush parents before FK children.
         val rowCount = 12_501
@@ -181,7 +181,11 @@ class BackupStreamingSafetyTests {
                 )
             )
 
-            val engine = BackupEngine(database, filesDir = context.filesDir)
+            val engine = BackupEngine(
+                database = database,
+                filesDir = context.filesDir,
+                deviceKeyProvider = { ByteArray(32) { 0x5A.toByte() } }
+            )
             val expectedProgressTotal = rowCount.toLong() + (rowCount.toLong() * 4L) + externalFile.length() + 2L
             val deferredOutput = DeferredCountingOutputStream { FileOutputStream(backupFile) }
             val manifest = deferredOutput.use { output ->
@@ -189,7 +193,8 @@ class BackupStreamingSafetyTests {
                     outputStream = output,
                     ownerPin = ownerPin,
                     recoveryKey = recoveryKey,
-                    onProgress = { done, _ -> progress += done }
+                    onProgress = { done, _ -> progress += done },
+                    includeExternalSourceIds = setOf(externalSourceId)
                 )
             }
 
@@ -197,7 +202,7 @@ class BackupStreamingSafetyTests {
                 input.skip("DALEELBK1".length.toLong())
                 input.read()
             }
-            assertEquals("New backups must use the trailer-manifest streaming format.", 6, version)
+            assertEquals("New backups must use the dual-access V7 streaming format.", 7, version)
             val databaseDirectory = File(database.openHelper.writableDatabase.path).parentFile
             assertTrue(
                 "Directory export must not stage another full-size encrypted payload on local storage.",
@@ -324,7 +329,7 @@ class BackupStreamingSafetyTests {
                 }
             }
             val expectedHash = digest.digest().joinToString("") { "%02x".format(it) }
-            database.externalSqliteSourceDao().insert(
+            val externalSourceId = database.externalSqliteSourceDao().insert(
                 ExternalSqliteSourceEntity(
                     displayName = "large-oom-regression.db",
                     filePath = externalFile.absolutePath,
@@ -336,18 +341,23 @@ class BackupStreamingSafetyTests {
                 )
             )
             assertTrue("Synthetic external source must exceed the previous OOM checkpoint.", externalFile.length() > 155_451_392L)
-            val engine = BackupEngine(database, filesDir = context.filesDir)
+            val engine = BackupEngine(
+                database = database,
+                filesDir = context.filesDir,
+                deviceKeyProvider = { ByteArray(32) { 0x5A.toByte() } }
+            )
             var lastProgress = 0L
             var progressReports = 0
             val manifest = FileOutputStream(backupFile).use { output ->
                 engine.createEncryptedBackup(
                     outputStream = output,
-                    ownerPin = "backup-oom-owner-9381",
+                    ownerPin = "93819381",
                     recoveryKey = "A1B2-C3D4-E5F6",
                     onProgress = { done, _ ->
                         lastProgress = done
                         progressReports++
-                    }
+                    },
+                    includeExternalSourceIds = setOf(externalSourceId)
                 )
             }
             assertEquals(1L, manifest.externalSqliteSourcesCount)
@@ -359,7 +369,7 @@ class BackupStreamingSafetyTests {
                 backupFile.isFile && backupFile.length() >= fixtureSize * 9L / 10L
             )
             val preview = FileInputStream(backupFile).use { input ->
-                engine.inspectAndVerifyBackup(input, "backup-oom-owner-9381", "A1B2-C3D4-E5F6")
+                engine.inspectAndVerifyBackup(input, "93819381", "A1B2-C3D4-E5F6")
             }
             assertEquals(fixtureSize, preview.manifest.externalSqliteBytes)
             engine.restoreVerifiedBackup(preview)
@@ -384,7 +394,7 @@ class BackupStreamingSafetyTests {
         val database = Room.databaseBuilder(context, DaleelDatabase::class.java, databaseName)
             .addCallback(DaleelDatabase.SEED_CALLBACK)
             .build()
-        val ownerPin = "test-owner-pin-sms-9381"
+        val ownerPin = "93817363"
         val recoveryKey = "A1B2-C3D4-E5F6"
         try {
             val sourceId = database.importSourceDao().insert(
@@ -456,7 +466,11 @@ class BackupStreamingSafetyTests {
             messages.chunked(250).forEach { smsDao.restoreMessages(it) }
 
             val directoryCountBefore = database.directoryDao().getTotalEntriesCountSync()
-            val engine = BackupEngine(database, filesDir = context.filesDir)
+            val engine = BackupEngine(
+                database = database,
+                filesDir = context.filesDir,
+                deviceKeyProvider = { ByteArray(32) { 0x5A.toByte() } }
+            )
             val manifest = FileOutputStream(backupFile).use { output ->
                 engine.createEncryptedSmsArchiveBackup(output, ownerPin, recoveryKey)
             }
@@ -469,8 +483,15 @@ class BackupStreamingSafetyTests {
             smsDao.deleteAllMessages()
             smsDao.deleteAllArchiveFiles()
             smsDao.deleteAllArchives()
-            val preview = FileInputStream(backupFile).use { input ->
+            val ownerPreview = FileInputStream(backupFile).use { input ->
                 engine.inspectAndVerifyBackup(input, ownerPin, recoveryKey)
+            }
+            assertEquals("New SMS backups must use V7.", 7, ownerPreview.manifest.formatVersion)
+            engine.disposePreview(ownerPreview)
+            // UserAccountManager verifies the standard PIN before the app enables this
+            // installation-local wrapping key; the standard PIN is never stored in the archive.
+            val preview = FileInputStream(backupFile).use { input ->
+                engine.inspectAndVerifyBackup(input, "", "", useDeviceCredential = true)
             }
             engine.restoreVerifiedBackup(preview)
             assertEquals(501L, smsDao.countArchives())
