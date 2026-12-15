@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Message
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Search
@@ -981,14 +982,23 @@ fun DaleelRootApp(
 
                             composable<AppRoute.BackupRestore> {
                                 val backupState by backupVm.uiState.collectAsStateWithLifecycle()
+                                val externalSqliteSources by importVm.externalSqliteSources.collectAsStateWithLifecycle()
                                 BackupRestoreScreen(
                                     state = backupState,
                                     isOwner = isOwner,
                                     canRestoreDirectory = accountManager.isAllowed(OwnerPermission.BACKUP_RESTORE_DIRECTORY),
+                                    canRestoreSmsArchives = accountManager.isAllowed(OwnerPermission.BACKUP_RESTORE_SMS_ARCHIVES),
+                                    externalSqliteSources = externalSqliteSources,
                                     onVerifyPin = { mainVm.verifyPin(it) },
-                                    onExportBackup = { uri, pin, rec -> backupVm.exportEncryptedBackup(uri, pin, rec) },
-                                    onExportSmsBackup = { uri, pin, rec -> backupVm.exportEncryptedBackup(uri, pin, rec, "SMS_ARCHIVES") },
-                                    onInspectBackup = { uri, pin, rec -> backupVm.inspectBackupForRestore(uri, pin, rec) },
+                                    onExportBackup = { uri, pin, rec, externalIds ->
+                                        backupVm.exportEncryptedBackup(uri, pin, rec, "DIRECTORY", externalIds)
+                                    },
+                                    onExportSmsBackup = { uri, pin, rec ->
+                                        backupVm.exportEncryptedBackup(uri, pin, rec, "SMS_ARCHIVES")
+                                    },
+                                    onInspectBackup = { uri, pin, rec, standardPin ->
+                                        backupVm.inspectBackupForRestore(uri, pin, rec, standardPin)
+                                    },
                                     onConfirmRestore = { backupVm.confirmRestoreBackup() },
                                     onCancelRestore = { backupVm.cancelRestorePreview() }
                                 )

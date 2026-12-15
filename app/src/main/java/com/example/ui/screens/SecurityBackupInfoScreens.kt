@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -69,6 +70,7 @@ import com.example.caller.CallerOverlayManager
 import com.example.caller.CallerPermissionsStatus
 import com.example.data.db.model.CallerLookupResult
 import com.example.data.preferences.UserPreferencesState
+import com.example.data.db.entity.ExternalSqliteSourceEntity
 import com.example.security.PinVerificationResult
 import com.example.security.SecurityManager
 import com.example.ui.components.ArabicFormatters
@@ -84,15 +86,20 @@ fun BackupRestoreScreen(
     state: BackupUiState,
     isOwner: Boolean,
     canRestoreDirectory: Boolean = false,
+    canRestoreSmsArchives: Boolean = false,
+    externalSqliteSources: List<ExternalSqliteSourceEntity> = emptyList(),
     onVerifyPin: (String) -> PinVerificationResult,
-    onExportBackup: (Uri, String, String) -> Unit,
+    onExportBackup: (Uri, String, String, Set<Long>) -> Unit,
     onExportSmsBackup: (Uri, String, String) -> Unit,
-    onInspectBackup: (Uri, String, String) -> Unit,
+    onInspectBackup: (Uri, String, String, String?) -> Unit,
     onConfirmRestore: () -> Unit,
     onCancelRestore: () -> Unit
 ) {
     var ownerPin by remember { mutableStateOf("") }
     var recoveryKey by remember { mutableStateOf("") }
+    var standardPin by remember { mutableStateOf("") }
+    var includeExternalDatabases by remember { mutableStateOf(false) }
+    var selectedExternalDatabaseIds by remember { mutableStateOf(emptySet<Long>()) }
     var authError by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
 
@@ -100,7 +107,7 @@ fun BackupRestoreScreen(
         contract = ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri ->
         if (uri != null) {
-            onExportBackup(uri, ownerPin, recoveryKey)
+            onExportBackup(uri, ownerPin, recoveryKey, selectedExternalDatabaseIds)
         }
     }
 
@@ -116,13 +123,22 @@ fun BackupRestoreScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            onInspectBackup(uri, ownerPin, recoveryKey)
+            onInspectBackup(uri, ownerPin, recoveryKey, if (isOwner) null else standardPin)
         }
     }
 
     fun validateCredentials(): Boolean {
-        if (ownerPin.length < SecurityManager.MIN_PIN_LENGTH || recoveryKey.isBlank()) {
-            authError = "أدخل رمز المالك المستخدم عند إنشاء النسخة ومفتاح الاسترداد أولاً"
+        if (isOwner) {
+            if (ownerPin.length < SecurityManager.MIN_PIN_LENGTH || recoveryKey.isBlank()) {
+                authError = "أدخل رمز المالك المستخدم عند إنشاء النسخة ومفتاح الاسترداد أولاً"
+                return false
+            }
+            if (includeExternalDatabases && selectedExternalDatabaseIds.isEmpty()) {
+                authError = "حدد قاعدة SQLite خارجية واحدة على الأقل، أو اختر الدليل الداخلي فقط."
+                return false
+            }
+        } else if (standardPin.length != 4 || !standardPin.all(Char::isDigit)) {
+            authError = "أدخل رمز حساب المستخدم العادي المكوّن من أربعة أرقام."
             return false
         }
         return true
@@ -153,8 +169,8 @@ fun BackupRestoreScreen(
                     Text(
                         text = if (isOwner) {
                             "يمكن للمدير إنشاء نسخة مشفرة بـ AES-256-GCM أو استعادة نسخة سابقة باستخدام رمز المالك ومفتاح الاسترداد."
-                        } else if (canRestoreDirectory) {
-                            "يمكن للمستخدم العادي استيراد نسخة دليل الأرقام فقط، بما فيها قواعد SQLite الخارجية. لا تشمل هذه الصلاحية أرشيف SMS أو إدارة الحسابات أو إعدادات التطبيق."
+                        } else if (canRestoreDirectory || canRestoreSmsArchives) {
+                            "يمكن للمستخدم العادي استيراد نسخة الدليل ونسخة أرشيف SMS باستخدام رمز حسابه العادي فقط، دون رمز المالك أو مفتاح الاسترداد. ولا تمنحه هذه الصلاحية استعراض الأرشيف أو تعديل محتوى الدليل."
                         } else {
                             "استيراد النسخ الاحتياطية غير متاح لهذا الحساب."
                         },
@@ -212,7 +228,7 @@ fun BackupRestoreScreen(
             }
         }
 
-        if (isOwner || canRestoreDirectory) {
+        if (isOwner || canRestoreDirectory || canRestoreSmsArchives) {
             item {
                 Card(
                     shape = MaterialTheme.shapes.extraLarge,
@@ -224,36 +240,98 @@ fun BackupRestoreScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            if (isOwner) "بيانات المصادقة للنسخ أو الاستعادة" else "بيانات فتح النسخة الاحتياطية",
+                            if (isOwner) "بيانات المصادقة للنسخ أو الاستعادة" else "تأكيد هوية المستخدم العادي للاستيراد",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
-                        if (!isOwner) {
+                        if (isOwner) {
+                            OutlinedTextField(
+                                value = ownerPin,
+                                onValueChange = { if (it.all(Char::isDigit)) ownerPin = it },
+                                label = { Text("رمز المالك (4 أرقام أو أكثر)") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
+                                visualTransformation = PasswordVisualTransformation(),
+                                singleLine = true,
+                                keyboardActions = rememberKeyboardDismissActions(),
+                                modifier = Modifier.fillMaxWidth().testTag("backup_pin_input")
+                            )
+                            OutlinedTextField(
+                                value = recoveryKey,
+                                onValueChange = { recoveryKey = it },
+                                label = { Text("مفتاح الاسترداد") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = rememberKeyboardDismissActions(),
+                                modifier = Modifier.fillMaxWidth().testTag("backup_recovery_input")
+                            )
+                        } else {
                             Text(
-                                "أدخل رمز المالك ومفتاح الاسترداد اللذين استُخدما لتشفير النسخة. هذا لا يحوّل جلستك إلى حساب مدير.",
+                                "أدخل رمز حسابك العادي. سيُستخدم للتحقق من هويتك محلياً، ولا تحتاج إلى رمز المالك أو مفتاح الاسترداد.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            OutlinedTextField(
+                                value = standardPin,
+                                onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) standardPin = it },
+                                label = { Text("رمز حساب المستخدم العادي") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
+                                visualTransformation = PasswordVisualTransformation(),
+                                singleLine = true,
+                                keyboardActions = rememberKeyboardDismissActions(),
+                                modifier = Modifier.fillMaxWidth().testTag("backup_standard_pin_input")
+                            )
                         }
-                        OutlinedTextField(
-                            value = ownerPin,
-                            onValueChange = { if (it.all(Char::isDigit)) ownerPin = it },
-                            label = { Text("رمز المالك (4 أرقام)") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
-                            visualTransformation = PasswordVisualTransformation(),
-                            singleLine = true,
-                            keyboardActions = rememberKeyboardDismissActions(),
-                            modifier = Modifier.fillMaxWidth().testTag("backup_pin_input")
-                        )
-                        OutlinedTextField(
-                            value = recoveryKey,
-                            onValueChange = { recoveryKey = it },
-                            label = { Text("مفتاح الاسترداد") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                            keyboardActions = rememberKeyboardDismissActions(),
-                            modifier = Modifier.fillMaxWidth().testTag("backup_recovery_input")
-                        )
+                        if (isOwner) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("ما الذي تريد تضمينه في نسخة الدليل؟", fontWeight = FontWeight.SemiBold)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    FilterChip(
+                                        selected = !includeExternalDatabases,
+                                        onClick = { includeExternalDatabases = false; selectedExternalDatabaseIds = emptySet() },
+                                        label = { Text("الدليل الداخلي فقط") }
+                                    )
+                                    FilterChip(
+                                        selected = includeExternalDatabases,
+                                        onClick = { includeExternalDatabases = true },
+                                        label = { Text("الداخلي + قواعد خارجية") }
+                                    )
+                                }
+                                if (includeExternalDatabases) {
+                                    Text("حدد قواعد SQLite المربوطة التي تريد إرفاقها. لن تُضاف أي قاعدة دون تحديدها.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    if (externalSqliteSources.isEmpty()) {
+                                        Text("لا توجد قواعد SQLite خارجية مربوطة حالياً.", style = MaterialTheme.typography.bodySmall)
+                                    } else {
+                                        externalSqliteSources.forEach { source ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Checkbox(
+                                                    checked = source.id in selectedExternalDatabaseIds,
+                                                    onCheckedChange = { checked ->
+                                                        selectedExternalDatabaseIds = if (checked) {
+                                                            selectedExternalDatabaseIds + source.id
+                                                        } else {
+                                                            selectedExternalDatabaseIds - source.id
+                                                        }
+                                                    }
+                                                )
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(source.displayName, style = MaterialTheme.typography.bodyMedium)
+                                                    Text(
+                                                        Formatter.formatShortFileSize(context, source.fileSizeBytes),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         authError?.let {
                             Text(it, color = MaterialTheme.colorScheme.error,
                                 style = MaterialTheme.typography.bodySmall,
@@ -319,7 +397,7 @@ fun BackupRestoreScreen(
                         ) {
                             Icon(Icons.Filled.Restore, contentDescription = null)
                             Spacer(Modifier.size(6.dp))
-                            Text(if (isOwner) "استعادة نسخة" else "استيراد نسخة دليل الأرقام")
+                            Text(if (isOwner) "استعادة نسخة" else "استيراد نسخة الدليل أو أرشيف SMS")
                         }
                     }
                 }
@@ -340,7 +418,7 @@ fun BackupRestoreScreen(
             }
         }
 
-        if (isOwner || canRestoreDirectory) state.restorePreview?.let { preview ->
+        if (isOwner || canRestoreDirectory || canRestoreSmsArchives) state.restorePreview?.let { preview ->
             val m = preview.manifest
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) {
@@ -382,7 +460,7 @@ fun BackupRestoreScreen(
                             text = if (m.backupType == "SMS_ARCHIVES") {
                                 "تحذير: ستُستبدل أرشيفات الرسائل الحالية بمحتوى هذه النسخة فقط، ولن تتغير قاعدة دليل الأرقام."
                             } else {
-                                "تحذير: ستُستبدل قاعدة دليل الأرقام الحالية بمحتوى هذه النسخة بعد موافقتك."
+                                "تحذير: ستُستبدل بيانات الدليل بمحتوى هذه النسخة. أما قواعد SQLite الخارجية فلن يُستبدل منها إلا ما يحمل الاسم أو البصمة المطابقة للمرفقات المحددة في النسخة، وتُحفظ بقية القواعد."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error

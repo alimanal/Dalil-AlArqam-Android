@@ -387,15 +387,12 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
             _uiState.value = BackupUiState(isWorking = true)
             try {
                 if (isStandardUser) {
-                    when (userAccounts.verifyStandardPin(standardPin.orEmpty())) {
+                    when (val pinResult = userAccounts.verifyStandardPin(standardPin.orEmpty())) {
                         StandardPinResult.Success -> Unit
                         StandardPinResult.NotConfigured -> throw SecurityException("حساب المستخدم العادي غير مُعد على هذا الجهاز.")
                         StandardPinResult.WrongPin -> throw SecurityException("رمز حساب المستخدم العادي غير صحيح.")
-                        is StandardPinResult.LockedOut -> {
-                            val result = userAccounts.verifyStandardPin(standardPin.orEmpty())
-                            val seconds = (result as? StandardPinResult.LockedOut)?.remainingSeconds ?: 0L
-                            throw SecurityException("تم إيقاف المحاولة مؤقتاً؛ حاول بعد $seconds ثانية.")
-                        }
+                        is StandardPinResult.LockedOut ->
+                            throw SecurityException("تم إيقاف المحاولة مؤقتاً؛ حاول بعد ${pinResult.remainingSeconds} ثانية.")
                     }
                 }
                 val preview = app.contentResolver.openInputStream(uri)?.use { input ->
