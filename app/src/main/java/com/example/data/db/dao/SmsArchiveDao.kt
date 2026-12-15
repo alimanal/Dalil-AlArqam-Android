@@ -240,6 +240,7 @@ interface SmsArchiveDao {
                   AND latest.peerNameRaw IS NOT NULL AND latest.peerNameRaw != ''
                 ORDER BY latest.timestampMs DESC, latest.id DESC LIMIT 1) AS peerName,
                COALESCE(NULLIF(a.ownerName, ''), a.name, '') AS ownerName
+               a.ownerPhone AS ownerPhone
         FROM matching m
         INNER JOIN sms_archives a ON a.id = m.archiveId
         INNER JOIN sms_archive_files f ON f.id = m.sourceFileId

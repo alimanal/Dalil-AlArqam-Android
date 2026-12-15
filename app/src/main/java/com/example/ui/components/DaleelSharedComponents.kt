@@ -211,8 +211,8 @@ fun DaleelLazyListScrollbar(
     val viewportHeight = (layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset).coerceAtLeast(1)
     val averageItemHeight = layoutInfo.visibleItemsInfo.map { it.size }.average().toFloat().coerceAtLeast(1f)
     val scrollRangeItems = (totalItems - visibleItems).coerceAtLeast(1)
-    val firstVisiblePosition = layoutInfo.firstVisibleItemIndex.toFloat() +
-        layoutInfo.firstVisibleItemScrollOffset.toFloat() / averageItemHeight
+    val firstVisiblePosition = listState.firstVisibleItemIndex.toFloat() +
+        listState.firstVisibleItemScrollOffset.toFloat() / averageItemHeight
     val scrollFraction = (firstVisiblePosition / scrollRangeItems).coerceIn(0f, 1f)
     val currentScrollFraction by rememberUpdatedState(scrollFraction)
     val visibleFraction = (viewportHeight / (averageItemHeight * totalItems)).coerceIn(0.04f, 1f)

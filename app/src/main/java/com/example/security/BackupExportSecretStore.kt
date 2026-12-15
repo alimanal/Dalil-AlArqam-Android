@@ -346,7 +346,7 @@ class BackupExportSecretStore(context: Context) {
         private const val MAX_CREDENTIAL_BYTES = 1024
         private const val SECRET_ENVELOPE_MAGIC = 0x44425332
         private const val RECOVERY_INDEX_MAGIC = 0x44425249
-        private const val INDEX_AAD = "daleel-backup-recovery-index-v1".toByteArray(Charsets.US_ASCII)
+        private val INDEX_AAD = "daleel-backup-recovery-index-v1".toByteArray(Charsets.US_ASCII)
         private const val PORTABLE_RECOVERY_CODE_CHARS = 64
         private const val MAX_BACKUP_NAME_CHARS = 240
         private const val MAX_BACKUP_NAME_BYTES = 1024
