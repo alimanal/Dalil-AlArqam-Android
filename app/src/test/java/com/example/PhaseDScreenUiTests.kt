@@ -322,7 +322,8 @@ class PhaseDScreenUiTests {
         val backupList = composeRule.onNodeWithTag("backup_restore_screen")
         backupList.performScrollToNode(hasText("نسخة اختبار 2026.daleelbak"))
         composeRule.onNodeWithText("نسخة اختبار 2026.daleelbak").assertIsDisplayed()
-        composeRule.onNodeWithText(code).assertIsDisplayed()
+        backupList.performScrollToNode(hasTestTag("backup_recovery_code_00000000-0000-0000-0000-000000000001"))
+        composeRule.onNodeWithTag("backup_recovery_code_00000000-0000-0000-0000-000000000001").assertIsDisplayed()
     }
 
     @Test

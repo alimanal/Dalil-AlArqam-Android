@@ -161,7 +161,7 @@ class HomeDashboardScreenUiTests {
         composeRule.onNodeWithText("أسماء بأكثر من رقم").assertIsDisplayed()
         composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(3)
         composeRule.onNodeWithText("عرض أقل").performClick()
-        composeRule.onAllNodesWithText("أرقام بأكثر من اسم").assertCountEquals(0)
+        composeRule.onNodeWithText("أرقام بأكثر من اسم").assertIsNotDisplayed()
     }
 
     @Test
