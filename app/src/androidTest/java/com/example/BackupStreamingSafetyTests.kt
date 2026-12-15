@@ -616,4 +616,54 @@ class BackupStreamingSafetyTests {
         }
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
+
+    @Test
+    fun smsNumberAssociationsReturnOneResultPerDumpAndAllMatchingMessages() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val databaseName = "sms-association-grouping-${System.nanoTime()}.db"
+        val database = Room.databaseBuilder(context, DaleelDatabase::class.java, databaseName)
+            .addCallback(DaleelDatabase.SEED_CALLBACK).build()
+        val dao = database.smsArchiveDao()
+        val now = System.currentTimeMillis()
+        try {
+            val archiveId = dao.insertArchive(
+                SmsArchiveEntity(name = "تفريغات عام 2020", ownerName = "صاحب التفريغ",
+                    ownerPhone = "+967777000001", createdAt = now, updatedAt = now)
+            )
+            val sourceFileId = dao.insertArchiveFile(
+                SmsArchiveFileEntity(archiveId = archiveId, fileName = "صاحب التفريغ.xlsx",
+                    contentHash = "sms-association-fixture", importedAt = now, totalRows = 3, importedRows = 3)
+            )
+            val lookup = "+967771234567"
+            dao.insertMessages(
+                listOf(
+                    SmsMessageEntity(archiveId = archiveId, sourceFileId = sourceFileId, sheetName = "SMS",
+                        rowNumber = 1, senderRaw = lookup, receiverRaw = "+967772222222",
+                        senderNormalized = lookup, receiverNormalized = "+967772222222",
+                        body = "رسالة إلى جهة أولى", timestampMs = now - 30, importedAt = now),
+                    SmsMessageEntity(archiveId = archiveId, sourceFileId = sourceFileId, sheetName = "SMS",
+                        rowNumber = 2, senderRaw = "+967773333333", receiverRaw = lookup,
+                        senderNormalized = "+967773333333", receiverNormalized = lookup,
+                        body = "رسالة من جهة ثانية", timestampMs = now - 20, importedAt = now),
+                    SmsMessageEntity(archiveId = archiveId, sourceFileId = sourceFileId, sheetName = "SMS",
+                        rowNumber = 3, senderRaw = lookup, receiverRaw = "+967774444444",
+                        senderNormalized = lookup, receiverNormalized = "+967774444444",
+                        body = "رسالة إلى جهة ثالثة", timestampMs = now - 10, importedAt = now)
+                )
+            )
+            val results = dao.findAssociationsAcrossArchives(lookup)
+            assertEquals("One dump must create one association result.", 1, results.size)
+            assertEquals(sourceFileId, results.single().sourceFileId)
+            assertEquals(3L, results.single().messageCount)
+            assertEquals("رسالة إلى جهة ثالثة", results.single().lastMessageBody)
+            assertEquals("صاحب التفريغ", results.single().ownerName)
+            assertEquals("+967777000001", results.single().ownerPhone)
+            val conversation = dao.getAssociationConversationMessages(archiveId, sourceFileId, lookup, 100, 0)
+            assertEquals("All matching peer numbers in the dump must remain visible.", 3, conversation.size)
+        } finally {
+            database.close()
+            context.deleteDatabase(databaseName)
+        }
+    }
+
 }
