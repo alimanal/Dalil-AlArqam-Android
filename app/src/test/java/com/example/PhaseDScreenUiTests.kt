@@ -117,7 +117,7 @@ class PhaseDScreenUiTests {
                     onVerifyPin = { PinVerificationResult.NotConfigured },
                     onExportBackup = { _, _, _, _ -> },
                     onExportSmsBackup = { _, _, _ -> },
-                    onInspectBackup = { _, _, _, _ -> },
+                    onInspectBackup = { _, _, _, _, _ -> },
                     onConfirmRestore = {},
                     onCancelRestore = {}
                 )
@@ -144,7 +144,7 @@ class PhaseDScreenUiTests {
                     onVerifyPin = { PinVerificationResult.NotConfigured },
                     onExportBackup = { _, _, _, _ -> },
                     onExportSmsBackup = { _, _, _ -> },
-                    onInspectBackup = { _, _, _, _ -> },
+                    onInspectBackup = { _, _, _, _, _ -> },
                     onConfirmRestore = {},
                     onCancelRestore = {}
                 )
@@ -174,7 +174,7 @@ class PhaseDScreenUiTests {
                     onVerifyPin = { PinVerificationResult.NotConfigured },
                     onExportBackup = { _, _, _, _ -> },
                     onExportSmsBackup = { _, _, _ -> },
-                    onInspectBackup = { _, _, _, _ -> },
+                    onInspectBackup = { _, _, _, _, _ -> },
                     onConfirmRestore = {},
                     onCancelRestore = {}
                 )
@@ -196,7 +196,7 @@ class PhaseDScreenUiTests {
         composeRule.onAllNodesWithTag("backup_recovery_input").assertCountEquals(0)
     }
     @Test
-    fun ordinaryUserWithSmsRestorePermissionCanImportSmsUsingOnlyTheirOwnPin() {
+    fun ordinaryUserWithSmsRestorePermissionCanImportSmsUsingOwnPinAndPortableRecoveryCode() {
         composeRule.setContent {
             DaleelTheme {
                 BackupRestoreScreen(
@@ -207,7 +207,7 @@ class PhaseDScreenUiTests {
                     onVerifyPin = { PinVerificationResult.NotConfigured },
                     onExportBackup = { _, _, _, _ -> },
                     onExportSmsBackup = { _, _, _ -> },
-                    onInspectBackup = { _, _, _, _ -> },
+                    onInspectBackup = { _, _, _, _, _ -> },
                     onConfirmRestore = {},
                     onCancelRestore = {}
                 )
@@ -220,6 +220,7 @@ class PhaseDScreenUiTests {
         composeRule.onNodeWithTag("restore_backup_button").assertIsDisplayed()
         composeRule.onNodeWithText("استيراد نسخة أرشيف SMS").assertIsDisplayed()
         composeRule.onAllNodesWithTag("backup_standard_pin_input").assertCountEquals(1)
+        composeRule.onAllNodesWithTag("backup_standard_recovery_code_input").assertCountEquals(1)
         composeRule.onAllNodesWithTag("backup_pin_input").assertCountEquals(0)
         composeRule.onAllNodesWithTag("backup_recovery_input").assertCountEquals(0)
     }
@@ -239,7 +240,7 @@ class PhaseDScreenUiTests {
                     },
                     onExportBackup = { _, _, _, _ -> },
                     onExportSmsBackup = { _, _, _ -> },
-                    onInspectBackup = { _, _, _, _ -> },
+                    onInspectBackup = { _, _, _, _, _ -> },
                     onConfirmRestore = {},
                     onCancelRestore = {}
                 )
@@ -270,7 +271,7 @@ class PhaseDScreenUiTests {
                     },
                     onExportBackup = { _, _, _, _ -> },
                     onExportSmsBackup = { _, _, _ -> },
-                    onInspectBackup = { _, _, _, _ -> },
+                    onInspectBackup = { _, _, _, _, _ -> },
                     onConfirmRestore = {},
                     onCancelRestore = {}
                 )

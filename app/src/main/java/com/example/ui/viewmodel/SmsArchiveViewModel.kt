@@ -1043,7 +1043,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 repository.getAssociationConversation(association.archiveId, association.sourceFileId,
-                    lookup, association.peerPhone, limit = 1000, offset = 0)
+                    lookup, limit = 1000, offset = 0)
             }.onSuccess { messages ->
                 _state.update {
                     it.copy(selectedAssociation = association, selectedPeerPhone = association.peerPhone,
@@ -1069,7 +1069,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 repository.getAssociationConversation(
-                    association.archiveId, association.sourceFileId, lookup, association.peerPhone,
+                    association.archiveId, association.sourceFileId, lookup,
                     limit = MESSAGE_PAGE_SIZE, offset = offset
                 )
             }.onSuccess { page ->

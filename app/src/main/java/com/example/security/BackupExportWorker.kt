@@ -118,6 +118,9 @@ class BackupExportWorker(
             )
             setProgress(workDataOf(KEY_STAGE to preparingStage))
             val credentials = secretStore.read(secretId)
+            val backupRecoveryCode = credentials.backupRecoveryCode
+                .takeIf { it.length >= BackupRecoveryCode.MIN_LENGTH }
+                ?: BackupRecoveryCode.generate()
 
             val destination = DeferredCountingOutputStream {
                 val descriptor = applicationContext.contentResolver.openFileDescriptor(destinationUri, "wt")
@@ -171,13 +174,18 @@ class BackupExportWorker(
                 persistProgress(lastProgressDone, lastProgressTotal, force = true)
                 if (backupType == "SMS_ARCHIVES") {
                     app.container.backupEngine.createEncryptedSmsArchiveBackup(
-                        output, credentials.ownerPin, credentials.recoveryKey, progress
+                        output,
+                        credentials.ownerPin,
+                        credentials.recoveryKey,
+                        backupRecoveryCode = backupRecoveryCode,
+                        onProgress = progress
                     )
                 } else {
                     app.container.backupEngine.createEncryptedBackup(
                         outputStream = output,
                         ownerPin = credentials.ownerPin,
                         recoveryKey = credentials.recoveryKey,
+                        backupRecoveryCode = backupRecoveryCode,
                         onProgress = progress,
                         onStage = stage,
                         includeExternalSourceIds = selectedExternalSourceIds
@@ -193,6 +201,12 @@ class BackupExportWorker(
                 "الحجم المحفوظ في موفر الملفات لا يطابق البيانات المكتوبة؛ أُعيدت محاولة التصدير."
             }
             currentCoroutineContext().ensureActive()
+            BackupRecoveryIndexStore(applicationContext).add(
+                displayName = backupDisplayName(destinationUri),
+                backupType = manifest.backupType,
+                createdAt = manifest.createdAt,
+                recoveryCode = backupRecoveryCode
+            )
             recordDiagnosticSafely(diagnostics, "SUCCEEDED", "اكتمل إغلاق الملف والتحقق من الحجم المحفوظ", destination.bytesWritten, destination.bytesWritten)
             deleteSecret = true
             releaseDestinationPermission = true
@@ -333,6 +347,23 @@ class BackupExportWorker(
         return error !is SecurityException &&
             error !is IllegalArgumentException &&
             error !is IllegalStateException
+    }
+
+    private fun backupDisplayName(uri: Uri): String {
+        val displayName = applicationContext.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                cursor.getString(cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME))
+            } else null
+        }
+        return displayName?.takeIf(String::isNotBlank)
+            ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf(String::isNotBlank)
+            ?: "نسخة احتياطية ${System.currentTimeMillis()}"
     }
 
     private fun readPersistedDocumentSize(uri: Uri): Long? = runCatching {

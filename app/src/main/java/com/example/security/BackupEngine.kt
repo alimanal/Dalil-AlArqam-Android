@@ -425,6 +425,7 @@ class BackupEngine(
         val manifestKey: ByteArray,
         val payloadKey: ByteArray,
         val ownerWrappedMasterKey: ByteArray,
+        val portableRecoveryWrappedMasterKey: ByteArray,
         val deviceWrappedMasterKey: ByteArray
     )
     private fun requireBackupExportPermission() {
@@ -489,7 +490,8 @@ class BackupEngine(
         recoveryKey: String,
         onProgress: (Long, Long) -> Unit = { _, _ -> },
         onStage: (String) -> Unit = { },
-        includeExternalSourceIds: Set<Long> = emptySet()
+        includeExternalSourceIds: Set<Long> = emptySet(),
+        backupRecoveryCode: String = BackupRecoveryCode.generate()
     ): BackupManifest {
         requireBackupExportPermission()
         // A worker killed by Android may leave an unfinished encrypted payload behind.
@@ -497,7 +499,7 @@ class BackupEngine(
         cleanupStaleBackupTemps(removeAbandonedExportPayloads = true)
         val exportBatchSize = backupExportBatchSize()
         val salt = ByteArray(32).also(rng::nextBytes)
-        val keyMaterial = createMultiAccessKeyMaterial(ownerPin, recoveryKey, salt)
+        val keyMaterial = createMultiAccessKeyMaterial(ownerPin, recoveryKey, backupRecoveryCode, salt)
         val manifestKey = keyMaterial.manifestKey
         val payloadKey = keyMaterial.payloadKey
         val payloadIv = ByteArray(GCM_IV_BYTES).also(rng::nextBytes)
@@ -579,7 +581,8 @@ class BackupEngine(
             val digest = MessageDigest.getInstance("SHA-256")
             val (dataOutput, writer) = openMultiAccessChunkedPayloadWriter(
                 outputStream, salt, payloadIv, payloadKey, digest,
-                keyMaterial.ownerWrappedMasterKey, keyMaterial.deviceWrappedMasterKey
+                keyMaterial.ownerWrappedMasterKey, keyMaterial.portableRecoveryWrappedMasterKey,
+                keyMaterial.deviceWrappedMasterKey
             )
             writer.use { writer ->
                     val externalChunkWriter = ExternalSqliteChunkRecordWriter(writer, RECORD_EXTERNAL_CHUNK)
@@ -771,7 +774,8 @@ class BackupEngine(
         outputStream: OutputStream,
         ownerPin: String,
         recoveryKey: String,
-        onProgress: (Long, Long) -> Unit = { _, _ -> }
+        onProgress: (Long, Long) -> Unit = { _, _ -> },
+        backupRecoveryCode: String = BackupRecoveryCode.generate()
     ): BackupManifest {
         requireBackupExportPermission()
         // Remove a payload orphaned by a process death before staging the next export.
@@ -783,7 +787,7 @@ class BackupEngine(
         val messagesTotal = dao.countAllMessages()
         val total = archivesTotal + filesTotal + messagesTotal
         val salt = ByteArray(32).also(rng::nextBytes)
-        val keyMaterial = createMultiAccessKeyMaterial(ownerPin, recoveryKey, salt)
+        val keyMaterial = createMultiAccessKeyMaterial(ownerPin, recoveryKey, backupRecoveryCode, salt)
         val manifestKey = keyMaterial.manifestKey
         val payloadKey = keyMaterial.payloadKey
         val payloadIv = ByteArray(GCM_IV_BYTES).also(rng::nextBytes)
@@ -803,7 +807,8 @@ class BackupEngine(
             val digest = MessageDigest.getInstance("SHA-256")
             val (dataOutput, writer) = openMultiAccessChunkedPayloadWriter(
                 outputStream, salt, payloadIv, payloadKey, digest,
-                keyMaterial.ownerWrappedMasterKey, keyMaterial.deviceWrappedMasterKey
+                keyMaterial.ownerWrappedMasterKey, keyMaterial.portableRecoveryWrappedMasterKey,
+                keyMaterial.deviceWrappedMasterKey
             )
             onProgress(0L, total)
             writer.use { writer ->
@@ -880,7 +885,8 @@ class BackupEngine(
         inputStream: InputStream,
         ownerPin: String,
         recoveryKey: String,
-        useDeviceCredential: Boolean = false
+        useDeviceCredential: Boolean = false,
+        standardRecoveryCode: String = ""
     ): BackupPreviewResult {
         requireBackupRestoreInspectionPermission()
         cleanupStaleBackupTemps()
@@ -897,6 +903,74 @@ class BackupEngine(
             val salt = ByteArray(32)
             dis.readFully(salt)
             if (version == MULTI_ACCESS_FORMAT_VERSION) {
+                val ownerWrappedMasterKey = readWrappedMasterKey(dis, "مفتاح المالك")
+                val portableRecoveryWrappedMasterKey = readWrappedMasterKey(dis, "مفتاح استعادة المستخدم")
+                val deviceWrappedMasterKey = readWrappedMasterKey(dis, "مفتاح الجهاز")
+                val payloadIv = ByteArray(GCM_IV_BYTES).also(dis::readFully)
+                try {
+                    val masterKey = try {
+                        if (useDeviceCredential) {
+                            if (userAccounts != null && userAccounts.currentRole() != AppUserRole.STANDARD) {
+                                throw SecurityException("تحقق من رمز حساب المستخدم العادي قبل استعادة النسخة.")
+                            }
+                            if (standardRecoveryCode.isNotBlank()) {
+                                val portableWrappingKey = derivePortableRecoveryWrappingKey(standardRecoveryCode, salt)
+                                try {
+                                    SecurityManager.aesGcmDecrypt(portableWrappingKey, portableRecoveryWrappedMasterKey)
+                                } finally {
+                                    portableWrappingKey.fill(0)
+                                }
+                            } else {
+                                // Same-installation standard users may still restore without
+                                // transferring the separate recovery code.
+                                val localDeviceKey = deviceKeyProvider?.invoke()
+                                    ?: throw SecurityException("أدخل رمز الاستعادة لنقل النسخة إلى هذا الهاتف.")
+                                try {
+                                    SecurityManager.aesGcmDecrypt(localDeviceKey, deviceWrappedMasterKey)
+                                } finally {
+                                    localDeviceKey.fill(0)
+                                }
+                            }
+                        } else {
+                            val ownerWrappingKey = deriveBackupOwnerWrappingKey(ownerPin, recoveryKey, salt)
+                            try {
+                                SecurityManager.aesGcmDecrypt(ownerWrappingKey, ownerWrappedMasterKey)
+                            } finally {
+                                ownerWrappingKey.fill(0)
+                            }
+                        }
+                    } catch (error: Exception) {
+                        if (error is SecurityException && error.message?.contains("تحقق من رمز") == true) throw error
+                        throw SecurityException(
+                            if (useDeviceCredential) "رمز استعادة النسخة غير صحيح أو النسخة تالفة. تحقق من الرمز المسجل عند إنشاء هذه النسخة."
+                            else "فشل التحقق: رمز المالك أو مفتاح الاسترداد غير صحيح، أو النسخة تالفة."
+                        )
+                    }
+                    val contentKeys = try {
+                        require(masterKey.size == 32) { "مفتاح النسخة الاحتياطية غير صالح." }
+                        deriveMultiAccessContentKeys(masterKey)
+                    } finally {
+                        masterKey.fill(0)
+                    }
+                    val (manifestKey, payloadKey) = contentKeys
+                    try {
+                        return inspectChunkedStreamingPayload(
+                            dis, manifestKey, payloadKey, payloadIv, MULTI_ACCESS_FORMAT_VERSION
+                        )
+                    } finally {
+                        manifestKey.fill(0)
+                        payloadKey.fill(0)
+                    }
+                } finally {
+                    ownerWrappedMasterKey.fill(0)
+                    portableRecoveryWrappedMasterKey.fill(0)
+                    deviceWrappedMasterKey.fill(0)
+                    payloadIv.fill(0)
+                }
+            }
+
+            // V7 backups remain readable on their original installation and by the owner.
+            if (version == DEVICE_MULTI_ACCESS_FORMAT_VERSION) {
                 val ownerWrappedMasterKey = readWrappedMasterKey(dis, "مفتاح المالك")
                 val deviceWrappedMasterKey = readWrappedMasterKey(dis, "مفتاح الجهاز")
                 val payloadIv = ByteArray(GCM_IV_BYTES).also(dis::readFully)
@@ -924,7 +998,7 @@ class BackupEngine(
                     } catch (error: Exception) {
                         if (error is SecurityException && error.message?.contains("تحقق من رمز") == true) throw error
                         throw SecurityException(
-                            if (useDeviceCredential) "تعذر فتح النسخة بهذا الجهاز. قد تكون من نسخة أقدم أو من تثبيت آخر."
+                            if (useDeviceCredential) "هذه النسخة القديمة لا يمكن استعادتها على هاتف آخر؛ أنشئ نسخة جديدة برمز الاستعادة القابل للنقل."
                             else "فشل التحقق: رمز المالك أو مفتاح الاسترداد غير صحيح، أو النسخة تالفة."
                         )
                     }
@@ -937,7 +1011,7 @@ class BackupEngine(
                     val (manifestKey, payloadKey) = contentKeys
                     try {
                         return inspectChunkedStreamingPayload(
-                            dis, manifestKey, payloadKey, payloadIv, MULTI_ACCESS_FORMAT_VERSION
+                            dis, manifestKey, payloadKey, payloadIv, DEVICE_MULTI_ACCESS_FORMAT_VERSION
                         )
                     } finally {
                         manifestKey.fill(0)
@@ -1869,6 +1943,18 @@ class BackupEngine(
             ?: File(System.getProperty("java.io.tmpdir") ?: ".").absoluteFile
     }
 
+    private fun derivePortableRecoveryWrappingKey(recoveryCode: String, salt: ByteArray): ByteArray {
+        require(recoveryCode.length >= BackupRecoveryCode.MIN_LENGTH &&
+            recoveryCode.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '-' || it == '_' }
+        ) { "أدخل رمز الاستعادة الطويل الذي تم إنشاؤه لهذه النسخة." }
+        val chars = recoveryCode.toCharArray()
+        return try {
+            SecurityManager.deriveKey(chars, salt, iterations = PORTABLE_RECOVERY_KDF_ITERATIONS)
+        } finally {
+            chars.fill('\u0000')
+        }
+    }
+
     private fun deriveBackupOwnerWrappingKey(
         ownerPin: String,
         recoveryKey: String,
@@ -1885,10 +1971,12 @@ class BackupEngine(
     private fun createMultiAccessKeyMaterial(
         ownerPin: String,
         recoveryKey: String,
+        backupRecoveryCode: String,
         salt: ByteArray
     ): MultiAccessKeyMaterial {
         val masterKey = ByteArray(32).also(rng::nextBytes)
         val ownerWrappingKey = deriveBackupOwnerWrappingKey(ownerPin, recoveryKey, salt)
+        val portableRecoveryWrappingKey = derivePortableRecoveryWrappingKey(backupRecoveryCode, salt)
         var deviceKey: ByteArray? = null
         return try {
             deviceKey = deviceKeyProvider?.invoke()
@@ -1898,11 +1986,13 @@ class BackupEngine(
                 manifestKey = manifestKey,
                 payloadKey = payloadKey,
                 ownerWrappedMasterKey = SecurityManager.aesGcmEncrypt(ownerWrappingKey, masterKey),
+                portableRecoveryWrappedMasterKey = SecurityManager.aesGcmEncrypt(portableRecoveryWrappingKey, masterKey),
                 deviceWrappedMasterKey = SecurityManager.aesGcmEncrypt(deviceKey, masterKey)
             )
         } finally {
             masterKey.fill(0)
             ownerWrappingKey.fill(0)
+            portableRecoveryWrappingKey.fill(0)
             deviceKey?.fill(0)
         }
     }
@@ -1991,8 +2081,8 @@ class BackupEngine(
     }
 
     /**
-     * V7 wraps a random data key for both portable owner recovery and same-installation
-     * standard-user restore. The payload remains one bounded-memory authenticated stream.
+     * V8 wraps a random data key for the owner, a portable standard-user recovery code,
+     * and the local installation. The payload remains one bounded-memory authenticated stream.
      */
     private fun openMultiAccessChunkedPayloadWriter(
         outputStream: OutputStream,
@@ -2001,6 +2091,7 @@ class BackupEngine(
         payloadKey: ByteArray,
         digest: MessageDigest,
         ownerWrappedMasterKey: ByteArray,
+        portableRecoveryWrappedMasterKey: ByteArray,
         deviceWrappedMasterKey: ByteArray
     ): Pair<DataOutputStream, BufferedWriter> {
         val dataOutput = DataOutputStream(outputStream)
@@ -2008,6 +2099,7 @@ class BackupEngine(
         dataOutput.writeByte(MULTI_ACCESS_FORMAT_VERSION)
         dataOutput.write(salt)
         writeWrappedMasterKey(dataOutput, ownerWrappedMasterKey)
+        writeWrappedMasterKey(dataOutput, portableRecoveryWrappedMasterKey)
         writeWrappedMasterKey(dataOutput, deviceWrappedMasterKey)
         dataOutput.write(payloadIv)
 
@@ -2286,7 +2378,9 @@ class BackupEngine(
         private val MAGIC_HEADER = "DALEELBK1".toByteArray(Charsets.US_ASCII)
         private const val LEGACY_FORMAT_VERSION = 1
         private const val CHUNKED_FORMAT_VERSION = 6
-        private const val MULTI_ACCESS_FORMAT_VERSION = 7
+        private const val DEVICE_MULTI_ACCESS_FORMAT_VERSION = 7
+        private const val MULTI_ACCESS_FORMAT_VERSION = 8
+        private const val PORTABLE_RECOVERY_KDF_ITERATIONS = 210_000
         private const val FORMAT_VERSION = MULTI_ACCESS_FORMAT_VERSION
         private const val MAX_WRAPPED_KEY_BYTES = 1024
         private const val MANIFEST_FOOTER_MAGIC = 0x444C4636

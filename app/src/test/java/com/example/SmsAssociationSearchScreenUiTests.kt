@@ -53,7 +53,7 @@ class SmsAssociationSearchScreenUiTests {
         }
         composeRule.onNodeWithText("البحث عن ارتباطات الرسائل").assertIsDisplayed()
         composeRule.onNodeWithText("تفريغات عام 2020 / رسائل محمد أحمد محسن.xlsx").assertIsDisplayed()
-        composeRule.onNodeWithText("محمد أحمد محسن").assertIsDisplayed()
+        composeRule.onNodeWithText("الاسم المرتبط: محمد أحمد محسن").assertIsDisplayed()
     }
 
     @Test
@@ -68,7 +68,8 @@ class SmsAssociationSearchScreenUiTests {
             messageCount = 6L,
             lastMessageBody = "رسالة محفوظة",
             peerName = "أحمد جهة الاتصال",
-            ownerName = "حسين حسن"
+            ownerName = "حسين حسن",
+            ownerPhone = "+967770250520"
         )
         composeRule.setContent {
             DaleelTheme {
@@ -87,7 +88,7 @@ class SmsAssociationSearchScreenUiTests {
         }
 
         composeRule.onNodeWithText("رقم الهاتف").assertIsDisplayed()
-        composeRule.onNodeWithText("صاحب التفريغ: حسين حسن").assertIsDisplayed()
+        composeRule.onNodeWithText("حسين حسن").assertIsDisplayed()
         composeRule.onAllNodesWithText("+967770250520").assertCountEquals(2)
     }
 
@@ -168,9 +169,9 @@ class SmsAssociationSearchScreenUiTests {
             }
         }
 
-        composeRule.onNodeWithText("محمد أحمد محسن صاحب الاسم الطويل").assertIsDisplayed()
+        composeRule.onNodeWithText("أرشيف الرسائل النصية المحفوظة لعام 2026").assertIsDisplayed()
         composeRule.onNodeWithText(
-            "محادثة محفوظة • ${association.archiveName} • ${association.sourceFileName}"
+            "نتيجة من التفريغ • ${association.archiveName} • ${association.sourceFileName}"
         ).assertIsDisplayed()
         composeRule.onNodeWithText(association.peerPhone).assertIsDisplayed()
     }

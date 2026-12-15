@@ -12,6 +12,7 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -19,10 +20,13 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Backup
@@ -51,6 +55,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +64,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -75,8 +82,10 @@ import com.example.security.PinVerificationResult
 import com.example.security.SecurityManager
 import com.example.ui.components.ArabicFormatters
 import com.example.ui.components.DaleelSectionHeader
+import com.example.ui.components.DaleelLazyListScrollbar
 import com.example.ui.theme.ThemeMode
 import com.example.ui.viewmodel.BackupUiState
+import com.example.ui.viewmodel.BackupFormDraft
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -88,20 +97,43 @@ fun BackupRestoreScreen(
     canRestoreDirectory: Boolean = false,
     canRestoreSmsArchives: Boolean = false,
     externalSqliteSources: List<ExternalSqliteSourceEntity> = emptyList(),
+    formDraft: BackupFormDraft = BackupFormDraft(),
+    onFormDraftChange: (BackupFormDraft) -> Unit = {},
     onVerifyPin: (String) -> PinVerificationResult,
     onExportBackup: (Uri, String, String, Set<Long>) -> Unit,
     onExportSmsBackup: (Uri, String, String) -> Unit,
-    onInspectBackup: (Uri, String, String, String?) -> Unit,
+    onInspectBackup: (Uri, String, String, String?, String?) -> Unit,
     onConfirmRestore: () -> Unit,
     onCancelRestore: () -> Unit
 ) {
-    var ownerPin by remember { mutableStateOf("") }
-    var recoveryKey by remember { mutableStateOf("") }
-    var standardPin by remember { mutableStateOf("") }
-    var includeExternalDatabases by remember { mutableStateOf(false) }
-    var selectedExternalDatabaseIds by remember { mutableStateOf(emptySet<Long>()) }
+    var ownerPin by remember { mutableStateOf(formDraft.ownerPin) }
+    var recoveryKey by remember { mutableStateOf(formDraft.recoveryKey) }
+    var standardPin by remember { mutableStateOf(formDraft.standardPin) }
+    var standardRecoveryCode by remember { mutableStateOf(formDraft.standardRecoveryCode) }
+    var includeExternalDatabases by remember { mutableStateOf(formDraft.includeExternalDatabases) }
+    var selectedExternalDatabaseIds by remember { mutableStateOf(formDraft.selectedExternalDatabaseIds) }
     var authError by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
+    fun saveDraft(
+        ownerPinValue: String = ownerPin,
+        recoveryKeyValue: String = recoveryKey,
+        standardPinValue: String = standardPin,
+        standardRecoveryCodeValue: String = standardRecoveryCode,
+        includeExternalDatabasesValue: Boolean = includeExternalDatabases,
+        selectedExternalIdsValue: Set<Long> = selectedExternalDatabaseIds
+    ) {
+        onFormDraftChange(
+            BackupFormDraft(
+                ownerPin = ownerPinValue,
+                recoveryKey = recoveryKeyValue,
+                standardPin = standardPinValue,
+                standardRecoveryCode = standardRecoveryCodeValue,
+                includeExternalDatabases = includeExternalDatabasesValue,
+                selectedExternalDatabaseIds = selectedExternalIdsValue
+            )
+        )
+    }
+    val clipboard = LocalClipboardManager.current
 
     val createBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/octet-stream")
@@ -123,7 +155,11 @@ fun BackupRestoreScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            onInspectBackup(uri, ownerPin, recoveryKey, if (isOwner) null else standardPin)
+            onInspectBackup(
+                uri, ownerPin, recoveryKey,
+                if (isOwner) null else standardPin,
+                if (isOwner) null else standardRecoveryCode
+            )
         }
     }
 
@@ -144,7 +180,10 @@ fun BackupRestoreScreen(
         return true
     }
 
+    val backupListState = rememberLazyListState()
+    Box(Modifier.fillMaxSize()) {
     LazyColumn(
+        state = backupListState,
         modifier = Modifier.fillMaxSize().testTag("backup_restore_screen"),
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -170,11 +209,11 @@ fun BackupRestoreScreen(
                         text = if (isOwner) {
                             "يمكن للمدير إنشاء نسخة مشفرة بـ AES-256-GCM أو استعادة نسخة سابقة باستخدام رمز المالك ومفتاح الاسترداد."
                         } else if (canRestoreDirectory && canRestoreSmsArchives) {
-                            "يمكن للمستخدم العادي استيراد نسخة الدليل الداخلي ونسخة أرشيف SMS باستخدام رمز حسابه العادي فقط، دون رمز المالك أو مفتاح الاسترداد. وتبقى قواعد SQLite الخارجية واستعراض الأرشيف وصلاحيات التعديل خارج نطاق حسابه."
+                            "يمكن للمستخدم العادي استيراد نسخة الدليل الداخلي ونسخة أرشيف SMS بعد التحقق من رمز حسابه العادي، وإدخال رمز الاستعادة الخاص بالنسخة عند نقلها إلى هاتف آخر. لا يحتاج إلى رمز المالك أو مفتاح استرداده، وتبقى قواعد SQLite الخارجية واستعراض الأرشيف وصلاحيات التعديل خارج نطاق حسابه."
                         } else if (canRestoreSmsArchives) {
-                            "يمكن للمستخدم العادي استيراد نسخة أرشيف SMS باستخدام رمز حسابه العادي فقط، دون رمز المالك أو مفتاح الاسترداد. ولا تمنحه هذه الصلاحية استعراض قائمة الأرشيف أو إدارته."
+                            "يمكن للمستخدم العادي استيراد نسخة أرشيف SMS بعد التحقق من رمز حسابه العادي، وإدخال رمز الاستعادة الخاص بالنسخة عند نقلها إلى هاتف آخر. لا يحتاج إلى رمز المالك أو مفتاح استرداده، ولا تمنحه هذه الصلاحية استعراض قائمة الأرشيف أو إدارته."
                         } else if (canRestoreDirectory) {
-                            "يمكن للمستخدم العادي استيراد نسخة الدليل الداخلي باستخدام رمز حسابه العادي فقط، دون رمز المالك أو مفتاح الاسترداد. ولا تشمل الصلاحية قواعد SQLite الخارجية أو تعديل بيانات الدليل."
+                            "يمكن للمستخدم العادي استيراد نسخة الدليل الداخلي بعد التحقق من رمز حسابه العادي، وإدخال رمز الاستعادة الخاص بالنسخة عند نقلها إلى هاتف آخر. لا يحتاج إلى رمز المالك أو مفتاح استرداده، ولا تشمل الصلاحية قواعد SQLite الخارجية أو تعديل بيانات الدليل."
                         } else {
                             "استيراد النسخ الاحتياطية غير متاح لهذا الحساب."
                         },
@@ -251,7 +290,12 @@ fun BackupRestoreScreen(
                         if (isOwner) {
                             OutlinedTextField(
                                 value = ownerPin,
-                                onValueChange = { if (it.all(Char::isDigit)) ownerPin = it },
+                                onValueChange = {
+                                    if (it.all(Char::isDigit)) {
+                                        ownerPin = it
+                                        saveDraft(ownerPinValue = it)
+                                    }
+                                },
                                 label = { Text("رمز المالك (4 أرقام أو أكثر)") },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
                                 visualTransformation = PasswordVisualTransformation(),
@@ -261,7 +305,10 @@ fun BackupRestoreScreen(
                             )
                             OutlinedTextField(
                                 value = recoveryKey,
-                                onValueChange = { recoveryKey = it },
+                                onValueChange = {
+                                    recoveryKey = it
+                                    saveDraft(recoveryKeyValue = it)
+                                },
                                 label = { Text("مفتاح الاسترداد") },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
@@ -270,19 +317,38 @@ fun BackupRestoreScreen(
                             )
                         } else {
                             Text(
-                                "أدخل رمز حسابك العادي. سيُستخدم للتحقق من هويتك محلياً، ولا تحتاج إلى رمز المالك أو مفتاح الاسترداد.",
+                                "أدخل رمز دخولك العادي للتحقق المحلي، ثم رمز الاستعادة الطويل المخصص لهذه النسخة. رمز الدخول وحده لا ينقل النسخة بين هاتفين.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             OutlinedTextField(
                                 value = standardPin,
-                                onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) standardPin = it },
+                                onValueChange = {
+                                    if (it.length <= 4 && it.all(Char::isDigit)) {
+                                        standardPin = it
+                                        saveDraft(standardPinValue = it)
+                                    }
+                                },
                                 label = { Text("رمز حساب المستخدم العادي") },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
                                 visualTransformation = PasswordVisualTransformation(),
                                 singleLine = true,
                                 keyboardActions = rememberKeyboardDismissActions(),
                                 modifier = Modifier.fillMaxWidth().testTag("backup_standard_pin_input")
+                            )
+                            OutlinedTextField(
+                                value = standardRecoveryCode,
+                                onValueChange = {
+                                    standardRecoveryCode = it.trim()
+                                    saveDraft(standardRecoveryCodeValue = it.trim())
+                                },
+                                label = { Text("رمز استعادة النسخة الاحتياطية") },
+                                placeholder = { Text("الرمز الطويل الذي سجّله المدير لهذه النسخة") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Done),
+                                visualTransformation = PasswordVisualTransformation(),
+                                singleLine = true,
+                                keyboardActions = rememberKeyboardDismissActions(),
+                                modifier = Modifier.fillMaxWidth().testTag("backup_standard_recovery_code_input")
                             )
                         }
                         if (isOwner) {
@@ -291,12 +357,19 @@ fun BackupRestoreScreen(
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     FilterChip(
                                         selected = !includeExternalDatabases,
-                                        onClick = { includeExternalDatabases = false; selectedExternalDatabaseIds = emptySet() },
+                                        onClick = {
+                                            includeExternalDatabases = false
+                                            selectedExternalDatabaseIds = emptySet()
+                                            saveDraft(includeExternalDatabasesValue = false, selectedExternalIdsValue = emptySet())
+                                        },
                                         label = { Text("الدليل الداخلي فقط") }
                                     )
                                     FilterChip(
                                         selected = includeExternalDatabases,
-                                        onClick = { includeExternalDatabases = true },
+                                        onClick = {
+                                            includeExternalDatabases = true
+                                            saveDraft(includeExternalDatabasesValue = true)
+                                        },
                                         label = { Text("الداخلي + قواعد خارجية") }
                                     )
                                 }
@@ -320,6 +393,7 @@ fun BackupRestoreScreen(
                                                         } else {
                                                             selectedExternalDatabaseIds - source.id
                                                         }
+                                                        saveDraft(selectedExternalIdsValue = selectedExternalDatabaseIds)
                                                     }
                                                 )
                                                 Column(modifier = Modifier.weight(1f)) {
@@ -429,6 +503,67 @@ fun BackupRestoreScreen(
             }
         }
 
+        if (isOwner && state.recoveryIndex.isNotEmpty()) {
+            item(key = "backup_recovery_index_header") {
+                Card(
+                    shape = MaterialTheme.shapes.extraLarge,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            "فهرس النسخ الاحتياطية ورموز الاستعادة",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "احتفظ برمز كل نسخة في مكان آمن منفصل عن ملفها. يلزم الرمز لنقل النسخة إلى هاتف آخر بحساب المستخدم العادي.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+            state.recoveryIndex.forEachIndexed { index, entry ->
+                item(key = "backup_recovery_index_${entry.id}") {
+                    Card(
+                        shape = MaterialTheme.shapes.large,
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                "${index + 1}. ${entry.displayName}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                (if (entry.backupType == "SMS_ARCHIVES") "أرشيف SMS" else "دليل الأرقام") +
+                                    " • " + ArabicFormatters.formatTimestamp(entry.createdAt),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                entry.recoveryCode,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            OutlinedButton(
+                                onClick = { clipboard.setText(AnnotatedString(entry.recoveryCode)) },
+                                modifier = Modifier.fillMaxWidth().testTag("copy_backup_recovery_code_${entry.id}")
+                            ) {
+                                Text("نسخ رمز الاستعادة")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if (isOwner || canRestoreDirectory || canRestoreSmsArchives) state.restorePreview?.let { preview ->
             val m = preview.manifest
             item {
@@ -494,6 +629,14 @@ fun BackupRestoreScreen(
             }
         }
     }
+    DaleelLazyListScrollbar(
+        state = backupListState,
+        modifier = Modifier.align(Alignment.CenterEnd)
+            .padding(end = 3.dp, top = 48.dp, bottom = 48.dp)
+            .width(12.dp)
+            .fillMaxHeight()
+    )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -503,6 +646,7 @@ fun SecuritySettingsScreen(
     callerStatus: CallerPermissionsStatus,
     testLookupResult: CallerLookupResult?,
     standardUserConfigured: Boolean,
+    isOwner: Boolean = true,
     onConfigureStandardUserPin: (String, String) -> Boolean,
     onRefreshCallerStatus: () -> Unit,
     onChangePin: (String, String) -> PinVerificationResult,
@@ -560,8 +704,9 @@ fun SecuritySettingsScreen(
             )
         }
 
-        // Caller ID & Official Android Permissions
-        item {
+        if (isOwner) {
+            // Caller ID & Official Android Permissions
+            item {
             Card(
                 shape = MaterialTheme.shapes.extraLarge,
                 elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
@@ -672,8 +817,11 @@ fun SecuritySettingsScreen(
             }
         }
 
-        // Live Caller Lookup Test
-        item {
+        }
+
+        if (isOwner) {
+            // Live Caller Lookup Test
+            item {
             Card(
                 shape = MaterialTheme.shapes.extraLarge,
                 elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
@@ -741,6 +889,8 @@ fun SecuritySettingsScreen(
                     }
                 }
             }
+        }
+
         }
 
         // Theme & Default Country

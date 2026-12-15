@@ -1,15 +1,19 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -66,6 +70,7 @@ import com.example.data.db.model.MultiPhoneNameSummary
 import com.example.domain.normalization.PhoneValidationStatus
 import com.example.ui.components.ArabicFormatters
 import com.example.ui.components.DaleelSectionHeader
+import com.example.ui.components.DaleelLazyListScrollbar
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.EntryEditorDialog
 
@@ -128,7 +133,10 @@ fun ManageDatabaseScreen(
                 }
             }
 
+            val databaseListState = rememberLazyListState()
+            Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
+                state = databaseListState,
                 modifier = Modifier.fillMaxSize().testTag("manage_database_list"),
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -272,6 +280,14 @@ fun ManageDatabaseScreen(
                         }
                     }
                 }
+            }
+            DaleelLazyListScrollbar(
+                state = databaseListState,
+                modifier = Modifier.align(Alignment.CenterEnd)
+                    .padding(end = 3.dp, top = 32.dp, bottom = 32.dp)
+                    .width(12.dp)
+                    .fillMaxHeight()
+            )
             }
         }
     }
@@ -418,7 +434,10 @@ fun ManageSourcesScreen(
     var unlockPassword by remember { mutableStateOf("") }
     var unlockError by remember { mutableStateOf<String?>(null) }
 
+    val sourcesListState = rememberLazyListState()
+    Box(Modifier.fillMaxSize()) {
     LazyColumn(
+        state = sourcesListState,
         modifier = Modifier.fillMaxSize().testTag("manage_sources_screen"),
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -629,6 +648,14 @@ fun ManageSourcesScreen(
             }
         }
     }
+    DaleelLazyListScrollbar(
+        state = sourcesListState,
+        modifier = Modifier.align(Alignment.CenterEnd)
+            .padding(end = 3.dp, top = 48.dp, bottom = 48.dp)
+            .width(12.dp)
+            .fillMaxHeight()
+    )
+    }
     if (unlockSource != null) {
         AlertDialog(
             onDismissRequest = { unlockSource = null },
@@ -659,7 +686,10 @@ fun InvalidNumbersScreen(    invalidEntries: List<DirectoryEntryWithDetails>,
 ) {
     var editing by remember { mutableStateOf<DirectoryEntryEntity?>(null) }
 
+    val invalidNumbersListState = rememberLazyListState()
+    Box(Modifier.fillMaxSize()) {
     LazyColumn(
+        state = invalidNumbersListState,
         modifier = Modifier.fillMaxSize().testTag("invalid_numbers_screen"),
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -703,6 +733,14 @@ fun InvalidNumbersScreen(    invalidEntries: List<DirectoryEntryWithDetails>,
             }
         }
     }
+    DaleelLazyListScrollbar(
+        state = invalidNumbersListState,
+        modifier = Modifier.align(Alignment.CenterEnd)
+            .padding(end = 3.dp, top = 48.dp, bottom = 48.dp)
+            .width(12.dp)
+            .fillMaxHeight()
+    )
+    }
 
     editing?.let { entry ->
         EntryEditorDialog(
@@ -727,6 +765,7 @@ fun ExceptionsScreen(
     onDeleteException: (Long) -> Unit
 ) {
     var showAdd by remember { mutableStateOf(false) }
+    val exceptionsListState = rememberLazyListState()
 
     Scaffold(
         floatingActionButton = {
@@ -735,7 +774,9 @@ fun ExceptionsScreen(
             }
         }
     ) { padding ->
+        Box(Modifier.fillMaxSize()) {
         LazyColumn(
+            state = exceptionsListState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
@@ -777,6 +818,14 @@ fun ExceptionsScreen(
                     }
                 }
             }
+        }
+        DaleelLazyListScrollbar(
+            state = exceptionsListState,
+            modifier = Modifier.align(Alignment.CenterEnd)
+                .padding(end = 3.dp, top = 48.dp, bottom = 48.dp)
+                .width(12.dp)
+                .fillMaxHeight()
+        )
         }
     }
 
@@ -835,6 +884,7 @@ fun CategoriesScreen(
 ) {
     var showCreate by remember { mutableStateOf(false) }
     var editingCat by remember { mutableStateOf<CategoryWithCount?>(null) }
+    val categoriesListState = rememberLazyListState()
 
     Scaffold(
         floatingActionButton = {
@@ -846,7 +896,9 @@ fun CategoriesScreen(
             }
         }
     ) { padding ->
+        Box(Modifier.fillMaxSize()) {
         LazyColumn(
+            state = categoriesListState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
@@ -888,6 +940,14 @@ fun CategoriesScreen(
                     }
                 }
             }
+        }
+        DaleelLazyListScrollbar(
+            state = categoriesListState,
+            modifier = Modifier.align(Alignment.CenterEnd)
+                .padding(end = 3.dp, top = 48.dp, bottom = 48.dp)
+                .width(12.dp)
+                .fillMaxHeight()
+        )
         }
     }
 

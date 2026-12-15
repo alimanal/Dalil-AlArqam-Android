@@ -40,7 +40,8 @@ data class SmsArchiveAssociation(
     val messageCount: Long,
     val lastMessageBody: String,
     val peerName: String?,
-    val ownerName: String? = null
+    val ownerName: String? = null,
+    val ownerPhone: String? = null
 )
 
 data class SmsMessageSearchHit(
@@ -170,12 +171,13 @@ interface SmsArchiveDao {
     """)
     suspend fun findConversations(archiveId: Long, lookupPhone: String): List<SmsConversationSummary>
 
+    /**
+     * One result per source dump file. A file may contain conversations with many
+     * peers, but the lookup phone must never produce duplicate cards for that file.
+     */
     @Query("""
         WITH matching AS (
-            SELECT archiveId, sourceFileId,
-                   CASE WHEN senderNormalized = :lookupPhone
-                        THEN receiverNormalized ELSE senderNormalized END AS peerPhone,
-                   timestampMs, body, peerNameRaw, id
+            SELECT archiveId, sourceFileId, timestampMs, body, peerNameRaw, id
             FROM sms_messages
             WHERE senderNormalized = :lookupPhone OR receiverNormalized = :lookupPhone
         )
@@ -183,26 +185,24 @@ interface SmsArchiveDao {
                a.name AS archiveName,
                m.sourceFileId AS sourceFileId,
                f.fileName AS sourceFileName,
-               m.peerPhone AS peerPhone,
+               :lookupPhone AS peerPhone,
                MAX(m.timestampMs) AS lastTimestamp,
                COUNT(*) AS messageCount,
                (SELECT latest.body FROM matching latest
                 WHERE latest.archiveId = m.archiveId
                   AND latest.sourceFileId = m.sourceFileId
-                  AND latest.peerPhone = m.peerPhone
                 ORDER BY latest.timestampMs DESC, latest.id DESC LIMIT 1) AS lastMessageBody,
                (SELECT latest.peerNameRaw FROM matching latest
                 WHERE latest.archiveId = m.archiveId
                   AND latest.sourceFileId = m.sourceFileId
-                  AND latest.peerPhone = m.peerPhone
                   AND latest.peerNameRaw IS NOT NULL AND latest.peerNameRaw != ''
                 ORDER BY latest.timestampMs DESC, latest.id DESC LIMIT 1) AS peerName,
-               a.ownerName AS ownerName
+               a.ownerName AS ownerName,
+               a.ownerPhone AS ownerPhone
         FROM matching m
         INNER JOIN sms_archives a ON a.id = m.archiveId
         INNER JOIN sms_archive_files f ON f.id = m.sourceFileId
-        WHERE m.peerPhone IS NOT NULL AND m.peerPhone != ''
-        GROUP BY m.archiveId, m.sourceFileId, m.peerPhone
+        GROUP BY m.archiveId, m.sourceFileId
         ORDER BY lastTimestamp DESC, a.name, f.fileName
     """)
     suspend fun findAssociationsAcrossArchives(lookupPhone: String): List<SmsArchiveAssociation>
@@ -247,7 +247,8 @@ interface SmsArchiveDao {
                   AND latest.peerPhone = m.peerPhone
                   AND latest.peerNameRaw IS NOT NULL AND latest.peerNameRaw != ''
                 ORDER BY latest.timestampMs DESC, latest.id DESC LIMIT 1) AS peerName,
-               COALESCE(NULLIF(a.ownerName, ''), a.name, '') AS ownerName
+               COALESCE(NULLIF(a.ownerName, ''), a.name, '') AS ownerName,
+               a.ownerPhone AS ownerPhone
         FROM matching m
         INNER JOIN sms_archives a ON a.id = m.archiveId
         INNER JOIN sms_archive_files f ON f.id = m.sourceFileId
@@ -260,15 +261,12 @@ interface SmsArchiveDao {
     @Query("""
         SELECT * FROM sms_messages
         WHERE archiveId = :archiveId AND sourceFileId = :sourceFileId
-          AND (
-              (senderNormalized = :lookupPhone AND receiverNormalized = :peerPhone)
-              OR (senderNormalized = :peerPhone AND receiverNormalized = :lookupPhone)
-          )
+          AND (senderNormalized = :lookupPhone OR receiverNormalized = :lookupPhone)
         ORDER BY timestampMs ASC, id ASC
         LIMIT :limit OFFSET :offset
     """)
     suspend fun getAssociationConversationMessages(
-        archiveId: Long, sourceFileId: Long, lookupPhone: String, peerPhone: String,
+        archiveId: Long, sourceFileId: Long, lookupPhone: String,
         limit: Int = 500, offset: Int = 0
     ): List<SmsMessageEntity>
 

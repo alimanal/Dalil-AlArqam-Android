@@ -89,7 +89,7 @@ class HomeDashboardScreenUiTests {
     }
 
     @Test
-    fun dashboardSmsArchiveShortcutIsAvailableToOrdinaryUsers() {
+    fun dashboardSmsArchiveShortcutIsHiddenFromOrdinaryUsers() {
         val destinations = mutableListOf<AppRoute>()
         composeRule.setContent {
             DaleelTheme {
@@ -104,9 +104,8 @@ class HomeDashboardScreenUiTests {
         }
 
         composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(1)
-        composeRule.onNodeWithTag("home_sms_archive").assertIsDisplayed()
-        composeRule.onNodeWithTag("home_sms_archive").performClick()
-        assertEquals(listOf(AppRoute.SmsArchives), destinations)
+        composeRule.onAllNodesWithTag("home_sms_archive").assertCountEquals(0)
+        assertEquals(emptyList<AppRoute>(), destinations)
     }
 
     @Test
@@ -158,6 +157,25 @@ class HomeDashboardScreenUiTests {
         composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(2)
         composeRule.onNodeWithText("إعداد كاشف المتصل").assertIsDisplayed()
         composeRule.onNodeWithText("فعّل دور كشف المكالمات من إعدادات الجهاز.").assertIsDisplayed()
+    }
+
+    @Test
+    fun dashboardHidesCallScreeningSetupFromOrdinaryUsers() {
+        composeRule.setContent {
+            DaleelTheme {
+                HomeDashboardScreen(
+                    stats = DatabaseStats(),
+                    callerStatus = noCallerPermissions,
+                    onNavigate = {},
+                    onManualLock = {},
+                    isOwner = false
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithText("إعداد كاشف المتصل").assertCountEquals(0)
+        composeRule.onAllNodesWithText("كاشف المتصل جاهز").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("home_sms_archive").assertCountEquals(0)
     }
 
     @Test

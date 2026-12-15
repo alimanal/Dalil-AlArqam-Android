@@ -202,7 +202,7 @@ class BackupStreamingSafetyTests {
                 input.skip("DALEELBK1".length.toLong())
                 input.read()
             }
-            assertEquals("New backups must use the dual-access V7 streaming format.", 7, version)
+            assertEquals("New backups must use portable V8 streaming format.", 8, version)
             val databaseDirectory = File(database.openHelper.writableDatabase.path).parentFile
             assertTrue(
                 "Directory export must not stage another full-size encrypted payload on local storage.",
@@ -561,13 +561,17 @@ class BackupStreamingSafetyTests {
             messages.chunked(250).forEach { smsDao.restoreMessages(it) }
 
             val directoryCountBefore = database.directoryDao().getTotalEntriesCountSync()
+            val backupRecoveryCode = "M8jK5zYv2QpR9sTd4aWc6nHf1LxB7uGe3iPo0rVq"
             val engine = BackupEngine(
                 database = database,
                 filesDir = context.filesDir,
                 deviceKeyProvider = { ByteArray(32) { 0x5A.toByte() } }
             )
             val manifest = FileOutputStream(backupFile).use { output ->
-                engine.createEncryptedSmsArchiveBackup(output, ownerPin, recoveryKey)
+                engine.createEncryptedSmsArchiveBackup(
+                    output, ownerPin, recoveryKey,
+                    backupRecoveryCode = backupRecoveryCode
+                )
             }
             assertEquals("SMS backup must be clearly typed.", "SMS_ARCHIVES", manifest.backupType)
             assertEquals(501L, manifest.smsArchivesCount)
@@ -581,14 +585,36 @@ class BackupStreamingSafetyTests {
             val ownerPreview = FileInputStream(backupFile).use { input ->
                 engine.inspectAndVerifyBackup(input, ownerPin, recoveryKey)
             }
-            assertEquals("New SMS backups must use V7.", 7, ownerPreview.manifest.formatVersion)
+            assertEquals("New SMS backups must use the portable V8 format.", 8, ownerPreview.manifest.formatVersion)
             engine.disposePreview(ownerPreview)
-            // UserAccountManager verifies the standard PIN before the app enables this
-            // installation-local wrapping key; the standard PIN is never stored in the archive.
-            val preview = FileInputStream(backupFile).use { input ->
-                engine.inspectAndVerifyBackup(input, "", "", useDeviceCredential = true)
+
+            // A second phone has a different Android Keystore key. The independent,
+            // high-entropy backup recovery code must unlock this V8 archive there.
+            val receivingEngine = BackupEngine(
+                database = database,
+                filesDir = context.filesDir,
+                deviceKeyProvider = { ByteArray(32) { 0x6B.toByte() } }
+            )
+            var rejectedWrongRecoveryCode = false
+            try {
+                FileInputStream(backupFile).use { input ->
+                    receivingEngine.inspectAndVerifyBackup(
+                        input, "", "", useDeviceCredential = true,
+                        standardRecoveryCode = "incorrect-recovery-code"
+                    )
+                }
+            } catch (_: SecurityException) {
+                rejectedWrongRecoveryCode = true
             }
-            engine.restoreVerifiedBackup(preview)
+            assertTrue("A wrong portable recovery code must be rejected.", rejectedWrongRecoveryCode)
+
+            val preview = FileInputStream(backupFile).use { input ->
+                receivingEngine.inspectAndVerifyBackup(
+                    input, "", "", useDeviceCredential = true,
+                    standardRecoveryCode = backupRecoveryCode
+                )
+            }
+            receivingEngine.restoreVerifiedBackup(preview)
             assertEquals(501L, smsDao.countArchives())
             assertEquals(501L, smsDao.countArchiveFiles())
             assertEquals(501L, smsDao.countAllMessages())
@@ -601,6 +627,239 @@ class BackupStreamingSafetyTests {
             database.close()
             backupFile.delete()
             context.deleteDatabase(databaseName)
+        }
+    }
+
+    @Test
+    fun smsNumberAssociationsReturnOneCardPerDumpAndEveryMessageInThatDump() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val databaseName = "sms-association-files-${System.nanoTime()}.db"
+        val database = Room.databaseBuilder(context, DaleelDatabase::class.java, databaseName)
+            .addCallback(DaleelDatabase.SEED_CALLBACK)
+            .build()
+        try {
+            val dao = database.smsArchiveDao()
+            dao.restoreArchives(
+                listOf(
+                    SmsArchiveEntity(
+                        id = 701L, name = "تفريغات عام 2020", ownerName = "صاحب التفريغ الأول",
+                        ownerPhone = "+967777123456", createdAt = 1L, updatedAt = 3L
+                    ),
+                    SmsArchiveEntity(
+                        id = 702L, name = "تفريغات عام 2021", ownerName = "صاحب التفريغ الثاني",
+                        ownerPhone = "+967777123456", createdAt = 2L, updatedAt = 4L
+                    )
+                )
+            )
+            dao.restoreArchiveFiles(
+                listOf(
+                    SmsArchiveFileEntity(
+                        id = 801L, archiveId = 701L, fileName = "تفريغ الهاتف الأول.xlsx",
+                        contentHash = "sms-association-file-one", importedAt = 1L
+                    ),
+                    SmsArchiveFileEntity(
+                        id = 802L, archiveId = 702L, fileName = "تفريغ الهاتف الثاني.xlsx",
+                        contentHash = "sms-association-file-two", importedAt = 2L
+                    )
+                )
+            )
+            val lookup = "+967777123456"
+            dao.restoreMessages(
+                listOf(
+                    SmsMessageEntity(
+                        id = 901L, archiveId = 701L, sourceFileId = 801L,
+                        sheetName = "SMS", rowNumber = 1L, senderRaw = lookup,
+                        receiverRaw = "+967711111111", senderNormalized = lookup,
+                        receiverNormalized = "+967711111111", body = "رسالة للطرف الأول",
+                        timestampMs = 100L, importedAt = 1L
+                    ),
+                    SmsMessageEntity(
+                        id = 902L, archiveId = 701L, sourceFileId = 801L,
+                        sheetName = "SMS", rowNumber = 2L, senderRaw = "+967722222222",
+                        receiverRaw = lookup, senderNormalized = "+967722222222",
+                        receiverNormalized = lookup, body = "رسالة من الطرف الثاني",
+                        timestampMs = 200L, importedAt = 1L
+                    ),
+                    SmsMessageEntity(
+                        id = 903L, archiveId = 701L, sourceFileId = 801L,
+                        sheetName = "SMS", rowNumber = 3L, senderRaw = lookup,
+                        receiverRaw = "+967733333333", senderNormalized = lookup,
+                        receiverNormalized = "+967733333333", body = "رسالة لطرف ثالث",
+                        timestampMs = 300L, importedAt = 1L
+                    ),
+                    SmsMessageEntity(
+                        id = 904L, archiveId = 702L, sourceFileId = 802L,
+                        sheetName = "SMS", rowNumber = 1L, senderRaw = lookup,
+                        receiverRaw = "+967744444444", senderNormalized = lookup,
+                        receiverNormalized = "+967744444444", body = "رسالة في التفريغ الثاني",
+                        timestampMs = 400L, importedAt = 2L
+                    )
+                )
+            )
+
+            val associations = dao.findAssociationsAcrossArchives(lookup)
+            assertEquals("A source dump file must yield one association row.", 2, associations.size)
+            val firstDump = associations.single { it.sourceFileId == 801L }
+            assertEquals(3L, firstDump.messageCount)
+            assertEquals("صاحب التفريغ الأول", firstDump.ownerName)
+            assertEquals("+967777123456", firstDump.ownerPhone)
+
+            val firstDumpMessages = dao.getAssociationConversationMessages(
+                archiveId = 701L, sourceFileId = 801L, lookupPhone = lookup,
+                limit = 20, offset = 0
+            )
+            assertEquals("Opening a dump must show every message containing the searched phone.", 3, firstDumpMessages.size)
+            assertEquals(
+                setOf("رسالة للطرف الأول", "رسالة من الطرف الثاني", "رسالة لطرف ثالث"),
+                firstDumpMessages.map { it.body }.toSet()
+            )
+        } finally {
+            database.close()
+            context.deleteDatabase(databaseName)
+        }
+    }
+
+    @Test
+    fun standardUserCanRestoreDirectoryBackupOnAnotherDeviceWithPortableRecoveryCode() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val sourceDatabaseName = "portable-directory-source-${System.nanoTime()}.db"
+        val targetDatabaseName = "portable-directory-target-${System.nanoTime()}.db"
+        val backupFile = File(context.cacheDir, "portable-directory-${System.nanoTime()}.daleel")
+        val sourceDatabase = Room.databaseBuilder(context, DaleelDatabase::class.java, sourceDatabaseName)
+            .addCallback(DaleelDatabase.SEED_CALLBACK)
+            .build()
+        val targetDatabase = Room.databaseBuilder(context, DaleelDatabase::class.java, targetDatabaseName)
+            .addCallback(DaleelDatabase.SEED_CALLBACK)
+            .build()
+        val ownerPin = "93817362"
+        val recoveryKey = "A1B2-C3D4-E5F6"
+        val portableCode = "x5G7rT9mQ2vN4cB6zK8pL1sD3aF5hJ7wY9uP0eR2"
+        try {
+            val sourceId = sourceDatabase.importSourceDao().insert(
+                ImportSourceEntity(
+                    fileName = "portable-directory.xlsx",
+                    fileUriHash = "portable-directory-uri",
+                    contentHash = "portable-directory-content",
+                    sourceType = "EXCEL",
+                    sheetOrTableCount = 1,
+                    totalRecordsImported = 1,
+                    validPhoneCount = 1,
+                    invalidPhoneCount = 0,
+                    nameOnlyCount = 0
+                )
+            )
+            sourceDatabase.directoryDao().insertAll(
+                listOf(
+                    DirectoryEntryEntity(
+                        sourceId = sourceId,
+                        rawName = "اسم صاحب الدليل",
+                        normalizedName = "اسم صاحب الدليل",
+                        condensedName = "اسمصاحبدليل",
+                        rawPhone = "777123456",
+                        normalizedPhone = "+967777123456",
+                        nationalDigits = "777123456",
+                        countryCode = "YE",
+                        isYemeni = true,
+                        isInternational = false,
+                        isValidPhone = true,
+                        hasPhone = true,
+                        phoneValidationReason = "VALID",
+                        sheetOrTableName = "contacts",
+                        rowNumber = 1,
+                        sourceColumnName = "phone",
+                        recordFingerprint = "portable-directory-row"
+                    )
+                )
+            )
+            sourceDatabase.internalDirectoryDao().insertImportBatch(
+                sourceId,
+                mutableListOf(
+                    InternalDirectoryImportRow(
+                        phoneKey = "+967777123456",
+                        rawPhone = "777123456",
+                        nationalDigits = "777123456",
+                        countryCode = "YE",
+                        isValid = true,
+                        rawName = "اسم صاحب الدليل",
+                        normalizedName = "اسم صاحب الدليل",
+                        condensedName = "اسمصاحبدليل",
+                        createdAt = System.currentTimeMillis()
+                    )
+                )
+            )
+
+            val sourceEngine = BackupEngine(
+                database = sourceDatabase,
+                filesDir = context.filesDir,
+                deviceKeyProvider = { ByteArray(32) { 0x31.toByte() } }
+            )
+            val manifest = FileOutputStream(backupFile).use { output ->
+                sourceEngine.createEncryptedBackup(
+                    outputStream = output,
+                    ownerPin = ownerPin,
+                    recoveryKey = recoveryKey,
+                    includeExternalSourceIds = emptySet(),
+                    backupRecoveryCode = portableCode
+                )
+            }
+            assertEquals(8, manifest.formatVersion)
+            assertEquals(1L, manifest.compactPhonesCount)
+
+            // Different local key simulates a separate Android installation.
+            val targetEngine = BackupEngine(
+                database = targetDatabase,
+                filesDir = context.filesDir,
+                deviceKeyProvider = { ByteArray(32) { 0x6D.toByte() } }
+            )
+            val preview = FileInputStream(backupFile).use { input ->
+                targetEngine.inspectAndVerifyBackup(
+                    input,
+                    ownerPin = "",
+                    recoveryKey = "",
+                    useDeviceCredential = true,
+                    standardRecoveryCode = portableCode
+                )
+            }
+            targetEngine.restoreVerifiedBackup(preview)
+
+            assertEquals(1L, targetDatabase.directoryDao().getTotalEntriesCountSync())
+            assertEquals(1L, targetDatabase.internalDirectoryDao().countPhones())
+        } finally {
+            sourceDatabase.close()
+            targetDatabase.close()
+            backupFile.delete()
+            context.deleteDatabase(sourceDatabaseName)
+            context.deleteDatabase(targetDatabaseName)
+        }
+    }
+
+    @Test
+    fun portableBackupRecoveryIndexPersistsBackupNameAndCodeInEncryptedStore() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val store = com.example.security.BackupRecoveryIndexStore(context)
+        val recoveryCode = "F7pR2mK9vQ4xB6nD8sT1aW3cH5jL0uYzG9eP2rV4"
+        val createdAt = System.currentTimeMillis()
+        val entry = store.add(
+            displayName = "دليل الأرقام - نسخة اختبار فهرس الاستعادة",
+            backupType = "DIRECTORY",
+            createdAt = createdAt,
+            recoveryCode = recoveryCode
+        )
+        try {
+            val persisted = com.example.security.BackupRecoveryIndexStore(context)
+                .list()
+                .single { it.id == entry.id }
+
+            assertEquals(entry.displayName, persisted.displayName)
+            assertEquals(entry.backupType, persisted.backupType)
+            assertEquals(entry.createdAt, persisted.createdAt)
+            assertEquals(recoveryCode, persisted.recoveryCode)
+        } finally {
+            store.remove(entry.id)
+            assertTrue(
+                "Removing one recovery-index item must not leave it available.",
+                store.list().none { it.id == entry.id }
+            )
         }
     }
 

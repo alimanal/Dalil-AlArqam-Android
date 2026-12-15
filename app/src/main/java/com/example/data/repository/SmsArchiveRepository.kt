@@ -182,7 +182,6 @@ class SmsArchiveRepository(
         archiveId: Long,
         sourceFileId: Long,
         rawLookupPhone: String,
-        rawPeerPhone: String,
         limit: Int = 500,
         offset: Int = 0
     ): List<SmsMessageEntity> {
@@ -190,13 +189,8 @@ class SmsArchiveRepository(
         require(normalizedLookup.isValid && normalizedLookup.normalizedPhone.isNotBlank()) {
             "رقم الهاتف محل البحث غير صالح."
         }
-        val lookupPhone = normalizedLookup.normalizedPhone
-        val peer = PhoneNormalizer.normalize(rawPeerPhone, "YE")
-        require(peer.isValid && peer.normalizedPhone.isNotBlank()) {
-            "تعذر التحقق من رقم جهة الاتصال في المحادثة."
-        }
         return smsDao.getAssociationConversationMessages(
-            archiveId, sourceFileId, lookupPhone, peer.normalizedPhone,
+            archiveId, sourceFileId, normalizedLookup.normalizedPhone,
             limit.coerceIn(1, 1000), offset.coerceAtLeast(0)
         )
     }

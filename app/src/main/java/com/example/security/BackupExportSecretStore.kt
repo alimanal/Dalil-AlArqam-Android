@@ -22,18 +22,24 @@ import javax.crypto.spec.GCMParameterSpec
  * only an opaque random ID; the PIN and recovery key never enter its input/output Data.
  */
 class BackupExportSecretStore(context: Context) {
-    data class Credentials(val ownerPin: String, val recoveryKey: String)
+    data class Credentials(
+        val ownerPin: String,
+        val recoveryKey: String,
+        val backupRecoveryCode: String
+    )
 
     private val root = File(context.noBackupFilesDir, "backup-export-secrets")
 
-    fun store(ownerPin: String, recoveryKey: String): String {
+    fun store(ownerPin: String, recoveryKey: String, backupRecoveryCode: String): String {
         require(ownerPin.length >= 4 && ownerPin.all(Char::isDigit)) { "رمز المالك غير صالح" }
         require(recoveryKey.isNotBlank()) { "مفتاح الاسترداد فارغ" }
+        require(backupRecoveryCode.length >= BackupRecoveryCode.MIN_LENGTH) { "رمز استعادة النسخة غير صالح" }
         check(root.exists() || root.mkdirs()) { "تعذر إنشاء مخزن بيانات النسخ الاحتياطي" }
 
         val id = UUID.randomUUID().toString()
         val pinBytes = ownerPin.toByteArray(Charsets.UTF_8)
         val recoveryBytes = recoveryKey.toByteArray(Charsets.UTF_8)
+        val backupRecoveryBytes = backupRecoveryCode.toByteArray(Charsets.UTF_8)
         val plain = ByteArrayOutputStream()
         try {
             DataOutputStream(plain).use { output ->
@@ -41,6 +47,8 @@ class BackupExportSecretStore(context: Context) {
                 output.write(pinBytes)
                 output.writeInt(recoveryBytes.size)
                 output.write(recoveryBytes)
+                output.writeInt(backupRecoveryBytes.size)
+                output.write(backupRecoveryBytes)
             }
             val plainBytes = plain.toByteArray()
             val cipher = Cipher.getInstance(TRANSFORMATION)
@@ -52,6 +60,7 @@ class BackupExportSecretStore(context: Context) {
                 plainBytes.fill(0)
                 pinBytes.fill(0)
                 recoveryBytes.fill(0)
+                backupRecoveryBytes.fill(0)
             }
 
             val temporary = File(root, "$id.part")
@@ -73,6 +82,7 @@ class BackupExportSecretStore(context: Context) {
         } finally {
             pinBytes.fill(0)
             recoveryBytes.fill(0)
+            backupRecoveryBytes.fill(0)
         }
     }
 
@@ -104,15 +114,27 @@ class BackupExportSecretStore(context: Context) {
                     require(recoveryLength in 1..MAX_CREDENTIAL_BYTES) { "حجم مفتاح الاسترداد غير صالح" }
                     val recoveryBytes = ByteArray(recoveryLength)
                     decoded.readFully(recoveryBytes)
+                    // Compatibility: a queued V7 export may still have only the first two fields.
+                    val backupRecoveryBytes = if (decoded.available() > 0) {
+                        val length = decoded.readInt()
+                        require(length in BackupRecoveryCode.MIN_LENGTH..MAX_CREDENTIAL_BYTES) {
+                            "حجم رمز استعادة النسخة غير صالح"
+                        }
+                        ByteArray(length).also(decoded::readFully)
+                    } else {
+                        ByteArray(0)
+                    }
                     require(decoded.available() == 0) { "بيانات اعتماد النسخ الاحتياطي تحتوي بيانات زائدة" }
                     return try {
                         Credentials(
                             ownerPin = String(pinBytes, Charsets.UTF_8),
-                            recoveryKey = String(recoveryBytes, Charsets.UTF_8)
+                            recoveryKey = String(recoveryBytes, Charsets.UTF_8),
+                            backupRecoveryCode = String(backupRecoveryBytes, Charsets.UTF_8)
                         )
                     } finally {
                         pinBytes.fill(0)
                         recoveryBytes.fill(0)
+                        backupRecoveryBytes.fill(0)
                     }
                 }
             } finally {

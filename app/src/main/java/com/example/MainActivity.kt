@@ -9,6 +9,7 @@ import android.content.ContextWrapper
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
@@ -32,6 +33,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Category
@@ -238,6 +240,8 @@ fun DaleelRootApp(
         val testLookupResult by mainVm.testLookupResult.collectAsStateWithLifecycle()
         val statusMsg by mainVm.statusMessage.collectAsStateWithLifecycle()
         val topBarStats by mainVm.stats.collectAsStateWithLifecycle()
+        val smsNavigationState by smsVm.state.collectAsStateWithLifecycle()
+        val backupFormDraft by backupVm.formDraft.collectAsStateWithLifecycle()
 
         var callerStatus by remember { mutableStateOf(CallCapabilitiesHelper.getStatus(context)) }
         var pendingPinAction by remember { mutableStateOf<PendingPinAction?>(null) }
@@ -281,6 +285,29 @@ fun DaleelRootApp(
             navController.navigate(route) {
                 launchSingleTop = true
             }
+        }
+
+        fun navigateBack() {
+            when {
+                currentDestination?.hasRoute<AppRoute.SmsArchives>() == true &&
+                    smsNavigationState.selectedMessageSearchHit != null ->
+                    smsVm.closeMessageSearchConversation()
+                currentDestination?.hasRoute<AppRoute.SmsArchives>() == true &&
+                    (smsNavigationState.selectedArchiveId != null ||
+                        smsNavigationState.preview != null ||
+                        !smsNavigationState.selectedCollectionName.isNullOrBlank()) ->
+                    smsVm.clearSelectedArchive()
+                currentDestination?.hasRoute<AppRoute.SmsAssociationSearch>() == true &&
+                    smsNavigationState.selectedAssociation != null ->
+                    smsVm.closeAssociationConversation()
+                else -> if (!navController.popBackStack()) navigateTo(AppRoute.Home)
+            }
+        }
+
+        BackHandler(
+            enabled = currentDestination?.hasRoute<AppRoute.Home>() != true
+        ) {
+            navigateBack()
         }
 
         val drawerSections = remember {
@@ -463,6 +490,7 @@ fun DaleelRootApp(
                                 scope.launch {
                                     drawerState.close()
                                     smsVm.clearOwnerOnlySearch()
+                                    backupVm.clearFormDraft()
                                     mainVm.logoutSession()
                                 }
                             },
@@ -512,11 +540,23 @@ fun DaleelRootApp(
                                 }
                             },
                             navigationIcon = {
-                                IconButton(
-                                    onClick = { scope.launch { drawerState.open() } },
-                                    modifier = Modifier.testTag("open_drawer_button")
-                                ) {
-                                    Icon(Icons.Filled.Menu, contentDescription = "فتح القائمة")
+                                if (currentDestination?.hasRoute<AppRoute.Home>() == true) {
+                                    IconButton(
+                                        onClick = { scope.launch { drawerState.open() } },
+                                        modifier = Modifier.testTag("open_drawer_button")
+                                    ) {
+                                        Icon(Icons.Filled.Menu, contentDescription = "فتح القائمة")
+                                    }
+                                } else {
+                                    IconButton(
+                                        onClick = { navigateBack() },
+                                        modifier = Modifier.testTag("topbar_back_button")
+                                    ) {
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.ArrowBack,
+                                            contentDescription = "رجوع"
+                                        )
+                                    }
                                 }
                             },
                             actions = {
@@ -723,9 +763,8 @@ fun DaleelRootApp(
 
                             composable<AppRoute.SmsArchives> {
                                 if (isOwner) {
-                                val smsState by smsVm.state.collectAsStateWithLifecycle()
                                 SmsArchiveScreen(
-                                    state = smsState,
+                                    state = smsNavigationState,
                                     isOwner = isOwner,
                                     onPickArchiveFolder = {
                                         if (isOwner) smsFolderPicker.launch(null)
@@ -788,7 +827,6 @@ fun DaleelRootApp(
                             }
 
                             composable<AppRoute.SmsAssociationSearch> {
-                                val smsState by smsVm.state.collectAsStateWithLifecycle()
                                 SmsAssociationSearchScreen(
                                     state = smsState,
                                     isOwner = isOwner,
@@ -989,6 +1027,8 @@ fun DaleelRootApp(
                                     canRestoreDirectory = accountManager.isAllowed(OwnerPermission.BACKUP_RESTORE_DIRECTORY),
                                     canRestoreSmsArchives = accountManager.isAllowed(OwnerPermission.BACKUP_RESTORE_SMS_ARCHIVES),
                                     externalSqliteSources = externalSqliteSources,
+                                    formDraft = backupFormDraft,
+                                    onFormDraftChange = backupVm::updateFormDraft,
                                     onVerifyPin = { mainVm.verifyPin(it) },
                                     onExportBackup = { uri, pin, rec, externalIds ->
                                         backupVm.exportEncryptedBackup(uri, pin, rec, "DIRECTORY", externalIds)
@@ -996,8 +1036,8 @@ fun DaleelRootApp(
                                     onExportSmsBackup = { uri, pin, rec ->
                                         backupVm.exportEncryptedBackup(uri, pin, rec, "SMS_ARCHIVES")
                                     },
-                                    onInspectBackup = { uri, pin, rec, standardPin ->
-                                        backupVm.inspectBackupForRestore(uri, pin, rec, standardPin)
+                                    onInspectBackup = { uri, pin, rec, standardPin, standardRecoveryCode ->
+                                        backupVm.inspectBackupForRestore(uri, pin, rec, standardPin, standardRecoveryCode)
                                     },
                                     onConfirmRestore = { backupVm.confirmRestoreBackup() },
                                     onCancelRestore = { backupVm.cancelRestorePreview() }
@@ -1010,6 +1050,7 @@ fun DaleelRootApp(
                                     callerStatus = callerStatus,
                                     testLookupResult = testLookupResult,
                                     standardUserConfigured = accountManager.isStandardUserConfigured(),
+                                    isOwner = isOwner,
                                     onConfigureStandardUserPin = { pin, confirmation ->
                                         mainVm.configureStandardUserPin(pin, confirmation)
                                     },
