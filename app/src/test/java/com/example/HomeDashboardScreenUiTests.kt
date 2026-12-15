@@ -151,12 +151,12 @@ class HomeDashboardScreenUiTests {
         }
 
         composeRule.onAllNodesWithText("أرقام بأكثر من اسم").assertCountEquals(0)
-        composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(3)
+        composeRule.onNodeWithTag("home_dashboard_list")
+            .performScrollToNode(hasText("كل الإحصائيات"))
         composeRule.onNodeWithText("كل الإحصائيات").performClick()
-        composeRule.onNodeWithTag("home_dashboard_list").performScrollToNode(hasTestTag("home_internal_number_total"))
-        composeRule.onNodeWithText("أرقام بأكثر من اسم")
-            .performScrollTo()
-            .assertIsDisplayed()
+        composeRule.onNodeWithTag("home_dashboard_list")
+            .performScrollToNode(hasText("أرقام بأكثر من اسم"))
+        composeRule.onNodeWithText("أرقام بأكثر من اسم").assertIsDisplayed()
         composeRule.onNodeWithText("أسماء بأكثر من رقم").assertIsDisplayed()
         composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(3)
         composeRule.onNodeWithText("عرض أقل").performClick()
@@ -278,7 +278,8 @@ class HomeDashboardScreenUiTests {
             }
         }
 
-        composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(3)
+        composeRule.onNodeWithTag("home_dashboard_list")
+            .performScrollToNode(hasTestTag("home_internal_number_total"))
         composeRule.onNodeWithTag("home_internal_number_total").assertIsDisplayed()
         composeRule.onNodeWithTag("home_sources_count").assertIsDisplayed()
         composeRule.onNodeWithText("إجمالي الأرقام").assertIsDisplayed()
