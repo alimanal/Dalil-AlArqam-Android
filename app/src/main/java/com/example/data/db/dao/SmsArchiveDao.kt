@@ -239,7 +239,7 @@ interface SmsArchiveDao {
                   AND latest.peerPhone = m.peerPhone
                   AND latest.peerNameRaw IS NOT NULL AND latest.peerNameRaw != ''
                 ORDER BY latest.timestampMs DESC, latest.id DESC LIMIT 1) AS peerName,
-               COALESCE(NULLIF(a.ownerName, ''), a.name, '') AS ownerName
+               COALESCE(NULLIF(a.ownerName, ''), a.name, '') AS ownerName,
                a.ownerPhone AS ownerPhone
         FROM matching m
         INNER JOIN sms_archives a ON a.id = m.archiveId
