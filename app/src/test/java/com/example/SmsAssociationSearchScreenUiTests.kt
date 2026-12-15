@@ -2,8 +2,6 @@ package com.example
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -90,9 +88,7 @@ class SmsAssociationSearchScreenUiTests {
 
         composeRule.onNodeWithText("رقم الهاتف").assertIsDisplayed()
         composeRule.onNodeWithText("صاحب التفريغ: حسين حسن").assertIsDisplayed()
-        composeRule.onNodeWithTag("sms_association_results")
-            .performScrollToNode(hasTestTag("sms_association_result_phone"))
-        composeRule.onNodeWithTag("sms_association_result_phone").assertIsDisplayed()
+        composeRule.onAllNodesWithText("+967770250520").assertCountEquals(2)
     }
 
     @Test
