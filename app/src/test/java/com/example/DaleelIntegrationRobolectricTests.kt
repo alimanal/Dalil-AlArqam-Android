@@ -100,7 +100,11 @@ class DaleelIntegrationRobolectricTests {
             .build()
         importEngine = ImportEngine(db)
         searchEngine = SearchEngine(db.directoryDao(), db.exceptionDao(), internalDirectoryDao = db.internalDirectoryDao())
-        backupEngine = BackupEngine(db, filesDir = tempFolder.newFolder("backup-files"))
+        backupEngine = BackupEngine(
+            database = db,
+            filesDir = tempFolder.newFolder("backup-files"),
+            deviceKeyProvider = { ByteArray(32) { 0x42.toByte() } }
+        )
     }
 
     @After
@@ -796,7 +800,7 @@ class DaleelIntegrationRobolectricTests {
         val outStream = ByteArrayOutputStream()
         val manifest = backupEngine.createEncryptedBackup(outStream, "654321", recKey)
         assertEquals(expectedEntryCount, manifest.entriesCount)
-        assertEquals(6, manifest.formatVersion)
+        assertEquals(7, manifest.formatVersion)
         val backupBytes = outStream.toByteArray()
         assertTrue("Encrypted backup must contain payload bytes", backupBytes.isNotEmpty())
 

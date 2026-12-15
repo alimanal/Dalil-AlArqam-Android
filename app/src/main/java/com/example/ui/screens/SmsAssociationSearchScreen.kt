@@ -194,7 +194,11 @@ private fun AssociationCard(
             Column(Modifier.weight(1f).widthIn(min = 0.dp).padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(association.peerName?.takeIf(String::isNotBlank) ?: association.peerPhone,
                     style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                Text(association.peerPhone, style = MaterialTheme.typography.labelSmall)
+                Text(
+                    association.peerPhone,
+                    modifier = Modifier.testTag("sms_association_result_phone"),
+                    style = MaterialTheme.typography.labelSmall
+                )
                 if (showArchiveContext) {
                     association.ownerName?.takeIf(String::isNotBlank)?.let { owner ->
                         Text(
