@@ -3,7 +3,8 @@ package com.example.ui.screens
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -12,6 +13,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Message
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -22,6 +24,7 @@ import com.example.data.db.dao.SmsArchiveAssociation
 import com.example.data.db.entity.SmsMessageEntity
 import com.example.ui.viewmodel.SmsArchiveUiState
 import com.example.ui.components.DaleelSectionHeader
+import com.example.ui.components.DaleelLazyListScrollbar
 import com.example.domain.normalization.PhoneNormalizer
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -37,16 +40,9 @@ fun SmsAssociationSearchScreen(
     onBack: () -> Unit,
     isOwner: Boolean = true
 ) {
-    var phone by remember { mutableStateOf(state.associationQuery) }
+    var phone by rememberSaveable { mutableStateOf(state.associationQuery) }
     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 14.dp)) {
         if (state.selectedAssociation == null) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "العودة للرئيسية")
-                }
-                Text("العودة للرئيسية", style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
             DaleelSectionHeader(
                 title = "البحث عن ارتباطات الرسائل",
                 subtitle = "أدخل رقم الهاتف؛ تُستخرج كل الرسائل التي يظهر فيها الرقم مرسلاً أو مستقبلاً عبر جميع التفريغات."
@@ -69,14 +65,32 @@ fun SmsAssociationSearchScreen(
             state.errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             state.infoMessage?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
             if (state.isSearching) LinearProgressIndicator(Modifier.fillMaxWidth())
-            LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth().testTag("sms_association_results"),
-                contentPadding = PaddingValues(vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(9.dp)
-            ) {
-                items(state.associations, key = { "${it.archiveId}:${it.sourceFileId}:${it.peerPhone}" }) { association ->
-                    AssociationCard(association, showArchiveContext = isOwner) { onOpenConversation(association) }
+            val associationListState = rememberLazyListState()
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                LazyColumn(
+                    state = associationListState,
+                    modifier = Modifier.fillMaxSize().testTag("sms_association_results"),
+                    contentPadding = PaddingValues(vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
+                    itemsIndexed(state.associations, key = { _, item -> "${item.archiveId}:${item.sourceFileId}:${item.peerPhone}" }) { index, association ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("${index + 1}.", style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                            Box(Modifier.weight(1f)) {
+                                AssociationCard(association, showArchiveContext = isOwner) { onOpenConversation(association) }
+                            }
+                        }
+                    }
                 }
+                DaleelLazyListScrollbar(
+                    associationListState,
+                    Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 1.dp)
+                )
             }
         } else {
             val association = state.selectedAssociation!!
@@ -89,9 +103,6 @@ fun SmsAssociationSearchScreen(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = onCloseConversation) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "العودة للارتباطات")
-                    }
                     Surface(
                         modifier = Modifier.size(42.dp),
                         shape = CircleShape,
@@ -148,14 +159,27 @@ fun SmsAssociationSearchScreen(
             if (state.isLoadingMoreMessages && state.messages.isEmpty()) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             }
+            val conversationListState = rememberLazyListState()
+            Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth()
+                state = conversationListState,
+                modifier = Modifier.fillMaxSize()
                     .testTag("sms_association_conversation"),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                items(state.messages, key = { it.id }) { message ->
-                    AssociationMessageBubble(message, state.normalizedLookupPhone)
+                itemsIndexed(state.messages, key = { _, message -> message.id }) { index, message ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("${index + 1}.", style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Box(Modifier.weight(1f)) {
+                            AssociationMessageBubble(message, state.normalizedLookupPhone)
+                        }
+                    }
                 }
                 if (state.hasMoreMessages || state.isLoadingMoreMessages) {
                     item {
@@ -171,6 +195,11 @@ fun SmsAssociationSearchScreen(
                         }
                     }
                 }
+            }
+            DaleelLazyListScrollbar(
+                conversationListState,
+                Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 1.dp)
+            )
             }
             state.errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }

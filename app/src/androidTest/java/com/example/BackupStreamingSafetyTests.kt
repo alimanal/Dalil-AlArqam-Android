@@ -14,6 +14,7 @@ import com.example.data.db.entity.SmsArchiveEntity
 import com.example.data.db.entity.SmsArchiveFileEntity
 import com.example.data.db.entity.SmsMessageEntity
 import com.example.security.BackupEngine
+import com.example.security.BackupExportSecretStore
 import com.example.security.BackupExportWorker
 import com.example.security.DeferredCountingOutputStream
 import kotlinx.coroutines.runBlocking
@@ -601,6 +602,113 @@ class BackupStreamingSafetyTests {
             database.close()
             backupFile.delete()
             context.deleteDatabase(databaseName)
+        }
+    }
+
+    @Test
+    fun portableRecoveryCodeRestoresV8BackupOnAnotherDeviceAndRejectsWrongCode() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val sourceName = "portable-backup-source-${System.nanoTime()}.db"
+        val targetName = "portable-backup-target-${System.nanoTime()}.db"
+        val backupFile = File(context.cacheDir, "portable-backup-${System.nanoTime()}.daleel")
+        val sourceDb = Room.databaseBuilder(context, DaleelDatabase::class.java, sourceName)
+            .addCallback(DaleelDatabase.SEED_CALLBACK).build()
+        val targetDb = Room.databaseBuilder(context, DaleelDatabase::class.java, targetName)
+            .addCallback(DaleelDatabase.SEED_CALLBACK).build()
+        val ownerPin = "93817362"
+        val ownerRecoveryKey = "A1B2-C3D4-E5F6"
+        val portableCode = BackupEngine.generateBackupRecoveryCode()
+        try {
+            assertEquals(64, portableCode.length)
+            val sourceEngine = BackupEngine(
+                database = sourceDb,
+                filesDir = context.filesDir,
+                deviceKeyProvider = { ByteArray(32) { 0x11.toByte() } }
+            )
+            val manifest = FileOutputStream(backupFile).use { output ->
+                sourceEngine.createEncryptedBackup(
+                    outputStream = output,
+                    ownerPin = ownerPin,
+                    recoveryKey = ownerRecoveryKey,
+                    backupRecoveryCode = portableCode
+                )
+            }
+            assertEquals("Portable recovery exports must use V8.", 8, manifest.formatVersion)
+            val headerVersion = FileInputStream(backupFile).use { input ->
+                input.skip("DALEELBK1".length.toLong())
+                input.read()
+            }
+            assertEquals(8, headerVersion)
+
+            val ownerPreview = FileInputStream(backupFile).use { input ->
+                sourceEngine.inspectAndVerifyBackup(input, ownerPin, ownerRecoveryKey)
+            }
+            assertEquals(8, ownerPreview.manifest.formatVersion)
+            sourceEngine.disposePreview(ownerPreview)
+
+            // This target installation deliberately has a different Android Keystore key.
+            val targetEngine = BackupEngine(
+                database = targetDb,
+                filesDir = context.filesDir,
+                deviceKeyProvider = { ByteArray(32) { 0x22.toByte() } }
+            )
+            val portablePreview = FileInputStream(backupFile).use { input ->
+                targetEngine.inspectAndVerifyBackup(
+                    inputStream = input,
+                    ownerPin = "",
+                    recoveryKey = "",
+                    backupRecoveryCode = portableCode
+                )
+            }
+            assertEquals(8, portablePreview.manifest.formatVersion)
+            targetEngine.restoreVerifiedBackup(portablePreview)
+
+            val wrongCode = portableCode.dropLast(1) + if (portableCode.last() == '0') "1" else "0"
+            val wrongCodeResult = runCatching {
+                FileInputStream(backupFile).use { input ->
+                    targetEngine.inspectAndVerifyBackup(
+                        inputStream = input,
+                        ownerPin = "",
+                        recoveryKey = "",
+                        backupRecoveryCode = wrongCode
+                    )
+                }
+            }
+            assertTrue("A wrong portable recovery code must not decrypt the backup.", wrongCodeResult.isFailure)
+        } finally {
+            sourceDb.close()
+            targetDb.close()
+            backupFile.delete()
+            context.deleteDatabase(sourceName)
+            context.deleteDatabase(targetName)
+        }
+    }
+
+    @Test
+    fun portableBackupRecoveryIndexRoundTripsAndDoesNotStoreCodesInPlainText() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val store = BackupExportSecretStore(context)
+        val code = BackupEngine.generateBackupRecoveryCode()
+        val backupName = "فهرس اختبار ${System.nanoTime()}.daleelbak"
+        val entry = store.addRecoveryIndexEntry(
+            backupName = backupName,
+            recoveryCode = code,
+            backupType = "DIRECTORY",
+            createdAt = 1_767_000_000_000L
+        )
+        try {
+            val stored = store.listRecoveryIndex().single { it.id == entry.id }
+            assertEquals(backupName, stored.backupName)
+            assertEquals(code, stored.recoveryCode)
+            assertEquals("DIRECTORY", stored.backupType)
+            val indexFile = File(context.noBackupFilesDir, "backup-recovery-index.bin")
+            val encryptedContents = indexFile.readBytes()
+            assertTrue(
+                "Recovery codes must not be written to the local index in plaintext.",
+                !String(encryptedContents, Charsets.ISO_8859_1).contains(code)
+            )
+        } finally {
+            store.deleteRecoveryIndexEntry(entry.id)
         }
     }
 

@@ -171,13 +171,18 @@ class BackupExportWorker(
                 persistProgress(lastProgressDone, lastProgressTotal, force = true)
                 if (backupType == "SMS_ARCHIVES") {
                     app.container.backupEngine.createEncryptedSmsArchiveBackup(
-                        output, credentials.ownerPin, credentials.recoveryKey, progress
+                        outputStream = output,
+                        ownerPin = credentials.ownerPin,
+                        recoveryKey = credentials.recoveryKey,
+                        onProgress = progress,
+                        backupRecoveryCode = credentials.backupRecoveryCode
                     )
                 } else {
                     app.container.backupEngine.createEncryptedBackup(
                         outputStream = output,
                         ownerPin = credentials.ownerPin,
                         recoveryKey = credentials.recoveryKey,
+                        backupRecoveryCode = credentials.backupRecoveryCode,
                         onProgress = progress,
                         onStage = stage,
                         includeExternalSourceIds = selectedExternalSourceIds
@@ -193,6 +198,18 @@ class BackupExportWorker(
                 "الحجم المحفوظ في موفر الملفات لا يطابق البيانات المكتوبة؛ أُعيدت محاولة التصدير."
             }
             currentCoroutineContext().ensureActive()
+            if (credentials.backupRecoveryCode.isNotBlank()) {
+                val backupName = credentials.backupName.ifBlank {
+                    destinationUri.lastPathSegment?.substringAfterLast('/')?.takeIf(String::isNotBlank)
+                        ?: "نسخة احتياطية"
+                }
+                secretStore.addRecoveryIndexEntry(
+                    backupName = backupName,
+                    recoveryCode = credentials.backupRecoveryCode,
+                    backupType = manifest.backupType,
+                    createdAt = manifest.createdAt
+                )
+            }
             recordDiagnosticSafely(diagnostics, "SUCCEEDED", "اكتمل إغلاق الملف والتحقق من الحجم المحفوظ", destination.bytesWritten, destination.bytesWritten)
             deleteSecret = true
             releaseDestinationPermission = true

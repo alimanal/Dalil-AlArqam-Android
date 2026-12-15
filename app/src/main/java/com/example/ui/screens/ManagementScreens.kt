@@ -1,16 +1,19 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -66,6 +69,7 @@ import com.example.data.db.model.MultiPhoneNameSummary
 import com.example.domain.normalization.PhoneValidationStatus
 import com.example.ui.components.ArabicFormatters
 import com.example.ui.components.DaleelSectionHeader
+import com.example.ui.components.DaleelLazyListScrollbar
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.EntryEditorDialog
 
@@ -128,7 +132,10 @@ fun ManageDatabaseScreen(
                 }
             }
 
+            val manageListState = rememberLazyListState()
+            Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
+                state = manageListState,
                 modifier = Modifier.fillMaxSize().testTag("manage_database_list"),
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -272,6 +279,11 @@ fun ManageDatabaseScreen(
                         }
                     }
                 }
+            }
+            DaleelLazyListScrollbar(
+                listState = manageListState,
+                modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 1.dp)
+            )
             }
         }
     }
@@ -418,7 +430,10 @@ fun ManageSourcesScreen(
     var unlockPassword by remember { mutableStateOf("") }
     var unlockError by remember { mutableStateOf<String?>(null) }
 
+    val sourcesListState = rememberLazyListState()
+    Box(Modifier.fillMaxSize()) {
     LazyColumn(
+        state = sourcesListState,
         modifier = Modifier.fillMaxSize().testTag("manage_sources_screen"),
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -629,6 +644,11 @@ fun ManageSourcesScreen(
             }
         }
     }
+    DaleelLazyListScrollbar(
+        listState = sourcesListState,
+        modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 1.dp)
+    )
+    }
     if (unlockSource != null) {
         AlertDialog(
             onDismissRequest = { unlockSource = null },
@@ -659,7 +679,10 @@ fun InvalidNumbersScreen(    invalidEntries: List<DirectoryEntryWithDetails>,
 ) {
     var editing by remember { mutableStateOf<DirectoryEntryEntity?>(null) }
 
+    val invalidListState = rememberLazyListState()
+    Box(Modifier.fillMaxSize()) {
     LazyColumn(
+        state = invalidListState,
         modifier = Modifier.fillMaxSize().testTag("invalid_numbers_screen"),
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -703,6 +726,11 @@ fun InvalidNumbersScreen(    invalidEntries: List<DirectoryEntryWithDetails>,
             }
         }
     }
+    DaleelLazyListScrollbar(
+        listState = invalidListState,
+        modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 1.dp)
+    )
+    }
 
     editing?.let { entry ->
         EntryEditorDialog(
@@ -735,11 +763,11 @@ fun ExceptionsScreen(
             }
         }
     ) { padding ->
+        val exceptionsListState = rememberLazyListState()
+        Box(Modifier.fillMaxSize().padding(padding)) {
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .testTag("exceptions_screen"),
+            state = exceptionsListState,
+            modifier = Modifier.fillMaxSize().testTag("exceptions_screen"),
             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -777,6 +805,11 @@ fun ExceptionsScreen(
                     }
                 }
             }
+        }
+        DaleelLazyListScrollbar(
+            listState = exceptionsListState,
+            modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 1.dp)
+        )
         }
     }
 
@@ -846,11 +879,11 @@ fun CategoriesScreen(
             }
         }
     ) { padding ->
+        val categoriesListState = rememberLazyListState()
+        Box(Modifier.fillMaxSize().padding(padding)) {
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .testTag("categories_screen"),
+            state = categoriesListState,
+            modifier = Modifier.fillMaxSize().testTag("categories_screen"),
             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -888,6 +921,11 @@ fun CategoriesScreen(
                     }
                 }
             }
+        }
+        DaleelLazyListScrollbar(
+            listState = categoriesListState,
+            modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 1.dp)
+        )
         }
     }
 

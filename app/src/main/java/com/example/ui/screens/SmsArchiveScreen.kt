@@ -3,8 +3,10 @@ package com.example.ui.screens
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
@@ -16,6 +18,7 @@ import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -35,6 +38,7 @@ import com.example.ui.viewmodel.SmsArchiveUiState
 import com.example.ui.viewmodel.SmsColumnRole
 import com.example.ui.viewmodel.SmsSheetMappingDraft
 import com.example.ui.components.DaleelSectionHeader
+import com.example.ui.components.DaleelLazyListScrollbar
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -70,13 +74,16 @@ fun SmsArchiveScreen(
     onPickCollectionFiles: (String) -> Unit = {},
     onSelectCollection: (String) -> Unit = {}
 ) {
-    var showCreateCollectionDialog by remember { mutableStateOf(false) }
-    var collectionName by remember { mutableStateOf("") }
-    var renameArchiveId by remember { mutableStateOf<Long?>(null) }
-    var renameArchiveName by remember { mutableStateOf("") }
+    var showCreateCollectionDialog by rememberSaveable { mutableStateOf(false) }
+    var collectionName by rememberSaveable { mutableStateOf("") }
+    var renameArchiveId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var renameArchiveName by rememberSaveable { mutableStateOf("") }
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+        val archiveListState = rememberLazyListState()
+        Box(Modifier.fillMaxSize()) {
         LazyColumn(
+            state = archiveListState,
             modifier = Modifier.fillMaxSize().testTag("sms_archive_screen"),
             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -172,9 +179,6 @@ fun SmsArchiveScreen(
                 val searchHit = state.selectedMessageSearchHit
                 item {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = onCloseMessageSearchConversation) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "العودة إلى نتائج البحث")
-                        }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(searchHit.archiveName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                             Text(
@@ -187,8 +191,16 @@ fun SmsArchiveScreen(
                     Text("المحادثة الكاملة من أرشيف الرسائل", style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 8.dp, top = 4.dp))
                 }
-                items(state.messages, key = { it.id }) { message ->
-                    SmsMessageBubble(message, searchHit.senderNormalized)
+                itemsIndexed(state.messages, key = { _, message -> message.id }) { index, message ->
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("${index + 1}.", style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Box(Modifier.weight(1f)) { SmsMessageBubble(message, searchHit.senderNormalized) }
+                    }
                 }
                 if (state.isLoadingMoreMessages) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                 if (state.hasMoreMessages && !state.isLoadingMoreMessages) item {
@@ -203,9 +215,6 @@ fun SmsArchiveScreen(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            IconButton(onClick = onBackToArchives) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "العودة إلى المسارات")
-                            }
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(state.selectedCollectionName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                                 Text(
@@ -246,16 +255,26 @@ fun SmsArchiveScreen(
                             )
                         }
                     } else {
-                        items(groupArchives, key = { it.id }) { archive ->
-                            ArchiveCard(
-                                archive, isOwner,
-                                { onSelectArchive(archive.id) },
-                                { onDeleteArchive(archive.id) },
-                                {
-                                    renameArchiveId = archive.id
-                                    renameArchiveName = archive.name
+                        itemsIndexed(groupArchives, key = { _, archive -> archive.id }) { index, archive ->
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text("${index + 1}.", style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                Box(Modifier.weight(1f)) {
+                                    ArchiveCard(
+                                        archive, isOwner,
+                                        { onSelectArchive(archive.id) },
+                                        { onDeleteArchive(archive.id) },
+                                        {
+                                            renameArchiveId = archive.id
+                                            renameArchiveName = archive.name
+                                        }
+                                    )
                                 }
-                            )
+                            }
                         }
                     }
                 } else if (isOwner && state.messageSearchQuery.trim().length >= 2) {
@@ -274,8 +293,18 @@ fun SmsArchiveScreen(
                             EmptyArchiveCard("لا توجد نتائج مطابقة", "جرّب جزءاً آخر من النص أو عبارة موجودة داخل الرسالة.")
                         }
                     }
-                    items(state.messageSearchResults, key = { it.messageId }) { hit ->
-                        SmsMessageSearchResultCard(hit) { onOpenMessageSearchConversation(hit) }
+                    itemsIndexed(state.messageSearchResults, key = { _, hit -> hit.messageId }) { index, hit ->
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("${index + 1}.", style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                            Box(Modifier.weight(1f)) {
+                                SmsMessageSearchResultCard(hit) { onOpenMessageSearchConversation(hit) }
+                            }
+                        }
                     }
                 } else {
                     item { SectionHeading("مسارات وأرشيفات SMS", "افتح المسار لإضافة تفريغات أخرى إلى المجموعة نفسها.") }
@@ -292,7 +321,14 @@ fun SmsArchiveScreen(
                             )
                         }
                     }
-                    items(namedGroups, key = { "sms_collection_${it.first}" }) { (groupName, groupArchives) ->
+                    itemsIndexed(namedGroups, key = { _, pair -> "sms_collection_${pair.first}" }) { index, (groupName, groupArchives) ->
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                        Text("${index + 1}.", style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -318,27 +354,37 @@ fun SmsArchiveScreen(
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "فتح المسار")
                             }
                         }
+                        }
                     }
                     val standaloneArchives = state.archives.filter { it.collectionName.isNullOrBlank() }
                     if (standaloneArchives.isNotEmpty()) {
                         item { SectionHeading("أرشيفات مستقلة", "هذه الأرشيفات غير مرتبطة بمسار جماعي.") }
-                        items(standaloneArchives, key = { it.id }) { archive ->
-                            ArchiveCard(
-                                archive, isOwner,
-                                { onSelectArchive(archive.id) },
-                                { onDeleteArchive(archive.id) },
-                                {
-                                    renameArchiveId = archive.id
-                                    renameArchiveName = archive.name
+                        itemsIndexed(standaloneArchives, key = { _, archive -> archive.id }) { index, archive ->
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text("${index + 1}.", style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                Box(Modifier.weight(1f)) {
+                                    ArchiveCard(
+                                        archive, isOwner,
+                                        { onSelectArchive(archive.id) },
+                                        { onDeleteArchive(archive.id) },
+                                        {
+                                            renameArchiveId = archive.id
+                                            renameArchiveName = archive.name
+                                        }
+                                    )
                                 }
-                            )
+                            }
                         }
                     }
                 }
             } else {
                 item {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = onBackToArchives) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "العودة") }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(
                                 if (state.selectedArchiveId == null) "مراجعة مسار الأرشفة"
@@ -373,10 +419,6 @@ fun SmsArchiveScreen(
                         SectionHeading("ملفات هذا الأرشيف", "يمكن إضافة ملفات أخرى لاحقاً إلى الأرشيف نفسه.")
                         if (state.files.isEmpty()) {
                             Text("لم تتم إضافة ملفات إلى هذا الأرشيف بعد.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        } else {
-                            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                                state.files.forEach { ArchiveFileRow(it) }
-                            }
                         }
                         if (isOwner && state.selectedCollectionName.isNullOrBlank()) {
                             OutlinedButton(
@@ -393,6 +435,17 @@ fun SmsArchiveScreen(
                                 Spacer(Modifier.width(8.dp))
                                 Text("إضافة مجلد بكل ملفات Excel داخله")
                             }
+                        }
+                    }
+                    itemsIndexed(state.files, key = { _, file -> file.id }) { index, file ->
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("${index + 1}.", style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Box(Modifier.weight(1f)) { ArchiveFileRow(file) }
                         }
                     }
                 }
@@ -421,6 +474,11 @@ fun SmsArchiveScreen(
 
 
             }
+        }
+        DaleelLazyListScrollbar(
+            archiveListState,
+            Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 1.dp)
+        )
         }
     }
 

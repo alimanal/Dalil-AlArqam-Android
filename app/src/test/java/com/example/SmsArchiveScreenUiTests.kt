@@ -413,6 +413,7 @@ class SmsArchiveScreenUiTests {
             .performScrollToNode(hasText("تفريغات عام 2020"))
         composeRule.onNodeWithTag("sms_archive_collection_تفريغات عام 2020").performClick()
         composeRule.onNodeWithText("حسين حسن — +967771234567").assertIsDisplayed()
+        composeRule.onNodeWithText("1.").assertExists()
         composeRule.onNodeWithTag("sms_archive_add_dump_to_collection").assertIsDisplayed()
         composeRule.onNodeWithText("إضافة تفريغ").performClick()
         assertEquals("تفريغات عام 2020", pickedCollection)

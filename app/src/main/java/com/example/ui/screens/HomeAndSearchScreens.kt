@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
@@ -56,6 +58,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
@@ -93,6 +96,7 @@ import com.example.ui.components.DaleelButtonVariant
 import com.example.ui.components.DaleelCard
 import com.example.ui.components.DaleelCardVariant
 import com.example.ui.components.DaleelSectionHeader
+import com.example.ui.components.DaleelLazyListScrollbar
 import com.example.ui.components.DaleelTextField
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.YemenOperatorLogo
@@ -245,70 +249,72 @@ fun HomeDashboardScreen(
                             Text("الوصول إلى الأرقام المرتبطة برسائل SMS", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth()
-                            .testTag("home_sms_archive")
-                            .clickable { onNavigate(AppRoute.SmsArchives) },
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
-                    ) {
-                        Icon(Icons.Filled.Sms, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(DaleelSpacing.xl))
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)) {
-                            Text("أرشيف الرسائل", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Text("استعراض المحادثات المستوردة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (isOwner) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth()
+                                .testTag("home_sms_archive")
+                                .clickable { onNavigate(AppRoute.SmsArchives) },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
+                        ) {
+                            Icon(Icons.Filled.Sms, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(DaleelSpacing.xl))
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)) {
+                                Text("أرشيف الرسائل", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                Text("استعراض المحادثات المستوردة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Icon(Icons.Filled.FolderOpen, contentDescription = "فتح الأرشيف", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Icon(Icons.Filled.FolderOpen, contentDescription = "فتح الأرشيف", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
         }
 
-        item {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = if (callerStatus.hasCallScreeningRole) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.42f) else MaterialTheme.colorScheme.surfaceVariant,
-                shape = RoundedCornerShape(DaleelCorners.xl)
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(DaleelSpacing.md),
-                    verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
-                ) {
-                Row(
+        if (isOwner) {
+            item {
+                Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
+                    color = if (callerStatus.hasCallScreeningRole) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.42f) else MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(DaleelCorners.xl)
                 ) {
-                    Icon(Icons.Filled.Phone, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(DaleelSpacing.xl))
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)) {
-                        Text(
-                            if (callerStatus.hasCallScreeningRole) "كاشف المتصل جاهز" else "إعداد كاشف المتصل",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            if (callerStatus.hasCallScreeningRole) {
-                                "التعرّف على المكالمات مفعّل • النافذة العائمة ${if (callerStatus.hasOverlayPermission) "مفعّلة" else "تحتاج إذناً"}"
-                            } else {
-                                "فعّل دور كشف المكالمات من إعدادات الجهاز."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(DaleelSpacing.md),
+                        verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
+                        ) {
+                            Icon(Icons.Filled.Phone, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(DaleelSpacing.xl))
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)) {
+                                Text(
+                                    if (callerStatus.hasCallScreeningRole) "كاشف المتصل جاهز" else "إعداد كاشف المتصل",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    if (callerStatus.hasCallScreeningRole) {
+                                        "التعرّف على المكالمات مفعّل • النافذة العائمة ${if (callerStatus.hasOverlayPermission) "مفعّلة" else "تحتاج إذناً"}"
+                                    } else {
+                                        "فعّل دور كشف المكالمات من إعدادات الجهاز."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            DaleelBadge(
+                                text = if (callerStatus.hasCallScreeningRole) "نشط" else "متوقف",
+                                variant = if (callerStatus.hasCallScreeningRole) DaleelBadgeVariant.Success else DaleelBadgeVariant.Warning
+                            )
+                        }
+                        DaleelButton(
+                            text = "إعدادات كاشف المتصل",
+                            onClick = { onNavigate(AppRoute.SecuritySettings) },
+                            variant = DaleelButtonVariant.Secondary,
+                            icon = Icons.Filled.Badge,
+                            modifier = Modifier.fillMaxWidth().padding(top = DaleelSpacing.sm)
                         )
                     }
-                    DaleelBadge(
-                        text = if (callerStatus.hasCallScreeningRole) "نشط" else "متوقف",
-                        variant = if (callerStatus.hasCallScreeningRole) DaleelBadgeVariant.Success else DaleelBadgeVariant.Warning
-                    )
-                }
-                if (isOwner) {
-                    DaleelButton(
-                        text = "إعدادات كاشف المتصل",
-                        onClick = { onNavigate(AppRoute.SecuritySettings) },
-                        variant = DaleelButtonVariant.Secondary,
-                        icon = Icons.Filled.Badge,
-                        modifier = Modifier.fillMaxWidth().padding(top = DaleelSpacing.sm)
-                    )
-                }
                 }
             }
         }
@@ -835,13 +841,16 @@ fun SearchScreen(
     onNavigate: (AppRoute) -> Unit,
     mode: SearchScreenMode
 ) {
-    var groupedMode by remember { mutableStateOf(true) }
+    var groupedMode by rememberSaveable { mutableStateOf(true) }
     val detectedNetwork = remember(query) {
         if (PhoneNormalizer.looksLikePhoneQuery(query)) {
             YemenOperatorDetector.detectPrefix(query).takeIf { it.lineType != YemenLineType.UNKNOWN }
         } else null
     }
+    val resultListState = rememberLazyListState()
+    Box(Modifier.fillMaxSize()) {
     LazyColumn(
+        state = resultListState,
         modifier = Modifier.fillMaxSize().testTag("search_screen")
             .padding(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.md),
         contentPadding = PaddingValues(bottom = DaleelSpacing.md),
@@ -1056,9 +1065,17 @@ fun SearchScreen(
                     )
                 }
             } else {
+                    var nextResultNumber = 1
                     if (response.internalDirectoryResults.isNotEmpty()) {
                         item { DaleelSectionHeader(title = "نتائج الدليل الداخلي المضغوط") }
-                        itemsIndexed(response.internalDirectoryResults, key = { index, hit -> "internal|$index|${hit.phoneKey}|${hit.rawName}" }) { _, hit ->
+                        val resultStartNumber = nextResultNumber
+                        nextResultNumber += response.internalDirectoryResults.size
+                        itemsIndexed(response.internalDirectoryResults, key = { index, hit -> "internal|$index|${hit.phoneKey}|${hit.rawName}" }) { index, hit ->
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)) {
+                                Text("${resultStartNumber + index}.", style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                Column(Modifier.weight(1f)) {
                             DaleelDataRow(
                                 title = hit.rawName.ifBlank { "بدون اسم" },
                                 subtitle = hit.rawPhone.ifBlank { "لا يوجد رقم" },
@@ -1070,12 +1087,21 @@ fun SearchScreen(
                             )
                             if (hit.sourceNames.isNotBlank()) Text("المصدر: ${hit.sourceNames}",
                                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
                         }
                     }
                     if (response.externalNameResults.isNotEmpty()) {
                         item { DaleelSectionHeader(title = "نتائج الأسماء من قواعد SQLite الخارجية") }
-                        itemsIndexed(response.externalNameResults, key = { index, match -> "name|$index|${match.sourceName}|${match.phone}|${match.name}" }) { _, match ->
+                        val resultStartNumber = nextResultNumber
+                        nextResultNumber += response.externalNameResults.size
+                        itemsIndexed(response.externalNameResults, key = { index, match -> "name|$index|${match.sourceName}|${match.phone}|${match.name}" }) { index, match ->
                             val normalized = PhoneNormalizer.normalize(match.phone)
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)) {
+                                Text("${resultStartNumber + index}.", style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                Column(Modifier.weight(1f)) {
                             DaleelDataRow(
                                 title = match.name.ifBlank { "بدون اسم" },
                                 subtitle = match.phone.ifBlank { "لا يوجد رقم" },
@@ -1084,12 +1110,21 @@ fun SearchScreen(
                             )
                             Text("المصدر: ${match.sourceName}", style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
                         }
                     }
                     if (response.externalPhoneResults.isNotEmpty()) {
                         item { DaleelSectionHeader(title = "نتائج من قواعد SQLite الخارجية") }
-                        itemsIndexed(response.externalPhoneResults, key = { index, match -> "phone|$index|${match.sourceName}|${match.phone}|${match.name}" }) { _, match ->
+                        val resultStartNumber = nextResultNumber
+                        nextResultNumber += response.externalPhoneResults.size
+                        itemsIndexed(response.externalPhoneResults, key = { index, match -> "phone|$index|${match.sourceName}|${match.phone}|${match.name}" }) { index, match ->
                             val normalized = PhoneNormalizer.normalize(match.phone)
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)) {
+                                Text("${resultStartNumber + index}.", style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                Column(Modifier.weight(1f)) {
                             DaleelDataRow(
                                 title = match.name.ifBlank { "بدون اسم" },
                                 subtitle = match.phone,
@@ -1098,14 +1133,20 @@ fun SearchScreen(
                             )
                             Text("المصدر: ${match.sourceName} • مرات الظهور: ${match.occurrences}",
                                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
                         }
                     }
                     if (groupedMode) {
-                        items(response.groupedByPhone, key = { it.normalizedPhone }) { group ->
+                        val resultStartNumber = nextResultNumber
+                        nextResultNumber += response.groupedByPhone.size
+                        itemsIndexed(response.groupedByPhone, key = { index, group -> "${index}:${group.normalizedPhone}" }) { index, group ->
                             DaleelCard(modifier = Modifier.fillMaxWidth(), onClick = {
                                 val nat = group.entries.firstOrNull()?.entry?.nationalDigits.orEmpty()
                                 onInspectPhone(group.normalizedPhone, nat)
                             }) {
+                                Text("${resultStartNumber + index}.", style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                                 DaleelDataRow(
                                     title = group.primaryName.ifBlank { "بدون اسم" },
                                     subtitle = group.displayPhone,
@@ -1125,7 +1166,8 @@ fun SearchScreen(
                             }
                         }
                     } else {
-                        items(response.individualResults, key = { it.details.entry.id }) { item ->
+                        val resultStartNumber = nextResultNumber
+                        itemsIndexed(response.individualResults, key = { index, item -> "${index}:${item.details.entry.id}" }) { index, item ->
                             val e = item.details.entry
                             DaleelCard(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1134,6 +1176,8 @@ fun SearchScreen(
                                         onInspectPhone(e.normalizedPhone, e.nationalDigits)
                                 }
                             ) {
+                                Text("${resultStartNumber + index}.", style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                                 DaleelDataRow(
                                     title = e.rawName.ifBlank { "بدون اسم" },
                                     subtitle = if (e.hasPhone) e.rawPhone else "سجل باسم فقط • لا يوجد رقم هاتف",
@@ -1146,6 +1190,11 @@ fun SearchScreen(
                     }
             }
         }
+    }
+    DaleelLazyListScrollbar(
+        listState = resultListState,
+        modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 2.dp)
+    )
     }
 }
 

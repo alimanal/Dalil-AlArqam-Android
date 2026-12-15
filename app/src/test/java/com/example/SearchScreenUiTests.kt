@@ -169,6 +169,41 @@ class SearchScreenUiTests {
 
 
     @Test
+    fun externalSearchResultsDisplaySequentialResultNumbers() {
+        val response = SearchResponse(
+            query = "اسم",
+            isPhoneQuery = false,
+            individualResults = emptyList(),
+            groupedByPhone = emptyList(),
+            elapsedMillis = 2L,
+            externalNameResults = listOf(
+                ExternalNameSearchResult(
+                    name = "اسم تجريبي",
+                    phone = "+967771234567",
+                    sourceName = "قاعدة خارجية"
+                )
+            )
+        )
+        composeRule.setContent {
+            DaleelTheme {
+                SearchScreen(
+                    query = "اسم",
+                    response = response,
+                    isSearching = false,
+                    onQueryChange = {},
+                    onInspectPhone = { _, _ -> },
+                    onNavigateToImport = null,
+                    onNavigate = {},
+                    mode = SearchScreenMode.NAME
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("1.").assertExists()
+        composeRule.onNodeWithText("اسم تجريبي").assertExists()
+    }
+
+    @Test
     fun tabsNavigateBetweenDedicatedModesAndClearThePreviousQuery() {
         val navigatedRoutes = mutableListOf<AppRoute>()
         val query = mutableStateOf("محمد")

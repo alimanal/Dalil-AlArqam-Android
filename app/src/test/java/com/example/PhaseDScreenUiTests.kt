@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performScrollToNode
 import com.example.caller.CallerPermissionsStatus
 import com.example.data.preferences.UserPreferencesState
 import com.example.security.PinVerificationResult
+import com.example.security.BackupRecoveryIndexEntry
 import com.example.ui.screens.AppInfoScreen
 import com.example.ui.screens.BackupRestoreScreen
 import com.example.ui.screens.CategoriesScreen
@@ -115,9 +116,9 @@ class PhaseDScreenUiTests {
                     state = BackupUiState(),
                     isOwner = true,
                     onVerifyPin = { PinVerificationResult.NotConfigured },
-                    onExportBackup = { _, _, _, _ -> },
-                    onExportSmsBackup = { _, _, _ -> },
-                    onInspectBackup = { _, _, _, _ -> },
+                    onExportBackup = { _, _, _, _, _, _ -> },
+                    onExportSmsBackup = { _, _, _, _, _ -> },
+                    onInspectBackup = { _, _, _, _, _ -> },
                     onConfirmRestore = {},
                     onCancelRestore = {}
                 )
@@ -142,9 +143,9 @@ class PhaseDScreenUiTests {
                     isOwner = false,
                     canRestoreDirectory = false,
                     onVerifyPin = { PinVerificationResult.NotConfigured },
-                    onExportBackup = { _, _, _, _ -> },
-                    onExportSmsBackup = { _, _, _ -> },
-                    onInspectBackup = { _, _, _, _ -> },
+                    onExportBackup = { _, _, _, _, _, _ -> },
+                    onExportSmsBackup = { _, _, _, _, _ -> },
+                    onInspectBackup = { _, _, _, _, _ -> },
                     onConfirmRestore = {},
                     onCancelRestore = {}
                 )
@@ -172,9 +173,9 @@ class PhaseDScreenUiTests {
                     isOwner = false,
                     canRestoreDirectory = true,
                     onVerifyPin = { PinVerificationResult.NotConfigured },
-                    onExportBackup = { _, _, _, _ -> },
-                    onExportSmsBackup = { _, _, _ -> },
-                    onInspectBackup = { _, _, _, _ -> },
+                    onExportBackup = { _, _, _, _, _, _ -> },
+                    onExportSmsBackup = { _, _, _, _, _ -> },
+                    onInspectBackup = { _, _, _, _, _ -> },
                     onConfirmRestore = {},
                     onCancelRestore = {}
                 )
@@ -205,9 +206,9 @@ class PhaseDScreenUiTests {
                     canRestoreDirectory = false,
                     canRestoreSmsArchives = true,
                     onVerifyPin = { PinVerificationResult.NotConfigured },
-                    onExportBackup = { _, _, _, _ -> },
-                    onExportSmsBackup = { _, _, _ -> },
-                    onInspectBackup = { _, _, _, _ -> },
+                    onExportBackup = { _, _, _, _, _, _ -> },
+                    onExportSmsBackup = { _, _, _, _, _ -> },
+                    onInspectBackup = { _, _, _, _, _ -> },
                     onConfirmRestore = {},
                     onCancelRestore = {}
                 )
@@ -237,9 +238,9 @@ class PhaseDScreenUiTests {
                         verifyCalls++
                         PinVerificationResult.Success
                     },
-                    onExportBackup = { _, _, _, _ -> },
-                    onExportSmsBackup = { _, _, _ -> },
-                    onInspectBackup = { _, _, _, _ -> },
+                    onExportBackup = { _, _, _, _, _, _ -> },
+                    onExportSmsBackup = { _, _, _, _, _ -> },
+                    onInspectBackup = { _, _, _, _, _ -> },
                     onConfirmRestore = {},
                     onCancelRestore = {}
                 )
@@ -268,9 +269,9 @@ class PhaseDScreenUiTests {
                         verifyCalls++
                         PinVerificationResult.WrongPin(remainingAttempts = 2)
                     },
-                    onExportBackup = { _, _, _, _ -> },
-                    onExportSmsBackup = { _, _, _ -> },
-                    onInspectBackup = { _, _, _, _ -> },
+                    onExportBackup = { _, _, _, _, _, _ -> },
+                    onExportSmsBackup = { _, _, _, _, _ -> },
+                    onInspectBackup = { _, _, _, _, _ -> },
                     onConfirmRestore = {},
                     onCancelRestore = {}
                 )
@@ -287,6 +288,76 @@ class PhaseDScreenUiTests {
         composeRule.onNodeWithTag("auth_error_text", useUnmergedTree = true)
             .assertExists()
         assertEquals(1, verifyCalls)
+    }
+
+    @Test
+    fun ownerCanSeePortableRecoveryIndexWithBackupNameAndCode() {
+        val code = "A1".repeat(32)
+        composeRule.setContent {
+            DaleelTheme {
+                BackupRestoreScreen(
+                    state = BackupUiState(
+                        recoveryIndex = listOf(
+                            BackupRecoveryIndexEntry(
+                                id = "00000000-0000-0000-0000-000000000001",
+                                backupName = "نسخة اختبار 2026.daleelbak",
+                                recoveryCode = code,
+                                backupType = "DIRECTORY",
+                                createdAt = 1_767_000_000_000L
+                            )
+                        )
+                    ),
+                    isOwner = true,
+                    onVerifyPin = { PinVerificationResult.NotConfigured },
+                    onExportBackup = { _, _, _, _, _, _ -> },
+                    onExportSmsBackup = { _, _, _, _, _ -> },
+                    onInspectBackup = { _, _, _, _, _ -> },
+                    onConfirmRestore = {},
+                    onCancelRestore = {}
+                )
+            }
+        }
+
+        val backupList = composeRule.onNodeWithTag("backup_restore_screen")
+        backupList.performScrollToNode(hasText("فهرس النسخ الاحتياطية ورموز الاستعادة"))
+        composeRule.onNodeWithText("نسخة اختبار 2026.daleelbak").assertIsDisplayed()
+        composeRule.onNodeWithText(code).assertIsDisplayed()
+    }
+
+    @Test
+    fun ordinaryUserCannotSeeManagerPortableRecoveryIndex() {
+        val code = "B2".repeat(32)
+        composeRule.setContent {
+            DaleelTheme {
+                BackupRestoreScreen(
+                    state = BackupUiState(
+                        recoveryIndex = listOf(
+                            BackupRecoveryIndexEntry(
+                                id = "00000000-0000-0000-0000-000000000002",
+                                backupName = "نسخة سرية للمدير.daleelbak",
+                                recoveryCode = code,
+                                backupType = "DIRECTORY",
+                                createdAt = 1_767_000_000_000L
+                            )
+                        )
+                    ),
+                    isOwner = false,
+                    canRestoreSmsArchives = true,
+                    onVerifyPin = { PinVerificationResult.NotConfigured },
+                    onExportBackup = { _, _, _, _, _, _ -> },
+                    onExportSmsBackup = { _, _, _, _, _ -> },
+                    onInspectBackup = { _, _, _, _, _ -> },
+                    onConfirmRestore = {},
+                    onCancelRestore = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("backup_restore_screen").assertIsDisplayed()
+        composeRule.onAllNodesWithText("فهرس النسخ الاحتياطية ورموز الاستعادة").assertCountEquals(0)
+        composeRule.onAllNodesWithText("نسخة سرية للمدير.daleelbak").assertCountEquals(0)
+        composeRule.onAllNodesWithText(code).assertCountEquals(0)
+        composeRule.onAllNodesWithTag("backup_portable_recovery_input").assertCountEquals(1)
     }
 
     @Test

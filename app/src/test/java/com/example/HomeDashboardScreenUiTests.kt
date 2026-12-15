@@ -89,24 +89,46 @@ class HomeDashboardScreenUiTests {
     }
 
     @Test
-    fun dashboardSmsArchiveShortcutIsAvailableToOrdinaryUsers() {
-        val destinations = mutableListOf<AppRoute>()
+    fun standardUserDashboardHidesManagerSmsArchiveAndCallerIdSettings() {
         composeRule.setContent {
             DaleelTheme {
                 HomeDashboardScreen(
                     stats = DatabaseStats(),
                     callerStatus = noCallerPermissions,
-                    onNavigate = { destinations += it },
+                    onNavigate = {},
                     onManualLock = {},
                     isOwner = false
                 )
             }
         }
 
-        composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(1)
+        val dashboard = composeRule.onNodeWithTag("home_dashboard_list")
+        dashboard.performScrollToIndex(1)
+        composeRule.onAllNodesWithTag("home_sms_archive").assertCountEquals(0)
+        composeRule.onAllNodesWithText("إعداد كاشف المتصل", substring = true).assertCountEquals(0)
+        dashboard.performScrollToNode(hasTestTag("home_sms_association_search"))
+        composeRule.onNodeWithTag("home_sms_association_search").assertIsDisplayed()
+    }
+
+    @Test
+    fun managerDashboardRetainsSmsArchiveAndCallerIdSettings() {
+        composeRule.setContent {
+            DaleelTheme {
+                HomeDashboardScreen(
+                    stats = DatabaseStats(),
+                    callerStatus = noCallerPermissions,
+                    onNavigate = {},
+                    onManualLock = {},
+                    isOwner = true
+                )
+            }
+        }
+
+        val dashboard = composeRule.onNodeWithTag("home_dashboard_list")
+        dashboard.performScrollToIndex(1)
         composeRule.onNodeWithTag("home_sms_archive").assertIsDisplayed()
-        composeRule.onNodeWithTag("home_sms_archive").performClick()
-        assertEquals(listOf(AppRoute.SmsArchives), destinations)
+        dashboard.performScrollToIndex(2)
+        composeRule.onNodeWithText("إعداد كاشف المتصل").assertIsDisplayed()
     }
 
     @Test

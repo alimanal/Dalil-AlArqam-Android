@@ -52,6 +52,7 @@ class SmsAssociationSearchScreenUiTests {
             }
         }
         composeRule.onNodeWithText("البحث عن ارتباطات الرسائل").assertIsDisplayed()
+        composeRule.onNodeWithText("1.").assertIsDisplayed()
         composeRule.onNodeWithText("تفريغات عام 2020 / رسائل محمد أحمد محسن.xlsx").assertIsDisplayed()
         composeRule.onNodeWithText("محمد أحمد محسن").assertIsDisplayed()
     }
