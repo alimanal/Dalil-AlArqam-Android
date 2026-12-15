@@ -85,7 +85,7 @@ class SmsAssociationSearchScreenUiTests {
             }
         }
 
-        composeRule.onNodeWithText("رقم الهاتف").assertIsDisplayed()
+        composeRule.onNodeWithText("رقم الهاتف أو اسم صاحب الهاتف").assertIsDisplayed()
         composeRule.onNodeWithText("صاحب التفريغ: حسين حسن").assertIsDisplayed()
         composeRule.onNodeWithText("+967770250520").assertIsDisplayed()
     }

@@ -889,45 +889,53 @@ class BackupEngine(
                 val ownerWrappedMasterKey = readWrappedMasterKey(dis, "مفتاح المالك")
                 val deviceWrappedMasterKey = readWrappedMasterKey(dis, "مفتاح الجهاز")
                 val payloadIv = ByteArray(GCM_IV_BYTES).also(dis::readFully)
-                val masterKey = try {
-                    if (useDeviceCredential) {
-                        if (userAccounts != null && userAccounts.currentRole() != AppUserRole.STANDARD) {
-                            throw SecurityException("تحقق من رمز حساب المستخدم العادي قبل استعادة النسخة.")
-                        }
-                        val localDeviceKey = deviceKeyProvider?.invoke()
-                            ?: throw SecurityException("لا يتوفر مفتاح التشفير المحلي لهذا الجهاز.")
-                        try {
-                            SecurityManager.aesGcmDecrypt(localDeviceKey, deviceWrappedMasterKey)
-                        } finally {
-                            localDeviceKey.fill(0)
-                        }
-                    } else {
-                        val ownerWrappingKey = deriveBackupOwnerWrappingKey(ownerPin, recoveryKey, salt)
-                        try {
-                            SecurityManager.aesGcmDecrypt(ownerWrappingKey, ownerWrappedMasterKey)
-                        } finally {
-                            ownerWrappingKey.fill(0)
-                        }
-                    }
-                } catch (error: Exception) {
-                    if (error is SecurityException && error.message?.contains("تحقق من رمز") == true) throw error
-                    throw SecurityException(
-                        if (useDeviceCredential) "تعذر فتح النسخة بهذا الجهاز. قد تكون من نسخة أقدم أو من تثبيت آخر."
-                        else "فشل التحقق: رمز المالك أو مفتاح الاسترداد غير صحيح، أو النسخة تالفة."
-                    )
-                }
-                require(masterKey.size == 32) { "مفتاح النسخة الاحتياطية غير صالح." }
-                val (manifestKey, payloadKey) = deriveMultiAccessContentKeys(masterKey)
-                masterKey.fill(0)
                 try {
-                    return inspectChunkedStreamingPayload(
-                        dis, manifestKey, payloadKey, payloadIv, MULTI_ACCESS_FORMAT_VERSION
-                    )
+                    val masterKey = try {
+                        if (useDeviceCredential) {
+                            if (userAccounts != null && userAccounts.currentRole() != AppUserRole.STANDARD) {
+                                throw SecurityException("تحقق من رمز حساب المستخدم العادي قبل استعادة النسخة.")
+                            }
+                            val localDeviceKey = deviceKeyProvider?.invoke()
+                                ?: throw SecurityException("لا يتوفر مفتاح التشفير المحلي لهذا الجهاز.")
+                            try {
+                                SecurityManager.aesGcmDecrypt(localDeviceKey, deviceWrappedMasterKey)
+                            } finally {
+                                localDeviceKey.fill(0)
+                            }
+                        } else {
+                            val ownerWrappingKey = deriveBackupOwnerWrappingKey(ownerPin, recoveryKey, salt)
+                            try {
+                                SecurityManager.aesGcmDecrypt(ownerWrappingKey, ownerWrappedMasterKey)
+                            } finally {
+                                ownerWrappingKey.fill(0)
+                            }
+                        }
+                    } catch (error: Exception) {
+                        if (error is SecurityException && error.message?.contains("تحقق من رمز") == true) throw error
+                        throw SecurityException(
+                            if (useDeviceCredential) "تعذر فتح النسخة بهذا الجهاز. قد تكون من نسخة أقدم أو من تثبيت آخر."
+                            else "فشل التحقق: رمز المالك أو مفتاح الاسترداد غير صحيح، أو النسخة تالفة."
+                        )
+                    }
+                    val contentKeys = try {
+                        require(masterKey.size == 32) { "مفتاح النسخة الاحتياطية غير صالح." }
+                        deriveMultiAccessContentKeys(masterKey)
+                    } finally {
+                        masterKey.fill(0)
+                    }
+                    val (manifestKey, payloadKey) = contentKeys
+                    try {
+                        return inspectChunkedStreamingPayload(
+                            dis, manifestKey, payloadKey, payloadIv, MULTI_ACCESS_FORMAT_VERSION
+                        )
+                    } finally {
+                        manifestKey.fill(0)
+                        payloadKey.fill(0)
+                    }
                 } finally {
-                    manifestKey.fill(0)
-                    payloadKey.fill(0)
                     ownerWrappedMasterKey.fill(0)
                     deviceWrappedMasterKey.fill(0)
+                    payloadIv.fill(0)
                 }
             }
             if (useDeviceCredential) {
@@ -1867,9 +1875,10 @@ class BackupEngine(
     ): MultiAccessKeyMaterial {
         val masterKey = ByteArray(32).also(rng::nextBytes)
         val ownerWrappingKey = deriveBackupOwnerWrappingKey(ownerPin, recoveryKey, salt)
-        val deviceKey = deviceKeyProvider?.invoke()
-            ?: throw IllegalStateException("مفتاح التشفير المحلي غير متاح لإنشاء النسخة متعددة الصلاحيات.")
+        var deviceKey: ByteArray? = null
         return try {
+            deviceKey = deviceKeyProvider?.invoke()
+                ?: throw IllegalStateException("مفتاح التشفير المحلي غير متاح لإنشاء النسخة متعددة الصلاحيات.")
             val (manifestKey, payloadKey) = deriveMultiAccessContentKeys(masterKey)
             MultiAccessKeyMaterial(
                 manifestKey = manifestKey,
@@ -1880,7 +1889,7 @@ class BackupEngine(
         } finally {
             masterKey.fill(0)
             ownerWrappingKey.fill(0)
-            deviceKey.fill(0)
+            deviceKey?.fill(0)
         }
     }
 
