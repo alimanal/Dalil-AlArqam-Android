@@ -325,6 +325,7 @@ class PhaseDScreenUiTests {
         backupList.performScrollToNode(hasTestTag("backup_recovery_code_00000000-0000-0000-0000-000000000001"))
         composeRule.onNodeWithTag("backup_recovery_code_00000000-0000-0000-0000-000000000001").assertIsDisplayed()
         composeRule.onNodeWithTag("backup_copy_recovery_code_00000000-0000-0000-0000-000000000001").assertIsDisplayed()
+        composeRule.onNodeWithTag("backup_copy_recovery_code_00000000-0000-0000-0000-000000000001").performClick()
     }
 
     @Test
