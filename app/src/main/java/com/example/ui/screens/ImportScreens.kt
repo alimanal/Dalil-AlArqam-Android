@@ -666,7 +666,7 @@ fun ImportDatabaseScreen(
                                 val submittedPassphrase = dbPassphrase
                                 dbPassphrase = ""
                                 onSubmitPassphrase(submittedPassphrase)
-                            }
+                            },
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text("فتح القاعدة للفحص")
