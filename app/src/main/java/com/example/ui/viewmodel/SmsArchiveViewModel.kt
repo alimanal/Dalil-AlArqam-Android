@@ -187,7 +187,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     init {
         viewModelScope.launch {
             _state.collect { current ->
-                if (clearArchiveScreenWhenIdle && !current.isImporting && !current.isInspectingFile) {
+                if (clearArchiveScreenWhenIdle && !current.isImporting && !current.isInspectingFile && current.importStage == null) {
                     clearArchiveScreenWhenIdle = false
                     clearArchiveScreenStateOnExit()
                 }
@@ -843,13 +843,16 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         val output = info.outputData
                         _state.update { state ->
                             val nextPreview = state.queuedPreviews.firstOrNull()
+                            val completedMessage = "اكتمل استيراد ${output.getString(SmsArchiveImportWorker.KEY_FILE_NAME).orEmpty()}: ${output.getLong(SmsArchiveImportWorker.KEY_IMPORTED_ROWS, 0L)} رسالة محفوظة، ${output.getLong(SmsArchiveImportWorker.KEY_EXCLUDED_ROWS, 0L)} مستبعدة، ${output.getLong(SmsArchiveImportWorker.KEY_INVALID_ROWS, 0L)} غير صالحة، ${output.getLong(SmsArchiveImportWorker.KEY_REVIEW_ROWS, 0L)} للمراجعة."
                             state.copy(
                                 isImporting = false,
                                 preview = nextPreview,
                                 queuedPreviews = state.queuedPreviews.drop(1),
                                 autoImportQueue = state.autoImportQueue && nextPreview != null,
+                                importProgressDone = if (nextPreview == null) 0L else state.importProgressDone,
+                                importProgressTotal = if (nextPreview == null) 0L else state.importProgressTotal,
                                 importStage = null,
-                                infoMessage = "اكتمل استيراد ${output.getString(SmsArchiveImportWorker.KEY_FILE_NAME).orEmpty()}: ${output.getLong(SmsArchiveImportWorker.KEY_IMPORTED_ROWS, 0L)} رسالة محفوظة، ${output.getLong(SmsArchiveImportWorker.KEY_EXCLUDED_ROWS, 0L)} مستبعدة، ${output.getLong(SmsArchiveImportWorker.KEY_INVALID_ROWS, 0L)} غير صالحة، ${output.getLong(SmsArchiveImportWorker.KEY_REVIEW_ROWS, 0L)} للمراجعة."
+                                infoMessage = completedMessage
                             )
                         }
                         if (_state.value.autoImportQueue && _state.value.preview != null) {
