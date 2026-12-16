@@ -111,12 +111,24 @@ fun BackupRestoreScreen(
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
 
+    fun clearCredentialFields() {
+        ownerPin = ""
+        recoveryKey = ""
+        standardPin = ""
+        standardRecoveryCode = ""
+        backupRecoveryCode = ""
+        pendingBackupName = ""
+        selectedExternalDatabaseIds = emptyList()
+        authError = null
+    }
+
     val createBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri ->
         if (uri != null) {
             onExportBackup(uri, ownerPin, recoveryKey, backupRecoveryCode, selectedExternalDatabaseIds.toSet(), pendingBackupName)
         }
+        clearCredentialFields()
     }
 
     val createSmsBackupLauncher = rememberLauncherForActivityResult(
@@ -125,6 +137,7 @@ fun BackupRestoreScreen(
         if (uri != null) {
             onExportSmsBackup(uri, ownerPin, recoveryKey, backupRecoveryCode, pendingBackupName)
         }
+        clearCredentialFields()
     }
 
     val openBackupLauncher = rememberLauncherForActivityResult(
@@ -137,6 +150,7 @@ fun BackupRestoreScreen(
                 if (isOwner) null else standardRecoveryCode
             )
         }
+        clearCredentialFields()
     }
 
     fun validateCredentials(requireExternalSourceSelection: Boolean = false): Boolean {
