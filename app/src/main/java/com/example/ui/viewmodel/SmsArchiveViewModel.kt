@@ -189,8 +189,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             _state.collect { current ->
                 if (clearArchiveScreenWhenIdle && !current.isImporting && !current.isInspectingFile) {
                     clearArchiveScreenWhenIdle = false
-                    clearSelectedArchive()
-                    clearOwnerOnlySearch()
+                    clearArchiveScreenStateOnExit()
                 }
             }
         }
