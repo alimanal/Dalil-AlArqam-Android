@@ -6,30 +6,26 @@ import android.content.pm.ProviderInfo
 import android.database.Cursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
-import android.test.mock.MockContentResolver
 import androidx.test.core.app.ApplicationProvider
-import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.example.security.DeferredCountingOutputStream
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.io.FileNotFoundException
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.IOException
 
 /** Exercises the same ContentResolver/ContentProvider output-stream boundary used by SAF. */
-@RunWith(AndroidJUnit4::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class BackupDocumentProviderInterruptionTests {
     @Test
     fun providerClosingPipeDuringLargeBackupWritePropagatesFailure() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val authority = "com.example.backup.interruption.test"
-        val provider = InterruptingDocumentProvider()
-        provider.attachInfo(context, ProviderInfo().apply {
-            this.authority = authority
-            exported = false
-            grantUriPermissions = true
-        })
-        val resolver = MockContentResolver(context).apply { addProvider(authority, provider) }
+        val provider = Robolectric.setupContentProvider(InterruptingDocumentProvider::class.java, authority)
+        val resolver = context.contentResolver
         val uri = Uri.parse("content://$authority/destination.daleelbak")
         val destination = DeferredCountingOutputStream {
             resolver.openOutputStream(uri, "wt") ?: throw FileNotFoundException("provider returned no output stream")

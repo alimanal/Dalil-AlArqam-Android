@@ -629,7 +629,8 @@ class BackupStreamingSafetyTests {
         val targetName = "portable-backup-target-${System.nanoTime()}.db"
         val backupFile = File(context.cacheDir, "portable-backup-${System.nanoTime()}.daleel")
         val externalBackupFile = File(context.cacheDir, "portable-external-${System.nanoTime()}.daleel")
-        val externalDatabaseFile = File(context.cacheDir, "portable-external-${System.nanoTime()}.sqlite")
+        val externalSourceDirectory = File(context.filesDir, "sqlite-sources").apply { mkdirs() }
+        val externalDatabaseFile = File(externalSourceDirectory, "portable-external-${System.nanoTime()}.sqlite")
         val standardUserFilesDir = File(context.cacheDir, "portable-standard-user-${System.nanoTime()}")
         val sourceDb = Room.databaseBuilder(context, DaleelDatabase::class.java, sourceName)
             .addCallback(DaleelDatabase.SEED_CALLBACK).build()
@@ -701,7 +702,11 @@ class BackupStreamingSafetyTests {
 
             // STANDARD users may restore the internal directory, but a portable backup
             // carrying linked external SQLite files must be rejected during inspection.
-            FileOutputStream(externalDatabaseFile).use { it.write("external-sqlite-fixture".toByteArray()) }
+            val externalFixture = SQLiteDatabase.openOrCreateDatabase(externalDatabaseFile, null)
+            externalFixture.use { database ->
+                database.execSQL("CREATE TABLE contacts (name TEXT NOT NULL, phone TEXT NOT NULL)")
+                database.execSQL("INSERT INTO contacts(name, phone) VALUES ('اختبار خارجي', '777123456')")
+            }
             val externalSourceId = sourceDb.externalSqliteSourceDao().insert(
                 ExternalSqliteSourceEntity(
                     displayName = "قاعدة خارجية للاختبار",

@@ -1,12 +1,12 @@
 package com.example
 
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import com.example.data.db.dao.SmsArchiveAssociation
@@ -265,6 +265,10 @@ class SmsAssociationSearchScreenUiTests {
         composeRule.onNodeWithTag("sms_association_search_button").performClick()
 
         assertEquals("712345678", submittedPhone)
-        phoneField.assertTextEquals("")
+        assertEquals(
+            "The submitted phone input must be cleared while its label and placeholder remain available.",
+            "",
+            phoneField.fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+        )
     }
 }

@@ -185,11 +185,15 @@ jobs:
           test -s "$jar"
           echo "Robolectric Android 15 runtime is ready."
 
-      - name: Verify androidTest disabled test is out of compilation
+      - name: Verify no Kotlin test source is disabled
+        shell: bash
         run: |
-          if find app/src/androidTest -name "*.kt.disabled" -print -quit | grep -q .; then
-            echo "Disabled test found (excluded from compilation): OK"
+          disabled_test="$(find app/src -type f -name '*.kt.disabled' -print -quit)"
+          if [ -n "$disabled_test" ]; then
+            echo "::error::Disabled Kotlin test source remains: $disabled_test"
+            exit 1
           fi
+          echo "No Kotlin test sources are disabled."
 
       - name: Verify resolved kotlinx.coroutines dependency versions
         shell: bash
@@ -268,7 +272,7 @@ jobs:
           ./gradlew --no-daemon --no-parallel --max-workers=1 --stacktrace lintDebug assembleDebug testDebugUnitTest compileDebugAndroidTestKotlin
 
       - name: Summarize unit test results
-        if: always() && steps.build.outcome == 'success'
+        if: always()
         shell: bash
         run: |
           set -euo pipefail
@@ -280,7 +284,8 @@ jobs:
 
           reports = sorted(glob.glob("app/build/test-results/testDebugUnitTest/**/*.xml", recursive=True))
           if not reports:
-              raise SystemExit("No unit-test JUnit XML reports were generated.")
+              print("No unit-test JUnit XML reports were generated; Gradle failed before producing test reports.")
+              raise SystemExit(0)
 
           totals = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
           for report in reports:
@@ -303,16 +308,16 @@ jobs:
           PY
 
       - name: Upload unit test JUnit reports
-        if: always() && steps.build.outcome == 'success'
+        if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
           name: unit-test-junit-reports
           path: app/build/test-results/testDebugUnitTest/**/*.xml
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 14
 
       - name: Summarize lintDebug findings
-        if: always() && steps.build.outcome == 'success'
+        if: always()
         shell: bash
         run: |
           set -euo pipefail

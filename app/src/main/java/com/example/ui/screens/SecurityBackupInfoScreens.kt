@@ -120,6 +120,7 @@ fun BackupRestoreScreen(
         standardRecoveryCode = ""
         backupRecoveryCode = ""
         pendingBackupName = ""
+        includeExternalDatabases = false
         selectedExternalDatabaseIds = emptyList()
         authError = null
     }
