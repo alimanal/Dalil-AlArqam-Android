@@ -9,14 +9,12 @@ pluginManagement {
         includeGroupByRegex("androidx.*")
       }
     }
-    // Use the same Maven Central mirror for Kotlin plugin markers to avoid
-    // transient Plugin Portal / Maven Central resolution failures in CI.
+    // Route all Maven Central plugin markers and transitive buildscript artifacts
+    // through the Google-hosted mirror before the rate-limited public endpoint.
+    // This must remain unrestricted: AGP/KSP plugin classpaths also need third-party
+    // groups such as com.squareup, org.ow2.asm, org.jetbrains and com.google.protobuf.
     maven {
       url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
-      content {
-        includeGroupByRegex("org\\.jetbrains\\.kotlin(\\..*)?")
-        includeGroup("com.google.devtools.ksp")
-      }
     }
     mavenCentral()
     gradlePluginPortal()
