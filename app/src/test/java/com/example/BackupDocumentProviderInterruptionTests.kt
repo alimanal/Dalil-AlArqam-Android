@@ -2,7 +2,6 @@ package com.example
 
 import android.content.ContentProvider
 import android.content.ContentValues
-import android.content.pm.ProviderInfo
 import android.database.Cursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
@@ -14,6 +13,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.FileNotFoundException
 import java.io.IOException
 
 /** Exercises the same ContentResolver/ContentProvider output-stream boundary used by SAF. */
@@ -40,7 +40,7 @@ class BackupDocumentProviderInterruptionTests {
     }
 }
 
-private class InterruptingDocumentProvider : ContentProvider() {
+class InterruptingDocumentProvider : ContentProvider() {
     @Volatile var bytesReadByConsumer: Int = 0
         private set
 
