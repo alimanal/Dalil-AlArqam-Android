@@ -130,6 +130,14 @@ class DaleelViewModel(application: Application) : AndroidViewModel(application) 
     private var searchJob: Job? = null
     private var sourceJob: Job? = null
 
+    fun clearSearchState() {
+        searchJob?.cancel()
+        searchJob = null
+        _searchQuery.value = ""
+        _searchResponse.value = null
+        _isSearching.value = false
+    }
+
     fun onSearchQueryChanged(query: String) {
         _searchQuery.value = query
         searchJob?.cancel()
