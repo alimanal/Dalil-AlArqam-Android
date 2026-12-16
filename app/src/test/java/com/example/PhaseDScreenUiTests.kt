@@ -2,6 +2,7 @@ package com.example
 
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.hasText
@@ -246,12 +247,13 @@ class PhaseDScreenUiTests {
             }
         }
 
+        val backupList = composeRule.onNodeWithTag("backup_restore_screen")
+        backupList.performScrollToNode(hasTestTag("export_backup_button"))
         composeRule.onNodeWithTag("export_backup_button").performClick()
         composeRule.waitForIdle()
-        val backupList = composeRule.onNodeWithTag("backup_restore_screen")
-        backupList.performScrollToNode(hasText("أدخل رمز المالك المستخدم عند إنشاء النسخة ومفتاح الاسترداد أولاً"))
-        composeRule.onNodeWithText("أدخل رمز المالك المستخدم عند إنشاء النسخة ومفتاح الاسترداد أولاً")
-            .assertExists()
+        backupList.performScrollToNode(hasTestTag("auth_error_text"))
+        composeRule.onNodeWithTag("auth_error_text")
+            .assertTextEquals("أدخل رمز المالك المستخدم عند إنشاء النسخة ومفتاح الاسترداد أولاً")
         assertEquals(0, verifyCalls)
     }
 
@@ -278,13 +280,14 @@ class PhaseDScreenUiTests {
 
         composeRule.onNodeWithTag("backup_pin_input").performTextInput("1234")
         composeRule.onNodeWithTag("backup_recovery_input").performTextInput("recovery-test")
-        composeRule.onNodeWithTag("export_backup_button").performClick()
-        composeRule.waitForIdle()
 
         val backupList = composeRule.onNodeWithTag("backup_restore_screen")
-        backupList.performScrollToNode(hasText("رمز المالك غير صحيح. المتبقي: 2"))
-        composeRule.onNodeWithText("رمز المالك غير صحيح. المتبقي: 2")
-            .assertExists()
+        backupList.performScrollToNode(hasTestTag("export_backup_button"))
+        composeRule.onNodeWithTag("export_backup_button").performClick()
+        composeRule.waitForIdle()
+        backupList.performScrollToNode(hasTestTag("auth_error_text"))
+        composeRule.onNodeWithTag("auth_error_text")
+            .assertTextEquals("رمز المالك غير صحيح. المتبقي: 2")
         assertEquals(1, verifyCalls)
     }
 
