@@ -711,7 +711,7 @@ class BackupStreamingSafetyTests {
                 ExternalSqliteSourceEntity(
                     displayName = "قاعدة خارجية للاختبار",
                     filePath = externalDatabaseFile.absolutePath,
-                    contentHash = "portable-external-${System.nanoTime()}",
+                    contentHash = sha256(externalDatabaseFile),
                     fileSizeBytes = externalDatabaseFile.length(),
                     tableName = "contacts",
                     nameColumn = "name",
