@@ -685,6 +685,113 @@ class BackupStreamingSafetyTests {
     }
 
     @Test
+    fun portableRecoveryCodeRestoresSmsBackupOnAnotherDevice() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val sourceName = "portable-sms-source-${System.nanoTime()}.db"
+        val targetName = "portable-sms-target-${System.nanoTime()}.db"
+        val backupFile = File(context.cacheDir, "portable-sms-backup-${System.nanoTime()}.daleel")
+        val sourceDb = Room.databaseBuilder(context, DaleelDatabase::class.java, sourceName)
+            .addCallback(DaleelDatabase.SEED_CALLBACK).build()
+        val targetDb = Room.databaseBuilder(context, DaleelDatabase::class.java, targetName)
+            .addCallback(DaleelDatabase.SEED_CALLBACK).build()
+        val ownerPin = "93817362"
+        val ownerRecoveryKey = "A1B2-C3D4-E5F6"
+        val portableCode = BackupEngine.generateBackupRecoveryCode()
+        try {
+            val sourceDao = sourceDb.smsArchiveDao()
+            val now = System.currentTimeMillis()
+            val archiveId = sourceDao.insertArchive(
+                SmsArchiveEntity(
+                    name = "نسخة SMS المحمولة",
+                    ownerName = "صاحب التفريغ",
+                    ownerPhone = "+967777000001",
+                    createdAt = now,
+                    updatedAt = now
+                )
+            )
+            val sourceFileId = sourceDao.insertArchiveFile(
+                SmsArchiveFileEntity(
+                    archiveId = archiveId,
+                    fileName = "تفريغ محمول.xlsx",
+                    contentHash = "portable-sms-${System.nanoTime()}",
+                    importedAt = now,
+                    totalRows = 1,
+                    importedRows = 1
+                )
+            )
+            val phone = "+967771234567"
+            sourceDao.insertMessages(
+                listOf(
+                    SmsMessageEntity(
+                        archiveId = archiveId,
+                        sourceFileId = sourceFileId,
+                        sheetName = "SMS",
+                        rowNumber = 1,
+                        senderRaw = phone,
+                        receiverRaw = "+967772222222",
+                        senderNormalized = phone,
+                        receiverNormalized = "+967772222222",
+                        body = "رسالة SMS قابلة للنقل",
+                        timestampMs = now,
+                        importedAt = now
+                    )
+                )
+            )
+
+            val sourceEngine = BackupEngine(
+                database = sourceDb,
+                filesDir = context.filesDir,
+                deviceKeyProvider = { ByteArray(32) { 0x31.toByte() } }
+            )
+            val manifest = FileOutputStream(backupFile).use { output ->
+                sourceEngine.createEncryptedSmsArchiveBackup(
+                    outputStream = output,
+                    ownerPin = ownerPin,
+                    recoveryKey = ownerRecoveryKey,
+                    backupRecoveryCode = portableCode
+                )
+            }
+            assertEquals("Portable SMS exports must use V8.", 8, manifest.formatVersion)
+            assertEquals("SMS_ARCHIVES", manifest.backupType)
+
+            // The target installation deliberately has a different Android Keystore key.
+            val targetEngine = BackupEngine(
+                database = targetDb,
+                filesDir = context.filesDir,
+                deviceKeyProvider = { ByteArray(32) { 0x42.toByte() } }
+            )
+            val preview = FileInputStream(backupFile).use { input ->
+                targetEngine.inspectAndVerifyBackup(
+                    inputStream = input,
+                    ownerPin = "",
+                    recoveryKey = "",
+                    backupRecoveryCode = portableCode
+                )
+            }
+            assertEquals(8, preview.manifest.formatVersion)
+            assertEquals("SMS_ARCHIVES", preview.manifest.backupType)
+            targetEngine.restoreVerifiedBackup(preview)
+
+            val targetDao = targetDb.smsArchiveDao()
+            assertEquals(1L, targetDao.countArchives())
+            assertEquals(1L, targetDao.countArchiveFiles())
+            assertEquals(1L, targetDao.countAllMessages())
+            assertEquals("رسالة SMS قابلة للنقل", targetDao.exportMessagesAfter(0L, 10).single().body)
+            assertEquals(
+                "Portable SMS restore must not replace the target phone directory.",
+                0L,
+                targetDb.directoryDao().getTotalEntriesCountSync()
+            )
+        } finally {
+            sourceDb.close()
+            targetDb.close()
+            backupFile.delete()
+            context.deleteDatabase(sourceName)
+            context.deleteDatabase(targetName)
+        }
+    }
+
+    @Test
     fun portableBackupRecoveryIndexRoundTripsAndDoesNotStoreCodesInPlainText() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val store = BackupExportSecretStore(context)
