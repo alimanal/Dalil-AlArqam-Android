@@ -1,12 +1,14 @@
 package com.example
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import com.example.data.db.dao.SmsArchiveAssociation
 import com.example.ui.screens.SmsAssociationSearchScreen
 import com.example.ui.theme.DaleelTheme
@@ -204,4 +206,27 @@ class SmsAssociationSearchScreenUiTests {
         composeRule.onNodeWithText("السعودية", substring = true).assertIsDisplayed()
     }
 
+    @Test
+    fun associationSearchClearsPhoneFieldAfterSubmittingQuery() {
+        var submittedPhone = ""
+        composeRule.setContent {
+            DaleelTheme {
+                SmsAssociationSearchScreen(
+                    state = SmsArchiveUiState(),
+                    onSearch = { submittedPhone = it },
+                    onOpenConversation = {},
+                    onCloseConversation = {},
+                    onLoadMoreMessages = {},
+                    onBack = {}
+                )
+            }
+        }
+
+        val phoneField = composeRule.onNodeWithTag("sms_association_phone_input")
+        phoneField.performTextInput("712345678")
+        composeRule.onNodeWithTag("sms_association_search_button").performClick()
+
+        assertEquals("712345678", submittedPhone)
+        phoneField.assertTextEquals("")
+    }
 }
