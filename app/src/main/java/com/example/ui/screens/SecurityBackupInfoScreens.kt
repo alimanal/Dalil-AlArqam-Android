@@ -53,10 +53,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -98,16 +99,17 @@ fun BackupRestoreScreen(
     onConfirmRestore: () -> Unit,
     onCancelRestore: () -> Unit
 ) {
-    var ownerPin by rememberSaveable { mutableStateOf("") }
-    var recoveryKey by rememberSaveable { mutableStateOf("") }
-    var standardPin by rememberSaveable { mutableStateOf("") }
-    var standardRecoveryCode by rememberSaveable { mutableStateOf("") }
-    var backupRecoveryCode by rememberSaveable { mutableStateOf("") }
-    var pendingBackupName by rememberSaveable { mutableStateOf("") }
-    var includeExternalDatabases by rememberSaveable { mutableStateOf(false) }
-    var selectedExternalDatabaseIds by rememberSaveable { mutableStateOf(emptyList<Long>()) }
-    var authError by rememberSaveable { mutableStateOf<String?>(null) }
+    var ownerPin by remember { mutableStateOf("") }
+    var recoveryKey by remember { mutableStateOf("") }
+    var standardPin by remember { mutableStateOf("") }
+    var standardRecoveryCode by remember { mutableStateOf("") }
+    var backupRecoveryCode by remember { mutableStateOf("") }
+    var pendingBackupName by remember { mutableStateOf("") }
+    var includeExternalDatabases by remember { mutableStateOf(false) }
+    var selectedExternalDatabaseIds by remember { mutableStateOf(emptyList<Long>()) }
+    var authError by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
 
     val createBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/octet-stream")
@@ -487,6 +489,12 @@ fun BackupRestoreScreen(
                                         color = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.fillMaxWidth().testTag("backup_recovery_code_${entry.id}")
                                     )
+                                }
+                                OutlinedButton(
+                                    onClick = { clipboardManager.setText(AnnotatedString(entry.recoveryCode)) },
+                                    modifier = Modifier.fillMaxWidth().testTag("backup_copy_recovery_code_${entry.id}")
+                                ) {
+                                    Text("نسخ رمز الاستعادة")
                                 }
                             }
                         }
