@@ -18,7 +18,6 @@ import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -74,10 +73,10 @@ fun SmsArchiveScreen(
     onPickCollectionFiles: (String) -> Unit = {},
     onSelectCollection: (String) -> Unit = {}
 ) {
-    var showCreateCollectionDialog by rememberSaveable { mutableStateOf(false) }
-    var collectionName by rememberSaveable { mutableStateOf("") }
-    var renameArchiveId by rememberSaveable { mutableStateOf<Long?>(null) }
-    var renameArchiveName by rememberSaveable { mutableStateOf("") }
+    var showCreateCollectionDialog by remember { mutableStateOf(false) }
+    var collectionName by remember { mutableStateOf("") }
+    var renameArchiveId by remember { mutableStateOf<Long?>(null) }
+    var renameArchiveName by remember { mutableStateOf("") }
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         val archiveListState = rememberLazyListState()
