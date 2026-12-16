@@ -181,6 +181,20 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     private var activeWorkLiveData: LiveData<WorkInfo?>? = null
     private var activeWorkObserver: Observer<WorkInfo?>? = null
     private var messageSearchJob: Job? = null
+    private var associationJob: Job? = null
+    private var clearArchiveScreenWhenIdle = false
+
+    init {
+        viewModelScope.launch {
+            _state.collect { current ->
+                if (clearArchiveScreenWhenIdle && !current.isImporting && !current.isInspectingFile) {
+                    clearArchiveScreenWhenIdle = false
+                    clearSelectedArchive()
+                    clearOwnerOnlySearch()
+                }
+            }
+        }
+    }
 
     init {
         val filterPrefs = app.getSharedPreferences(FILTER_PREFS, android.content.Context.MODE_PRIVATE)
@@ -1004,6 +1018,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun searchAssociationsAcrossArchives(value: String) {
+        associationJob?.cancel()
+        associationJob = null
         if (!userAccounts.isAllowed(OwnerPermission.SEARCH_SMS_ASSOCIATIONS)) {
             _state.update { it.copy(associationQuery = "", associations = emptyList(), selectedAssociation = null,
                 messages = emptyList(), isSearching = false, errorMessage = "لا تملك صلاحية البحث في ارتباطات أرقام SMS.") }
@@ -1021,7 +1037,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             it.copy(associationQuery = lookupPhone, isSearching = true, errorMessage = null,
                 infoMessage = null, associations = emptyList(), selectedAssociation = null, messages = emptyList())
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        associationJob = viewModelScope.launch(Dispatchers.IO) {
             runCatching { repository.findAssociationsAcrossArchives(lookupPhone) }
                 .onSuccess { found ->
                     _state.update {
@@ -1038,9 +1054,10 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
 
     fun openAssociationConversation(association: SmsArchiveAssociation) {
         if (!userAccounts.isAllowed(OwnerPermission.SEARCH_SMS_ASSOCIATIONS)) return
+        associationJob?.cancel()
         val lookup = _state.value.associationQuery
         _state.update { it.copy(selectedAssociation = association, messages = emptyList(), isLoadingMoreMessages = true) }
-        viewModelScope.launch(Dispatchers.IO) {
+        associationJob = viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 repository.getAssociationConversation(association.archiveId, association.sourceFileId,
                     lookup, limit = 1000, offset = 0)
@@ -1066,7 +1083,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         val lookup = current.associationQuery
         val offset = current.messages.size
         _state.update { it.copy(isLoadingMoreMessages = true) }
-        viewModelScope.launch(Dispatchers.IO) {
+        associationJob?.cancel()
+        associationJob = viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 repository.getAssociationConversation(
                     association.archiveId, association.sourceFileId, lookup,
@@ -1086,9 +1104,41 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun closeAssociationConversation() {
+        associationJob?.cancel()
+        associationJob = null
         _state.update { it.copy(selectedAssociation = null, selectedPeerPhone = null,
             selectedPeerNames = emptyList(), messages = emptyList(), isLoadingMoreMessages = false,
             hasMoreMessages = false) }
+    }
+
+    fun clearAssociationSearch() {
+        associationJob?.cancel()
+        associationJob = null
+        _state.update {
+            it.copy(
+                associationQuery = "",
+                associations = emptyList(),
+                selectedAssociation = null,
+                selectedPeerPhone = null,
+                selectedPeerNames = emptyList(),
+                messages = if (it.selectedAssociation != null) emptyList() else it.messages,
+                isSearching = false,
+                isLoadingMoreMessages = false,
+                hasMoreMessages = false,
+                errorMessage = null,
+                infoMessage = null
+            )
+        }
+    }
+
+    fun clearArchiveScreenStateOnExit() {
+        val current = _state.value
+        if (current.isImporting || current.isInspectingFile) {
+            clearArchiveScreenWhenIdle = true
+            return
+        }
+        clearSelectedArchive()
+        clearOwnerOnlySearch()
     }
 
     fun openConversation(peerPhone: String) {
