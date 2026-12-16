@@ -1139,6 +1139,32 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         }
         clearSelectedArchive()
         clearOwnerOnlySearch()
+        clearAssociationSearch()
+        _state.update {
+            it.copy(
+                selectedCollectionName = null,
+                selectedArchiveCollectionName = null,
+                selectedArchiveId = null,
+                selectedArchiveName = null,
+                archiveOwnerName = "",
+                archiveOwnerPhone = "",
+                associationQuery = "",
+                associations = emptyList(),
+                selectedAssociation = null,
+                selectedMessageSearchHit = null,
+                messageSearchQuery = "",
+                messageSearchResults = emptyList(),
+                searchPhone = "",
+                normalizedLookupPhone = "",
+                conversations = emptyList(),
+                conversationNames = emptyMap(),
+                messages = emptyList(),
+                selectedPeerPhone = null,
+                selectedPeerNames = emptyList(),
+                errorMessage = null,
+                infoMessage = null
+            )
+        }
     }
 
     fun openConversation(peerPhone: String) {
