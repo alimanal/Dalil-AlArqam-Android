@@ -662,7 +662,11 @@ fun ImportDatabaseScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
                         Button(
-                            onClick = { onSubmitPassphrase(dbPassphrase) },
+                            onClick = {
+                                val submittedPassphrase = dbPassphrase
+                                dbPassphrase = ""
+                                onSubmitPassphrase(submittedPassphrase)
+                            }
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text("فتح القاعدة للفحص")
@@ -758,6 +762,7 @@ fun ImportDatabaseScreen(
                         onClick = {
                             val rememberForBackground = rememberExternalPassphrase
                             rememberExternalPassphrase = false
+                            dbPassphrase = ""
                             onRegisterExternalSource(rememberForBackground)
                         },
                         modifier = Modifier.fillMaxWidth()
