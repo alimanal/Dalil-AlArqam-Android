@@ -3,10 +3,13 @@ import com.example.ui.components.rememberKeyboardDismissActions
 import androidx.compose.ui.text.input.ImeAction
 
 import android.net.Uri
+import android.content.ClipboardManager
+import android.content.ClipData
 import androidx.core.net.toUri
 import android.Manifest
 import android.text.format.Formatter
 import android.content.Intent
+import android.content.Context
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -53,8 +56,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -109,7 +110,7 @@ fun BackupRestoreScreen(
     var selectedExternalDatabaseIds by remember { mutableStateOf(emptyList<Long>()) }
     var authError by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
-    val clipboardManager = LocalClipboardManager.current
+    val clipboardManager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
 
     fun clearCredentialFields() {
         ownerPin = ""
@@ -505,7 +506,7 @@ fun BackupRestoreScreen(
                                     )
                                 }
                                 OutlinedButton(
-                                    onClick = { clipboardManager.setText(AnnotatedString(entry.recoveryCode)) },
+                                    onClick = { clipboardManager.setPrimaryClip(ClipData.newPlainText("رمز استعادة النسخة", entry.recoveryCode)) },
                                     modifier = Modifier.fillMaxWidth().testTag("backup_copy_recovery_code_${entry.id}")
                                 ) {
                                     Text("نسخ رمز الاستعادة")
