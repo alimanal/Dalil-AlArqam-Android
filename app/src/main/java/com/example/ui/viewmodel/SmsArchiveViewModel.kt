@@ -1246,8 +1246,15 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 archiveOwnerPhone = "",
                 preview = null,
                 queuedPreviews = emptyList(),
+                autoImportQueue = false,
                 isInspectingFile = false,
                 isImporting = false,
+                importProgressDone = 0L,
+                importProgressTotal = 0L,
+                importStage = null,
+                isSearching = false,
+                isLoadingMoreMessages = false,
+                hasMoreMessages = false,
                 files = emptyList(),
                 conversations = emptyList(),
                 conversationNames = emptyMap(),
@@ -1256,7 +1263,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 selectedPeerNames = emptyList(),
                 searchPhone = "",
                 normalizedLookupPhone = "",
-                errorMessage = null
+                errorMessage = null,
+                infoMessage = null
             )
         }
     }
