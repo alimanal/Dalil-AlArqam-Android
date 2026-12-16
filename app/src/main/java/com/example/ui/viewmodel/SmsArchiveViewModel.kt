@@ -520,6 +520,12 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         }
                     )
                 }
+                // A route exit during inspection must discard staged previews; no worker
+                // owns them yet, even when the inspected batch was marked for auto-queue.
+                if (clearArchiveScreenWhenIdle) {
+                    clearArchiveScreenWhenIdle = false
+                    clearArchiveScreenStateOnExit()
+                }
             } catch (error: Exception) {
                 withContext(Dispatchers.IO) {
                     stagedPreviews.forEach { preview -> runCatching { File(preview.stagedFilePath).delete() } }
@@ -694,7 +700,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         val preview = current.preview
         val collectionName = preview?.collectionName?.trim()?.takeIf(String::isNotBlank)
         if (preview == null || (selectedArchiveId == null && collectionName == null)) {
-            _state.update { it.copy(errorMessage = "اختر أرشيفاً أو أنشئ مساراً جديداً، ثم حدد ملف Excel.") }
+            _state.update { it.copy(isImporting = false, importStage = null,
+                autoImportQueue = it.autoImportQueue && !clearArchiveScreenWhenIdle,
+                errorMessage = "اختر أرشيفاً أو أنشئ مساراً جديداً، ثم حدد ملف Excel.") }
             return
         }
         val included = preview.sheets.filter { it.include }
@@ -703,17 +711,23 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         if (existingOwnerNormalized?.isValid == true && ownerNormalized.isValid &&
             existingOwnerNormalized.normalizedPhone != ownerNormalized.normalizedPhone
         ) {
-            _state.update { it.copy(errorMessage = "رقم صاحب الهاتف في هذا الملف يختلف عن رقم الأرشيف الحالي؛ لن نخلط تفريغ هاتف آخر في الأرشيف نفسه.") }
+            _state.update { it.copy(isImporting = false, importStage = null,
+                autoImportQueue = it.autoImportQueue && !clearArchiveScreenWhenIdle,
+                errorMessage = "رقم صاحب الهاتف في هذا الملف يختلف عن رقم الأرشيف الحالي؛ لن نخلط تفريغ هاتف آخر في الأرشيف نفسه.") }
             return
         }
         if (!preview.ownerPhone.isNullOrBlank() && !ownerNormalized.isValid) {
             _state.update {
-                it.copy(errorMessage = "رقم صاحب الهاتف غير صالح. صححه أو امسحه للمتابعة بالاسم فقط دون إنشاء رقم افتراضي.")
+                it.copy(isImporting = false, importStage = null,
+                    autoImportQueue = it.autoImportQueue && !clearArchiveScreenWhenIdle,
+                    errorMessage = "رقم صاحب الهاتف غير صالح. صححه أو امسحه للمتابعة بالاسم فقط دون إنشاء رقم افتراضي.")
             }
             return
         }
         if (included.isEmpty() || included.any { !it.isComplete }) {
-            _state.update { it.copy(errorMessage = "أكمل تعيين المرسل والمستقبل ونص الرسالة والتاريخ لكل ورقة محددة.") }
+            _state.update { it.copy(isImporting = false, importStage = null,
+                autoImportQueue = it.autoImportQueue && !clearArchiveScreenWhenIdle,
+                errorMessage = "أكمل تعيين المرسل والمستقبل ونص الرسالة والتاريخ لكل ورقة محددة.") }
             return
         }
 
@@ -817,7 +831,14 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 withContext(Dispatchers.Main.immediate) { observeWork(request.id) }
             } catch (error: Exception) {
-                _state.update { it.copy(errorMessage = error.message ?: "تعذر جدولة استيراد الرسائل.") }
+                _state.update {
+                    it.copy(
+                        isImporting = false,
+                        importStage = null,
+                        autoImportQueue = it.autoImportQueue && !clearArchiveScreenWhenIdle,
+                        errorMessage = error.message ?: "تعذر جدولة استيراد الرسائل."
+                    )
+                }
             }
         }
     }
