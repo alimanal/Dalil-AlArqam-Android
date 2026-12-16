@@ -71,9 +71,24 @@ class DesignSystemAccessibilityTests {
     fun activeBrandPaletteMatchesApprovedTealGoldIdentity() {
         assertTrue(DaleelV2PrimaryLight == Color(0xFF0E6B5E))
         assertTrue(DaleelV2AccentLight == Color(0xFFC9A227))
-        assertTrue(DaleelV2BackgroundLight == Color(0xFFF7F9F8))
+        assertTrue(DaleelV2BackgroundLight == Color(0xFFF5F7FA))
         assertTrue(DaleelV2SurfaceLight == Color.White)
         assertTrue(DaleelCorners.large.value == 16f)
+    }
+
+    @Test
+    fun surfaceContainerLevelsMatchLightAndDarkBrandFoundations() {
+        assertTrue(DaleelV2BackgroundDark == Color(0xFF0B141D))
+        assertTrue(DaleelV2SurfaceContainerLowestLight == Color(0xFFFFFFFF))
+        assertTrue(DaleelV2SurfaceContainerLowLight == Color(0xFFFAFBFD))
+        assertTrue(DaleelV2SurfaceContainerLight == Color(0xFFF5F7FA))
+        assertTrue(DaleelV2SurfaceContainerHighLight == Color(0xFFEEF2F6))
+        assertTrue(DaleelV2SurfaceContainerHighestLight == Color(0xFFE5EBF1))
+        assertTrue(DaleelV2SurfaceContainerLowestDark == Color(0xFF0B141D))
+        assertTrue(DaleelV2SurfaceContainerLowDark == Color(0xFF101C27))
+        assertTrue(DaleelV2SurfaceContainerDark == Color(0xFF15232F))
+        assertTrue(DaleelV2SurfaceContainerHighDark == Color(0xFF1C2D3A))
+        assertTrue(DaleelV2SurfaceContainerHighestDark == Color(0xFF253744))
     }
 
     @Test
