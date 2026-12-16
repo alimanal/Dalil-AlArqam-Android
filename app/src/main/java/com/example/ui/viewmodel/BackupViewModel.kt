@@ -25,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.work.BackoffPolicy
@@ -61,8 +62,12 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
     private var activeExportWorkId: UUID? = null
     private var exportWorkLiveData: LiveData<WorkInfo?>? = null
     private var exportWorkObserver: Observer<WorkInfo?>? = null
+    private var clearBackupScreenWhenIdle = false
 
     init {
+        viewModelScope.launch {
+            _uiState.collect { clearBackupScreenIfIdle() }
+        }
         viewModelScope.launch(Dispatchers.IO) {
             val savedIndex = if (userAccounts.currentRole() == AppUserRole.OWNER) {
                 runCatching { secretStore.listRecoveryIndex() }.getOrDefault(emptyList())
@@ -86,6 +91,27 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
         }
+    }
+
+    fun clearScreenStateOnExit() {
+        clearBackupScreenWhenIdle = true
+        clearBackupScreenIfIdle()
+    }
+
+    private fun clearBackupScreenIfIdle() {
+        if (!clearBackupScreenWhenIdle || _uiState.value.isWorking) return
+        clearBackupScreenWhenIdle = false
+        val current = _uiState.value
+        backupEngine.disposePreview(current.restorePreview)
+        _uiState.value = current.copy(
+            lastExportedManifest = null,
+            restorePreview = null,
+            message = null,
+            error = null,
+            exportProgressDone = 0L,
+            exportProgressTotal = 0L,
+            exportStage = null
+        )
     }
 
     private fun clearExportObservation() {
