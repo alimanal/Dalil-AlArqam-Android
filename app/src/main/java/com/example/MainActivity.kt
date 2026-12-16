@@ -295,6 +295,9 @@ fun DaleelRootApp(
             when {
                 currentDestination?.hasRoute<AppRoute.SmsArchives>() == true -> {
                     when {
+                        smsNavigationState.isImporting || smsNavigationState.isInspectingFile -> {
+                            if (!navController.popBackStack()) navigateTo(AppRoute.Home)
+                        }
                         smsNavigationState.selectedPeerPhone != null -> smsVm.closeConversation()
                         smsNavigationState.selectedMessageSearchHit != null -> smsVm.closeMessageSearchConversation()
                         smsNavigationState.selectedArchiveId != null || smsNavigationState.preview != null ->
