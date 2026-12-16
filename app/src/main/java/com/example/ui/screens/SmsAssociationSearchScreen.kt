@@ -13,7 +13,6 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Message
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -40,7 +39,7 @@ fun SmsAssociationSearchScreen(
     onBack: () -> Unit,
     isOwner: Boolean = true
 ) {
-    var phone by rememberSaveable { mutableStateOf(state.associationQuery) }
+    var phone by remember { mutableStateOf(state.associationQuery) }
     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 14.dp)) {
         if (state.selectedAssociation == null) {
             DaleelSectionHeader(
@@ -58,7 +57,11 @@ fun SmsAssociationSearchScreen(
             )
             Spacer(Modifier.height(8.dp))
             Button(
-                onClick = { onSearch(phone) },
+                onClick = {
+                    val submittedPhone = phone
+                    phone = ""
+                    onSearch(submittedPhone)
+                },
                 enabled = phone.isNotBlank() && !state.isSearching,
                 modifier = Modifier.fillMaxWidth().testTag("sms_association_search_button")
             ) { Text(if (state.isSearching) "جارٍ البحث…" else "البحث في كل الأرشيفات") }
