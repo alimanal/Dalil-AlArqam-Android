@@ -45,6 +45,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.first
@@ -128,6 +129,8 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     private var activeSpreadsheetWorkId: UUID? = null
     private var activeSpreadsheetWorkLiveData: LiveData<WorkInfo?>? = null
     private var activeSpreadsheetWorkObserver: Observer<WorkInfo?>? = null
+    private var clearSpreadsheetScreenWhenIdle = false
+    private var clearDatabaseScreenWhenIdle = false
 
     private val _sheetState = MutableStateFlow(SpreadsheetImportUiState())
     val sheetState: StateFlow<SpreadsheetImportUiState> = _sheetState.asStateFlow()
@@ -139,6 +142,15 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         app.container.externalSqliteSources.observeAll().stateIn(
             viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList()
         )
+
+    init {
+        viewModelScope.launch {
+            _sheetState.collect { clearSpreadsheetScreenIfIdle() }
+        }
+        viewModelScope.launch {
+            _dbState.collect { clearDatabaseScreenIfIdle() }
+        }
+    }
 
     fun setExternalSqliteSourceEnabled(id: Long, enabled: Boolean) {
         if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_EXTERNAL_DATABASE)) return
@@ -308,6 +320,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         val secretId = activeSqliteSecretId
         val workId = activeSqliteWorkId
         activeSqliteWorkId = null
+        clearDatabaseScreenIfIdle()
         activeSqliteFileForCleanup = null
         activeSqliteSecretId = null
         activeDbPassphrase = null
@@ -517,6 +530,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     )
                     spreadsheetImportTaskJournal.delete(workId.toString())
                     activeSpreadsheetWorkId = null
+                    clearSpreadsheetScreenIfIdle()
                     clearSpreadsheetWorkObservation()
                 }
                 WorkInfo.State.FAILED -> {
@@ -534,6 +548,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     )
                     spreadsheetImportTaskJournal.delete(workId.toString())
                     activeSpreadsheetWorkId = null
+                    clearSpreadsheetScreenIfIdle()
                     clearSpreadsheetWorkObservation()
                 }
                 WorkInfo.State.CANCELLED -> {
@@ -549,6 +564,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                         infoMessage = "تم إلغاء الاستيراد وتنظيف الملفات المرحلية."
                     )
                     activeSpreadsheetWorkId = null
+                    clearSpreadsheetScreenIfIdle()
                     clearSpreadsheetWorkObservation()
                 }
                 else -> {
@@ -990,6 +1006,21 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         activeImportJob?.cancel()
     }
 
+    fun clearSpreadsheetScreenStateOnExit() {
+        clearSpreadsheetScreenWhenIdle = true
+        clearSpreadsheetScreenIfIdle()
+    }
+
+    private fun clearSpreadsheetScreenIfIdle() {
+        if (!clearSpreadsheetScreenWhenIdle) return
+        val current = _sheetState.value
+        if (activeSpreadsheetWorkId != null || activeImportJob?.isActive == true ||
+            current.isLoading || current.isImporting || current.isIndexing
+        ) return
+        clearSpreadsheetScreenWhenIdle = false
+        resetSpreadsheetImport()
+    }
+
     fun resetSpreadsheetImport() {
         val workId = activeSpreadsheetWorkId
         if (workId != null) {
@@ -1286,6 +1317,21 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             isImporting = false,
             errorMessage = "قواعد SQLite الخارجية للقراءة والبحث فقط؛ لا يمكن تطبيق إضافات أو تعديلات أو حذف على بياناتها."
         )
+    }
+
+    fun clearDatabaseScreenStateOnExit() {
+        clearDatabaseScreenWhenIdle = true
+        clearDatabaseScreenIfIdle()
+    }
+
+    private fun clearDatabaseScreenIfIdle() {
+        if (!clearDatabaseScreenWhenIdle) return
+        val current = _dbState.value
+        if (activeSqliteWorkId != null || current.isLoading || current.isImporting ||
+            current.isStreamingImport || current.isIndexing
+        ) return
+        clearDatabaseScreenWhenIdle = false
+        resetDatabaseImport()
     }
 
     fun resetDatabaseImport() {
