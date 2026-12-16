@@ -1170,9 +1170,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 stagedDbFile = null
                 activeDbSource = null
                 activeDbPassphrase = null
-                _dbState.value = _dbState.value.copy(
-                    isLoading = false,
-                    tempFilePath = null,
+                _dbState.value = DatabaseImportUiState(
                     infoMessage = buildString {
                         append(
                             if (registration.alreadyRegistered) {
@@ -1190,8 +1188,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                                 }
                             )
                         }
-                    },
-                    errorMessage = null
+                    }
                 )
                 // Exact aggregate statistics are calculated separately from search/indexing.
                 // This may read the source table once, but never writes to the external DB.
