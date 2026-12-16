@@ -145,6 +145,44 @@ class SmsAssociationSearchScreenUiTests {
     }
 
     @Test
+    fun standardUserConversationDoesNotExposeArchiveOrSourceFileNames() {
+        val association = SmsArchiveAssociation(
+            archiveId = 22L,
+            archiveName = "مسار أرشيف سري",
+            sourceFileId = 92L,
+            sourceFileName = "تفريغ هاتف خاص.xlsx",
+            peerPhone = "+967771234567",
+            lastTimestamp = 1_700_000_000_000L,
+            messageCount = 2L,
+            lastMessageBody = "رسالة مرتبطة بالرقم",
+            peerName = "جهة الاتصال"
+        )
+        composeRule.setContent {
+            DaleelTheme {
+                SmsAssociationSearchScreen(
+                    state = SmsArchiveUiState(
+                        associationQuery = association.peerPhone,
+                        selectedAssociation = association
+                    ),
+                    isOwner = false,
+                    onSearch = {},
+                    onOpenConversation = {},
+                    onCloseConversation = {},
+                    onLoadMoreMessages = {},
+                    onBack = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText(association.peerPhone).assertIsDisplayed()
+        composeRule.onAllNodesWithText(association.archiveName).assertCountEquals(0)
+        composeRule.onAllNodesWithText(association.sourceFileName).assertCountEquals(0)
+        composeRule.onAllNodesWithText(
+            "محادثة محفوظة • ${association.archiveName} • ${association.sourceFileName}"
+        ).assertCountEquals(0)
+    }
+
+    @Test
     fun openedAssociationHeaderWrapsLongIdentityAndSourceMetadata() {
         val association = SmsArchiveAssociation(
             archiveId = 15L,
