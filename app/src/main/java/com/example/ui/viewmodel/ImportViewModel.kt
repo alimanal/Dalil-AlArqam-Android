@@ -279,12 +279,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                         invalidPhonesCount = output.getInt(ImportWorker.KEY_RESULT_INVALID_COUNT, 0),
                         nameOnlyCount = output.getInt(ImportWorker.KEY_RESULT_NAME_ONLY_COUNT, 0)
                     )
-                    _dbState.value = current.copy(
-                        isImporting = false,
-                        isIndexing = false,
-                        tempFilePath = null,
-                        progressDoneRows = rowDone,
-                        progressTotalRows = rowTotal,
+                    _dbState.value = DatabaseImportUiState(
                         executionResult = result,
                         infoMessage = "اكتمل الاستيراد في الخلفية: ${result.insertedCount} سجل."
                     )
@@ -292,11 +287,11 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 WorkInfo.State.FAILED -> {
                     val error = info.outputData.getString(ImportWorker.KEY_ERROR) ?: "فشل الاستيراد بعد محاولات إعادة التنفيذ."
-                    _dbState.value = current.copy(isImporting = false, isIndexing = false, errorMessage = error, infoMessage = null)
+                    _dbState.value = DatabaseImportUiState(errorMessage = error)
                     finishSqliteWorkOwnership(deleteStagedInput = true)
                 }
                 WorkInfo.State.CANCELLED -> {
-                    _dbState.value = current.copy(isImporting = false, isIndexing = false, infoMessage = "تم تأكيد إلغاء مهمة الاستيراد.")
+                    _dbState.value = DatabaseImportUiState(infoMessage = "تم تأكيد إلغاء مهمة الاستيراد.")
                     finishSqliteWorkOwnership(deleteStagedInput = true)
                 }
                 else -> {
@@ -521,13 +516,16 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                         invalidPhonesCount = output.getInt(ImportWorker.KEY_RESULT_INVALID_COUNT, 0),
                         nameOnlyCount = output.getInt(ImportWorker.KEY_RESULT_NAME_ONLY_COUNT, 0)
                     )
-                    _sheetState.value = current.copy(
-                        isImporting = false,
-                        importProgressDone = done,
-                        importProgressTotal = total,
+                    val completedMessage = "اكتمل الاستيراد في الخلفية: ${result.insertedCount} سجل."
+                    _sheetState.value = SpreadsheetImportUiState(
                         executionResult = result,
-                        infoMessage = "اكتمل الاستيراد في الخلفية: ${result.insertedCount} سجل."
+                        infoMessage = completedMessage
                     )
+                    spreadsheetImportTaskJournal.get(workId)?.let { entry ->
+                        viewModelScope.launch(Dispatchers.IO) {
+                            runCatching { File(entry.directoryPath).deleteRecursively() }
+                        }
+                    }
                     spreadsheetImportTaskJournal.delete(workId.toString())
                     activeSpreadsheetWorkId = null
                     clearSpreadsheetScreenIfIdle()
@@ -541,8 +539,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                             spreadsheetImportTaskJournal.delete(entry.workId)
                         }
                     }
-                    _sheetState.value = current.copy(
-                        isImporting = false,
+                    _sheetState.value = SpreadsheetImportUiState(
                         errorMessage = info.outputData.getString(ImportWorker.KEY_ERROR)
                             ?: "فشل استيراد الملفات بعد محاولات إعادة التنفيذ."
                     )
@@ -559,8 +556,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                             spreadsheetImportTaskJournal.delete(entry.workId)
                         }
                     }
-                    _sheetState.value = current.copy(
-                        isImporting = false,
+                    _sheetState.value = SpreadsheetImportUiState(
                         infoMessage = "تم إلغاء الاستيراد وتنظيف الملفات المرحلية."
                     )
                     activeSpreadsheetWorkId = null
@@ -969,10 +965,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     applyModifications = applyModifications,
                     applyDeletions = applyDeletions
                 )
-                _sheetState.value = _sheetState.value.copy(
-                    isImporting = false,
-                    reimportDiff = null,
-                    previewSummary = null,
+                _sheetState.value = SpreadsheetImportUiState(
                     infoMessage = "تم تطبيق التغييرات المعتمدة على الملف بنجاح."
                 )
             } catch (e: Exception) {
