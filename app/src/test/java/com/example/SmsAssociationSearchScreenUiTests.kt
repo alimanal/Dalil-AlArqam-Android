@@ -1,7 +1,7 @@
 package com.example
 
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -227,6 +227,6 @@ class SmsAssociationSearchScreenUiTests {
         composeRule.onNodeWithTag("sms_association_search_button").performClick()
 
         assertEquals("712345678", submittedPhone)
-        phoneField.assertTextEquals("")
+        assertEquals("", phoneField.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
     }
 }
