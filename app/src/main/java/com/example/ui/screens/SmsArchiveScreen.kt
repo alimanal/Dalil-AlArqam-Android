@@ -508,7 +508,10 @@ fun SmsArchiveScreen(
 
     if (showCreateCollectionDialog) {
         AlertDialog(
-            onDismissRequest = { showCreateCollectionDialog = false },
+            onDismissRequest = {
+                showCreateCollectionDialog = false
+                collectionName = ""
+            },
             title = { Text("إنشاء مسار أرشيف") },
             text = {
                 OutlinedTextField(
@@ -531,7 +534,7 @@ fun SmsArchiveScreen(
                     enabled = collectionName.isNotBlank()
                 ) { Text("اختيار ملفات متعددة") }
             },
-            dismissButton = { TextButton(onClick = { showCreateCollectionDialog = false }) { Text("إلغاء") } }
+            dismissButton = { TextButton(onClick = { showCreateCollectionDialog = false; collectionName = "" }) { Text("إلغاء") } }
         )
     }
 
