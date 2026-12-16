@@ -826,13 +826,15 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             val imported = info.progress.getLong(SmsArchiveImportWorker.KEY_IMPORTED_ROWS, 0L)
             val total = info.progress.getLong(SmsArchiveImportWorker.KEY_TOTAL_ROWS, 0L)
             val stage = info.progress.getString(SmsArchiveImportWorker.KEY_STAGE)
-            _state.update {
-                it.copy(
-                    isImporting = !info.state.isFinished,
-                    importProgressDone = imported,
-                    importProgressTotal = total,
-                    importStage = stage ?: it.importStage
-                )
+            if (!info.state.isFinished) {
+                _state.update {
+                    it.copy(
+                        isImporting = true,
+                        importProgressDone = imported,
+                        importProgressTotal = total,
+                        importStage = stage ?: it.importStage
+                    )
+                }
             }
             if (info.state.isFinished) {
                 activeWorkObserver?.let(live::removeObserver)
