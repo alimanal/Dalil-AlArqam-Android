@@ -75,6 +75,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -696,6 +697,9 @@ fun DaleelRootApp(
                             }
 
                             composable<AppRoute.SearchByName> {
+                                DisposableEffect(Unit) {
+                                    onDispose { mainVm.clearSearchState() }
+                                }
                                 val searchQuery by mainVm.searchQuery.collectAsStateWithLifecycle()
                                 val searchResponse by mainVm.searchResponse.collectAsStateWithLifecycle()
                                 val isSearching by mainVm.isSearching.collectAsStateWithLifecycle()
@@ -714,6 +718,9 @@ fun DaleelRootApp(
                             }
 
                             composable<AppRoute.SearchByPhone> {
+                                DisposableEffect(Unit) {
+                                    onDispose { mainVm.clearSearchState() }
+                                }
                                 val searchQuery by mainVm.searchQuery.collectAsStateWithLifecycle()
                                 val searchResponse by mainVm.searchResponse.collectAsStateWithLifecycle()
                                 val isSearching by mainVm.isSearching.collectAsStateWithLifecycle()
@@ -732,6 +739,9 @@ fun DaleelRootApp(
                             }
 
                             composable<AppRoute.ImportSpreadsheet> {
+                                DisposableEffect(Unit) {
+                                    onDispose { importVm.clearSpreadsheetScreenStateOnExit() }
+                                }
                                 val sheetState by importVm.sheetState.collectAsStateWithLifecycle()
                                 ImportSpreadsheetScreen(
                                     state = sheetState,
@@ -761,6 +771,9 @@ fun DaleelRootApp(
                             }
 
                             composable<AppRoute.SmsArchives> {
+                                DisposableEffect(Unit) {
+                                    onDispose { smsVm.clearArchiveScreenStateOnExit() }
+                                }
                                 if (isOwner) {
                                 val smsState by smsVm.state.collectAsStateWithLifecycle()
                                 SmsArchiveScreen(
@@ -827,6 +840,9 @@ fun DaleelRootApp(
                             }
 
                             composable<AppRoute.SmsAssociationSearch> {
+                                DisposableEffect(Unit) {
+                                    onDispose { smsVm.clearAssociationSearch() }
+                                }
                                 val smsState by smsVm.state.collectAsStateWithLifecycle()
                                 SmsAssociationSearchScreen(
                                     state = smsState,
@@ -840,6 +856,9 @@ fun DaleelRootApp(
                             }
 
                             composable<AppRoute.ImportDatabase> {
+                                DisposableEffect(Unit) {
+                                    onDispose { importVm.clearDatabaseScreenStateOnExit() }
+                                }
                                 val dbState by importVm.dbState.collectAsStateWithLifecycle()
                                 ImportDatabaseScreen(
                                     state = dbState,
@@ -1020,6 +1039,9 @@ fun DaleelRootApp(
                             }
 
                             composable<AppRoute.BackupRestore> {
+                                DisposableEffect(Unit) {
+                                    onDispose { backupVm.clearScreenStateOnExit() }
+                                }
                                 val backupState by backupVm.uiState.collectAsStateWithLifecycle()
                                 val externalSqliteSources by importVm.externalSqliteSources.collectAsStateWithLifecycle()
                                 BackupRestoreScreen(
