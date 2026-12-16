@@ -753,6 +753,9 @@ class BackupStreamingSafetyTests {
             }
             assertEquals("Portable SMS exports must use V8.", 8, manifest.formatVersion)
             assertEquals("SMS_ARCHIVES", manifest.backupType)
+            assertEquals(1L, manifest.smsArchivesCount)
+            assertEquals(1L, manifest.smsArchiveFilesCount)
+            assertEquals(1L, manifest.smsMessagesCount)
 
             // The target installation deliberately has a different Android Keystore key.
             val targetEngine = BackupEngine(
