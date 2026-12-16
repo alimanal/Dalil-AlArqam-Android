@@ -852,6 +852,10 @@ class BackupStreamingSafetyTests {
                 SmsArchiveFileEntity(archiveId = archiveId, fileName = "صاحب التفريغ.xlsx",
                     contentHash = "sms-association-fixture", importedAt = now, totalRows = 3, importedRows = 3)
             )
+            val secondSourceFileId = dao.insertArchiveFile(
+                SmsArchiveFileEntity(archiveId = archiveId, fileName = "تفريغ ثانٍ.xlsx",
+                    contentHash = "sms-association-fixture-2", importedAt = now + 1, totalRows = 1, importedRows = 1)
+            )
             val lookup = "+967771234567"
             dao.insertMessages(
                 listOf(
@@ -866,18 +870,27 @@ class BackupStreamingSafetyTests {
                     SmsMessageEntity(archiveId = archiveId, sourceFileId = sourceFileId, sheetName = "SMS",
                         rowNumber = 3, senderRaw = lookup, receiverRaw = "+967774444444",
                         senderNormalized = lookup, receiverNormalized = "+967774444444",
-                        body = "رسالة إلى جهة ثالثة", timestampMs = now - 10, importedAt = now)
+                        body = "رسالة إلى جهة ثالثة", timestampMs = now - 10, importedAt = now),
+                    SmsMessageEntity(archiveId = archiveId, sourceFileId = secondSourceFileId, sheetName = "SMS",
+                        rowNumber = 1, senderRaw = "+967775555555", receiverRaw = lookup,
+                        senderNormalized = "+967775555555", receiverNormalized = lookup,
+                        body = "رسالة في ملف تفريغ آخر", timestampMs = now + 1, importedAt = now + 1)
                 )
             )
             val results = dao.findAssociationsAcrossArchives(lookup)
-            assertEquals("One dump must create one association result.", 1, results.size)
-            assertEquals(sourceFileId, results.single().sourceFileId)
-            assertEquals(3L, results.single().messageCount)
-            assertEquals("رسالة إلى جهة ثالثة", results.single().lastMessageBody)
-            assertEquals("صاحب التفريغ", results.single().ownerName)
-            assertEquals("+967777000001", results.single().ownerPhone)
-            val conversation = dao.getAssociationConversationMessages(archiveId, sourceFileId, lookup, 100, 0)
-            assertEquals("All matching peer numbers in the dump must remain visible.", 3, conversation.size)
+            assertEquals("Each dump must create one result regardless of message count.", 2, results.size)
+            val firstDump = results.single { it.sourceFileId == sourceFileId }
+            val secondDump = results.single { it.sourceFileId == secondSourceFileId }
+            assertEquals(3L, firstDump.messageCount)
+            assertEquals("رسالة إلى جهة ثالثة", firstDump.lastMessageBody)
+            assertEquals("صاحب التفريغ", firstDump.ownerName)
+            assertEquals("+967777000001", firstDump.ownerPhone)
+            assertEquals(1L, secondDump.messageCount)
+            assertEquals("تفريغ ثانٍ.xlsx", secondDump.sourceFileName)
+            val firstConversation = dao.getAssociationConversationMessages(archiveId, sourceFileId, lookup, 100, 0)
+            val secondConversation = dao.getAssociationConversationMessages(archiveId, secondSourceFileId, lookup, 100, 0)
+            assertEquals("All matching peer numbers in the first dump must remain visible.", 3, firstConversation.size)
+            assertEquals("Messages in another dump must remain a separate association result.", 1, secondConversation.size)
         } finally {
             database.close()
             context.deleteDatabase(databaseName)
