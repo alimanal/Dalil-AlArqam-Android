@@ -4,6 +4,8 @@ pluginManagement {
       content {
         includeGroupByRegex("com\\.android.*")
         includeGroupByRegex("com\\.google.*")
+        // KSP is published to Maven Central, not Google's Android Maven repository.
+        excludeGroup("com.google.devtools.ksp")
         includeGroupByRegex("androidx.*")
       }
     }
@@ -13,6 +15,7 @@ pluginManagement {
       url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
       content {
         includeGroupByRegex("org\\.jetbrains\\.kotlin(\\..*)?")
+        includeGroup("com.google.devtools.ksp")
       }
     }
     mavenCentral()

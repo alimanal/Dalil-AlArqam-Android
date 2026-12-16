@@ -94,6 +94,11 @@ jobs:
         uses: gradle/actions/setup-gradle@v6.5.0
         with:
           gradle-version: '9.9.4'
+          # Cache downloaded dependencies and wrapper distributions on this long-lived fix branch.
+          cache-read-only: false
+          gradle-home-cache-includes: |
+            caches
+            wrapper
 
       - name: Verify checked-out Android project
         shell: bash
@@ -318,13 +323,19 @@ jobs:
 
       - name: Summarize lintDebug findings
         if: always()
+        env:
+          BUILD_STEP_OUTCOME: ${{ steps.build.outcome }}
         shell: bash
         run: |
           set -euo pipefail
           report="app/build/reports/lint-results-debug.xml"
           if [ ! -s "$report" ]; then
-            echo "::error::lintDebug XML report was not generated."
-            exit 1
+            if [ "${BUILD_STEP_OUTCOME:-failure}" = "success" ]; then
+              echo "::error::lintDebug completed successfully but its XML report was not generated."
+              exit 1
+            fi
+            echo "::warning::lintDebug report is unavailable because the required build step failed before report generation."
+            exit 0
           fi
           python3 - "$report" <<'PY'
           import collections
