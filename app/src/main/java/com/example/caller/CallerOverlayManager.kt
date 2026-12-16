@@ -1,6 +1,7 @@
 package com.example.caller
 
 import androidx.core.graphics.toColorInt
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.view.isGone
 import android.content.Context
 import android.graphics.Color
@@ -28,6 +29,10 @@ import com.example.data.db.model.CallerLookupResult
 import com.example.domain.normalization.YemenOperatorDetector
 import com.example.domain.normalization.YemenOperator
 import com.example.domain.normalization.YemenLineType
+import com.example.ui.theme.DaleelV2AccentDark
+import com.example.ui.theme.DaleelV2BackgroundDark
+import com.example.ui.theme.DaleelV2PrimaryDark
+import com.example.ui.theme.DaleelV2SurfaceDark
 import java.lang.ref.WeakReference
 
 private class AccessibleDragHandleLayout(context: Context) : LinearLayout(context) {
@@ -101,10 +106,15 @@ object CallerOverlayManager {
                 orientation = LinearLayout.VERTICAL
                 layoutDirection = View.LAYOUT_DIRECTION_RTL
                 setPadding(dp(16), dp(14), dp(16), dp(14))
-                background = GradientDrawable().apply {
-                    setColor("#FF0E3B36".toColorInt())
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(
+                        DaleelV2SurfaceDark.copy(alpha = 0.97f).toArgb(),
+                        DaleelV2BackgroundDark.toArgb()
+                    )
+                ).apply {
                     cornerRadius = dp(20).toFloat()
-                    setStroke(dp(1), "#FFE6C77A".toColorInt())
+                    setStroke(dp(1), DaleelV2AccentDark.toArgb())
                 }
                 elevation = dp(10).toFloat()
             }
@@ -126,7 +136,7 @@ object CallerOverlayManager {
                 val sim = result.simLabel?.takeIf { it.isNotBlank() }
                     ?.let { appCtx.getString(R.string.caller_overlay_sim_label, it) }.orEmpty()
                 text = appCtx.getString(R.string.caller_overlay_header, dir, sim)
-                setTextColor("#FFE6C77A".toColorInt())
+                setTextColor(DaleelV2AccentDark.toArgb())
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 setTypeface(null, Typeface.BOLD)
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -161,7 +171,7 @@ object CallerOverlayManager {
             // Phone Number
             val phoneText = TextView(appCtx).apply {
                 text = result.queriedRawNumber
-                setTextColor("#FFD2ECE5".toColorInt())
+                setTextColor(DaleelV2PrimaryDark.toArgb())
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
                 layoutDirection = View.LAYOUT_DIRECTION_LTR
                 textAlignment = View.TEXT_ALIGNMENT_VIEW_START
@@ -231,7 +241,7 @@ object CallerOverlayManager {
                         operatorIdentity.operator.arabicName,
                         typeLabel
                     )
-                    setTextColor("#FFE6C77A".toColorInt())
+                    setTextColor(DaleelV2AccentDark.toArgb())
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                     setTypeface(null, Typeface.BOLD)
                 }
@@ -255,7 +265,7 @@ object CallerOverlayManager {
                     orientation = LinearLayout.VERTICAL
                     setPadding(dp(10), dp(8), dp(10), dp(8))
                     background = GradientDrawable().apply {
-                        setColor("#22000000".toColorInt())
+                        setColor(DaleelV2BackgroundDark.copy(alpha = 0.14f).toArgb())
                         cornerRadius = dp(12).toFloat()
                     }
                 }
@@ -278,7 +288,7 @@ object CallerOverlayManager {
 
                 val toggleBtn = TextView(appCtx).apply {
                     text = appCtx.getString(R.string.caller_overlay_show_alternatives, othersCount)
-                    setTextColor("#FFE6C77A".toColorInt())
+                    setTextColor(DaleelV2AccentDark.toArgb())
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                     setTypeface(null, Typeface.BOLD)
                     setPadding(0, dp(8), 0, dp(2))

@@ -1,6 +1,8 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.input.ImeAction
 
 import android.content.ClipData
@@ -10,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -61,6 +64,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -79,6 +83,10 @@ import com.example.data.db.model.DirectoryEntryWithDetails
 import com.example.data.db.model.NameFrequency
 import com.example.security.PinVerificationResult
 import com.example.security.SecurityManager
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeChild
 import com.example.ui.theme.DaleelElevation
 import com.example.ui.theme.DaleelSpacing
 import java.text.SimpleDateFormat
@@ -767,6 +775,58 @@ fun EntryEditorDialog(
             }
         }
     )
+}
+
+
+/**
+ * Reusable glass surface with a subtle vertical highlight.
+ *
+ * When [hazeState] is supplied, the content behind this card must use
+ * Modifier.haze(state) with the same state to provide the live blur.
+ * Without a state, the component keeps a translucent surface fallback.
+ */
+@Composable
+fun GlassmorphicCard(
+    modifier: Modifier = Modifier,
+    hazeState: HazeState? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val shape = RoundedCornerShape(20.dp)
+    val surfaceColor = MaterialTheme.colorScheme.surfaceContainer
+    val hazeStyle = HazeStyle(
+        backgroundColor = Color.Transparent,
+        tints = listOf(
+            HazeTint.Color(surfaceColor.copy(alpha = 0.82f))
+        ),
+        blurRadius = 20.dp,
+        noiseFactor = 0.05f
+    )
+    val glassEffect = hazeState?.let { state ->
+        Modifier.hazeChild(state = state, style = hazeStyle)
+    } ?: Modifier.background(surfaceColor.copy(alpha = 0.88f))
+
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .then(glassEffect)
+            .border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.18f),
+                        Color.White.copy(alpha = 0.03f)
+                    )
+                ),
+                shape = shape
+            )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(DaleelSpacing.md),
+            content = content
+        )
+    }
 }
 
 @Composable
