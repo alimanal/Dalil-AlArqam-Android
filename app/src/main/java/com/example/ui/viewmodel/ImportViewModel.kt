@@ -1318,7 +1318,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         if (!clearDatabaseScreenWhenIdle) return
         val current = _dbState.value
         if (activeSqliteWorkId != null || current.isLoading || current.isImporting ||
-            current.isStreamingImport || current.isIndexing
+            current.isIndexing
         ) return
         clearDatabaseScreenWhenIdle = false
         resetDatabaseImport()
