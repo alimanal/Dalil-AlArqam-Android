@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.ContextWrapper
 import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -17,6 +18,8 @@ import com.example.security.BackupEngine
 import com.example.security.BackupExportSecretStore
 import com.example.security.BackupExportWorker
 import com.example.security.DeferredCountingOutputStream
+import com.example.security.StandardPinResult
+import com.example.security.UserAccountManager
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -34,6 +37,20 @@ import java.security.MessageDigest
  */
 @RunWith(AndroidJUnit4::class)
 class BackupStreamingSafetyTests {
+
+    private fun createStandardUserAccount(
+        context: android.content.Context,
+        isolatedFilesDir: File
+    ): UserAccountManager {
+        check(isolatedFilesDir.mkdirs() || isolatedFilesDir.isDirectory)
+        val isolatedContext = object : ContextWrapper(context) {
+            override fun getFilesDir(): File = isolatedFilesDir
+        }
+        return UserAccountManager(isolatedContext).also { accounts ->
+            accounts.activateStandardUserFromInstallation("4826")
+            assertTrue(accounts.verifyStandardPin("4826") is StandardPinResult.Success)
+        }
+    }
 
     @Test
     fun encryptedBackupStreamsLargeDirectoryAndRestoresEveryRecord() = runBlocking {
@@ -611,6 +628,9 @@ class BackupStreamingSafetyTests {
         val sourceName = "portable-backup-source-${System.nanoTime()}.db"
         val targetName = "portable-backup-target-${System.nanoTime()}.db"
         val backupFile = File(context.cacheDir, "portable-backup-${System.nanoTime()}.daleel")
+        val externalBackupFile = File(context.cacheDir, "portable-external-${System.nanoTime()}.daleel")
+        val externalDatabaseFile = File(context.cacheDir, "portable-external-${System.nanoTime()}.sqlite")
+        val standardUserFilesDir = File(context.cacheDir, "portable-standard-user-${System.nanoTime()}")
         val sourceDb = Room.databaseBuilder(context, DaleelDatabase::class.java, sourceName)
             .addCallback(DaleelDatabase.SEED_CALLBACK).build()
         val targetDb = Room.databaseBuilder(context, DaleelDatabase::class.java, targetName)
@@ -646,9 +666,12 @@ class BackupStreamingSafetyTests {
             assertEquals(8, ownerPreview.manifest.formatVersion)
             sourceEngine.disposePreview(ownerPreview)
 
-            // This target installation deliberately has a different Android Keystore key.
+            // This target installation has a distinct account vault and device key.
+            // Verify the standard PIN first, then exercise the same role gates used by the UI.
+            val standardAccounts = createStandardUserAccount(context, standardUserFilesDir)
             val targetEngine = BackupEngine(
                 database = targetDb,
+                userAccounts = standardAccounts,
                 filesDir = context.filesDir,
                 deviceKeyProvider = { ByteArray(32) { 0x22.toByte() } }
             )
@@ -675,10 +698,55 @@ class BackupStreamingSafetyTests {
                 }
             }
             assertTrue("A wrong portable recovery code must not decrypt the backup.", wrongCodeResult.isFailure)
+
+            // STANDARD users may restore the internal directory, but a portable backup
+            // carrying linked external SQLite files must be rejected during inspection.
+            FileOutputStream(externalDatabaseFile).use { it.write("external-sqlite-fixture".toByteArray()) }
+            val externalSourceId = sourceDb.externalSqliteSourceDao().insert(
+                ExternalSqliteSourceEntity(
+                    displayName = "قاعدة خارجية للاختبار",
+                    filePath = externalDatabaseFile.absolutePath,
+                    contentHash = "portable-external-${System.nanoTime()}",
+                    fileSizeBytes = externalDatabaseFile.length(),
+                    tableName = "contacts",
+                    nameColumn = "name",
+                    phoneColumn = "phone"
+                )
+            )
+            val externalPortableCode = BackupEngine.generateBackupRecoveryCode()
+            FileOutputStream(externalBackupFile).use { output ->
+                sourceEngine.createEncryptedBackup(
+                    outputStream = output,
+                    ownerPin = ownerPin,
+                    recoveryKey = ownerRecoveryKey,
+                    includeExternalSourceIds = setOf(externalSourceId),
+                    backupRecoveryCode = externalPortableCode
+                )
+            }
+            val externalRestoreAttempt = runCatching {
+                FileInputStream(externalBackupFile).use { input ->
+                    targetEngine.inspectAndVerifyBackup(
+                        inputStream = input,
+                        ownerPin = "",
+                        recoveryKey = "",
+                        backupRecoveryCode = externalPortableCode
+                    )
+                }
+            }
+            assertTrue(
+                "A standard user must be denied directory backups containing external SQLite sources.",
+                externalRestoreAttempt.exceptionOrNull() is SecurityException
+            )
+            assertTrue(
+                externalRestoreAttempt.exceptionOrNull()?.message.orEmpty().contains("قواعد SQLite الخارجية")
+            )
         } finally {
             sourceDb.close()
             targetDb.close()
             backupFile.delete()
+            externalBackupFile.delete()
+            externalDatabaseFile.delete()
+            standardUserFilesDir.deleteRecursively()
             context.deleteDatabase(sourceName)
             context.deleteDatabase(targetName)
         }
@@ -690,6 +758,7 @@ class BackupStreamingSafetyTests {
         val sourceName = "portable-sms-source-${System.nanoTime()}.db"
         val targetName = "portable-sms-target-${System.nanoTime()}.db"
         val backupFile = File(context.cacheDir, "portable-sms-backup-${System.nanoTime()}.daleel")
+        val standardUserFilesDir = File(context.cacheDir, "portable-sms-standard-user-${System.nanoTime()}")
         val sourceDb = Room.databaseBuilder(context, DaleelDatabase::class.java, sourceName)
             .addCallback(DaleelDatabase.SEED_CALLBACK).build()
         val targetDb = Room.databaseBuilder(context, DaleelDatabase::class.java, targetName)
@@ -757,9 +826,11 @@ class BackupStreamingSafetyTests {
             assertEquals(1L, manifest.smsArchiveFilesCount)
             assertEquals(1L, manifest.smsMessagesCount)
 
-            // The target installation deliberately has a different Android Keystore key.
+            // The target installation deliberately has a different account vault and device key.
+            val standardAccounts = createStandardUserAccount(context, standardUserFilesDir)
             val targetEngine = BackupEngine(
                 database = targetDb,
+                userAccounts = standardAccounts,
                 filesDir = context.filesDir,
                 deviceKeyProvider = { ByteArray(32) { 0x42.toByte() } }
             )
@@ -789,6 +860,7 @@ class BackupStreamingSafetyTests {
             sourceDb.close()
             targetDb.close()
             backupFile.delete()
+            standardUserFilesDir.deleteRecursively()
             context.deleteDatabase(sourceName)
             context.deleteDatabase(targetName)
         }

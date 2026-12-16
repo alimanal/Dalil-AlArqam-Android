@@ -1078,26 +1078,30 @@ fun DaleelRootApp(
                             }
 
                             composable<AppRoute.SecuritySettings> {
-                                SecuritySettingsScreen(
-                                    prefs = prefs,
-                                    callerStatus = callerStatus,
-                                    testLookupResult = testLookupResult,
-                                    standardUserConfigured = accountManager.isStandardUserConfigured(),
-                                    onConfigureStandardUserPin = { pin, confirmation ->
-                                        mainVm.configureStandardUserPin(pin, confirmation)
-                                    },
-                                    onRefreshCallerStatus = { callerStatus = CallCapabilitiesHelper.getStatus(context) },
-                                    onChangePin = { cur, next -> mainVm.changeOwnerPin(cur, next) },
-                                    onResetPinWithRecovery = { rec, next -> mainVm.resetPinWithRecoveryKey(rec, next) },
-                                    onThemeModeChange = { mainVm.setThemeMode(it) },
-                                    onRegionChange = { mainVm.setDefaultRegion(it) },
-                                    onCallerIdToggle = { mainVm.setCallerIdEnabled(it) },
-                                    onOverlayToggle = { mainVm.setFloatingOverlayEnabled(it) },
-                                    onLockScreenToggle = { mainVm.setShowOnLockScreen(it) },
-                                    onSuppressExemptToggle = { mainVm.setSuppressExempted(it) },
-                                    onTestCallerLookup = { mainVm.runCallerTestLookup(it) },
-                                    onShowRecoveryKey = { pendingRecoveryKey ?: mainVm.pendingOwnerRecoveryKey() }
-                                )
+                                if (isOwner) {
+                                    SecuritySettingsScreen(
+                                        prefs = prefs,
+                                        callerStatus = callerStatus,
+                                        testLookupResult = testLookupResult,
+                                        standardUserConfigured = accountManager.isStandardUserConfigured(),
+                                        onConfigureStandardUserPin = { pin, confirmation ->
+                                            mainVm.configureStandardUserPin(pin, confirmation)
+                                        },
+                                        onRefreshCallerStatus = { callerStatus = CallCapabilitiesHelper.getStatus(context) },
+                                        onChangePin = { cur, next -> mainVm.changeOwnerPin(cur, next) },
+                                        onResetPinWithRecovery = { rec, next -> mainVm.resetPinWithRecoveryKey(rec, next) },
+                                        onThemeModeChange = { mainVm.setThemeMode(it) },
+                                        onRegionChange = { mainVm.setDefaultRegion(it) },
+                                        onCallerIdToggle = { mainVm.setCallerIdEnabled(it) },
+                                        onOverlayToggle = { mainVm.setFloatingOverlayEnabled(it) },
+                                        onLockScreenToggle = { mainVm.setShowOnLockScreen(it) },
+                                        onSuppressExemptToggle = { mainVm.setSuppressExempted(it) },
+                                        onTestCallerLookup = { mainVm.runCallerTestLookup(it) },
+                                        onShowRecoveryKey = { pendingRecoveryKey ?: mainVm.pendingOwnerRecoveryKey() }
+                                    )
+                                } else {
+                                    Text("إعدادات الأمان متاحة للمدير فقط.")
+                                }
                             }
 
                             composable<AppRoute.AppInfo> {

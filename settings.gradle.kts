@@ -7,6 +7,14 @@ pluginManagement {
         includeGroupByRegex("androidx.*")
       }
     }
+    // Use the same Maven Central mirror for Kotlin plugin markers to avoid
+    // transient Plugin Portal / Maven Central resolution failures in CI.
+    maven {
+      url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+      content {
+        includeGroupByRegex("org\\.jetbrains\\.kotlin(\\..*)?")
+      }
+    }
     mavenCentral()
     gradlePluginPortal()
   }
