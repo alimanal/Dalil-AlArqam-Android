@@ -52,7 +52,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,9 +91,9 @@ fun ImportSpreadsheetScreen(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri -> if (uri != null) onFolderPicked(uri) }
 
-    var applyAdd by rememberSaveable { mutableStateOf(true) }
-    var applyMod by rememberSaveable { mutableStateOf(true) }
-    var applyDel by rememberSaveable { mutableStateOf(false) }
+    var applyAdd by remember { mutableStateOf(true) }
+    var applyMod by remember { mutableStateOf(true) }
+    var applyDel by remember { mutableStateOf(false) }
     val sheetGroups = remember(state.sheets) {
         state.sheets.groupBy { sheet ->
             com.example.domain.importer.SpreadsheetTemplateIdentity.key(sheet.headers, sheet.hasHeaderRow)
@@ -528,10 +527,10 @@ fun ImportDatabaseScreen(
 ) {
     // Keep Compose state declarations before callbacks that capture them.
     var dbPassphrase by remember { mutableStateOf("") }
-    var applyAdd by rememberSaveable { mutableStateOf(true) }
-    var applyMod by rememberSaveable { mutableStateOf(true) }
-    var applyDel by rememberSaveable { mutableStateOf(false) }
-    var rememberExternalPassphrase by rememberSaveable { mutableStateOf(false) }
+    var applyAdd by remember { mutableStateOf(true) }
+    var applyMod by remember { mutableStateOf(true) }
+    var applyDel by remember { mutableStateOf(false) }
+    var rememberExternalPassphrase by remember { mutableStateOf(false) }
 
     val pickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
