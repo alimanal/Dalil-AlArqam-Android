@@ -692,7 +692,14 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
 
     fun startImport() {
         if (!userAccounts.isAllowed(OwnerPermission.IMPORT_DATA)) {
-            _state.update { it.copy(errorMessage = "تنفيذ الاستيراد متاح للمالك فقط.") }
+            _state.update {
+                it.copy(
+                    isImporting = false,
+                    importStage = null,
+                    autoImportQueue = it.autoImportQueue && !clearArchiveScreenWhenIdle,
+                    errorMessage = "تنفيذ الاستيراد متاح للمالك فقط."
+                )
+            }
             return
         }
         val current = _state.value
