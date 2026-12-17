@@ -151,13 +151,13 @@ fun HomeDashboardScreen(
     var showAllStats by remember { mutableStateOf(false) }
     val dashboardHazeState = remember { HazeState() }
 
-    Column(Modifier.fillMaxSize()) {
+    Column(
+        Modifier.fillMaxSize()
+            .background(Brush.verticalGradient(listOf(MaterialTheme.colorScheme.surfaceContainerLowest, MaterialTheme.colorScheme.background)))
+            .haze(state = dashboardHazeState)
+    ) {
         Column(
             modifier = Modifier.fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(
-                    MaterialTheme.colorScheme.surfaceContainerLowest,
-                    MaterialTheme.colorScheme.background
-                )))
                 .padding(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.md)
                 .testTag("home_dashboard_fixed_header")
         ) {
@@ -287,13 +287,8 @@ fun HomeDashboardScreen(
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 340.dp),
         modifier = Modifier.weight(1f).fillMaxWidth()
-            .background(Brush.verticalGradient(listOf(
-                MaterialTheme.colorScheme.surfaceContainerLowest,
-                MaterialTheme.colorScheme.background
-            )))
-            .haze(state = dashboardHazeState)
             .testTag("home_dashboard_list"),
-        contentPadding = PaddingValues(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.md),
+        contentPadding = PaddingValues(start = DaleelSpacing.md, top = DaleelSpacing.md, end = DaleelSpacing.md, bottom = 96.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -400,14 +395,14 @@ fun HomeDashboardScreen(
         item {
             DashboardStatTile("إجمالي الأرقام", stats.totalDistinctNumbers.toString(), Icons.Filled.Phone,
                 Modifier.fillMaxWidth().testTag("home_internal_number_total"),
-                supportingText = "يمني ${stats.yemeniNumbersCount} • دولي ${stats.internationalNumbersCount}")
+                supportingText = "يمني ${stats.yemeniNumbersCount} • دولي ${stats.internationalNumbersCount}", hazeState = dashboardHazeState)
         }
         item {
             DashboardStatTile("مصادر البيانات",
                 (stats.importedFilesCount + stats.importedDatabasesCount + stats.externalSqliteSourcesCount).toString(),
                 Icons.Filled.Dataset, Modifier.fillMaxWidth().testTag("home_sources_count"),
                 supportingText = "ملفات وقواعد داخلية وخارجية",
-                onClick = { onNavigate(AppRoute.ManageSources) })
+                onClick = { onNavigate(AppRoute.ManageSources) }, hazeState = dashboardHazeState)
         }
         val externalSubtitle = when {
             stats.externalSqliteSourcesCount == 0 -> "لا توجد قواعد خارجية مرتبطة"
@@ -425,30 +420,30 @@ fun HomeDashboardScreen(
         item {
             DashboardStatTile("أرقام القواعد الخارجية", stats.externalSqlitePhoneCellsCount.toString(),
                 Icons.Filled.Dataset, Modifier.fillMaxWidth().testTag("dashboard_external_sqlite_phone_count"),
-                supportingText = externalSubtitle, onClick = { onNavigate(AppRoute.ManageSources) })
+                supportingText = externalSubtitle, onClick = { onNavigate(AppRoute.ManageSources) }, hazeState = dashboardHazeState)
         }
         item {
             DashboardStatTile("إجمالي السجلات", stats.totalRecords.toString(), Icons.Filled.Storage,
-                Modifier.fillMaxWidth(), supportingText = "كل سجلات الدليل")
+                Modifier.fillMaxWidth(), supportingText = "كل سجلات الدليل", hazeState = dashboardHazeState)
         }
         if (showAllStats) {
-            item { DashboardStatTile("الأسماء", stats.totalDistinctNames.toString(), Icons.Filled.People, Modifier.fillMaxWidth()) }
+            item { DashboardStatTile("الأسماء", stats.totalDistinctNames.toString(), Icons.Filled.People, Modifier.fillMaxWidth(), hazeState = dashboardHazeState) }
             item { DashboardStatTile("السجلات المكررة", stats.duplicateRecordsCount.toString(), Icons.Filled.ContentCopy,
-                Modifier.fillMaxWidth(), onClick = if (isOwner) ({ onNavigate(AppRoute.ManageDatabase(2)) }) else null) }
+                Modifier.fillMaxWidth(), onClick = if (isOwner) ({ onNavigate(AppRoute.ManageDatabase(2)) }) else null, hazeState = dashboardHazeState) }
             item { DashboardStatTile("أرقام بأكثر من اسم", stats.numbersWithMultipleNames.toString(), Icons.Filled.Badge,
-                Modifier.fillMaxWidth(), onClick = if (isOwner) ({ onNavigate(AppRoute.ManageDatabase(3)) }) else null) }
+                Modifier.fillMaxWidth(), onClick = if (isOwner) ({ onNavigate(AppRoute.ManageDatabase(3)) }) else null, hazeState = dashboardHazeState) }
             item { DashboardStatTile("أسماء بأكثر من رقم", stats.namesWithMultipleNumbers.toString(), Icons.Filled.Call,
-                Modifier.fillMaxWidth(), onClick = if (isOwner) ({ onNavigate(AppRoute.ManageDatabase(4)) }) else null) }
-            item { DashboardStatTile("أرقام يمنية", stats.yemeniNumbersCount.toString(), Icons.Filled.Phone, Modifier.fillMaxWidth()) }
-            item { DashboardStatTile("أرقام دولية", stats.internationalNumbersCount.toString(), Icons.Filled.Public, Modifier.fillMaxWidth()) }
+                Modifier.fillMaxWidth(), onClick = if (isOwner) ({ onNavigate(AppRoute.ManageDatabase(4)) }) else null, hazeState = dashboardHazeState) }
+            item { DashboardStatTile("أرقام يمنية", stats.yemeniNumbersCount.toString(), Icons.Filled.Phone, Modifier.fillMaxWidth(), hazeState = dashboardHazeState) }
+            item { DashboardStatTile("أرقام دولية", stats.internationalNumbersCount.toString(), Icons.Filled.Public, Modifier.fillMaxWidth(), hazeState = dashboardHazeState) }
             item { DashboardStatTile("ملفات مستوردة", stats.importedFilesCount.toString(), Icons.Filled.Description,
-                Modifier.fillMaxWidth(), onClick = if (isOwner) ({ onNavigate(AppRoute.ManageSources) }) else null) }
+                Modifier.fillMaxWidth(), onClick = if (isOwner) ({ onNavigate(AppRoute.ManageSources) }) else null, hazeState = dashboardHazeState) }
             item { DashboardStatTile("قواعد بيانات", stats.importedDatabasesCount.toString(), Icons.Filled.Dataset,
-                Modifier.fillMaxWidth(), onClick = if (isOwner) ({ onNavigate(AppRoute.ManageSources) }) else null) }
+                Modifier.fillMaxWidth(), onClick = if (isOwner) ({ onNavigate(AppRoute.ManageSources) }) else null, hazeState = dashboardHazeState) }
             item { DashboardStatTile("أرقام غير صالحة", stats.invalidNumbersCount.toString(), Icons.Filled.ErrorOutline,
-                Modifier.fillMaxWidth(), onClick = if (isOwner) ({ onNavigate(AppRoute.InvalidNumbers) }) else null) }
+                Modifier.fillMaxWidth(), onClick = if (isOwner) ({ onNavigate(AppRoute.InvalidNumbers) }) else null, hazeState = dashboardHazeState) }
             item { DashboardStatTile("حجم التخزين", ArabicFormatters.formatBytes(stats.databaseSizeBytes),
-                Icons.Filled.Storage, Modifier.fillMaxWidth()) }
+                Icons.Filled.Storage, Modifier.fillMaxWidth(), hazeState = dashboardHazeState) }
         }
 
         stats.lastImportTimestamp?.let { lastImportTimestamp ->
@@ -504,7 +499,8 @@ private fun DashboardStatTile(
     icon: ImageVector,
     modifier: Modifier = Modifier,
     supportingText: String? = null,
-    onClick: (() -> Unit)? = null
+    onClick: (() -> Unit)? = null,
+    hazeState: HazeState? = null
 ) {
     val displayValue = ArabicFormatters.formatMetricCount(value)
     val valueStyle = when {
@@ -517,6 +513,7 @@ private fun DashboardStatTile(
         modifier = modifier
             .animateContentSize()
             .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+        hazeState = hazeState
     ) {
         Column(
             modifier = Modifier
@@ -580,19 +577,8 @@ private fun HomeShortcutCard(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    Card(
-        shape = DaleelShapes.large,
-        border = DaleelCardBorder(),
-        onClick = onClick,
-        modifier = modifier.heightIn(min = 94.dp),
-        
-        
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(DaleelSpacing.md),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+    GlassmorphicCard(
+        modifier = modifier.heightIn(min = 94.dp).clickable(onClick = onClick)
         ) {
             Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(11.dp)) {
                 Icon(icon, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.padding(10.dp).size(21.dp))
@@ -621,7 +607,7 @@ private fun DashboardMetricCard(
         enabled = onClick != null,
         modifier = modifier,
         
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f)),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(DaleelSpacing.md),
@@ -752,7 +738,7 @@ fun SearchModeChooserScreen(
         modifier = Modifier.fillMaxSize()
             .testTag("search_mode_chooser")
             .padding(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.md),
-        contentPadding = PaddingValues(bottom = DaleelSpacing.md),
+        contentPadding = PaddingValues(bottom = 96.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -917,7 +903,7 @@ fun SearchScreen(
         Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(
             MaterialTheme.colorScheme.surfaceContainerLowest,
             MaterialTheme.colorScheme.background
-        )))) {
+        ))).haze(state = searchHazeState)) {
             Column(
                 modifier = Modifier.fillMaxWidth()
                     .padding(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.md)
@@ -1117,11 +1103,6 @@ fun SearchScreen(
         columns = GridCells.Adaptive(minSize = 340.dp),
         state = resultGridState,
         modifier = Modifier.fillMaxSize()
-            .background(Brush.verticalGradient(listOf(
-                MaterialTheme.colorScheme.surfaceContainerLowest,
-                MaterialTheme.colorScheme.background
-            )))
-            .haze(state = searchHazeState)
             .testTag("search_screen")
             .padding(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.md),
         contentPadding = PaddingValues(bottom = DaleelSpacing.md),
@@ -1448,7 +1429,7 @@ private fun InternalDirectorySearchCard(hit: InternalDirectorySearchHit, onClick
         border = DaleelCardBorder(),
         onClick = onClick, modifier = Modifier.fillMaxWidth(),
         
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f)),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1485,7 +1466,7 @@ private fun ExternalNameSearchCard(
         enabled = match.phone.isNotBlank(),
         modifier = Modifier.fillMaxWidth(),
         
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f)),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)) {
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
@@ -1517,7 +1498,7 @@ internal fun ExternalPhoneSearchCard(match: ExternalPhoneSearchResult, onClick: 
         enabled = match.phone.isNotBlank(),
         modifier = Modifier.fillMaxWidth(),
         
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f)),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1544,7 +1525,7 @@ private fun GroupedPhoneCard(group: GroupedPhoneResult, onClick: () -> Unit) {
         shape = DaleelShapes.large,
         border = DaleelCardBorder(),
         onClick = onClick, modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f)),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),) {
         Column(modifier = Modifier.fillMaxWidth().padding(15.dp),
             verticalArrangement = Arrangement.spacedBy(11.dp)) {
@@ -1630,7 +1611,7 @@ private fun IndividualSearchCard(item: SearchResultItem, onClick: () -> Unit) {
         shape = DaleelShapes.large,
         border = DaleelCardBorder(),
         onClick = onClick, modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f)),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),) {
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
