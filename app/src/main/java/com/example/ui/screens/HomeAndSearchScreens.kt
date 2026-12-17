@@ -800,6 +800,14 @@ fun SearchScreen(
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        if (isSearching) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column(verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)) {
+                    ShimmerSearchCard(modifier = Modifier.fillMaxWidth())
+                    ShimmerSearchCard(modifier = Modifier.fillMaxWidth(), lineCount = 2)
+                }
+            }
+        }
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -964,15 +972,6 @@ fun SearchScreen(
                 modifier = Modifier.weight(1f).testTag("search_individual_chip"),
                 variant = if (!groupedMode) DaleelButtonVariant.Primary else DaleelButtonVariant.Secondary
             )
-        }
-
-        if (isSearching) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Column(verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)) {
-                    ShimmerSearchCard(modifier = Modifier.fillMaxWidth())
-                    ShimmerSearchCard(modifier = Modifier.fillMaxWidth(), lineCount = 2)
-                }
-            }
         }
 
             }

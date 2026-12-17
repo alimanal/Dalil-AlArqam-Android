@@ -925,8 +925,8 @@ fun StatMetricCard(
         modifier = modifier,
         
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-         MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)) {
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
