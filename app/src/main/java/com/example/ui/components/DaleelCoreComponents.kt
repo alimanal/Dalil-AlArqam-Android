@@ -228,7 +228,6 @@ fun DaleelTextField(
         verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
     ) {
         OutlinedTextField(
-            shape = DaleelShapes.large,
             value = value,
             onValueChange = onValueChange,
             modifier = Modifier

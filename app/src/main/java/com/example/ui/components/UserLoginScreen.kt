@@ -1,6 +1,7 @@
 package com.example.ui.components
 
-import com.example.ui.theme.DaleelShapesimport androidx.compose.ui.text.input.ImeAction
+import com.example.ui.theme.DaleelShapes
+import androidx.compose.ui.text.input.ImeAction
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
