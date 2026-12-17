@@ -51,6 +51,8 @@ import java.util.ArrayDeque
 import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.Calendar
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
 enum class SmsColumnRole { SENDER, RECEIVER, PEER_PHONE, DIRECTION, PEER_NAME, BODY, DATE, TIME }
@@ -156,6 +158,8 @@ data class SmsArchiveUiState(
     val messageSearchResults: List<SmsMessageSearchHit> = emptyList(),
     val selectedMessageSearchHit: SmsMessageSearchHit? = null,
     val isSearchingMessageText: Boolean = false,
+    val messageSearchStartDateMs: Long? = null,
+    val messageSearchEndDateMs: Long? = null,
     val selectedAssociation: SmsArchiveAssociation? = null,
     val conversationNames: Map<String, List<String>> = emptyMap(),
     val selectedPeerPhone: String? = null,
@@ -961,6 +965,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     fun openMessageSearchConversation(hit: SmsMessageSearchHit) {
         if (!userAccounts.isAllowed(OwnerPermission.SEARCH_SMS_ARCHIVES)) return
         _state.update { it.copy(selectedMessageSearchHit = hit, messages = emptyList(),
+            messageSearchStartDateMs = null, messageSearchEndDateMs = null,
             isLoadingMoreMessages = true, hasMoreMessages = false, errorMessage = null) }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
@@ -981,34 +986,83 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    /** Applies a calendar-day range to the complete message-pair conversation, including later pages. */
+    fun filterMessageSearchConversationByDateRange(startDateMs: Long?, endDateMs: Long?) {
+        if (!userAccounts.isAllowed(OwnerPermission.SEARCH_SMS_ARCHIVES)) return
+        val hit = _state.value.selectedMessageSearchHit ?: return
+        if (startDateMs != null && endDateMs != null && endDateMs < startDateMs) return
+        _state.update { current -> current.copy(
+            messageSearchStartDateMs = startDateMs,
+            messageSearchEndDateMs = endDateMs,
+            messages = emptyList(),
+            isLoadingMoreMessages = true,
+            hasMoreMessages = false,
+            errorMessage = null
+        ) }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val effectiveStart = startDateMs?.let(::localStartOfPickerDay)
+                val effectiveEnd = (endDateMs ?: startDateMs)?.let(::localEndOfPickerDay)
+                repository.getMessagePairConversation(
+                    hit.archiveId, hit.senderNormalized, hit.receiverNormalized,
+                    limit = MESSAGE_PAGE_SIZE, offset = 0,
+                    startTimestampMs = effectiveStart, endTimestampMs = effectiveEnd
+                )
+            }.onSuccess { page ->
+                _state.update { current ->
+                    if (current.selectedMessageSearchHit?.messageId != hit.messageId ||
+                        current.messageSearchStartDateMs != startDateMs || current.messageSearchEndDateMs != endDateMs) current
+                    else current.copy(messages = page, isLoadingMoreMessages = false,
+                        hasMoreMessages = page.size >= MESSAGE_PAGE_SIZE)
+                }
+            }.onFailure { error ->
+                _state.update { current ->
+                    if (current.selectedMessageSearchHit?.messageId != hit.messageId ||
+                        current.messageSearchStartDateMs != startDateMs || current.messageSearchEndDateMs != endDateMs) current
+                    else current.copy(isLoadingMoreMessages = false,
+                        errorMessage = error.message ?: "تعذر تطبيق تصفية التاريخ على الرسائل.")
+                }
+            }
+        }
+    }
     fun loadMoreMessageSearchConversation() {
         if (!userAccounts.isAllowed(OwnerPermission.SEARCH_SMS_ARCHIVES)) return
         val current = _state.value
         val hit = current.selectedMessageSearchHit ?: return
         if (current.isLoadingMoreMessages || !current.hasMoreMessages) return
         val offset = current.messages.size
+        val requestedStartDate = current.messageSearchStartDateMs
+        val requestedEndDate = current.messageSearchEndDateMs
         _state.update { it.copy(isLoadingMoreMessages = true) }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 repository.getMessagePairConversation(
                     hit.archiveId, hit.senderNormalized, hit.receiverNormalized,
-                    limit = MESSAGE_PAGE_SIZE, offset = offset
+                    limit = MESSAGE_PAGE_SIZE, offset = offset,
+                    startTimestampMs = requestedStartDate?.let(::localStartOfPickerDay),
+                    endTimestampMs = (requestedEndDate ?: requestedStartDate)?.let(::localEndOfPickerDay)
                 )
             }.onSuccess { page ->
                 _state.update { state ->
-                    if (state.selectedMessageSearchHit?.messageId != hit.messageId) state
+                    if (state.selectedMessageSearchHit?.messageId != hit.messageId ||
+                        state.messageSearchStartDateMs != requestedStartDate || state.messageSearchEndDateMs != requestedEndDate) state
                     else state.copy(messages = state.messages + page,
                         isLoadingMoreMessages = false, hasMoreMessages = page.size >= MESSAGE_PAGE_SIZE)
                 }
             }.onFailure { error ->
-                _state.update { it.copy(isLoadingMoreMessages = false,
-                    errorMessage = error.message ?: "تعذر تحميل بقية المحادثة.") }
+                _state.update { state ->
+                    if (state.selectedMessageSearchHit?.messageId != hit.messageId ||
+                        state.messageSearchStartDateMs != requestedStartDate || state.messageSearchEndDateMs != requestedEndDate) state
+                    else state.copy(isLoadingMoreMessages = false,
+                        errorMessage = error.message ?: "تعذر تحميل بقية المحادثة.")
+                }
             }
         }
     }
 
     fun closeMessageSearchConversation() {
         _state.update { it.copy(selectedMessageSearchHit = null, messages = emptyList(),
+            messageSearchStartDateMs = null, messageSearchEndDateMs = null,
             isLoadingMoreMessages = false, hasMoreMessages = false) }
     }
 
@@ -1022,6 +1076,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 messageSearchResults = emptyList(),
                 selectedMessageSearchHit = null,
                 isSearchingMessageText = false,
+                messageSearchStartDateMs = null,
+                messageSearchEndDateMs = null,
                 messages = if (wasTextSearchConversation) emptyList() else current.messages,
                 isLoadingMoreMessages = if (wasTextSearchConversation) false else current.isLoadingMoreMessages,
                 hasMoreMessages = if (wasTextSearchConversation) false else current.hasMoreMessages
@@ -1349,4 +1405,23 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         private const val KEY_ALLOWED_SENDERS = "allowed_sender_ids"
         private const val KEY_ALLOWED_PHRASES = "allowed_message_phrases"
     }
+}
+
+/** DatePicker stores UTC-midnight dates; message timestamps use the device local time zone. */
+private fun localStartOfPickerDay(utcMidnightMillis: Long): Long {
+    val pickerDate = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = utcMidnightMillis }
+    return Calendar.getInstance().apply {
+        clear()
+        set(pickerDate.get(Calendar.YEAR), pickerDate.get(Calendar.MONTH), pickerDate.get(Calendar.DAY_OF_MONTH), 0, 0, 0)
+    }.timeInMillis
+}
+
+private fun localEndOfPickerDay(utcMidnightMillis: Long): Long {
+    val pickerDate = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = utcMidnightMillis }
+    return Calendar.getInstance().apply {
+        clear()
+        set(pickerDate.get(Calendar.YEAR), pickerDate.get(Calendar.MONTH), pickerDate.get(Calendar.DAY_OF_MONTH), 0, 0, 0)
+        add(Calendar.DAY_OF_MONTH, 1)
+        add(Calendar.MILLISECOND, -1)
+    }.timeInMillis
 }

@@ -3,10 +3,19 @@ package com.example
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -22,6 +31,9 @@ import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.StatMetricCard
 import com.example.ui.components.ShimmerSearchCard
 import com.example.ui.components.DaleelSectionHeader
+import com.example.ui.components.DaleelTextField
+import com.example.ui.components.PinGateDialog
+import com.example.security.PinVerificationResult
 import com.example.ui.theme.DaleelTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -216,5 +228,56 @@ class DaleelSharedComponentsUiTests {
         }
 
         composeRule.onNodeWithTag("shimmer_search_card").assertIsDisplayed()
+    }
+    @Test
+    fun errorFieldTriggersOneHapticPerErrorTransitionNotOnEveryRecomposition() {
+        val haptics = RecordingHapticFeedback()
+        composeRule.setContent {
+            CompositionLocalProvider(LocalHapticFeedback provides haptics) {
+                DaleelTheme {
+                    val revision = remember { mutableIntStateOf(0) }
+                    Column {
+                        Text("تحديث ${revision.intValue}")
+                        DaleelTextField(value = "", onValueChange = {}, label = "الاسم", error = "الاسم مطلوب", testTag = "error_field")
+                        Button(onClick = { revision.intValue++ }) { Text("إعادة التركيب") }
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        assertEquals(listOf(HapticFeedbackType.LongPress), haptics.events)
+        composeRule.onNodeWithText("إعادة التركيب").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf(HapticFeedbackType.LongPress), haptics.events)
+        composeRule.onNodeWithTag("error_field").assertIsDisplayed()
+    }
+
+    @Test
+    fun pinGateUsesDraggableSheetAndHapticsOnWrongPinSubmission() {
+        val haptics = RecordingHapticFeedback()
+        composeRule.setContent {
+            CompositionLocalProvider(LocalHapticFeedback provides haptics) {
+                DaleelTheme {
+                    PinGateDialog(
+                        title = "تأكيد صلاحية المدير",
+                        onDismiss = {},
+                        onVerifyPin = { PinVerificationResult.WrongPin(2) },
+                        onVerified = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("pin_gate_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("pin_gate_confirm").performClick()
+        composeRule.onNodeWithText("رمز خاطئ. المتبقي: 2 محاولات").assertIsDisplayed()
+        assertEquals(listOf(HapticFeedbackType.LongPress), haptics.events)
+    }
+
+    private class RecordingHapticFeedback : HapticFeedback {
+        val events = mutableListOf<HapticFeedbackType>()
+        override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
+            events += hapticFeedbackType
+        }
     }
 }

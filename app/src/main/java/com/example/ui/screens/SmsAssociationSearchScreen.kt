@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import com.example.ui.theme.DaleelShapes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -48,6 +49,7 @@ fun SmsAssociationSearchScreen(
             )
             Spacer(Modifier.height(12.dp))
             OutlinedTextField(
+                shape = DaleelShapes.large,
                 value = phone,
                 onValueChange = { phone = it },
                 modifier = Modifier.fillMaxWidth().testTag("sms_association_phone_input"),

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import com.example.ui.theme.DaleelShapes
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -449,6 +450,7 @@ private fun SheetMappingCard(
                     val selectedNameHeader = mapping.nameColumnIndex
                         ?.let { sheet.headers.getOrNull(it) } ?: "بدون عمود اسم"
                     OutlinedTextField(
+                        shape = DaleelShapes.large,
                         value = selectedNameHeader,
                         onValueChange = {},
                         readOnly = true,
@@ -654,6 +656,7 @@ fun ImportDatabaseScreen(
                     ) {
                         Text("قاعدة البيانات مشفرة", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         OutlinedTextField(
+                            shape = DaleelShapes.large,
                             value = dbPassphrase,
                             onValueChange = { dbPassphrase = it },
                             label = { Text("مفتاح فك تشفير SQLCipher") },
@@ -1029,6 +1032,7 @@ private fun TableColumnDropdown(
     var expanded by remember { mutableStateOf(false) }
     ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = !expanded }) {
         OutlinedTextField(
+            shape = DaleelShapes.large,
             value = selected.ifBlank { "اختر..." },
             onValueChange = {},
             readOnly = true,

@@ -1,5 +1,6 @@
 package com.example.ui.screens
-import com.example.ui.components.rememberKeyboardDismissActions
+
+import com.example.ui.theme.DaleelShapesimport com.example.ui.components.rememberKeyboardDismissActions
 import androidx.compose.ui.text.input.ImeAction
 
 import android.net.Uri
@@ -283,6 +284,7 @@ fun BackupRestoreScreen(
                         )
                         if (isOwner) {
                             OutlinedTextField(
+                                shape = DaleelShapes.large,
                                 value = ownerPin,
                                 onValueChange = { if (it.all(Char::isDigit)) ownerPin = it },
                                 label = { Text("رمز المالك (4 أرقام أو أكثر)") },
@@ -293,6 +295,7 @@ fun BackupRestoreScreen(
                                 modifier = Modifier.fillMaxWidth().testTag("backup_pin_input")
                             )
                             OutlinedTextField(
+                                shape = DaleelShapes.large,
                                 value = recoveryKey,
                                 onValueChange = { recoveryKey = it },
                                 label = { Text("مفتاح الاسترداد") },
@@ -308,6 +311,7 @@ fun BackupRestoreScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             OutlinedTextField(
+                                shape = DaleelShapes.large,
                                 value = standardPin,
                                 onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) standardPin = it },
                                 label = { Text("رمز حساب المستخدم العادي") },
@@ -318,6 +322,7 @@ fun BackupRestoreScreen(
                                 modifier = Modifier.fillMaxWidth().testTag("backup_standard_pin_input")
                             )
                             OutlinedTextField(
+                                shape = DaleelShapes.large,
                                 value = standardRecoveryCode,
                                 onValueChange = { standardRecoveryCode = it.filterNot(Char::isWhitespace).uppercase().take(64) },
                                 label = { Text("رمز استعادة النسخة (64 خانة)") },
@@ -781,6 +786,7 @@ fun SecuritySettingsScreen(
                 ) {
                     DaleelSectionHeader(title = "اختبار كشف الرقم من القاعدة المحلية")
                     OutlinedTextField(
+                        shape = DaleelShapes.large,
                         value = testPhone,
                         onValueChange = { testPhone = it },
                         label = { Text("أدخل رقم هاتف للاختبار (مثلاً 777123456)") },
@@ -914,6 +920,7 @@ fun SecuritySettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     OutlinedTextField(
+                        shape = DaleelShapes.large,
                         value = standardPin,
                         onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) standardPin = it },
                         label = { Text("رمز المستخدم (4 أرقام)") },
@@ -924,6 +931,7 @@ fun SecuritySettingsScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
+                        shape = DaleelShapes.large,
                         value = standardPinConfirm,
                         onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) standardPinConfirm = it },
                         label = { Text("تأكيد الرمز") },
@@ -970,6 +978,7 @@ fun SecuritySettingsScreen(
                 ) {
                     DaleelSectionHeader(title = "تغيير رمز المالك")
                     OutlinedTextField(
+                        shape = DaleelShapes.large,
                         value = currentPin,
                         onValueChange = { if (it.all(Char::isDigit)) currentPin = it },
                         label = { Text("الرمز الحالي") },
@@ -980,6 +989,7 @@ fun SecuritySettingsScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
+                        shape = DaleelShapes.large,
                         value = newPin,
                         onValueChange = { if (it.all(Char::isDigit)) newPin = it },
                         label = { Text("الرمز الجديد (4 أرقام)") },
@@ -1028,6 +1038,7 @@ fun SecuritySettingsScreen(
                 ) {
                     DaleelSectionHeader(title = "إعادة تعيين الرمز بمفتاح الاسترداد")
                     OutlinedTextField(
+                        shape = DaleelShapes.large,
                         value = recKeyInput,
                         onValueChange = { recKeyInput = it },
                         label = { Text("مفتاح الاسترداد") },
@@ -1037,6 +1048,7 @@ fun SecuritySettingsScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
+                        shape = DaleelShapes.large,
                         value = recNewPin,
                         onValueChange = { if (it.all(Char::isDigit)) recNewPin = it },
                         label = { Text("رمز مالك جديد (4 أرقام)") },

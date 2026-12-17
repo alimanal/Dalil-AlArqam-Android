@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import com.example.ui.theme.DaleelShapes
 import android.content.res.Configuration
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +22,9 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -215,11 +219,16 @@ fun DaleelTextField(
     leadingIcon: (@Composable () -> Unit)? = null,
     testTag: String = "daleel_text_field"
 ) {
+    val hapticFeedback = LocalHapticFeedback.current
+    LaunchedEffect(error) {
+        if (!error.isNullOrBlank()) hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+    }
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
     ) {
         OutlinedTextField(
+            shape = DaleelShapes.large,
             value = value,
             onValueChange = onValueChange,
             modifier = Modifier
@@ -237,7 +246,7 @@ fun DaleelTextField(
                 keyboardType = keyboardType,
                 imeAction = imeAction
             ),
-            shape = RoundedCornerShape(DaleelCorners.sm),
+            shape = DaleelShapes.large,
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = MaterialTheme.colorScheme.primary,
                 unfocusedBorderColor = MaterialTheme.colorScheme.outline,

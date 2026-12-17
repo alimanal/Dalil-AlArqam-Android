@@ -304,11 +304,19 @@ interface SmsArchiveDao {
             (senderNormalized = :senderPhone AND receiverNormalized = :receiverPhone)
             OR (senderNormalized = :receiverPhone AND receiverNormalized = :senderPhone)
         )
+          AND (:startTimestampMs IS NULL OR timestampMs >= :startTimestampMs)
+          AND (:endTimestampMs IS NULL OR timestampMs <= :endTimestampMs)
         ORDER BY timestampMs ASC, id ASC
         LIMIT :limit OFFSET :offset
     """)
     suspend fun getMessagePairConversationMessages(
-        archiveId: Long, senderPhone: String, receiverPhone: String, limit: Int, offset: Int
+        archiveId: Long,
+        senderPhone: String,
+        receiverPhone: String,
+        startTimestampMs: Long?,
+        endTimestampMs: Long?,
+        limit: Int,
+        offset: Int
     ): List<SmsMessageEntity>
 
     // Backup APIs intentionally expose bounded pages and preserve exact row identities.

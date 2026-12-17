@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -17,6 +18,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Block
@@ -26,7 +28,9 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -426,6 +430,7 @@ private fun EntryManageCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ManageSourcesScreen(
     sources: List<ImportSourceEntity>,
@@ -443,6 +448,7 @@ fun ManageSourcesScreen(
     var unlockSource by remember { mutableStateOf<ExternalSqliteSourceEntity?>(null) }
     var unlockPassword by remember { mutableStateOf("") }
     var unlockError by remember { mutableStateOf<String?>(null) }
+    val hapticFeedback = androidx.compose.ui.platform.LocalHapticFeedback.current
 
     val sourcesGridState = rememberLazyGridState()
     Box(Modifier.fillMaxSize()) {
@@ -668,24 +674,28 @@ fun ManageSourcesScreen(
     )
     }
     if (unlockSource != null) {
-        AlertDialog(
+        ModalBottomSheet(
             onDismissRequest = { unlockSource = null },
-            title = { Text("فتح قاعدة SQLite المشفرة") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(unlockSource?.displayName.orEmpty())
-                    OutlinedTextField(value = unlockPassword, onValueChange = { unlockPassword = it; unlockError = null }, label = { Text("كلمة مرور قاعدة البيانات") }, singleLine = true)
-                    unlockError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            dragHandle = { BottomSheetDefaults.DragHandle() }
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().imePadding().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("فتح قاعدة SQLite المشفرة", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(unlockSource?.displayName.orEmpty(), style = MaterialTheme.typography.bodyMedium)
+                OutlinedTextField(shape = DaleelShapes.large, value = unlockPassword, onValueChange = { unlockPassword = it; unlockError = null }, label = { Text("كلمة مرور قاعدة البيانات") }, singleLine = true, isError = unlockError != null, modifier = Modifier.fillMaxWidth())
+                unlockError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TextButton(onClick = { unlockSource = null }, modifier = Modifier.weight(1f)) { Text("إلغاء") }
+                    Button(onClick = {
+                        val selected = unlockSource ?: return@Button
+                        onUnlockExternalSource(selected.id, unlockPassword) { error ->
+                            unlockError = error
+                            if (error == null) unlockSource = null else hapticFeedback.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                        }
+                    }, modifier = Modifier.weight(1f)) { Text("فتح") }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val selected = unlockSource ?: return@TextButton
-                    onUnlockExternalSource(selected.id, unlockPassword) { error -> unlockError = error; if (error == null) unlockSource = null }
-                }) { Text("فتح") }
-            },
-            dismissButton = { TextButton(onClick = { unlockSource = null }) { Text("إلغاء") } }
-        )
+            }
+        }
     }
 }
 
@@ -771,6 +781,7 @@ fun InvalidNumbersScreen(    invalidEntries: List<DirectoryEntryWithDetails>,
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExceptionsScreen(
     exceptions: List<ExceptionNumberEntity>,
@@ -845,48 +856,26 @@ fun ExceptionsScreen(
         var phone by remember { mutableStateOf("") }
         var label by remember { mutableStateOf("") }
         var suppress by remember { mutableStateOf(true) }
-        AlertDialog(
+        ModalBottomSheet(
             onDismissRequest = { showAdd = false },
-            title = { Text("إضافة رقم إلى الاستثناءات") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = phone,
-                        onValueChange = { phone = it },
-                        label = { Text("رقم الهاتف") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = label,
-                        onValueChange = { label = it },
-                        label = { Text("الوصف / السبب") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = suppress, onCheckedChange = { suppress = it })
-                        Text("عدم إظهار نافذة كشف الهوية لهذا الرقم")
-                    }
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            dragHandle = { BottomSheetDefaults.DragHandle() }
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().imePadding().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("إضافة رقم إلى الاستثناءات", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                OutlinedTextField(shape = DaleelShapes.large, value = phone, onValueChange = { phone = it }, label = { Text("رقم الهاتف") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(shape = DaleelShapes.large, value = label, onValueChange = { label = it }, label = { Text("الوصف / السبب") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(checked = suppress, onCheckedChange = { suppress = it }); Text("عدم إظهار نافذة كشف الهوية لهذا الرقم") }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TextButton(onClick = { showAdd = false }, modifier = Modifier.weight(1f)) { Text("إلغاء") }
+                    Button(enabled = phone.isNotBlank(), onClick = { showAdd = false; onAddException(phone, label, suppress) }, modifier = Modifier.weight(1f)) { Text("حفظ") }
                 }
-            },
-            confirmButton = {
-                Button(
-                    enabled = phone.isNotBlank(),
-                    onClick = {
-                        showAdd = false
-                        onAddException(phone, label, suppress)
-                    }
-                ) { Text("حفظ") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAdd = false }) { Text("إلغاء") }
             }
-        )
+        }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CategoriesScreen(
     categories: List<CategoryWithCount>,
@@ -964,67 +953,40 @@ fun CategoriesScreen(
 
     if (showCreate) {
         var name by remember { mutableStateOf("") }
-        AlertDialog(
+        ModalBottomSheet(
             onDismissRequest = { showCreate = false },
-            title = { Text("إنشاء تصنيف جديد") },
-            text = {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("اسم التصنيف") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                Button(
-                    enabled = name.isNotBlank(),
-                    onClick = {
-                        showCreate = false
-                        onCreateCategory(name, "#0E6B5E", "label")
-                    }
-                ) { Text("إنشاء") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCreate = false }) { Text("إلغاء") }
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            dragHandle = { BottomSheetDefaults.DragHandle() }
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().imePadding().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("إنشاء تصنيف جديد", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                OutlinedTextField(shape = DaleelShapes.large, value = name, onValueChange = { name = it }, label = { Text("اسم التصنيف") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TextButton(onClick = { showCreate = false }, modifier = Modifier.weight(1f)) { Text("إلغاء") }
+                    Button(enabled = name.isNotBlank(), onClick = { showCreate = false; onCreateCategory(name, "#0E6B5E", "label") }, modifier = Modifier.weight(1f)) { Text("إنشاء") }
+                }
             }
-        )
+        }
     }
 
     editingCat?.let { cat ->
         var name by remember { mutableStateOf(cat.name) }
-        AlertDialog(
+        ModalBottomSheet(
             onDismissRequest = { editingCat = null },
-            title = { Text("تعديل التصنيف") },
-            text = {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("اسم التصنيف") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                Button(
-                    enabled = name.isNotBlank(),
-                    onClick = {
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            dragHandle = { BottomSheetDefaults.DragHandle() }
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().imePadding().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("تعديل التصنيف", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                OutlinedTextField(shape = DaleelShapes.large, value = name, onValueChange = { name = it }, label = { Text("اسم التصنيف") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TextButton(onClick = { editingCat = null }, modifier = Modifier.weight(1f)) { Text("إلغاء") }
+                    Button(enabled = name.isNotBlank(), onClick = {
                         editingCat = null
-                        onUpdateCategory(
-                            CategoryEntity(
-                                id = cat.id,
-                                name = name.trim(),
-                                colorHex = cat.colorHex,
-                                iconName = cat.iconName,
-                                isDefault = cat.isDefault
-                            )
-                        )
-                    }
-                ) { Text("حفظ") }
-            },
-            dismissButton = {
-                TextButton(onClick = { editingCat = null }) { Text("إلغاء") }
+                        onUpdateCategory(CategoryEntity(id = cat.id, name = name.trim(), colorHex = cat.colorHex, iconName = cat.iconName, isDefault = cat.isDefault))
+                    }, modifier = Modifier.weight(1f)) { Text("حفظ") }
+                }
             }
-        )
+        }
     }
 }

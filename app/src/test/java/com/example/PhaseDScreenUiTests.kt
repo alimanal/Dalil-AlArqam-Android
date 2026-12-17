@@ -106,7 +106,45 @@ class PhaseDScreenUiTests {
         composeRule.onNodeWithTag("manage_database_screen").assertIsDisplayed()
         composeRule.onNodeWithText("إدارة سجلات الدليل").assertIsDisplayed()
         composeRule.onNodeWithText("لا توجد سجلات بعد").assertIsDisplayed()
-        composeRule.onNodeWithTag("add_manual_entry_fab").assertIsDisplayed()
+        composeRule.onNodeWithTag("add_manual_entry_fab").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("إضافة سجل جديد").assertIsDisplayed()
+        composeRule.onNodeWithText("رقم الهاتف (اختياري للسجلات بدون رقم)").assertIsDisplayed()
+    }
+
+    @Test
+    fun exceptionEntryOpensKeyboardAwareBottomSheet() {
+        composeRule.setContent {
+            DaleelTheme {
+                ExceptionsScreen(
+                    exceptions = emptyList(),
+                    onAddException = { _, _, _ -> },
+                    onDeleteException = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("add_exception_fab").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("إضافة رقم إلى الاستثناءات").assertIsDisplayed()
+        composeRule.onNodeWithText("رقم الهاتف").assertIsDisplayed()
+        composeRule.onNodeWithText("الوصف / السبب").assertIsDisplayed()
+    }
+
+    @Test
+    fun categoryCreationOpensBottomSheetInsteadOfAlertDialog() {
+        composeRule.setContent {
+            DaleelTheme {
+                CategoriesScreen(
+                    categories = emptyList(),
+                    onCreateCategory = { _, _, _ -> },
+                    onUpdateCategory = {},
+                    onDeleteCategory = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("add_category_fab").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("إنشاء تصنيف جديد").assertIsDisplayed()
+        composeRule.onNodeWithText("اسم التصنيف").assertIsDisplayed()
     }
 
     @Test

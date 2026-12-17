@@ -226,11 +226,15 @@ class SmsArchiveRepository(
         senderPhone: String,
         receiverPhone: String,
         limit: Int = 1000,
-        offset: Int = 0
+        offset: Int = 0,
+        startTimestampMs: Long? = null,
+        endTimestampMs: Long? = null
     ): List<SmsMessageEntity> = smsDao.getMessagePairConversationMessages(
         archiveId = archiveId,
         senderPhone = senderPhone,
         receiverPhone = receiverPhone,
+        startTimestampMs = startTimestampMs,
+        endTimestampMs = endTimestampMs,
         limit = limit.coerceIn(1, 1000),
         offset = offset.coerceAtLeast(0)
     )

@@ -38,11 +38,12 @@ import com.example.ui.viewmodel.SmsColumnRole
 import com.example.ui.viewmodel.SmsSheetMappingDraft
 import com.example.ui.components.DaleelSectionHeader
 import com.example.ui.components.DaleelLazyListScrollbar
+import com.example.ui.theme.DaleelShapes
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun SmsArchiveScreen(
     state: SmsArchiveUiState,
@@ -70,6 +71,7 @@ fun SmsArchiveScreen(
     onOpenMessageSearchConversation: (SmsMessageSearchHit) -> Unit = {},
     onLoadMoreMessageSearchMessages: () -> Unit = {},
     onCloseMessageSearchConversation: () -> Unit = {},
+    onFilterMessageSearchConversationByDateRange: (Long?, Long?) -> Unit = { _, _ -> },
     onPickCollectionFiles: (String) -> Unit = {},
     onSelectCollection: (String) -> Unit = {}
 ) {
@@ -77,6 +79,7 @@ fun SmsArchiveScreen(
     var collectionName by remember { mutableStateOf("") }
     var renameArchiveId by remember { mutableStateOf<Long?>(null) }
     var renameArchiveName by remember { mutableStateOf("") }
+    var showMessageDateRangePicker by remember { mutableStateOf(false) }
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         val archiveListState = rememberLazyListState()
@@ -163,6 +166,7 @@ fun SmsArchiveScreen(
             ) {
                 item(key = "sms_archive_text_search_item") {
                     OutlinedTextField(
+                        shape = DaleelShapes.large,
                         value = state.messageSearchQuery,
                         onValueChange = onSearchMessagesAcrossArchives,
                         modifier = Modifier.fillMaxWidth().testTag("sms_archive_text_search"),
@@ -189,6 +193,20 @@ fun SmsArchiveScreen(
                     }
                     Text("المحادثة الكاملة من أرشيف الرسائل", style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 8.dp, top = 4.dp))
+                }
+                item(key = "sms_message_date_filter") {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = state.messageSearchStartDateMs != null || state.messageSearchEndDateMs != null, onClick = { showMessageDateRangePicker = true }, label = { Text("تصفية بالتاريخ") }, modifier = Modifier.testTag("sms_archive_date_range_filter"))
+                        if (state.messageSearchStartDateMs != null || state.messageSearchEndDateMs != null) {
+                            TextButton(onClick = { onFilterMessageSearchConversationByDateRange(null, null) }, modifier = Modifier.testTag("sms_archive_date_range_clear")) { Text("مسح التصفية") }
+                            Text(formatSmsDay(state.messageSearchStartDateMs ?: state.messageSearchEndDateMs!!) + " — " + formatSmsDay(state.messageSearchEndDateMs ?: state.messageSearchStartDateMs!!), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                if (state.messages.isEmpty() && !state.isLoadingMoreMessages) {
+                    item(key = "sms_archive_date_filter_empty") {
+                        EmptyArchiveCard(if (state.messageSearchStartDateMs != null || state.messageSearchEndDateMs != null) "لا توجد رسائل ضمن الفترة المحددة" else "لا توجد رسائل في هذه المحادثة", "يمكنك تغيير نطاق التاريخ أو مسح التصفية لعرض المحادثة كاملة.")
+                    }
                 }
                 itemsIndexed(state.messages, key = { _, message -> message.id }) { index, message ->
                     Row(
@@ -482,60 +500,35 @@ fun SmsArchiveScreen(
     }
 
     renameArchiveId?.let { archiveId ->
-        AlertDialog(
-            onDismissRequest = { renameArchiveId = null },
-            title = { Text("إعادة تسمية الأرشيف") },
-            text = {
-                OutlinedTextField(
-                    value = renameArchiveName,
-                    onValueChange = { renameArchiveName = it },
-                    singleLine = true,
-                    label = { Text("اسم الأرشيف") }
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onRenameArchive(archiveId, renameArchiveName)
-                        renameArchiveId = null
-                    },
-                    enabled = renameArchiveName.isNotBlank()
-                ) { Text("حفظ") }
-            },
-            dismissButton = { TextButton(onClick = { renameArchiveId = null }) { Text("إلغاء") } }
-        )
+        ModalBottomSheet(onDismissRequest = { renameArchiveId = null }, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), dragHandle = { BottomSheetDefaults.DragHandle() }) {
+            Column(Modifier.fillMaxWidth().imePadding().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("إعادة تسمية الأرشيف", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                OutlinedTextField(shape = DaleelShapes.large, value = renameArchiveName, onValueChange = { renameArchiveName = it }, singleLine = true, label = { Text("اسم الأرشيف") }, modifier = Modifier.fillMaxWidth())
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TextButton(onClick = { renameArchiveId = null }, modifier = Modifier.weight(1f)) { Text("إلغاء") }
+                    Button(enabled = renameArchiveName.isNotBlank(), onClick = { onRenameArchive(archiveId, renameArchiveName); renameArchiveId = null }, modifier = Modifier.weight(1f)) { Text("حفظ") }
+                }
+            }
+        }
     }
 
     if (showCreateCollectionDialog) {
-        AlertDialog(
-            onDismissRequest = {
-                showCreateCollectionDialog = false
-                collectionName = ""
-            },
-            title = { Text("إنشاء مسار أرشيف") },
-            text = {
-                OutlinedTextField(
-                    value = collectionName,
-                    onValueChange = { collectionName = it },
-                    modifier = Modifier.fillMaxWidth().testTag("sms_archive_collection_name"),
-                    singleLine = true,
-                    label = { Text("اسم المسار") },
-                    placeholder = { Text("مثلاً: تفريغات عام 2020") },
-                    supportingText = { Text("يُستخدم الاسم والرقم إن وُجدا، ويُسمح بالاستيراد باسم الملف عند عدم توافر هوية.") }
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onPickCollectionFiles(collectionName.trim())
-                        collectionName = ""
-                        showCreateCollectionDialog = false
-                    },
-                    enabled = collectionName.isNotBlank()
-                ) { Text("اختيار ملفات متعددة") }
-            },
-            dismissButton = { TextButton(onClick = { showCreateCollectionDialog = false; collectionName = "" }) { Text("إلغاء") } }
-        )
+        ModalBottomSheet(onDismissRequest = { showCreateCollectionDialog = false; collectionName = "" }, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), dragHandle = { BottomSheetDefaults.DragHandle() }) {
+            Column(Modifier.fillMaxWidth().imePadding().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("إنشاء مسار أرشيف", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                OutlinedTextField(shape = DaleelShapes.large, value = collectionName, onValueChange = { collectionName = it }, modifier = Modifier.fillMaxWidth().testTag("sms_archive_collection_name"), singleLine = true, label = { Text("اسم المسار") }, placeholder = { Text("مثلاً: تفريغات عام 2020") }, supportingText = { Text("يُستخدم الاسم والرقم إن وُجدا، ويُسمح بالاستيراد باسم الملف عند عدم توافر هوية.") })
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TextButton(onClick = { showCreateCollectionDialog = false; collectionName = "" }, modifier = Modifier.weight(1f)) { Text("إلغاء") }
+                    Button(enabled = collectionName.isNotBlank(), onClick = { onPickCollectionFiles(collectionName.trim()); collectionName = ""; showCreateCollectionDialog = false }, modifier = Modifier.weight(1f)) { Text("اختيار ملفات متعددة") }
+                }
+            }
+        }
+    }
+
+    if (showMessageDateRangePicker) {
+        DateRangePickerDialog(initialStartDateMillis = state.messageSearchStartDateMs, initialEndDateMillis = state.messageSearchEndDateMs,
+            onDismiss = { showMessageDateRangePicker = false },
+            onConfirm = { startDate, endDate -> onFilterMessageSearchConversationByDateRange(startDate, endDate); showMessageDateRangePicker = false })
     }
 
 
@@ -677,9 +670,10 @@ private fun ImportPreviewCard(
                     color = MaterialTheme.colorScheme.primary
                 )
             }
-            OutlinedTextField(value = preview.ownerName.orEmpty(), onValueChange = { onOwnerIdentityChange(it, preview.ownerPhone.orEmpty()) }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("اسم صاحب الهاتف (اختياري)") },
+            OutlinedTextField(shape = DaleelShapes.large, value = preview.ownerName.orEmpty(), onValueChange = { onOwnerIdentityChange(it, preview.ownerPhone.orEmpty()) }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("اسم صاحب الهاتف (اختياري)") },
                 supportingText = { Text("يُقرأ الاسم من اسم الملف إن وُجد، ويمكنك تصحيحه لهذا الملف فقط.") })
             OutlinedTextField(
+                shape = DaleelShapes.large,
                 value = preview.ownerPhone.orEmpty(),
                 onValueChange = { onOwnerIdentityChange(preview.ownerName.orEmpty(), it) },
                 modifier = Modifier.fillMaxWidth(),
@@ -703,6 +697,7 @@ private fun ImportPreviewCard(
                 }
             }
             OutlinedTextField(
+                shape = DaleelShapes.large,
                 value = allowedSendersText,
                 onValueChange = onAllowedSendersChange,
                 modifier = Modifier.fillMaxWidth(),
@@ -712,6 +707,7 @@ private fun ImportPreviewCard(
                 maxLines = 3
             )
             OutlinedTextField(
+                shape = DaleelShapes.large,
                 value = allowedPhrasesText,
                 onValueChange = onAllowedPhrasesChange,
                 modifier = Modifier.fillMaxWidth(),
@@ -797,6 +793,7 @@ private fun ColumnIndexField(
 ) {
     var value by remember(index) { mutableStateOf(index?.plus(1)?.toString().orEmpty()) }
     OutlinedTextField(
+        shape = DaleelShapes.large,
         value = value,
         onValueChange = { text ->
             value = text.filter(Char::isDigit).take(3)
@@ -910,3 +907,26 @@ private fun SmsMessageBubble(message: SmsMessageEntity, lookupPhone: String) {
 
 private fun formatSmsDate(timestamp: Long): String =
     SimpleDateFormat("yyyy/MM/dd  hh:mm a", Locale("ar")).format(Date(timestamp))
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DateRangePickerDialog(initialStartDateMillis: Long?, initialEndDateMillis: Long?, onDismiss: () -> Unit, onConfirm: (Long, Long) -> Unit) {
+    val pickerState = rememberDateRangePickerState(initialSelectedStartDateMillis = initialStartDateMillis, initialSelectedEndDateMillis = initialEndDateMillis)
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(enabled = pickerState.selectedStartDateMillis != null, onClick = {
+                val startDate = pickerState.selectedStartDateMillis ?: return@TextButton
+                onConfirm(startDate, pickerState.selectedEndDateMillis ?: startDate)
+            }) { Text("تطبيق") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } }
+    ) {
+        Column(Modifier.testTag("sms_archive_date_range_picker")) {
+            Text("تصفية الرسائل بالتاريخ", Modifier.padding(horizontal = 24.dp, vertical = 12.dp), style = MaterialTheme.typography.titleMedium)
+            DateRangePicker(state = pickerState, showModeToggle = false, modifier = Modifier.heightIn(max = 560.dp))
+        }
+    }
+}
+
+private fun formatSmsDay(timestamp: Long): String = SimpleDateFormat("yyyy/MM/dd", Locale("ar")).format(Date(timestamp))

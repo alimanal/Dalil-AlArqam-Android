@@ -867,7 +867,8 @@ fun DaleelRootApp(
                                     onSearchMessagesAcrossArchives = { smsVm.searchMessagesAcrossArchives(it) },
                                     onOpenMessageSearchConversation = { smsVm.openMessageSearchConversation(it) },
                                     onLoadMoreMessageSearchMessages = { smsVm.loadMoreMessageSearchConversation() },
-                                    onCloseMessageSearchConversation = { smsVm.closeMessageSearchConversation() }
+                                    onCloseMessageSearchConversation = { smsVm.closeMessageSearchConversation() },
+                                    onFilterMessageSearchConversationByDateRange = { start, end -> smsVm.filterMessageSearchConversationByDateRange(start, end) }
                                 )
                                 } else {
                                     Text("استعراض أرشيف الرسائل متاح لحساب المالك فقط.")

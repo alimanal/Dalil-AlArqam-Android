@@ -418,4 +418,54 @@ class SmsArchiveScreenUiTests {
         composeRule.onNodeWithText("إضافة تفريغ").performClick()
         assertEquals("تفريغات عام 2020", pickedCollection)
     }
+    @Test
+    fun messageSearchConversationOpensMaterialDateRangePicker() {
+        val state = SmsArchiveUiState(selectedMessageSearchHit = sampleTextSearchHit())
+        composeRule.setContent {
+            DaleelTheme {
+                SmsArchiveScreen(
+                    state = state, isOwner = true,
+                    onPickArchiveFolder = {}, onDeleteArchive = {}, onRenameArchive = { _, _ -> },
+                    onSelectArchive = {}, onPickExcel = {}, onPickExcelFolder = {}, onStartImport = {},
+                    onUpdateColumn = { _, _, _ -> }, onOwnerIdentityChange = { _, _ -> },
+                    onIncludeSheet = { _, _ -> }, onExcludeCarriersChange = {}, onExcludeAdvertisementsChange = {},
+                    onAllowedSendersChange = {}, onAllowedPhrasesChange = {}, onSearchPhone = {},
+                    onOpenConversation = {}, onLoadMoreMessages = {}, onCloseConversation = {}, onBackToArchives = {}
+                )
+            }
+        }
+        composeRule.onNodeWithTag("sms_archive_screen").performScrollToNode(hasText("تصفية بالتاريخ"))
+        composeRule.onNodeWithTag("sms_archive_date_range_filter").performClick()
+        composeRule.onNodeWithTag("sms_archive_date_range_picker").assertIsDisplayed()
+        composeRule.onNodeWithText("إلغاء").performClick()
+    }
+
+    @Test
+    fun activeDateRangeCanBeClearedFromMessageConversation() {
+        var requestedStart: Long? = 12_000L
+        var requestedEnd: Long? = 34_000L
+        composeRule.setContent {
+            DaleelTheme {
+                SmsArchiveScreen(
+                    state = SmsArchiveUiState(
+                        selectedMessageSearchHit = sampleTextSearchHit(),
+                        messageSearchStartDateMs = 12_000L,
+                        messageSearchEndDateMs = 34_000L
+                    ),
+                    isOwner = true,
+                    onPickArchiveFolder = {}, onDeleteArchive = {}, onRenameArchive = { _, _ -> },
+                    onSelectArchive = {}, onPickExcel = {}, onPickExcelFolder = {}, onStartImport = {},
+                    onUpdateColumn = { _, _, _ -> }, onOwnerIdentityChange = { _, _ -> },
+                    onIncludeSheet = { _, _ -> }, onExcludeCarriersChange = {}, onExcludeAdvertisementsChange = {},
+                    onAllowedSendersChange = {}, onAllowedPhrasesChange = {}, onSearchPhone = {},
+                    onOpenConversation = {}, onLoadMoreMessages = {}, onCloseConversation = {}, onBackToArchives = {},
+                    onFilterMessageSearchConversationByDateRange = { start, end -> requestedStart = start; requestedEnd = end }
+                )
+            }
+        }
+        composeRule.onNodeWithTag("sms_archive_screen").performScrollToNode(hasText("مسح التصفية"))
+        composeRule.onNodeWithTag("sms_archive_date_range_clear").performClick()
+        assertEquals(null, requestedStart)
+        assertEquals(null, requestedEnd)
+    }
 }
