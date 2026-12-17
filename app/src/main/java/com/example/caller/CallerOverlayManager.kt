@@ -1,6 +1,5 @@
 package com.example.caller
 
-import androidx.core.graphics.toColorInt
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.view.isGone
 import android.content.Context
@@ -148,7 +147,7 @@ object CallerOverlayManager {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 setPadding(dp(10), dp(4), dp(10), dp(4))
                 background = GradientDrawable().apply {
-                    setColor("#33FFFFFF".toColorInt())
+                    setColor(Color.argb(0x33, 255, 255, 255))
                     cornerRadius = dp(12).toFloat()
                 }
                 setOnClickListener { dismissOverlay(appCtx) }
@@ -205,7 +204,7 @@ object CallerOverlayManager {
                         background = GradientDrawable().apply {
                             setColor(Color.WHITE)
                             cornerRadius = dp(9).toFloat()
-                            setStroke(dp(1), "#FFD5DEE6".toColorInt())
+                            setStroke(dp(1), DaleelV2OutlineDark.toArgb())
                         }
                         setPadding(dp(3), dp(3), dp(3), dp(3))
                     }
