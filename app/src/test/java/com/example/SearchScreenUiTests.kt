@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.performTextInput
@@ -175,11 +176,38 @@ class SearchScreenUiTests {
         composeRule.onNodeWithTag("search_screen").performScrollToNode(hasText("اسم يمن موبايل"))
         composeRule.onNodeWithText("اسم يمن موبايل").assertIsDisplayed()
         composeRule.onNodeWithTag("search_filter_you").performClick()
-        composeRule.onNodeWithTag("search_screen").performScrollToKey("empty_results_card")
-        composeRule.onNodeWithText("لا توجد نتائج مطابقة").assertIsDisplayed()
+        composeRule.onAllNodesWithText("اسم يمن موبايل").assertCountEquals(0)
         composeRule.onNodeWithTag("search_filter_all").performClick()
         composeRule.onNodeWithTag("search_screen").performScrollToNode(hasText("اسم يمن موبايل"))
         composeRule.onNodeWithText("اسم يمن موبايل").assertIsDisplayed()
+    }
+
+    @Test
+    fun emptySearchResultsCanBeReachedByStableGridKey() {
+        val response = SearchResponse(
+            query = "لا توجد",
+            isPhoneQuery = false,
+            individualResults = emptyList(),
+            groupedByPhone = emptyList(),
+            elapsedMillis = 1L
+        )
+        composeRule.setContent {
+            DaleelTheme {
+                SearchScreen(
+                    query = "لا توجد",
+                    response = response,
+                    isSearching = false,
+                    onQueryChange = {},
+                    onInspectPhone = { _, _ -> },
+                    onNavigateToImport = null,
+                    onNavigate = {},
+                    mode = SearchScreenMode.NAME
+                )
+            }
+        }
+        composeRule.onNodeWithTag("search_screen")
+            .performScrollToKey("empty_results_card")
+        composeRule.onNodeWithText("لا توجد نتائج مطابقة").assertIsDisplayed()
     }
 
     @Test
