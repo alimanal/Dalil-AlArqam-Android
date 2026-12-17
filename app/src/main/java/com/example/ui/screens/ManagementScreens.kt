@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.ui.graphics.toArgb
+
 import com.example.ui.components.rememberKeyboardDismissActions
 
 import androidx.compose.foundation.layout.Arrangement
@@ -1035,7 +1037,7 @@ fun CategoriesScreen(
 )
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TextButton(onClick = { showCreate = false }, modifier = Modifier.weight(1f)) { Text("إلغاء") }
-                    Button(enabled = name.isNotBlank(), onClick = { showCreate = false; onCreateCategory(name, "#0E6B5E", "label") }, modifier = Modifier.weight(1f)) { Text("إنشاء") }
+                    Button(enabled = name.isNotBlank(), onClick = { showCreate = false; onCreateCategory(name, "#%06X".format(0xFFFFFF and MaterialTheme.colorScheme.primary.toArgb()), "label") }, modifier = Modifier.weight(1f)) { Text("إنشاء") }
                 }
             }
         }
