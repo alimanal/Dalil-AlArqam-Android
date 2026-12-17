@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -1173,6 +1174,7 @@ fun DaleelRootApp(
                                     .align(Alignment.BottomCenter)
                                     .fillMaxWidth()
                                     .padding(horizontal = 20.dp)
+                                    .windowInsetsPadding(WindowInsets.navigationBars)
                                     .padding(bottom = 12.dp)
                                     .clip(CircleShape)
                                     .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.55f))
