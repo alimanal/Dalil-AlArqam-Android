@@ -59,6 +59,7 @@ import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -155,15 +156,36 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val initialLookupPhone = intent?.getStringExtra("lookup_phone")
         val daleelApplication = application as DaleelApplication
+        daleelApplication.startDatabaseStartupCheck()
         setContent {
-            val startupFailure = daleelApplication.databaseStartupFailure
-            if (startupFailure != null) {
-                DatabaseStartupRecoveryScreen(
-                    message = startupFailure,
-                    onRetry = { if (daleelApplication.retryDatabaseStartup()) recreate() }
+            val startupState by daleelApplication.databaseStartupState.collectAsStateWithLifecycle()
+            when {
+                startupState.isChecking -> DatabaseStartupLoadingScreen()
+                startupState.errorMessage != null -> DatabaseStartupRecoveryScreen(
+                    message = startupState.errorMessage,
+                    onRetry = { daleelApplication.retryDatabaseStartup() }
                 )
-            } else {
-                DaleelRootApp(initialLookupPhone = initialLookupPhone)
+                else -> DaleelRootApp(initialLookupPhone = initialLookupPhone)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DatabaseStartupLoadingScreen() {
+    DaleelTheme {
+        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                CircularProgressIndicator()
+                Text(
+                    "جارٍ التحقق من قاعدة البيانات وتهيئة الترقية بأمان",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }

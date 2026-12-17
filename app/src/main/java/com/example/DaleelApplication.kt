@@ -20,6 +20,10 @@ import com.example.security.UserAccountManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 class AppContainer(
     context: Context,
@@ -77,6 +81,8 @@ class AppContainer(
     }
 }
 
+data class DatabaseStartupState(val isChecking: Boolean = true, val errorMessage: String? = null)
+
 class DaleelApplication : Application(), Configuration.Provider {
     // WorkManager's automatic Startup initializer is intentionally absent in the merged
     // app manifest. Providing configuration lets WorkManager initialize lazily and safely
@@ -92,32 +98,43 @@ class DaleelApplication : Application(), Configuration.Provider {
     // A call lookup must outlive a short-lived CallScreeningService binding.
     val applicationScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    @Volatile
-    var databaseStartupFailure: String? = null
-        private set
+    private val _databaseStartupState = MutableStateFlow(DatabaseStartupState())
+    val databaseStartupState: StateFlow<DatabaseStartupState> = _databaseStartupState.asStateFlow()
+    @Volatile private var startupCheckStarted = false
 
     override fun onCreate() {
         super.onCreate()
+        // Keep Application startup lightweight. Room/SQLCipher open and migrations run on IO
+        // only after MainActivity can display a loading or recovery state.
         container = AppContainer(this)
-        databaseStartupFailure = try {
-            container.databaseManager.getDatabase().openHelper.writableDatabase
-            null
-        } catch (error: Exception) {
-            Log.e("DaleelApplication", "Database startup failed; original user data was preserved", error)
-            error.localizedMessage ?: "تعذر فتح قاعدة البيانات الحالية بأمان."
-        }
     }
 
-    fun retryDatabaseStartup(): Boolean {
-        return try {
-            container.databaseManager.closeDatabase()
-            container.databaseManager.getDatabase().openHelper.writableDatabase
-            databaseStartupFailure = null
-            true
-        } catch (error: Exception) {
-            Log.e("DaleelApplication", "Database startup retry failed; original user data was preserved", error)
-            databaseStartupFailure = error.localizedMessage ?: "تعذر فتح قاعدة البيانات الحالية بأمان."
-            false
+    @Synchronized
+    fun startDatabaseStartupCheck() {
+        if (startupCheckStarted) return
+        startupCheckStarted = true
+        runDatabaseStartupCheck(retry = false)
+    }
+
+    fun retryDatabaseStartup() {
+        startupCheckStarted = true
+        _databaseStartupState.value = DatabaseStartupState(isChecking = true)
+        runDatabaseStartupCheck(retry = true)
+    }
+
+    private fun runDatabaseStartupCheck(retry: Boolean) {
+        applicationScope.launch {
+            val failure = runCatching {
+                if (retry) container.databaseManager.closeDatabase()
+                container.databaseManager.getDatabase().openHelper.writableDatabase
+            }.exceptionOrNull()
+            if (failure != null) {
+                Log.e("DaleelApplication", "Database startup failed; original user data was preserved", failure)
+            }
+            _databaseStartupState.value = DatabaseStartupState(
+                isChecking = false,
+                errorMessage = failure?.localizedMessage ?: failure?.javaClass?.simpleName
+            )
         }
     }
 }
