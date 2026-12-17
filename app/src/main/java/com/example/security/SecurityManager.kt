@@ -53,6 +53,8 @@ data class SecurityUiState(
     val lockedUntilEpochMs: Long = 0L
 )
 
+class DatabaseKeyUnavailableException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
+
 class SecurityManager(
     context: Context,
     private val sealer: MasterKeySealer = AndroidKeystoreSealer()
@@ -76,15 +78,28 @@ class SecurityManager(
 
     @Synchronized
     fun getOrCreateDatabaseKey(): ByteArray {
-        val vault = readVaultOrNull()
-        if (vault != null) {
-            return Base64.decode(vault.dekB64, Base64.NO_WRAP)
+        if (vaultFile.exists()) {
+            val vault = readVaultOrNull()
+                ?: throw DatabaseKeyUnavailableException(
+                    "ملف مفاتيح قاعدة البيانات موجود لكنه غير قابل للقراءة؛ تم الاحتفاظ بقاعدة البيانات دون تعديل."
+                )
+            val dek = runCatching { Base64.decode(vault.dekB64, Base64.NO_WRAP) }
+                .getOrElse { throw DatabaseKeyUnavailableException("تعذر فك مفتاح قاعدة البيانات المحفوظ.", it) }
+            if (dek.size != 32) throw DatabaseKeyUnavailableException("طول مفتاح قاعدة البيانات المحفوظ غير صالح؛ لم يتم استبداله.")
+            return dek
         }
-        // Generate ephemeral DEK sealed in Keystore if DB is initialized before onboarding finishes;
-        // once owner configures PIN, the same DEK is wrapped into the owner vault.
         val tempFile = File(vaultFile.parentFile, TEMP_DEK_FILE_NAME)
         if (tempFile.exists()) {
-            return sealer.unseal(tempFile.readBytes())
+            val dek = runCatching { sealer.unseal(tempFile.readBytes()) }
+                .getOrElse { throw DatabaseKeyUnavailableException("تعذر استعادة مفتاح التهيئة المؤقت.", it) }
+            if (dek.size != 32) throw DatabaseKeyUnavailableException("مفتاح التهيئة المؤقت غير صالح.")
+            return dek
+        }
+        val existingDatabase = File(vaultFile.parentFile?.parentFile, "databases/daleel_alarqam_encrypted.db")
+        if (existingDatabase.exists() && existingDatabase.length() > 0L) {
+            throw DatabaseKeyUnavailableException(
+                "قاعدة بيانات مشفرة موجودة دون ملف مفتاح قابل للاستعادة؛ تم الاحتفاظ بالملف الأصلي ولم يُنشأ مفتاح بديل."
+            )
         }
         val freshDek = ByteArray(32).also { rng.nextBytes(it) }
         tempFile.writeBytes(sealer.seal(freshDek))

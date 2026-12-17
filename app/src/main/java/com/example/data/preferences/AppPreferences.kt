@@ -45,15 +45,15 @@ class AppPreferences(private val context: Context) {
     val preferencesFlow: Flow<UserPreferencesState> = context.dataStore.data
         .map { prefs ->
             UserPreferencesState(
-                themeMode = prefs[Keys.THEME_MODE]?.let {
+                themeMode = runCatching { prefs[Keys.THEME_MODE] }.getOrNull()?.let {
                     runCatching { ThemeMode.valueOf(it) }.getOrNull()
                 } ?: ThemeMode.SYSTEM,
-                defaultRegionCode = prefs[Keys.DEFAULT_REGION] ?: "YE",
-                callerIdEnabled = prefs[Keys.CALLER_ID_ENABLED] ?: true,
-                floatingOverlayEnabled = prefs[Keys.FLOATING_OVERLAY_ENABLED] ?: true,
-                showOnLockScreen = prefs[Keys.SHOW_ON_LOCK_SCREEN] ?: false,
-                suppressExemptedNumbers = prefs[Keys.SUPPRESS_EXEMPTED] ?: true,
-                dynamicColorEnabled = prefs[Keys.DYNAMIC_COLOR_ENABLED] ?: false
+                defaultRegionCode = runCatching { prefs[Keys.DEFAULT_REGION] }.getOrNull() ?: "YE",
+                callerIdEnabled = runCatching { prefs[Keys.CALLER_ID_ENABLED] }.getOrNull() ?: true,
+                floatingOverlayEnabled = runCatching { prefs[Keys.FLOATING_OVERLAY_ENABLED] }.getOrNull() ?: true,
+                showOnLockScreen = runCatching { prefs[Keys.SHOW_ON_LOCK_SCREEN] }.getOrNull() ?: false,
+                suppressExemptedNumbers = runCatching { prefs[Keys.SUPPRESS_EXEMPTED] }.getOrNull() ?: true,
+                dynamicColorEnabled = runCatching { prefs[Keys.DYNAMIC_COLOR_ENABLED] }.getOrNull() ?: false
             )
         }
         .catch {

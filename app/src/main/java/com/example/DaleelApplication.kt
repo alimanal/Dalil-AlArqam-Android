@@ -2,6 +2,7 @@ package com.example
 
 import android.app.Application
 import android.content.Context
+import android.util.Log
 import androidx.work.Configuration
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import com.example.data.db.DatabaseManager
@@ -91,8 +92,32 @@ class DaleelApplication : Application(), Configuration.Provider {
     // A call lookup must outlive a short-lived CallScreeningService binding.
     val applicationScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    @Volatile
+    var databaseStartupFailure: String? = null
+        private set
+
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        databaseStartupFailure = try {
+            container.databaseManager.getDatabase().openHelper.writableDatabase
+            null
+        } catch (error: Exception) {
+            Log.e("DaleelApplication", "Database startup failed; original user data was preserved", error)
+            error.localizedMessage ?: "تعذر فتح قاعدة البيانات الحالية بأمان."
+        }
+    }
+
+    fun retryDatabaseStartup(): Boolean {
+        return try {
+            container.databaseManager.closeDatabase()
+            container.databaseManager.getDatabase().openHelper.writableDatabase
+            databaseStartupFailure = null
+            true
+        } catch (error: Exception) {
+            Log.e("DaleelApplication", "Database startup retry failed; original user data was preserved", error)
+            databaseStartupFailure = error.localizedMessage ?: "تعذر فتح قاعدة البيانات الحالية بأمان."
+            false
+        }
     }
 }

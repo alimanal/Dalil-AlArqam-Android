@@ -58,6 +58,7 @@ import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material3.Button
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -153,8 +154,40 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val initialLookupPhone = intent?.getStringExtra("lookup_phone")
+        val daleelApplication = application as DaleelApplication
         setContent {
-            DaleelRootApp(initialLookupPhone = initialLookupPhone)
+            val startupFailure = daleelApplication.databaseStartupFailure
+            if (startupFailure != null) {
+                DatabaseStartupRecoveryScreen(
+                    message = startupFailure,
+                    onRetry = { if (daleelApplication.retryDatabaseStartup()) recreate() }
+                )
+            } else {
+                DaleelRootApp(initialLookupPhone = initialLookupPhone)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DatabaseStartupRecoveryScreen(message: String, onRetry: () -> Unit) {
+    DaleelTheme {
+        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(
+                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Icon(Icons.Filled.ErrorOutline, contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(52.dp))
+                Text("تعذر فتح قاعدة البيانات", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text(
+                    "أوقف التطبيق فتح قاعدة البيانات بدلاً من إنشاء قاعدة جديدة أو حذف بياناتك. الملف المشفر الأصلي ما زال محفوظاً على الجهاز.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                Button(onClick = onRetry, modifier = Modifier.fillMaxWidth()) { Text("إعادة محاولة فتح قاعدة البيانات") }
+            }
         }
     }
 }
