@@ -12,7 +12,7 @@ import com.example.R
 
 // Retained legacy family for staged migration; do not remove.
 val CairoFontFamily = FontFamily(
-    Font(R.font.cairo, FontWeight.Normal)
+    LocalFont(R.font.cairo, FontWeight.Normal)
 )
 
 // Each downloadable face is paired with a same-weight bundled static fallback.
