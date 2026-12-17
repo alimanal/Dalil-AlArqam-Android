@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 
 // Recover corrupt or legacy preferences to safe defaults during startup.
@@ -41,19 +42,24 @@ class AppPreferences(private val context: Context) {
         val DYNAMIC_COLOR_ENABLED = booleanPreferencesKey("dynamic_color_enabled")
     }
 
-    val preferencesFlow: Flow<UserPreferencesState> = context.dataStore.data.map { prefs ->
-        UserPreferencesState(
-            themeMode = prefs[Keys.THEME_MODE]?.let {
-                runCatching { ThemeMode.valueOf(it) }.getOrNull()
-            } ?: ThemeMode.SYSTEM,
-            defaultRegionCode = prefs[Keys.DEFAULT_REGION] ?: "YE",
-            callerIdEnabled = prefs[Keys.CALLER_ID_ENABLED] ?: true,
-            floatingOverlayEnabled = prefs[Keys.FLOATING_OVERLAY_ENABLED] ?: true,
-            showOnLockScreen = prefs[Keys.SHOW_ON_LOCK_SCREEN] ?: false,
-            suppressExemptedNumbers = prefs[Keys.SUPPRESS_EXEMPTED] ?: true,
-            dynamicColorEnabled = prefs[Keys.DYNAMIC_COLOR_ENABLED] ?: false
-        )
-    }
+    val preferencesFlow: Flow<UserPreferencesState> = context.dataStore.data
+        .map { prefs ->
+            UserPreferencesState(
+                themeMode = prefs[Keys.THEME_MODE]?.let {
+                    runCatching { ThemeMode.valueOf(it) }.getOrNull()
+                } ?: ThemeMode.SYSTEM,
+                defaultRegionCode = prefs[Keys.DEFAULT_REGION] ?: "YE",
+                callerIdEnabled = prefs[Keys.CALLER_ID_ENABLED] ?: true,
+                floatingOverlayEnabled = prefs[Keys.FLOATING_OVERLAY_ENABLED] ?: true,
+                showOnLockScreen = prefs[Keys.SHOW_ON_LOCK_SCREEN] ?: false,
+                suppressExemptedNumbers = prefs[Keys.SUPPRESS_EXEMPTED] ?: true,
+                dynamicColorEnabled = prefs[Keys.DYNAMIC_COLOR_ENABLED] ?: false
+            )
+        }
+        .catch {
+            // A legacy or unreadable preference store must not terminate app startup.
+            emit(UserPreferencesState())
+        }
 
     suspend fun setThemeMode(mode: ThemeMode) {
         context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
