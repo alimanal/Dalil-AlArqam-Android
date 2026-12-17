@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import android.content.res.Configuration
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -40,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.ui.theme.DaleelCorners
 import com.example.ui.theme.DaleelControlSize
 import com.example.ui.theme.DaleelSpacing
@@ -73,7 +75,9 @@ fun DaleelDataRow(
     trailing: @Composable (() -> Unit)? = null,
     onClick: (() -> Unit)? = null,
     expanded: Boolean = false,
-    expandedContent: @Composable (() -> Unit)? = null
+    expandedContent: @Composable (() -> Unit)? = null,
+    emphasizedTitle: Boolean = false,
+    emphasizedSubtitle: Boolean = false
 ) {
     Column(
         modifier = modifier
@@ -90,20 +94,23 @@ fun DaleelDataRow(
             horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
         ) {
             Column(
-                modifier = Modifier.weight(1f).widthIn(min = 0.dp),
+                modifier = Modifier.weight(1f).widthIn(min = 0.dp).animateContentSize(),
                 verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
             ) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = if (emphasizedTitle) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyLarge,
+                    fontWeight = if (emphasizedTitle) FontWeight.Bold else FontWeight.Normal,
+                    letterSpacing = if (emphasizedTitle) 0.2.sp else 0.sp,
                     color = MaterialTheme.colorScheme.onSurface,
                     softWrap = true
                 )
                 if (!subtitle.isNullOrBlank()) {
                     Text(
                         text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = if (emphasizedSubtitle) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodySmall,
+                        fontWeight = if (emphasizedSubtitle) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (emphasizedSubtitle) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         softWrap = true
                     )
                 }

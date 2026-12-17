@@ -259,6 +259,26 @@ class HomeDashboardScreenUiTests {
     }
 
 
+
+    @Test
+    fun dashboardUsesGlassSurfaceForTheWelcomeCardAndStatistics() {
+        composeRule.setContent {
+            DaleelTheme {
+                HomeDashboardScreen(
+                    stats = DatabaseStats(totalDistinctNumbers = 1200),
+                    callerStatus = noCallerPermissions,
+                    onNavigate = {},
+                    isOwner = true
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("home_dashboard_glass_hero").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_dashboard_list")
+            .performScrollToNode(hasTestTag("dashboard_glass_stat_إجمالي الأرقام"))
+        composeRule.onNodeWithTag("dashboard_glass_stat_إجمالي الأرقام").assertIsDisplayed()
+    }
+
     @Test
     fun dashboardMetricTilesAvoidNestedCardsAndKeepLongValuesReadableAtNarrowWidth() {
         composeRule.setContent {

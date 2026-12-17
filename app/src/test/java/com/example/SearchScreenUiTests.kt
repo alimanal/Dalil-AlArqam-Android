@@ -138,6 +138,84 @@ class SearchScreenUiTests {
         composeRule.onNodeWithContentDescription("مسح البحث").performClick()
         assertEquals("The clear action must reset the controlled query.", "", query.value)
     }
+
+    @Test
+    fun carrierFiltersUpdateTheVisibleSearchResults() {
+        val response = SearchResponse(
+            query = "777",
+            isPhoneQuery = true,
+            individualResults = emptyList(),
+            groupedByPhone = emptyList(),
+            elapsedMillis = 1L,
+            externalNameResults = listOf(
+                ExternalNameSearchResult(
+                    name = "اسم يمن موبايل",
+                    phone = "+967771234567",
+                    sourceName = "قاعدة خارجية"
+                )
+            )
+        )
+        composeRule.setContent {
+            DaleelTheme {
+                SearchScreen(
+                    query = "777",
+                    response = response,
+                    isSearching = false,
+                    onQueryChange = {},
+                    onInspectPhone = { _, _ -> },
+                    onNavigateToImport = null,
+                    onNavigate = {},
+                    mode = SearchScreenMode.PHONE
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("search_filter_yemen_mobile").performClick()
+        composeRule.onNodeWithText("اسم يمن موبايل").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_filter_you").performClick()
+        composeRule.onNodeWithText("لا توجد نتائج مطابقة").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_filter_all").performClick()
+        composeRule.onNodeWithText("اسم يمن موبايل").assertIsDisplayed()
+    }
+
+    @Test
+    fun searchResultMoreMenuOpensQuickActionsSheet() {
+        val response = SearchResponse(
+            query = "اسم",
+            isPhoneQuery = false,
+            individualResults = emptyList(),
+            groupedByPhone = emptyList(),
+            elapsedMillis = 1L,
+            externalNameResults = listOf(
+                ExternalNameSearchResult(
+                    name = "اسم الخيارات السريعة",
+                    phone = "+967771234567",
+                    sourceName = "قاعدة خارجية"
+                )
+            )
+        )
+        composeRule.setContent {
+            DaleelTheme {
+                SearchScreen(
+                    query = "اسم",
+                    response = response,
+                    isSearching = false,
+                    onQueryChange = {},
+                    onInspectPhone = { _, _ -> },
+                    onNavigateToImport = null,
+                    onNavigate = {},
+                    mode = SearchScreenMode.NAME
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("search_result_more").performClick()
+        composeRule.onNodeWithTag("search_quick_call").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_quick_whatsapp").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_quick_copy").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_quick_related_names").assertIsDisplayed()
+    }
+
     @Test
     fun searchingUsesTwoShimmerCardsInsteadOfTheGenericProgressIndicator() {
         composeRule.setContent {

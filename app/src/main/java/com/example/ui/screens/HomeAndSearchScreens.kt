@@ -4,6 +4,9 @@ import com.example.ui.components.rememberKeyboardDismissActions
 import androidx.compose.foundation.clickable
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items as lazyListItems
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -13,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
@@ -39,6 +43,8 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Schedule
@@ -48,6 +54,12 @@ import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,9 +77,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -75,6 +90,17 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.text.input.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.haze
 import com.example.caller.CallerPermissionsStatus
 import com.example.data.db.model.DatabaseStats
 import com.example.domain.normalization.ArabicNormalizer
@@ -99,6 +125,7 @@ import com.example.ui.components.DaleelButtonVariant
 import com.example.ui.components.DaleelCard
 import com.example.ui.components.DaleelCardVariant
 import com.example.ui.components.DaleelSectionHeader
+import com.example.ui.components.GlassmorphicCard
 import com.example.ui.components.DaleelLazyGridScrollbar
 import com.example.ui.components.DaleelTextField
 import com.example.ui.components.EmptyStateCard
@@ -117,10 +144,17 @@ fun HomeDashboardScreen(
     isOwner: Boolean = false
 ) {
     var showAllStats by remember { mutableStateOf(false) }
+    val dashboardHazeState = remember { HazeState() }
 
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 340.dp),
-        modifier = Modifier.fillMaxSize().testTag("home_dashboard_list"),
+        modifier = Modifier.fillMaxSize()
+            .background(Brush.verticalGradient(listOf(
+                MaterialTheme.colorScheme.surfaceContainerLowest,
+                MaterialTheme.colorScheme.background
+            )))
+            .haze(state = dashboardHazeState)
+            .testTag("home_dashboard_list"),
         contentPadding = PaddingValues(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.md),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -141,6 +175,8 @@ fun HomeDashboardScreen(
                             text = "دليل الأرقام",
                             // TODO: Add displayLarge token for 32sp.
                             style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.35.sp,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
@@ -155,9 +191,10 @@ fun HomeDashboardScreen(
                     )
                 }
 
-                DaleelCard(
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(DaleelCorners.xl)),
-                    variant = DaleelCardVariant.Selected
+                GlassmorphicCard(
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(DaleelCorners.xl))
+                        .testTag("home_dashboard_glass_hero"),
+                    hazeState = dashboardHazeState
                 ) {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
@@ -453,15 +490,16 @@ private fun DashboardStatTile(
         else -> MaterialTheme.typography.labelLarge
     }
 
-    DaleelCard(
-        modifier = modifier,
-        variant = DaleelCardVariant.Standard,
-        onClick = onClick
+    GlassmorphicCard(
+        modifier = modifier
+            .animateContentSize()
+            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 112.dp),
+                .heightIn(min = 112.dp)
+                .testTag("dashboard_glass_stat_${label}"),
             verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)
         ) {
             Row(
@@ -635,6 +673,51 @@ private fun TextButton(onClick: () -> Unit, content: @Composable () -> Unit) {
     androidx.compose.material3.TextButton(onClick = onClick) { content() }
 }
 
+private enum class SearchCarrierFilter(val label: String, val testTag: String) {
+    ALL("الكل", "all"),
+    YEMEN_MOBILE("يمن موبايل", "yemen_mobile"),
+    SABAFON("سبأفون", "sabafon"),
+    YOU("YOU", "you"),
+    Y_TELECOM("واي", "y_telecom"),
+    LANDLINE("أرضي", "landline")
+}
+
+private data class SearchQuickAction(
+    val name: String,
+    val phone: String,
+    val source: String
+)
+
+private fun matchesCarrierFilter(rawPhone: String, filter: SearchCarrierFilter): Boolean {
+    if (filter == SearchCarrierFilter.ALL) return true
+    val identity = YemenOperatorDetector.detect(rawPhone)
+    return when (filter) {
+        SearchCarrierFilter.ALL -> true
+        SearchCarrierFilter.YEMEN_MOBILE -> identity.operator == com.example.domain.normalization.YemenOperator.YEMEN_MOBILE
+        SearchCarrierFilter.SABAFON -> identity.operator == com.example.domain.normalization.YemenOperator.SABAFON
+        SearchCarrierFilter.YOU -> identity.operator == com.example.domain.normalization.YemenOperator.YOU
+        SearchCarrierFilter.Y_TELECOM -> identity.operator == com.example.domain.normalization.YemenOperator.Y_TELECOM
+        SearchCarrierFilter.LANDLINE -> identity.lineType == YemenLineType.FIXED_LANDLINE
+    }
+}
+
+@Composable
+private fun SearchResultMoreButton(
+    name: String,
+    phone: String,
+    source: String,
+    onClick: (SearchQuickAction) -> Unit
+) {
+    if (phone.isNotBlank()) {
+        androidx.compose.material3.IconButton(
+            onClick = { onClick(SearchQuickAction(name.ifBlank { "بدون اسم" }, phone, source)) },
+            modifier = Modifier.testTag("search_result_more")
+        ) {
+            Icon(Icons.Filled.MoreVert, contentDescription = "خيارات النتيجة")
+        }
+    }
+}
+
 enum class SearchScreenMode { NAME, PHONE }
 
 @Composable
@@ -784,17 +867,37 @@ fun SearchScreen(
     mode: SearchScreenMode
 ) {
     var groupedMode by rememberSaveable { mutableStateOf(true) }
+    var selectedCarrierFilter by rememberSaveable { mutableStateOf(SearchCarrierFilter.ALL) }
+    var quickActionTarget by remember { mutableStateOf<SearchQuickAction?>(null) }
+    val context = LocalContext.current
     val detectedNetwork = remember(query) {
         if (PhoneNormalizer.looksLikePhoneQuery(query)) {
             YemenOperatorDetector.detectPrefix(query).takeIf { it.lineType != YemenLineType.UNKNOWN }
         } else null
     }
     val resultGridState = rememberLazyGridState()
+    val searchHazeState = remember { HazeState() }
+    val filteredInternalResults = response?.internalDirectoryResults.orEmpty()
+        .filter { matchesCarrierFilter(it.rawPhone, selectedCarrierFilter) }
+    val filteredExternalNameResults = response?.externalNameResults.orEmpty()
+        .filter { matchesCarrierFilter(it.phone, selectedCarrierFilter) }
+    val filteredExternalPhoneResults = response?.externalPhoneResults.orEmpty()
+        .filter { matchesCarrierFilter(it.phone, selectedCarrierFilter) }
+    val filteredGroupedResults = response?.groupedByPhone.orEmpty()
+        .filter { matchesCarrierFilter(it.displayPhone, selectedCarrierFilter) }
+    val filteredIndividualResults = response?.individualResults.orEmpty()
+        .filter { matchesCarrierFilter(it.details.entry.rawPhone, selectedCarrierFilter) }
     Box(Modifier.fillMaxSize()) {
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 340.dp),
         state = resultGridState,
-        modifier = Modifier.fillMaxSize().testTag("search_screen")
+        modifier = Modifier.fillMaxSize()
+            .background(Brush.verticalGradient(listOf(
+                MaterialTheme.colorScheme.surfaceContainerLowest,
+                MaterialTheme.colorScheme.background
+            )))
+            .haze(state = searchHazeState)
+            .testTag("search_screen")
             .padding(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.md),
         contentPadding = PaddingValues(bottom = DaleelSpacing.md),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -881,13 +984,21 @@ fun SearchScreen(
             }
         }
 
-        DaleelCard(modifier = Modifier.fillMaxWidth().testTag("search_input_card")) {
+        androidx.compose.material3.Surface(
+            modifier = Modifier.fillMaxWidth().testTag("search_input_card"),
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = androidx.compose.foundation.BorderStroke(
+                1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.32f)
+            ),
+            shadowElevation = 2.dp
+        ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)
             ) {
-                DaleelTextField(
+                OutlinedTextField(
                     value = query,
                     onValueChange = { value ->
                         val allowed = when (mode) {
@@ -898,36 +1009,54 @@ fun SearchScreen(
                         }
                         if (allowed) onQueryChange(value)
                     },
-                    label = if (mode == SearchScreenMode.NAME) "اكتب الاسم" else "اكتب رقم الهاتف",
-                    placeholder = if (mode == SearchScreenMode.NAME) "مثال: محمد علي" else "مثال: 0777 123 456",
-                    keyboardType = if (mode == SearchScreenMode.PHONE)
-                        androidx.compose.ui.text.input.KeyboardType.Phone
-                    else androidx.compose.ui.text.input.KeyboardType.Text,
-                    imeAction = androidx.compose.ui.text.input.ImeAction.Search,
+                    modifier = Modifier.weight(1f).testTag("search_query_input"),
+                    singleLine = true,
+                    shape = RoundedCornerShape(28.dp),
+                    label = { Text(if (mode == SearchScreenMode.NAME) "اكتب الاسم" else "اكتب رقم الهاتف") },
+                    placeholder = { Text(if (mode == SearchScreenMode.NAME) "مثال: محمد علي" else "مثال: 0777 123 456") },
                     leadingIcon = {
-                        if (detectedNetwork != null) {
-                            YemenOperatorLogo(operator = detectedNetwork.operator)
-                        } else {
-                            Icon(Icons.Filled.Search, contentDescription = null)
-                        }
+                        if (detectedNetwork != null) YemenOperatorLogo(operator = detectedNetwork.operator)
+                        else Icon(Icons.Filled.Search, contentDescription = null)
                     },
-                    modifier = Modifier.weight(1f),
-                    testTag = "search_query_input"
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = if (mode == SearchScreenMode.PHONE) KeyboardType.Phone else KeyboardType.Text,
+                        imeAction = ImeAction.Search
+                    ),
+                    keyboardActions = rememberKeyboardDismissActions(),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        focusedBorderColor = Color.Transparent,
+                        unfocusedBorderColor = Color.Transparent
+                    )
                 )
                 if (query.isNotEmpty()) {
-                    IconButton(
-                        onClick = { onQueryChange("") },
-                        modifier = Modifier.testTag("search_clear_button")
-                    ) {
+                    IconButton(onClick = { onQueryChange("") }, modifier = Modifier.testTag("search_clear_button")) {
                         Icon(Icons.Filled.Clear, contentDescription = "مسح البحث")
                     }
                 }
             }
-            Text(
-                "المسافات والشرطات والأقواس لا تؤثر في البحث.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+        }
+        Text(
+            "المسافات والشرطات والأقواس لا تؤثر في البحث.",
+            modifier = Modifier.padding(start = 8.dp, end = 8.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        LazyRow(
+            modifier = Modifier.fillMaxWidth().testTag("search_carrier_filters"),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(horizontal = 2.dp)
+        ) {
+            lazyListItems(SearchCarrierFilter.entries, key = { it.name }) { filter ->
+                FilterChip(
+                    selected = selectedCarrierFilter == filter,
+                    onClick = { selectedCarrierFilter = filter },
+                    label = { Text(filter.label) },
+                    modifier = Modifier.testTag("search_filter_${filter.testTag}")
+                )
+            }
         }
 
         if (detectedNetwork != null) {
@@ -995,9 +1124,9 @@ fun SearchScreen(
                 }
             }
         } else {
-            val count = (if (groupedMode) response.groupedByPhone.size else response.individualResults.size) +
-                response.externalPhoneResults.size + response.externalNameResults.size +
-                response.internalDirectoryResults.size
+            val count = (if (groupedMode) filteredGroupedResults.size else filteredIndividualResults.size) +
+                filteredExternalPhoneResults.size + filteredExternalNameResults.size +
+                filteredInternalResults.size
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Box(modifier = Modifier.fillMaxWidth().testTag("search_results_list")) {
                     DaleelSectionHeader(
@@ -1016,11 +1145,11 @@ fun SearchScreen(
                 }
             } else {
                     var nextResultNumber = 1
-                    if (response.internalDirectoryResults.isNotEmpty()) {
+                    if (filteredInternalResults.isNotEmpty()) {
                         item { DaleelSectionHeader(title = "نتائج الدليل الداخلي المضغوط") }
                         val resultStartNumber = nextResultNumber
-                        nextResultNumber += response.internalDirectoryResults.size
-                        itemsIndexed(response.internalDirectoryResults, key = { index, hit -> "internal|$index|${hit.phoneKey}|${hit.rawName}" }) { index, hit ->
+                        nextResultNumber += filteredInternalResults.size
+                        itemsIndexed(filteredInternalResults, key = { index, hit -> "internal|$index|${hit.phoneKey}|${hit.rawName}" }) { index, hit ->
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)) {
                                 Text("${resultStartNumber + index}.", style = MaterialTheme.typography.labelLarge,
@@ -1029,7 +1158,14 @@ fun SearchScreen(
                             DaleelDataRow(
                                 title = hit.rawName.ifBlank { "بدون اسم" },
                                 subtitle = hit.rawPhone.ifBlank { "لا يوجد رقم" },
-                                trailing = { DaleelBadge(text = "داخلي", variant = DaleelBadgeVariant.Info) },
+                                trailing = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        DaleelBadge(text = "داخلي", variant = DaleelBadgeVariant.Info)
+                                        SearchResultMoreButton(hit.rawName, hit.rawPhone, "الدليل الداخلي") { quickActionTarget = it }
+                                    }
+                                },
+                                emphasizedTitle = true,
+                                emphasizedSubtitle = true,
                                 onClick = {
                                     if (hit.phoneKey.isNotBlank() || hit.nationalDigits.isNotBlank())
                                         onInspectPhone(hit.phoneKey, hit.nationalDigits)
@@ -1041,11 +1177,11 @@ fun SearchScreen(
                             }
                         }
                     }
-                    if (response.externalNameResults.isNotEmpty()) {
+                    if (filteredExternalNameResults.isNotEmpty()) {
                         item { DaleelSectionHeader(title = "نتائج الأسماء من قواعد SQLite الخارجية") }
                         val resultStartNumber = nextResultNumber
-                        nextResultNumber += response.externalNameResults.size
-                        itemsIndexed(response.externalNameResults, key = { index, match -> "name|$index|${match.sourceName}|${match.phone}|${match.name}" }) { index, match ->
+                        nextResultNumber += filteredExternalNameResults.size
+                        itemsIndexed(filteredExternalNameResults, key = { index, match -> "name|$index|${match.sourceName}|${match.phone}|${match.name}" }) { index, match ->
                             val normalized = PhoneNormalizer.normalize(match.phone)
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)) {
@@ -1055,7 +1191,14 @@ fun SearchScreen(
                             DaleelDataRow(
                                 title = match.name.ifBlank { "بدون اسم" },
                                 subtitle = match.phone.ifBlank { "لا يوجد رقم" },
-                                trailing = { DaleelBadge(text = "خارجي", variant = DaleelBadgeVariant.Neutral) },
+                                trailing = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        DaleelBadge(text = "خارجي", variant = DaleelBadgeVariant.Neutral)
+                                        SearchResultMoreButton(match.name, match.phone, match.sourceName) { quickActionTarget = it }
+                                    }
+                                },
+                                emphasizedTitle = true,
+                                emphasizedSubtitle = true,
                                 onClick = { if (match.phone.isNotBlank()) onInspectPhone(normalized.normalizedPhone, normalized.nationalDigits) }
                             )
                             Text("المصدر: ${match.sourceName}", style = MaterialTheme.typography.labelSmall,
@@ -1064,11 +1207,11 @@ fun SearchScreen(
                             }
                         }
                     }
-                    if (response.externalPhoneResults.isNotEmpty()) {
+                    if (filteredExternalPhoneResults.isNotEmpty()) {
                         item { DaleelSectionHeader(title = "نتائج من قواعد SQLite الخارجية") }
                         val resultStartNumber = nextResultNumber
-                        nextResultNumber += response.externalPhoneResults.size
-                        itemsIndexed(response.externalPhoneResults, key = { index, match -> "phone|$index|${match.sourceName}|${match.phone}|${match.name}" }) { index, match ->
+                        nextResultNumber += filteredExternalPhoneResults.size
+                        itemsIndexed(filteredExternalPhoneResults, key = { index, match -> "phone|$index|${match.sourceName}|${match.phone}|${match.name}" }) { index, match ->
                             val normalized = PhoneNormalizer.normalize(match.phone)
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)) {
@@ -1078,7 +1221,14 @@ fun SearchScreen(
                             DaleelDataRow(
                                 title = match.name.ifBlank { "بدون اسم" },
                                 subtitle = match.phone,
-                                trailing = { DaleelBadge(text = "خارجي", variant = DaleelBadgeVariant.Neutral) },
+                                trailing = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        DaleelBadge(text = "خارجي", variant = DaleelBadgeVariant.Neutral)
+                                        SearchResultMoreButton(match.name, match.phone, match.sourceName) { quickActionTarget = it }
+                                    }
+                                },
+                                emphasizedTitle = true,
+                                emphasizedSubtitle = true,
                                 onClick = { if (match.phone.isNotBlank()) onInspectPhone(normalized.normalizedPhone, normalized.nationalDigits) }
                             )
                             Text("المصدر: ${match.sourceName} • مرات الظهور: ${match.occurrences}",
@@ -1089,8 +1239,8 @@ fun SearchScreen(
                     }
                     if (groupedMode) {
                         val resultStartNumber = nextResultNumber
-                        nextResultNumber += response.groupedByPhone.size
-                        itemsIndexed(response.groupedByPhone, key = { index, group -> "${index}:${group.normalizedPhone}" }) { index, group ->
+                        nextResultNumber += filteredGroupedResults.size
+                        itemsIndexed(filteredGroupedResults, key = { index, group -> "${index}:${group.normalizedPhone}" }) { index, group ->
                             DaleelCard(modifier = Modifier.fillMaxWidth(), onClick = {
                                 val nat = group.entries.firstOrNull()?.entry?.nationalDigits.orEmpty()
                                 onInspectPhone(group.normalizedPhone, nat)
@@ -1100,8 +1250,13 @@ fun SearchScreen(
                                 DaleelDataRow(
                                     title = group.primaryName.ifBlank { "بدون اسم" },
                                     subtitle = group.displayPhone,
-                                    trailing = { DaleelBadge(text = "${group.entries.size} سجل", variant = DaleelBadgeVariant.Info) }
+                                    trailing = { DaleelBadge(text = "${group.entries.size} سجل", variant = DaleelBadgeVariant.Info) },
+                                    emphasizedTitle = true,
+                                    emphasizedSubtitle = true
                                 )
+                                SearchResultMoreButton(group.primaryName, group.displayPhone, "نتيجة مجمعة") {
+                                    quickActionTarget = it
+                                }
                                 if (group.namesByFrequency.size > 1) {
                                     Text("جميع الأسماء المرتبطة (${group.namesByFrequency.size})",
                                         style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
@@ -1117,7 +1272,7 @@ fun SearchScreen(
                         }
                     } else {
                         val resultStartNumber = nextResultNumber
-                        itemsIndexed(response.individualResults, key = { index, item -> "${index}:${item.details.entry.id}" }) { index, item ->
+                        itemsIndexed(filteredIndividualResults, key = { index, item -> "${index}:${item.details.entry.id}" }) { index, item ->
                             val e = item.details.entry
                             DaleelCard(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1128,10 +1283,18 @@ fun SearchScreen(
                             ) {
                                 Text("${resultStartNumber + index}.", style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Spacer(Modifier.weight(1f))
+                                    if (e.hasPhone) SearchResultMoreButton(e.rawName, e.rawPhone, item.details.sourceFileName) {
+                                        quickActionTarget = it
+                                    }
+                                }
                                 DaleelDataRow(
                                     title = e.rawName.ifBlank { "بدون اسم" },
                                     subtitle = if (e.hasPhone) e.rawPhone else "سجل باسم فقط • لا يوجد رقم هاتف",
-                                    trailing = { DaleelBadge(text = item.matchLabel, variant = DaleelBadgeVariant.Info) }
+                                    trailing = { DaleelBadge(text = item.matchLabel, variant = DaleelBadgeVariant.Info) },
+                                    emphasizedTitle = true,
+                                    emphasizedSubtitle = true
                                 )
                                 Text("${item.details.sourceFileName} • ${e.sheetOrTableName} • صف ${e.rowNumber}",
                                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1145,6 +1308,83 @@ fun SearchScreen(
         gridState = resultGridState,
         modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 2.dp)
     )
+
+    quickActionTarget?.let { action ->
+        ModalBottomSheet(
+            onDismissRequest = { quickActionTarget = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            dragHandle = { BottomSheetDefaults.DragHandle() }
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(action.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(action.phone, style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                YemenOperatorLogoForNumber(action.phone)
+                Text("المصدر: ${action.source}", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Button(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(action.phone)}")))
+                        }.onFailure { Toast.makeText(context, "تعذر فتح تطبيق الاتصال", Toast.LENGTH_SHORT).show() }
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("search_quick_call")
+                ) {
+                    Icon(Icons.Filled.Call, contentDescription = null)
+                    Spacer(Modifier.width(10.dp))
+                    Text("اتصال مباشر")
+                }
+                OutlinedButton(
+                    onClick = {
+                        val digits = action.phone.filter(Char::isDigit)
+                        val whatsappDigits = when {
+                            digits.startsWith("967") -> digits
+                            digits.length == 9 -> "967$digits"
+                            digits.startsWith("0") && digits.length in 9..10 -> "967${digits.drop(1)}"
+                            else -> digits
+                        }
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$whatsappDigits")))
+                        }.onFailure { Toast.makeText(context, "تعذر فتح WhatsApp", Toast.LENGTH_SHORT).show() }
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("search_quick_whatsapp")
+                ) {
+                    Icon(Icons.Filled.Chat, contentDescription = null)
+                    Spacer(Modifier.width(10.dp))
+                    Text("مراسلة WhatsApp")
+                }
+                OutlinedButton(
+                    onClick = {
+                        val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("رقم الهاتف", action.phone))
+                        Toast.makeText(context, "تم نسخ الرقم", Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("search_quick_copy")
+                ) {
+                    Icon(Icons.Filled.ContentCopy, contentDescription = null)
+                    Spacer(Modifier.width(10.dp))
+                    Text("نسخ الرقم")
+                }
+                OutlinedButton(
+                    onClick = {
+                        val normalized = PhoneNormalizer.normalize(action.phone)
+                        quickActionTarget = null
+                        if (normalized.isValid) onInspectPhone(normalized.normalizedPhone, normalized.nationalDigits)
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("search_quick_related_names")
+                ) {
+                    Icon(Icons.Filled.People, contentDescription = null)
+                    Spacer(Modifier.width(10.dp))
+                    Text("عرض كافة الأسماء المرتبطة")
+                }
+            }
+        }
+    }
+
     }
 }
 

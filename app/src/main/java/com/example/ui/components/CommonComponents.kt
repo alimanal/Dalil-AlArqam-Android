@@ -806,7 +806,7 @@ fun GlassmorphicCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val shape = RoundedCornerShape(20.dp)
-    val surfaceColor = MaterialTheme.colorScheme.surfaceContainer
+    val surfaceColor = MaterialTheme.colorScheme.surfaceContainerHigh
     val hazeStyle = HazeStyle(
         backgroundColor = Color.Transparent,
         tints = listOf(
@@ -827,8 +827,8 @@ fun GlassmorphicCard(
                 width = 1.dp,
                 brush = Brush.verticalGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = 0.18f),
-                        Color.White.copy(alpha = 0.03f)
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
                     )
                 ),
                 shape = shape

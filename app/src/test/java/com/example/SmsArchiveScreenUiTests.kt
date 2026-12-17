@@ -418,6 +418,29 @@ class SmsArchiveScreenUiTests {
         composeRule.onNodeWithText("إضافة تفريغ").performClick()
         assertEquals("تفريغات عام 2020", pickedCollection)
     }
+
+    @Test
+    fun archiveListDateFilterOpensDateRangePicker() {
+        composeRule.setContent {
+            DaleelTheme {
+                SmsArchiveScreen(
+                    state = SmsArchiveUiState(),
+                    isOwner = true,
+                    onPickArchiveFolder = {}, onDeleteArchive = {}, onRenameArchive = { _, _ -> },
+                    onSelectArchive = {}, onPickExcel = {}, onPickExcelFolder = {}, onStartImport = {},
+                    onUpdateColumn = { _, _, _ -> }, onOwnerIdentityChange = { _, _ -> },
+                    onIncludeSheet = { _, _ -> }, onExcludeCarriersChange = {}, onExcludeAdvertisementsChange = {},
+                    onAllowedSendersChange = {}, onAllowedPhrasesChange = {}, onSearchPhone = {},
+                    onOpenConversation = {}, onLoadMoreMessages = {}, onCloseConversation = {}, onBackToArchives = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("sms_archive_list_date_filter").performClick()
+        composeRule.onNodeWithTag("sms_archive_list_date_picker").assertIsDisplayed()
+        composeRule.onNodeWithText("إلغاء").performClick()
+    }
+
     @Test
     fun messageSearchConversationOpensMaterialDateRangePicker() {
         val state = SmsArchiveUiState(selectedMessageSearchHit = sampleTextSearchHit())

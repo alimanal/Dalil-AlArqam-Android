@@ -28,8 +28,13 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DateRangePicker
+import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Button
@@ -58,6 +63,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -78,6 +84,8 @@ import com.example.data.db.model.MultiPhoneNameSummary
 import com.example.domain.normalization.PhoneValidationStatus
 import com.example.ui.components.ArabicFormatters
 import com.example.ui.components.DaleelSectionHeader
+import java.util.Calendar
+import java.util.TimeZone
 import com.example.ui.components.DaleelLazyGridScrollbar
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.EntryEditorDialog
@@ -444,7 +452,19 @@ fun ManageSourcesScreen(
     onUnlockExternalSource: (Long, String, (String?) -> Unit) -> Unit = { _, _, _ -> },
     isOwner: Boolean = true
 ) {
-    val visibleImportedSources = if (isOwner) sources else emptyList()
+    var showSourcesDateRangePicker by remember { mutableStateOf(false) }
+    var sourceStartDateMillis by rememberSaveable { mutableStateOf<Long?>(null) }
+    var sourceEndDateMillis by rememberSaveable { mutableStateOf<Long?>(null) }
+    val visibleImportedSources = (if (isOwner) sources else emptyList()).filter { source ->
+        val start = sourceStartDateMillis?.let { sourcesPickerDayBoundary(it, false) }
+        val end = (sourceEndDateMillis ?: sourceStartDateMillis)?.let { sourcesPickerDayBoundary(it, true) }
+        (start == null || source.importedAt >= start) && (end == null || source.importedAt <= end)
+    }
+    val visibleExternalSqliteSources = externalSqliteSources.filter { source ->
+        val start = sourceStartDateMillis?.let { sourcesPickerDayBoundary(it, false) }
+        val end = (sourceEndDateMillis ?: sourceStartDateMillis)?.let { sourcesPickerDayBoundary(it, true) }
+        (start == null || source.createdAt >= start) && (end == null || source.createdAt <= end)
+    }
     var inspectedSourceId by remember { mutableStateOf<Long?>(null) }
     var unlockSource by remember { mutableStateOf<ExternalSqliteSourceEntity?>(null) }
     var unlockPassword by remember { mutableStateOf("") }
@@ -461,14 +481,34 @@ fun ManageSourcesScreen(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        if (externalSqliteSources.isNotEmpty()) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AssistChip(
+                    onClick = { showSourcesDateRangePicker = true },
+                    label = { Text("تصفية بالتاريخ") },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    modifier = Modifier.testTag("manage_sources_date_filter")
+                )
+                if (sourceStartDateMillis != null || sourceEndDateMillis != null) {
+                    TextButton(
+                        onClick = { sourceStartDateMillis = null; sourceEndDateMillis = null },
+                        modifier = Modifier.testTag("manage_sources_date_clear")
+                    ) { Text("مسح التصفية") }
+                }
+            }
+        }
+        if (visibleExternalSqliteSources.isNotEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 DaleelSectionHeader(
                     title = "قواعد SQLite الخارجية",
                     subtitle = "حالة الاتصال والفهارس والإحصاءات ومهام المعالجة"
                 )
             }
-            items(externalSqliteSources, key = { "external-${it.id}" }) { source ->
+            items(visibleExternalSqliteSources, key = { "external-${it.id}" }) { source ->
                 Card(
         shape = DaleelShapes.large,
         border = DaleelCardBorder(),
@@ -579,7 +619,7 @@ fun ManageSourcesScreen(
                 }
             }
         }
-        if (visibleImportedSources.isEmpty() && externalSqliteSources.isEmpty()) {
+        if (visibleImportedSources.isEmpty() && visibleExternalSqliteSources.isEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 EmptyStateCard(
                     icon = Icons.Filled.FolderOpen,
@@ -673,6 +713,19 @@ fun ManageSourcesScreen(
         gridState = sourcesGridState,
         modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 1.dp)
     )
+    }
+
+    if (showSourcesDateRangePicker) {
+        SourcesDateRangePickerDialog(
+            initialStartDateMillis = sourceStartDateMillis,
+            initialEndDateMillis = sourceEndDateMillis,
+            onDismiss = { showSourcesDateRangePicker = false },
+            onConfirm = { startDate, endDate ->
+                sourceStartDateMillis = startDate
+                sourceEndDateMillis = endDate
+                showSourcesDateRangePicker = false
+            }
+        )
     }
     if (unlockSource != null) {
         ModalBottomSheet(
@@ -994,4 +1047,53 @@ fun CategoriesScreen(
             }
         }
     }
+}
+
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SourcesDateRangePickerDialog(
+    initialStartDateMillis: Long?,
+    initialEndDateMillis: Long?,
+    onDismiss: () -> Unit,
+    onConfirm: (Long, Long) -> Unit
+) {
+    val pickerState = rememberDateRangePickerState(
+        initialSelectedStartDateMillis = initialStartDateMillis,
+        initialSelectedEndDateMillis = initialEndDateMillis
+    )
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(enabled = pickerState.selectedStartDateMillis != null, onClick = {
+                val start = pickerState.selectedStartDateMillis ?: return@TextButton
+                onConfirm(start, pickerState.selectedEndDateMillis ?: start)
+            }) { Text("تطبيق") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } }
+    ) {
+        Column(Modifier.testTag("manage_sources_date_picker")) {
+            Text(
+                "تصفية المصادر حسب تاريخ الإضافة",
+                Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+                style = MaterialTheme.typography.titleMedium
+            )
+            DateRangePicker(state = pickerState, showModeToggle = false, modifier = Modifier.heightIn(max = 560.dp))
+        }
+    }
+}
+
+/** Converts UTC-midnight picker values into the device's local calendar-day boundaries. */
+private fun sourcesPickerDayBoundary(utcMidnightMillis: Long, endOfDay: Boolean): Long {
+    val pickedDate = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+        timeInMillis = utcMidnightMillis
+    }
+    return Calendar.getInstance().apply {
+        clear()
+        set(pickedDate.get(Calendar.YEAR), pickedDate.get(Calendar.MONTH), pickedDate.get(Calendar.DAY_OF_MONTH), 0, 0, 0)
+        if (endOfDay) {
+            add(Calendar.DAY_OF_MONTH, 1)
+            add(Calendar.MILLISECOND, -1)
+        }
+    }.timeInMillis
 }

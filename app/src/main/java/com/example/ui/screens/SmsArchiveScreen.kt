@@ -6,7 +6,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
@@ -18,6 +17,7 @@ import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -41,6 +41,8 @@ import com.example.ui.components.DaleelLazyListScrollbar
 import com.example.ui.theme.DaleelShapes
 import java.text.SimpleDateFormat
 import java.util.Date
+import java.util.Calendar
+import java.util.TimeZone
 import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
@@ -80,6 +82,16 @@ fun SmsArchiveScreen(
     var renameArchiveId by remember { mutableStateOf<Long?>(null) }
     var renameArchiveName by remember { mutableStateOf("") }
     var showMessageDateRangePicker by remember { mutableStateOf(false) }
+    var showArchiveDateRangePicker by remember { mutableStateOf(false) }
+    var archiveStartDateMillis by rememberSaveable { mutableStateOf<Long?>(null) }
+    var archiveEndDateMillis by rememberSaveable { mutableStateOf<Long?>(null) }
+    val archivesInDateRange = remember(state.archives, archiveStartDateMillis, archiveEndDateMillis) {
+        val start = archiveStartDateMillis?.let { smsPickerDayBoundary(it, endOfDay = false) }
+        val end = (archiveEndDateMillis ?: archiveStartDateMillis)?.let { smsPickerDayBoundary(it, endOfDay = true) }
+        state.archives.filter { archive ->
+            (start == null || archive.createdAt >= start) && (end == null || archive.createdAt <= end)
+        }
+    }
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         val archiveListState = rememberLazyListState()
@@ -100,6 +112,33 @@ fun SmsArchiveScreen(
                         subtitle = "مجلدات أرشيف دائمة؛ أضف تفريغات الهواتف إليها على دفعات متباعدة.",
                         modifier = Modifier.testTag("sms_archive_header")
                     )
+                    if (state.selectedArchiveId == null && state.selectedCollectionName.isNullOrBlank() &&
+                        state.selectedMessageSearchHit == null) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            AssistChip(
+                                onClick = { showArchiveDateRangePicker = true },
+                                label = { Text("تصفية بالتاريخ") },
+                                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                                modifier = Modifier.testTag("sms_archive_list_date_filter")
+                            )
+                            if (archiveStartDateMillis != null || archiveEndDateMillis != null) {
+                                TextButton(
+                                    onClick = { archiveStartDateMillis = null; archiveEndDateMillis = null },
+                                    modifier = Modifier.testTag("sms_archive_list_date_clear")
+                                ) { Text("مسح التصفية") }
+                                Text(
+                                    formatSmsDay(archiveStartDateMillis ?: archiveEndDateMillis!!) + " — " +
+                                        formatSmsDay(archiveEndDateMillis ?: archiveStartDateMillis!!),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
                     if (isOwner && state.selectedArchiveId == null && state.selectedCollectionName.isNullOrBlank()) {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
@@ -255,7 +294,7 @@ fun SmsArchiveScreen(
                             }
                         }
                     }
-                    val groupArchives = state.archives.filter {
+                    val groupArchives = archivesInDateRange.filter {
                         it.collectionName?.trim() == state.selectedCollectionName.trim()
                     }
                     item(key = "sms_archive_collection_handsets_header") {
@@ -325,12 +364,12 @@ fun SmsArchiveScreen(
                     }
                 } else {
                     item { SectionHeading("مسارات وأرشيفات SMS", "افتح المسار لإضافة تفريغات أخرى إلى المجموعة نفسها.") }
-                    val namedGroups = state.archives
+                    val namedGroups = archivesInDateRange
                         .filter { !it.collectionName.isNullOrBlank() }
                         .groupBy { it.collectionName!!.trim() }
                         .toList()
                         .sortedByDescending { (_, group) -> group.maxOfOrNull { it.updatedAt } ?: 0L }
-                    if (namedGroups.isEmpty() && state.archives.isEmpty()) {
+                    if (namedGroups.isEmpty() && archivesInDateRange.isEmpty()) {
                         item {
                             EmptyArchiveCard(
                                 "لا توجد أرشيفات بعد",
@@ -373,7 +412,7 @@ fun SmsArchiveScreen(
                         }
                         }
                     }
-                    val standaloneArchives = state.archives.filter { it.collectionName.isNullOrBlank() }
+                    val standaloneArchives = archivesInDateRange.filter { it.collectionName.isNullOrBlank() }
                     if (standaloneArchives.isNotEmpty()) {
                         item { SectionHeading("أرشيفات مستقلة", "هذه الأرشيفات غير مرتبطة بمسار جماعي.") }
                         itemsIndexed(standaloneArchives, key = { _, archive -> archive.id }) { index, archive ->
@@ -539,6 +578,20 @@ fun SmsArchiveScreen(
         DateRangePickerDialog(initialStartDateMillis = state.messageSearchStartDateMs, initialEndDateMillis = state.messageSearchEndDateMs,
             onDismiss = { showMessageDateRangePicker = false },
             onConfirm = { startDate, endDate -> onFilterMessageSearchConversationByDateRange(startDate, endDate); showMessageDateRangePicker = false })
+    }
+    if (showArchiveDateRangePicker) {
+        DateRangePickerDialog(
+            initialStartDateMillis = archiveStartDateMillis,
+            initialEndDateMillis = archiveEndDateMillis,
+            onDismiss = { showArchiveDateRangePicker = false },
+            onConfirm = { startDate, endDate ->
+                archiveStartDateMillis = startDate
+                archiveEndDateMillis = endDate
+                showArchiveDateRangePicker = false
+            },
+            testTag = "sms_archive_list_date_picker",
+            title = "تصفية أرشيفات الرسائل بالتاريخ"
+        )
     }
 
 
@@ -920,7 +973,14 @@ private fun formatSmsDate(timestamp: Long): String =
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DateRangePickerDialog(initialStartDateMillis: Long?, initialEndDateMillis: Long?, onDismiss: () -> Unit, onConfirm: (Long, Long) -> Unit) {
+private fun DateRangePickerDialog(
+    initialStartDateMillis: Long?,
+    initialEndDateMillis: Long?,
+    onDismiss: () -> Unit,
+    onConfirm: (Long, Long) -> Unit,
+    testTag: String = "sms_archive_date_range_picker",
+    title: String = "تصفية الرسائل بالتاريخ"
+) {
     val pickerState = rememberDateRangePickerState(initialSelectedStartDateMillis = initialStartDateMillis, initialSelectedEndDateMillis = initialEndDateMillis)
     DatePickerDialog(
         onDismissRequest = onDismiss,
@@ -932,11 +992,27 @@ private fun DateRangePickerDialog(initialStartDateMillis: Long?, initialEndDateM
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } }
     ) {
-        Column(Modifier.testTag("sms_archive_date_range_picker")) {
-            Text("تصفية الرسائل بالتاريخ", Modifier.padding(horizontal = 24.dp, vertical = 12.dp), style = MaterialTheme.typography.titleMedium)
+        Column(Modifier.testTag(testTag)) {
+            Text(title, Modifier.padding(horizontal = 24.dp, vertical = 12.dp), style = MaterialTheme.typography.titleMedium)
             DateRangePicker(state = pickerState, showModeToggle = false, modifier = Modifier.heightIn(max = 560.dp))
         }
     }
 }
 
 private fun formatSmsDay(timestamp: Long): String = SimpleDateFormat("yyyy/MM/dd", Locale("ar")).format(Date(timestamp))
+
+
+/** Date picker returns UTC-midnight dates while archive timestamps use local time. */
+private fun smsPickerDayBoundary(utcMidnightMillis: Long, endOfDay: Boolean): Long {
+    val pickedDate = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+        timeInMillis = utcMidnightMillis
+    }
+    return Calendar.getInstance().apply {
+        clear()
+        set(pickedDate.get(Calendar.YEAR), pickedDate.get(Calendar.MONTH), pickedDate.get(Calendar.DAY_OF_MONTH), 0, 0, 0)
+        if (endOfDay) {
+            add(Calendar.DAY_OF_MONTH, 1)
+            add(Calendar.MILLISECOND, -1)
+        }
+    }.timeInMillis
+}

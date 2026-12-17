@@ -81,6 +81,25 @@ class PhaseDScreenUiTests {
         ).assertIsDisplayed()
     }
 
+
+    @Test
+    fun manageSourcesDateFilterOpensDateRangePicker() {
+        composeRule.setContent {
+            DaleelTheme {
+                ManageSourcesScreen(
+                    sources = emptyList(),
+                    selectedSourceEntries = emptyList(),
+                    onSelectSource = {},
+                    onDeleteSource = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("manage_sources_date_filter").performClick()
+        composeRule.onNodeWithTag("manage_sources_date_picker").assertIsDisplayed()
+        composeRule.onNodeWithText("إلغاء").performClick()
+    }
+
     @Test
     fun manageDatabaseScreenShowsEmptyStateAndManualEntryAction() {
         composeRule.setContent {
