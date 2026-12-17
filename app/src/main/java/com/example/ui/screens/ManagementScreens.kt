@@ -955,6 +955,10 @@ fun CategoriesScreen(
 ) {
     var showCreate by remember { mutableStateOf(false) }
     var editingCat by remember { mutableStateOf<CategoryWithCount?>(null) }
+    val categoryPrimaryColor = MaterialTheme.colorScheme.primary
+    val defaultCategoryColorHex = remember(categoryPrimaryColor) {
+        "#%06X".format(0xFFFFFF and categoryPrimaryColor.toArgb())
+    }
 
     Scaffold(
         floatingActionButton = {
@@ -1037,7 +1041,7 @@ fun CategoriesScreen(
 )
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TextButton(onClick = { showCreate = false }, modifier = Modifier.weight(1f)) { Text("إلغاء") }
-                    Button(enabled = name.isNotBlank(), onClick = { showCreate = false; onCreateCategory(name, "#%06X".format(0xFFFFFF and MaterialTheme.colorScheme.primary.toArgb()), "label") }, modifier = Modifier.weight(1f)) { Text("إنشاء") }
+                    Button(enabled = name.isNotBlank(), onClick = { showCreate = false; onCreateCategory(name, defaultCategoryColorHex, "label") }, modifier = Modifier.weight(1f)) { Text("إنشاء") }
                 }
             }
         }
