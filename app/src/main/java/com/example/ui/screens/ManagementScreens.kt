@@ -926,9 +926,8 @@ fun ExceptionsScreen(
         ) {
             Column(modifier = Modifier.fillMaxWidth().imePadding().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("إضافة رقم إلى الاستثناءات", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                OutlinedTextField(shape = DaleelShapes.large, value = phone, onValueChange = { phone = it }, label = { Text("رقم الهاتف") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, modifier = Modifier.fillMaxWidth(),
-                    keyboardActions = rememberKeyboardDismissActions(),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
+                OutlinedTextField(shape = DaleelShapes.large, value = phone, onValueChange = { phone = it }, label = { Text("رقم الهاتف") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Done), singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    keyboardActions = rememberKeyboardDismissActions()
 )
                 OutlinedTextField(shape = DaleelShapes.large, value = label, onValueChange = { label = it }, label = { Text("الوصف / السبب") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                     keyboardActions = rememberKeyboardDismissActions(),

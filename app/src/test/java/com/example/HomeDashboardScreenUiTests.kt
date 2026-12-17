@@ -150,9 +150,9 @@ class HomeDashboardScreenUiTests {
         }
 
         val dashboard = composeRule.onNodeWithTag("home_dashboard_list")
-        dashboard.performScrollToIndex(1)
+        dashboard.performScrollToNode(hasTestTag("home_sms_archive"))
         composeRule.onNodeWithTag("home_sms_archive").assertIsDisplayed()
-        dashboard.performScrollToIndex(2)
+        dashboard.performScrollToNode(hasText("إعداد كاشف المتصل"))
         composeRule.onNodeWithText("إعداد كاشف المتصل").assertIsDisplayed()
     }
 
@@ -204,7 +204,8 @@ class HomeDashboardScreenUiTests {
             }
         }
 
-        composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(2)
+        composeRule.onNodeWithTag("home_dashboard_list")
+            .performScrollToNode(hasText("إعداد كاشف المتصل"))
         composeRule.onNodeWithText("إعداد كاشف المتصل").assertIsDisplayed()
         composeRule.onNodeWithText("فعّل دور كشف المكالمات من إعدادات الجهاز.").assertIsDisplayed()
     }
