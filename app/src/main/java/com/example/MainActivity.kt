@@ -658,77 +658,9 @@ fun DaleelRootApp(
                             }
                         )
                     },
-                    bottomBar = {
-                        if (!isWideScreen) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 20.dp)
-                                    .padding(bottom = 12.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.64f))
-                                    .hazeChild(
-                                        state = navigationHazeState,
-                                        style = HazeStyle(
-                                            backgroundColor = Color.Transparent,
-                                            tints = listOf(
-                                                HazeTint.Color(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.76f))
-                                            ),
-                                            blurRadius = 28.dp,
-                                            noiseFactor = 0.05f
-                                        )
-                                    )
-                                    .border(
-                                        width = 1.dp,
-                                        brush = Brush.verticalGradient(
-                                            listOf(
-                                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.20f),
-                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
-                                            )
-                                        ),
-                                        shape = CircleShape
-                                    )
-                                    .testTag("floating_glass_navigation")
-                            ) {
-                                NavigationBar(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    containerColor = Color.Transparent,
-                                    tonalElevation = 0.dp
-                                ) {
-                                    NavigationBarItem(
-                                        selected = currentDestination?.hasRoute<AppRoute.Home>() == true,
-                                        modifier = Modifier.testTag("bottom_nav_home"),
-                                        onClick = { navigateTo(AppRoute.Home) },
-                                        icon = { Icon(Icons.Filled.Home, contentDescription = null) },
-                                        label = { Text("الرئيسية") },
-                                        colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.82f))
-                                    )
-                                    NavigationBarItem(
-                                        selected = currentDestination?.hasRoute<AppRoute.Search>() == true ||
-                                            currentDestination?.hasRoute<AppRoute.SearchByName>() == true ||
-                                            currentDestination?.hasRoute<AppRoute.SearchByPhone>() == true,
-                                        onClick = { navigateTo(AppRoute.Search) },
-                                        modifier = Modifier.testTag("bottom_nav_search"),
-                                        icon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                                        label = { Text("البحث") },
-                                        colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.82f))
-                                    )
-                                    NavigationBarItem(
-                                        selected = currentDestination?.hasRoute<AppRoute.Home>() != true &&
-                                            currentDestination?.hasRoute<AppRoute.Search>() != true &&
-                                            currentDestination?.hasRoute<AppRoute.SearchByName>() != true &&
-                                            currentDestination?.hasRoute<AppRoute.SearchByPhone>() != true,
-                                        onClick = { scope.launch { drawerState.open() } },
-                                        modifier = Modifier.testTag("bottom_nav_more"),
-                                        icon = { Icon(Icons.Filled.MoreHoriz, contentDescription = null) },
-                                        label = { Text("المزيد") },
-                                        colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.82f))
-                                    )
-                                }
-                            }
-                        }
-                    }
+
                 ) { innerPadding ->
+                    Box(modifier = Modifier.fillMaxSize()) {
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1233,6 +1165,78 @@ fun DaleelRootApp(
                             }
                         }
                         }
+                    }
+
+                        if (!isWideScreen) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp)
+                                    .padding(bottom = 12.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.55f))
+                                    .hazeChild(
+                                        state = navigationHazeState,
+                                        style = HazeStyle(
+                                            backgroundColor = Color.Transparent,
+                                            tints = listOf(
+                                                HazeTint.Color(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f))
+                                            ),
+                                            blurRadius = 28.dp,
+                                            noiseFactor = 0.05f
+                                        )
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        brush = Brush.verticalGradient(
+                                            listOf(
+                                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.20f),
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+                                            )
+                                        ),
+                                        shape = CircleShape
+                                    )
+                                    .testTag("floating_glass_navigation")
+                            ) {
+                                NavigationBar(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    containerColor = Color.Transparent,
+                                    tonalElevation = 0.dp
+                                ) {
+                                    NavigationBarItem(
+                                        selected = currentDestination?.hasRoute<AppRoute.Home>() == true,
+                                        modifier = Modifier.testTag("bottom_nav_home"),
+                                        onClick = { navigateTo(AppRoute.Home) },
+                                        icon = { Icon(Icons.Filled.Home, contentDescription = null) },
+                                        label = { Text("الرئيسية") },
+                                        colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.82f))
+                                    )
+                                    NavigationBarItem(
+                                        selected = currentDestination?.hasRoute<AppRoute.Search>() == true ||
+                                            currentDestination?.hasRoute<AppRoute.SearchByName>() == true ||
+                                            currentDestination?.hasRoute<AppRoute.SearchByPhone>() == true,
+                                        onClick = { navigateTo(AppRoute.Search) },
+                                        modifier = Modifier.testTag("bottom_nav_search"),
+                                        icon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                                        label = { Text("البحث") },
+                                        colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.82f))
+                                    )
+                                    NavigationBarItem(
+                                        selected = currentDestination?.hasRoute<AppRoute.Home>() != true &&
+                                            currentDestination?.hasRoute<AppRoute.Search>() != true &&
+                                            currentDestination?.hasRoute<AppRoute.SearchByName>() != true &&
+                                            currentDestination?.hasRoute<AppRoute.SearchByPhone>() != true,
+                                        onClick = { scope.launch { drawerState.open() } },
+                                        modifier = Modifier.testTag("bottom_nav_more"),
+                                        icon = { Icon(Icons.Filled.MoreHoriz, contentDescription = null) },
+                                        label = { Text("المزيد") },
+                                        colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.82f))
+                                    )
+                                }
+                            }
+                        }
+                    
                     }
                 }
             }
