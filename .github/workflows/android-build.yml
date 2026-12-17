@@ -17,10 +17,6 @@ on:
   push:
     branches:
       - main
-      - 'test/**'
-      - 'feature/**'
-      - 'ui/**'
-      - 'fix/**'
     paths:
       - 'app/**'
       - 'gradle/**'
@@ -28,12 +24,9 @@ on:
       - 'settings.gradle.kts'
       - 'gradle.properties'
       - 'docs/**'
-      - '.github/workflows/android-build.yml'
   pull_request:
     branches:
       - main
-      - 'test/**'
-      - 'feature/**'
     paths:
       - 'app/**'
       - 'gradle/**'
@@ -45,7 +38,7 @@ on:
 
 concurrency:
   # Cancel stale builds and emulator benchmarks when a newer commit arrives on the same branch.
-  group: android-build-${{ github.ref }}
+  group: android-build-${{ github.event.pull_request.head.ref || github.ref }}
   cancel-in-progress: true
 
 permissions:
