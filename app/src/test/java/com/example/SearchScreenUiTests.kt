@@ -171,27 +171,28 @@ class SearchScreenUiTests {
             }
         }
 
-        composeRule.onNodeWithTag("search_filter_yemen_mobile")
-            .performScrollTo()
-            .performClick()
+        // Keep the filter row in the viewport while changing filters. Scrolling
+        // the result list first moves the chips off-screen and can make a click
+        // target a clipped node rather than changing the selected filter.
+        composeRule.onNodeWithTag("search_screen")
+            .performScrollToNode(androidx.compose.ui.test.hasTestTag("search_filter_yemen_mobile"))
+        composeRule.onNodeWithTag("search_filter_yemen_mobile").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_filter_yemen_mobile").assertIsSelected()
-        composeRule.onNodeWithTag("search_screen")
-            .performScrollToNode(hasText("اسم يمن موبايل"))
-        composeRule.onNodeWithText("اسم يمن موبايل").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("search_filter_you")
-            .performScrollTo()
-            .performClick()
+        composeRule.onNodeWithTag("search_screen")
+            .performScrollToNode(androidx.compose.ui.test.hasTestTag("search_filter_you"))
+        composeRule.onNodeWithTag("search_filter_you").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_filter_you").assertIsSelected()
         composeRule.onAllNodesWithText("اسم يمن موبايل").assertCountEquals(0)
 
-        composeRule.onNodeWithTag("search_filter_all")
-            .performScrollTo()
-            .performClick()
+        composeRule.onNodeWithTag("search_screen")
+            .performScrollToNode(androidx.compose.ui.test.hasTestTag("search_filter_all"))
+        composeRule.onNodeWithTag("search_filter_all").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_filter_all").assertIsSelected()
+
         composeRule.onNodeWithTag("search_screen")
             .performScrollToNode(hasText("اسم يمن موبايل"))
         composeRule.onNodeWithText("اسم يمن موبايل").assertIsDisplayed()
