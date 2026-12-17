@@ -80,7 +80,7 @@ jobs:
         uses: android-actions/setup-android@v4.0.4
         with:
           cmdline-tools-version: '12266719'
-          packages: 'platform-tools emulator platforms;android-36 build-tools;36.0.0 system-images;android-36;google_apis;x86_64'
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6.5.0
@@ -396,6 +396,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Install emulator binaries and the API 36 image only for release-gate runs.
+          sdkmanager --install "emulator" "system-images;android-36;google_apis;x86_64"
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y libpulse0
           qemu_bin="$ANDROID_HOME/emulator/qemu/linux-x86_64/qemu-system-x86_64"
