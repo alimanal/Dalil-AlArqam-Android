@@ -1,5 +1,7 @@
 package com.example
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.runtime.SideEffect
 import android.graphics.drawable.ColorDrawable
 import android.app.Activity
@@ -14,6 +16,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -62,6 +65,7 @@ import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.Surface
@@ -133,6 +137,11 @@ import com.example.ui.viewmodel.SmsArchiveViewModel
 import com.example.ui.viewmodel.SmsColumnRole
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.haze
+import dev.chrisbanes.haze.hazeChild
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -237,6 +246,7 @@ fun DaleelRootApp(
         val drawerState = rememberDrawerState(DrawerValue.Closed)
         val scope = rememberCoroutineScope()
         val snackbarHostState = remember { SnackbarHostState() }
+        val navigationHazeState = remember { HazeState() }
 
         val searchQuery by mainVm.searchQuery.collectAsStateWithLifecycle()
         val searchResponse by mainVm.searchResponse.collectAsStateWithLifecycle()
@@ -589,15 +599,34 @@ fun DaleelRootApp(
                     bottomBar = {
                         if (!isWideScreen) {
                             NavigationBar(
-                                containerColor = MaterialTheme.colorScheme.surface,
-                                tonalElevation = 3.dp
+                                modifier = Modifier
+                                    .hazeChild(
+                                        state = navigationHazeState,
+                                        style = HazeStyle(
+                                            backgroundColor = Color.Transparent,
+                                            tints = listOf(HazeTint.Color(MaterialTheme.colorScheme.surface.copy(alpha = 0.72f))),
+                                            blurRadius = 24.dp,
+                                            noiseFactor = 0.05f
+                                        )
+                                    )
+                                    .drawBehind {
+                                        drawLine(
+                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                                            start = Offset(0f, 0f),
+                                            end = Offset(size.width, 0f),
+                                            strokeWidth = 0.5.dp.toPx()
+                                        )
+                                    },
+                                containerColor = Color.Transparent,
+                                tonalElevation = 0.dp
                             ) {
                                 NavigationBarItem(
                                     selected = currentDestination?.hasRoute<AppRoute.Home>() == true,
                                     modifier = Modifier.testTag("bottom_nav_home"),
                                     onClick = { navigateTo(AppRoute.Home) },
                                     icon = { Icon(Icons.Filled.Home, contentDescription = null) },
-                                    label = { Text("الرئيسية") }
+                                    label = { Text("الرئيسية") },
+                                    colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.82f))
                                 )
                                 NavigationBarItem(
                                     selected = currentDestination?.hasRoute<AppRoute.Search>() == true ||
@@ -606,7 +635,8 @@ fun DaleelRootApp(
                                     onClick = { navigateTo(AppRoute.Search) },
                                     modifier = Modifier.testTag("bottom_nav_search"),
                                     icon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                                    label = { Text("البحث") }
+                                    label = { Text("البحث") },
+                                    colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.82f))
                                 )
                                 NavigationBarItem(
                                     selected = currentDestination?.hasRoute<AppRoute.Home>() != true &&
@@ -616,7 +646,8 @@ fun DaleelRootApp(
                                     onClick = { scope.launch { drawerState.open() } },
                                     modifier = Modifier.testTag("bottom_nav_more"),
                                     icon = { Icon(Icons.Filled.MoreHoriz, contentDescription = null) },
-                                    label = { Text("المزيد") }
+                                    label = { Text("المزيد") },
+                                    colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.82f))
                                 )
                             }
                         }
@@ -669,7 +700,7 @@ fun DaleelRootApp(
                         }
 
                         Box(
-                            modifier = Modifier.weight(1f).fillMaxSize(),
+                            modifier = Modifier.weight(1f).fillMaxSize().haze(state = navigationHazeState),
                             contentAlignment = Alignment.TopCenter
                         ) {
                             NavHost(
