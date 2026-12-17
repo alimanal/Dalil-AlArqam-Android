@@ -207,11 +207,8 @@ fun ManageDatabaseScreen(
                                 Card(
         shape = DaleelShapes.large,
         border = DaleelCardBorder(),
-        ),
-                                    shape = DaleelShapes.large,
-                                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                                ) {
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -243,13 +240,10 @@ fun ManageDatabaseScreen(
                                 Card(
         shape = DaleelShapes.large,
         border = DaleelCardBorder(),
-        ),
-        shape = DaleelShapes.large,
-                                    onClick = { onInspectPhone(item.normalizedPhone, "") },
-                                    shape = MaterialTheme.shapes.large,
+        onClick = { onInspectPhone(item.normalizedPhone, "") },
+                                    
                                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                                ) {
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -279,8 +273,7 @@ fun ManageDatabaseScreen(
                                 Card(
         shape = DaleelShapes.large,
         border = DaleelCardBorder(),
-        ),
-        shape = DaleelShapes.large,colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -344,13 +337,10 @@ private fun CompactEntryManageCard(
     Card(
         shape = DaleelShapes.large,
         border = DaleelCardBorder(),
-        ),
-        shape = DaleelShapes.large,
         onClick = { item.normalizedPhone.takeIf(String::isNotBlank)?.let { onInspectPhone(it, "") } },
         enabled = item.normalizedPhone.isNotBlank(),
         modifier = Modifier.testTag("compact_directory_entry_${item.id}"),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-    ) {
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp)
@@ -400,8 +390,7 @@ private fun EntryManageCard(
     Card(
         shape = DaleelShapes.large,
         border = DaleelCardBorder(),
-        ),
-        shape = DaleelShapes.large,colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -476,13 +465,10 @@ fun ManageSourcesScreen(
                 Card(
         shape = DaleelShapes.large,
         border = DaleelCardBorder(),
-        ),
-        shape = DaleelShapes.large,
-                    modifier = Modifier.testTag("external_source_card_${source.id}"),
-                    shape = MaterialTheme.shapes.extraLarge,
+        modifier = Modifier.testTag("external_source_card_${source.id}"),
+                    
                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
@@ -611,13 +597,10 @@ fun ManageSourcesScreen(
                 Card(
         shape = DaleelShapes.large,
         border = DaleelCardBorder(),
-        ),
-        shape = DaleelShapes.large,
-                    modifier = Modifier.testTag("import_source_card_${src.id}"),
-                    shape = MaterialTheme.shapes.extraLarge,
+        modifier = Modifier.testTag("import_source_card_${src.id}"),
+                    
                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -740,8 +723,7 @@ fun InvalidNumbersScreen(    invalidEntries: List<DirectoryEntryWithDetails>,
                 Card(
         shape = DaleelShapes.large,
         border = DaleelCardBorder(),
-        ),
-        shape = DaleelShapes.large,colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -827,8 +809,7 @@ fun ExceptionsScreen(
                     Card(
         shape = DaleelShapes.large,
         border = DaleelCardBorder(),
-        ),
-        shape = DaleelShapes.large,colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -949,8 +930,7 @@ fun CategoriesScreen(
                     Card(
         shape = DaleelShapes.large,
         border = DaleelCardBorder(),
-        ),
-        shape = DaleelShapes.large,colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()

@@ -522,15 +522,12 @@ private fun HomeShortcutCard(
     Card(
         shape = DaleelShapes.large,
         border = DaleelCardBorder(),
-        ),
-        shape = DaleelShapes.large,
         onClick = onClick,
         modifier = modifier.heightIn(min = 94.dp),
-        shape = DaleelShapes.large,
-        border = DaleelCardBorder(),
+        
+        
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-    ) {
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(DaleelSpacing.md),
             verticalAlignment = Alignment.CenterVertically,
@@ -559,15 +556,12 @@ private fun DashboardMetricCard(
     Card(
         shape = DaleelShapes.large,
         border = DaleelCardBorder(),
-        ),
-        shape = DaleelShapes.large,
         onClick = { onClick?.invoke() },
         enabled = onClick != null,
         modifier = modifier,
-        shape = MaterialTheme.shapes.large,
+        
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-    ) {
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(DaleelSpacing.md),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1160,9 +1154,8 @@ private fun InternalDirectorySearchCard(hit: InternalDirectorySearchHit, onClick
     Card(
         shape = DaleelShapes.large,
         border = DaleelCardBorder(),
-        ),
-        shape = DaleelShapes.large,onClick = onClick, modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.extraLarge,
+        onClick = onClick, modifier = Modifier.fillMaxWidth(),
+        
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp),
@@ -1196,12 +1189,10 @@ private fun ExternalNameSearchCard(
     Card(
         shape = DaleelShapes.large,
         border = DaleelCardBorder(),
-        ),
-        shape = DaleelShapes.large,
         onClick = onClick,
         enabled = match.phone.isNotBlank(),
         modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.extraLarge,
+        
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)) {
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 13.dp),
@@ -1230,12 +1221,10 @@ internal fun ExternalPhoneSearchCard(match: ExternalPhoneSearchResult, onClick: 
     Card(
         shape = DaleelShapes.large,
         border = DaleelCardBorder(),
-        ),
-        shape = DaleelShapes.large,
         onClick = onClick,
         enabled = match.phone.isNotBlank(),
         modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.extraLarge,
+        
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp),
@@ -1262,11 +1251,9 @@ private fun GroupedPhoneCard(group: GroupedPhoneResult, onClick: () -> Unit) {
     Card(
         shape = DaleelShapes.large,
         border = DaleelCardBorder(),
-        ),
-        shape = DaleelShapes.large,onClick = onClick, modifier = Modifier.fillMaxWidth(),
+        onClick = onClick, modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        shape = MaterialTheme.shapes.extraLarge) {
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),) {
         Column(modifier = Modifier.fillMaxWidth().padding(15.dp),
             verticalArrangement = Arrangement.spacedBy(11.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
@@ -1350,11 +1337,9 @@ private fun IndividualSearchCard(item: SearchResultItem, onClick: () -> Unit) {
     Card(
         shape = DaleelShapes.large,
         border = DaleelCardBorder(),
-        ),
-        shape = DaleelShapes.large,onClick = onClick, modifier = Modifier.fillMaxWidth(),
+        onClick = onClick, modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        shape = MaterialTheme.shapes.extraLarge) {
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),) {
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = MaterialTheme.shapes.large) {
