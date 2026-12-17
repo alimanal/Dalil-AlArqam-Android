@@ -181,7 +181,7 @@ fun BackupRestoreScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("backup_restore_screen"),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+        contentPadding = PaddingValues(start = 18.dp, top = 16.dp, end = 18.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
@@ -652,7 +652,7 @@ fun SecuritySettingsScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("security_settings_screen"),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+        contentPadding = PaddingValues(start = 18.dp, top = 16.dp, end = 18.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
@@ -1175,7 +1175,7 @@ private fun PermissionActionRow(
 fun AppInfoScreen() {
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("app_info_screen"),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+        contentPadding = PaddingValues(start = 18.dp, top = 16.dp, end = 18.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
