@@ -10,6 +10,8 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.hasTestTag
@@ -20,6 +22,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollToIndex
 import com.example.caller.CallerPermissionsStatus
 import com.example.data.db.model.DatabaseStats
@@ -63,7 +66,11 @@ class HomeDashboardScreenUiTests {
             }
         }
 
-        composeRule.onNodeWithTag("home_search_entry").performTextInput("محمد علي")
+        val searchInput = composeRule.onNodeWithTag("home_search_entry")
+        searchInput.performTextInput("محمد علي")
+        searchInput.assertIsFocused()
+        searchInput.performImeAction()
+        searchInput.assertIsNotFocused()
         composeRule.onNodeWithTag("home_search_submit").performClick()
         assertEquals(listOf("محمد علي"), submittedQueries)
     }
@@ -185,7 +192,8 @@ class HomeDashboardScreenUiTests {
         composeRule.onNodeWithTag("home_dashboard_list")
             .performScrollToNode(hasText("أسماء بأكثر من رقم"))
         composeRule.onNodeWithText("أسماء بأكثر من رقم").assertIsDisplayed()
-        composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(3)
+        composeRule.onNodeWithTag("home_dashboard_list")
+            .performScrollToNode(hasText("عرض أقل"))
         composeRule.onNodeWithText("عرض أقل").performClick()
         composeRule.onNodeWithText("أرقام بأكثر من اسم").assertIsNotDisplayed()
     }
