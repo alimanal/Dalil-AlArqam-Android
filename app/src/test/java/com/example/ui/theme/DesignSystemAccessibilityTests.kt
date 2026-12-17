@@ -1,64 +1,43 @@
 package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * Regression checks for the visual foundation. These tests deliberately validate
- * semantic foreground/background pairs, not individual screen implementations.
- */
+/** Regression checks for the active royal sapphire / gold design foundation. */
 class DesignSystemAccessibilityTests {
 
     @Test
-    fun semanticTextColorsMeetWcagAaContrast() {
+    fun activeLightAndDarkSemanticTextPairsMeetWcagAaContrast() {
         val pairs = listOf(
-            "light primary" to (DaleelOnPrimaryLight to DaleelPrimaryLight),
-            "light primary container" to (DaleelOnPrimaryContainerLight to DaleelPrimaryContainerLight),
-            "light secondary" to (DaleelOnSecondaryLight to DaleelSecondaryLight),
-            "light secondary container" to (DaleelOnSecondaryContainerLight to DaleelSecondaryContainerLight),
-            "light tertiary" to (DaleelOnTertiaryLight to DaleelTertiaryLight),
-            "light tertiary container" to (DaleelOnTertiaryContainerLight to DaleelTertiaryContainerLight),
-            "light error" to (DaleelOnErrorLight to DaleelErrorLight),
-            "light error container" to (DaleelOnErrorContainerLight to DaleelErrorContainerLight),
-            "light background" to (DaleelOnBackgroundLight to DaleelBackgroundLight),
-            "light surface" to (DaleelOnSurfaceLight to DaleelSurfaceLight),
-            "light surface variant" to (DaleelOnSurfaceVariantLight to DaleelSurfaceVariantLight),
-            "dark primary" to (DaleelOnPrimaryDark to DaleelPrimaryDark),
-            "dark primary container" to (DaleelOnPrimaryContainerDark to DaleelPrimaryContainerDark),
-            "dark secondary" to (DaleelOnSecondaryDark to DaleelSecondaryDark),
-            "dark secondary container" to (DaleelOnSecondaryContainerDark to DaleelSecondaryContainerDark),
-            "dark tertiary" to (DaleelOnTertiaryDark to DaleelTertiaryDark),
-            "dark tertiary container" to (DaleelOnTertiaryContainerDark to DaleelTertiaryContainerDark),
-            "dark error" to (DaleelOnErrorDark to DaleelErrorDark),
-            "dark error container" to (DaleelOnErrorContainerDark to DaleelErrorContainerDark),
-            "dark background" to (DaleelOnBackgroundDark to DaleelBackgroundDark),
-            "dark surface" to (DaleelOnSurfaceDark to DaleelSurfaceDark),
-            "dark surface variant" to (DaleelOnSurfaceVariantDark to DaleelSurfaceVariantDark),
-            // Active Design System v2 palette actually installed by DaleelTheme.
-            "active light primary" to (DaleelV2OnPrimaryLight to DaleelV2PrimaryLight),
-            "active light primary container" to (DaleelV2OnPrimaryContainerLight to DaleelV2PrimaryContainerLight),
-            "active light gold" to (DaleelV2OnAccentLight to DaleelV2AccentLight),
-            "active light gold container" to (DaleelV2OnAccentContainerLight to DaleelV2AccentContainerLight),
-            "active light tertiary" to (DaleelV2OnTertiaryLight to DaleelV2TertiaryLight),
-            "active light tertiary container" to (DaleelV2OnTertiaryContainerLight to DaleelV2TertiaryContainerLight),
-            "active light background" to (DaleelV2TextPrimaryLight to DaleelV2BackgroundLight),
-            "active light surface" to (DaleelV2TextPrimaryLight to DaleelV2SurfaceLight),
-            "active light surface variant" to (DaleelV2TextSecondaryLight to DaleelV2SurfaceVariantLight),
-            "active dark primary" to (DaleelV2OnPrimaryDark to DaleelV2PrimaryDark),
-            "active dark primary container" to (DaleelV2OnPrimaryContainerDark to DaleelV2PrimaryContainerDark),
-            "active dark gold" to (DaleelV2OnAccentDark to DaleelV2AccentDark),
-            "active dark gold container" to (DaleelV2OnAccentContainerDark to DaleelV2AccentContainerDark),
-            "active dark tertiary" to (DaleelV2OnTertiaryDark to DaleelV2TertiaryDark),
-            "active dark tertiary container" to (DaleelV2OnTertiaryContainerDark to DaleelV2TertiaryContainerDark),
-            "active dark background" to (DaleelV2TextPrimaryDark to DaleelV2BackgroundDark),
-            "active dark surface" to (DaleelV2TextPrimaryDark to DaleelV2SurfaceDark),
-            "active dark surface variant" to (DaleelV2TextSecondaryDark to DaleelV2SurfaceVariantDark),
-            "success" to (DaleelOnSuccess to DaleelSuccess),
-            "success container" to (DaleelOnSuccessContainer to DaleelSuccessContainer),
-            "warning" to (DaleelOnWarning to DaleelWarning),
-            "warning container" to (DaleelOnWarningContainer to DaleelWarningContainer),
-            "info" to (Color.White to DaleelInfo)
+            "light primary" to (DaleelV2OnPrimaryLight to DaleelV2PrimaryLight),
+            "light primary container" to (DaleelV2OnPrimaryContainerLight to DaleelV2PrimaryContainerLight),
+            "light gold" to (DaleelV2OnAccentLight to DaleelV2AccentLight),
+            "light gold container" to (DaleelV2OnAccentContainerLight to DaleelV2AccentContainerLight),
+            "light tertiary" to (DaleelV2OnTertiaryLight to DaleelV2TertiaryLight),
+            "light tertiary container" to (DaleelV2OnTertiaryContainerLight to DaleelV2TertiaryContainerLight),
+            "light error" to (DaleelV2OnErrorLight to DaleelV2ErrorLight),
+            "light error container" to (DaleelV2OnErrorContainerLight to DaleelV2ErrorContainerLight),
+            "light background" to (DaleelV2TextPrimaryLight to DaleelV2BackgroundLight),
+            "light surface" to (DaleelV2TextPrimaryLight to DaleelV2SurfaceLight),
+            "light surface variant" to (DaleelV2TextSecondaryLight to DaleelV2SurfaceVariantLight),
+            "dark primary" to (DaleelV2OnPrimaryDark to DaleelV2PrimaryDark),
+            "dark primary container" to (DaleelV2OnPrimaryContainerDark to DaleelV2PrimaryContainerDark),
+            "dark gold" to (DaleelV2OnAccentDark to DaleelV2AccentDark),
+            "dark gold container" to (DaleelV2OnAccentContainerDark to DaleelV2AccentContainerDark),
+            "dark tertiary" to (DaleelV2OnTertiaryDark to DaleelV2TertiaryDark),
+            "dark tertiary container" to (DaleelV2OnTertiaryContainerDark to DaleelV2TertiaryContainerDark),
+            "dark error" to (DaleelV2OnErrorDark to DaleelV2ErrorDark),
+            "dark error container" to (DaleelV2OnErrorContainerDark to DaleelV2ErrorContainerDark),
+            "dark background" to (DaleelV2TextPrimaryDark to DaleelV2BackgroundDark),
+            "dark surface" to (DaleelV2TextPrimaryDark to DaleelV2SurfaceDark),
+            "dark surface variant" to (DaleelV2TextSecondaryDark to DaleelV2SurfaceVariantDark),
+            "light success" to (DaleelV2OnSuccessLight to DaleelV2SuccessLight),
+            "light warning" to (DaleelV2OnWarningLight to DaleelV2WarningLight),
+            "dark success" to (DaleelV2OnSuccessDark to DaleelV2SuccessDark),
+            "dark warning" to (DaleelV2OnWarningDark to DaleelV2WarningDark)
         )
 
         pairs.forEach { (name, colors) ->
@@ -68,36 +47,40 @@ class DesignSystemAccessibilityTests {
     }
 
     @Test
-    fun activeBrandPaletteMatchesApprovedTealGoldIdentity() {
-        assertTrue(DaleelV2PrimaryLight == Color(0xFF0E6B5E))
-        assertTrue(DaleelV2AccentLight == Color(0xFFC9A227))
-        assertTrue(DaleelV2BackgroundLight == Color(0xFFF5F7FA))
-        assertTrue(DaleelV2SurfaceLight == Color.White)
-        assertTrue(DaleelCorners.large.value == 16f)
+    fun royalSapphireAndGoldPaletteMatchesApprovedLightAndDarkIdentity() {
+        assertEquals(Color(0xFF0D47A1), DaleelV2PrimaryLight)
+        assertEquals(Color(0xFFC59B27), DaleelV2AccentLight)
+        assertEquals(Color(0xFFF5F7FA), DaleelV2BackgroundLight)
+        assertEquals(Color.White, DaleelV2SurfaceLight)
+        assertEquals(Color(0xFF0B141D), DaleelV2BackgroundDark)
+        assertEquals(Color(0xFF4DA3FF), DaleelV2PrimaryDark)
+        assertEquals(Color(0xFFE5C158), DaleelV2AccentDark)
+        assertEquals(Color(0xFF13202E), DaleelV2SurfaceDark)
+        assertEquals(Color(0xFF243649), DaleelV2SurfaceElevatedDark)
+        assertEquals(16f, DaleelCorners.large.value)
     }
 
     @Test
-    fun surfaceContainerLevelsMatchLightAndDarkBrandFoundations() {
-        assertTrue(DaleelV2BackgroundDark == Color(0xFF0B141D))
-        assertTrue(DaleelV2SurfaceContainerLowestLight == Color(0xFFFFFFFF))
-        assertTrue(DaleelV2SurfaceContainerLowLight == Color(0xFFFAFBFD))
-        assertTrue(DaleelV2SurfaceContainerLight == Color(0xFFF5F7FA))
-        assertTrue(DaleelV2SurfaceContainerHighLight == Color(0xFFEEF2F6))
-        assertTrue(DaleelV2SurfaceContainerHighestLight == Color(0xFFE5EBF1))
-        assertTrue(DaleelV2SurfaceContainerLowestDark == Color(0xFF0B141D))
-        assertTrue(DaleelV2SurfaceContainerLowDark == Color(0xFF101C27))
-        assertTrue(DaleelV2SurfaceContainerDark == Color(0xFF15232F))
-        assertTrue(DaleelV2SurfaceContainerHighDark == Color(0xFF1C2D3A))
-        assertTrue(DaleelV2SurfaceContainerHighestDark == Color(0xFF253744))
+    fun surfaceContainerLevelsMatchTheRoyalPalette() {
+        assertEquals(Color(0xFFFFFFFF), DaleelV2SurfaceContainerLowestLight)
+        assertEquals(Color(0xFFFAFBFD), DaleelV2SurfaceContainerLowLight)
+        assertEquals(Color(0xFFF5F7FA), DaleelV2SurfaceContainerLight)
+        assertEquals(Color(0xFFEEF2F8), DaleelV2SurfaceContainerHighLight)
+        assertEquals(Color(0xFFE4EAF2), DaleelV2SurfaceContainerHighestLight)
+        assertEquals(Color(0xFF0B141D), DaleelV2SurfaceContainerLowestDark)
+        assertEquals(Color(0xFF101B28), DaleelV2SurfaceContainerLowDark)
+        assertEquals(Color(0xFF13202E), DaleelV2SurfaceContainerDark)
+        assertEquals(Color(0xFF243649), DaleelV2SurfaceContainerHighDark)
+        assertEquals(Color(0xFF2C4054), DaleelV2SurfaceContainerHighestDark)
     }
 
     @Test
-    fun typographyUsesTheFourExplicitIBMFontWeights() {
+    fun typographyUsesTheFourExplicitIbmPlexArabicWeights() {
         assertTrue(DaleelTypography.displayLarge.fontFamily == IbmPlexArabic)
-        assertTrue(DaleelTypography.displayLarge.fontWeight == androidx.compose.ui.text.font.FontWeight.Bold)
-        assertTrue(DaleelTypography.titleMedium.fontWeight == androidx.compose.ui.text.font.FontWeight.Medium)
-        assertTrue(DaleelTypography.headlineSmall.fontWeight == androidx.compose.ui.text.font.FontWeight.SemiBold)
-        assertTrue(DaleelTypography.bodyMedium.fontWeight == androidx.compose.ui.text.font.FontWeight.Normal)
+        assertEquals(FontWeight.Bold, DaleelTypography.displayLarge.fontWeight)
+        assertEquals(FontWeight.Medium, DaleelTypography.titleMedium.fontWeight)
+        assertEquals(FontWeight.SemiBold, DaleelTypography.headlineSmall.fontWeight)
+        assertEquals(FontWeight.Normal, DaleelTypography.bodyMedium.fontWeight)
     }
 
     @Test
