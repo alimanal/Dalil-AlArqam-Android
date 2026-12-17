@@ -30,6 +30,7 @@ import com.example.ui.navigation.AppRoute
 import com.example.ui.screens.HomeDashboardScreen
 import com.example.ui.theme.DaleelTheme
 import org.junit.Assert.assertEquals
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -42,6 +43,11 @@ class HomeDashboardScreenUiTests {
 
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Before
+    fun resetComposeDispatcherBeforeEachTest() {
+        resetComposeMainChoreographerForRobolectric()
+    }
 
     private val noCallerPermissions = CallerPermissionsStatus(
         hasCallScreeningRole = false,

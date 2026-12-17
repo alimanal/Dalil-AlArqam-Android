@@ -34,6 +34,7 @@ import com.example.ui.screens.SearchModeChooserScreen
 import com.example.ui.navigation.AppRoute
 import com.example.ui.theme.DaleelTheme
 import org.junit.Assert.assertEquals
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -46,6 +47,11 @@ class SearchScreenUiTests {
 
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Before
+    fun resetComposeDispatcherBeforeEachTest() {
+        resetComposeMainChoreographerForRobolectric()
+    }
 
     @Test
     fun phoneSearchAcceptsArabicNumeralsAndRejectsLetters() {
