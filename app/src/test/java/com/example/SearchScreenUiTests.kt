@@ -171,11 +171,11 @@ class SearchScreenUiTests {
         }
 
         composeRule.onNodeWithTag("search_filter_yemen_mobile").performClick()
-        composeRule.onNodeWithText("اسم يمن موبايل").assertIsDisplayed()
+        composeRule.onNodeWithText("اسم يمن موبايل").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("search_filter_you").performClick()
-        composeRule.onNodeWithText("لا توجد نتائج مطابقة").assertIsDisplayed()
+        composeRule.onNodeWithText("لا توجد نتائج مطابقة").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("search_filter_all").performClick()
-        composeRule.onNodeWithText("اسم يمن موبايل").assertIsDisplayed()
+        composeRule.onNodeWithText("اسم يمن موبايل").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -209,6 +209,7 @@ class SearchScreenUiTests {
             }
         }
 
+        composeRule.onNodeWithText("اسم الخيارات السريعة").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("search_result_more").performClick()
         composeRule.onNodeWithTag("search_quick_call").assertIsDisplayed()
         composeRule.onNodeWithTag("search_quick_whatsapp").assertIsDisplayed()
@@ -261,6 +262,7 @@ class SearchScreenUiTests {
         }
 
         composeRule.onNodeWithText("0 نتيجة", substring = true)
+            .performScrollTo()
             .assertExists()
             .assertHasNoClickAction()
     }
