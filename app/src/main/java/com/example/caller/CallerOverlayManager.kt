@@ -32,6 +32,7 @@ import com.example.ui.theme.DaleelV2AccentDark
 import com.example.ui.theme.DaleelV2BackgroundDark
 import com.example.ui.theme.DaleelV2PrimaryDark
 import com.example.ui.theme.DaleelV2SurfaceDark
+import com.example.ui.theme.DaleelV2SuccessDark
 import java.lang.ref.WeakReference
 
 private class AccessibleDragHandleLayout(context: Context) : LinearLayout(context) {
@@ -211,7 +212,7 @@ object CallerOverlayManager {
                 } else {
                     TextView(appCtx).apply {
                         text = if (operatorIdentity.operator == YemenOperator.TELEYEMEN_4G) "4G" else "—"
-                        setTextColor("#18845A".toColorInt())
+                        setTextColor(DaleelV2SuccessDark.toArgb())
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
                         setTypeface(null, Typeface.BOLD)
                         gravity = Gravity.CENTER
@@ -219,7 +220,7 @@ object CallerOverlayManager {
                         background = GradientDrawable().apply {
                             setColor(Color.WHITE)
                             cornerRadius = dp(9).toFloat()
-                            setStroke(dp(1), "#FFD5DEE6".toColorInt())
+                            setStroke(dp(1), DaleelV2OutlineDark.toArgb())
                         }
                     }
                 }
