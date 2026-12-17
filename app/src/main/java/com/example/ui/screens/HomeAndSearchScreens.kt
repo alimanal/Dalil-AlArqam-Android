@@ -225,7 +225,7 @@ fun HomeDashboardScreen(
                             horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.xs),
                             contentPadding = PaddingValues(vertical = DaleelSpacing.xxs)
                         ) {
-                            items(SearchCarrierFilter.values().toList(), key = { it.name }) { filter ->
+                            lazyListItems(SearchCarrierFilter.entries, key = { it.name }) { filter ->
                                 FilterChip(
                                     selected = false,
                                     onClick = { onCarrierFilterSelected(filter) },
