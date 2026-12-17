@@ -162,7 +162,7 @@ class MainActivity : ComponentActivity() {
             when {
                 startupState.isChecking -> DatabaseStartupLoadingScreen()
                 startupState.errorMessage != null -> DatabaseStartupRecoveryScreen(
-                    message = startupState.errorMessage,
+                    message = startupState.errorMessage.orEmpty(),
                     onRetry = { daleelApplication.retryDatabaseStartup() }
                 )
                 else -> DaleelRootApp(initialLookupPhone = initialLookupPhone)
