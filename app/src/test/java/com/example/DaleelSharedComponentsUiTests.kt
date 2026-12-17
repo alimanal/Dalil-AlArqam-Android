@@ -20,6 +20,7 @@ import com.example.ui.components.DaleelDataRow
 import com.example.ui.components.DaleelStatCard
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.StatMetricCard
+import com.example.ui.components.ShimmerSearchCard
 import com.example.ui.components.DaleelSectionHeader
 import com.example.ui.theme.DaleelTheme
 import org.junit.Assert.assertEquals
@@ -205,4 +206,15 @@ class DaleelSharedComponentsUiTests {
         assertEquals(1, actions)
     }
 
+
+    @Test
+    fun shimmerSearchCardRendersAsAnAccessibleLoadingPlaceholder() {
+        composeRule.setContent {
+            DaleelTheme {
+                ShimmerSearchCard()
+            }
+        }
+
+        composeRule.onNodeWithTag("shimmer_search_card").assertIsDisplayed()
+    }
 }

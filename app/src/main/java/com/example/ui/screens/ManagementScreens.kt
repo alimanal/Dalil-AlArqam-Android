@@ -30,6 +30,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import com.example.ui.components.DaleelCardBorder
+import com.example.ui.theme.DaleelShapes
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -203,7 +205,8 @@ fun ManageDatabaseScreen(
                         } else {
                             items(duplicates) { dup ->
                                 Card(
-                                    shape = MaterialTheme.shapes.large,
+        border = DaleelCardBorder(),
+                                    shape = DaleelShapes.large,
                                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                                 ) {
@@ -236,6 +239,8 @@ fun ManageDatabaseScreen(
                         } else {
                             items(phonesMultiNames, key = { it.normalizedPhone }) { item ->
                                 Card(
+        border = DaleelCardBorder(),
+        shape = DaleelShapes.large,
                                     onClick = { onInspectPhone(item.normalizedPhone, "") },
                                     shape = MaterialTheme.shapes.large,
                                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
@@ -267,7 +272,9 @@ fun ManageDatabaseScreen(
                             }
                         } else {
                             items(namesMultiPhones, key = { it.normalizedName }) { item ->
-                                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                                Card(
+        border = DaleelCardBorder(),
+        shape = DaleelShapes.large,colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -329,6 +336,8 @@ private fun CompactEntryManageCard(
     onInspectPhone: (String, String) -> Unit
 ) {
     Card(
+        border = DaleelCardBorder(),
+        shape = DaleelShapes.large,
         onClick = { item.normalizedPhone.takeIf(String::isNotBlank)?.let { onInspectPhone(it, "") } },
         enabled = item.normalizedPhone.isNotBlank(),
         modifier = Modifier.testTag("compact_directory_entry_${item.id}"),
@@ -380,7 +389,9 @@ private fun EntryManageCard(
     onDelete: () -> Unit
 ) {
     val e = item.entry
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+    Card(
+        border = DaleelCardBorder(),
+        shape = DaleelShapes.large,colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -453,6 +464,8 @@ fun ManageSourcesScreen(
             }
             items(externalSqliteSources, key = { "external-${it.id}" }) { source ->
                 Card(
+        border = DaleelCardBorder(),
+        shape = DaleelShapes.large,
                     modifier = Modifier.testTag("external_source_card_${source.id}"),
                     shape = MaterialTheme.shapes.extraLarge,
                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
@@ -584,6 +597,8 @@ fun ManageSourcesScreen(
             }
             items(visibleImportedSources, key = { it.id }) { src ->
                 Card(
+        border = DaleelCardBorder(),
+        shape = DaleelShapes.large,
                     modifier = Modifier.testTag("import_source_card_${src.id}"),
                     shape = MaterialTheme.shapes.extraLarge,
                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
@@ -708,7 +723,9 @@ fun InvalidNumbersScreen(    invalidEntries: List<DirectoryEntryWithDetails>,
                 val e = item.entry
                 val reasonLabel = runCatching { PhoneValidationStatus.valueOf(e.phoneValidationReason).arabicLabel }
                     .getOrDefault(e.phoneValidationReason)
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Card(
+        border = DaleelCardBorder(),
+        shape = DaleelShapes.large,colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -791,7 +808,9 @@ fun ExceptionsScreen(
                 }
             } else {
                 items(exceptions, key = { it.id }) { ex ->
-                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Card(
+        border = DaleelCardBorder(),
+        shape = DaleelShapes.large,colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -909,7 +928,9 @@ fun CategoriesScreen(
                 }
             } else {
                 items(categories, key = { it.id }) { cat ->
-                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Card(
+        border = DaleelCardBorder(),
+        shape = DaleelShapes.large,colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()

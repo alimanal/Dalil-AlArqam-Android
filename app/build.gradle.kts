@@ -144,7 +144,7 @@ dependencies {
   implementation(libs.jxl)
   implementation(libs.androidx.work.runtime)
   implementation(libs.kotlinx.serialization.json)
-  // implementation(libs.coil.compose)
+  implementation(libs.coil.compose)
   // implementation(libs.converter.moshi)
   // implementation(libs.firebase.ai)
   // implementation(libs.firebase.firestore)

@@ -1,5 +1,11 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -67,6 +73,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -88,6 +95,7 @@ import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeChild
 import com.example.ui.theme.DaleelElevation
+import com.example.ui.theme.DaleelShapes
 import com.example.ui.theme.DaleelSpacing
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -777,6 +785,65 @@ fun EntryEditorDialog(
     )
 }
 
+
+/** Standard thin outline shared by data and navigation cards. */
+@Composable
+fun DaleelCardBorder(): BorderStroke = BorderStroke(
+    width = 0.5.dp,
+    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+)
+
+/** Animated loading placeholder for search results and directory records. */
+@Composable
+fun ShimmerSearchCard(
+    modifier: Modifier = Modifier,
+    lineCount: Int = 3
+) {
+    val transition = rememberInfiniteTransition(label = "search-card-shimmer")
+    val shimmerOffset by transition.animateFloat(
+        initialValue = -360f,
+        targetValue = 900f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1_250, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "search-card-shimmer-offset"
+    )
+    val shimmerBrush = Brush.linearGradient(
+        colors = listOf(
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.58f),
+            MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.58f)
+        ),
+        start = Offset(shimmerOffset, 0f),
+        end = Offset(shimmerOffset + 320f, 0f)
+    )
+
+    Card(
+        modifier = modifier.testTag("shimmer_search_card"),
+        shape = DaleelShapes.large,
+        border = DaleelCardBorder(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(DaleelSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
+        ) {
+            Box(
+                Modifier.fillMaxWidth(0.42f).height(14.dp)
+                    .clip(RoundedCornerShape(DaleelSpacing.xxs)).background(shimmerBrush)
+            )
+            repeat(lineCount.coerceIn(1, 5)) { index ->
+                Box(
+                    Modifier.fillMaxWidth(if (index == lineCount - 1) 0.62f else 0.88f)
+                        .height(11.dp)
+                        .clip(RoundedCornerShape(DaleelSpacing.xxs))
+                        .background(shimmerBrush)
+                )
+            }
+        }
+    }
+}
 
 /**
  * Reusable glass surface with a subtle vertical highlight.

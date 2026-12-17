@@ -91,7 +91,8 @@ import com.example.ui.components.DaleelBadge
 import com.example.ui.components.DaleelTimestamp
 import com.example.ui.components.DaleelDataRow
 import com.example.ui.components.DaleelEmptyState
-import com.example.ui.components.DaleelLoading
+import com.example.ui.components.ShimmerSearchCard
+import com.example.ui.components.DaleelCardBorder
 import com.example.ui.components.DaleelBadgeVariant
 import com.example.ui.components.DaleelButton
 import com.example.ui.components.DaleelButtonVariant
@@ -104,6 +105,7 @@ import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.YemenOperatorLogo
 import com.example.ui.navigation.AppRoute
 import com.example.ui.theme.DaleelCorners
+import com.example.ui.theme.DaleelShapes
 import com.example.ui.theme.DaleelSpacing
 
 @Composable
@@ -518,14 +520,17 @@ private fun HomeShortcutCard(
     onClick: () -> Unit
 ) {
     Card(
+        border = DaleelCardBorder(),
+        shape = DaleelShapes.large,
         onClick = onClick,
         modifier = modifier.heightIn(min = 94.dp),
-        shape = RoundedCornerShape(17.dp),
+        shape = DaleelShapes.large,
+        border = DaleelCardBorder(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(13.dp),
+            modifier = Modifier.fillMaxWidth().padding(DaleelSpacing.md),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -550,6 +555,8 @@ private fun DashboardMetricCard(
     supportingText: String? = null
 ) {
     Card(
+        border = DaleelCardBorder(),
+        shape = DaleelShapes.large,
         onClick = { onClick?.invoke() },
         enabled = onClick != null,
         modifier = modifier,
@@ -558,7 +565,7 @@ private fun DashboardMetricCard(
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(15.dp),
+            modifier = Modifier.fillMaxWidth().padding(DaleelSpacing.md),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = MaterialTheme.shapes.medium) {
@@ -961,7 +968,14 @@ fun SearchScreen(
             )
         }
 
-        if (isSearching) DaleelLoading(modifier = Modifier.fillMaxWidth(), message = "جارٍ البحث…")
+        if (isSearching) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column(verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)) {
+                    ShimmerSearchCard(modifier = Modifier.fillMaxWidth())
+                    ShimmerSearchCard(modifier = Modifier.fillMaxWidth(), lineCount = 2)
+                }
+            }
+        }
 
             }
         }
@@ -1139,7 +1153,9 @@ fun SearchScreen(
 
 @Composable
 private fun InternalDirectorySearchCard(hit: InternalDirectorySearchHit, onClick: () -> Unit) {
-    Card(onClick = onClick, modifier = Modifier.fillMaxWidth(),
+    Card(
+        border = DaleelCardBorder(),
+        shape = DaleelShapes.large,onClick = onClick, modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
@@ -1172,6 +1188,8 @@ private fun ExternalNameSearchCard(
     onClick: () -> Unit
 ) {
     Card(
+        border = DaleelCardBorder(),
+        shape = DaleelShapes.large,
         onClick = onClick,
         enabled = match.phone.isNotBlank(),
         modifier = Modifier.fillMaxWidth(),
@@ -1202,6 +1220,8 @@ private fun ExternalNameSearchCard(
 @Composable
 internal fun ExternalPhoneSearchCard(match: ExternalPhoneSearchResult, onClick: () -> Unit) {
     Card(
+        border = DaleelCardBorder(),
+        shape = DaleelShapes.large,
         onClick = onClick,
         enabled = match.phone.isNotBlank(),
         modifier = Modifier.fillMaxWidth(),
@@ -1229,7 +1249,9 @@ internal fun ExternalPhoneSearchCard(match: ExternalPhoneSearchResult, onClick: 
 
 @Composable
 private fun GroupedPhoneCard(group: GroupedPhoneResult, onClick: () -> Unit) {
-    Card(onClick = onClick, modifier = Modifier.fillMaxWidth(),
+    Card(
+        border = DaleelCardBorder(),
+        shape = DaleelShapes.large,onClick = onClick, modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         shape = MaterialTheme.shapes.extraLarge) {
@@ -1313,7 +1335,9 @@ private fun GroupedPhoneCard(group: GroupedPhoneResult, onClick: () -> Unit) {
 private fun IndividualSearchCard(item: SearchResultItem, onClick: () -> Unit) {
     val d = item.details
     val e = d.entry
-    Card(onClick = onClick, modifier = Modifier.fillMaxWidth(),
+    Card(
+        border = DaleelCardBorder(),
+        shape = DaleelShapes.large,onClick = onClick, modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         shape = MaterialTheme.shapes.extraLarge) {

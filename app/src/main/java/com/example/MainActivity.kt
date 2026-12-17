@@ -247,6 +247,7 @@ fun DaleelRootApp(
         val scope = rememberCoroutineScope()
         val snackbarHostState = remember { SnackbarHostState() }
         val navigationHazeState = remember { HazeState() }
+        val navigationDividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
 
         val searchQuery by mainVm.searchQuery.collectAsStateWithLifecycle()
         val searchResponse by mainVm.searchResponse.collectAsStateWithLifecycle()
@@ -611,7 +612,7 @@ fun DaleelRootApp(
                                     )
                                     .drawBehind {
                                         drawLine(
-                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                                            color = navigationDividerColor,
                                             start = Offset(0f, 0f),
                                             end = Offset(size.width, 0f),
                                             strokeWidth = 0.5.dp.toPx()
