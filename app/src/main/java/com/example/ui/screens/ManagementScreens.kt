@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import com.example.ui.components.rememberKeyboardDismissActions
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +21,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -738,7 +741,10 @@ fun ManageSourcesScreen(
             Column(modifier = Modifier.fillMaxWidth().imePadding().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("فتح قاعدة SQLite المشفرة", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text(unlockSource?.displayName.orEmpty(), style = MaterialTheme.typography.bodyMedium)
-                OutlinedTextField(shape = DaleelShapes.large, value = unlockPassword, onValueChange = { unlockPassword = it; unlockError = null }, label = { Text("كلمة مرور قاعدة البيانات") }, singleLine = true, isError = unlockError != null, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(shape = DaleelShapes.large, value = unlockPassword, onValueChange = { unlockPassword = it; unlockError = null }, label = { Text("كلمة مرور قاعدة البيانات") }, singleLine = true, isError = unlockError != null, modifier = Modifier.fillMaxWidth(),
+                    keyboardActions = rememberKeyboardDismissActions(),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
+)
                 unlockError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TextButton(onClick = { unlockSource = null }, modifier = Modifier.weight(1f)) { Text("إلغاء") }
@@ -920,8 +926,14 @@ fun ExceptionsScreen(
         ) {
             Column(modifier = Modifier.fillMaxWidth().imePadding().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("إضافة رقم إلى الاستثناءات", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                OutlinedTextField(shape = DaleelShapes.large, value = phone, onValueChange = { phone = it }, label = { Text("رقم الهاتف") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(shape = DaleelShapes.large, value = label, onValueChange = { label = it }, label = { Text("الوصف / السبب") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(shape = DaleelShapes.large, value = phone, onValueChange = { phone = it }, label = { Text("رقم الهاتف") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    keyboardActions = rememberKeyboardDismissActions(),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
+)
+                OutlinedTextField(shape = DaleelShapes.large, value = label, onValueChange = { label = it }, label = { Text("الوصف / السبب") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    keyboardActions = rememberKeyboardDismissActions(),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
+)
                 Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(checked = suppress, onCheckedChange = { suppress = it }); Text("عدم إظهار نافذة كشف الهوية لهذا الرقم") }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TextButton(onClick = { showAdd = false }, modifier = Modifier.weight(1f)) { Text("إلغاء") }
@@ -1018,7 +1030,10 @@ fun CategoriesScreen(
         ) {
             Column(modifier = Modifier.fillMaxWidth().imePadding().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("إنشاء تصنيف جديد", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                OutlinedTextField(shape = DaleelShapes.large, value = name, onValueChange = { name = it }, label = { Text("اسم التصنيف") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(shape = DaleelShapes.large, value = name, onValueChange = { name = it }, label = { Text("اسم التصنيف") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    keyboardActions = rememberKeyboardDismissActions(),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
+)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TextButton(onClick = { showCreate = false }, modifier = Modifier.weight(1f)) { Text("إلغاء") }
                     Button(enabled = name.isNotBlank(), onClick = { showCreate = false; onCreateCategory(name, "#0E6B5E", "label") }, modifier = Modifier.weight(1f)) { Text("إنشاء") }
@@ -1037,7 +1052,10 @@ fun CategoriesScreen(
         ) {
             Column(modifier = Modifier.fillMaxWidth().imePadding().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("تعديل التصنيف", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                OutlinedTextField(shape = DaleelShapes.large, value = name, onValueChange = { name = it }, label = { Text("اسم التصنيف") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(shape = DaleelShapes.large, value = name, onValueChange = { name = it }, label = { Text("اسم التصنيف") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    keyboardActions = rememberKeyboardDismissActions(),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
+)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TextButton(onClick = { editingCat = null }, modifier = Modifier.weight(1f)) { Text("إلغاء") }
                     Button(enabled = name.isNotBlank(), onClick = {

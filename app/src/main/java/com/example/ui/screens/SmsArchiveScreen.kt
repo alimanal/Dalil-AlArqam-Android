@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import com.example.ui.components.rememberKeyboardDismissActions
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -20,6 +22,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -213,7 +216,10 @@ fun SmsArchiveScreen(
                         placeholder = { Text("ابحث عن نص أو جملة في محتوى الرسائل") },
                         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                         singleLine = true
-                    )
+                    ,
+                        keyboardActions = rememberKeyboardDismissActions(),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
+)
                 }
             }
 
@@ -547,7 +553,10 @@ fun SmsArchiveScreen(
         ) {
             Column(Modifier.fillMaxWidth().imePadding().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("إعادة تسمية الأرشيف", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                OutlinedTextField(shape = DaleelShapes.large, value = renameArchiveName, onValueChange = { renameArchiveName = it }, singleLine = true, label = { Text("اسم الأرشيف") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(shape = DaleelShapes.large, value = renameArchiveName, onValueChange = { renameArchiveName = it }, singleLine = true, label = { Text("اسم الأرشيف") }, modifier = Modifier.fillMaxWidth(),
+                    keyboardActions = rememberKeyboardDismissActions(),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
+)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TextButton(onClick = { renameArchiveId = null }, modifier = Modifier.weight(1f)) { Text("إلغاء") }
                     Button(enabled = renameArchiveName.isNotBlank(), onClick = { onRenameArchive(archiveId, renameArchiveName); renameArchiveId = null }, modifier = Modifier.weight(1f)) { Text("حفظ") }
@@ -565,7 +574,10 @@ fun SmsArchiveScreen(
         ) {
             Column(Modifier.fillMaxWidth().imePadding().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("إنشاء مسار أرشيف", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                OutlinedTextField(shape = DaleelShapes.large, value = collectionName, onValueChange = { collectionName = it }, modifier = Modifier.fillMaxWidth().testTag("sms_archive_collection_name"), singleLine = true, label = { Text("اسم المسار") }, placeholder = { Text("مثلاً: تفريغات عام 2020") }, supportingText = { Text("يُستخدم الاسم والرقم إن وُجدا، ويُسمح بالاستيراد باسم الملف عند عدم توافر هوية.") })
+                OutlinedTextField(shape = DaleelShapes.large, value = collectionName, onValueChange = { collectionName = it }, modifier = Modifier.fillMaxWidth().testTag("sms_archive_collection_name"), singleLine = true, label = { Text("اسم المسار") }, placeholder = { Text("مثلاً: تفريغات عام 2020") }, supportingText = { Text("يُستخدم الاسم والرقم إن وُجدا، ويُسمح بالاستيراد باسم الملف عند عدم توافر هوية.") },
+                    keyboardActions = rememberKeyboardDismissActions(),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
+)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TextButton(onClick = { showCreateCollectionDialog = false; collectionName = "" }, modifier = Modifier.weight(1f)) { Text("إلغاء") }
                     Button(enabled = collectionName.isNotBlank(), onClick = { onPickCollectionFiles(collectionName.trim()); collectionName = ""; showCreateCollectionDialog = false }, modifier = Modifier.weight(1f)) { Text("اختيار ملفات متعددة") }
@@ -734,7 +746,10 @@ private fun ImportPreviewCard(
                 )
             }
             OutlinedTextField(shape = DaleelShapes.large, value = preview.ownerName.orEmpty(), onValueChange = { onOwnerIdentityChange(it, preview.ownerPhone.orEmpty()) }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("اسم صاحب الهاتف (اختياري)") },
-                supportingText = { Text("يُقرأ الاسم من اسم الملف إن وُجد، ويمكنك تصحيحه لهذا الملف فقط.") })
+                supportingText = { Text("يُقرأ الاسم من اسم الملف إن وُجد، ويمكنك تصحيحه لهذا الملف فقط.") },
+                keyboardActions = rememberKeyboardDismissActions(),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
+)
             OutlinedTextField(
                 shape = DaleelShapes.large,
                 value = preview.ownerPhone.orEmpty(),
@@ -743,7 +758,10 @@ private fun ImportPreviewCard(
                 singleLine = true,
                 label = { Text("رقم صاحب الهاتف (اختياري إذا توفر الاسم)") },
                 supportingText = { Text("يُستخرج من اسم الملف إن وُجد. عند غيابه يمكن الربط بالاسم فقط؛ لن ينشئ التطبيق رقماً افتراضياً.") }
-            )
+            ,
+                keyboardActions = rememberKeyboardDismissActions(),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
+)
             Text("تنقية الرسائل", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = excludeKnownCarriers, onCheckedChange = onExcludeCarriersChange)
@@ -768,7 +786,10 @@ private fun ImportPreviewCard(
                 supportingText = { Text("اكتب معرّفات المرسلين مفصولة بفواصل أو أسطر.") },
                 minLines = 1,
                 maxLines = 3
-            )
+            ,
+                keyboardActions = rememberKeyboardDismissActions(),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
+)
             OutlinedTextField(
                 shape = DaleelShapes.large,
                 value = allowedPhrasesText,
@@ -778,7 +799,10 @@ private fun ImportPreviewCard(
                 supportingText = { Text("أي رسالة تحتوي إحدى هذه العبارات ستُحفظ.") },
                 minLines = 1,
                 maxLines = 3
-            )
+            ,
+                keyboardActions = rememberKeyboardDismissActions(),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
+)
             Divider()
             sheetGroups.forEach { (sheet, matchingCount) ->
                 Divider()
@@ -873,7 +897,10 @@ private fun ColumnIndexField(
         label = { Text(label) },
         placeholder = { Text(if (optional) "اختياري" else "رقم العمود") },
         singleLine = true
-    )
+    ,
+        keyboardActions = rememberKeyboardDismissActions(),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
+)
 }
 
 @Composable

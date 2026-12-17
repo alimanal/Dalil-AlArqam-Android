@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import com.example.ui.components.rememberKeyboardDismissActions
+
 import com.example.ui.theme.DaleelShapes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -16,6 +18,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,7 +59,10 @@ fun SmsAssociationSearchScreen(
                 singleLine = true,
                 label = { Text("رقم الهاتف") },
                 placeholder = { Text("712345678 أو +967712345678") }
-            )
+            ,
+                keyboardActions = rememberKeyboardDismissActions(),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
+)
             Spacer(Modifier.height(8.dp))
             Button(
                 onClick = {

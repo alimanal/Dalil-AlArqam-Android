@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import com.example.ui.components.rememberKeyboardDismissActions
+
 import com.example.ui.theme.DaleelShapes
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -56,6 +58,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -459,7 +462,10 @@ private fun SheetMappingCard(
                         modifier = Modifier
                             .menuAnchor()
                             .fillMaxWidth()
-                    )
+                    ,
+                        keyboardActions = rememberKeyboardDismissActions(),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
+)
                     ExposedDropdownMenu(
                         expanded = nameDropdownExpanded,
                         onDismissRequest = { nameDropdownExpanded = false }
@@ -663,7 +669,10 @@ fun ImportDatabaseScreen(
                             visualTransformation = PasswordVisualTransformation(),
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
-                        )
+                        ,
+                            keyboardActions = rememberKeyboardDismissActions(),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
+)
                         Button(
                             onClick = {
                                 val submittedPassphrase = dbPassphrase
@@ -1041,7 +1050,10 @@ private fun TableColumnDropdown(
             modifier = Modifier
                 .menuAnchor()
                 .fillMaxWidth()
-        )
+        ,
+            keyboardActions = rememberKeyboardDismissActions(),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
+)
         ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             options.forEach { opt ->
                 DropdownMenuItem(
