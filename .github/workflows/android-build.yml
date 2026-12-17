@@ -14,17 +14,6 @@ on:
         type: boolean
         required: true
         default: true
-  push:
-    branches:
-      - main
-    paths:
-      - 'app/**'
-      - 'gradle/**'
-      - 'build.gradle.kts'
-      - 'settings.gradle.kts'
-      - 'gradle.properties'
-      - 'docs/**'
-      - '.github/workflows/android-build.yml'
   pull_request:
     branches:
       - main
