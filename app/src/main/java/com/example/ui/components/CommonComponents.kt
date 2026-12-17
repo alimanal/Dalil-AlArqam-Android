@@ -824,11 +824,12 @@ fun GlassmorphicCard(
             .clip(shape)
             .then(glassEffect)
             .border(
-                width = 1.dp,
+                width = 1.5.dp,
                 brush = Brush.verticalGradient(
                     colors = listOf(
-                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                        Color(0xFFC9A227).copy(alpha = 0.92f),
+                        Color(0xFF1E5F8A).copy(alpha = 0.82f),
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
                     )
                 ),
                 shape = shape

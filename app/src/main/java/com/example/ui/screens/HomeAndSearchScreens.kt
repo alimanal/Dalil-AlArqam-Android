@@ -529,15 +529,15 @@ private fun DashboardStatTile(
                     softWrap = true
                 )
                 Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = RoundedCornerShape(DaleelCorners.md)
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                    shape = androidx.compose.foundation.shape.CircleShape
                 ) {
                     Icon(
                         imageVector = icon,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
-                            .padding(DaleelSpacing.xs)
+                            .padding(DaleelSpacing.sm)
                             .size(DaleelSpacing.lg)
                     )
                 }
@@ -1184,8 +1184,13 @@ fun SearchScreen(
                                 emphasizedTitle = true,
                                 emphasizedSubtitle = true,
                                 onClick = {
-                                    if (hit.phoneKey.isNotBlank() || hit.nationalDigits.isNotBlank())
-                                        onInspectPhone(hit.phoneKey, hit.nationalDigits)
+                                    if (hit.rawPhone.isNotBlank()) {
+                                        quickActionTarget = SearchQuickAction(
+                                            hit.rawName.ifBlank { "بدون اسم" },
+                                            hit.rawPhone,
+                                            "الدليل الداخلي"
+                                        )
+                                    }
                                 }
                             )
                             if (hit.sourceNames.isNotBlank()) Text("المصدر: ${hit.sourceNames}",
@@ -1216,7 +1221,11 @@ fun SearchScreen(
                                 },
                                 emphasizedTitle = true,
                                 emphasizedSubtitle = true,
-                                onClick = { if (match.phone.isNotBlank()) onInspectPhone(normalized.normalizedPhone, normalized.nationalDigits) }
+                                onClick = {
+                                    if (match.phone.isNotBlank()) quickActionTarget = SearchQuickAction(
+                                        match.name.ifBlank { "بدون اسم" }, match.phone, match.sourceName
+                                    )
+                                }
                             )
                             Text("المصدر: ${match.sourceName}", style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1246,7 +1255,11 @@ fun SearchScreen(
                                 },
                                 emphasizedTitle = true,
                                 emphasizedSubtitle = true,
-                                onClick = { if (match.phone.isNotBlank()) onInspectPhone(normalized.normalizedPhone, normalized.nationalDigits) }
+                                onClick = {
+                                    if (match.phone.isNotBlank()) quickActionTarget = SearchQuickAction(
+                                        match.name.ifBlank { "بدون اسم" }, match.phone, match.sourceName
+                                    )
+                                }
                             )
                             Text("المصدر: ${match.sourceName} • مرات الظهور: ${match.occurrences}",
                                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1259,8 +1272,11 @@ fun SearchScreen(
                         nextResultNumber += filteredGroupedResults.size
                         itemsIndexed(filteredGroupedResults, key = { index, group -> "${index}:${group.normalizedPhone}" }) { index, group ->
                             DaleelCard(modifier = Modifier.fillMaxWidth(), onClick = {
-                                val nat = group.entries.firstOrNull()?.entry?.nationalDigits.orEmpty()
-                                onInspectPhone(group.normalizedPhone, nat)
+                                quickActionTarget = SearchQuickAction(
+                                    group.primaryName.ifBlank { "بدون اسم" },
+                                    group.displayPhone,
+                                    "نتيجة مجمعة"
+                                )
                             }) {
                                 Text("${resultStartNumber + index}.", style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
@@ -1294,8 +1310,13 @@ fun SearchScreen(
                             DaleelCard(
                                 modifier = Modifier.fillMaxWidth(),
                                 onClick = {
-                                    if (e.normalizedPhone.isNotBlank() || e.nationalDigits.isNotBlank())
-                                        onInspectPhone(e.normalizedPhone, e.nationalDigits)
+                                    if (e.hasPhone) {
+                                        quickActionTarget = SearchQuickAction(
+                                            e.rawName.ifBlank { "بدون اسم" },
+                                            e.rawPhone.ifBlank { e.normalizedPhone },
+                                            item.details.sourceFileName
+                                        )
+                                    }
                                 }
                             ) {
                                 Text("${resultStartNumber + index}.", style = MaterialTheme.typography.labelLarge,
@@ -1643,8 +1664,9 @@ internal fun YemenOperatorLogoForNumber(rawNumber: String) {
         horizontalArrangement = Arrangement.spacedBy(7.dp)
     ) {
         YemenOperatorLogo(identity.operator)
+        DaleelBadge(text = identity.operator.arabicName, variant = DaleelBadgeVariant.Info)
         Text(
-            text = "${identity.operator.arabicName} • ${when (identity.lineType) {
+            text = "${when (identity.lineType) {
                 YemenLineType.MOBILE -> "محمول"
                 YemenLineType.FIXED_LANDLINE -> "هاتف ثابت"
                 YemenLineType.FIXED_WIRELESS_4G -> "ثابت لاسلكي"

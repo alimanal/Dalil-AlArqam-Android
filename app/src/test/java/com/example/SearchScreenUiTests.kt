@@ -561,6 +561,8 @@ class SearchScreenUiTests {
         composeRule.onNodeWithTag("search_screen").performScrollToNode(hasText("الاسم الأخير"))
         composeRule.onNodeWithText("الاسم الأخير").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_quick_related_names").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
 
         assertEquals(listOf("+967771234518" to "771234518"), inspected)
     }
