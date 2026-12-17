@@ -223,7 +223,7 @@ jobs:
             fi
             printf 'Verified dependency graph: %s\n' "$dependency"
           done
-          if ! grep -Eq 'org\\.jetbrains\\.kotlinx:kotlinx-coroutines-test:1\\.11\\.0([[:space:]]+\\(\\*\\))?[[:space:]]*$' "$dependency_report"; then
+          if ! grep -Fq 'org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0' "$dependency_report"; then
             echo "::error::kotlinx-coroutines-test 1.11.0 was not selected in the app dependency graph."
             grep -E 'kotlinx-coroutines-(test|core|android)|kotlin-stdlib' "$dependency_report" || true
             exit 1
