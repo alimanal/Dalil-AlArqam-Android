@@ -171,11 +171,14 @@ class SearchScreenUiTests {
         }
 
         composeRule.onNodeWithTag("search_filter_yemen_mobile").performClick()
-        composeRule.onNodeWithText("اسم يمن موبايل").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("search_screen").performScrollToNode(hasText("اسم يمن موبايل"))
+        composeRule.onNodeWithText("اسم يمن موبايل").assertIsDisplayed()
         composeRule.onNodeWithTag("search_filter_you").performClick()
-        composeRule.onNodeWithText("لا توجد نتائج مطابقة").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("search_screen").performScrollToNode(hasText("لا توجد نتائج مطابقة"))
+        composeRule.onNodeWithText("لا توجد نتائج مطابقة").assertIsDisplayed()
         composeRule.onNodeWithTag("search_filter_all").performClick()
-        composeRule.onNodeWithText("اسم يمن موبايل").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("search_screen").performScrollToNode(hasText("اسم يمن موبايل"))
+        composeRule.onNodeWithText("اسم يمن موبايل").assertIsDisplayed()
     }
 
     @Test
@@ -209,7 +212,8 @@ class SearchScreenUiTests {
             }
         }
 
-        composeRule.onNodeWithText("اسم الخيارات السريعة").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("search_screen").performScrollToNode(hasText("اسم الخيارات السريعة"))
+        composeRule.onNodeWithText("اسم الخيارات السريعة").assertIsDisplayed()
         composeRule.onNodeWithTag("search_result_more").performClick()
         composeRule.onNodeWithTag("search_quick_call").assertIsDisplayed()
         composeRule.onNodeWithTag("search_quick_whatsapp").assertIsDisplayed()
@@ -261,8 +265,9 @@ class SearchScreenUiTests {
             }
         }
 
+        composeRule.onNodeWithTag("search_screen")
+            .performScrollToNode(hasText("0 نتيجة"))
         composeRule.onNodeWithText("0 نتيجة", substring = true)
-            .performScrollTo()
             .assertExists()
             .assertHasNoClickAction()
     }
