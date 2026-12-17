@@ -112,7 +112,7 @@ fun ImportSpreadsheetScreen(
     LazyColumn(
         state = spreadsheetListState,
         modifier = Modifier.fillMaxSize().testTag("spreadsheet_import_screen"),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
+        contentPadding = PaddingValues(start = 18.dp, top = 18.dp, end = 18.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
@@ -558,7 +558,7 @@ fun ImportDatabaseScreen(
     LazyColumn(
         state = databaseListState,
         modifier = Modifier.fillMaxSize().testTag("sqlite_import_screen"),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
+        contentPadding = PaddingValues(start = 18.dp, top = 18.dp, end = 18.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
