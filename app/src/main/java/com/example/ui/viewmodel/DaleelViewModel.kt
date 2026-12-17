@@ -297,6 +297,11 @@ class DaleelViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { prefs.setThemeMode(mode) }
     }
 
+    fun setDynamicColorEnabled(enabled: Boolean) {
+        if (!isOwnerSession()) return
+        viewModelScope.launch { prefs.setDynamicColorEnabled(enabled) }
+    }
+
     fun setDefaultRegion(region: String) {
         if (!isOwnerSession()) return
         viewModelScope.launch { prefs.setDefaultRegionCode(region) }

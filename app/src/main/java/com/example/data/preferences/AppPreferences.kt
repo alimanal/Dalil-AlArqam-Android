@@ -19,7 +19,8 @@ data class UserPreferencesState(
     val callerIdEnabled: Boolean = true,
     val floatingOverlayEnabled: Boolean = true,
     val showOnLockScreen: Boolean = false,
-    val suppressExemptedNumbers: Boolean = true
+    val suppressExemptedNumbers: Boolean = true,
+    val dynamicColorEnabled: Boolean = false
 )
 
 class AppPreferences(private val context: Context) {
@@ -31,6 +32,7 @@ class AppPreferences(private val context: Context) {
         val FLOATING_OVERLAY_ENABLED = booleanPreferencesKey("floating_overlay_enabled")
         val SHOW_ON_LOCK_SCREEN = booleanPreferencesKey("show_on_lock_screen")
         val SUPPRESS_EXEMPTED = booleanPreferencesKey("suppress_exempted")
+        val DYNAMIC_COLOR_ENABLED = booleanPreferencesKey("dynamic_color_enabled")
     }
 
     val preferencesFlow: Flow<UserPreferencesState> = context.dataStore.data.map { prefs ->
@@ -42,12 +44,17 @@ class AppPreferences(private val context: Context) {
             callerIdEnabled = prefs[Keys.CALLER_ID_ENABLED] ?: true,
             floatingOverlayEnabled = prefs[Keys.FLOATING_OVERLAY_ENABLED] ?: true,
             showOnLockScreen = prefs[Keys.SHOW_ON_LOCK_SCREEN] ?: false,
-            suppressExemptedNumbers = prefs[Keys.SUPPRESS_EXEMPTED] ?: true
+            suppressExemptedNumbers = prefs[Keys.SUPPRESS_EXEMPTED] ?: true,
+            dynamicColorEnabled = prefs[Keys.DYNAMIC_COLOR_ENABLED] ?: false
         )
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {
         context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun setDynamicColorEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.DYNAMIC_COLOR_ENABLED] = enabled }
     }
 
     suspend fun setDefaultRegionCode(regionCode: String) {

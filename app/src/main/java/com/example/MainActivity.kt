@@ -202,7 +202,7 @@ fun DaleelRootApp(
     val prefs by mainVm.userPreferences.collectAsStateWithLifecycle()
     var pendingRecoveryKey by remember { mutableStateOf(mainVm.pendingOwnerRecoveryKey()) }
 
-    DaleelTheme(themeMode = prefs.themeMode) {
+    DaleelTheme(themeMode = prefs.themeMode, dynamicColor = prefs.dynamicColorEnabled) {
         val window = context.findActivity()?.window
         val windowBackground = MaterialTheme.colorScheme.background
         SideEffect {
@@ -1091,6 +1091,7 @@ fun DaleelRootApp(
                                         onChangePin = { cur, next -> mainVm.changeOwnerPin(cur, next) },
                                         onResetPinWithRecovery = { rec, next -> mainVm.resetPinWithRecoveryKey(rec, next) },
                                         onThemeModeChange = { mainVm.setThemeMode(it) },
+                                        onDynamicColorChange = { mainVm.setDynamicColorEnabled(it) },
                                         onRegionChange = { mainVm.setDefaultRegion(it) },
                                         onCallerIdToggle = { mainVm.setCallerIdEnabled(it) },
                                         onOverlayToggle = { mainVm.setFloatingOverlayEnabled(it) },

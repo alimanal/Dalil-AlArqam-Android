@@ -2,7 +2,9 @@ package com.example.ui.theme
 
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.Font as LocalFont
+import androidx.compose.ui.text.googlefonts.Font as GoogleFontResource
+import androidx.compose.ui.text.googlefonts.GoogleFont
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
@@ -13,17 +15,35 @@ val CairoFontFamily = FontFamily(
     Font(R.font.cairo, FontWeight.Normal)
 )
 
-// IBM Plex Sans Arabic — genuine static font weights.
+// Each downloadable face is paired with a same-weight bundled static fallback.
+private val IbmPlexSansArabicGoogleFont = GoogleFont("IBM Plex Sans Arabic", bestEffort = false)
+private val DaleelGoogleFontProvider = GoogleFont.Provider(
+    providerAuthority = "com.google.android.gms.fonts",
+    providerPackage = "com.google.android.gms",
+    certificates = R.array.com_google_android_gms_fonts_certs
+)
+
+val IbmPlexArabicLocalFallback = FontFamily(
+    LocalFont(R.font.ibm_plex_sans_arabic, FontWeight.Normal),
+    LocalFont(R.font.ibm_plex_sans_arabic_medium, FontWeight.Medium),
+    LocalFont(R.font.ibm_plex_sans_arabic_semibold, FontWeight.SemiBold),
+    LocalFont(R.font.ibm_plex_sans_arabic_bold, FontWeight.Bold),
+)
+
 val IbmPlexArabic = FontFamily(
-    Font(R.font.ibm_plex_sans_arabic, FontWeight.Normal),
-    Font(R.font.ibm_plex_sans_arabic_medium, FontWeight.Medium),
-    Font(R.font.ibm_plex_sans_arabic_semibold, FontWeight.SemiBold),
-    Font(R.font.ibm_plex_sans_arabic_bold, FontWeight.Bold),
+    GoogleFontResource(IbmPlexSansArabicGoogleFont, DaleelGoogleFontProvider, FontWeight.Normal),
+    LocalFont(R.font.ibm_plex_sans_arabic, FontWeight.Normal),
+    GoogleFontResource(IbmPlexSansArabicGoogleFont, DaleelGoogleFontProvider, FontWeight.Medium),
+    LocalFont(R.font.ibm_plex_sans_arabic_medium, FontWeight.Medium),
+    GoogleFontResource(IbmPlexSansArabicGoogleFont, DaleelGoogleFontProvider, FontWeight.SemiBold),
+    LocalFont(R.font.ibm_plex_sans_arabic_semibold, FontWeight.SemiBold),
+    GoogleFontResource(IbmPlexSansArabicGoogleFont, DaleelGoogleFontProvider, FontWeight.Bold),
+    LocalFont(R.font.ibm_plex_sans_arabic_bold, FontWeight.Bold),
 )
 
 // JetBrains Mono — technical values such as SHA and IDs.
 val JetBrainsMono = FontFamily(
-    Font(R.font.jetbrains_mono_regular, FontWeight.Normal),
+    LocalFont(R.font.jetbrains_mono_regular, FontWeight.Normal),
 )
 
 // Compatibility alias retained for existing call sites.

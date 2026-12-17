@@ -11,9 +11,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -69,7 +71,7 @@ import com.example.data.db.model.MultiPhoneNameSummary
 import com.example.domain.normalization.PhoneValidationStatus
 import com.example.ui.components.ArabicFormatters
 import com.example.ui.components.DaleelSectionHeader
-import com.example.ui.components.DaleelLazyListScrollbar
+import com.example.ui.components.DaleelLazyGridScrollbar
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.EntryEditorDialog
 
@@ -132,18 +134,20 @@ fun ManageDatabaseScreen(
                 }
             }
 
-            val manageListState = rememberLazyListState()
+            val manageGridState = rememberLazyGridState()
             Box(Modifier.weight(1f).fillMaxWidth()) {
-            LazyColumn(
-                state = manageListState,
+            LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = 340.dp),
+                state = manageGridState,
                 modifier = Modifier.fillMaxSize().testTag("manage_database_list"),
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 when (selectedTab) {
                     0 -> {
                         if (allEntries.isEmpty() && compactEntries.isEmpty()) {
-                            item {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
                                 EmptyStateCard(
                                     icon = Icons.Filled.Storage,
                                     title = "لا توجد سجلات بعد",
@@ -166,7 +170,7 @@ fun ManageDatabaseScreen(
 
                     1 -> {
                         if (nameOnlyEntries.isEmpty() && compactNameOnlyEntries.isEmpty()) {
-                            item {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
                                 EmptyStateCard(
                                     icon = Icons.Filled.Storage,
                                     title = "لا توجد سجلات بدون أرقام",
@@ -189,7 +193,7 @@ fun ManageDatabaseScreen(
 
                     2 -> {
                         if (duplicates.isEmpty()) {
-                            item {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
                                 EmptyStateCard(
                                     icon = Icons.Filled.Storage,
                                     title = "لا توجد سجلات مكررة",
@@ -222,7 +226,7 @@ fun ManageDatabaseScreen(
 
                     3 -> {
                         if (phonesMultiNames.isEmpty()) {
-                            item {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
                                 EmptyStateCard(
                                     icon = Icons.Filled.Storage,
                                     title = "لا توجد أرقام مرتبطة بأكثر من اسم",
@@ -254,7 +258,7 @@ fun ManageDatabaseScreen(
 
                     4 -> {
                         if (namesMultiPhones.isEmpty()) {
-                            item {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
                                 EmptyStateCard(
                                     icon = Icons.Filled.Storage,
                                     title = "لا توجد أسماء مرتبطة بأكثر من رقم",
@@ -280,8 +284,8 @@ fun ManageDatabaseScreen(
                     }
                 }
             }
-            DaleelLazyListScrollbar(
-                listState = manageListState,
+            DaleelLazyGridScrollbar(
+                gridState = manageGridState,
                 modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 1.dp)
             )
             }
@@ -430,16 +434,18 @@ fun ManageSourcesScreen(
     var unlockPassword by remember { mutableStateOf("") }
     var unlockError by remember { mutableStateOf<String?>(null) }
 
-    val sourcesListState = rememberLazyListState()
+    val sourcesGridState = rememberLazyGridState()
     Box(Modifier.fillMaxSize()) {
-    LazyColumn(
-        state = sourcesListState,
+    LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = 340.dp),
+        state = sourcesGridState,
         modifier = Modifier.fillMaxSize().testTag("manage_sources_screen"),
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         if (externalSqliteSources.isNotEmpty()) {
-            item {
+            item(span = { GridItemSpan(maxLineSpan) }) {
                 DaleelSectionHeader(
                     title = "قواعد SQLite الخارجية",
                     subtitle = "حالة الاتصال والفهارس والإحصاءات ومهام المعالجة"
@@ -556,7 +562,7 @@ fun ManageSourcesScreen(
             }
         }
         if (visibleImportedSources.isEmpty() && externalSqliteSources.isEmpty()) {
-            item {
+            item(span = { GridItemSpan(maxLineSpan) }) {
                 EmptyStateCard(
                     icon = Icons.Filled.FolderOpen,
                     title = if (isOwner) "لا توجد ملفات أو قواعد مستوردة" else "لا توجد قواعد SQLite مرتبطة",
@@ -569,7 +575,7 @@ fun ManageSourcesScreen(
             }
         } else {
             if (visibleImportedSources.isNotEmpty()) {
-                item {
+                item(span = { GridItemSpan(maxLineSpan) }) {
                     DaleelSectionHeader(
                         title = "ملفات الاستيراد",
                         subtitle = "ملفات Excel وCSV وVCF ومعلومات السجلات ومصادرها"
@@ -644,8 +650,8 @@ fun ManageSourcesScreen(
             }
         }
     }
-    DaleelLazyListScrollbar(
-        listState = sourcesListState,
+    DaleelLazyGridScrollbar(
+        gridState = sourcesGridState,
         modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 1.dp)
     )
     }
@@ -679,16 +685,18 @@ fun InvalidNumbersScreen(    invalidEntries: List<DirectoryEntryWithDetails>,
 ) {
     var editing by remember { mutableStateOf<DirectoryEntryEntity?>(null) }
 
-    val invalidListState = rememberLazyListState()
+    val invalidGridState = rememberLazyGridState()
     Box(Modifier.fillMaxSize()) {
-    LazyColumn(
-        state = invalidListState,
+    LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = 340.dp),
+        state = invalidGridState,
         modifier = Modifier.fillMaxSize().testTag("invalid_numbers_screen"),
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         if (invalidEntries.isEmpty()) {
-            item {
+            item(span = { GridItemSpan(maxLineSpan) }) {
                 EmptyStateCard(
                     icon = Icons.Filled.ErrorOutline,
                     title = "لا توجد أرقام غير صالحة أو غامضة",
@@ -726,8 +734,8 @@ fun InvalidNumbersScreen(    invalidEntries: List<DirectoryEntryWithDetails>,
             }
         }
     }
-    DaleelLazyListScrollbar(
-        listState = invalidListState,
+    DaleelLazyGridScrollbar(
+        gridState = invalidGridState,
         modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 1.dp)
     )
     }
@@ -763,16 +771,18 @@ fun ExceptionsScreen(
             }
         }
     ) { padding ->
-        val exceptionsListState = rememberLazyListState()
+        val exceptionsGridState = rememberLazyGridState()
         Box(Modifier.fillMaxSize().padding(padding)) {
-        LazyColumn(
-            state = exceptionsListState,
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = 340.dp),
+            state = exceptionsGridState,
             modifier = Modifier.fillMaxSize().testTag("exceptions_screen"),
             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             if (exceptions.isEmpty()) {
-                item {
+                item(span = { GridItemSpan(maxLineSpan) }) {
                     EmptyStateCard(
                         icon = Icons.Filled.Block,
                         title = "قائمة الاستثناءات فارغة",
@@ -806,8 +816,8 @@ fun ExceptionsScreen(
                 }
             }
         }
-        DaleelLazyListScrollbar(
-            listState = exceptionsListState,
+        DaleelLazyGridScrollbar(
+            gridState = exceptionsGridState,
             modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 1.dp)
         )
         }
@@ -879,16 +889,18 @@ fun CategoriesScreen(
             }
         }
     ) { padding ->
-        val categoriesListState = rememberLazyListState()
+        val categoriesGridState = rememberLazyGridState()
         Box(Modifier.fillMaxSize().padding(padding)) {
-        LazyColumn(
-            state = categoriesListState,
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = 340.dp),
+            state = categoriesGridState,
             modifier = Modifier.fillMaxSize().testTag("categories_screen"),
             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             if (categories.isEmpty()) {
-                item {
+                item(span = { GridItemSpan(maxLineSpan) }) {
                     EmptyStateCard(
                         icon = Icons.Filled.Category,
                         title = "لا توجد تصنيفات",
@@ -922,8 +934,8 @@ fun CategoriesScreen(
                 }
             }
         }
-        DaleelLazyListScrollbar(
-            listState = categoriesListState,
+        DaleelLazyGridScrollbar(
+            gridState = categoriesGridState,
             modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 1.dp)
         )
         }

@@ -20,10 +20,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Call
@@ -96,7 +98,7 @@ import com.example.ui.components.DaleelButtonVariant
 import com.example.ui.components.DaleelCard
 import com.example.ui.components.DaleelCardVariant
 import com.example.ui.components.DaleelSectionHeader
-import com.example.ui.components.DaleelLazyListScrollbar
+import com.example.ui.components.DaleelLazyGridScrollbar
 import com.example.ui.components.DaleelTextField
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.YemenOperatorLogo
@@ -114,13 +116,15 @@ fun HomeDashboardScreen(
 ) {
     var showAllStats by remember { mutableStateOf(false) }
 
-    LazyColumn(
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = 340.dp),
         modifier = Modifier.fillMaxSize().testTag("home_dashboard_list"),
         contentPadding = PaddingValues(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(DaleelSpacing.md)
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // Dashboard identity and search entry are one cohesive hero section.
-        item {
+        item(span = { GridItemSpan(maxLineSpan) }) {
             Column(verticalArrangement = Arrangement.spacedBy(DaleelSpacing.lg)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -319,11 +323,8 @@ fun HomeDashboardScreen(
             }
         }
 
-        item {
-            Column(
-                modifier = Modifier.animateContentSize(),
-                verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
-            ) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Column(modifier = Modifier.animateContentSize()) {
                 DaleelSectionHeader(
                     title = "نظرة عامة على الدليل",
                     subtitle = "إحصاءات الدليل الداخلي والقواعد الخارجية",
@@ -333,118 +334,60 @@ fun HomeDashboardScreen(
                         }
                     }
                 )
-
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)) {
-                    Box(modifier = Modifier.weight(1f).testTag("home_internal_number_total")) {
-                        DashboardStatTile(
-                            label = "إجمالي الأرقام",
-                            value = stats.totalDistinctNumbers.toString(),
-                            icon = Icons.Filled.Phone,
-                            modifier = Modifier.fillMaxWidth(),
-                            supportingText = "يمني ${stats.yemeniNumbersCount} • دولي ${stats.internationalNumbersCount}"
-                        )
-                    }
-                    Box(modifier = Modifier.weight(1f).testTag("home_sources_count")) {
-                        DashboardStatTile(
-                            label = "مصادر البيانات",
-                            value = (stats.importedFilesCount + stats.importedDatabasesCount + stats.externalSqliteSourcesCount).toString(),
-                            icon = Icons.Filled.Dataset,
-                            modifier = Modifier.fillMaxWidth(),
-                            supportingText = "ملفات وقواعد داخلية وخارجية",
-                            onClick = { onNavigate(AppRoute.ManageSources) }
-                        )
-                    }
-                }
-
-                val externalSubtitle = when {
-                    stats.externalSqliteSourcesCount == 0 -> "لا توجد قواعد خارجية مرتبطة"
-                    else -> buildString {
-                        append("${stats.externalSqliteSourcesCount} قاعدة مرتبطة")
-                        if (stats.externalSqliteStatisticsPendingCount > 0) append(" • ${stats.externalSqliteStatisticsPendingCount} بانتظار الحساب")
-                        if (stats.externalSqliteStatisticsUnavailableCount > 0) append(" • إحصاء ${stats.externalSqliteStatisticsUnavailableCount} غير متاح")
-                        if (stats.externalSqliteStatisticsPendingCount > 0 || stats.externalSqliteStatisticsUnavailableCount > 0) {
-                            append(" • العداد يشمل المصادر التي اكتملت إحصاءاتها فقط")
-                        } else {
-                            append(" • الأعداد تشمل التكرارات من القواعد المفعّلة")
-                        }
-                    }
-                }
-
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)) {
-                    Box(
-                        modifier = Modifier.weight(1f).testTag("dashboard_external_sqlite_phone_count")
-                            .clickable { onNavigate(AppRoute.ManageSources) }
-                    ) {
-                        DashboardStatTile(
-                            label = "أرقام القواعد الخارجية",
-                            value = stats.externalSqlitePhoneCellsCount.toString(),
-                            icon = Icons.Filled.Dataset,
-                            modifier = Modifier.fillMaxWidth(),
-                            supportingText = externalSubtitle,
-                            onClick = { onNavigate(AppRoute.ManageSources) }
-                        )
-                    }
-                    DashboardStatTile(
-                        label = "إجمالي السجلات",
-                        value = stats.totalRecords.toString(),
-                        icon = Icons.Filled.Storage,
-                        modifier = Modifier.weight(1f),
-                        supportingText = "كل سجلات الدليل"
-                    )
-                }
-
-                if (showAllStats) {
-                    Column(verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)) {
-                            DashboardStatTile("الأسماء", stats.totalDistinctNames.toString(), Icons.Filled.People, Modifier.weight(1f))
-                            DashboardStatTile(
-                                "السجلات المكررة", stats.duplicateRecordsCount.toString(), Icons.Filled.ContentCopy,
-                                Modifier.weight(1f),
-                                onClick = if (isOwner) ({ onNavigate(AppRoute.ManageDatabase(2)) }) else null
-                            )
-                        }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)) {
-                            DashboardStatTile(
-                                "أرقام بأكثر من اسم", stats.numbersWithMultipleNames.toString(), Icons.Filled.Badge,
-                                Modifier.weight(1f),
-                                onClick = if (isOwner) ({ onNavigate(AppRoute.ManageDatabase(3)) }) else null
-                            )
-                            DashboardStatTile(
-                                "أسماء بأكثر من رقم", stats.namesWithMultipleNumbers.toString(), Icons.Filled.Call,
-                                Modifier.weight(1f),
-                                onClick = if (isOwner) ({ onNavigate(AppRoute.ManageDatabase(4)) }) else null
-                            )
-                        }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)) {
-                            DashboardStatTile("أرقام يمنية", stats.yemeniNumbersCount.toString(), Icons.Filled.Phone, Modifier.weight(1f))
-                            DashboardStatTile("أرقام دولية", stats.internationalNumbersCount.toString(), Icons.Filled.Public, Modifier.weight(1f))
-                        }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)) {
-                            DashboardStatTile(
-                                "ملفات مستوردة", stats.importedFilesCount.toString(), Icons.Filled.Description,
-                                Modifier.weight(1f),
-                                onClick = if (isOwner) ({ onNavigate(AppRoute.ManageSources) }) else null
-                            )
-                            DashboardStatTile(
-                                "قواعد بيانات", stats.importedDatabasesCount.toString(), Icons.Filled.Dataset,
-                                Modifier.weight(1f),
-                                onClick = if (isOwner) ({ onNavigate(AppRoute.ManageSources) }) else null
-                            )
-                        }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)) {
-                            DashboardStatTile(
-                                "أرقام غير صالحة", stats.invalidNumbersCount.toString(), Icons.Filled.ErrorOutline,
-                                Modifier.weight(1f),
-                                onClick = if (isOwner) ({ onNavigate(AppRoute.InvalidNumbers) }) else null
-                            )
-                            DashboardStatTile(
-                                "حجم التخزين", ArabicFormatters.formatBytes(stats.databaseSizeBytes),
-                                Icons.Filled.Storage, Modifier.weight(1f)
-                            )
-                        }
-                    }
+            }
+        }
+        item {
+            DashboardStatTile("إجمالي الأرقام", stats.totalDistinctNumbers.toString(), Icons.Filled.Phone,
+                Modifier.fillMaxWidth().testTag("home_internal_number_total"),
+                supportingText = "يمني ${stats.yemeniNumbersCount} • دولي ${stats.internationalNumbersCount}")
+        }
+        item {
+            DashboardStatTile("مصادر البيانات",
+                (stats.importedFilesCount + stats.importedDatabasesCount + stats.externalSqliteSourcesCount).toString(),
+                Icons.Filled.Dataset, Modifier.fillMaxWidth().testTag("home_sources_count"),
+                supportingText = "ملفات وقواعد داخلية وخارجية",
+                onClick = { onNavigate(AppRoute.ManageSources) })
+        }
+        val externalSubtitle = when {
+            stats.externalSqliteSourcesCount == 0 -> "لا توجد قواعد خارجية مرتبطة"
+            else -> buildString {
+                append("${stats.externalSqliteSourcesCount} قاعدة مرتبطة")
+                if (stats.externalSqliteStatisticsPendingCount > 0) append(" • ${stats.externalSqliteStatisticsPendingCount} بانتظار الحساب")
+                if (stats.externalSqliteStatisticsUnavailableCount > 0) append(" • إحصاء ${stats.externalSqliteStatisticsUnavailableCount} غير متاح")
+                if (stats.externalSqliteStatisticsPendingCount > 0 || stats.externalSqliteStatisticsUnavailableCount > 0) {
+                    append(" • العداد يشمل المصادر التي اكتملت إحصاءاتها فقط")
+                } else {
+                    append(" • الأعداد تشمل التكرارات من القواعد المفعّلة")
                 }
             }
+        }
+        item {
+            DashboardStatTile("أرقام القواعد الخارجية", stats.externalSqlitePhoneCellsCount.toString(),
+                Icons.Filled.Dataset, Modifier.fillMaxWidth().testTag("dashboard_external_sqlite_phone_count"),
+                supportingText = externalSubtitle, onClick = { onNavigate(AppRoute.ManageSources) })
+        }
+        item {
+            DashboardStatTile("إجمالي السجلات", stats.totalRecords.toString(), Icons.Filled.Storage,
+                Modifier.fillMaxWidth(), supportingText = "كل سجلات الدليل")
+        }
+        if (showAllStats) {
+            item { DashboardStatTile("الأسماء", stats.totalDistinctNames.toString(), Icons.Filled.People, Modifier.fillMaxWidth()) }
+            item { DashboardStatTile("السجلات المكررة", stats.duplicateRecordsCount.toString(), Icons.Filled.ContentCopy,
+                Modifier.fillMaxWidth(), onClick = if (isOwner) ({ onNavigate(AppRoute.ManageDatabase(2)) }) else null) }
+            item { DashboardStatTile("أرقام بأكثر من اسم", stats.numbersWithMultipleNames.toString(), Icons.Filled.Badge,
+                Modifier.fillMaxWidth(), onClick = if (isOwner) ({ onNavigate(AppRoute.ManageDatabase(3)) }) else null) }
+            item { DashboardStatTile("أسماء بأكثر من رقم", stats.namesWithMultipleNumbers.toString(), Icons.Filled.Call,
+                Modifier.fillMaxWidth(), onClick = if (isOwner) ({ onNavigate(AppRoute.ManageDatabase(4)) }) else null) }
+            item { DashboardStatTile("أرقام يمنية", stats.yemeniNumbersCount.toString(), Icons.Filled.Phone, Modifier.fillMaxWidth()) }
+            item { DashboardStatTile("أرقام دولية", stats.internationalNumbersCount.toString(), Icons.Filled.Public, Modifier.fillMaxWidth()) }
+            item { DashboardStatTile("ملفات مستوردة", stats.importedFilesCount.toString(), Icons.Filled.Description,
+                Modifier.fillMaxWidth(), onClick = if (isOwner) ({ onNavigate(AppRoute.ManageSources) }) else null) }
+            item { DashboardStatTile("قواعد بيانات", stats.importedDatabasesCount.toString(), Icons.Filled.Dataset,
+                Modifier.fillMaxWidth(), onClick = if (isOwner) ({ onNavigate(AppRoute.ManageSources) }) else null) }
+            item { DashboardStatTile("أرقام غير صالحة", stats.invalidNumbersCount.toString(), Icons.Filled.ErrorOutline,
+                Modifier.fillMaxWidth(), onClick = if (isOwner) ({ onNavigate(AppRoute.InvalidNumbers) }) else null) }
+            item { DashboardStatTile("حجم التخزين", ArabicFormatters.formatBytes(stats.databaseSizeBytes),
+                Icons.Filled.Storage, Modifier.fillMaxWidth()) }
         }
 
         stats.lastImportTimestamp?.let { lastImportTimestamp ->
@@ -463,26 +406,18 @@ fun HomeDashboardScreen(
         }
 
         if (isOwner) {
-            item {
+            item(span = { GridItemSpan(maxLineSpan) }) {
                 DaleelSectionHeader(
                     title = "إدارة الدليل",
                     subtitle = "أدوات استيراد البيانات وتنظيمها"
                 )
             }
-            item {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    DashboardActionCard("استيراد Excel", "ملفات الجداول", Icons.Filled.TableChart, Modifier.weight(1f)) { onNavigate(AppRoute.ImportSpreadsheet) }
-                    DashboardActionCard("استيراد SQLite", "قواعد البيانات", Icons.Filled.Dataset, Modifier.weight(1f)) { onNavigate(AppRoute.ImportDatabase) }
-                }
-            }
-            item {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    DashboardActionCard("إدارة السجلات", "عرض وتصنيف البيانات", Icons.Filled.Storage, Modifier.weight(1f)) { onNavigate(AppRoute.ManageDatabase(0)) }
-                    DashboardActionCard("المصادر", "الملفات المستوردة", Icons.Filled.FolderOpen, Modifier.weight(1f)) { onNavigate(AppRoute.ManageSources) }
-                }
-            }
+            item { DashboardActionCard("استيراد Excel", "ملفات الجداول", Icons.Filled.TableChart, Modifier.fillMaxWidth()) { onNavigate(AppRoute.ImportSpreadsheet) } }
+            item { DashboardActionCard("استيراد SQLite", "قواعد البيانات", Icons.Filled.Dataset, Modifier.fillMaxWidth()) { onNavigate(AppRoute.ImportDatabase) } }
+            item { DashboardActionCard("إدارة السجلات", "عرض وتصنيف البيانات", Icons.Filled.Storage, Modifier.fillMaxWidth()) { onNavigate(AppRoute.ManageDatabase(0)) } }
+            item { DashboardActionCard("المصادر", "الملفات المستوردة", Icons.Filled.FolderOpen, Modifier.fillMaxWidth()) { onNavigate(AppRoute.ManageSources) } }
         } else {
-            item {
+            item(span = { GridItemSpan(maxLineSpan) }) {
                 DaleelSectionHeader(
                     title = "إضافة مصدر خارجي",
                     subtitle = "اربط قاعدة SQLite للبحث دون نقل سجلاتها إلى الدليل الداخلي."
@@ -701,14 +636,16 @@ enum class SearchScreenMode { NAME, PHONE }
 fun SearchModeChooserScreen(
     onNavigate: (AppRoute) -> Unit
 ) {
-    LazyColumn(
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = 340.dp),
         modifier = Modifier.fillMaxSize()
             .testTag("search_mode_chooser")
             .padding(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.md),
         contentPadding = PaddingValues(bottom = DaleelSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(DaleelSpacing.md)
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item {
+        item(span = { GridItemSpan(maxLineSpan) }) {
             Column(verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)) {
                 Text(
                     text = "اختر طريقة البحث",
@@ -847,16 +784,18 @@ fun SearchScreen(
             YemenOperatorDetector.detectPrefix(query).takeIf { it.lineType != YemenLineType.UNKNOWN }
         } else null
     }
-    val resultListState = rememberLazyListState()
+    val resultGridState = rememberLazyGridState()
     Box(Modifier.fillMaxSize()) {
-    LazyColumn(
-        state = resultListState,
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = 340.dp),
+        state = resultGridState,
         modifier = Modifier.fillMaxSize().testTag("search_screen")
             .padding(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.md),
         contentPadding = PaddingValues(bottom = DaleelSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item {
+        item(span = { GridItemSpan(maxLineSpan) }) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
@@ -1028,7 +967,7 @@ fun SearchScreen(
         }
 
         if (response == null) {
-            item {
+            item(span = { GridItemSpan(maxLineSpan) }) {
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 DaleelEmptyState(
                     title = "بحث محلي ذكي",
@@ -1048,7 +987,7 @@ fun SearchScreen(
             val count = (if (groupedMode) response.groupedByPhone.size else response.individualResults.size) +
                 response.externalPhoneResults.size + response.externalNameResults.size +
                 response.internalDirectoryResults.size
-            item {
+            item(span = { GridItemSpan(maxLineSpan) }) {
                 Box(modifier = Modifier.fillMaxWidth().testTag("search_results_list")) {
                     DaleelSectionHeader(
                         title = "نتائج البحث",
@@ -1057,7 +996,7 @@ fun SearchScreen(
                 }
             }
             if (count == 0) {
-                item {
+                item(span = { GridItemSpan(maxLineSpan) }) {
                     DaleelEmptyState(
                         title = "لا توجد نتائج مطابقة",
                         message = "جرّب كتابة جزء أقصر من الاسم أو الرقم، وتأكد من عدم وجود خطأ إملائي.",
@@ -1191,8 +1130,8 @@ fun SearchScreen(
             }
         }
     }
-    DaleelLazyListScrollbar(
-        listState = resultListState,
+    DaleelLazyGridScrollbar(
+        gridState = resultGridState,
         modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 2.dp)
     )
     }

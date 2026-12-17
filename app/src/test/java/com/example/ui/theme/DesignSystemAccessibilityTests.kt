@@ -92,6 +92,15 @@ class DesignSystemAccessibilityTests {
     }
 
     @Test
+    fun typographyUsesTheFourExplicitIBMFontWeights() {
+        assertTrue(DaleelTypography.displayLarge.fontFamily == IbmPlexArabic)
+        assertTrue(DaleelTypography.displayLarge.fontWeight == androidx.compose.ui.text.font.FontWeight.Bold)
+        assertTrue(DaleelTypography.titleMedium.fontWeight == androidx.compose.ui.text.font.FontWeight.Medium)
+        assertTrue(DaleelTypography.headlineSmall.fontWeight == androidx.compose.ui.text.font.FontWeight.SemiBold)
+        assertTrue(DaleelTypography.bodyMedium.fontWeight == androidx.compose.ui.text.font.FontWeight.Normal)
+    }
+
+    @Test
     fun interactiveTargetsAndMotionStayWithinFoundationScale() {
         assertTrue("Minimum touch target must be at least 48dp", DaleelControlSize.minimumTouchTarget.value >= 48f)
         assertTrue("Standard button height must be at least 48dp", DaleelControlSize.button.value >= 48f)

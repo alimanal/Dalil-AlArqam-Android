@@ -3,6 +3,7 @@ package com.example.ui.components
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -253,5 +254,48 @@ fun DaleelLazyListScrollbar(
             size = androidx.compose.ui.geometry.Size(size.width, thumbHeight),
             cornerRadius = CornerRadius(size.width / 2f)
         )
+    }
+}
+
+
+/** Draggable scrollbar for adaptive LazyVerticalGrid screens. */
+@Composable
+fun DaleelLazyGridScrollbar(
+    gridState: LazyGridState,
+    modifier: Modifier = Modifier
+) {
+    val layoutInfo by remember(gridState) { derivedStateOf { gridState.layoutInfo } }
+    val totalItems = layoutInfo.totalItemsCount
+    val visibleItems = layoutInfo.visibleItemsInfo.size
+    if (totalItems <= visibleItems || visibleItems == 0) return
+    val viewportHeight = (layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset).coerceAtLeast(1)
+    val averageItemHeight = layoutInfo.visibleItemsInfo.map { it.size.height }.average().toFloat().coerceAtLeast(1f)
+    val scrollRangeItems = (totalItems - visibleItems).coerceAtLeast(1)
+    val firstVisiblePosition = gridState.firstVisibleItemIndex.toFloat() +
+        gridState.firstVisibleItemScrollOffset.toFloat() / averageItemHeight
+    val scrollFraction = (firstVisiblePosition / scrollRangeItems).coerceIn(0f, 1f)
+    val currentScrollFraction by rememberUpdatedState(scrollFraction)
+    val visibleFraction = (viewportHeight / (averageItemHeight * totalItems)).coerceIn(0.04f, 1f)
+    val scope = rememberCoroutineScope()
+    val trackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.18f)
+    val thumbColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.78f)
+    Canvas(
+        modifier = modifier.width(6.dp).pointerInput(totalItems, visibleItems, scrollRangeItems) {
+            var dragFraction = currentScrollFraction
+            detectDragGestures(
+                onDragStart = { dragFraction = currentScrollFraction },
+                onDrag = { change, dragAmount ->
+                    change.consume()
+                    dragFraction = (dragFraction + dragAmount.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    val targetItem = (dragFraction * scrollRangeItems).roundToInt()
+                    scope.launch { gridState.scrollToItem(targetItem) }
+                }
+            )
+        }
+    ) {
+        val thumbHeight = (size.height * visibleFraction).coerceAtLeast(28.dp.toPx()).coerceAtMost(size.height)
+        val thumbTop = (size.height - thumbHeight) * scrollFraction
+        drawRoundRect(trackColor, topLeft = Offset.Zero, size = androidx.compose.ui.geometry.Size(size.width, size.height), cornerRadius = CornerRadius(size.width / 2f))
+        drawRoundRect(thumbColor, topLeft = Offset(0f, thumbTop), size = androidx.compose.ui.geometry.Size(size.width, thumbHeight), cornerRadius = CornerRadius(size.width / 2f))
     }
 }
