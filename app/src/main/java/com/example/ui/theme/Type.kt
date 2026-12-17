@@ -10,11 +10,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
 
-// Retained legacy family for staged migration; do not remove.
-val CairoFontFamily = FontFamily(
-    LocalFont(R.font.cairo, FontWeight.Normal)
-)
-
 // Each downloadable face is paired with a same-weight bundled static fallback.
 private val IbmPlexSansArabicGoogleFont = GoogleFont("IBM Plex Sans Arabic", bestEffort = false)
 private val DaleelGoogleFontProvider = GoogleFont.Provider(
