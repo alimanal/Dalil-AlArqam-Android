@@ -22,6 +22,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import com.example.ui.components.DaleelActionTile
 import com.example.ui.components.DaleelButton
 import com.example.ui.components.DaleelBadge
@@ -270,7 +271,8 @@ class DaleelSharedComponentsUiTests {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("pin_gate_input").assertIsDisplayed()
         composeRule.onNodeWithTag("pin_gate_confirm").performClick()
-        composeRule.onNodeWithText("رمز خاطئ. المتبقي: 2 محاولات").assertIsDisplayed()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("رمز خاطئ. المتبقي: 2 محاولات").performScrollTo().assertIsDisplayed()
         assertEquals(listOf(HapticFeedbackType.LongPress), haptics.events)
     }
 

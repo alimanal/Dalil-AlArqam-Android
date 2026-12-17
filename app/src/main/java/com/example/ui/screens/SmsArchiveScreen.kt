@@ -500,7 +500,12 @@ fun SmsArchiveScreen(
     }
 
     renameArchiveId?.let { archiveId ->
-        ModalBottomSheet(onDismissRequest = { renameArchiveId = null }, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), dragHandle = { BottomSheetDefaults.DragHandle() }) {
+        ModalBottomSheet(
+            onDismissRequest = { renameArchiveId = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            dragHandle = { BottomSheetDefaults.DragHandle() }
+        ) {
             Column(Modifier.fillMaxWidth().imePadding().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("إعادة تسمية الأرشيف", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 OutlinedTextField(shape = DaleelShapes.large, value = renameArchiveName, onValueChange = { renameArchiveName = it }, singleLine = true, label = { Text("اسم الأرشيف") }, modifier = Modifier.fillMaxWidth())
@@ -513,7 +518,12 @@ fun SmsArchiveScreen(
     }
 
     if (showCreateCollectionDialog) {
-        ModalBottomSheet(onDismissRequest = { showCreateCollectionDialog = false; collectionName = "" }, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), dragHandle = { BottomSheetDefaults.DragHandle() }) {
+        ModalBottomSheet(
+            onDismissRequest = { showCreateCollectionDialog = false; collectionName = "" },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            dragHandle = { BottomSheetDefaults.DragHandle() }
+        ) {
             Column(Modifier.fillMaxWidth().imePadding().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("إنشاء مسار أرشيف", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 OutlinedTextField(shape = DaleelShapes.large, value = collectionName, onValueChange = { collectionName = it }, modifier = Modifier.fillMaxWidth().testTag("sms_archive_collection_name"), singleLine = true, label = { Text("اسم المسار") }, placeholder = { Text("مثلاً: تفريغات عام 2020") }, supportingText = { Text("يُستخدم الاسم والرقم إن وُجدا، ويُسمح بالاستيراد باسم الملف عند عدم توافر هوية.") })

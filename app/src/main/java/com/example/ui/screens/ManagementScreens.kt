@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -676,6 +677,7 @@ fun ManageSourcesScreen(
     if (unlockSource != null) {
         ModalBottomSheet(
             onDismissRequest = { unlockSource = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             dragHandle = { BottomSheetDefaults.DragHandle() }
         ) {
@@ -858,6 +860,7 @@ fun ExceptionsScreen(
         var suppress by remember { mutableStateOf(true) }
         ModalBottomSheet(
             onDismissRequest = { showAdd = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             dragHandle = { BottomSheetDefaults.DragHandle() }
         ) {
@@ -955,6 +958,7 @@ fun CategoriesScreen(
         var name by remember { mutableStateOf("") }
         ModalBottomSheet(
             onDismissRequest = { showCreate = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             dragHandle = { BottomSheetDefaults.DragHandle() }
         ) {
@@ -973,6 +977,7 @@ fun CategoriesScreen(
         var name by remember { mutableStateOf(cat.name) }
         ModalBottomSheet(
             onDismissRequest = { editingCat = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             dragHandle = { BottomSheetDefaults.DragHandle() }
         ) {
