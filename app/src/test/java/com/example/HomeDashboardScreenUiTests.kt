@@ -7,7 +7,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertIsDisplayed
@@ -66,7 +65,7 @@ class HomeDashboardScreenUiTests {
 
         composeRule.onNodeWithTag("home_dashboard_fixed_header").assertIsDisplayed()
         composeRule.onNodeWithTag("home_dashboard_glass_hero").assertIsDisplayed()
-        composeRule.onNodeWithTag("home_dashboard_list").assertExists()
+        composeRule.onAllNodesWithTag("home_dashboard_list").assertCountEquals(1)
     }
 
     @Test
