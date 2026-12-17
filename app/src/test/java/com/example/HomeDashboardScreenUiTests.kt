@@ -19,6 +19,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performScrollToIndex
 import com.example.caller.CallerPermissionsStatus
 import com.example.data.db.model.DatabaseStats
@@ -47,22 +48,44 @@ class HomeDashboardScreenUiTests {
     )
 
     @Test
-    fun dashboardUniversalSearchEntryOpensSearchModeChooser() {
-        val destinations = mutableListOf<AppRoute>()
+    fun dashboardQuickSearchAcceptsTextAndSubmitsItFromTheHomeScreen() {
+        val submittedQueries = mutableListOf<String>()
         composeRule.setContent {
             DaleelTheme {
                 HomeDashboardScreen(
                     stats = DatabaseStats(),
                     callerStatus = noCallerPermissions,
-                    onNavigate = { destinations += it },
+                    onNavigate = {},
+                    onQuickSearch = { submittedQueries += it },
                     onManualLock = {},
                     isOwner = false
                 )
             }
         }
 
-        composeRule.onNodeWithTag("home_search_entry").performClick()
-        assertEquals(listOf(AppRoute.Search), destinations)
+        composeRule.onNodeWithTag("home_search_entry").performTextInput("محمد علي")
+        composeRule.onNodeWithTag("home_search_submit").performClick()
+        assertEquals(listOf("محمد علي"), submittedQueries)
+    }
+
+    @Test
+    fun dashboardCarrierFilterChipsAreImmediatelyAvailableAndRouteToPhoneSearch() {
+        val selected = mutableListOf<com.example.ui.screens.SearchCarrierFilter>()
+        composeRule.setContent {
+            DaleelTheme {
+                HomeDashboardScreen(
+                    stats = DatabaseStats(),
+                    callerStatus = noCallerPermissions,
+                    onNavigate = {},
+                    onCarrierFilterSelected = { selected += it },
+                    isOwner = false
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("home_carrier_filters").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_carrier_filter_yemen_mobile").performClick()
+        assertEquals(listOf(com.example.ui.screens.SearchCarrierFilter.YEMEN_MOBILE), selected)
     }
 
     @Test
