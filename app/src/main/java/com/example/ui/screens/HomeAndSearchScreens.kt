@@ -687,7 +687,7 @@ private fun TextButton(onClick: () -> Unit, content: @Composable () -> Unit) {
     androidx.compose.material3.TextButton(onClick = onClick) { content() }
 }
 
-internal enum class SearchCarrierFilter(val label: String, val testTag: String) {
+enum class SearchCarrierFilter(val label: String, val testTag: String) {
     ALL("الكل", "all"),
     YEMEN_MOBILE("يمن موبايل", "yemen_mobile"),
     SABAFON("سبأفون", "sabafon"),
