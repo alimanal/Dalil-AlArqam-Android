@@ -139,6 +139,26 @@ class SearchScreenUiTests {
         assertEquals("The clear action must reset the controlled query.", "", query.value)
     }
     @Test
+    fun searchingUsesTwoShimmerCardsInsteadOfTheGenericProgressIndicator() {
+        composeRule.setContent {
+            DaleelTheme {
+                SearchScreen(
+                    query = "محمد",
+                    response = null,
+                    isSearching = true,
+                    onQueryChange = {},
+                    onInspectPhone = { _, _ -> },
+                    onNavigateToImport = null,
+                    onNavigate = {},
+                    mode = SearchScreenMode.NAME
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithTag("shimmer_search_card").assertCountEquals(2)
+    }
+
+    @Test
     fun resultCountIsReadOnlyAndDoesNotExposeAnEmptyClickAction() {
         val response = SearchResponse(
             query = "محمد",

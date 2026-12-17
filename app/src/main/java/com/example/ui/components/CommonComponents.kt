@@ -192,9 +192,10 @@ fun FirstRunSecuritySetupScreen(
 
                 if (generatedRecoveryKey == null) {
                     Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                    ) {
+        shape = DaleelShapes.large,
+        border = DaleelCardBorder(),
+        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                         Column(
                             modifier = Modifier.padding(18.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -265,11 +266,12 @@ fun FirstRunSecuritySetupScreen(
                 } else {
                     val recKey = generatedRecoveryKey!!
                     Card(
-                        modifier = Modifier.fillMaxWidth(),
+        shape = DaleelShapes.large,
+        border = DaleelCardBorder(),
+        modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.errorContainer
-                        )
-                    ) {
+                        )) {
                         Column(
                             modifier = Modifier.padding(18.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -599,8 +601,9 @@ fun PhoneDetailsBottomSheet(
             ) {
                 itemsIndexed(names) { idx, nf ->
                     Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                    ) {
+        shape = DaleelShapes.large,
+        border = DaleelCardBorder(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -646,8 +649,9 @@ fun PhoneDetailsBottomSheet(
 
                 items(entries) { item ->
                     Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                    ) {
+        shape = DaleelShapes.large,
+        border = DaleelCardBorder(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -820,11 +824,12 @@ fun ShimmerSearchCard(
     )
 
     Card(
-        modifier = modifier.testTag("shimmer_search_card"),
         shape = DaleelShapes.large,
         border = DaleelCardBorder(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-    ) {
+        modifier = modifier.testTag("shimmer_search_card"),
+        
+        
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(DaleelSpacing.md),
             verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
@@ -913,14 +918,15 @@ fun StatMetricCard(
     }
 
     Card(
+        shape = DaleelShapes.large,
+        border = DaleelCardBorder(),
         onClick = { onClick?.invoke() },
         enabled = onClick != null,
         modifier = modifier,
-        shape = MaterialTheme.shapes.large,
+        
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-    ) {
+         MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -967,11 +973,12 @@ fun EmptyStateCard(
     onAction: (() -> Unit)? = null
 ) {
     Card(
+        shape = DaleelShapes.large,
+        border = DaleelCardBorder(),
         modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.extraLarge,
+        
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = DaleelElevation.flat)
-    ) {
+        elevation = CardDefaults.cardElevation(defaultElevation = DaleelElevation.flat)) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
