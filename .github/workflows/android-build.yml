@@ -14,16 +14,6 @@ on:
         type: boolean
         required: true
         default: true
-  push:
-    branches:
-      - main
-    paths:
-      - 'app/**'
-      - 'gradle/**'
-      - 'build.gradle.kts'
-      - 'settings.gradle.kts'
-      - 'gradle.properties'
-      - 'docs/**'
   pull_request:
     branches:
       - main
