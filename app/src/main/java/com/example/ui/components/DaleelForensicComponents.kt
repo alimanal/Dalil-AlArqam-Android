@@ -220,7 +220,7 @@ fun DaleelConfirmDialog(
     }
     val severityTint = when (severity) {
         DaleelConfirmSeverity.Normal -> scheme.primary
-        DaleelConfirmSeverity.Warning -> Color(0xFFFFB300)
+        DaleelConfirmSeverity.Warning -> scheme.secondary
         DaleelConfirmSeverity.Destructive -> scheme.error
     }
 
@@ -261,8 +261,8 @@ fun DaleelConfirmDialog(
                     modifier = Modifier.height(DaleelControlSize.button),
                     shape = RoundedCornerShape(DaleelCorners.md),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFFFFB300),
-                        contentColor = Color(0xFF241A00)
+                        containerColor = scheme.secondary,
+                        contentColor = scheme.onSecondary
                     )
                 ) {
                     Text(confirmText, style = MaterialTheme.typography.labelLarge)
