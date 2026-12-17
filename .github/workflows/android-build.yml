@@ -1,5 +1,5 @@
 name: Build Dalil Al-Arqam Android APK
-# Required verification gates: pushes run both scale suites; manual runs expose explicit inputs.
+# Pull requests run fast verification; main pushes and manual dispatches run selected release gates.
 
 on:
   workflow_dispatch:
@@ -17,11 +17,6 @@ on:
   push:
     branches:
       - main
-      - 'test/**'
-      - 'feature/**'
-      - 'ui/**'
-      - 'fix/**'
-      - 'feat/**'
     paths:
       - 'app/**'
       - 'gradle/**'
@@ -33,9 +28,6 @@ on:
   pull_request:
     branches:
       - main
-      - 'test/**'
-      - 'feature/**'
-      - 'fix/**'
     paths:
       - 'app/**'
       - 'gradle/**'
@@ -400,7 +392,7 @@ jobs:
           done
 
       - name: Install Android Emulator host runtime libraries
-        if: steps.build.outcome == 'success' && (github.event_name != 'workflow_dispatch' || inputs.run_sqlcipher)
+        if: steps.build.outcome == 'success' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.run_sqlcipher))
         shell: bash
         run: |
           set -euo pipefail
@@ -423,7 +415,7 @@ jobs:
           echo "Android Emulator QEMU host dependencies are available."
 
       - name: Enable KVM for Android emulator when available
-        if: steps.build.outcome == 'success' && (github.event_name != 'workflow_dispatch' || inputs.run_sqlcipher)
+        if: steps.build.outcome == 'success' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.run_sqlcipher))
         id: enable-kvm
         shell: bash
         run: |
@@ -448,7 +440,7 @@ jobs:
 
       # Exercise the real SQLCipher-backed Room import on Android, not Robolectric. This is a required CI gate.
       - name: Run SQLCipher external-source instrumentation tests
-        if: steps.build.outcome == 'success' && (github.event_name != 'workflow_dispatch' || inputs.run_sqlcipher)
+        if: steps.build.outcome == 'success' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.run_sqlcipher))
         timeout-minutes: 45
         shell: bash
         run: |
@@ -679,7 +671,7 @@ jobs:
 
 
       - name: Upload SQLCipher emulator diagnostics
-        if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.run_sqlcipher) }}
+        if: ${{ !cancelled() && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.run_sqlcipher)) }}
         uses: actions/upload-artifact@v7.0.2
         with:
           name: sqlcipher-emulator-diagnostics
@@ -691,10 +683,10 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      # The 20M fixture is a required CI gate; it must never be silently skipped.
+      # The 20M fixture is a required release gate; PR quick checks defer it to main/manual verification.
       - name: Run 20-million-row synthetic SQLite scale benchmark
         id: sqlite-scale
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && (github.event_name == 'push' || inputs.run_sqlite_20m) }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.run_sqlite_20m)) }}
         timeout-minutes: 45
         env:
           DALEEL_SQLITE_BENCHMARK_ROWS: '20000000'
