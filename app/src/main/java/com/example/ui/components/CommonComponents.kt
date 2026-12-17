@@ -827,9 +827,9 @@ fun GlassmorphicCard(
                 width = 1.5.dp,
                 brush = Brush.verticalGradient(
                     colors = listOf(
-                        Color(0xFFC9A227).copy(alpha = 0.92f),
-                        Color(0xFF1E5F8A).copy(alpha = 0.82f),
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
+                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.88f),
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.74f),
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f)
                     )
                 ),
                 shape = shape
