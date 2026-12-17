@@ -248,7 +248,7 @@ class SearchScreenUiTests {
             }
         }
         composeRule.onNodeWithTag("search_screen")
-            .performScrollToKey("empty_results_card")
+            .performScrollToNode(hasText("لا توجد نتائج مطابقة"))
         composeRule.onNodeWithText("لا توجد نتائج مطابقة").assertIsDisplayed()
     }
 
