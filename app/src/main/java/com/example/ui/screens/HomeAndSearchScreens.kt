@@ -70,6 +70,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -142,8 +143,11 @@ fun HomeDashboardScreen(
     callerStatus: CallerPermissionsStatus,
     onNavigate: (AppRoute) -> Unit,
     @Suppress("UNUSED_PARAMETER") onManualLock: () -> Unit = {},
-    isOwner: Boolean = false
+    isOwner: Boolean = false,
+    onQuickSearch: (String) -> Unit = { onNavigate(AppRoute.Search) },
+    onCarrierFilterSelected: (SearchCarrierFilter) -> Unit = { onNavigate(AppRoute.SearchByPhone) }
 ) {
+    var dashboardQuery by rememberSaveable { mutableStateOf("") }
     var showAllStats by remember { mutableStateOf(false) }
     val dashboardHazeState = remember { HazeState() }
 
@@ -202,25 +206,34 @@ fun HomeDashboardScreen(
                         verticalArrangement = Arrangement.spacedBy(DaleelSpacing.md)
                     ) {
                         DaleelTextField(
-                            value = "",
-                            onValueChange = {},
+                            value = dashboardQuery,
+                            onValueChange = { dashboardQuery = it },
                             label = "البحث السريع",
-                            placeholder = "ابحث بالاسم أو الرقم",
-                            readOnly = true,
+                            placeholder = "اكتب اسماً أو رقماً للبحث مباشرة",
                             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .pointerInput(Unit) {
-                                    awaitEachGesture {
-                                        awaitFirstDown(pass = PointerEventPass.Initial)
-                                        val upEvent = waitForUpOrCancellation(pass = PointerEventPass.Initial)
-                                        if (upEvent != null) {
-                                            onNavigate(AppRoute.Search)
-                                        }
-                                    }
-                                },
+                            modifier = Modifier.fillMaxWidth(),
                             testTag = "home_search_entry"
                         )
+                        DaleelButton(
+                            text = "بحث الآن",
+                            onClick = { onQuickSearch(dashboardQuery.trim()) },
+                            modifier = Modifier.fillMaxWidth().testTag("home_search_submit"),
+                            icon = Icons.Filled.Search
+                        )
+                        LazyRow(
+                            modifier = Modifier.fillMaxWidth().testTag("home_carrier_filters"),
+                            horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.xs),
+                            contentPadding = PaddingValues(vertical = DaleelSpacing.xxs)
+                        ) {
+                            items(SearchCarrierFilter.values().toList(), key = { it.name }) { filter ->
+                                FilterChip(
+                                    selected = false,
+                                    onClick = { onCarrierFilterSelected(filter) },
+                                    label = { Text(filter.label) },
+                                    modifier = Modifier.testTag("home_carrier_filter_" + filter.testTag)
+                                )
+                            }
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
@@ -674,7 +687,7 @@ private fun TextButton(onClick: () -> Unit, content: @Composable () -> Unit) {
     androidx.compose.material3.TextButton(onClick = onClick) { content() }
 }
 
-private enum class SearchCarrierFilter(val label: String, val testTag: String) {
+internal enum class SearchCarrierFilter(val label: String, val testTag: String) {
     ALL("الكل", "all"),
     YEMEN_MOBILE("يمن موبايل", "yemen_mobile"),
     SABAFON("سبأفون", "sabafon"),
@@ -866,10 +879,12 @@ fun SearchScreen(
     onInspectPhone: (normalizedPhone: String, nationalDigits: String) -> Unit,
     onNavigateToImport: (() -> Unit)?,
     onNavigate: (AppRoute) -> Unit,
-    mode: SearchScreenMode
+    mode: SearchScreenMode,
+    initialCarrierFilter: SearchCarrierFilter = SearchCarrierFilter.ALL
 ) {
     var groupedMode by rememberSaveable { mutableStateOf(true) }
-    var selectedCarrierFilter by rememberSaveable { mutableStateOf(SearchCarrierFilter.ALL) }
+    var selectedCarrierFilter by rememberSaveable { mutableStateOf(initialCarrierFilter) }
+    LaunchedEffect(initialCarrierFilter) { selectedCarrierFilter = initialCarrierFilter }
     var quickActionTarget by remember { mutableStateOf<SearchQuickAction?>(null) }
     val context = LocalContext.current
     val detectedNetwork = remember(query) {

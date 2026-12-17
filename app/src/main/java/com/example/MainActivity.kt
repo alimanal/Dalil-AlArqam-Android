@@ -124,6 +124,7 @@ import com.example.ui.screens.ManageDatabaseScreen
 import com.example.ui.screens.ManageSourcesScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SearchScreenMode
+import com.example.ui.screens.SearchCarrierFilter
 import com.example.ui.screens.SearchModeChooserScreen
 import com.example.ui.screens.SmsArchiveScreen
 import com.example.ui.screens.SmsAssociationSearchScreen
@@ -261,6 +262,7 @@ fun DaleelRootApp(
         val topBarStats by mainVm.stats.collectAsStateWithLifecycle()
         val smsNavigationState by smsVm.state.collectAsStateWithLifecycle()
 
+        var pendingSearchCarrierFilter by rememberSaveable { mutableStateOf(SearchCarrierFilter.ALL) }
         var callerStatus by remember { mutableStateOf(CallCapabilitiesHelper.getStatus(context)) }
         var pendingPinAction by remember { mutableStateOf<PendingPinAction?>(null) }
         val smsFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -732,6 +734,19 @@ fun DaleelRootApp(
                                     stats = stats,
                                     callerStatus = callerStatus,
                                     isOwner = isOwner,
+                                    onQuickSearch = { query ->
+                                        mainVm.onSearchQueryChanged(query)
+                                        navigateTo(when {
+                                            query.isBlank() -> AppRoute.Search
+                                            query.any { it.isDigit() } -> AppRoute.SearchByPhone
+                                            else -> AppRoute.SearchByName
+                                        })
+                                    },
+                                    onCarrierFilterSelected = { filter ->
+                                        pendingSearchCarrierFilter = filter
+                                        mainVm.onSearchQueryChanged("")
+                                        navigateTo(AppRoute.SearchByPhone)
+                                    },
                                     onNavigate = {
                                         if (isOwner || it == AppRoute.Home || it == AppRoute.Search ||
                                             it == AppRoute.SearchByName || it == AppRoute.SearchByPhone ||
@@ -765,7 +780,8 @@ fun DaleelRootApp(
                                     onInspectPhone = { norm, nat -> mainVm.openPhoneDetails(norm, nat) },
                                     onNavigateToImport = if (isOwner) ({ navigateTo(AppRoute.ImportSpreadsheet) }) else null,
                                     onNavigate = { navigateTo(it, clearSearchQuery = false) },
-                                    mode = SearchScreenMode.NAME
+                                    mode = SearchScreenMode.NAME,
+                                    initialCarrierFilter = pendingSearchCarrierFilter
                                 )
                             }
 
@@ -786,7 +802,8 @@ fun DaleelRootApp(
                                     onInspectPhone = { norm, nat -> mainVm.openPhoneDetails(norm, nat) },
                                     onNavigateToImport = if (isOwner) ({ navigateTo(AppRoute.ImportSpreadsheet) }) else null,
                                     onNavigate = { navigateTo(it, clearSearchQuery = false) },
-                                    mode = SearchScreenMode.PHONE
+                                    mode = SearchScreenMode.PHONE,
+                                    initialCarrierFilter = pendingSearchCarrierFilter
                                 )
                             }
 
