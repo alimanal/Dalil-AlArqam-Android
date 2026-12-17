@@ -520,7 +520,9 @@ private fun HomeShortcutCard(
     onClick: () -> Unit
 ) {
     Card(
+        shape = DaleelShapes.large,
         border = DaleelCardBorder(),
+        ),
         shape = DaleelShapes.large,
         onClick = onClick,
         modifier = modifier.heightIn(min = 94.dp),
@@ -555,7 +557,9 @@ private fun DashboardMetricCard(
     supportingText: String? = null
 ) {
     Card(
+        shape = DaleelShapes.large,
         border = DaleelCardBorder(),
+        ),
         shape = DaleelShapes.large,
         onClick = { onClick?.invoke() },
         enabled = onClick != null,
@@ -1154,7 +1158,9 @@ fun SearchScreen(
 @Composable
 private fun InternalDirectorySearchCard(hit: InternalDirectorySearchHit, onClick: () -> Unit) {
     Card(
+        shape = DaleelShapes.large,
         border = DaleelCardBorder(),
+        ),
         shape = DaleelShapes.large,onClick = onClick, modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -1188,7 +1194,9 @@ private fun ExternalNameSearchCard(
     onClick: () -> Unit
 ) {
     Card(
+        shape = DaleelShapes.large,
         border = DaleelCardBorder(),
+        ),
         shape = DaleelShapes.large,
         onClick = onClick,
         enabled = match.phone.isNotBlank(),
@@ -1220,7 +1228,9 @@ private fun ExternalNameSearchCard(
 @Composable
 internal fun ExternalPhoneSearchCard(match: ExternalPhoneSearchResult, onClick: () -> Unit) {
     Card(
+        shape = DaleelShapes.large,
         border = DaleelCardBorder(),
+        ),
         shape = DaleelShapes.large,
         onClick = onClick,
         enabled = match.phone.isNotBlank(),
@@ -1250,7 +1260,9 @@ internal fun ExternalPhoneSearchCard(match: ExternalPhoneSearchResult, onClick: 
 @Composable
 private fun GroupedPhoneCard(group: GroupedPhoneResult, onClick: () -> Unit) {
     Card(
+        shape = DaleelShapes.large,
         border = DaleelCardBorder(),
+        ),
         shape = DaleelShapes.large,onClick = onClick, modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
@@ -1336,7 +1348,9 @@ private fun IndividualSearchCard(item: SearchResultItem, onClick: () -> Unit) {
     val d = item.details
     val e = d.entry
     Card(
+        shape = DaleelShapes.large,
         border = DaleelCardBorder(),
+        ),
         shape = DaleelShapes.large,onClick = onClick, modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
