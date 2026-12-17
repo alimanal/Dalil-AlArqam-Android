@@ -98,54 +98,55 @@ jobs:
           echo "Gradle unit-test exit code: $status"
           exit "$status"
 
-        - name: Summarize unit test results
-        if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import glob
-          import os
-          import sys
-          import xml.etree.ElementTree as ET
+      - name: Summarize unit test results
+      if: always()
+      shell: bash
+      run: |
+        set -euo pipefail
+        python3 - <<'PY'
+        import glob
+        import os
+        import sys
+        import xml.etree.ElementTree as ET
 
-          reports = sorted(glob.glob("app/build/test-results/testDebugUnitTest/**/*.xml", recursive=True))
-          if not reports:
-              print("No unit-test JUnit XML reports were generated; Gradle failed before producing test reports.")
-              raise SystemExit(0)
+        reports = sorted(glob.glob("app/build/test-results/testDebugUnitTest/**/*.xml", recursive=True))
+        if not reports:
+            print("No unit-test JUnit XML reports were generated; Gradle failed before producing test reports.")
+            raise SystemExit(0)
 
-          totals = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
-          for report in reports:
-              root = ET.parse(report).getroot()
-              if root.tag == "testsuites":
-                  suites = list(root.findall("testsuite"))
-              elif root.tag == "testsuite":
-                  suites = [root]
-              else:
-                  continue
-              for suite in suites:
-                  for key in totals:
-                      totals[key] += int(suite.attrib.get(key, "0"))
+        totals = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
+        for report in reports:
+            root = ET.parse(report).getroot()
+            if root.tag == "testsuites":
+                suites = list(root.findall("testsuite"))
+            elif root.tag == "testsuite":
+                suites = [root]
+            else:
+                continue
+            for suite in suites:
+                for key in totals:
+                    totals[key] += int(suite.attrib.get(key, "0"))
 
-          print("Unit test results: " + ", ".join(f"{key}={value}" for key, value in totals.items()))
-          if totals["tests"] <= 0:
-              raise SystemExit("JUnit reports contained no executed unit tests.")
-          if totals["failures"] or totals["errors"]:
-              raise SystemExit("Unit tests reported failures or errors.")
-          PY
+        print("Unit test results: " + ", ".join(f"{key}={value}" for key, value in totals.items()))
+        if totals["tests"] <= 0:
+            raise SystemExit("JUnit reports contained no executed unit tests.")
+        if totals["failures"] or totals["errors"]:
+            raise SystemExit("Unit tests reported failures or errors.")
+        PY
 
-      - name: Upload unit test JUnit reports
-        if: always()
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: unit-test-junit-reports
-          path: app/build/test-results/testDebugUnitTest/**/*.xml
-          if-no-files-found: warn
-          retention-days: 14
+    - name: Upload unit test JUnit reports
+      if: always()
+      uses: actions/upload-artifact@v7.0.2
+      with:
+        name: unit-test-junit-reports
+        path: app/build/test-results/testDebugUnitTest/**/*.xml
+        if-no-files-found: warn
+        retention-days: 14
 
 
   build:
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - name: Checkout repository source
         uses: actions/checkout@v7.0.1
@@ -301,6 +302,7 @@ jobs:
 
       - name: Run unit tests and build debug APK
         id: build
+        timeout-minutes: 35
         shell: bash
         run: |
           set -euo pipefail
