@@ -718,13 +718,13 @@ fun DaleelRootApp(
                         }
 
                         Box(
-                            modifier = Modifier.weight(1f).fillMaxSize().haze(state = navigationHazeState),
+                            modifier = Modifier.weight(1f).fillMaxSize(),
                             contentAlignment = Alignment.TopCenter
                         ) {
                             NavHost(
                                 navController = navController,
                                 startDestination = AppRoute.Home,
-                                modifier = Modifier.widthIn(max = 960.dp).fillMaxSize()
+                                modifier = Modifier.widthIn(max = 960.dp).fillMaxSize().haze(state = navigationHazeState)
                             ) {
                             composable<AppRoute.Home> {
                                 val stats by mainVm.stats.collectAsStateWithLifecycle()

@@ -111,6 +111,23 @@ class UserAccountManagerTests {
         assertTrue(manager.verifyStandardPin("4826", 2_001L) is StandardPinResult.LockedOut)
     }
 
+
+    @Test
+    fun malformedLegacySessionAndVaultFilesRecoverWithoutCrashingOrDeletingEvidence() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val sessionFile = context.filesDir.resolve("daleel_active_role.bin")
+        val vaultFile = context.filesDir.resolve("daleel_standard_user_vault.bin")
+        sessionFile.writeBytes(byteArrayOf(0x01, 0x02, 0x03))
+        vaultFile.writeBytes(byteArrayOf(0x7f, 0x00, 0x55))
+
+        val recovered = UserAccountManager(context, TestSealer())
+
+        assertNull("An unreadable legacy session must not be restored.", recovered.currentRole())
+        assertFalse("An unreadable legacy vault must not grant a standard account.", recovered.isStandardUserConfigured())
+        assertTrue("Recovery must not silently delete the legacy session file.", sessionFile.exists())
+        assertTrue("Recovery must not silently delete the legacy vault file.", vaultFile.exists())
+    }
+
     @Test fun standardUserCannotConfigureTheirOwnPin() {
         val manager = manager()
         manager.activateOwnerSession()
