@@ -17,7 +17,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
-import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.hasText
 import com.example.domain.search.SearchResponse
 import com.example.domain.search.ExternalNameSearchResult
@@ -175,9 +175,7 @@ class SearchScreenUiTests {
         composeRule.onNodeWithTag("search_screen").performScrollToNode(hasText("اسم يمن موبايل"))
         composeRule.onNodeWithText("اسم يمن موبايل").assertIsDisplayed()
         composeRule.onNodeWithTag("search_filter_you").performClick()
-        // The empty state is the third LazyVerticalGrid item: controls, results header, empty state.
-        // performScrollToNode only searches currently composed children; scroll by grid index instead.
-        composeRule.onNodeWithTag("search_screen").performScrollToIndex(2)
+        composeRule.onNodeWithTag("search_screen").performScrollToKey("empty_results_card")
         composeRule.onNodeWithText("لا توجد نتائج مطابقة").assertIsDisplayed()
         composeRule.onNodeWithTag("search_filter_all").performClick()
         composeRule.onNodeWithTag("search_screen").performScrollToNode(hasText("اسم يمن موبايل"))
@@ -268,8 +266,7 @@ class SearchScreenUiTests {
             }
         }
 
-        // The result-count header is the second LazyVerticalGrid item after the controls.
-        composeRule.onNodeWithTag("search_screen").performScrollToIndex(1)
+        composeRule.onNodeWithTag("search_screen").performScrollToKey("result_count_header")
         composeRule.onNodeWithText("0 نتيجة", substring = true)
             .assertExists()
             .assertHasNoClickAction()

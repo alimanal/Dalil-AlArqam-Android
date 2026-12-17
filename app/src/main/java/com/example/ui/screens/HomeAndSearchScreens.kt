@@ -1129,7 +1129,7 @@ fun SearchScreen(
             val count = (if (groupedMode) filteredGroupedResults.size else filteredIndividualResults.size) +
                 filteredExternalPhoneResults.size + filteredExternalNameResults.size +
                 filteredInternalResults.size
-            item(span = { GridItemSpan(maxLineSpan) }) {
+            item(key = "result_count_header", span = { GridItemSpan(maxLineSpan) }) {
                 Box(modifier = Modifier.fillMaxWidth().testTag("search_results_list")) {
                     DaleelSectionHeader(
                         title = "نتائج البحث",
@@ -1138,7 +1138,7 @@ fun SearchScreen(
                 }
             }
             if (count == 0) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
+                item(key = "empty_results_card", span = { GridItemSpan(maxLineSpan) }) {
                     DaleelEmptyState(
                         title = "لا توجد نتائج مطابقة",
                         message = "جرّب كتابة جزء أقصر من الاسم أو الرقم، وتأكد من عدم وجود خطأ إملائي.",
