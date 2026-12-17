@@ -161,7 +161,7 @@ fun ManageDatabaseScreen(
             columns = GridCells.Adaptive(minSize = 340.dp),
                 state = manageGridState,
                 modifier = Modifier.fillMaxSize().testTag("manage_database_list"),
-                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+                contentPadding = PaddingValues(start = 18.dp, top = 14.dp, end = 18.dp, bottom = 96.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -483,7 +483,7 @@ fun ManageSourcesScreen(
             columns = GridCells.Adaptive(minSize = 340.dp),
         state = sourcesGridState,
         modifier = Modifier.fillMaxSize().testTag("manage_sources_screen"),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+        contentPadding = PaddingValues(start = 18.dp, top = 16.dp, end = 18.dp, bottom = 96.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -777,7 +777,7 @@ fun InvalidNumbersScreen(    invalidEntries: List<DirectoryEntryWithDetails>,
             columns = GridCells.Adaptive(minSize = 340.dp),
         state = invalidGridState,
         modifier = Modifier.fillMaxSize().testTag("invalid_numbers_screen"),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+        contentPadding = PaddingValues(start = 18.dp, top = 16.dp, end = 18.dp, bottom = 96.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -867,7 +867,7 @@ fun ExceptionsScreen(
             columns = GridCells.Adaptive(minSize = 340.dp),
             state = exceptionsGridState,
             modifier = Modifier.fillMaxSize().testTag("exceptions_screen"),
-            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+            contentPadding = PaddingValues(start = 18.dp, top = 16.dp, end = 18.dp, bottom = 96.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -972,7 +972,7 @@ fun CategoriesScreen(
             columns = GridCells.Adaptive(minSize = 340.dp),
             state = categoriesGridState,
             modifier = Modifier.fillMaxSize().testTag("categories_screen"),
-            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+            contentPadding = PaddingValues(start = 18.dp, top = 16.dp, end = 18.dp, bottom = 96.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
