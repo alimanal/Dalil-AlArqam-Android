@@ -100,6 +100,15 @@ jobs:
             caches
             wrapper
 
+      # Gradle stores the configuration cache in the project workspace, outside Gradle User Home.
+      - name: Restore Gradle configuration cache
+        uses: actions/cache@v6.1.0
+        with:
+          path: .gradle/configuration-cache
+          key: gradle-configuration-${{ runner.os }}-${{ hashFiles('**/*.gradle', '**/*.gradle.kts', 'gradle.properties', 'gradle/libs.versions.toml') }}
+          restore-keys: |
+            gradle-configuration-${{ runner.os }}-
+
       - name: Verify checked-out Android project
         shell: bash
         run: |
@@ -242,29 +251,27 @@ jobs:
             done
           }
 
-          run_gradle_report runtime \
-            ./gradlew --no-daemon --no-parallel --max-workers=1 --console=plain :app:dependencies --configuration debugRuntimeClasspath
-          runtime_report="$(cat "$RUNNER_TEMP/gradle-dependencies-runtime.log")"
+          # One complete dependency report validates both production and test dependency versions.
+          # Reusing the Gradle daemon avoids paying JVM startup and configuration costs twice.
+          run_gradle_report all \
+            ./gradlew --max-workers=2 --console=plain :app:dependencies
+          dependency_report="$(cat "$RUNNER_TEMP/gradle-dependencies-all.log")"
 
           for dependency in \
             "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0" \
             "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0" \
             "org.jetbrains.kotlin:kotlin-stdlib:2.5.0"; do
-            if ! grep -Fq "$dependency" <<< "$runtime_report"; then
-              echo "::error::Unexpected runtimeClasspath resolution; missing $dependency"
-              printf '%s\n' "$runtime_report" | grep -E 'kotlinx-coroutines|kotlin-stdlib' || true
+            if ! grep -Fq "$dependency" <<< "$dependency_report"; then
+              echo "::error::Unexpected runtime dependency resolution; missing $dependency"
+              printf '%s\\n' "$dependency_report" | grep -E 'kotlinx-coroutines|kotlin-stdlib' || true
               exit 1
             fi
-            printf 'Verified debugRuntimeClasspath: %s\n' "$dependency"
+            printf 'Verified dependency graph: %s\\n' "$dependency"
           done
 
-          run_gradle_report test \
-            ./gradlew --no-daemon --no-parallel --max-workers=1 --console=plain :app:dependencies
-          test_report="$(cat "$RUNNER_TEMP/gradle-dependencies-test.log")"
-
-          if ! grep -Eq 'org\.jetbrains\.kotlinx:kotlinx-coroutines-test:1\.11\.0([[:space:]]+\(\*\))?[[:space:]]*$' <<< "$test_report"; then
+          if ! grep -Eq 'org\\.jetbrains\\.kotlinx:kotlinx-coroutines-test:1\\.11\\.0([[:space:]]+\\(\\*\\))?[[:space:]]*$' <<< "$dependency_report"; then
             echo "::error::kotlinx-coroutines-test 1.11.0 was not selected in the app dependency graph."
-            printf '%s\n' "$test_report" | grep -E 'kotlinx-coroutines-(test|core|android)|kotlin-stdlib' || true
+            printf '%s\\n' "$dependency_report" | grep -E 'kotlinx-coroutines-(test|core|android)|kotlin-stdlib' || true
             exit 1
           fi
           echo "Verified selected dependency: org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0"
@@ -274,7 +281,7 @@ jobs:
         run: |
           set -euo pipefail
           # lintDebug is a required verification gate; never exclude it or mark it non-blocking.
-          ./gradlew --no-daemon --no-parallel --max-workers=1 --stacktrace lintDebug assembleDebug testDebugUnitTest compileDebugAndroidTestKotlin
+          ./gradlew --max-workers=2 --stacktrace lintDebug assembleDebug testDebugUnitTest compileDebugAndroidTestKotlin
 
       - name: Summarize unit test results
         if: always()
@@ -574,7 +581,7 @@ jobs:
           # before failing the job. With set -euo pipefail alone, the old pipeline exited at
           # connectedDebugAndroidTest and hid the actual AndroidJUnitRunner failure from artifacts.
           set +e
-          gradle --no-daemon --stacktrace connectedDebugAndroidTest 2>&1 | tee "$RUNNER_TEMP/sqlcipher-instrumentation.log"
+          ./gradlew --stacktrace connectedDebugAndroidTest 2>&1 | tee "$RUNNER_TEMP/sqlcipher-instrumentation.log"
           gradle_status=${PIPESTATUS[0]}
           set -e
           adb -s "$emulator_serial" logcat -d -b all -v threadtime \
@@ -694,7 +701,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gradle --no-daemon --stacktrace testDebugUnitTest --tests '*SqliteScaleBenchmarkTests'
+          ./gradlew --stacktrace testDebugUnitTest --tests '*SqliteScaleBenchmarkTests'
 
       - name: Report 20-million-row SQLite benchmark metrics
         if: ${{ !cancelled() && steps.sqlite-scale.outcome == 'success' }}
