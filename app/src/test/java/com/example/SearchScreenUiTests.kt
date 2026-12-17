@@ -171,13 +171,29 @@ class SearchScreenUiTests {
             }
         }
 
-        composeRule.onNodeWithTag("search_filter_yemen_mobile").performClick()
-        composeRule.onNodeWithTag("search_screen").performScrollToNode(hasText("اسم يمن موبايل"))
+        composeRule.onNodeWithTag("search_filter_yemen_mobile")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_filter_yemen_mobile").assertIsSelected()
+        composeRule.onNodeWithTag("search_screen")
+            .performScrollToNode(hasText("اسم يمن موبايل"))
         composeRule.onNodeWithText("اسم يمن موبايل").assertIsDisplayed()
-        composeRule.onNodeWithTag("search_filter_you").performClick()
+
+        composeRule.onNodeWithTag("search_filter_you")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_filter_you").assertIsSelected()
         composeRule.onAllNodesWithText("اسم يمن موبايل").assertCountEquals(0)
-        composeRule.onNodeWithTag("search_filter_all").performClick()
-        composeRule.onNodeWithTag("search_screen").performScrollToNode(hasText("اسم يمن موبايل"))
+
+        composeRule.onNodeWithTag("search_filter_all")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_filter_all").assertIsSelected()
+        composeRule.onNodeWithTag("search_screen")
+            .performScrollToNode(hasText("اسم يمن موبايل"))
         composeRule.onNodeWithText("اسم يمن موبايل").assertIsDisplayed()
     }
 
