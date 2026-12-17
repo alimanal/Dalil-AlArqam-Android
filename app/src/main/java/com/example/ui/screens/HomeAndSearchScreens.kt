@@ -512,7 +512,7 @@ private fun DashboardStatTile(
     GlassmorphicCard(
         modifier = modifier
             .animateContentSize()
-            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
         hazeState = hazeState
     ) {
         Column(
@@ -579,6 +579,11 @@ private fun HomeShortcutCard(
 ) {
     GlassmorphicCard(
         modifier = modifier.heightIn(min = 94.dp).clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(11.dp)) {
                 Icon(icon, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.padding(10.dp).size(21.dp))
@@ -1105,7 +1110,7 @@ fun SearchScreen(
         modifier = Modifier.fillMaxSize()
             .testTag("search_screen")
             .padding(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.md),
-        contentPadding = PaddingValues(bottom = DaleelSpacing.md),
+        contentPadding = PaddingValues(bottom = 96.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
