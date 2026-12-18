@@ -9,7 +9,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.example.security.AppUserRole
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.AssertNotNull
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
