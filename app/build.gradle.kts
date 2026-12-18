@@ -75,6 +75,21 @@ android {
     unitTests {
       isIncludeAndroidResources = true
       all {
+        val heapDumpDirectory =
+          project.layout.buildDirectory.dir("outputs/test-heap-dumps/${it.name}").get().asFile
+        // Bound the forked test JVM separately from the Gradle daemon.
+        it.maxHeapSize = "1g"
+        it.jvmArgs(
+          "-XX:+HeapDumpOnOutOfMemoryError",
+          "-XX:HeapDumpPath=${heapDumpDirectory.absolutePath}"
+        )
+        it.doFirst {
+          if (!heapDumpDirectory.isDirectory && !heapDumpDirectory.mkdirs()) {
+            throw org.gradle.api.GradleException(
+              "Could not create test heap dump directory: $heapDumpDirectory"
+            )
+          }
+        }
         // Keep failing Robolectric assertions and diagnostic output visible in CI logs.
         it.testLogging {
           events("failed", "standardOut", "standardError")
@@ -85,8 +100,8 @@ android {
         // Use Google's Maven Central mirror to avoid Maven Central 429 responses in CI.
         it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2/")
         it.systemProperty("robolectric.dependency.repo.id", "google-maven-central-mirror")
-        val sdk35JarDir = file("${System.getProperty("user.home")}/.m2/repository/org/robolectric/android-all-instrumented/15-robolectric-13954326-i7")
-        if (sdk35JarDir.exists()) {
+        val sdk35JarDir = file("${System.getProperty("user.home")}/.m2/repository/org/robolectric/android-all-instrumented/15-robolectric-14663667-2-i7")
+        if (sdk35JarDir.resolve("android-all-instrumented-15-robolectric-14663667-2-i7.jar").isFile) {
           it.systemProperty("robolectric.offline", "true")
           it.systemProperty("robolectric.dependency.dir", sdk35JarDir.absolutePath)
         }

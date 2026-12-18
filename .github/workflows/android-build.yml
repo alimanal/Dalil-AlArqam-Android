@@ -14,6 +14,17 @@ on:
         type: boolean
         required: true
         default: true
+  push:
+    branches:
+      - main
+    paths:
+      - 'app/**'
+      - 'gradle/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle.properties'
+      - 'docs/**'
+      - '.github/workflows/**'
   pull_request:
     branches:
       - main
@@ -24,7 +35,7 @@ on:
       - 'settings.gradle.kts'
       - 'gradle.properties'
       - 'docs/**'
-      - '.github/workflows/android-build.yml'
+      - '.github/workflows/**'
 
 concurrency:
   # Cancel stale builds and emulator benchmarks when a newer commit arrives on the same branch.
@@ -88,8 +99,8 @@ jobs:
           jar="$directory/android-all-instrumented-$version.jar"
           mkdir -p "$directory"
           if [ ! -s "$jar" ]; then
-            curl --fail --location --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 30 \\
-              "https://maven-central.storage-download.googleapis.com/maven2/org/robolectric/android-all-instrumented/$version/android-all-instrumented-$version.jar" \\
+            curl --fail --location --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 30 \
+              "https://maven-central.storage-download.googleapis.com/maven2/org/robolectric/android-all-instrumented/$version/android-all-instrumented-$version.jar" \
               --output "$jar"
           fi
           test -s "$jar"
@@ -128,6 +139,15 @@ jobs:
           if totals["tests"] <= 0 or totals["failures"] or totals["errors"]:
               raise SystemExit("Unit tests did not complete cleanly.")
           PY
+
+      - name: Upload unit test heap dumps after failure
+        if: failure()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: unit-test-heap-dumps
+          path: app/build/outputs/test-heap-dumps/**/*.hprof
+          if-no-files-found: warn
+          retention-days: 1
 
       - name: Upload unit test JUnit reports
         if: always()
@@ -260,29 +280,6 @@ jobs:
           } >> "$GITHUB_ENV"
           keytool -list -keystore "$keystore" -storepass "$password" -alias upload >/dev/null
           echo "Ephemeral release-signing material is available only to this CI job."
-
-      - name: Restore Robolectric Android 15 runtime
-        uses: actions/cache@v6.1.0
-        with:
-          path: ~/.m2/repository/org/robolectric/android-all-instrumented/15-robolectric-14663667-2-i7
-          key: robolectric-android-15-4.18.1-14663667-2-i7
-
-      - name: Prepare Robolectric Android 15 runtime
-        shell: bash
-        run: |
-          set -euo pipefail
-          version="15-robolectric-14663667-2-i7"
-          directory="$HOME/.m2/repository/org/robolectric/android-all-instrumented/$version"
-          jar="$directory/android-all-instrumented-$version.jar"
-          mkdir -p "$directory"
-          if [ ! -s "$jar" ]; then
-            curl --fail --location --retry 5 --retry-all-errors --retry-delay 2 \
-              --connect-timeout 30 \
-              "https://maven-central.storage-download.googleapis.com/maven2/org/robolectric/android-all-instrumented/$version/android-all-instrumented-$version.jar" \
-              --output "$jar"
-          fi
-          test -s "$jar"
-          echo "Robolectric Android 15 runtime is ready."
 
       - name: Verify no Kotlin test source is disabled
         shell: bash
