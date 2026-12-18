@@ -810,7 +810,7 @@ fun GlassmorphicCard(
     val hazeStyle = HazeStyle(
         backgroundColor = Color.Transparent,
         tints = listOf(
-            HazeTint.Color(surfaceColor.copy(alpha = 0.82f))
+            HazeTint(surfaceColor.copy(alpha = 0.82f))
         ),
         blurRadius = 20.dp,
         noiseFactor = 0.05f
