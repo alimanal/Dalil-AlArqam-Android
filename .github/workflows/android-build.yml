@@ -121,7 +121,7 @@ jobs:
           while kill -0 "$gradle_pid" 2>/dev/null; do
             {
               echo "===== Robolectric JVM snapshot $dump_index at $(date -u +%FT%TZ) ====="
-              ps -eo pid,ppid,etime,%cpu,%mem,args | grep -E '[G]radleWorkerMain|[G]radleDaemon'
+              ps -eo pid,ppid,etime,%cpu,%mem,args | grep -E '[G]radleWorkerMain|[G]radleDaemon' || true
             } | tee "$diagnostic_dir/process-snapshot-$dump_index.txt"
 
             worker_pids="$(pgrep -f 'org.gradle.process.internal.worker.GradleWorkerMain' || true)"
@@ -737,18 +737,22 @@ jobs:
               print(line)
           PY
 
-      - name: Verify merged manifest permissions and CallScreening registration
+      - name: Verify packaged APK manifest permissions and CallScreening registration
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
-          manifest="$(find app/build/intermediates -type f -name AndroidManifest.xml | grep '/merged_manifest/' | head -n 1)"
-          test -n "$manifest"
-          grep -q 'android.permission.BIND_SCREENING_SERVICE' "$manifest"
-          grep -q 'android.telecom.CallScreeningService' "$manifest"
-          ! grep -q 'android.permission.INTERNET' "$manifest"
-          ! grep -q 'android.permission.BIND_CALL_SCREENING_SERVICE' "$manifest"
-          echo "Merged manifest caller-screening registration and offline permissions verified."
+          apk="app/build/outputs/apk/debug/app-debug.apk"
+          aapt="$ANDROID_HOME/build-tools/36.0.0/aapt"
+          test -s "$apk"
+          test -x "$aapt"
+          manifest_dump="$RUNNER_TEMP/debug-apk-manifest.txt"
+          "$aapt" dump xmltree "$apk" AndroidManifest.xml > "$manifest_dump"
+          grep -q 'android.permission.BIND_SCREENING_SERVICE' "$manifest_dump"
+          grep -q 'android.telecom.CallScreeningService' "$manifest_dump"
+          ! grep -q 'android.permission.INTERNET' "$manifest_dump"
+          ! grep -q 'android.permission.BIND_CALL_SCREENING_SERVICE' "$manifest_dump"
+          echo "Packaged APK manifest caller-screening registration and offline permissions verified."
 
       - name: Upload debug APK
         # Preserve a usable debug build even when an emulator-only test fails.
