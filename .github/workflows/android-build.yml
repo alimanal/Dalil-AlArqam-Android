@@ -722,6 +722,16 @@ jobs:
           # [مُضاف] Create a clean Android 17 QPR2 emulator with 16 KB memory pages.
           echo "no" | avdmanager create avd --force --name "$avd_name" --package "$system_image" --device "pixel_2" --path "$ANDROID_AVD_HOME/$avd_name.avd"
           test -s "$ANDROID_AVD_HOME/$avd_name.ini"
+          # [مُضاف] Configure the Android 17 AVD itself; do not modify the separate API 36 SQLCipher AVD.
+          avd_config="$ANDROID_AVD_HOME/$avd_name.avd/config.ini"
+          test -s "$avd_config"
+          data_partition_bytes=8589934592
+          if grep -q '^disk.dataPartition.size=' "$avd_config"; then
+            sed -i "s/^disk.dataPartition.size=.*/disk.dataPartition.size=$data_partition_bytes/" "$avd_config"
+          else
+            echo "disk.dataPartition.size=$data_partition_bytes" >> "$avd_config"
+          fi
+          grep -Fx "disk.dataPartition.size=$data_partition_bytes" "$avd_config"
           "$emulator_bin" -list-avds | tee "$RUNNER_TEMP/android17-avd-list.log"
           grep -Fxq "$avd_name" "$RUNNER_TEMP/android17-avd-list.log"
 
@@ -787,6 +797,9 @@ jobs:
           echo "Android emulator API=$api_level page_size=$page_size"
           test "$api_level" -ge 37
           test "$page_size" = "16384"
+          echo "Android 17 emulator internal storage:"
+          adb -s "$emulator_serial" shell df -h /data / || true
+          adb -s "$emulator_serial" shell getprop ro.boot.hardware || true
           adb -s "$emulator_serial" shell settings put global window_animation_scale 0 || true
           adb -s "$emulator_serial" shell settings put global transition_animation_scale 0 || true
           adb -s "$emulator_serial" shell settings put global animator_duration_scale 0 || true
