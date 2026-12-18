@@ -7,6 +7,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.security.AppUserRole
+import com.example.security.PinVerificationResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -39,6 +40,11 @@ class Android17StartupSmokeTest {
 
         // [مُضاف] Emulate an installation with an already authenticated owner session.
         app.container.securityManager.initializeOwnerPinFromInstallation("6644")
+        assertEquals(
+            "The test owner PIN must be verified through the production security path.",
+            PinVerificationResult.Success,
+            app.container.securityManager.verifyOwnerPin("6644")
+        )
         app.container.userAccounts.activateOwnerSession()
         assertEquals(AppUserRole.OWNER, app.container.userAccounts.currentRole())
 
