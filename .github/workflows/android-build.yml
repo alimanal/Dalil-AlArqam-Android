@@ -407,12 +407,17 @@ jobs:
           done
 
       - name: Install Android Emulator host runtime libraries
-        if: steps.build.outcome == 'success' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.run_sqlcipher))
+        if: steps.build.outcome == 'success' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.run_sqlcipher) || github.event_name == 'pull_request')
         shell: bash
         run: |
           set -euo pipefail
-          # Install emulator binaries and the API 36 image only for release-gate runs.
-          sdkmanager --install "emulator" "system-images;android-36;google_apis;x86_64"
+          # [مُضاف] Pull requests use the Android 17 QPR2 16 KB page-size image for startup regression coverage.
+          sdkmanager --install "emulator"
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            sdkmanager --install "system-images;android-37.2;google_apis_ps16k;x86_64"
+          else
+            sdkmanager --install "system-images;android-36;google_apis;x86_64"
+          fi
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y libpulse0
           qemu_bin="$ANDROID_HOME/emulator/qemu/linux-x86_64/qemu-system-x86_64"
@@ -432,7 +437,7 @@ jobs:
           echo "Android Emulator QEMU host dependencies are available."
 
       - name: Enable KVM for Android emulator when available
-        if: steps.build.outcome == 'success' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.run_sqlcipher))
+        if: steps.build.outcome == 'success' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.run_sqlcipher) || github.event_name == 'pull_request')
         id: enable-kvm
         shell: bash
         run: |
@@ -686,6 +691,130 @@ jobs:
           PY
           echo "SQLCipher external-source instrumentation tests completed successfully."
 
+
+      # [مُضاف] Exercise the authenticated production launch path on Android 17 / 16 KB pages for every PR.
+      - name: Run Android 17 authenticated startup smoke test
+        if: steps.build.outcome == 'success' && github.event_name == 'pull_request'
+        timeout-minutes: 35
+        shell: bash
+        run: |
+          set -euo pipefail
+          avd_name="daleel-android17-startup"
+          system_image="system-images;android-37.2;google_apis_ps16k;x86_64"
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          export PATH="$ANDROID_HOME/emulator:$PATH"
+          emulator_bin="$ANDROID_HOME/emulator/emulator"
+          test -x "$emulator_bin"
+
+          # [مُضاف] Create a clean Android 17 QPR2 emulator with 16 KB memory pages.
+          echo "no" | avdmanager create avd --force --name "$avd_name" --package "$system_image" --device "pixel_2" --path "$ANDROID_AVD_HOME/$avd_name.avd"
+          test -s "$ANDROID_AVD_HOME/$avd_name.ini"
+          "$emulator_bin" -list-avds | tee "$RUNNER_TEMP/android17-avd-list.log"
+          grep -Fxq "$avd_name" "$RUNNER_TEMP/android17-avd-list.log"
+
+          accel_mode="${{ steps.enable-kvm.outputs.accel_mode }}"
+          "$emulator_bin" -avd "$avd_name" -accel "$accel_mode" \
+            -no-window -no-audio -no-boot-anim -camera-back none \
+            -no-snapshot -wipe-data -memory 3072 -cores 2 \
+            -gpu swiftshader_indirect > "$RUNNER_TEMP/android17-emulator.log" 2>&1 &
+          emulator_pid=$!
+          cleanup() {
+            adb emu kill >/dev/null 2>&1 || true
+            kill "$emulator_pid" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          emulator_serial=""
+          for attempt in $(seq 1 120); do
+            if ! kill -0 "$emulator_pid" 2>/dev/null; then
+              echo "Android 17 emulator exited before registering with ADB."
+              tail -n 300 "$RUNNER_TEMP/android17-emulator.log" || true
+              exit 1
+            fi
+            emulator_serial="$(timeout 10s adb devices 2>/dev/null | awk '/^emulator-[0-9]+[[:space:]]+device$/{print $1; exit}' || true)"
+            if [ -n "$emulator_serial" ]; then break; fi
+            sleep 2
+          done
+          if [ -z "$emulator_serial" ]; then
+            echo "Android 17 emulator did not register with ADB."
+            tail -n 300 "$RUNNER_TEMP/android17-emulator.log" || true
+            exit 1
+          fi
+
+          if ! timeout 60s adb -s "$emulator_serial" wait-for-device; then
+            echo "Android 17 emulator ADB transport did not become ready."
+            tail -n 300 "$RUNNER_TEMP/android17-emulator.log" || true
+            exit 1
+          fi
+
+          booted=false
+          for second in $(seq 1 360); do
+            boot_state="$(timeout 15s adb -s "$emulator_serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+            if [ "$boot_state" = "1" ]; then booted=true; break; fi
+            if ! kill -0 "$emulator_pid" 2>/dev/null; then
+              echo "Android 17 emulator exited before boot completed."
+              tail -n 300 "$RUNNER_TEMP/android17-emulator.log" || true
+              exit 1
+            fi
+            if (( second % 30 == 0 )); then
+              echo "Android 17 boot is still in progress ($((second / 2))/360 seconds)."
+              tail -n 50 "$RUNNER_TEMP/android17-emulator.log" || true
+            fi
+            sleep 2
+          done
+          if [ "$booted" != true ]; then
+            echo "Android 17 emulator did not finish booting within 12 minutes."
+            adb -s "$emulator_serial" logcat -d -b all -t 5000 || true
+            tail -n 300 "$RUNNER_TEMP/android17-emulator.log" || true
+            exit 1
+          fi
+
+          api_level="$(adb -s "$emulator_serial" shell getprop ro.build.version.sdk | tr -d '\r')"
+          page_size="$(adb -s "$emulator_serial" shell getconf PAGE_SIZE | tr -d '\r')"
+          echo "Android emulator API=$api_level page_size=$page_size"
+          test "$api_level" -ge 37
+          test "$page_size" = "16384"
+          adb -s "$emulator_serial" shell settings put global window_animation_scale 0 || true
+          adb -s "$emulator_serial" shell settings put global transition_animation_scale 0 || true
+          adb -s "$emulator_serial" shell settings put global animator_duration_scale 0 || true
+          adb -s "$emulator_serial" logcat -c
+
+          # [مُضاف] Keep Gradle's exit code and always save device logs for diagnosis.
+          set +e
+          ./gradlew --stacktrace connectedDebugAndroidTest \
+            -Pandroid.testInstrumentationRunnerArguments.class=com.example.Android17StartupSmokeTest \
+            2>&1 | tee "$RUNNER_TEMP/android17-startup-test.log"
+          gradle_status=${PIPESTATUS[0]}
+          set -e
+          adb -s "$emulator_serial" logcat -d -b all -v threadtime \
+            > "$RUNNER_TEMP/android17-startup-logcat.txt" || true
+
+          if (( gradle_status != 0 )); then
+            echo "::error::Android 17 startup smoke test failed with exit code $gradle_status."
+            grep -E "I/TestRunner|E/TestRunner|FATAL EXCEPTION|AndroidRuntime|Process .* has died|INSTRUMENTATION_" \
+              "$RUNNER_TEMP/android17-startup-logcat.txt" | tail -n 240 || true
+            exit "$gradle_status"
+          fi
+
+          grep -Eq 'started: .+\(com\.example\.Android17StartupSmokeTest\)' "$RUNNER_TEMP/android17-startup-logcat.txt"
+          grep -Eq 'run finished:[[:space:]]*1 tests?,[[:space:]]*0 failed,[[:space:]]*0 ignored' \
+            "$RUNNER_TEMP/android17-startup-logcat.txt"
+          echo "Android 17 authenticated startup smoke test passed on a 16 KB page-size emulator."
+
+      - name: Upload Android 17 startup diagnostics
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: android17-startup-diagnostics
+          path: |
+            ${{ runner.temp }}/android17-emulator.log
+            ${{ runner.temp }}/android17-startup-test.log
+            ${{ runner.temp }}/android17-startup-logcat.txt
+            app/build/outputs/androidTest-results/connected/debug/**
+            app/build/reports/androidTests/connected/debug/**
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Upload SQLCipher emulator diagnostics
         if: ${{ !cancelled() && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.run_sqlcipher)) }}
