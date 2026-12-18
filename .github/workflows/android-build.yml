@@ -480,6 +480,16 @@ jobs:
           export PATH="$ANDROID_HOME/emulator:$PATH"
           echo "no" | avdmanager create avd --force --name "$avd_name" --package "$system_image" --device "pixel_2" --path "$ANDROID_AVD_HOME/$avd_name.avd"
           test -s "$ANDROID_AVD_HOME/$avd_name.ini"
+          # [مُضاف] The API 37 image's default userdata partition is too small for this APK + test APK.
+          # Reserve 8 GB for /data so package installation is tested, not blocked by AVD storage.
+          avd_config="$ANDROID_AVD_HOME/$avd_name.avd/config.ini"
+          test -s "$avd_config"
+          if grep -q '^disk.dataPartition.size=' "$avd_config"; then
+            sed -i 's/^disk.dataPartition.size=.*/disk.dataPartition.size=8G/' "$avd_config"
+          else
+            echo 'disk.dataPartition.size=8G' >> "$avd_config"
+          fi
+          grep -Fx 'disk.dataPartition.size=8G' "$avd_config"
           test -d "$ANDROID_AVD_HOME/$avd_name.avd"
           echo "Created AVD registration:"
           cat "$ANDROID_AVD_HOME/$avd_name.ini"
