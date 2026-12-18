@@ -92,7 +92,8 @@ android {
         }
         // Keep failing Robolectric assertions and diagnostic output visible in CI logs.
         it.testLogging {
-          events("failed", "standardOut", "standardError")
+          // Show individual test starts and completions to identify a stalled test precisely.
+          events("started", "passed", "skipped", "failed", "standardOut", "standardError")
           exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
           showStandardStreams = true
         }

@@ -110,8 +110,34 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
-          ./gradlew --max-workers=2 --console=plain --stacktrace testDebugUnitTest
+          diagnostic_dir="$RUNNER_TEMP/robolectric-diagnostics"
+          mkdir -p "$diagnostic_dir"
+          echo "Robolectric diagnostics directory: $diagnostic_dir"
+
+          # Stream Gradle output and retain it for analysis even if this step times out.
+          ./gradlew --max-workers=2 --console=plain --stacktrace testDebugUnitTest 2>&1 | tee "$diagnostic_dir/gradle-test.log" &
+          gradle_pid=$!
+          dump_index=0
+          while kill -0 "$gradle_pid" 2>/dev/null; do
+            {
+              echo "===== Robolectric JVM snapshot $dump_index at $(date -u +%FT%TZ) ====="
+              ps -eo pid,ppid,etime,%cpu,%mem,args | grep -E '[G]radleWorkerMain|[G]radleDaemon'
+            } | tee "$diagnostic_dir/process-snapshot-$dump_index.txt"
+
+            worker_pids="$(pgrep -f 'org.gradle.process.internal.worker.GradleWorkerMain' || true)"
+            for worker_pid in $worker_pids; do
+              echo "Capturing test-worker thread dump: pid=$worker_pid"
+              "$JAVA_HOME/bin/jcmd" "$worker_pid" Thread.print \
+                > "$diagnostic_dir/thread-dump-$dump_index-$worker_pid.txt" 2>&1 || true
+            done
+            dump_index=$((dump_index + 1))
+            sleep 180
+          done
+
+          set +e
+          wait "$gradle_pid"
           status=$?
+          set -e
           echo "Gradle unit-test exit code: $status"
           exit "$status"
 
@@ -148,6 +174,15 @@ jobs:
           path: app/build/outputs/test-heap-dumps/**/*.hprof
           if-no-files-found: warn
           retention-days: 1
+
+      - name: Upload Robolectric timeout diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: robolectric-timeout-diagnostics
+          path: ${{ runner.temp }}/robolectric-diagnostics/**
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Upload unit test JUnit reports
         if: always()
