@@ -59,9 +59,8 @@ class SecurityManager(
     context: Context,
     private val sealer: MasterKeySealer = AndroidKeystoreSealer()
 ) {
-    private val filesDirectory = context.filesDir
-    private val vaultFile = File(filesDirectory, VAULT_FILE_NAME)
-    private val pendingRecoveryFile = File(filesDirectory, PENDING_RECOVERY_FILE_NAME)
+    private val vaultFile = File(context.filesDir, VAULT_FILE_NAME)
+    private val pendingRecoveryFile = File(context.filesDir, PENDING_RECOVERY_FILE_NAME)
     private val rng = SecureRandom()
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -69,12 +68,6 @@ class SecurityManager(
     val securityState: StateFlow<SecurityUiState> = _securityState.asStateFlow()
 
     init {
-        // [مُعدل] Android normally provisions this directory, but startup and instrumentation
-        // contexts can expose it before it exists. Ensure app-private storage before any key write.
-        check(filesDirectory.isDirectory || filesDirectory.mkdirs() || filesDirectory.isDirectory) {
-            "تعذر إنشاء مجلد بيانات التطبيق الآمن."
-        }
-
         // Upgrade installations that already received the old random recovery string.
         // The vault and database-encryption key remain intact; only the recovery wrapper changes.
         runCatching { migrateRecoveryCredentialToFixedCode() }
