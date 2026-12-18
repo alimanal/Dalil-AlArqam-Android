@@ -792,6 +792,27 @@ jobs:
             exit 1
           fi
 
+          # [مُضاف] Android may report boot complete while credential-encrypted storage
+          # is still locked. Dismiss the emulator keyguard before starting instrumentation.
+          adb -s "$emulator_serial" shell input keyevent 82 || true
+          adb -s "$emulator_serial" shell wm dismiss-keyguard || true
+          user_unlocked=false
+          for attempt in $(seq 1 60); do
+            if adb -s "$emulator_serial" shell dumpsys user | grep -q 'RUNNING_UNLOCKED'; then
+              user_unlocked=true
+              break
+            fi
+            adb -s "$emulator_serial" shell input keyevent 82 || true
+            sleep 2
+          done
+          if [ "$user_unlocked" != true ]; then
+            echo "::error::Android 17 emulator user 0 remained locked; credential-encrypted app storage is unavailable."
+            adb -s "$emulator_serial" shell dumpsys user || true
+            adb -s "$emulator_serial" logcat -d -b all -t 2000 || true
+            exit 1
+          fi
+          echo "Android 17 emulator user 0 is RUNNING_UNLOCKED."
+
           api_level="$(adb -s "$emulator_serial" shell getprop ro.build.version.sdk | tr -d '\r')"
           page_size="$(adb -s "$emulator_serial" shell getconf PAGE_SIZE | tr -d '\r')"
           echo "Android emulator API=$api_level page_size=$page_size"
