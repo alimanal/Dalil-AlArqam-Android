@@ -1183,7 +1183,7 @@ fun DaleelRootApp(
                                         style = HazeStyle(
                                             backgroundColor = Color.Transparent,
                                             tints = listOf(
-                                                HazeTint.Color(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f))
+                                                HazeTint(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f))
                                             ),
                                             blurRadius = 28.dp,
                                             noiseFactor = 0.05f
