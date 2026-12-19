@@ -33,10 +33,10 @@ jobs:
           ./gradlew --version
 
       - name: Build debug APK from source
-        run: ./gradlew assembleDebug --stacktrace
+        run: ./gradlew assembleDebug --stacktrace --warning-mode all
 
       - name: Run unit tests
-        run: ./gradlew testDebugUnitTest --stacktrace
+        run: ./gradlew testDebugUnitTest --stacktrace --warning-mode all
 
       - name: Upload APK
         if: always()

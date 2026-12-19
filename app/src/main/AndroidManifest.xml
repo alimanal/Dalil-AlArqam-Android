@@ -9,9 +9,7 @@
         </intent>
     </queries>
 
-    <!-- Offline-only privacy guarantee: remove network permissions contributed by transitive libraries. -->
-    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
+    <!-- CI fails closed if either network permission appears in the packaged APK. -->
     <!-- Optional permissions requested only with explicit user explanation: -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -57,9 +55,6 @@
             android:name="androidx.startup.InitializationProvider"
             android:authorities="${applicationId}.androidx-startup"
             android:exported="false">
-            <meta-data
-                android:name="androidx.work.WorkManagerInitializer"
-                tools:node="remove" />
         </provider>
 
         <service
