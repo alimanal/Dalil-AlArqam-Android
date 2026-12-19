@@ -5,15 +5,15 @@
         <ignore path="../gradle/libs.versions.toml" />
     </issue>
     <issue id="GradleDependency" severity="ignore">
-        <ignore path="gradle/libs.versions.toml" />
+        <ignore path="../gradle/libs.versions.toml" />
         <ignore path="build.gradle.kts" />
     </issue>
     <issue id="NewerVersionAvailable" severity="ignore">
-        <ignore path="gradle/libs.versions.toml" />
-        <ignore path="app/build.gradle.kts" />
+        <ignore path="../gradle/libs.versions.toml" />
+        <ignore path="build.gradle.kts" />
     </issue>
     <issue id="OldTargetApi" severity="ignore">
-        <ignore path="app/build.gradle.kts" />
+        <ignore path="build.gradle.kts" />
     </issue>
 
     <!-- Pre-26 raster fallbacks remain required; API 26+ uses the adaptive monochrome launcher resources. -->
