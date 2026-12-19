@@ -830,74 +830,74 @@ jobs:
           # PackageManager and ActivityManager. Never install APKs until both services respond.
           # [مُعدل] Boot completion can precede several system_server services.
           # Wait for package, activity, input and window services before touching the UI or installing.
-          services_ready=false
-          for attempt in $(seq 1 180); do
-            package_service="$(adb -s "$emulator_serial" shell service check package 2>/dev/null | tr -d '\r' || true)"
-            activity_service="$(adb -s "$emulator_serial" shell service check activity 2>/dev/null | tr -d '\r' || true)"
-            input_service="$(adb -s "$emulator_serial" shell service check input 2>/dev/null | tr -d '\r' || true)"
-            window_service="$(adb -s "$emulator_serial" shell service check window 2>/dev/null | tr -d '\r' || true)"
-            package_probe="$(adb -s "$emulator_serial" shell cmd package path android 2>/dev/null | tr -d '\r' || true)"
-            activity_probe="$(adb -s "$emulator_serial" shell am get-current-user 2>/dev/null | tr -d '\r' || true)"
-            if [[ "$package_service" == *"found"* && "$activity_service" == *"found"* &&
-                  "$input_service" == *"found"* && "$window_service" == *"found"* &&
-                  "$package_probe" == package:* && "$activity_probe" == "0" ]]; then
-              services_ready=true
-              break
-            fi
-            if (( attempt % 15 == 0 )); then
-              echo "Waiting for Android 17 system services (attempt $attempt/180)."
-              echo "PackageManager: $package_service; ActivityManager: $activity_service"
-              echo "InputManager: $input_service; WindowManager: $window_service"
-            fi
-            sleep 2
-          done
-          if [ "$services_ready" != true ]; then
-            echo "::error::Android 17 booted but one or more required system services are not ready."
+          # [مُعدل] Require stable package/activity/input/window behavior and an unlocked user 0.
+          # service check alone can report a binder service while its shell command is still unavailable.
+          wait_for_android17_stable_user() {
+            local stable_count=0
+            local attempt user0_state package_service activity_service package_probe activity_probe
+            local input_output window_output input_ok window_ok
+
+            for attempt in $(seq 1 180); do
+              package_service="$(adb -s "$emulator_serial" shell service check package 2>/dev/null | tr -d '\r' || true)"
+              activity_service="$(adb -s "$emulator_serial" shell service check activity 2>/dev/null | tr -d '\r' || true)"
+              package_probe="$(adb -s "$emulator_serial" shell cmd package path android 2>/dev/null | tr -d '\r' || true)"
+              activity_probe="$(adb -s "$emulator_serial" shell am get-current-user 2>/dev/null | tr -d '\r' || true)"
+              user0_state="$(adb -s "$emulator_serial" shell dumpsys user 2>/dev/null | awk '
+                /UserInfo\{0:/ { in_user_zero=1; next }
+                in_user_zero && /UserInfo\{/ { in_user_zero=0 }
+                in_user_zero && /State:/ { print $2; exit }
+              ' | tr -d '\r' | tr -d '[:space:]' || true)"
+
+              input_ok=false
+              if input_output="$(adb -s "$emulator_serial" shell input keyevent 82 2>&1)"; then
+                input_ok=true
+              fi
+              if [[ "$input_output" == *"Can't find service"* ]]; then
+                input_ok=false
+              fi
+
+              window_ok=false
+              if window_output="$(adb -s "$emulator_serial" shell wm dismiss-keyguard 2>&1)"; then
+                window_ok=true
+              fi
+              if [[ "$window_output" == *"Can't find service"* ]]; then
+                window_ok=false
+              fi
+
+              if [[ "$package_service" == *"found"* && "$activity_service" == *"found"* &&
+                    "$package_probe" == package:* && "$activity_probe" == "0" &&
+                    "$user0_state" == "RUNNING_UNLOCKED" && "$input_ok" == true && "$window_ok" == true ]]; then
+                stable_count=$((stable_count + 1))
+                if [ "$stable_count" -ge 3 ]; then
+                  echo "Android 17 user 0 and package/activity/input/window operations remained ready for three consecutive probes."
+                  return 0
+                fi
+              else
+                stable_count=0
+              fi
+
+              if (( attempt % 15 == 0 )); then
+                echo "Waiting for stable Android 17 readiness (attempt $attempt/180; stable=$stable_count/3)."
+                echo "PackageManager: $package_service; ActivityManager: $activity_service; current-user=$activity_probe"
+                echo "User 0: $user0_state; input-ok=$input_ok ($input_output); window-ok=$window_ok ($window_output)"
+              fi
+              sleep 2
+            done
+
+            echo "::error::Android 17 did not maintain stable user 0 and system-service readiness."
             adb -s "$emulator_serial" shell service list | grep -E 'package|activity|input|window' || true
-            adb -s "$emulator_serial" shell getprop | grep -E 'boot|init.svc.system_server' || true
             adb -s "$emulator_serial" shell dumpsys user || true
+            adb -s "$emulator_serial" shell getprop | grep -E 'boot|init.svc.zygote|init.svc.system_server' || true
             adb -s "$emulator_serial" logcat -d -b all -t 5000 || true
             tail -n 300 "$RUNNER_TEMP/android17-emulator.log" || true
+            return 1
+          }
+
+          if ! wait_for_android17_stable_user; then
             exit 1
           fi
-          echo "Android 17 PackageManager, ActivityManager, InputManager and WindowManager are ready."
 
-          # [مُعدل] Android 17 does not expose "cmd user is-user-unlocked" on this image.
-          # Read the state from the explicit UserInfo{0:...} block instead of matching another profile.
-          user_unlocked=false
-          for attempt in $(seq 1 180); do
-            user0_state="$(adb -s "$emulator_serial" shell dumpsys user 2>/dev/null | awk '
-              /UserInfo\{0:/ { in_user_zero=1; next }
-              in_user_zero && /UserInfo\{/ { in_user_zero=0 }
-              in_user_zero && /State:/ { print $2; exit }
-            ' | tr -d '\r' | tr -d '[:space:]' || true)"
-            input_service="$(adb -s "$emulator_serial" shell service check input 2>/dev/null | tr -d '\r' || true)"
-            window_service="$(adb -s "$emulator_serial" shell service check window 2>/dev/null | tr -d '\r' || true)"
-            if [ "$user0_state" = "RUNNING_UNLOCKED" ] &&
-               [[ "$input_service" == *"found"* && "$window_service" == *"found"* ]]; then
-              user_unlocked=true
-              break
-            fi
-            if [[ "$input_service" == *"found"* && "$window_service" == *"found"* ]]; then
-              adb -s "$emulator_serial" shell input keyevent 82 || true
-              adb -s "$emulator_serial" shell wm dismiss-keyguard || true
-            fi
-            if (( attempt % 15 == 0 )); then
-              echo "Waiting for Android 17 user 0 unlock (attempt $attempt/180): state=$user0_state"
-            fi
-            sleep 2
-          done
-          if [ "$user_unlocked" != true ]; then
-            echo "::error::Android 17 user 0 did not reach RUNNING_UNLOCKED."
-            adb -s "$emulator_serial" shell service list | grep -E 'input|window' || true
-            adb -s "$emulator_serial" shell dumpsys user || true
-            adb -s "$emulator_serial" logcat -d -b all -t 5000 || true
-            tail -n 300 "$RUNNER_TEMP/android17-emulator.log" || true
-            exit 1
-          fi
-          echo "Android 17 user 0 is RUNNING_UNLOCKED."
-
-          # [مُعدل] Use non-streaming install and retry transient PackageManager/ADB pipe failures.
+          # [مُعدل] Retry installation only after system_server and user 0 recover to stable readiness.
           apk="app/build/outputs/apk/debug/app-debug.apk"
           test -s "$apk"
           install_succeeded=false
@@ -906,14 +906,14 @@ jobs:
               install_succeeded=true
               break
             fi
-            echo "::warning::APK installation failed (attempt $attempt/3); checking PackageManager before retry."
-            adb -s "$emulator_serial" shell service check package || true
-            adb -s "$emulator_serial" shell cmd package path android || true
-            adb -s "$emulator_serial" logcat -d -b all -t 1200 | tail -n 120 || true
-            sleep 10
+            echo "::warning::APK installation failed (attempt $attempt/3); waiting for Android 17 system services to recover."
+            if ! wait_for_android17_stable_user; then
+              echo "::error::Android 17 services did not recover after the failed APK installation."
+              break
+            fi
           done
           if [ "$install_succeeded" != true ]; then
-            echo "::error::Android 17 could not install the debug APK after three attempts."
+            echo "::error::Android 17 could not install the debug APK after three stable-readiness attempts."
             adb -s "$emulator_serial" shell service check package || true
             adb -s "$emulator_serial" shell dumpsys package || true
             adb -s "$emulator_serial" shell dumpsys user || true
