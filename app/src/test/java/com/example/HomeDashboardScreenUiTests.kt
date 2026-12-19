@@ -187,7 +187,7 @@ class HomeDashboardScreenUiTests {
         composeRule.onNodeWithText("إعداد كاشف المتصل").assertIsDisplayed()
     }
 
-    @Test
+    @Test(timeout = 45_000)
     fun dashboardExpandsAdditionalDatabaseMetricsOnDemand() {
         composeRule.setContent {
             DaleelTheme {
@@ -207,19 +207,21 @@ class HomeDashboardScreenUiTests {
         }
 
         composeRule.onAllNodesWithText("أرقام بأكثر من اسم").assertCountEquals(0)
-        composeRule.onNodeWithTag("home_dashboard_list")
-            .performScrollToNode(hasText("كل الإحصائيات"))
-        composeRule.onNodeWithText("كل الإحصائيات").performClick()
-        composeRule.onNodeWithTag("home_dashboard_list")
-            .performScrollToNode(hasText("أرقام بأكثر من اسم"))
+
+        // [مُعدل] Scroll by stable lazy-grid item indices; text-based scroll-to-node
+        // entered Robolectric's Espresso idle loop indefinitely on this animated grid.
+        val dashboard = composeRule.onNodeWithTag("home_dashboard_list")
+        dashboard.performScrollToIndex(2)
+        composeRule.onNodeWithTag("home_dashboard_toggle_stats").performClick()
+
+        dashboard.performScrollToIndex(9)
         composeRule.onNodeWithText("أرقام بأكثر من اسم").assertIsDisplayed()
-        composeRule.onNodeWithTag("home_dashboard_list")
-            .performScrollToNode(hasText("أسماء بأكثر من رقم"))
+        dashboard.performScrollToIndex(10)
         composeRule.onNodeWithText("أسماء بأكثر من رقم").assertIsDisplayed()
-        composeRule.onNodeWithTag("home_dashboard_list")
-            .performScrollToNode(hasText("عرض أقل"))
-        composeRule.onNodeWithText("عرض أقل").performClick()
-        composeRule.onNodeWithText("أرقام بأكثر من اسم").assertIsNotDisplayed()
+
+        dashboard.performScrollToIndex(2)
+        composeRule.onNodeWithTag("home_dashboard_toggle_stats").performClick()
+        composeRule.onAllNodesWithText("أرقام بأكثر من اسم").assertCountEquals(0)
     }
 
     @Test
