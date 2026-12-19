@@ -1,6 +1,8 @@
 package com.example.caller
 
 import androidx.compose.ui.graphics.toArgb
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isGone
 import android.content.Context
 import android.graphics.Color
@@ -75,8 +77,8 @@ object CallerOverlayManager {
             val density = appCtx.resources.displayMetrics.density
             fun dp(value: Int): Int = (value * density).toInt()
 
-            // WindowMetrics exposes supported system-bar insets on Android 11+.
-            // Older releases keep a small fixed top margin instead of reading hidden framework resources.
+            // Use public window insets on every supported Android release.
+            // WindowMetrics is available on Android 11+; ViewCompat delivers root insets on older releases.
             val statusBarInset = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 wm.currentWindowMetrics.windowInsets
                     .getInsets(WindowInsets.Type.statusBars()).top
@@ -337,6 +339,18 @@ object CallerOverlayManager {
 
             runCatching {
                 wm.addView(container, params)
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                    ViewCompat.setOnApplyWindowInsetsListener(container) { view, insets ->
+                        val topInset = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
+                        val targetY = topInset + dp(16)
+                        if (params.y != targetY) {
+                            params.y = targetY
+                            runCatching { wm.updateViewLayout(view, params) }
+                        }
+                        insets
+                    }
+                    ViewCompat.requestApplyInsets(container)
+                }
                 currentViewRef = WeakReference(container)
             }.onFailure { error ->
                 Log.e(TAG, "Unable to add caller overlay window", error)
