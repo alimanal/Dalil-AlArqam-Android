@@ -515,7 +515,7 @@ jobs:
           export PATH="$ANDROID_HOME/emulator:$PATH"
           echo "no" | avdmanager create avd --force --name "$avd_name" --package "$system_image" --device "pixel_2" --path "$ANDROID_AVD_HOME/$avd_name.avd"
           test -s "$ANDROID_AVD_HOME/$avd_name.ini"
-          # [مُضاف] The API 37 image's default userdata partition is too small for this APK + test APK.
+          # [مُضاف] The API 36 image's default userdata partition is too small for this APK + test APK.
           # Reserve 8 GB for /data so package installation is tested, not blocked by AVD storage.
           avd_config="$ANDROID_AVD_HOME/$avd_name.avd/config.ini"
           test -s "$avd_config"
@@ -771,9 +771,9 @@ jobs:
           grep -Fxq "$avd_name" "$RUNNER_TEMP/android15-avd-list.log"
 
           accel_mode="${{ steps.enable-kvm.outputs.accel_mode }}"
-          # [مُعدل] The Android 15 PS16K image crashes SurfaceFlinger with the legacy indirect renderer (mapper.ranchu ReadColorBufferDma assertion).
-          # Use the emulator-selected software backend; the forced SwiftShader path still crashes
-          # SurfaceFlinger in mapper.ranchu on the Android 15 PS16K image (RegionSamplingThread).
+          # [مُعدل] Avoid the Android 17 guest mapper regression: SurfaceFlinger repeatedly aborts in RegionSamplingThread
+          # on the API 37 PS16K image, including after changing GPU modes. Keep the Android 15 16 KB image
+          # and use the same software SwiftShader mode as the separate API 36 emulator.
           "$emulator_bin" -avd "$avd_name" -accel "$accel_mode" \
             -no-window -no-audio -no-boot-anim -camera-back none \
             -no-snapshot -wipe-data -memory 4096 -cores 4 \
