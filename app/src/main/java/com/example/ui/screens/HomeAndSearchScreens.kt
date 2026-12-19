@@ -1075,10 +1075,10 @@ fun SearchScreen(
             } else {
                     var nextResultNumber = 1
                     if (filteredInternalResults.isNotEmpty()) {
-                        item { DaleelSectionHeader(title = "نتائج الدليل الداخلي المضغوط") }
+                        item(span = { GridItemSpan(maxLineSpan) }) { DaleelSectionHeader(title = "نتائج الدليل الداخلي المضغوط") }
                         val resultStartNumber = nextResultNumber
                         nextResultNumber += filteredInternalResults.size
-                        itemsIndexed(filteredInternalResults, key = { index, hit -> "internal|$index|${hit.phoneKey}|${hit.rawName}" }) { index, hit ->
+                        itemsIndexed(filteredInternalResults, key = { index, hit -> "internal|$index|${hit.phoneKey}|${hit.rawName}" }, span = { _, _ -> GridItemSpan(maxLineSpan) }) { index, hit ->
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)) {
                                 Text("${resultStartNumber + index}.", style = MaterialTheme.typography.labelLarge,
@@ -1112,10 +1112,10 @@ fun SearchScreen(
                         }
                     }
                     if (filteredExternalNameResults.isNotEmpty()) {
-                        item { DaleelSectionHeader(title = "نتائج الأسماء من قواعد SQLite الخارجية") }
+                        item(span = { GridItemSpan(maxLineSpan) }) { DaleelSectionHeader(title = "نتائج الأسماء من قواعد SQLite الخارجية") }
                         val resultStartNumber = nextResultNumber
                         nextResultNumber += filteredExternalNameResults.size
-                        itemsIndexed(filteredExternalNameResults, key = { index, match -> "name|$index|${match.sourceName}|${match.phone}|${match.name}" }) { index, match ->
+                        itemsIndexed(filteredExternalNameResults, key = { index, match -> "name|$index|${match.sourceName}|${match.phone}|${match.name}" }, span = { _, _ -> GridItemSpan(maxLineSpan) }) { index, match ->
                             val normalized = PhoneNormalizer.normalize(match.phone)
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)) {
@@ -1146,10 +1146,10 @@ fun SearchScreen(
                         }
                     }
                     if (filteredExternalPhoneResults.isNotEmpty()) {
-                        item { DaleelSectionHeader(title = "نتائج من قواعد SQLite الخارجية") }
+                        item(span = { GridItemSpan(maxLineSpan) }) { DaleelSectionHeader(title = "نتائج من قواعد SQLite الخارجية") }
                         val resultStartNumber = nextResultNumber
                         nextResultNumber += filteredExternalPhoneResults.size
-                        itemsIndexed(filteredExternalPhoneResults, key = { index, match -> "phone|$index|${match.sourceName}|${match.phone}|${match.name}" }) { index, match ->
+                        itemsIndexed(filteredExternalPhoneResults, key = { index, match -> "phone|$index|${match.sourceName}|${match.phone}|${match.name}" }, span = { _, _ -> GridItemSpan(maxLineSpan) }) { index, match ->
                             val normalized = PhoneNormalizer.normalize(match.phone)
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)) {
@@ -1182,7 +1182,7 @@ fun SearchScreen(
                     if (groupedMode) {
                         val resultStartNumber = nextResultNumber
                         nextResultNumber += filteredGroupedResults.size
-                        itemsIndexed(filteredGroupedResults, key = { index, group -> "${index}:${group.normalizedPhone}" }) { index, group ->
+                        itemsIndexed(filteredGroupedResults, key = { index, group -> "${index}:${group.normalizedPhone}" }, span = { _, _ -> GridItemSpan(maxLineSpan) }) { index, group ->
                             DaleelCard(modifier = Modifier.fillMaxWidth(), onClick = {
                                 quickActionTarget = SearchQuickAction(
                                     group.primaryName.ifBlank { "بدون اسم" },
@@ -1217,7 +1217,7 @@ fun SearchScreen(
                         }
                     } else {
                         val resultStartNumber = nextResultNumber
-                        itemsIndexed(filteredIndividualResults, key = { index, item -> "${index}:${item.details.entry.id}" }) { index, item ->
+                        itemsIndexed(filteredIndividualResults, key = { index, item -> "${index}:${item.details.entry.id}" }, span = { _, _ -> GridItemSpan(maxLineSpan) }) { index, item ->
                             val e = item.details.entry
                             DaleelCard(
                                 modifier = Modifier.fillMaxWidth(),
