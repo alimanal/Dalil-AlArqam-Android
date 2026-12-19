@@ -792,6 +792,35 @@ jobs:
             exit 1
           fi
 
+          # [مُضاف] sys.boot_completed can become 1 before system_server publishes
+          # PackageManager and ActivityManager. Never install APKs until both services respond.
+          services_ready=false
+          for attempt in $(seq 1 90); do
+            package_service="$(adb -s "$emulator_serial" shell service check package 2>/dev/null | tr -d '\r' || true)"
+            activity_service="$(adb -s "$emulator_serial" shell service check activity 2>/dev/null | tr -d '\r' || true)"
+            package_probe="$(adb -s "$emulator_serial" shell cmd package path android 2>/dev/null | tr -d '\r' || true)"
+            activity_probe="$(adb -s "$emulator_serial" shell am get-current-user 2>/dev/null | tr -d '\r' || true)"
+            if [[ "$package_service" == *"found"* && "$activity_service" == *"found"* &&
+                  "$package_probe" == package:* && "$activity_probe" == "0" ]]; then
+              services_ready=true
+              break
+            fi
+            if (( attempt % 15 == 0 )); then
+              echo "Waiting for Android 17 system services (attempt $attempt/90)."
+              echo "PackageManager: $package_service; ActivityManager: $activity_service"
+            fi
+            sleep 2
+          done
+          if [ "$services_ready" != true ]; then
+            echo "::error::Android 17 reported boot complete but PackageManager/ActivityManager were not ready."
+            adb -s "$emulator_serial" shell service list | grep -E 'package|activity' || true
+            adb -s "$emulator_serial" shell getprop | grep -E 'boot|init.svc.system_server' || true
+            adb -s "$emulator_serial" logcat -d -b all -t 5000 || true
+            tail -n 300 "$RUNNER_TEMP/android17-emulator.log" || true
+            exit 1
+          fi
+          echo "Android 17 PackageManager and ActivityManager are ready."
+
           # [مُضاف] Android may report boot complete while credential-encrypted storage
           # is still locked. Dismiss the emulator keyguard before starting instrumentation.
           adb -s "$emulator_serial" shell input keyevent 82 || true
