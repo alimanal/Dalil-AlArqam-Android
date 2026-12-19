@@ -973,6 +973,11 @@ fun SearchScreen(
                         YemenOperatorLogo(detectedNetwork.operator)
                         Column(verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)) {
                             Text("تم التعرف على شركة الاتصالات", fontWeight = FontWeight.Bold)
+                            Text(
+                                detectedNetwork.operator.arabicName,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
                             Text(when (detectedNetwork.lineType) {
                                 YemenLineType.MOBILE -> "محمول • ${operatorEvidenceLabel(detectedNetwork.evidence)}"
                                 YemenLineType.FIXED_LANDLINE -> "هاتف ثابت • ${operatorEvidenceLabel(detectedNetwork.evidence)}"
