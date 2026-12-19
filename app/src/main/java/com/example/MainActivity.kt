@@ -6,6 +6,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.core.graphics.drawable.toDrawable
 import android.app.Activity
 import android.content.Context
+import android.net.Uri
 import android.content.ContextWrapper
 
 import android.os.Bundle
