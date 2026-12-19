@@ -52,8 +52,8 @@ import com.example.ui.theme.DaleelSpacing
 @Composable
 fun DaleelSectionHeader(
     title: String,
-    subtitle: String? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    subtitle: String? = null
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
