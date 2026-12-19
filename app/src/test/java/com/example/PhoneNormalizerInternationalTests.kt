@@ -68,6 +68,31 @@ class PhoneNormalizerInternationalTests {
     }
 
     @Test
+    fun normalizesEveryYemeniMobileAllocationInNationalAndInternationalForms() {
+        val examples = listOf(
+            "0707123456" to "+967707123456",
+            "0711234567" to "+967711234567",
+            "0721234567" to "+967721234567",
+            "0731234567" to "+967731234567",
+            "0771234567" to "+967771234567",
+            "0781234567" to "+967781234567",
+            "+967707123456" to "+967707123456",
+            "+967781234567" to "+967781234567",
+            "00967711234567" to "+967711234567"
+        )
+
+        examples.forEach { (rawNumber, expectedE164) ->
+            val normalized = PhoneNormalizer.normalize(rawNumber, "YE")
+            assertTrue("Expected Yemeni mobile to be valid: $rawNumber", normalized.isValid)
+            assertEquals("Wrong E.164 result for $rawNumber", expectedE164, normalized.normalizedPhone)
+            assertEquals("YE", normalized.countryCode)
+            assertTrue("Expected Yemeni classification for $rawNumber", normalized.isYemeni)
+            assertFalse("Yemeni number must not be classified as international: $rawNumber", normalized.isInternational)
+            assertEquals("اليمن", normalized.countryName)
+        }
+    }
+
+    @Test
     fun malformedForeignLikeValueRemainsInvalidInsteadOfGuessingCountry() {
         val normalized = PhoneNormalizer.normalize("123456", "YE")
 

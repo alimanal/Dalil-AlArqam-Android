@@ -1,17 +1,30 @@
 package com.example.ui.screens
 
+import androidx.compose.ui.graphics.toArgb
+
+import com.example.ui.components.rememberKeyboardDismissActions
+
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Block
@@ -21,10 +34,20 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DateRangePicker
+import androidx.compose.material3.rememberDateRangePickerState
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import com.example.ui.components.DaleelCardBorder
+import com.example.ui.theme.DaleelShapes
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -46,6 +69,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -66,6 +90,9 @@ import com.example.data.db.model.MultiPhoneNameSummary
 import com.example.domain.normalization.PhoneValidationStatus
 import com.example.ui.components.ArabicFormatters
 import com.example.ui.components.DaleelSectionHeader
+import java.util.Calendar
+import java.util.TimeZone
+import com.example.ui.components.DaleelLazyGridScrollbar
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.EntryEditorDialog
 
@@ -97,27 +124,16 @@ fun ManageDatabaseScreen(
         "أسماء بأكثر من رقم (${namesMultiPhones.size})"
     )
 
-    Scaffold(
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = { showAddDialog = true },
-                modifier = Modifier.testTag("add_manual_entry_fab")
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = "إضافة سجل جديد")
+    Column(modifier = Modifier.fillMaxSize().testTag("manage_database_screen")) {
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DaleelSectionHeader(title = "إدارة سجلات الدليل",
+                subtitle = "راجع السجلات والتكرارات والعلاقات بين الأسماء والأرقام",
+                modifier = Modifier.weight(1f))
+            Button(onClick = { showAddDialog = true }, modifier = Modifier.testTag("add_manual_entry_fab")) {
+                Text("＋ إضافة سجل")
             }
         }
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("manage_database_screen")
-                .padding(padding)
-        ) {
-            DaleelSectionHeader(
-                title = "إدارة سجلات الدليل",
-                subtitle = "راجع السجلات والتكرارات والعلاقات بين الأسماء والأرقام",
-                modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)
-            )
             ScrollableTabRow(selectedTabIndex = selectedTab, modifier = Modifier.testTag("manage_database_tabs")) {
                 tabs.forEachIndexed { idx, title ->
                     Tab(
@@ -128,15 +144,20 @@ fun ManageDatabaseScreen(
                 }
             }
 
-            LazyColumn(
+            val manageGridState = rememberLazyGridState()
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+            LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = 280.dp),
+                state = manageGridState,
                 modifier = Modifier.fillMaxSize().testTag("manage_database_list"),
-                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                contentPadding = PaddingValues(start = 18.dp, top = 14.dp, end = 18.dp, bottom = 104.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 when (selectedTab) {
                     0 -> {
                         if (allEntries.isEmpty() && compactEntries.isEmpty()) {
-                            item {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
                                 EmptyStateCard(
                                     icon = Icons.Filled.Storage,
                                     title = "لا توجد سجلات بعد",
@@ -159,7 +180,7 @@ fun ManageDatabaseScreen(
 
                     1 -> {
                         if (nameOnlyEntries.isEmpty() && compactNameOnlyEntries.isEmpty()) {
-                            item {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
                                 EmptyStateCard(
                                     icon = Icons.Filled.Storage,
                                     title = "لا توجد سجلات بدون أرقام",
@@ -182,7 +203,7 @@ fun ManageDatabaseScreen(
 
                     2 -> {
                         if (duplicates.isEmpty()) {
-                            item {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
                                 EmptyStateCard(
                                     icon = Icons.Filled.Storage,
                                     title = "لا توجد سجلات مكررة",
@@ -192,10 +213,10 @@ fun ManageDatabaseScreen(
                         } else {
                             items(duplicates) { dup ->
                                 Card(
-                                    shape = MaterialTheme.shapes.large,
-                                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                                ) {
+        shape = DaleelShapes.large,
+        border = DaleelCardBorder(),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -215,7 +236,7 @@ fun ManageDatabaseScreen(
 
                     3 -> {
                         if (phonesMultiNames.isEmpty()) {
-                            item {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
                                 EmptyStateCard(
                                     icon = Icons.Filled.Storage,
                                     title = "لا توجد أرقام مرتبطة بأكثر من اسم",
@@ -225,11 +246,12 @@ fun ManageDatabaseScreen(
                         } else {
                             items(phonesMultiNames, key = { it.normalizedPhone }) { item ->
                                 Card(
-                                    onClick = { onInspectPhone(item.normalizedPhone, "") },
-                                    shape = MaterialTheme.shapes.large,
+        shape = DaleelShapes.large,
+        border = DaleelCardBorder(),
+        onClick = { onInspectPhone(item.normalizedPhone, "") },
+                                    
                                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                                ) {
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -247,7 +269,7 @@ fun ManageDatabaseScreen(
 
                     4 -> {
                         if (namesMultiPhones.isEmpty()) {
-                            item {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
                                 EmptyStateCard(
                                     icon = Icons.Filled.Storage,
                                     title = "لا توجد أسماء مرتبطة بأكثر من رقم",
@@ -256,7 +278,10 @@ fun ManageDatabaseScreen(
                             }
                         } else {
                             items(namesMultiPhones, key = { it.normalizedName }) { item ->
-                                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                                Card(
+        shape = DaleelShapes.large,
+        border = DaleelCardBorder(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -273,7 +298,11 @@ fun ManageDatabaseScreen(
                     }
                 }
             }
-        }
+            DaleelLazyGridScrollbar(
+                gridState = manageGridState,
+                modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 1.dp)
+            )
+            }
     }
 
     if (showAddDialog) {
@@ -313,11 +342,12 @@ private fun CompactEntryManageCard(
     onInspectPhone: (String, String) -> Unit
 ) {
     Card(
+        shape = DaleelShapes.large,
+        border = DaleelCardBorder(),
         onClick = { item.normalizedPhone.takeIf(String::isNotBlank)?.let { onInspectPhone(it, "") } },
         enabled = item.normalizedPhone.isNotBlank(),
         modifier = Modifier.testTag("compact_directory_entry_${item.id}"),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-    ) {
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp)
@@ -364,7 +394,10 @@ private fun EntryManageCard(
     onDelete: () -> Unit
 ) {
     val e = item.entry
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+    Card(
+        shape = DaleelShapes.large,
+        border = DaleelCardBorder(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -400,6 +433,7 @@ private fun EntryManageCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ManageSourcesScreen(
     sources: List<ImportSourceEntity>,
@@ -412,31 +446,70 @@ fun ManageSourcesScreen(
     onUnlockExternalSource: (Long, String, (String?) -> Unit) -> Unit = { _, _, _ -> },
     isOwner: Boolean = true
 ) {
-    val visibleImportedSources = if (isOwner) sources else emptyList()
+    var showSourcesDateRangePicker by remember { mutableStateOf(false) }
+    var sourceStartDateMillis by rememberSaveable { mutableStateOf<Long?>(null) }
+    var sourceEndDateMillis by rememberSaveable { mutableStateOf<Long?>(null) }
+    val visibleImportedSources = (if (isOwner) sources else emptyList()).filter { source ->
+        val start = sourceStartDateMillis?.let { sourcesPickerDayBoundary(it, false) }
+        val end = (sourceEndDateMillis ?: sourceStartDateMillis)?.let { sourcesPickerDayBoundary(it, true) }
+        (start == null || source.importedAt >= start) && (end == null || source.importedAt <= end)
+    }
+    val visibleExternalSqliteSources = externalSqliteSources.filter { source ->
+        val start = sourceStartDateMillis?.let { sourcesPickerDayBoundary(it, false) }
+        val end = (sourceEndDateMillis ?: sourceStartDateMillis)?.let { sourcesPickerDayBoundary(it, true) }
+        (start == null || source.createdAt >= start) && (end == null || source.createdAt <= end)
+    }
     var inspectedSourceId by remember { mutableStateOf<Long?>(null) }
     var unlockSource by remember { mutableStateOf<ExternalSqliteSourceEntity?>(null) }
     var unlockPassword by remember { mutableStateOf("") }
     var unlockError by remember { mutableStateOf<String?>(null) }
+    val hapticFeedback = androidx.compose.ui.platform.LocalHapticFeedback.current
 
-    LazyColumn(
+    val sourcesGridState = rememberLazyGridState()
+    Box(Modifier.fillMaxSize()) {
+    LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = 280.dp),
+        state = sourcesGridState,
         modifier = Modifier.fillMaxSize().testTag("manage_sources_screen"),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(start = 18.dp, top = 16.dp, end = 18.dp, bottom = 120.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        if (externalSqliteSources.isNotEmpty()) {
-            item {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AssistChip(
+                    onClick = { showSourcesDateRangePicker = true },
+                    label = { Text("تصفية بالتاريخ") },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    modifier = Modifier.testTag("manage_sources_date_filter")
+                )
+                if (sourceStartDateMillis != null || sourceEndDateMillis != null) {
+                    TextButton(
+                        onClick = { sourceStartDateMillis = null; sourceEndDateMillis = null },
+                        modifier = Modifier.testTag("manage_sources_date_clear")
+                    ) { Text("مسح التصفية") }
+                }
+            }
+        }
+        if (visibleExternalSqliteSources.isNotEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
                 DaleelSectionHeader(
                     title = "قواعد SQLite الخارجية",
                     subtitle = "حالة الاتصال والفهارس والإحصاءات ومهام المعالجة"
                 )
             }
-            items(externalSqliteSources, key = { "external-${it.id}" }) { source ->
+            items(visibleExternalSqliteSources, key = { "external-${it.id}" }) { source ->
                 Card(
-                    modifier = Modifier.testTag("external_source_card_${source.id}"),
-                    shape = MaterialTheme.shapes.extraLarge,
+        shape = DaleelShapes.large,
+        border = DaleelCardBorder(),
+        modifier = Modifier.testTag("external_source_card_${source.id}"),
+                    
                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
@@ -540,8 +613,8 @@ fun ManageSourcesScreen(
                 }
             }
         }
-        if (visibleImportedSources.isEmpty() && externalSqliteSources.isEmpty()) {
-            item {
+        if (visibleImportedSources.isEmpty() && visibleExternalSqliteSources.isEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
                 EmptyStateCard(
                     icon = Icons.Filled.FolderOpen,
                     title = if (isOwner) "لا توجد ملفات أو قواعد مستوردة" else "لا توجد قواعد SQLite مرتبطة",
@@ -554,7 +627,7 @@ fun ManageSourcesScreen(
             }
         } else {
             if (visibleImportedSources.isNotEmpty()) {
-                item {
+                item(span = { GridItemSpan(maxLineSpan) }) {
                     DaleelSectionHeader(
                         title = "ملفات الاستيراد",
                         subtitle = "ملفات Excel وCSV وVCF ومعلومات السجلات ومصادرها"
@@ -563,11 +636,12 @@ fun ManageSourcesScreen(
             }
             items(visibleImportedSources, key = { it.id }) { src ->
                 Card(
-                    modifier = Modifier.testTag("import_source_card_${src.id}"),
-                    shape = MaterialTheme.shapes.extraLarge,
+        shape = DaleelShapes.large,
+        border = DaleelCardBorder(),
+        modifier = Modifier.testTag("import_source_card_${src.id}"),
+                    
                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -629,25 +703,51 @@ fun ManageSourcesScreen(
             }
         }
     }
-    if (unlockSource != null) {
-        AlertDialog(
-            onDismissRequest = { unlockSource = null },
-            title = { Text("فتح قاعدة SQLite المشفرة") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(unlockSource?.displayName.orEmpty())
-                    OutlinedTextField(value = unlockPassword, onValueChange = { unlockPassword = it; unlockError = null }, label = { Text("كلمة مرور قاعدة البيانات") }, singleLine = true)
-                    unlockError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val selected = unlockSource ?: return@TextButton
-                    onUnlockExternalSource(selected.id, unlockPassword) { error -> unlockError = error; if (error == null) unlockSource = null }
-                }) { Text("فتح") }
-            },
-            dismissButton = { TextButton(onClick = { unlockSource = null }) { Text("إلغاء") } }
+    DaleelLazyGridScrollbar(
+        gridState = sourcesGridState,
+        modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 1.dp)
+    )
+    }
+
+    if (showSourcesDateRangePicker) {
+        SourcesDateRangePickerDialog(
+            initialStartDateMillis = sourceStartDateMillis,
+            initialEndDateMillis = sourceEndDateMillis,
+            onDismiss = { showSourcesDateRangePicker = false },
+            onConfirm = { startDate, endDate ->
+                sourceStartDateMillis = startDate
+                sourceEndDateMillis = endDate
+                showSourcesDateRangePicker = false
+            }
         )
+    }
+    if (unlockSource != null) {
+        ModalBottomSheet(
+            onDismissRequest = { unlockSource = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            dragHandle = { BottomSheetDefaults.DragHandle() }
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().imePadding().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("فتح قاعدة SQLite المشفرة", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(unlockSource?.displayName.orEmpty(), style = MaterialTheme.typography.bodyMedium)
+                OutlinedTextField(shape = DaleelShapes.large, value = unlockPassword, onValueChange = { unlockPassword = it; unlockError = null }, label = { Text("كلمة مرور قاعدة البيانات") }, singleLine = true, isError = unlockError != null, modifier = Modifier.fillMaxWidth(),
+                    keyboardActions = rememberKeyboardDismissActions(),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
+)
+                unlockError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TextButton(onClick = { unlockSource = null }, modifier = Modifier.weight(1f)) { Text("إلغاء") }
+                    Button(onClick = {
+                        val selected = unlockSource ?: return@Button
+                        onUnlockExternalSource(selected.id, unlockPassword) { error ->
+                            unlockError = error
+                            if (error == null) unlockSource = null else hapticFeedback.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                        }
+                    }, modifier = Modifier.weight(1f)) { Text("فتح") }
+                }
+            }
+        }
     }
 }
 
@@ -659,13 +759,18 @@ fun InvalidNumbersScreen(    invalidEntries: List<DirectoryEntryWithDetails>,
 ) {
     var editing by remember { mutableStateOf<DirectoryEntryEntity?>(null) }
 
-    LazyColumn(
+    val invalidGridState = rememberLazyGridState()
+    Box(Modifier.fillMaxSize()) {
+    LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = 280.dp),
+        state = invalidGridState,
         modifier = Modifier.fillMaxSize().testTag("invalid_numbers_screen"),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(start = 18.dp, top = 16.dp, end = 18.dp, bottom = 104.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         if (invalidEntries.isEmpty()) {
-            item {
+            item(span = { GridItemSpan(maxLineSpan) }) {
                 EmptyStateCard(
                     icon = Icons.Filled.ErrorOutline,
                     title = "لا توجد أرقام غير صالحة أو غامضة",
@@ -677,7 +782,10 @@ fun InvalidNumbersScreen(    invalidEntries: List<DirectoryEntryWithDetails>,
                 val e = item.entry
                 val reasonLabel = runCatching { PhoneValidationStatus.valueOf(e.phoneValidationReason).arabicLabel }
                     .getOrDefault(e.phoneValidationReason)
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Card(
+        shape = DaleelShapes.large,
+        border = DaleelCardBorder(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -703,6 +811,11 @@ fun InvalidNumbersScreen(    invalidEntries: List<DirectoryEntryWithDetails>,
             }
         }
     }
+    DaleelLazyGridScrollbar(
+        gridState = invalidGridState,
+        modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 1.dp)
+    )
+    }
 
     editing?.let { entry ->
         EntryEditorDialog(
@@ -720,6 +833,7 @@ fun InvalidNumbersScreen(    invalidEntries: List<DirectoryEntryWithDetails>,
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExceptionsScreen(
     exceptions: List<ExceptionNumberEntity>,
@@ -730,21 +844,23 @@ fun ExceptionsScreen(
 
     Scaffold(
         floatingActionButton = {
-            FloatingActionButton(onClick = { showAdd = true }, modifier = Modifier.testTag("add_exception_fab")) {
+            FloatingActionButton(onClick = { showAdd = true }, modifier = Modifier.padding(bottom = 88.dp).testTag("add_exception_fab")) {
                 Icon(Icons.Filled.Add, contentDescription = "إضافة استثناء")
             }
         }
     ) { padding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .testTag("exceptions_screen"),
-            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        val exceptionsGridState = rememberLazyGridState()
+        Box(Modifier.fillMaxSize().padding(padding)) {
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = 280.dp),
+            state = exceptionsGridState,
+            modifier = Modifier.fillMaxSize().testTag("exceptions_screen"),
+            contentPadding = PaddingValues(start = 18.dp, top = 16.dp, end = 18.dp, bottom = 104.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             if (exceptions.isEmpty()) {
-                item {
+                item(span = { GridItemSpan(maxLineSpan) }) {
                     EmptyStateCard(
                         icon = Icons.Filled.Block,
                         title = "قائمة الاستثناءات فارغة",
@@ -753,7 +869,10 @@ fun ExceptionsScreen(
                 }
             } else {
                 items(exceptions, key = { it.id }) { ex ->
-                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Card(
+        shape = DaleelShapes.large,
+        border = DaleelCardBorder(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -778,54 +897,43 @@ fun ExceptionsScreen(
                 }
             }
         }
+        DaleelLazyGridScrollbar(
+            gridState = exceptionsGridState,
+            modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 1.dp)
+        )
+        }
     }
 
     if (showAdd) {
         var phone by remember { mutableStateOf("") }
         var label by remember { mutableStateOf("") }
         var suppress by remember { mutableStateOf(true) }
-        AlertDialog(
+        ModalBottomSheet(
             onDismissRequest = { showAdd = false },
-            title = { Text("إضافة رقم إلى الاستثناءات") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = phone,
-                        onValueChange = { phone = it },
-                        label = { Text("رقم الهاتف") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = label,
-                        onValueChange = { label = it },
-                        label = { Text("الوصف / السبب") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = suppress, onCheckedChange = { suppress = it })
-                        Text("عدم إظهار نافذة كشف الهوية لهذا الرقم")
-                    }
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            dragHandle = { BottomSheetDefaults.DragHandle() }
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().imePadding().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("إضافة رقم إلى الاستثناءات", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                OutlinedTextField(shape = DaleelShapes.large, value = phone, onValueChange = { phone = it }, label = { Text("رقم الهاتف") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Done), singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    keyboardActions = rememberKeyboardDismissActions()
+)
+                OutlinedTextField(shape = DaleelShapes.large, value = label, onValueChange = { label = it }, label = { Text("الوصف / السبب") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    keyboardActions = rememberKeyboardDismissActions(),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
+)
+                Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(checked = suppress, onCheckedChange = { suppress = it }); Text("عدم إظهار نافذة كشف الهوية لهذا الرقم") }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TextButton(onClick = { showAdd = false }, modifier = Modifier.weight(1f)) { Text("إلغاء") }
+                    Button(enabled = phone.isNotBlank(), onClick = { showAdd = false; onAddException(phone, label, suppress) }, modifier = Modifier.weight(1f)) { Text("حفظ") }
                 }
-            },
-            confirmButton = {
-                Button(
-                    enabled = phone.isNotBlank(),
-                    onClick = {
-                        showAdd = false
-                        onAddException(phone, label, suppress)
-                    }
-                ) { Text("حفظ") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAdd = false }) { Text("إلغاء") }
             }
-        )
+        }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CategoriesScreen(
     categories: List<CategoryWithCount>,
@@ -835,27 +943,33 @@ fun CategoriesScreen(
 ) {
     var showCreate by remember { mutableStateOf(false) }
     var editingCat by remember { mutableStateOf<CategoryWithCount?>(null) }
+    val categoryPrimaryColor = MaterialTheme.colorScheme.primary
+    val defaultCategoryColorHex = remember(categoryPrimaryColor) {
+        "#%06X".format(0xFFFFFF and categoryPrimaryColor.toArgb())
+    }
 
     Scaffold(
         floatingActionButton = {
             FloatingActionButton(
                 onClick = { showCreate = true },
-                modifier = Modifier.testTag("add_category_fab")
+                modifier = Modifier.padding(bottom = 88.dp).testTag("add_category_fab")
             ) {
                 Icon(Icons.Filled.Add, contentDescription = "تصنيف جديد")
             }
         }
     ) { padding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .testTag("categories_screen"),
-            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        val categoriesGridState = rememberLazyGridState()
+        Box(Modifier.fillMaxSize().padding(padding)) {
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = 280.dp),
+            state = categoriesGridState,
+            modifier = Modifier.fillMaxSize().testTag("categories_screen"),
+            contentPadding = PaddingValues(start = 18.dp, top = 16.dp, end = 18.dp, bottom = 104.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             if (categories.isEmpty()) {
-                item {
+                item(span = { GridItemSpan(maxLineSpan) }) {
                     EmptyStateCard(
                         icon = Icons.Filled.Category,
                         title = "لا توجد تصنيفات",
@@ -864,7 +978,10 @@ fun CategoriesScreen(
                 }
             } else {
                 items(categories, key = { it.id }) { cat ->
-                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Card(
+        shape = DaleelShapes.large,
+        border = DaleelCardBorder(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -889,71 +1006,106 @@ fun CategoriesScreen(
                 }
             }
         }
+        DaleelLazyGridScrollbar(
+            gridState = categoriesGridState,
+            modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 1.dp)
+        )
+        }
     }
 
     if (showCreate) {
         var name by remember { mutableStateOf("") }
-        AlertDialog(
+        ModalBottomSheet(
             onDismissRequest = { showCreate = false },
-            title = { Text("إنشاء تصنيف جديد") },
-            text = {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("اسم التصنيف") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                Button(
-                    enabled = name.isNotBlank(),
-                    onClick = {
-                        showCreate = false
-                        onCreateCategory(name, "#0E6B5E", "label")
-                    }
-                ) { Text("إنشاء") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCreate = false }) { Text("إلغاء") }
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            dragHandle = { BottomSheetDefaults.DragHandle() }
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().imePadding().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("إنشاء تصنيف جديد", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                OutlinedTextField(shape = DaleelShapes.large, value = name, onValueChange = { name = it }, label = { Text("اسم التصنيف") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    keyboardActions = rememberKeyboardDismissActions(),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
+)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TextButton(onClick = { showCreate = false }, modifier = Modifier.weight(1f)) { Text("إلغاء") }
+                    Button(enabled = name.isNotBlank(), onClick = { showCreate = false; onCreateCategory(name, defaultCategoryColorHex, "label") }, modifier = Modifier.weight(1f)) { Text("إنشاء") }
+                }
             }
-        )
+        }
     }
 
     editingCat?.let { cat ->
         var name by remember { mutableStateOf(cat.name) }
-        AlertDialog(
+        ModalBottomSheet(
             onDismissRequest = { editingCat = null },
-            title = { Text("تعديل التصنيف") },
-            text = {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("اسم التصنيف") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                Button(
-                    enabled = name.isNotBlank(),
-                    onClick = {
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            dragHandle = { BottomSheetDefaults.DragHandle() }
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().imePadding().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("تعديل التصنيف", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                OutlinedTextField(shape = DaleelShapes.large, value = name, onValueChange = { name = it }, label = { Text("اسم التصنيف") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    keyboardActions = rememberKeyboardDismissActions(),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
+)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TextButton(onClick = { editingCat = null }, modifier = Modifier.weight(1f)) { Text("إلغاء") }
+                    Button(enabled = name.isNotBlank(), onClick = {
                         editingCat = null
-                        onUpdateCategory(
-                            CategoryEntity(
-                                id = cat.id,
-                                name = name.trim(),
-                                colorHex = cat.colorHex,
-                                iconName = cat.iconName,
-                                isDefault = cat.isDefault
-                            )
-                        )
-                    }
-                ) { Text("حفظ") }
-            },
-            dismissButton = {
-                TextButton(onClick = { editingCat = null }) { Text("إلغاء") }
+                        onUpdateCategory(CategoryEntity(id = cat.id, name = name.trim(), colorHex = cat.colorHex, iconName = cat.iconName, isDefault = cat.isDefault))
+                    }, modifier = Modifier.weight(1f)) { Text("حفظ") }
+                }
             }
-        )
+        }
     }
+}
+
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SourcesDateRangePickerDialog(
+    initialStartDateMillis: Long?,
+    initialEndDateMillis: Long?,
+    onDismiss: () -> Unit,
+    onConfirm: (Long, Long) -> Unit
+) {
+    val pickerState = rememberDateRangePickerState(
+        initialSelectedStartDateMillis = initialStartDateMillis,
+        initialSelectedEndDateMillis = initialEndDateMillis
+    )
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(enabled = pickerState.selectedStartDateMillis != null, onClick = {
+                val start = pickerState.selectedStartDateMillis ?: return@TextButton
+                onConfirm(start, pickerState.selectedEndDateMillis ?: start)
+            }) { Text("تطبيق") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } }
+    ) {
+        Column(Modifier.testTag("manage_sources_date_picker")) {
+            Text(
+                "تصفية المصادر حسب تاريخ الإضافة",
+                Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+                style = MaterialTheme.typography.titleMedium
+            )
+            DateRangePicker(state = pickerState, showModeToggle = false, modifier = Modifier.heightIn(max = 560.dp))
+        }
+    }
+}
+
+/** Converts UTC-midnight picker values into the device's local calendar-day boundaries. */
+private fun sourcesPickerDayBoundary(utcMidnightMillis: Long, endOfDay: Boolean): Long {
+    val pickedDate = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+        timeInMillis = utcMidnightMillis
+    }
+    return Calendar.getInstance().apply {
+        clear()
+        set(pickedDate.get(Calendar.YEAR), pickedDate.get(Calendar.MONTH), pickedDate.get(Calendar.DAY_OF_MONTH), 0, 0, 0)
+        if (endOfDay) {
+            add(Calendar.DAY_OF_MONTH, 1)
+            add(Calendar.MILLISECOND, -1)
+        }
+    }.timeInMillis
 }

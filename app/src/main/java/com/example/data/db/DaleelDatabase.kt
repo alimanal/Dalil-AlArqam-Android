@@ -53,7 +53,7 @@ import com.example.data.db.entity.SmsMessageEntity
         SmsArchiveFileEntity::class,
         SmsMessageEntity::class
     ],
-    version = 21,
+    version = 22,
     exportSchema = true
 )
 abstract class DaleelDatabase : RoomDatabase() {
@@ -469,6 +469,13 @@ abstract class DaleelDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_21_22 = object : Migration(21, 22) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE sms_archives ADD COLUMN collectionName TEXT")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_sms_archives_collectionName_ownerPhone ON sms_archives(collectionName, ownerPhone)")
+            }
+        }
+
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -489,7 +496,8 @@ abstract class DaleelDatabase : RoomDatabase() {
             MIGRATION_17_18,
             MIGRATION_18_19,
             MIGRATION_19_20,
-            MIGRATION_20_21
+            MIGRATION_20_21,
+            MIGRATION_21_22
         )
 
         private fun createSqliteImportStagingTables(db: SupportSQLiteDatabase) {

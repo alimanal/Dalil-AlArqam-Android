@@ -2,132 +2,80 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-/**
- * Semantic brand palette. Screen code should consume MaterialTheme.colorScheme
- * or these status tokens instead of declaring one-off color literals.
- */
+// Approved professional identity: deep teal, restrained gold, and soft neutral surfaces.
+// Semantic status colors remain separate from brand colors.
 
-// Brand / light scheme
-val DaleelPrimaryLight = Color(0xFF174A68)
-val DaleelOnPrimaryLight = Color(0xFFFFFFFF)
-val DaleelPrimaryContainerLight = Color(0xFFD7EAF4)
-val DaleelOnPrimaryContainerLight = Color(0xFF082E45)
+val DaleelV2PrimaryLight = Color(0xFF0E6B5E)
+val DaleelV2OnPrimaryLight = Color(0xFFFFFFFF)
+val DaleelV2PrimaryContainerLight = Color(0xFFDCEFEA)
+val DaleelV2OnPrimaryContainerLight = Color(0xFF143C35)
+val DaleelV2AccentLight = Color(0xFFC9A227)
+val DaleelV2OnAccentLight = Color(0xFF302400)
+val DaleelV2AccentContainerLight = Color(0xFFF4E8BD)
+val DaleelV2OnAccentContainerLight = Color(0xFF3A2B00)
+val DaleelV2TertiaryLight = Color(0xFF49645E)
+val DaleelV2OnTertiaryLight = Color(0xFFFFFFFF)
+val DaleelV2TertiaryContainerLight = Color(0xFFDCE9E3)
+val DaleelV2OnTertiaryContainerLight = Color(0xFF1C3831)
+val DaleelV2BackgroundLight = Color(0xFFF7F9F8)
+val DaleelV2SurfaceLight = Color(0xFFFFFFFF)
+val DaleelV2SurfaceVariantLight = Color(0xFFE9EFEC)
+val DaleelV2SurfaceContainerLowestLight = Color(0xFFFFFFFF)
+val DaleelV2SurfaceContainerLowLight = Color(0xFFFBFCFB)
+val DaleelV2SurfaceContainerLight = Color(0xFFF2F6F4)
+val DaleelV2SurfaceContainerHighLight = Color(0xFFE9EFEC)
+val DaleelV2SurfaceContainerHighestLight = Color(0xFFDDE7E2)
+val DaleelV2TextPrimaryLight = Color(0xFF1A2925)
+val DaleelV2TextSecondaryLight = Color(0xFF53645E)
+val DaleelV2OutlineLight = Color(0xFF71817B)
 
-val DaleelSecondaryLight = Color(0xFF8A5C16)
-val DaleelOnSecondaryLight = Color(0xFFFFFFFF)
-val DaleelSecondaryContainerLight = Color(0xFFFFE9C7)
-val DaleelOnSecondaryContainerLight = Color(0xFF382300)
+val DaleelV2PrimaryDark = Color(0xFF75C8B7)
+val DaleelV2OnPrimaryDark = Color(0xFF083B33)
+val DaleelV2PrimaryContainerDark = Color(0xFF1D5148)
+val DaleelV2OnPrimaryContainerDark = Color(0xFFD7F1E9)
+val DaleelV2AccentDark = Color(0xFFE2C15C)
+val DaleelV2OnAccentDark = Color(0xFF352900)
+val DaleelV2AccentContainerDark = Color(0xFF584719)
+val DaleelV2OnAccentContainerDark = Color(0xFFF6EBC4)
+val DaleelV2TertiaryDark = Color(0xFFB7C8C1)
+val DaleelV2OnTertiaryDark = Color(0xFF20342E)
+val DaleelV2TertiaryContainerDark = Color(0xFF354A42)
+val DaleelV2OnTertiaryContainerDark = Color(0xFFDCE9E3)
+val DaleelV2BackgroundDark = Color(0xFF0D1715)
+val DaleelV2SurfaceDark = Color(0xFF14221F)
+val DaleelV2SurfaceElevatedDark = Color(0xFF1D302C)
+val DaleelV2SurfaceVariantDark = Color(0xFF263A35)
+val DaleelV2SurfaceContainerLowestDark = Color(0xFF0D1715)
+val DaleelV2SurfaceContainerLowDark = Color(0xFF111F1C)
+val DaleelV2SurfaceContainerDark = Color(0xFF14221F)
+val DaleelV2SurfaceContainerHighDark = Color(0xFF1D302C)
+val DaleelV2SurfaceContainerHighestDark = Color(0xFF263A35)
+val DaleelV2TextPrimaryDark = Color(0xFFE5EFEB)
+val DaleelV2TextSecondaryDark = Color(0xFFB7C8C1)
+val DaleelV2OutlineDark = Color(0xFF849A91)
 
-val DaleelTertiaryLight = Color(0xFF287C78)
-val DaleelOnTertiaryLight = Color(0xFFFFFFFF)
-val DaleelTertiaryContainerLight = Color(0xFFCCEEE9)
-val DaleelOnTertiaryContainerLight = Color(0xFF063B38)
+val DaleelV2SuccessLight = Color(0xFF176B4B)
+val DaleelV2OnSuccessLight = Color(0xFFFFFFFF)
+val DaleelV2SuccessContainerLight = Color(0xFFD7F0E2)
+val DaleelV2WarningLight = Color(0xFF8A5A00)
+val DaleelV2OnWarningLight = Color(0xFFFFFFFF)
+val DaleelV2WarningContainerLight = Color(0xFFFFE9B8)
+val DaleelV2ErrorLight = Color(0xFFBA1A1A)
+val DaleelV2OnErrorLight = Color(0xFFFFFFFF)
+val DaleelV2ErrorContainerLight = Color(0xFFFFDAD6)
+val DaleelV2OnErrorContainerLight = Color(0xFF410002)
+val DaleelV2InfoLight = Color(0xFF1D6470)
+val DaleelV2OnInfoLight = Color(0xFFFFFFFF)
 
-val DaleelErrorLight = Color(0xFFBA1A1A)
-val DaleelOnErrorLight = Color(0xFFFFFFFF)
-val DaleelErrorContainerLight = Color(0xFFFFDAD6)
-val DaleelOnErrorContainerLight = Color(0xFF410002)
-
-val DaleelBackgroundLight = Color(0xFFF5F7FA)
-val DaleelOnBackgroundLight = Color(0xFF17212B)
-val DaleelSurfaceLight = Color(0xFFFFFFFF)
-val DaleelOnSurfaceLight = Color(0xFF17212B)
-val DaleelSurfaceVariantLight = Color(0xFFEAF0F4)
-val DaleelOnSurfaceVariantLight = Color(0xFF52616D)
-val DaleelOutlineLight = Color(0xFF5F6D77)
-
-// Brand / dark scheme
-val DaleelPrimaryDark = Color(0xFF8BC9E5)
-val DaleelOnPrimaryDark = Color(0xFF00344C)
-val DaleelPrimaryContainerDark = Color(0xFF174A68)
-val DaleelOnPrimaryContainerDark = Color(0xFFD7EAF4)
-
-val DaleelSecondaryDark = Color(0xFFFFD08A)
-val DaleelOnSecondaryDark = Color(0xFF4A2D00)
-val DaleelSecondaryContainerDark = Color(0xFF654719)
-val DaleelOnSecondaryContainerDark = Color(0xFFFFE9C7)
-
-val DaleelTertiaryDark = Color(0xFF8AD4CB)
-val DaleelOnTertiaryDark = Color(0xFF003734)
-val DaleelTertiaryContainerDark = Color(0xFF155B57)
-val DaleelOnTertiaryContainerDark = Color(0xFFCCEEE9)
-
-val DaleelErrorDark = Color(0xFFFFB4AB)
-val DaleelOnErrorDark = Color(0xFF690005)
-val DaleelErrorContainerDark = Color(0xFF93000A)
-val DaleelOnErrorContainerDark = Color(0xFFFFDAD6)
-
-val DaleelBackgroundDark = Color(0xFF0B141D)
-val DaleelOnBackgroundDark = Color(0xFFE5EDF3)
-val DaleelSurfaceDark = Color(0xFF111E29)
-val DaleelOnSurfaceDark = Color(0xFFE5EDF3)
-val DaleelSurfaceVariantDark = Color(0xFF202F3B)
-val DaleelOnSurfaceVariantDark = Color(0xFFC0CDD6)
-val DaleelOutlineDark = Color(0xFF9AAAB5)
-
-// Status colors are deliberately separate from the brand's primary actions.
-val DaleelSuccess = Color(0xFF176B55)
-val DaleelOnSuccess = Color(0xFFFFFFFF)
-val DaleelSuccessContainer = Color(0xFFD7F0E6)
-val DaleelOnSuccessContainer = Color(0xFF0A3D30)
-
-val DaleelWarning = Color(0xFF805300)
-val DaleelOnWarning = Color(0xFFFFFFFF)
-val DaleelWarningContainer = Color(0xFFFCECCB)
-val DaleelOnWarningContainer = Color(0xFF4A2F00)
-
-val DaleelInfo = Color(0xFF245B79)
-val DaleelOnInfo = Color(0xFFFFFFFF)
-
-// Compatibility names retained for existing UI call sites during staged migration.
-val EmeraldPrimaryLight = DaleelPrimaryLight
-val EmeraldOnPrimaryLight = DaleelOnPrimaryLight
-val EmeraldPrimaryContainerLight = DaleelPrimaryContainerLight
-val EmeraldOnPrimaryContainerLight = DaleelOnPrimaryContainerLight
-val GoldSecondaryLight = DaleelSecondaryLight
-val GoldOnSecondaryLight = DaleelOnSecondaryLight
-val GoldSecondaryContainerLight = DaleelSecondaryContainerLight
-val GoldOnSecondaryContainerLight = DaleelOnSecondaryContainerLight
-val SlateTertiaryLight = DaleelTertiaryLight
-val SlateOnTertiaryLight = DaleelOnTertiaryLight
-val SlateTertiaryContainerLight = DaleelTertiaryContainerLight
-val SlateOnTertiaryContainerLight = DaleelOnTertiaryContainerLight
-val ErrorLight = DaleelErrorLight
-val OnErrorLight = DaleelOnErrorLight
-val ErrorContainerLight = DaleelErrorContainerLight
-val OnErrorContainerLight = DaleelOnErrorContainerLight
-val BackgroundLight = DaleelBackgroundLight
-val OnBackgroundLight = DaleelOnBackgroundLight
-val SurfaceLight = DaleelSurfaceLight
-val OnSurfaceLight = DaleelOnSurfaceLight
-val SurfaceVariantLight = DaleelSurfaceVariantLight
-val OnSurfaceVariantLight = DaleelOnSurfaceVariantLight
-val OutlineLight = DaleelOutlineLight
-
-val EmeraldPrimaryDark = DaleelPrimaryDark
-val EmeraldOnPrimaryDark = DaleelOnPrimaryDark
-val EmeraldPrimaryContainerDark = DaleelPrimaryContainerDark
-val EmeraldOnPrimaryContainerDark = DaleelOnPrimaryContainerDark
-val GoldSecondaryDark = DaleelSecondaryDark
-val GoldOnSecondaryDark = DaleelOnSecondaryDark
-val GoldSecondaryContainerDark = DaleelSecondaryContainerDark
-val GoldOnSecondaryContainerDark = DaleelOnSecondaryContainerDark
-val SlateTertiaryDark = DaleelTertiaryDark
-val SlateOnTertiaryDark = DaleelOnTertiaryDark
-val SlateTertiaryContainerDark = DaleelTertiaryContainerDark
-val SlateOnTertiaryContainerDark = DaleelOnTertiaryContainerDark
-val ErrorDark = DaleelErrorDark
-val OnErrorDark = DaleelOnErrorDark
-val ErrorContainerDark = DaleelErrorContainerDark
-val OnErrorContainerDark = DaleelOnErrorContainerDark
-val BackgroundDark = DaleelBackgroundDark
-val OnBackgroundDark = DaleelOnBackgroundDark
-val SurfaceDark = DaleelSurfaceDark
-val OnSurfaceDark = DaleelOnSurfaceDark
-val SurfaceVariantDark = DaleelSurfaceVariantDark
-val OnSurfaceVariantDark = DaleelOnSurfaceVariantDark
-val OutlineDark = DaleelOutlineDark
-
-val VerifiedEmerald = DaleelSuccess
-val WarningAmber = DaleelWarning
-val DangerCrimson = DaleelErrorLight
+val DaleelV2SuccessDark = Color(0xFF8BD5A9)
+val DaleelV2OnSuccessDark = Color(0xFF073B2D)
+val DaleelV2SuccessContainerDark = Color(0xFF14513B)
+val DaleelV2WarningDark = Color(0xFFE2C15C)
+val DaleelV2OnWarningDark = Color(0xFF352900)
+val DaleelV2WarningContainerDark = Color(0xFF584719)
+val DaleelV2ErrorDark = Color(0xFFFFB4AB)
+val DaleelV2OnErrorDark = Color(0xFF690005)
+val DaleelV2ErrorContainerDark = Color(0xFF93000A)
+val DaleelV2OnErrorContainerDark = Color(0xFFFFDAD6)
+val DaleelV2InfoDark = Color(0xFF9ACBD0)
+val DaleelV2OnInfoDark = Color(0xFF153B40)

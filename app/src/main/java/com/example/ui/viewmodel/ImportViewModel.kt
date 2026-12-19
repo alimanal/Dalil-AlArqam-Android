@@ -45,6 +45,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.first
@@ -128,6 +129,8 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     private var activeSpreadsheetWorkId: UUID? = null
     private var activeSpreadsheetWorkLiveData: LiveData<WorkInfo?>? = null
     private var activeSpreadsheetWorkObserver: Observer<WorkInfo?>? = null
+    private var clearSpreadsheetScreenWhenIdle = false
+    private var clearDatabaseScreenWhenIdle = false
 
     private val _sheetState = MutableStateFlow(SpreadsheetImportUiState())
     val sheetState: StateFlow<SpreadsheetImportUiState> = _sheetState.asStateFlow()
@@ -139,6 +142,15 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         app.container.externalSqliteSources.observeAll().stateIn(
             viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList()
         )
+
+    init {
+        viewModelScope.launch {
+            _sheetState.collect { clearSpreadsheetScreenIfIdle() }
+        }
+        viewModelScope.launch {
+            _dbState.collect { clearDatabaseScreenIfIdle() }
+        }
+    }
 
     fun setExternalSqliteSourceEnabled(id: Long, enabled: Boolean) {
         if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_EXTERNAL_DATABASE)) return
@@ -267,12 +279,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                         invalidPhonesCount = output.getInt(ImportWorker.KEY_RESULT_INVALID_COUNT, 0),
                         nameOnlyCount = output.getInt(ImportWorker.KEY_RESULT_NAME_ONLY_COUNT, 0)
                     )
-                    _dbState.value = current.copy(
-                        isImporting = false,
-                        isIndexing = false,
-                        tempFilePath = null,
-                        progressDoneRows = rowDone,
-                        progressTotalRows = rowTotal,
+                    _dbState.value = DatabaseImportUiState(
                         executionResult = result,
                         infoMessage = "اكتمل الاستيراد في الخلفية: ${result.insertedCount} سجل."
                     )
@@ -280,11 +287,11 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 WorkInfo.State.FAILED -> {
                     val error = info.outputData.getString(ImportWorker.KEY_ERROR) ?: "فشل الاستيراد بعد محاولات إعادة التنفيذ."
-                    _dbState.value = current.copy(isImporting = false, isIndexing = false, errorMessage = error, infoMessage = null)
+                    _dbState.value = DatabaseImportUiState(errorMessage = error)
                     finishSqliteWorkOwnership(deleteStagedInput = true)
                 }
                 WorkInfo.State.CANCELLED -> {
-                    _dbState.value = current.copy(isImporting = false, isIndexing = false, infoMessage = "تم تأكيد إلغاء مهمة الاستيراد.")
+                    _dbState.value = DatabaseImportUiState(infoMessage = "تم تأكيد إلغاء مهمة الاستيراد.")
                     finishSqliteWorkOwnership(deleteStagedInput = true)
                 }
                 else -> {
@@ -308,6 +315,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         val secretId = activeSqliteSecretId
         val workId = activeSqliteWorkId
         activeSqliteWorkId = null
+        clearDatabaseScreenIfIdle()
         activeSqliteFileForCleanup = null
         activeSqliteSecretId = null
         activeDbPassphrase = null
@@ -508,15 +516,19 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                         invalidPhonesCount = output.getInt(ImportWorker.KEY_RESULT_INVALID_COUNT, 0),
                         nameOnlyCount = output.getInt(ImportWorker.KEY_RESULT_NAME_ONLY_COUNT, 0)
                     )
-                    _sheetState.value = current.copy(
-                        isImporting = false,
-                        importProgressDone = done,
-                        importProgressTotal = total,
+                    val completedMessage = "اكتمل الاستيراد في الخلفية: ${result.insertedCount} سجل."
+                    _sheetState.value = SpreadsheetImportUiState(
                         executionResult = result,
-                        infoMessage = "اكتمل الاستيراد في الخلفية: ${result.insertedCount} سجل."
+                        infoMessage = completedMessage
                     )
+                    spreadsheetImportTaskJournal.get(workId)?.let { entry ->
+                        viewModelScope.launch(Dispatchers.IO) {
+                            runCatching { File(entry.directoryPath).deleteRecursively() }
+                        }
+                    }
                     spreadsheetImportTaskJournal.delete(workId.toString())
                     activeSpreadsheetWorkId = null
+                    clearSpreadsheetScreenIfIdle()
                     clearSpreadsheetWorkObservation()
                 }
                 WorkInfo.State.FAILED -> {
@@ -527,13 +539,13 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                             spreadsheetImportTaskJournal.delete(entry.workId)
                         }
                     }
-                    _sheetState.value = current.copy(
-                        isImporting = false,
+                    _sheetState.value = SpreadsheetImportUiState(
                         errorMessage = info.outputData.getString(ImportWorker.KEY_ERROR)
                             ?: "فشل استيراد الملفات بعد محاولات إعادة التنفيذ."
                     )
                     spreadsheetImportTaskJournal.delete(workId.toString())
                     activeSpreadsheetWorkId = null
+                    clearSpreadsheetScreenIfIdle()
                     clearSpreadsheetWorkObservation()
                 }
                 WorkInfo.State.CANCELLED -> {
@@ -544,11 +556,11 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                             spreadsheetImportTaskJournal.delete(entry.workId)
                         }
                     }
-                    _sheetState.value = current.copy(
-                        isImporting = false,
+                    _sheetState.value = SpreadsheetImportUiState(
                         infoMessage = "تم إلغاء الاستيراد وتنظيف الملفات المرحلية."
                     )
                     activeSpreadsheetWorkId = null
+                    clearSpreadsheetScreenIfIdle()
                     clearSpreadsheetWorkObservation()
                 }
                 else -> {
@@ -953,10 +965,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     applyModifications = applyModifications,
                     applyDeletions = applyDeletions
                 )
-                _sheetState.value = _sheetState.value.copy(
-                    isImporting = false,
-                    reimportDiff = null,
-                    previewSummary = null,
+                _sheetState.value = SpreadsheetImportUiState(
                     infoMessage = "تم تطبيق التغييرات المعتمدة على الملف بنجاح."
                 )
             } catch (e: Exception) {
@@ -988,6 +997,21 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         }
         cancelFlag.set(true)
         activeImportJob?.cancel()
+    }
+
+    fun clearSpreadsheetScreenStateOnExit() {
+        clearSpreadsheetScreenWhenIdle = true
+        clearSpreadsheetScreenIfIdle()
+    }
+
+    private fun clearSpreadsheetScreenIfIdle() {
+        if (!clearSpreadsheetScreenWhenIdle) return
+        val current = _sheetState.value
+        if (activeSpreadsheetWorkId != null || activeImportJob?.isActive == true ||
+            current.isLoading || current.isImporting || current.isIndexing
+        ) return
+        clearSpreadsheetScreenWhenIdle = false
+        resetSpreadsheetImport()
     }
 
     fun resetSpreadsheetImport() {
@@ -1146,9 +1170,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 stagedDbFile = null
                 activeDbSource = null
                 activeDbPassphrase = null
-                _dbState.value = _dbState.value.copy(
-                    isLoading = false,
-                    tempFilePath = null,
+                _dbState.value = DatabaseImportUiState(
                     infoMessage = buildString {
                         append(
                             if (registration.alreadyRegistered) {
@@ -1166,8 +1188,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                                 }
                             )
                         }
-                    },
-                    errorMessage = null
+                    }
                 )
                 // Exact aggregate statistics are calculated separately from search/indexing.
                 // This may read the source table once, but never writes to the external DB.
@@ -1286,6 +1307,21 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             isImporting = false,
             errorMessage = "قواعد SQLite الخارجية للقراءة والبحث فقط؛ لا يمكن تطبيق إضافات أو تعديلات أو حذف على بياناتها."
         )
+    }
+
+    fun clearDatabaseScreenStateOnExit() {
+        clearDatabaseScreenWhenIdle = true
+        clearDatabaseScreenIfIdle()
+    }
+
+    private fun clearDatabaseScreenIfIdle() {
+        if (!clearDatabaseScreenWhenIdle) return
+        val current = _dbState.value
+        if (activeSqliteWorkId != null || current.isLoading || current.isImporting ||
+            current.isStreamingImport || current.isIndexing
+        ) return
+        clearDatabaseScreenWhenIdle = false
+        resetDatabaseImport()
     }
 
     fun resetDatabaseImport() {

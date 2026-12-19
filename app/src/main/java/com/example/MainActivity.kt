@@ -1,5 +1,7 @@
 package com.example
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.runtime.SideEffect
 import android.graphics.drawable.ColorDrawable
 import android.app.Activity
@@ -9,10 +11,15 @@ import android.content.ContextWrapper
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -22,8 +29,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,6 +41,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Dataset
@@ -40,6 +50,7 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Message
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Search
@@ -48,6 +59,8 @@ import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -58,6 +71,7 @@ import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.Surface
@@ -71,12 +85,14 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -112,11 +128,14 @@ import com.example.ui.screens.ManageDatabaseScreen
 import com.example.ui.screens.ManageSourcesScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SearchScreenMode
+import com.example.ui.screens.SearchCarrierFilter
+import com.example.ui.screens.SearchModeChooserScreen
 import com.example.ui.screens.SmsArchiveScreen
 import com.example.ui.screens.SmsAssociationSearchScreen
 import com.example.ui.screens.SecuritySettingsScreen
 import com.example.ui.theme.DaleelTheme
 import com.example.security.AppUserRole
+import com.example.security.OwnerPermission
 import com.example.security.OwnerInstallationActivationResult
 import com.example.security.UserAccountManager
 import com.example.ui.viewmodel.BackupViewModel
@@ -126,14 +145,72 @@ import com.example.ui.viewmodel.SmsArchiveViewModel
 import com.example.ui.viewmodel.SmsColumnRole
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.haze
+import dev.chrisbanes.haze.hazeChild
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val initialLookupPhone = intent?.getStringExtra("lookup_phone")
+        val daleelApplication = application as DaleelApplication
+        daleelApplication.startDatabaseStartupCheck()
         setContent {
-            DaleelRootApp(initialLookupPhone = initialLookupPhone)
+            val startupState by daleelApplication.databaseStartupState.collectAsStateWithLifecycle()
+            when {
+                startupState.isChecking -> DatabaseStartupLoadingScreen()
+                startupState.errorMessage != null -> DatabaseStartupRecoveryScreen(
+                    message = startupState.errorMessage.orEmpty(),
+                    onRetry = { daleelApplication.retryDatabaseStartup() }
+                )
+                else -> DaleelRootApp(initialLookupPhone = initialLookupPhone)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DatabaseStartupLoadingScreen() {
+    DaleelTheme {
+        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                CircularProgressIndicator()
+                Text(
+                    "جارٍ التحقق من قاعدة البيانات وتهيئة الترقية بأمان",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DatabaseStartupRecoveryScreen(message: String, onRetry: () -> Unit) {
+    DaleelTheme {
+        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(
+                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Icon(Icons.Filled.ErrorOutline, contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(52.dp))
+                Text("تعذر فتح قاعدة البيانات", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text(
+                    "أوقف التطبيق فتح قاعدة البيانات بدلاً من إنشاء قاعدة جديدة أو حذف بياناتك. الملف المشفر الأصلي ما زال محفوظاً على الجهاز.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                Button(onClick = onRetry, modifier = Modifier.fillMaxWidth()) { Text("إعادة محاولة فتح قاعدة البيانات") }
+            }
         }
     }
 }
@@ -143,6 +220,9 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is ContextWrapper -> baseContext.findActivity()
     else -> null
 }
+
+internal fun resolveSearchNavigationRoute(route: AppRoute): AppRoute =
+    if (route == AppRoute.Search) AppRoute.SearchByName else route
 
 @Composable
 private fun PreScaffoldSafeArea(content: @Composable () -> Unit) {
@@ -176,12 +256,22 @@ fun DaleelRootApp(
     smsVm: SmsArchiveViewModel = viewModel()
 ) {
     val context = LocalContext.current
+    var pendingSmsCollectionName by remember { mutableStateOf<String?>(null) }
     val smsExcelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) smsVm.inspectImports(uris)
+        val collectionName = pendingSmsCollectionName
+        pendingSmsCollectionName = null
+        if (uris.isNotEmpty()) {
+            if (collectionName.isNullOrBlank()) smsVm.inspectImports(uris)
+            else smsVm.inspectCollectionImports(uris, collectionName)
+        }
     }
     val securityState by mainVm.securityState.collectAsStateWithLifecycle()
     val accountManager = (context.applicationContext as DaleelApplication).container.userAccounts
     val session by accountManager.session.collectAsStateWithLifecycle()
+
+    LaunchedEffect(session?.role) {
+        backupVm.updateSessionRole(session?.role == AppUserRole.OWNER)
+    }
     val prefs by mainVm.userPreferences.collectAsStateWithLifecycle()
     var pendingRecoveryKey by remember { mutableStateOf(mainVm.pendingOwnerRecoveryKey()) }
 
@@ -220,6 +310,8 @@ fun DaleelRootApp(
         val drawerState = rememberDrawerState(DrawerValue.Closed)
         val scope = rememberCoroutineScope()
         val snackbarHostState = remember { SnackbarHostState() }
+        val navigationHazeState = remember { HazeState() }
+        val navigationDividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
 
         val searchQuery by mainVm.searchQuery.collectAsStateWithLifecycle()
         val searchResponse by mainVm.searchResponse.collectAsStateWithLifecycle()
@@ -228,7 +320,9 @@ fun DaleelRootApp(
         val testLookupResult by mainVm.testLookupResult.collectAsStateWithLifecycle()
         val statusMsg by mainVm.statusMessage.collectAsStateWithLifecycle()
         val topBarStats by mainVm.stats.collectAsStateWithLifecycle()
+        val smsNavigationState by smsVm.state.collectAsStateWithLifecycle()
 
+        var pendingSearchCarrierFilter by rememberSaveable { mutableStateOf(SearchCarrierFilter.ALL) }
         var callerStatus by remember { mutableStateOf(CallCapabilitiesHelper.getStatus(context)) }
         var pendingPinAction by remember { mutableStateOf<PendingPinAction?>(null) }
         val smsFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -250,7 +344,7 @@ fun DaleelRootApp(
         LaunchedEffect(initialLookupPhone) {
             if (!initialLookupPhone.isNullOrBlank()) {
                 mainVm.onSearchQueryChanged(initialLookupPhone)
-                navController.navigate(AppRoute.Search)
+                navController.navigate(AppRoute.SearchByPhone)
             }
         }
 
@@ -261,10 +355,42 @@ fun DaleelRootApp(
             }
         }
 
-        fun navigateTo(route: AppRoute) {
+        fun navigateTo(
+            route: AppRoute,
+            clearSearchQuery: Boolean = false
+        ) {
+            if (clearSearchQuery && (route == AppRoute.SearchByName || route == AppRoute.SearchByPhone)) {
+                mainVm.onSearchQueryChanged("")
+            }
             navController.navigate(route) {
                 launchSingleTop = true
             }
+        }
+
+        fun handleUnifiedBack() {
+            when {
+                currentDestination?.hasRoute<AppRoute.SmsArchives>() == true -> {
+                    when {
+                        smsNavigationState.isImporting || smsNavigationState.isInspectingFile -> {
+                            if (!navController.popBackStack()) navigateTo(AppRoute.Home)
+                        }
+                        smsNavigationState.selectedPeerPhone != null -> smsVm.closeConversation()
+                        smsNavigationState.selectedMessageSearchHit != null -> smsVm.closeMessageSearchConversation()
+                        smsNavigationState.selectedArchiveId != null || smsNavigationState.preview != null ->
+                            smsVm.clearSelectedArchive()
+                        !smsNavigationState.selectedCollectionName.isNullOrBlank() ->
+                            smsVm.clearSelectedArchive()
+                        else -> if (!navController.popBackStack()) navigateTo(AppRoute.Home)
+                    }
+                }
+                currentDestination?.hasRoute<AppRoute.SmsAssociationSearch>() == true &&
+                    smsNavigationState.selectedAssociation != null -> smsVm.closeAssociationConversation()
+                else -> if (!navController.popBackStack()) navigateTo(AppRoute.Home)
+            }
+        }
+
+        BackHandler(enabled = currentDestination?.hasRoute<AppRoute.Home>() != true) {
+            handleUnifiedBack()
         }
 
         val drawerSections = remember {
@@ -274,6 +400,7 @@ fun DaleelRootApp(
                 DrawerNavItem("البحث بالرقم", Icons.Filled.Search, AppRoute.SearchByPhone, "nav_search_phone", "ابدأ"),
                 DrawerNavItem("استيراد Excel وCSV", Icons.Filled.TableChart, AppRoute.ImportSpreadsheet, "nav_import_sheet", "إضافة البيانات"),
                 DrawerNavItem("أرشيف رسائل SMS", Icons.Filled.Sms, AppRoute.SmsArchives, "nav_sms_archive", "الرسائل"),
+                DrawerNavItem("ارتباطات أرقام SMS", Icons.Filled.Message, AppRoute.SmsAssociationSearch, "nav_sms_associations", "الرسائل"),
                 DrawerNavItem("استيراد قاعدة SQLite", Icons.Filled.Dataset, AppRoute.ImportDatabase, "nav_import_db", "إضافة البيانات"),
                 DrawerNavItem("إدارة الدليل", Icons.Filled.Storage, AppRoute.ManageDatabase(0), "nav_manage_db", "إدارة الدليل"),
                 DrawerNavItem("المصادر المستوردة", Icons.Filled.FolderOpen, AppRoute.ManageSources, "nav_sources", "إدارة الدليل"),
@@ -293,6 +420,7 @@ fun DaleelRootApp(
             currentDestination?.hasRoute<AppRoute.Search>() == true -> "البحث"
             currentDestination?.hasRoute<AppRoute.ImportSpreadsheet>() == true -> "استيراد الجداول"
             currentDestination?.hasRoute<AppRoute.SmsArchives>() == true -> "أرشيف رسائل SMS"
+            currentDestination?.hasRoute<AppRoute.SmsAssociationSearch>() == true -> "ارتباطات أرقام SMS"
             currentDestination?.hasRoute<AppRoute.ImportDatabase>() == true -> "استيراد SQLite"
             currentDestination?.hasRoute<AppRoute.ManageDatabase>() == true -> "إدارة قاعدة البيانات"
             currentDestination?.hasRoute<AppRoute.ManageSources>() == true -> "الملفات المستوردة"
@@ -308,7 +436,10 @@ fun DaleelRootApp(
         ModalNavigationDrawer(
             drawerState = drawerState,
             drawerContent = {
-                ModalDrawerSheet(modifier = Modifier.width(300.dp).testTag("app_navigation_drawer")) {
+                ModalDrawerSheet(
+                    modifier = Modifier.width(320.dp).testTag("app_navigation_drawer"),
+                    drawerContainerColor = MaterialTheme.colorScheme.surface
+                ) {
                     Column(
                         modifier = Modifier
                             .verticalScroll(rememberScrollState())
@@ -319,17 +450,35 @@ fun DaleelRootApp(
                                 .fillMaxWidth()
                                 .padding(horizontal = 14.dp, vertical = 10.dp)
                                 .background(
-                                    Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)),
+                                    Brush.linearGradient(
+                                        listOf(
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.94f),
+                                            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.86f)
+                                        )
+                                    ),
                                     shape = MaterialTheme.shapes.extraLarge
                                 )
-                                .padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                                .padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Icon(Icons.Filled.Storage, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(27.dp))
-                                Column {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.14f),
+                                    shape = MaterialTheme.shapes.large
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Storage,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.padding(11.dp).size(26.dp)
+                                    )
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text("دليل الأرقام", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimary)
-                                    Text("قاعدة محلية مشفّرة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.84f))
+                                    Text("دليل محلي • خصوصية أولاً", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.84f))
                                 }
                             }
                             Surface(
@@ -338,15 +487,15 @@ fun DaleelRootApp(
                                 shape = MaterialTheme.shapes.large
                             ) {
                                 Text(
-                                    if (isOwner) "وضع المدير • صلاحيات كاملة" else "وضع المستخدم • البحث والربط الخارجي",
+                                    if (isOwner) "جلسة المدير • إدارة كاملة" else "جلسة المستخدم • البحث",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
                                 )
                             }
                             Text(
-                                "الصفحة الحالية: $screenTitle",
-                                style = MaterialTheme.typography.labelSmall,
+                                "أنت الآن في  •  $screenTitle",
+                                style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.82f)
                             )
                         }
@@ -354,16 +503,16 @@ fun DaleelRootApp(
                             it.route == AppRoute.Home || it.route == AppRoute.Search ||
                                 it.route == AppRoute.SearchByName || it.route == AppRoute.SearchByPhone ||
                                 it.route == AppRoute.BackupRestore || it.route == AppRoute.AppInfo ||
-                                it.route == AppRoute.SmsArchives || it.route == AppRoute.ImportDatabase ||
+                                it.route == AppRoute.SmsAssociationSearch || it.route == AppRoute.ImportDatabase ||
                                 it.route == AppRoute.ManageSources
                         }
                         visibleItems.groupBy { it.section }.forEach { (section, sectionItems) ->
                             Text(
                                 section,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 12.dp, bottom = 5.dp)
+                                modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 18.dp, bottom = 7.dp)
                             )
                             sectionItems.forEach { item ->
                                 NavigationDrawerItem(
@@ -381,6 +530,7 @@ fun DaleelRootApp(
                                         "nav_search_phone" -> currentDestination?.hasRoute<AppRoute.SearchByPhone>() == true
                                         "nav_import_sheet" -> currentDestination?.hasRoute<AppRoute.ImportSpreadsheet>() == true
                                         "nav_sms_archive" -> currentDestination?.hasRoute<AppRoute.SmsArchives>() == true
+                                        "nav_sms_associations" -> currentDestination?.hasRoute<AppRoute.SmsAssociationSearch>() == true
                                         "nav_import_db" -> currentDestination?.hasRoute<AppRoute.ImportDatabase>() == true
                                         "nav_manage_db" -> currentDestination?.hasRoute<AppRoute.ManageDatabase>() == true
                                         "nav_sources" -> currentDestination?.hasRoute<AppRoute.ManageSources>() == true
@@ -398,14 +548,15 @@ fun DaleelRootApp(
                                     },
                                     shape = MaterialTheme.shapes.large,
                                     colors = NavigationDrawerItemDefaults.colors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                        selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        selectedTextColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.62f),
+                                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
                                         unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                         unselectedTextColor = MaterialTheme.colorScheme.onSurface
                                     ),
                                     modifier = Modifier
-                                        .padding(horizontal = 12.dp, vertical = 3.dp)
+                                        .padding(horizontal = 10.dp, vertical = 3.dp)
+                                        .heightIn(min = 52.dp)
                                         .testTag(item.testTag)
                                 )
                             }
@@ -471,11 +622,20 @@ fun DaleelRootApp(
                                 }
                             },
                             navigationIcon = {
-                                IconButton(
-                                    onClick = { scope.launch { drawerState.open() } },
-                                    modifier = Modifier.testTag("open_drawer_button")
-                                ) {
-                                    Icon(Icons.Filled.Menu, contentDescription = "فتح القائمة")
+                                if (currentDestination?.hasRoute<AppRoute.Home>() == true) {
+                                    IconButton(
+                                        onClick = { scope.launch { drawerState.open() } },
+                                        modifier = Modifier.testTag("open_drawer_button")
+                                    ) {
+                                        Icon(Icons.Filled.Menu, contentDescription = "فتح القائمة")
+                                    }
+                                } else {
+                                    IconButton(
+                                        onClick = { handleUnifiedBack() },
+                                        modifier = Modifier.testTag("topbar_back_button")
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
+                                    }
                                 }
                             },
                             actions = {
@@ -502,42 +662,9 @@ fun DaleelRootApp(
                             }
                         )
                     },
-                    bottomBar = {
-                        if (!isWideScreen) {
-                            NavigationBar(
-                                containerColor = MaterialTheme.colorScheme.surface,
-                                tonalElevation = 3.dp
-                            ) {
-                                NavigationBarItem(
-                                    selected = currentDestination?.hasRoute<AppRoute.Home>() == true,
-                                    modifier = Modifier.testTag("bottom_nav_home"),
-                                    onClick = { navigateTo(AppRoute.Home) },
-                                    icon = { Icon(Icons.Filled.Home, contentDescription = null) },
-                                    label = { Text("الرئيسية") }
-                                )
-                                NavigationBarItem(
-                                    selected = currentDestination?.hasRoute<AppRoute.Search>() == true ||
-                                        currentDestination?.hasRoute<AppRoute.SearchByName>() == true ||
-                                        currentDestination?.hasRoute<AppRoute.SearchByPhone>() == true,
-                                    onClick = { navigateTo(AppRoute.Search) },
-                                    modifier = Modifier.testTag("bottom_nav_search"),
-                                    icon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                                    label = { Text("البحث") }
-                                )
-                                NavigationBarItem(
-                                    selected = currentDestination?.hasRoute<AppRoute.Home>() != true &&
-                                        currentDestination?.hasRoute<AppRoute.Search>() != true &&
-                                        currentDestination?.hasRoute<AppRoute.SearchByName>() != true &&
-                                        currentDestination?.hasRoute<AppRoute.SearchByPhone>() != true,
-                                    onClick = { scope.launch { drawerState.open() } },
-                                    modifier = Modifier.testTag("bottom_nav_more"),
-                                    icon = { Icon(Icons.Filled.MoreHoriz, contentDescription = null) },
-                                    label = { Text("المزيد") }
-                                )
-                            }
-                        }
-                    }
+
                 ) { innerPadding ->
+                    Box(modifier = Modifier.fillMaxSize()) {
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
@@ -591,7 +718,7 @@ fun DaleelRootApp(
                             NavHost(
                                 navController = navController,
                                 startDestination = AppRoute.Home,
-                                modifier = Modifier.widthIn(max = 960.dp).fillMaxSize()
+                                modifier = Modifier.widthIn(max = 960.dp).fillMaxSize().haze(state = navigationHazeState)
                             ) {
                             composable<AppRoute.Home> {
                                 val stats by mainVm.stats.collectAsStateWithLifecycle()
@@ -599,6 +726,19 @@ fun DaleelRootApp(
                                     stats = stats,
                                     callerStatus = callerStatus,
                                     isOwner = isOwner,
+                                    onQuickSearch = { query ->
+                                        mainVm.onSearchQueryChanged(query)
+                                        navigateTo(when {
+                                            query.isBlank() -> AppRoute.Search
+                                            query.any { it.isDigit() } -> AppRoute.SearchByPhone
+                                            else -> AppRoute.SearchByName
+                                        })
+                                    },
+                                    onCarrierFilterSelected = { filter ->
+                                        pendingSearchCarrierFilter = filter
+                                        mainVm.onSearchQueryChanged("")
+                                        navigateTo(AppRoute.SearchByPhone)
+                                    },
                                     onNavigate = {
                                         if (isOwner || it == AppRoute.Home || it == AppRoute.Search ||
                                             it == AppRoute.SearchByName || it == AppRoute.SearchByPhone ||
@@ -610,20 +750,15 @@ fun DaleelRootApp(
                             }
 
                             composable<AppRoute.Search> {
-                                val searchQuery by mainVm.searchQuery.collectAsStateWithLifecycle()
-                                val searchResponse by mainVm.searchResponse.collectAsStateWithLifecycle()
-                                val isSearching by mainVm.isSearching.collectAsStateWithLifecycle()
-                                SearchScreen(
-                                    query = searchQuery,
-                                    response = searchResponse,
-                                    isSearching = isSearching,
-                                    onQueryChange = { mainVm.onSearchQueryChanged(it) },
-                                    onInspectPhone = { norm, nat -> mainVm.openPhoneDetails(norm, nat) },
-                                    onNavigateToImport = if (isOwner) ({ navigateTo(AppRoute.ImportSpreadsheet) }) else null
+                                SearchModeChooserScreen(
+                                    onNavigate = { route -> navigateTo(route) }
                                 )
                             }
 
                             composable<AppRoute.SearchByName> {
+                                DisposableEffect(Unit) {
+                                    onDispose { mainVm.clearSearchState() }
+                                }
                                 val searchQuery by mainVm.searchQuery.collectAsStateWithLifecycle()
                                 val searchResponse by mainVm.searchResponse.collectAsStateWithLifecycle()
                                 val isSearching by mainVm.isSearching.collectAsStateWithLifecycle()
@@ -636,11 +771,16 @@ fun DaleelRootApp(
                                     },
                                     onInspectPhone = { norm, nat -> mainVm.openPhoneDetails(norm, nat) },
                                     onNavigateToImport = if (isOwner) ({ navigateTo(AppRoute.ImportSpreadsheet) }) else null,
-                                    mode = SearchScreenMode.NAME
+                                    onNavigate = { navigateTo(it, clearSearchQuery = false) },
+                                    mode = SearchScreenMode.NAME,
+                                    initialCarrierFilter = pendingSearchCarrierFilter
                                 )
                             }
 
                             composable<AppRoute.SearchByPhone> {
+                                DisposableEffect(Unit) {
+                                    onDispose { mainVm.clearSearchState() }
+                                }
                                 val searchQuery by mainVm.searchQuery.collectAsStateWithLifecycle()
                                 val searchResponse by mainVm.searchResponse.collectAsStateWithLifecycle()
                                 val isSearching by mainVm.isSearching.collectAsStateWithLifecycle()
@@ -653,11 +793,16 @@ fun DaleelRootApp(
                                     },
                                     onInspectPhone = { norm, nat -> mainVm.openPhoneDetails(norm, nat) },
                                     onNavigateToImport = if (isOwner) ({ navigateTo(AppRoute.ImportSpreadsheet) }) else null,
-                                    mode = SearchScreenMode.PHONE
+                                    onNavigate = { navigateTo(it, clearSearchQuery = false) },
+                                    mode = SearchScreenMode.PHONE,
+                                    initialCarrierFilter = pendingSearchCarrierFilter
                                 )
                             }
 
                             composable<AppRoute.ImportSpreadsheet> {
+                                DisposableEffect(Unit) {
+                                    onDispose { importVm.clearSpreadsheetScreenStateOnExit() }
+                                }
                                 val sheetState by importVm.sheetState.collectAsStateWithLifecycle()
                                 ImportSpreadsheetScreen(
                                     state = sheetState,
@@ -687,16 +832,14 @@ fun DaleelRootApp(
                             }
 
                             composable<AppRoute.SmsArchives> {
+                                DisposableEffect(Unit) {
+                                    onDispose { smsVm.clearArchiveScreenStateOnExit() }
+                                }
+                                if (isOwner) {
                                 val smsState by smsVm.state.collectAsStateWithLifecycle()
                                 SmsArchiveScreen(
                                     state = smsState,
                                     isOwner = isOwner,
-                                    onCreateArchive = { name ->
-                                        pendingPinAction = PendingPinAction(
-                                            title = "تأكيد إنشاء أرشيف رسائل",
-                                            subtitle = "أدخل رمز المالك لإنشاء أرشيف هاتف جديد"
-                                        ) { smsVm.createArchive(name) }
-                                    },
                                     onPickArchiveFolder = {
                                         if (isOwner) smsFolderPicker.launch(null)
                                     },
@@ -718,11 +861,21 @@ fun DaleelRootApp(
                                             arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
                                         )
                                     },
+                                    onPickCollectionFiles = { collectionName ->
+                                        if (isOwner && collectionName.isNotBlank()) {
+                                            pendingSmsCollectionName = collectionName
+                                            smsExcelPicker.launch(
+                                                arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                                            )
+                                        }
+                                    },
+                                    onSelectCollection = { collectionName -> smsVm.selectCollection(collectionName) },
                                     onPickExcelFolder = { if (isOwner) smsFolderPicker.launch(null) },
                                     onStartImport = {
                                         pendingPinAction = PendingPinAction(
                                             title = "تأكيد استيراد رسائل SMS",
-                                            subtitle = "أدخل رمز المالك لحفظ الرسائل في الأرشيف المحدد"
+                                            subtitle = smsState.preview?.collectionName?.let { "أدخل رمز المالك لإضافة هذا التفريغ إلى المسار «$it» وربطه بهوية الاسم/الرقم المكتشفة إن توفرت." }
+                                                ?: "أدخل رمز المالك لحفظ الرسائل في الأرشيف المحدد"
                                         ) { smsVm.startImport() }
                                     },
                                     onUpdateColumn = { sheet, role, index -> smsVm.updateSheetColumn(sheet, role, index) },
@@ -740,14 +893,22 @@ fun DaleelRootApp(
                                     onSearchMessagesAcrossArchives = { smsVm.searchMessagesAcrossArchives(it) },
                                     onOpenMessageSearchConversation = { smsVm.openMessageSearchConversation(it) },
                                     onLoadMoreMessageSearchMessages = { smsVm.loadMoreMessageSearchConversation() },
-                                    onCloseMessageSearchConversation = { smsVm.closeMessageSearchConversation() }
+                                    onCloseMessageSearchConversation = { smsVm.closeMessageSearchConversation() },
+                                    onFilterMessageSearchConversationByDateRange = { start, end -> smsVm.filterMessageSearchConversationByDateRange(start, end) }
                                 )
+                                } else {
+                                    Text("استعراض أرشيف الرسائل متاح لحساب المالك فقط.")
+                                }
                             }
 
                             composable<AppRoute.SmsAssociationSearch> {
+                                DisposableEffect(Unit) {
+                                    onDispose { smsVm.clearAssociationSearch() }
+                                }
                                 val smsState by smsVm.state.collectAsStateWithLifecycle()
                                 SmsAssociationSearchScreen(
                                     state = smsState,
+                                    isOwner = isOwner,
                                     onSearch = { smsVm.searchAssociationsAcrossArchives(it) },
                                     onOpenConversation = { smsVm.openAssociationConversation(it) },
                                     onCloseConversation = { smsVm.closeAssociationConversation() },
@@ -757,6 +918,9 @@ fun DaleelRootApp(
                             }
 
                             composable<AppRoute.ImportDatabase> {
+                                DisposableEffect(Unit) {
+                                    onDispose { importVm.clearDatabaseScreenStateOnExit() }
+                                }
                                 val dbState by importVm.dbState.collectAsStateWithLifecycle()
                                 ImportDatabaseScreen(
                                     state = dbState,
@@ -937,40 +1101,66 @@ fun DaleelRootApp(
                             }
 
                             composable<AppRoute.BackupRestore> {
+                                DisposableEffect(Unit) {
+                                    onDispose { backupVm.clearScreenStateOnExit() }
+                                }
                                 val backupState by backupVm.uiState.collectAsStateWithLifecycle()
+                                val externalSqliteSources by importVm.externalSqliteSources.collectAsStateWithLifecycle()
                                 BackupRestoreScreen(
                                     state = backupState,
                                     isOwner = isOwner,
+                                    canRestoreDirectory = accountManager.isAllowed(OwnerPermission.BACKUP_RESTORE_DIRECTORY),
+                                    canRestoreSmsArchives = accountManager.isAllowed(OwnerPermission.BACKUP_RESTORE_SMS_ARCHIVES),
+                                    externalSqliteSources = externalSqliteSources,
                                     onVerifyPin = { mainVm.verifyPin(it) },
-                                    onExportBackup = { uri, pin, rec -> backupVm.exportEncryptedBackup(uri, pin, rec) },
-                                    onExportSmsBackup = { uri, pin, rec -> backupVm.exportEncryptedBackup(uri, pin, rec, "SMS_ARCHIVES") },
-                                    onInspectBackup = { uri, pin, rec -> backupVm.inspectBackupForRestore(uri, pin, rec) },
+                                    onExportBackup = { uri, pin, rec, portableCode, externalIds, backupName ->
+                                        backupVm.exportEncryptedBackup(
+                                            uri, pin, rec, "DIRECTORY", externalIds,
+                                            portableCode, backupName
+                                        )
+                                    },
+                                    onExportSmsBackup = { uri, pin, rec, portableCode, backupName ->
+                                        backupVm.exportEncryptedBackup(
+                                            uri, pin, rec, "SMS_ARCHIVES",
+                                            backupRecoveryCode = portableCode,
+                                            backupName = backupName
+                                        )
+                                    },
+                                    onInspectBackup = { uri, pin, rec, standardPin, standardRecoveryCode ->
+                                        backupVm.inspectBackupForRestore(
+                                            uri, pin, rec, standardPin, standardRecoveryCode
+                                        )
+                                    },
                                     onConfirmRestore = { backupVm.confirmRestoreBackup() },
                                     onCancelRestore = { backupVm.cancelRestorePreview() }
                                 )
                             }
 
                             composable<AppRoute.SecuritySettings> {
-                                SecuritySettingsScreen(
-                                    prefs = prefs,
-                                    callerStatus = callerStatus,
-                                    testLookupResult = testLookupResult,
-                                    standardUserConfigured = accountManager.isStandardUserConfigured(),
-                                    onConfigureStandardUserPin = { pin, confirmation ->
-                                        mainVm.configureStandardUserPin(pin, confirmation)
-                                    },
-                                    onRefreshCallerStatus = { callerStatus = CallCapabilitiesHelper.getStatus(context) },
-                                    onChangePin = { cur, next -> mainVm.changeOwnerPin(cur, next) },
-                                    onResetPinWithRecovery = { rec, next -> mainVm.resetPinWithRecoveryKey(rec, next) },
-                                    onThemeModeChange = { mainVm.setThemeMode(it) },
-                                    onRegionChange = { mainVm.setDefaultRegion(it) },
-                                    onCallerIdToggle = { mainVm.setCallerIdEnabled(it) },
-                                    onOverlayToggle = { mainVm.setFloatingOverlayEnabled(it) },
-                                    onLockScreenToggle = { mainVm.setShowOnLockScreen(it) },
-                                    onSuppressExemptToggle = { mainVm.setSuppressExempted(it) },
-                                    onTestCallerLookup = { mainVm.runCallerTestLookup(it) },
-                                    onShowRecoveryKey = { pendingRecoveryKey ?: mainVm.pendingOwnerRecoveryKey() }
-                                )
+                                if (isOwner) {
+                                    SecuritySettingsScreen(
+                                        prefs = prefs,
+                                        callerStatus = callerStatus,
+                                        testLookupResult = testLookupResult,
+                                        standardUserConfigured = accountManager.isStandardUserConfigured(),
+                                        onConfigureStandardUserPin = { pin, confirmation ->
+                                            mainVm.configureStandardUserPin(pin, confirmation)
+                                        },
+                                        onRefreshCallerStatus = { callerStatus = CallCapabilitiesHelper.getStatus(context) },
+                                        onChangePin = { cur, next -> mainVm.changeOwnerPin(cur, next) },
+                                        onResetPinWithRecovery = { rec, next -> mainVm.resetPinWithRecoveryKey(rec, next) },
+                                        onThemeModeChange = { mainVm.setThemeMode(it) },
+                                        onRegionChange = { mainVm.setDefaultRegion(it) },
+                                        onCallerIdToggle = { mainVm.setCallerIdEnabled(it) },
+                                        onOverlayToggle = { mainVm.setFloatingOverlayEnabled(it) },
+                                        onLockScreenToggle = { mainVm.setShowOnLockScreen(it) },
+                                        onSuppressExemptToggle = { mainVm.setSuppressExempted(it) },
+                                        onTestCallerLookup = { mainVm.runCallerTestLookup(it) },
+                                        onShowRecoveryKey = { pendingRecoveryKey ?: mainVm.pendingOwnerRecoveryKey() }
+                                    )
+                                } else {
+                                    Text("إعدادات الأمان متاحة للمدير فقط.")
+                                }
                             }
 
                             composable<AppRoute.AppInfo> {
@@ -978,6 +1168,91 @@ fun DaleelRootApp(
                             }
                         }
                         }
+                    }
+
+                        if (!isWideScreen) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp)
+                                    .windowInsetsPadding(WindowInsets.navigationBars)
+                                    .padding(bottom = 12.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.55f))
+                                    .hazeChild(
+                                        state = navigationHazeState,
+                                        style = HazeStyle(
+                                            backgroundColor = Color.Transparent,
+                                            tints = listOf(
+                                                HazeTint(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f))
+                                            ),
+                                            blurRadius = 28.dp,
+                                            noiseFactor = 0.05f
+                                        )
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        brush = Brush.verticalGradient(
+                                            listOf(
+                                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.20f),
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+                                            )
+                                        ),
+                                        shape = CircleShape
+                                    )
+                                    .testTag("floating_glass_navigation")
+                            ) {
+                                NavigationBar(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    containerColor = Color.Transparent,
+                                    tonalElevation = 0.dp
+                                ) {
+                                    NavigationBarItem(
+                                        selected = currentDestination?.hasRoute<AppRoute.Home>() == true,
+                                        modifier = Modifier.testTag("bottom_nav_home"),
+                                        onClick = { navigateTo(AppRoute.Home) },
+                                        icon = { Icon(Icons.Filled.Home, contentDescription = null) },
+                                        label = { Text("الرئيسية") },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                                            indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.82f)
+                                        )
+                                    )
+                                    NavigationBarItem(
+                                        selected = currentDestination?.hasRoute<AppRoute.Search>() == true ||
+                                            currentDestination?.hasRoute<AppRoute.SearchByName>() == true ||
+                                            currentDestination?.hasRoute<AppRoute.SearchByPhone>() == true,
+                                        onClick = { navigateTo(AppRoute.SearchByName) },
+                                        modifier = Modifier.testTag("bottom_nav_search"),
+                                        icon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                                        label = { Text("البحث") },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                                            indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.82f)
+                                        )
+                                    )
+                                    NavigationBarItem(
+                                        selected = currentDestination?.hasRoute<AppRoute.Home>() != true &&
+                                            currentDestination?.hasRoute<AppRoute.Search>() != true &&
+                                            currentDestination?.hasRoute<AppRoute.SearchByName>() != true &&
+                                            currentDestination?.hasRoute<AppRoute.SearchByPhone>() != true,
+                                        onClick = { scope.launch { drawerState.open() } },
+                                        modifier = Modifier.testTag("bottom_nav_more"),
+                                        icon = { Icon(Icons.Filled.MoreHoriz, contentDescription = null) },
+                                        label = { Text("المزيد") },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                                            indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.82f)
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    
                     }
                 }
             }

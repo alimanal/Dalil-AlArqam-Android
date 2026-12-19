@@ -51,6 +51,8 @@ import java.util.ArrayDeque
 import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.Calendar
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
 enum class SmsColumnRole { SENDER, RECEIVER, PEER_PHONE, DIRECTION, PEER_NAME, BODY, DATE, TIME }
@@ -76,10 +78,10 @@ data class SmsSheetMappingDraft(
     val isComplete: Boolean
         get() = bodyColumn != null && dateColumn != null &&
             ((senderColumn != null && receiverColumn != null) || (peerPhoneColumn != null && directionColumn != null)) &&
-            listOfNotNull(senderColumn, receiverColumn, peerPhoneColumn, directionColumn, bodyColumn, dateColumn, timeColumn).distinct().size ==
-            listOfNotNull(senderColumn, receiverColumn, peerPhoneColumn, directionColumn, bodyColumn, dateColumn, timeColumn).size
+            listOfNotNull(senderColumn, receiverColumn, peerPhoneColumn, directionColumn, peerNameColumn, bodyColumn, dateColumn, timeColumn).distinct().size ==
+            listOfNotNull(senderColumn, receiverColumn, peerPhoneColumn, directionColumn, peerNameColumn, bodyColumn, dateColumn, timeColumn).size
 
-    fun toSerializable(ownerPhone: String?): SmsSheetImportMapping? {
+    fun toSerializable(ownerPhone: String?, ownerName: String?): SmsSheetImportMapping? {
         if (!include || !isComplete) return null
         return SmsSheetImportMapping(
             sheetName = sheetName,
@@ -92,6 +94,7 @@ data class SmsSheetMappingDraft(
             directionColumn = directionColumn,
             peerNameColumn = peerNameColumn,
             ownerPhone = ownerPhone,
+            ownerName = ownerName,
             hasHeaderRow = hasHeaderRow,
             receivedTimestampColumn = receivedTimestampColumn,
             sentTimestampColumn = sentTimestampColumn,
@@ -118,13 +121,18 @@ data class SmsArchiveImportPreview(
     val contentHash: String,
     val sheets: List<SmsSheetMappingDraft>,
     val ownerName: String? = null,
-    val ownerPhone: String? = null
+    val ownerPhone: String? = null,
+    val fallbackDisplayName: String = "",
+    /** Non-null for a batch that routes each workbook to its own handset archive. */
+    val collectionName: String? = null
 )
 
 data class SmsArchiveUiState(
     val archives: List<SmsArchiveOverview> = emptyList(),
     val selectedArchiveId: Long? = null,
     val selectedArchiveName: String? = null,
+    val selectedCollectionName: String? = null,
+    val selectedArchiveCollectionName: String? = null,
     val archiveOwnerName: String = "",
     val archiveOwnerPhone: String = "",
     val files: List<SmsArchiveFileEntity> = emptyList(),
@@ -150,6 +158,8 @@ data class SmsArchiveUiState(
     val messageSearchResults: List<SmsMessageSearchHit> = emptyList(),
     val selectedMessageSearchHit: SmsMessageSearchHit? = null,
     val isSearchingMessageText: Boolean = false,
+    val messageSearchStartDateMs: Long? = null,
+    val messageSearchEndDateMs: Long? = null,
     val selectedAssociation: SmsArchiveAssociation? = null,
     val conversationNames: Map<String, List<String>> = emptyMap(),
     val selectedPeerPhone: String? = null,
@@ -175,6 +185,25 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     private var activeWorkLiveData: LiveData<WorkInfo?>? = null
     private var activeWorkObserver: Observer<WorkInfo?>? = null
     private var messageSearchJob: Job? = null
+    private var associationJob: Job? = null
+    private var clearArchiveScreenWhenIdle = false
+
+    init {
+        viewModelScope.launch {
+            _state.collect { current ->
+                if (
+                    clearArchiveScreenWhenIdle &&
+                    !current.isImporting &&
+                    !current.isInspectingFile &&
+                    current.importStage == null &&
+                    !(current.autoImportQueue && current.preview != null)
+                ) {
+                    clearArchiveScreenWhenIdle = false
+                    clearArchiveScreenStateOnExit()
+                }
+            }
+        }
+    }
 
     init {
         val filterPrefs = app.getSharedPreferences(FILTER_PREFS, android.content.Context.MODE_PRIVATE)
@@ -240,6 +269,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 it.copy(
                     selectedArchiveId = archiveId,
                     selectedArchiveName = archive.name,
+                    selectedArchiveCollectionName = archive.collectionName,
+                    selectedCollectionName = archive.collectionName,
                     archiveOwnerName = archive.ownerName.orEmpty(),
                     archiveOwnerPhone = archive.ownerPhone.orEmpty(),
                     preview = null,
@@ -264,6 +295,43 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     }
                 }
             }
+        }
+    }
+
+    /** Opens an existing named collection; later imports are attached to this same path. */
+    fun selectCollection(collectionName: String) {
+        val cleanName = collectionName.trim()
+        if (cleanName.isBlank()) return
+        val currentState = _state.value
+        if (currentState.isImporting || currentState.isInspectingFile) {
+            _state.update { it.copy(errorMessage = "انتظر اكتمال المهمة الحالية قبل فتح مسار آخر.") }
+            return
+        }
+        cleanupPendingPreviews(currentState)
+        filesJob?.cancel()
+        _state.update {
+            it.copy(
+                selectedArchiveId = null,
+                selectedArchiveName = null,
+                selectedArchiveCollectionName = cleanName,
+                selectedCollectionName = cleanName,
+                archiveOwnerName = "",
+                archiveOwnerPhone = "",
+                preview = null,
+                queuedPreviews = emptyList(),
+                isInspectingFile = false,
+                isImporting = false,
+                importProgressDone = 0,
+                importProgressTotal = 0,
+                importStage = null,
+                files = emptyList(),
+                conversations = emptyList(),
+                messages = emptyList(),
+                selectedPeerPhone = null,
+                selectedPeerNames = emptyList(),
+                errorMessage = null,
+                infoMessage = null
+            )
         }
     }
 
@@ -401,7 +469,14 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
 
     fun inspectImport(uri: Uri) = inspectImports(listOf(uri))
 
-    fun inspectImports(uris: List<Uri>, archiveIdOverride: Long? = null) {
+    fun inspectImports(uris: List<Uri>, archiveIdOverride: Long? = null) =
+        inspectImportsInternal(uris, archiveIdOverride, collectionName = null)
+
+    /** Stages several exports that will be archived separately under one named collection. */
+    fun inspectCollectionImports(uris: List<Uri>, collectionName: String) =
+        inspectImportsInternal(uris, archiveIdOverride = null, collectionName = collectionName.trim())
+
+    private fun inspectImportsInternal(uris: List<Uri>, archiveIdOverride: Long?, collectionName: String?) {
         if (_state.value.isImporting || _state.value.isInspectingFile) {
             _state.update { it.copy(errorMessage = "انتظر اكتمال الاستيراد الحالي قبل إضافة ملفات جديدة.") }
             return
@@ -411,17 +486,27 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         val archiveId = archiveIdOverride ?: _state.value.selectedArchiveId
-        if (archiveId == null || uris.isEmpty()) {
-            _state.update { it.copy(errorMessage = "اختر أرشيفاً وملف Excel واحداً على الأقل.") }
+        val collectionImport = !collectionName.isNullOrBlank()
+        if ((!collectionImport && archiveId == null) || uris.isEmpty()) {
+            _state.update { it.copy(errorMessage = "اختر أرشيفاً أو أنشئ مساراً جديداً، وحدد ملف Excel واحداً على الأقل.") }
             return
         }
         viewModelScope.launch {
             cleanupPendingPreviews(_state.value)
             val stagedPreviews = ArrayList<SmsArchiveImportPreview>(uris.distinct().size)
-            _state.update { it.copy(isInspectingFile = true, errorMessage = null, infoMessage = null, preview = null, queuedPreviews = emptyList()) }
+            _state.update {
+                it.copy(
+                    isInspectingFile = true,
+                    selectedCollectionName = collectionName ?: it.selectedCollectionName,
+                    errorMessage = null,
+                    infoMessage = null,
+                    preview = null,
+                    queuedPreviews = emptyList()
+                )
+            }
             try {
                 withContext(Dispatchers.IO) {
-                    for (uri in uris.distinct()) stagedPreviews += stageAndInspect(uri, archiveId)
+                    for (uri in uris.distinct()) stagedPreviews += stageAndInspect(uri, archiveId, collectionName)
                 }
                 _state.update {
                     it.copy(
@@ -429,9 +514,21 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         queuedPreviews = stagedPreviews.drop(1),
                         autoImportQueue = stagedPreviews.size > 1,
                         isInspectingFile = false,
-                        infoMessage = if (stagedPreviews.size == 1) "تم تحليل الملف واكتشاف الأعمدة. راجع التعيين قبل الاستيراد."
-                            else "تم تحليل ${stagedPreviews.size} ملفات. راجع التعيين المعروض؛ يكفي بدء الاستيراد مرة واحدة، وستُطبق التعديلات على الملفات المطابقة وتُعالج بقية الملفات المكتشفة بالتتابع في الخلفية."
+                        infoMessage = buildString {
+                            append(if (stagedPreviews.size == 1) "تم تحليل الملف واكتشاف الأعمدة. راجع التعيين قبل الاستيراد."
+                                else "تم تحليل ${stagedPreviews.size} ملفات. راجع التعيين؛ ستُعالج الملفات بالتتابع مع عزل هوية كل ملف. ")
+                            val unknownIdentity = stagedPreviews.count { it.ownerName.isNullOrBlank() && it.ownerPhone.isNullOrBlank() }
+                            val nameOnly = stagedPreviews.count { !it.ownerName.isNullOrBlank() && it.ownerPhone.isNullOrBlank() }
+                            if (unknownIdentity > 0) append("تنبيه: تعذر استخراج اسم أو رقم صاحب الهاتف من اسم ${unknownIdentity} ملف؛ سيسمح بالاستيراد باسم الملف نفسه دون إسناد رقم. ")
+                            if (nameOnly > 0) append("تم التعرف على اسم دون رقم في ${nameOnly} ملف؛ يمكن الاستيراد وربط الرسائل بالاسم فقط. ")
+                        }
                     )
+                }
+                // A route exit during inspection must discard staged previews; no worker
+                // owns them yet, even when the inspected batch was marked for auto-queue.
+                if (clearArchiveScreenWhenIdle) {
+                    clearArchiveScreenWhenIdle = false
+                    clearArchiveScreenStateOnExit()
                 }
             } catch (error: Exception) {
                 withContext(Dispatchers.IO) {
@@ -442,7 +539,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    private suspend fun stageAndInspect(uri: Uri, archiveId: Long): SmsArchiveImportPreview {
+    private suspend fun stageAndInspect(uri: Uri, archiveId: Long?, collectionName: String? = null): SmsArchiveImportPreview {
         val name = queryDisplayName(uri) ?: "sms-export.xlsx"
         require(name.endsWith(".xlsx", ignoreCase = true)) {
             "صيغة الاستيراد المتدفقة الحالية هي XLSX. احفظ الملف بصيغة .xlsx ثم أعد اختياره."
@@ -463,7 +560,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         try {
             val hash = sha256(staged)
             val ownerSuggestion = SmsArchiveFilenameParser.parse(name)
-            val archive = repository.getArchive(archiveId)
+            val archive = archiveId?.let { repository.getArchive(it) }
             val drafts = SmsXlsxStreamingReader(staged, app.cacheDir).use { reader ->
                 val result = ArrayList<SmsSheetMappingDraft>()
                 for (sheet in reader.sheets()) {
@@ -484,7 +581,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         peerPhoneColumn = auto?.peerPhoneColumn,
                         directionColumn = auto?.directionColumn,
                         // Contact display names are not archived message content.
-                        peerNameColumn = null,
+                        peerNameColumn = auto?.peerNameColumn,
                         receivedTimestampColumn = auto?.receivedTimestampColumn,
                         sentTimestampColumn = auto?.sentTimestampColumn,
                         requiresOwnerPhone = detected.requiresOwnerPhone
@@ -499,7 +596,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 contentHash = hash,
                 sheets = drafts,
                 ownerName = ownerSuggestion.ownerName ?: archive?.ownerName,
-                ownerPhone = ownerSuggestion.ownerPhone ?: archive?.ownerPhone
+                ownerPhone = ownerSuggestion.ownerPhone ?: archive?.ownerPhone,
+                fallbackDisplayName = SmsArchiveFilenameParser.fallbackDisplayName(name),
+                collectionName = collectionName?.takeIf(String::isNotBlank)
             )
         } catch (error: Exception) {
             staged.delete()
@@ -509,9 +608,11 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
 
     fun updateOwnerIdentity(name: String, phone: String) {
         _state.update { current ->
+            val perFileIdentity = current.preview?.collectionName != null
             current.copy(
                 preview = current.preview?.copy(ownerName = name, ownerPhone = phone),
-                queuedPreviews = current.queuedPreviews.map { queued ->
+                // In a multi-handset collection, a manual fix must never leak into other files.
+                queuedPreviews = if (perFileIdentity) current.queuedPreviews else current.queuedPreviews.map { queued ->
                     queued.copy(
                         ownerName = queued.ownerName ?: name.takeIf(String::isNotBlank),
                         ownerPhone = queued.ownerPhone ?: phone.takeIf(String::isNotBlank)
@@ -595,66 +696,121 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
 
     fun startImport() {
         if (!userAccounts.isAllowed(OwnerPermission.IMPORT_DATA)) {
-            _state.update { it.copy(errorMessage = "تنفيذ الاستيراد متاح للمالك فقط.") }
+            _state.update {
+                it.copy(
+                    isImporting = false,
+                    importStage = null,
+                    autoImportQueue = it.autoImportQueue && !clearArchiveScreenWhenIdle,
+                    errorMessage = "تنفيذ الاستيراد متاح للمالك فقط."
+                )
+            }
             return
         }
         val current = _state.value
-        val archiveId = current.selectedArchiveId
+        val selectedArchiveId = current.selectedArchiveId
         val preview = current.preview
-        if (archiveId == null || preview == null) {
-            _state.update { it.copy(errorMessage = "اختر أرشيفاً وملف Excel أولاً.") }
+        val collectionName = preview?.collectionName?.trim()?.takeIf(String::isNotBlank)
+        if (preview == null || (selectedArchiveId == null && collectionName == null)) {
+            _state.update { it.copy(isImporting = false, importStage = null,
+                autoImportQueue = it.autoImportQueue && !clearArchiveScreenWhenIdle,
+                errorMessage = "اختر أرشيفاً أو أنشئ مساراً جديداً، ثم حدد ملف Excel.") }
             return
         }
         val included = preview.sheets.filter { it.include }
-        val needsHandsetIdentity = included.any { it.peerPhoneColumn != null || it.requiresOwnerPhone }
         val ownerNormalized = PhoneNormalizer.normalize(preview.ownerPhone.orEmpty(), "YE")
-        val existingOwnerNormalized = PhoneNormalizer.normalize(current.archiveOwnerPhone, "YE")
-        if (existingOwnerNormalized.isValid && ownerNormalized.isValid && existingOwnerNormalized.normalizedPhone != ownerNormalized.normalizedPhone) {
-            _state.update { it.copy(errorMessage = "رقم صاحب الهاتف في هذا الملف يختلف عن رقم الأرشيف الحالي؛ لن نخلط تفريغ هاتف آخر في الأرشيف نفسه.") }
+        val existingOwnerNormalized = if (collectionName == null) PhoneNormalizer.normalize(current.archiveOwnerPhone, "YE") else null
+        if (existingOwnerNormalized?.isValid == true && ownerNormalized.isValid &&
+            existingOwnerNormalized.normalizedPhone != ownerNormalized.normalizedPhone
+        ) {
+            _state.update { it.copy(isImporting = false, importStage = null,
+                autoImportQueue = it.autoImportQueue && !clearArchiveScreenWhenIdle,
+                errorMessage = "رقم صاحب الهاتف في هذا الملف يختلف عن رقم الأرشيف الحالي؛ لن نخلط تفريغ هاتف آخر في الأرشيف نفسه.") }
             return
         }
-        if (needsHandsetIdentity && !ownerNormalized.isValid) {
+        if (!preview.ownerPhone.isNullOrBlank() && !ownerNormalized.isValid) {
             _state.update {
-                it.copy(errorMessage = "أدخل رقم صاحب الهاتف بصيغة صحيحة؛ يمكن أن يكون يمنياً أو دولياً مع رمز الدولة، لتحديد اتجاه inbox وsent بدقة.")
+                it.copy(isImporting = false, importStage = null,
+                    autoImportQueue = it.autoImportQueue && !clearArchiveScreenWhenIdle,
+                    errorMessage = "رقم صاحب الهاتف غير صالح. صححه أو امسحه للمتابعة بالاسم فقط دون إنشاء رقم افتراضي.")
             }
             return
         }
         if (included.isEmpty() || included.any { !it.isComplete }) {
-            _state.update { it.copy(errorMessage = "أكمل تعيين المرسل والمستقبل ونص الرسالة والتاريخ لكل ورقة محددة.") }
+            _state.update { it.copy(isImporting = false, importStage = null,
+                autoImportQueue = it.autoImportQueue && !clearArchiveScreenWhenIdle,
+                errorMessage = "أكمل تعيين المرسل والمستقبل ونص الرسالة والتاريخ لكل ورقة محددة.") }
             return
         }
 
         viewModelScope.launch(Dispatchers.IO) {
             try {
+                val archiveId = if (collectionName != null) {
+                    repository.getOrCreateArchiveForCollection(
+                        collectionName = collectionName,
+                        ownerName = preview.ownerName,
+                        ownerPhone = ownerNormalized.normalizedPhone.takeIf { ownerNormalized.isValid },
+                        fallbackDisplayName = preview.fallbackDisplayName
+                    )
+                } else {
+                    selectedArchiveId ?: throw IllegalStateException("الأرشيف المحدد غير موجود.")
+                }
                 if (repository.hasCompletedSourceFile(archiveId, preview.contentHash)) {
-                    _state.update { it.copy(errorMessage = "هذا الملف سبق استيراده إلى الأرشيف نفسه؛ تم منع تكرار استيراده.") }
+                    File(preview.stagedFilePath).delete()
+                    _state.update { state ->
+                        val next = state.queuedPreviews.firstOrNull()
+                        state.copy(
+                            preview = next,
+                            queuedPreviews = state.queuedPreviews.drop(1),
+                            autoImportQueue = state.autoImportQueue && next != null,
+                            infoMessage = "تم تخطي الملف ${preview.fileName} لأنه سبق استيراده إلى أرشيف هذا الهاتف."
+                        )
+                    }
+                    if (_state.value.autoImportQueue && _state.value.preview != null) startImport()
                     return@launch
                 }
+                val archive = repository.getArchive(archiveId)
+                    ?: throw IllegalStateException("تعذر العثور على أرشيف الهاتف المستهدف.")
                 val taskId = UUID.randomUUID().toString()
-                val mappings = included.mapNotNull { it.toSerializable(preview.ownerPhone) }
-                val persistedOwnerPhone = ownerNormalized.normalizedPhone.takeIf { ownerNormalized.isValid }
-                    ?: current.archiveOwnerPhone.takeIf(String::isNotBlank)
-                repository.updateArchiveOwnerIdentity(
-                    archiveId,
-                    preview.ownerName?.trim()?.takeIf(String::isNotBlank) ?: current.archiveOwnerName.takeIf(String::isNotBlank),
-                    persistedOwnerPhone
-                )
-                _state.update { state ->
-                    state.copy(
-                        archiveOwnerName = preview.ownerName?.trim()?.takeIf(String::isNotBlank) ?: state.archiveOwnerName,
-                        archiveOwnerPhone = ownerNormalized.normalizedPhone.takeIf { ownerNormalized.isValid } ?: state.archiveOwnerPhone
+                val persistedName = preview.ownerName?.trim()?.takeIf(String::isNotBlank)
+                    ?: archive.ownerName?.takeIf(String::isNotBlank)
+                    ?: current.archiveOwnerName.takeIf { collectionName == null && it.isNotBlank() }
+                val persistedPhone = ownerNormalized.normalizedPhone.takeIf { ownerNormalized.isValid }
+                    ?: archive.ownerPhone?.takeIf(String::isNotBlank)
+                    ?: current.archiveOwnerPhone.takeIf { collectionName == null && it.isNotBlank() }
+                val mappings = included.mapNotNull {
+                    it.toSerializable(
+                        persistedPhone,
+                        persistedName ?: preview.fallbackDisplayName
                     )
                 }
+                repository.updateArchiveOwnerIdentity(archiveId, persistedName, persistedPhone)
+
                 _state.update { state ->
                     state.copy(
-                        queuedPreviews = state.queuedPreviews.map { queued ->
+                        selectedArchiveId = archiveId,
+                        selectedArchiveName = archive.name,
+                        selectedArchiveCollectionName = archive.collectionName,
+                        selectedCollectionName = collectionName ?: archive.collectionName,
+                        archiveOwnerName = persistedName.orEmpty(),
+                        archiveOwnerPhone = persistedPhone.orEmpty(),
+                        files = if (state.selectedArchiveId == archiveId) state.files else emptyList(),
+                        queuedPreviews = if (collectionName == null) state.queuedPreviews.map { queued ->
                             queued.copy(
                                 ownerName = queued.ownerName ?: preview.ownerName,
                                 ownerPhone = queued.ownerPhone ?: preview.ownerPhone
                             )
-                        }
+                        } else state.queuedPreviews
                     )
                 }
+                if (current.selectedArchiveId != archiveId) {
+                    filesJob?.cancel()
+                    filesJob = viewModelScope.launch {
+                        repository.observeFiles(archiveId).collect { list ->
+                            _state.update { state -> if (state.selectedArchiveId == archiveId) state.copy(files = list) else state }
+                        }
+                    }
+                }
+
                 val task = SmsArchiveImportTask(
                     taskId = taskId,
                     archiveId = archiveId,
@@ -679,14 +835,21 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         isImporting = true,
                         importProgressDone = 0,
                         importProgressTotal = 0,
-                        importStage = "تمت جدولة الاستيراد في الخلفية.",
+                        importStage = if (collectionName != null) "تمت جدولة أرشفة ${preview.fileName} ضمن المسار: $collectionName" else "تمت جدولة الاستيراد في الخلفية.",
                         errorMessage = null,
                         infoMessage = null
                     )
                 }
                 withContext(Dispatchers.Main.immediate) { observeWork(request.id) }
             } catch (error: Exception) {
-                _state.update { it.copy(errorMessage = error.message ?: "تعذر جدولة استيراد الرسائل.") }
+                _state.update {
+                    it.copy(
+                        isImporting = false,
+                        importStage = null,
+                        autoImportQueue = it.autoImportQueue && !clearArchiveScreenWhenIdle,
+                        errorMessage = error.message ?: "تعذر جدولة استيراد الرسائل."
+                    )
+                }
             }
         }
     }
@@ -701,13 +864,15 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             val imported = info.progress.getLong(SmsArchiveImportWorker.KEY_IMPORTED_ROWS, 0L)
             val total = info.progress.getLong(SmsArchiveImportWorker.KEY_TOTAL_ROWS, 0L)
             val stage = info.progress.getString(SmsArchiveImportWorker.KEY_STAGE)
-            _state.update {
-                it.copy(
-                    isImporting = !info.state.isFinished,
-                    importProgressDone = imported,
-                    importProgressTotal = total,
-                    importStage = stage ?: it.importStage
-                )
+            if (!info.state.isFinished) {
+                _state.update {
+                    it.copy(
+                        isImporting = true,
+                        importProgressDone = imported,
+                        importProgressTotal = total,
+                        importStage = stage ?: it.importStage
+                    )
+                }
             }
             if (info.state.isFinished) {
                 activeWorkObserver?.let(live::removeObserver)
@@ -718,13 +883,16 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         val output = info.outputData
                         _state.update { state ->
                             val nextPreview = state.queuedPreviews.firstOrNull()
+                            val completedMessage = "اكتمل استيراد ${output.getString(SmsArchiveImportWorker.KEY_FILE_NAME).orEmpty()}: ${output.getLong(SmsArchiveImportWorker.KEY_IMPORTED_ROWS, 0L)} رسالة محفوظة، ${output.getLong(SmsArchiveImportWorker.KEY_EXCLUDED_ROWS, 0L)} مستبعدة، ${output.getLong(SmsArchiveImportWorker.KEY_INVALID_ROWS, 0L)} غير صالحة، ${output.getLong(SmsArchiveImportWorker.KEY_REVIEW_ROWS, 0L)} للمراجعة."
                             state.copy(
                                 isImporting = false,
                                 preview = nextPreview,
                                 queuedPreviews = state.queuedPreviews.drop(1),
                                 autoImportQueue = state.autoImportQueue && nextPreview != null,
+                                importProgressDone = if (nextPreview == null) 0L else state.importProgressDone,
+                                importProgressTotal = if (nextPreview == null) 0L else state.importProgressTotal,
                                 importStage = null,
-                                infoMessage = "اكتمل الاستيراد: ${output.getLong(SmsArchiveImportWorker.KEY_IMPORTED_ROWS, 0L)} رسالة محفوظة، ${output.getLong(SmsArchiveImportWorker.KEY_EXCLUDED_ROWS, 0L)} مستبعدة، ${output.getLong(SmsArchiveImportWorker.KEY_INVALID_ROWS, 0L)} غير صالحة، ${output.getLong(SmsArchiveImportWorker.KEY_REVIEW_ROWS, 0L)} للمراجعة."
+                                infoMessage = completedMessage
                             )
                         }
                         if (_state.value.autoImportQueue && _state.value.preview != null) {
@@ -797,6 +965,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     fun openMessageSearchConversation(hit: SmsMessageSearchHit) {
         if (!userAccounts.isAllowed(OwnerPermission.SEARCH_SMS_ARCHIVES)) return
         _state.update { it.copy(selectedMessageSearchHit = hit, messages = emptyList(),
+            messageSearchStartDateMs = null, messageSearchEndDateMs = null,
             isLoadingMoreMessages = true, hasMoreMessages = false, errorMessage = null) }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
@@ -817,34 +986,83 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    /** Applies a calendar-day range to the complete message-pair conversation, including later pages. */
+    fun filterMessageSearchConversationByDateRange(startDateMs: Long?, endDateMs: Long?) {
+        if (!userAccounts.isAllowed(OwnerPermission.SEARCH_SMS_ARCHIVES)) return
+        val hit = _state.value.selectedMessageSearchHit ?: return
+        if (startDateMs != null && endDateMs != null && endDateMs < startDateMs) return
+        _state.update { current -> current.copy(
+            messageSearchStartDateMs = startDateMs,
+            messageSearchEndDateMs = endDateMs,
+            messages = emptyList(),
+            isLoadingMoreMessages = true,
+            hasMoreMessages = false,
+            errorMessage = null
+        ) }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val effectiveStart = startDateMs?.let(::localStartOfPickerDay)
+                val effectiveEnd = (endDateMs ?: startDateMs)?.let(::localEndOfPickerDay)
+                repository.getMessagePairConversation(
+                    hit.archiveId, hit.senderNormalized, hit.receiverNormalized,
+                    limit = MESSAGE_PAGE_SIZE, offset = 0,
+                    startTimestampMs = effectiveStart, endTimestampMs = effectiveEnd
+                )
+            }.onSuccess { page ->
+                _state.update { current ->
+                    if (current.selectedMessageSearchHit?.messageId != hit.messageId ||
+                        current.messageSearchStartDateMs != startDateMs || current.messageSearchEndDateMs != endDateMs) current
+                    else current.copy(messages = page, isLoadingMoreMessages = false,
+                        hasMoreMessages = page.size >= MESSAGE_PAGE_SIZE)
+                }
+            }.onFailure { error ->
+                _state.update { current ->
+                    if (current.selectedMessageSearchHit?.messageId != hit.messageId ||
+                        current.messageSearchStartDateMs != startDateMs || current.messageSearchEndDateMs != endDateMs) current
+                    else current.copy(isLoadingMoreMessages = false,
+                        errorMessage = error.message ?: "تعذر تطبيق تصفية التاريخ على الرسائل.")
+                }
+            }
+        }
+    }
     fun loadMoreMessageSearchConversation() {
         if (!userAccounts.isAllowed(OwnerPermission.SEARCH_SMS_ARCHIVES)) return
         val current = _state.value
         val hit = current.selectedMessageSearchHit ?: return
         if (current.isLoadingMoreMessages || !current.hasMoreMessages) return
         val offset = current.messages.size
+        val requestedStartDate = current.messageSearchStartDateMs
+        val requestedEndDate = current.messageSearchEndDateMs
         _state.update { it.copy(isLoadingMoreMessages = true) }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 repository.getMessagePairConversation(
                     hit.archiveId, hit.senderNormalized, hit.receiverNormalized,
-                    limit = MESSAGE_PAGE_SIZE, offset = offset
+                    limit = MESSAGE_PAGE_SIZE, offset = offset,
+                    startTimestampMs = requestedStartDate?.let(::localStartOfPickerDay),
+                    endTimestampMs = (requestedEndDate ?: requestedStartDate)?.let(::localEndOfPickerDay)
                 )
             }.onSuccess { page ->
                 _state.update { state ->
-                    if (state.selectedMessageSearchHit?.messageId != hit.messageId) state
+                    if (state.selectedMessageSearchHit?.messageId != hit.messageId ||
+                        state.messageSearchStartDateMs != requestedStartDate || state.messageSearchEndDateMs != requestedEndDate) state
                     else state.copy(messages = state.messages + page,
                         isLoadingMoreMessages = false, hasMoreMessages = page.size >= MESSAGE_PAGE_SIZE)
                 }
             }.onFailure { error ->
-                _state.update { it.copy(isLoadingMoreMessages = false,
-                    errorMessage = error.message ?: "تعذر تحميل بقية المحادثة.") }
+                _state.update { state ->
+                    if (state.selectedMessageSearchHit?.messageId != hit.messageId ||
+                        state.messageSearchStartDateMs != requestedStartDate || state.messageSearchEndDateMs != requestedEndDate) state
+                    else state.copy(isLoadingMoreMessages = false,
+                        errorMessage = error.message ?: "تعذر تحميل بقية المحادثة.")
+                }
             }
         }
     }
 
     fun closeMessageSearchConversation() {
         _state.update { it.copy(selectedMessageSearchHit = null, messages = emptyList(),
+            messageSearchStartDateMs = null, messageSearchEndDateMs = null,
             isLoadingMoreMessages = false, hasMoreMessages = false) }
     }
 
@@ -858,6 +1076,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 messageSearchResults = emptyList(),
                 selectedMessageSearchHit = null,
                 isSearchingMessageText = false,
+                messageSearchStartDateMs = null,
+                messageSearchEndDateMs = null,
                 messages = if (wasTextSearchConversation) emptyList() else current.messages,
                 isLoadingMoreMessages = if (wasTextSearchConversation) false else current.isLoadingMoreMessages,
                 hasMoreMessages = if (wasTextSearchConversation) false else current.hasMoreMessages
@@ -892,17 +1112,32 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun searchAssociationsAcrossArchives(value: String) {
+        associationJob?.cancel()
+        associationJob = null
+        if (!userAccounts.isAllowed(OwnerPermission.SEARCH_SMS_ASSOCIATIONS)) {
+            _state.update { it.copy(associationQuery = "", associations = emptyList(), selectedAssociation = null,
+                messages = emptyList(), isSearching = false, errorMessage = "لا تملك صلاحية البحث في ارتباطات أرقام SMS.") }
+            return
+        }
+        val normalized = PhoneNormalizer.normalize(value, "YE")
+        if (!normalized.isValid || normalized.normalizedPhone.isBlank()) {
+            _state.update { it.copy(associationQuery = value, associations = emptyList(), selectedAssociation = null,
+                messages = emptyList(), isSearching = false, errorMessage = "أدخل رقم هاتف صالحاً مثل 712345678 أو +967712345678.",
+                infoMessage = null) }
+            return
+        }
+        val lookupPhone = normalized.normalizedPhone
         _state.update {
-            it.copy(associationQuery = value, isSearching = true, errorMessage = null,
+            it.copy(associationQuery = lookupPhone, isSearching = true, errorMessage = null,
                 infoMessage = null, associations = emptyList(), selectedAssociation = null, messages = emptyList())
         }
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching { repository.findAssociationsAcrossArchives(value) }
+        associationJob = viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repository.findAssociationsAcrossArchives(lookupPhone) }
                 .onSuccess { found ->
                     _state.update {
                         it.copy(associations = found, isSearching = false,
-                            infoMessage = if (found.isEmpty()) "لا توجد ارتباطات لهذا الرقم في الأرشيفات المحفوظة."
-                            else "عُثر على ${found.size} ارتباطاً عبر الأرشيفات وملفات التفريغ.")
+                            infoMessage = if (found.isEmpty()) "لا توجد محادثات أو رسائل لهذا الرقم في أرشيفات SMS."
+                                else "عُثر على ${found.size} ارتباطاً لهذا الرقم في الرسائل المرسلة أو المستقبلة.")
                     }
                 }
                 .onFailure { error ->
@@ -912,16 +1147,18 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun openAssociationConversation(association: SmsArchiveAssociation) {
+        if (!userAccounts.isAllowed(OwnerPermission.SEARCH_SMS_ASSOCIATIONS)) return
+        associationJob?.cancel()
         val lookup = _state.value.associationQuery
         _state.update { it.copy(selectedAssociation = association, messages = emptyList(), isLoadingMoreMessages = true) }
-        viewModelScope.launch(Dispatchers.IO) {
+        associationJob = viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 repository.getAssociationConversation(association.archiveId, association.sourceFileId,
-                    lookup, association.peerPhone, limit = 1000, offset = 0)
+                    lookup, limit = 1000, offset = 0)
             }.onSuccess { messages ->
                 _state.update {
                     it.copy(selectedAssociation = association, selectedPeerPhone = association.peerPhone,
-                        selectedPeerNames = listOfNotNull(association.peerName).filter(String::isNotBlank),
+                        selectedPeerNames = emptyList(),
                         normalizedLookupPhone = PhoneNormalizer.normalize(lookup, "YE").normalizedPhone,
                         messages = messages, isLoadingMoreMessages = false,
                         hasMoreMessages = messages.size >= MESSAGE_PAGE_SIZE, errorMessage = null)
@@ -933,16 +1170,18 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun loadMoreAssociationMessages() {
+        if (!userAccounts.isAllowed(OwnerPermission.SEARCH_SMS_ASSOCIATIONS)) return
         val current = _state.value
         val association = current.selectedAssociation ?: return
         if (current.isLoadingMoreMessages || !current.hasMoreMessages) return
         val lookup = current.associationQuery
         val offset = current.messages.size
         _state.update { it.copy(isLoadingMoreMessages = true) }
-        viewModelScope.launch(Dispatchers.IO) {
+        associationJob?.cancel()
+        associationJob = viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 repository.getAssociationConversation(
-                    association.archiveId, association.sourceFileId, lookup, association.peerPhone,
+                    association.archiveId, association.sourceFileId, lookup,
                     limit = MESSAGE_PAGE_SIZE, offset = offset
                 )
             }.onSuccess { page ->
@@ -959,9 +1198,67 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun closeAssociationConversation() {
+        associationJob?.cancel()
+        associationJob = null
         _state.update { it.copy(selectedAssociation = null, selectedPeerPhone = null,
             selectedPeerNames = emptyList(), messages = emptyList(), isLoadingMoreMessages = false,
             hasMoreMessages = false) }
+    }
+
+    fun clearAssociationSearch() {
+        associationJob?.cancel()
+        associationJob = null
+        _state.update {
+            it.copy(
+                associationQuery = "",
+                associations = emptyList(),
+                selectedAssociation = null,
+                selectedPeerPhone = null,
+                selectedPeerNames = emptyList(),
+                messages = if (it.selectedAssociation != null) emptyList() else it.messages,
+                isSearching = false,
+                isLoadingMoreMessages = false,
+                hasMoreMessages = false,
+                errorMessage = null,
+                infoMessage = null
+            )
+        }
+    }
+
+    fun clearArchiveScreenStateOnExit() {
+        val current = _state.value
+        if (current.isImporting || current.isInspectingFile) {
+            clearArchiveScreenWhenIdle = true
+            return
+        }
+        clearSelectedArchive()
+        clearOwnerOnlySearch()
+        clearAssociationSearch()
+        _state.update {
+            it.copy(
+                selectedCollectionName = null,
+                selectedArchiveCollectionName = null,
+                selectedArchiveId = null,
+                selectedArchiveName = null,
+                archiveOwnerName = "",
+                archiveOwnerPhone = "",
+                associationQuery = "",
+                associations = emptyList(),
+                selectedAssociation = null,
+                selectedMessageSearchHit = null,
+                messageSearchQuery = "",
+                messageSearchResults = emptyList(),
+                searchPhone = "",
+                normalizedLookupPhone = "",
+                conversations = emptyList(),
+                conversationNames = emptyMap(),
+                messages = emptyList(),
+                selectedPeerPhone = null,
+                selectedPeerNames = emptyList(),
+                errorMessage = null,
+                infoMessage = null
+            )
+        }
     }
 
     fun openConversation(peerPhone: String) {
@@ -1024,16 +1321,30 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun clearSelectedArchive() {
-        cleanupPendingPreviews(_state.value)
+        val currentState = _state.value
+        cleanupPendingPreviews(currentState)
         filesJob?.cancel()
+        val returnToCollection = !currentState.selectedCollectionName.isNullOrBlank() &&
+            (currentState.selectedArchiveId != null || currentState.preview != null)
         _state.update {
             it.copy(
                 selectedArchiveId = null,
                 selectedArchiveName = null,
+                selectedArchiveCollectionName = if (returnToCollection) it.selectedCollectionName else null,
+                selectedCollectionName = it.selectedCollectionName.takeIf { returnToCollection },
                 archiveOwnerName = "",
                 archiveOwnerPhone = "",
                 preview = null,
                 queuedPreviews = emptyList(),
+                autoImportQueue = false,
+                isInspectingFile = false,
+                isImporting = false,
+                importProgressDone = 0L,
+                importProgressTotal = 0L,
+                importStage = null,
+                isSearching = false,
+                isLoadingMoreMessages = false,
+                hasMoreMessages = false,
                 files = emptyList(),
                 conversations = emptyList(),
                 conversationNames = emptyMap(),
@@ -1041,7 +1352,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 selectedPeerPhone = null,
                 selectedPeerNames = emptyList(),
                 searchPhone = "",
-                normalizedLookupPhone = ""
+                normalizedLookupPhone = "",
+                errorMessage = null,
+                infoMessage = null
             )
         }
     }
@@ -1092,4 +1405,23 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         private const val KEY_ALLOWED_SENDERS = "allowed_sender_ids"
         private const val KEY_ALLOWED_PHRASES = "allowed_message_phrases"
     }
+}
+
+/** DatePicker stores UTC-midnight dates; message timestamps use the device local time zone. */
+private fun localStartOfPickerDay(utcMidnightMillis: Long): Long {
+    val pickerDate = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = utcMidnightMillis }
+    return Calendar.getInstance().apply {
+        clear()
+        set(pickerDate.get(Calendar.YEAR), pickerDate.get(Calendar.MONTH), pickerDate.get(Calendar.DAY_OF_MONTH), 0, 0, 0)
+    }.timeInMillis
+}
+
+private fun localEndOfPickerDay(utcMidnightMillis: Long): Long {
+    val pickerDate = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = utcMidnightMillis }
+    return Calendar.getInstance().apply {
+        clear()
+        set(pickerDate.get(Calendar.YEAR), pickerDate.get(Calendar.MONTH), pickerDate.get(Calendar.DAY_OF_MONTH), 0, 0, 0)
+        add(Calendar.DAY_OF_MONTH, 1)
+        add(Calendar.MILLISECOND, -1)
+    }.timeInMillis
 }

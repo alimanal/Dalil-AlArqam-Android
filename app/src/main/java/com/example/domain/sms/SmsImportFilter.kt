@@ -87,6 +87,71 @@ object SmsImportFilter {
         Regex("""(?iu)(فاتورتك المستحقة|تم استلام طلبك|رقم طلبك|تم تنفيذ العملية بنجاح)""")
     )
 
+    /**
+     * Conservative classifier for a handset export where the handset owner is known
+     * by name but no verified phone number is available. The contact endpoint must
+     * still be a valid phone; no synthetic number is introduced for the owner.
+     */
+    fun classifyWithUnknownOwner(
+        peerPhone: String,
+        body: String,
+        peerIsSender: Boolean,
+        settings: Settings = Settings()
+    ): Result {
+        val peer = PhoneNormalizer.normalize(peerPhone, "YE")
+        if (!peer.isValid) {
+            return Result(
+                Decision.EXCLUDE,
+                Reason.NON_PERSONAL_ENDPOINT,
+                "رقم جهة الاتصال غير صالح؛ لا يمكن حفظ طرف الرسالة بأمان."
+            )
+        }
+
+        val senderToken = if (peerIsSender) normalizeToken(peerPhone) else ""
+        val normalizedBody = normalizeBody(body)
+        if (settings.excludeKnownCarriers && peerIsSender && isKnownCarrierSender(senderToken)) {
+            return Result(Decision.EXCLUDE, Reason.KNOWN_CARRIER_SENDER, "رسالة واردة من معرّف معروف لشركة اتصالات.")
+        }
+        if (peerIsSender && settings.allowedSenders.any { normalizeToken(it) == senderToken }) {
+            return Result(Decision.KEEP, Reason.ALLOWLISTED_SENDER, "المرسل موجود في قائمة الاحتفاظ.")
+        }
+        if (settings.allowedPhrases.any { phrase ->
+                val normalizedPhrase = normalizeBody(phrase)
+                normalizedPhrase.isNotEmpty() && normalizedBody.contains(normalizedPhrase)
+            }
+        ) {
+            return Result(Decision.KEEP, Reason.ALLOWLISTED_CONTENT, "الرسالة تحتوي على عبارة موجودة في قائمة الاحتفاظ.")
+        }
+        if (otpOrSecurityPatterns.any { it.containsMatchIn(normalizedBody) }) {
+            return Result(Decision.KEEP, Reason.PERSONAL_OR_UNCLASSIFIED, "رسالة تحقق أو رمز أمان؛ تم الاحتفاظ بها.")
+        }
+
+        val strongSignals = promotionalSignals.count { it.containsMatchIn(normalizedBody) }
+        val hasWeakSignal = weakPromotionalSignals.any { it.containsMatchIn(normalizedBody) }
+        val hasClearServiceNotice = clearServiceNoticePatterns.any { it.containsMatchIn(normalizedBody) }
+        // The unknown endpoint is the handset owner, not an inferred service sender.
+        val senderIsAlphaId = false
+
+        if (settings.excludeAdvertisements &&
+            (strongSignals >= 1 || (hasWeakSignal && senderIsAlphaId && hasClearServiceNotice))
+        ) {
+            return Result(Decision.EXCLUDE, Reason.CLEAR_ADVERTISEMENT, "محتوى ترويجي أو إشعار خدمة آلي واضح.")
+        }
+        if (strongSignals == 0 && hasWeakSignal) {
+            return Result(Decision.REVIEW, Reason.POSSIBLE_ADVERTISEMENT, "توجد كلمة قد تكون ترويجية؛ احتُفظ بالرسالة لتجنب حذف رسالة شخصية.")
+        }
+
+        return if (peer.isInternational) {
+            Result(
+                Decision.KEEP,
+                Reason.INTERNATIONAL_PERSONAL_ENDPOINT,
+                "تم التحقق من رقم جهة الاتصال الدولي والاحتفاظ بالرسالة. الدولة: ${peer.countryName}."
+            )
+        } else {
+            Result(Decision.KEEP, Reason.PERSONAL_OR_UNCLASSIFIED, "تم التحقق من رقم جهة الاتصال؛ رقم صاحب الهاتف غير متاح.")
+        }
+    }
+
     fun classify(message: Message, settings: Settings = Settings()): Result {
         val sender = normalizeToken(message.sender)
         val body = normalizeBody(message.body)

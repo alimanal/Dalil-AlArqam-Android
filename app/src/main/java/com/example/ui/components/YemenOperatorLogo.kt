@@ -71,7 +71,7 @@ fun YemenOperatorLogo(
             ) {
                 Text(
                     text = if (operator == YemenOperator.TELEYEMEN_4G) "4G" else "—",
-                    color = if (operator == YemenOperator.TELEYEMEN_4G) Color(0xFF18845A)
+                    color = if (operator == YemenOperator.TELEYEMEN_4G) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.onSurfaceVariant,
                     fontWeight = FontWeight.Black,
                     fontSize = 14.sp,

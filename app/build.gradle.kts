@@ -63,6 +63,7 @@ android {
     }
   }
   compileOptions {
+    isCoreLibraryDesugaringEnabled = true
     sourceCompatibility = JavaVersion.VERSION_11
     targetCompatibility = JavaVersion.VERSION_11
   }
@@ -74,9 +75,25 @@ android {
     unitTests {
       isIncludeAndroidResources = true
       all {
+        val heapDumpDirectory =
+          project.layout.buildDirectory.dir("outputs/test-heap-dumps/${it.name}").get().asFile
+        // Bound the forked test JVM separately from the Gradle daemon.
+        it.maxHeapSize = "1g"
+        it.jvmArgs(
+          "-XX:+HeapDumpOnOutOfMemoryError",
+          "-XX:HeapDumpPath=${heapDumpDirectory.absolutePath}"
+        )
+        it.doFirst {
+          if (!heapDumpDirectory.isDirectory && !heapDumpDirectory.mkdirs()) {
+            throw org.gradle.api.GradleException(
+              "Could not create test heap dump directory: $heapDumpDirectory"
+            )
+          }
+        }
         // Keep failing Robolectric assertions and diagnostic output visible in CI logs.
         it.testLogging {
-          events("failed", "standardOut", "standardError")
+          // Show individual test starts and completions to identify a stalled test precisely.
+          events("started", "passed", "skipped", "failed", "standardOut", "standardError")
           exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
           showStandardStreams = true
         }
@@ -84,8 +101,8 @@ android {
         // Use Google's Maven Central mirror to avoid Maven Central 429 responses in CI.
         it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2/")
         it.systemProperty("robolectric.dependency.repo.id", "google-maven-central-mirror")
-        val sdk35JarDir = file("${System.getProperty("user.home")}/.m2/repository/org/robolectric/android-all-instrumented/15-robolectric-13954326-i7")
-        if (sdk35JarDir.exists()) {
+        val sdk35JarDir = file("${System.getProperty("user.home")}/.m2/repository/org/robolectric/android-all-instrumented/15-robolectric-14663667-2-i7")
+        if (sdk35JarDir.resolve("android-all-instrumented-15-robolectric-14663667-2-i7.jar").isFile) {
           it.systemProperty("robolectric.offline", "true")
           it.systemProperty("robolectric.dependency.dir", sdk35JarDir.absolutePath)
         }
@@ -110,7 +127,9 @@ secrets {
 
 // Unused network/cloud dependencies are commented out to enforce 100% offline privacy and zero INTERNET permission.
 dependencies {
+  coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
   implementation(platform(libs.androidx.compose.bom))
+  implementation(libs.haze)
   // implementation(platform(libs.firebase.bom))
   // implementation(libs.accompanist.permissions)
   implementation(libs.androidx.activity.compose)
@@ -122,6 +141,7 @@ dependencies {
   implementation(libs.androidx.compose.material.icons.extended)
   implementation(libs.androidx.compose.material3)
   implementation(libs.androidx.compose.ui)
+  implementation(libs.androidx.compose.ui.text.google.fonts)
   implementation(libs.androidx.compose.ui.graphics)
   implementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.core.ktx)
@@ -134,11 +154,13 @@ dependencies {
   implementation(libs.androidx.room.runtime)
   implementation(libs.androidx.sqlite.ktx)
   implementation(libs.sqlcipher.android)
+  // Explicit provider: Android Conscrypt buffers large GCM updates; BC streams bounded updates.
+  implementation("org.bouncycastle:bcprov-jdk18on:1.80")
   implementation(libs.libphonenumber)
   implementation(libs.jxl)
-  implementation(libs.androidx.work.runtime.ktx)
+  implementation(libs.androidx.work.runtime)
   implementation(libs.kotlinx.serialization.json)
-  // implementation(libs.coil.compose)
+  implementation(libs.coil.compose)
   // implementation(libs.converter.moshi)
   // implementation(libs.firebase.ai)
   // implementation(libs.firebase.firestore)
