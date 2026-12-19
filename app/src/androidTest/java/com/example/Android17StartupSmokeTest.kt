@@ -3,6 +3,7 @@ package com.example
 import android.os.Build
 import android.os.SystemClock
 import android.view.ViewGroup
+import java.io.File
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -52,6 +53,14 @@ class Android17StartupSmokeTest {
         assertTrue(
             "SecurityManager must recreate the missing app files directory.",
             appFilesDirectory.isDirectory
+        )
+        assertTrue(
+            "The encrypted owner vault must be written after directory recreation.",
+            File(appFilesDirectory, "daleel_security_vault.bin").isFile
+        )
+        assertTrue(
+            "The pending recovery credential must be written after directory recreation.",
+            File(appFilesDirectory, "daleel_pending_recovery.bin").isFile
         )
         assertEquals(
             "The test owner PIN must be verified through the production security path.",
