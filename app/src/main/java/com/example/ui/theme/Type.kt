@@ -20,9 +20,6 @@ val IbmPlexArabicLocalFallback = FontFamily(
 )
 val IbmPlexArabic = IbmPlexArabicLocalFallback
 
-// Compatibility alias retained for existing call sites.
-@Deprecated("Use IbmPlexArabic")
-val IbmPlexArabicFontFamily = IbmPlexArabic
 
 /** Monospaced technical text style for hashes, identifiers, and diagnostic values. */
 val technicalStyle = TextStyle(

@@ -127,7 +127,7 @@ class DaleelCallScreeningService : CallScreeningService() {
         } else {
             @Suppress("DEPRECATION")
             val listener = object : PhoneStateListener() {
-                @Deprecated("Deprecated in Java")
+                @Suppress("OVERRIDE_DEPRECATION")
                 override fun onCallStateChanged(state: Int, phoneNumber: String?) {
                     if (state == TelephonyManager.CALL_STATE_IDLE) {
                         CallerOverlayManager.dismissOverlay(applicationContext)
