@@ -75,20 +75,13 @@ object CallerOverlayManager {
             val density = appCtx.resources.displayMetrics.density
             fun dp(value: Int): Int = (value * density).toInt()
 
+            // WindowMetrics exposes supported system-bar insets on Android 11+.
+            // Older releases keep a small fixed top margin instead of reading hidden framework resources.
             val statusBarInset = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 wm.currentWindowMetrics.windowInsets
                     .getInsets(WindowInsets.Type.statusBars()).top
             } else {
-                val resourceId = appCtx.resources.getIdentifier(
-                    "status_bar_height",
-                    "dimen",
-                    "android"
-                )
-                if (resourceId != 0) {
-                    appCtx.resources.getDimensionPixelSize(resourceId)
-                } else {
-                    0
-                }
+                0
             }
 
             val params = WindowManager.LayoutParams(
