@@ -215,6 +215,10 @@ class SearchScreenUiTests {
         composeRule.onNodeWithTag("search_filter_yemen_mobile").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_filter_yemen_mobile").assertIsSelected()
+        // Yemen Mobile's 77 prefix must retain the matching external record.
+        composeRule.onNodeWithTag("search_screen").performScrollToIndex(2)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("اسم يمن موبايل").assertIsDisplayed()
 
         composeRule.onNodeWithTag("search_filter_you").performClick()
         composeRule.waitForIdle()
