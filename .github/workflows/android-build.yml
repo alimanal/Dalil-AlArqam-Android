@@ -770,11 +770,11 @@ jobs:
           grep -Fxq "$avd_name" "$RUNNER_TEMP/android17-avd-list.log"
 
           accel_mode="${{ steps.enable-kvm.outputs.accel_mode }}"
+          # [مُعدل] The Android 17 PS16K image crashes SurfaceFlinger with the legacy indirect renderer (mapper.ranchu ReadColorBufferDma assertion).
+          # Use the current SwiftShader renderer to avoid that host-side graphics backend failure.
           "$emulator_bin" -avd "$avd_name" -accel "$accel_mode" \
             -no-window -no-audio -no-boot-anim -camera-back none \
             -no-snapshot -wipe-data -memory 3072 -cores 2 \
-            # [مُعدل] The Android 17 PS16K image crashes SurfaceFlinger with the legacy indirect renderer (mapper.ranchu ReadColorBufferDma assertion).
-            # Use the current SwiftShader renderer to avoid that host-side graphics backend failure.
             -gpu swiftshader > "$RUNNER_TEMP/android17-emulator.log" 2>&1 &
           emulator_pid=$!
           cleanup() {
