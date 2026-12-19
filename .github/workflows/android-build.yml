@@ -71,7 +71,8 @@ jobs:
         uses: gradle/actions/setup-gradle@v6.5.0
         with:
           gradle-version: '9.9.4'
-          cache-read-only: false
+          # The build job is the sole writer; this job restores the shared Gradle home cache read-only.
+          cache-read-only: true
           gradle-home-cache-includes: |
             caches
             wrapper
