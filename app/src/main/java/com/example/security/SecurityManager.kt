@@ -102,7 +102,11 @@ class SecurityManager(
             )
         }
         val freshDek = ByteArray(32).also { rng.nextBytes(it) }
-        tempFile.writeBytes(sealer.seal(freshDek))
+        writeAtomically(
+            tempFile,
+            sealer.seal(freshDek),
+            "تعذر حفظ مفتاح قاعدة البيانات المؤقت بأمان."
+        )
         return freshDek
     }
 
@@ -231,16 +235,11 @@ class SecurityManager(
     }
 
     private fun writePendingRecoveryKey(recoveryKey: String) {
-        val temporary = File(pendingRecoveryFile.parentFile, "$PENDING_RECOVERY_FILE_NAME.tmp")
-        FileOutputStream(temporary).use { output ->
-            output.write(sealer.seal(recoveryKey.toByteArray(Charsets.UTF_8)))
-            output.fd.sync()
-        }
-        pendingRecoveryFile.delete()
-        if (!temporary.renameTo(pendingRecoveryFile)) {
-            temporary.delete()
-            throw IllegalStateException("تعذر حفظ مفتاح الاسترداد المؤقت بأمان")
-        }
+        writeAtomically(
+            pendingRecoveryFile,
+            sealer.seal(recoveryKey.toByteArray(Charsets.UTF_8)),
+            "تعذر حفظ مفتاح الاسترداد المؤقت بأمان"
+        )
     }
 
     @Synchronized
@@ -411,7 +410,40 @@ class SecurityManager(
 
     private fun writeVault(vault: SealedSecurityVault) {
         val serialized = json.encodeToString(vault).toByteArray(Charsets.UTF_8)
-        vaultFile.writeBytes(sealer.seal(serialized))
+        writeAtomically(
+            vaultFile,
+            sealer.seal(serialized),
+            "تعذر حفظ ملف الحماية بأمان."
+        )
+    }
+
+    /**
+     * App-private storage is normally created by Android, but startup and test contexts
+     * may expose a not-yet-created files directory. Never write key material until the
+     * directory is verified, and commit each sealed file through a synced sibling file.
+     */
+    private fun writeAtomically(destination: File, contents: ByteArray, errorMessage: String) {
+        val directory = destination.parentFile
+            ?: throw DatabaseKeyUnavailableException("مسار تخزين مفاتيح الحماية غير صالح.")
+        if (!directory.isDirectory && !directory.mkdirs() && !directory.isDirectory) {
+            throw DatabaseKeyUnavailableException(
+                "تعذر إنشاء مجلد بيانات الحماية؛ لم يتم تغيير مفاتيح قاعدة البيانات."
+            )
+        }
+
+        val temporary = File(directory, destination.name + ".tmp")
+        try {
+            FileOutputStream(temporary).use { output ->
+                output.write(contents)
+                output.fd.sync()
+            }
+            if (!temporary.renameTo(destination)) {
+                throw DatabaseKeyUnavailableException(errorMessage)
+            }
+        } catch (failure: Throwable) {
+            temporary.delete()
+            throw failure
+        }
     }
 
     private fun generateFormattedRecoveryKey(): String = FIXED_RECOVERY_KEY
