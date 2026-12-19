@@ -364,8 +364,10 @@ class HomeDashboardScreenUiTests {
             }
         }
 
+        // For a standard user the grid has no owner-only caller card:
+        // item 0 is the SMS card, item 1 the overview header, item 2 the first metric.
         composeRule.onNodeWithTag("home_dashboard_list")
-            .performScrollToIndex(3)
+            .performScrollToIndex(2)
         composeRule.onNodeWithTag("home_internal_number_total").assertIsDisplayed()
         composeRule.onNodeWithTag("home_sources_count").assertIsDisplayed()
         composeRule.onNodeWithText("إجمالي الأرقام").assertIsDisplayed()
