@@ -1,11 +1,14 @@
 package com.example
 
 import android.content.Context
+import android.content.ContextWrapper
 import androidx.test.core.app.ApplicationProvider
 import com.example.security.DatabaseKeyUnavailableException
 import com.example.security.MasterKeySealer
+import com.example.security.PinVerificationResult
 import com.example.security.SecurityManager
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -16,6 +19,7 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -40,6 +44,28 @@ class SecurityManagerLegacyStateRecoveryTests {
     private fun clearFiles(context: Context) {
         listOf("daleel_security_vault.bin", "daleel_init_dek.bin").forEach { context.filesDir.resolve(it).delete() }
         context.getDatabasePath("daleel_alarqam_encrypted.db").delete()
+    }
+
+    @Test
+    fun missingFilesDirectoryIsCreatedBeforeOwnerKeyInitialization() {
+        val baseContext = ApplicationProvider.getApplicationContext<Context>()
+        val isolatedFilesDir = File(baseContext.cacheDir, "security-files-" + System.nanoTime())
+        isolatedFilesDir.deleteRecursively()
+        val isolatedContext = object : ContextWrapper(baseContext) {
+            override fun getFilesDir(): File = isolatedFilesDir
+        }
+
+        try {
+            val manager = SecurityManager(isolatedContext, TestSealer())
+            manager.initializeOwnerPinFromInstallation("6644")
+
+            assertTrue("The private files directory must be created before key writes.", isolatedFilesDir.isDirectory)
+            assertTrue("The encrypted security vault must be persisted.", File(isolatedFilesDir, "daleel_security_vault.bin").isFile)
+            assertTrue("The pending recovery key must be persisted.", File(isolatedFilesDir, "daleel_pending_recovery.bin").isFile)
+            assertEquals(PinVerificationResult.Success, manager.verifyOwnerPin("6644"))
+        } finally {
+            isolatedFilesDir.deleteRecursively()
+        }
     }
 
     @Test
