@@ -349,7 +349,7 @@ jobs:
           fi
 
           suppressions="$(grep -RInF '@Suppress("DEPRECATION")' app/src/main --include='*.kt' || true)"
-          suppression_count="$(printf '%s\\n' "$suppressions" | sed '/^$/d' | wc -l | tr -d ' ')"
+          suppression_count="$(grep -cF '@Suppress("DEPRECATION")' <<< "$suppressions" || true)"
           if [[ "$suppression_count" != "2" ]] ||
              ! grep -q 'CallerLockScreenActivity.kt' <<< "$suppressions" ||
              ! grep -q 'CallerOverlayManager.kt' <<< "$suppressions" ||
