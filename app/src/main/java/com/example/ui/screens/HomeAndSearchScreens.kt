@@ -854,72 +854,43 @@ fun SearchScreen(
                     .testTag("search_fixed_header"),
                 verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
             ) {
-        DaleelCard(
+        Row(
             modifier = Modifier.fillMaxWidth().testTag("search_header_card"),
-            variant = DaleelCardVariant.Selected
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
-            ) {
-                Icon(Icons.Filled.Search, contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(DaleelSpacing.xl))
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
-                ) {
-                    Text(
-                        if (mode == SearchScreenMode.NAME) "البحث بالاسم" else "البحث بالرقم",
-                        style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        if (mode == SearchScreenMode.NAME) {
-                            "اعثر على الاسم كاملاً أو بجزء منه"
-                        } else {
-                            "طابق الرقم مهما اختلف تنسيقه"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-
-        DaleelCard(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
-            ) {
-                DaleelButton(
-                    text = "الاسم",
-                    onClick = {
-                        if (mode != SearchScreenMode.NAME) {
-                            onQueryChange("")
-                            onNavigate(AppRoute.SearchByName)
-                        }
-                    },
-                    modifier = Modifier.weight(1f)
-                        .semantics { selected = (mode == SearchScreenMode.NAME) }
-                        .testTag("search_tab_name"),
-                    variant = if (mode == SearchScreenMode.NAME) DaleelButtonVariant.Primary else DaleelButtonVariant.Secondary,
-                    icon = Icons.Filled.People
-                )
-                DaleelButton(
-                    text = "الرقم",
-                    onClick = {
-                        if (mode != SearchScreenMode.PHONE) {
-                            onQueryChange("")
-                            onNavigate(AppRoute.SearchByPhone)
-                        }
-                    },
-                    modifier = Modifier.weight(1f)
-                        .semantics { selected = (mode == SearchScreenMode.PHONE) }
-                        .testTag("search_tab_phone"),
-                    variant = if (mode == SearchScreenMode.PHONE) DaleelButtonVariant.Primary else DaleelButtonVariant.Secondary,
-                    icon = Icons.Filled.Phone
-                )
-            }
+            Icon(Icons.Filled.Search, contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(DaleelSpacing.lg))
+            Text(
+                if (mode == SearchScreenMode.NAME) "البحث بالاسم" else "البحث بالرقم",
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            FilterChip(
+                selected = mode == SearchScreenMode.NAME,
+                onClick = {
+                    if (mode != SearchScreenMode.NAME) {
+                        onQueryChange("")
+                        onNavigate(AppRoute.SearchByName)
+                    }
+                },
+                label = { Text("الاسم") },
+                modifier = Modifier.semantics { selected = (mode == SearchScreenMode.NAME) }
+                    .testTag("search_tab_name")
+            )
+            FilterChip(
+                selected = mode == SearchScreenMode.PHONE,
+                onClick = {
+                    if (mode != SearchScreenMode.PHONE) {
+                        onQueryChange("")
+                        onNavigate(AppRoute.SearchByPhone)
+                    }
+                },
+                label = { Text("الرقم") },
+                modifier = Modifier.semantics { selected = (mode == SearchScreenMode.PHONE) }
+                    .testTag("search_tab_phone")
+            )
         }
 
         androidx.compose.material3.Surface(
