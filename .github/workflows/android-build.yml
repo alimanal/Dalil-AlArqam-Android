@@ -774,7 +774,7 @@ jobs:
           # Use the current SwiftShader renderer to avoid that host-side graphics backend failure.
           "$emulator_bin" -avd "$avd_name" -accel "$accel_mode" \
             -no-window -no-audio -no-boot-anim -camera-back none \
-            -no-snapshot -wipe-data -memory 3072 -cores 2 \
+            -no-snapshot -wipe-data -memory 4096 -cores 4 \
             -gpu swiftshader > "$RUNNER_TEMP/android17-emulator.log" 2>&1 &
           emulator_pid=$!
           cleanup() {
