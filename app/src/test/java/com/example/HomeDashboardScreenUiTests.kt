@@ -35,9 +35,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], shadows = [NoOpComposeTraceShadow::class])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class HomeDashboardScreenUiTests {
 
     @get:Rule
@@ -99,8 +101,7 @@ class HomeDashboardScreenUiTests {
         searchInput.performTextInput("محمد علي")
         searchInput.assertIsFocused()
         searchInput.performImeAction()
-        // Robolectric can report focus as restored after clearFocus(); verify the search flow instead.
-        searchInput.assertIsDisplayed()
+        searchInput.assertIsNotFocused()
         composeRule.onNodeWithTag("home_search_submit").performClick()
         assertEquals(listOf("محمد علي"), submittedQueries)
     }
