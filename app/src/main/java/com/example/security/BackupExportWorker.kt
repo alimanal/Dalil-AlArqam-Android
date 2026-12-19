@@ -127,7 +127,7 @@ class BackupExportWorker(
             val backupType = inputData.getString(KEY_BACKUP_TYPE) ?: "DIRECTORY"
             val selectedExternalSourceIds = inputData.getNullableStringArray(KEY_SELECTED_EXTERNAL_SOURCE_IDS)
                 .orEmpty()
-                .mapNotNull { it.toLongOrNull()?.takeIf { id -> id > 0L } }
+                .mapNotNull { it?.toLongOrNull()?.takeIf { id -> id > 0L } }
                 .toSet()
             require(backupType != "SMS_ARCHIVES" || selectedExternalSourceIds.isEmpty()) {
                 "نسخة SMS لا تقبل مرفقات قواعد SQLite الخارجية."

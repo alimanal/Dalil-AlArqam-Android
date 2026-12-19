@@ -145,6 +145,11 @@ jobs:
             grep -E "app/src/test/.* is deprecated\\." "$diagnostic_dir/gradle-test.log" || true
             exit 1
           fi
+          if (( status == 0 )) && grep -Eiq "Deprecated Gradle features were used in this build|The .+ (method|property) has been deprecated" "$diagnostic_dir/gradle-test.log"; then
+            echo "::error::A Gradle deprecation warning remains in testDebugUnitTest."
+            grep -Ei "Deprecated Gradle features were used in this build|The .+ (method|property) has been deprecated" "$diagnostic_dir/gradle-test.log" || true
+            exit 1
+          fi
           exit "$status"
 
       - name: Summarize unit test results
@@ -340,6 +345,11 @@ jobs:
           set -euo pipefail
           # lintDebug is a required verification gate; never exclude it or mark it non-blocking.
           ./gradlew --max-workers=4 --console=plain --stacktrace --warning-mode all :app:dependencies lintDebug assembleDebug compileDebugAndroidTestKotlin 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"
+          if grep -Eiq "Deprecated Gradle features were used in this build|The .+ (method|property) has been deprecated" "$RUNNER_TEMP/gradle-build.log"; then
+            echo "::error::A Gradle deprecation warning remains in the build configuration."
+            grep -Ei "Deprecated Gradle features were used in this build|The .+ (method|property) has been deprecated" "$RUNNER_TEMP/gradle-build.log" || true
+            exit 1
+          fi
           if grep -Eq "app/src/(main|androidTest)/.* is deprecated\\." "$RUNNER_TEMP/gradle-build.log"; then
             echo "::error::Deprecated Kotlin/Android/Compose API usage remains in production or instrumentation sources."
             grep -E "app/src/(main|androidTest)/.* is deprecated\\." "$RUNNER_TEMP/gradle-build.log" || true
@@ -384,9 +394,8 @@ jobs:
               else:
                   path = ""
               print(f"{severity}: {issue_id}: {path}: {message}")
-          errors = counts.get("Error", 0) + counts.get("Fatal", 0)
-          if errors:
-              raise SystemExit(f"lintDebug has {errors} error(s)")
+          if issues:
+              raise SystemExit(f"lintDebug must report zero issues; found {len(issues)}")
           PY
 
       - name: Upload lintDebug report
