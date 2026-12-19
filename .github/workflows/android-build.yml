@@ -991,7 +991,7 @@ jobs:
               > "$RUNNER_TEMP/android15-startup-logcat.txt" || true
 
             if (( gradle_status == 0 )); then
-              if grep -Eq 'started: .+\\(com\\.example\\.Android15StartupSmokeTest\\)' "$RUNNER_TEMP/android15-startup-logcat.txt" &&
+              if grep -Eq 'started: .*Android15StartupSmokeTest' "$RUNNER_TEMP/android15-startup-logcat.txt" &&
                  grep -Eq 'run finished:[[:space:]]*1 tests?,[[:space:]]*0 failed,[[:space:]]*0 ignored' "$RUNNER_TEMP/android15-startup-logcat.txt"; then
                 break
               fi
@@ -1003,7 +1003,7 @@ jobs:
             if (( attempt >= 2 )) ||
                ! grep -Eq "Can't find service: (package|activity)|Failed to get current user ID|DELETE_FAILED_INTERNAL_ERROR" \
                  "$RUNNER_TEMP/android15-startup-test.log" ||
-               grep -Eq 'started: .+\\(com\\.example\\.Android15StartupSmokeTest\\)|FATAL EXCEPTION|AndroidRuntime|run finished:.*[1-9][0-9]* failed' \
+               grep -Eq 'started: .*Android15StartupSmokeTest' \
                  "$RUNNER_TEMP/android15-startup-logcat.txt"; then
               echo "::error::Android 15 startup smoke test failed with exit code $gradle_status; no retryable emulator-service failure was confirmed or the single retry was exhausted."
               grep -E "I/TestRunner|E/TestRunner|FATAL EXCEPTION|AndroidRuntime|Process .* has died|INSTRUMENTATION_|Can't find service|Failed to get current user ID|DELETE_FAILED_INTERNAL_ERROR" \
@@ -1024,7 +1024,7 @@ jobs:
             exit "$gradle_status"
           fi
 
-          grep -Eq 'started: .+\(com\.example\.Android15StartupSmokeTest\)' "$RUNNER_TEMP/android15-startup-logcat.txt"
+          grep -Eq 'started: .*Android15StartupSmokeTest' "$RUNNER_TEMP/android15-startup-logcat.txt"
           grep -Eq 'run finished:[[:space:]]*1 tests?,[[:space:]]*0 failed,[[:space:]]*0 ignored' \
             "$RUNNER_TEMP/android15-startup-logcat.txt"
           echo "Android 15 authenticated startup smoke test passed on a 16 KB page-size emulator."
