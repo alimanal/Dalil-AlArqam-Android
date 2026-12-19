@@ -882,7 +882,7 @@ jobs:
             sleep 2
           done
           if [ "$user_unlocked" != true ]; then
-            echo "::error::Android 17 user 0 is not unlocked or the app files directory is unavailable."
+            echo "::error::Android 17 user 0 is not unlocked or app-private data access is unavailable."
             echo "UserManager unlock state:"
             adb -s "$emulator_serial" shell cmd user is-user-unlocked 0 || true
             echo "User diagnostics:"
@@ -893,7 +893,7 @@ jobs:
             adb -s "$emulator_serial" logcat -d -b all -t 2000 || true
             exit 1
           fi
-          echo "Android 17 user 0 is unlocked and the app files directory is accessible."
+          echo "Android 17 user 0 is unlocked and app-private data access is available."
 
           api_level="$(adb -s "$emulator_serial" shell getprop ro.build.version.sdk | tr -d '\r')"
           page_size="$(adb -s "$emulator_serial" shell getconf PAGE_SIZE | tr -d '\r')"
