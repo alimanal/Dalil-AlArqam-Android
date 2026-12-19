@@ -2,11 +2,11 @@
 <lint>
     <!-- Keep the selected stable build-tool and platform levels pinned until a separately tested upgrade. -->
     <issue id="AndroidGradlePluginVersion" severity="ignore">
-        <ignore path="gradle/libs.versions.toml" />
+        <ignore path="../gradle/libs.versions.toml" />
     </issue>
     <issue id="GradleDependency" severity="ignore">
         <ignore path="gradle/libs.versions.toml" />
-        <ignore path="app/build.gradle.kts" />
+        <ignore path="build.gradle.kts" />
     </issue>
     <issue id="NewerVersionAvailable" severity="ignore">
         <ignore path="gradle/libs.versions.toml" />
