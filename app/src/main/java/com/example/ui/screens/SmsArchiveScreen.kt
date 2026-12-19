@@ -805,9 +805,9 @@ private fun ImportPreviewCard(
                 keyboardActions = rememberKeyboardDismissActions(),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
 )
-            Divider()
+            HorizontalDivider()
             sheetGroups.forEach { (sheet, matchingCount) ->
-                Divider()
+                HorizontalDivider()
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = sheet.include, onCheckedChange = { onIncludeSheet(sheet.sheetName, it) })
                     Column(Modifier.weight(1f)) {
@@ -998,7 +998,7 @@ private fun SmsMessageBubble(message: SmsMessageEntity, lookupPhone: String) {
 }
 
 private fun formatSmsDate(timestamp: Long): String =
-    SimpleDateFormat("yyyy/MM/dd  hh:mm a", Locale("ar")).format(Date(timestamp))
+    SimpleDateFormat("yyyy/MM/dd  hh:mm a", Locale.forLanguageTag("ar")).format(Date(timestamp))
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1028,7 +1028,7 @@ private fun DateRangePickerDialog(
     }
 }
 
-private fun formatSmsDay(timestamp: Long): String = SimpleDateFormat("yyyy/MM/dd", Locale("ar")).format(Date(timestamp))
+private fun formatSmsDay(timestamp: Long): String = SimpleDateFormat("yyyy/MM/dd", Locale.forLanguageTag("ar")).format(Date(timestamp))
 
 
 /** Date picker returns UTC-midnight dates while archive timestamps use local time. */

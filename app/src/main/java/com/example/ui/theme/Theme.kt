@@ -80,11 +80,11 @@ private val DarkColorScheme = darkColorScheme(
 )
 
 val DaleelShapes = Shapes(
-    extraSmall = RoundedCornerShape(DaleelCorners.extraSmall),
-    small = RoundedCornerShape(DaleelCorners.small),
-    medium = RoundedCornerShape(DaleelCorners.medium),
-    large = RoundedCornerShape(DaleelCorners.large),
-    extraLarge = RoundedCornerShape(DaleelCorners.extraLarge)
+    extraSmall = RoundedCornerShape(DaleelCorners.xs),
+    small = RoundedCornerShape(DaleelCorners.sm),
+    medium = RoundedCornerShape(DaleelCorners.md),
+    large = RoundedCornerShape(DaleelCorners.lg),
+    extraLarge = RoundedCornerShape(DaleelCorners.xl)
 )
 
 @Composable

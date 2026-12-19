@@ -44,7 +44,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Schedule
@@ -1348,7 +1348,7 @@ fun SearchScreen(
                     },
                     modifier = Modifier.fillMaxWidth().testTag("search_quick_whatsapp")
                 ) {
-                    Icon(Icons.Filled.Chat, contentDescription = null)
+                    Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null)
                     Spacer(Modifier.width(10.dp))
                     Text("مراسلة WhatsApp")
                 }

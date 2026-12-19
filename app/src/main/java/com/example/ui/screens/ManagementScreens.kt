@@ -57,7 +57,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
@@ -134,7 +134,7 @@ fun ManageDatabaseScreen(
                 Text("＋ إضافة سجل")
             }
         }
-            ScrollableTabRow(selectedTabIndex = selectedTab, modifier = Modifier.testTag("manage_database_tabs")) {
+            PrimaryScrollableTabRow(selectedTabIndex = selectedTab, modifier = Modifier.testTag("manage_database_tabs")) {
                 tabs.forEachIndexed { idx, title ->
                     Tab(
                         selected = selectedTab == idx,

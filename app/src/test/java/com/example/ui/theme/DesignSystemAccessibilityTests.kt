@@ -57,7 +57,7 @@ class DesignSystemAccessibilityTests {
         assertEquals(Color(0xFFE2C15C), DaleelV2AccentDark)
         assertEquals(Color(0xFF14221F), DaleelV2SurfaceDark)
         assertEquals(Color(0xFF1D302C), DaleelV2SurfaceElevatedDark)
-        assertEquals(16f, DaleelCorners.large.value)
+        assertEquals(16f, DaleelCorners.lg.value)
     }
 
     @Test
@@ -85,10 +85,10 @@ class DesignSystemAccessibilityTests {
 
     @Test
     fun interactiveTargetsAndMotionStayWithinFoundationScale() {
-        assertTrue("Minimum touch target must be at least 48dp", DaleelControlSize.minimumTouchTarget.value >= 48f)
+        assertTrue("Minimum touch target must be at least 48dp", DaleelControlSize.touchTarget.value >= 48f)
         assertTrue("Standard button height must be at least 48dp", DaleelControlSize.button.value >= 48f)
-        assertTrue("Standard feedback should not be abrupt", DaleelMotion.immediateFeedbackMillis >= 100)
-        assertTrue("Navigation motion should remain short", DaleelMotion.navigationMillis <= 300)
+        assertTrue("Standard feedback should not be abrupt", DaleelMotion.fast >= 100)
+        assertTrue("Navigation motion should remain short", DaleelMotion.slow <= 300)
     }
 
     private fun contrastRatio(foreground: Color, background: Color): Double {

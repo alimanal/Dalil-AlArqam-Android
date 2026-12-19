@@ -15,7 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Message
+import androidx.compose.material.icons.automirrored.filled.Message
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -148,7 +148,7 @@ fun SmsAssociationSearchScreen(
                         )
                     }
                     Icon(
-                        Icons.Filled.Message,
+                        Icons.AutoMirrored.Filled.Message,
                         contentDescription = "محادثة مؤرشفة",
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(horizontal = 10.dp)
@@ -232,7 +232,7 @@ private fun AssociationCard(
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
         Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.Message, null, tint = MaterialTheme.colorScheme.primary)
+            Icon(Icons.AutoMirrored.Filled.Message, null, tint = MaterialTheme.colorScheme.primary)
             Column(Modifier.weight(1f).widthIn(min = 0.dp).padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(association.peerName?.takeIf(String::isNotBlank) ?: association.peerPhone,
                     style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
@@ -332,7 +332,7 @@ private fun AssociationMessageBubble(message: SmsMessageEntity, lookupPhone: Str
 }
 
 private fun formatAssociationTime(timestamp: Long): String =
-    SimpleDateFormat("h:mm a", Locale("ar")).format(Date(timestamp))
+    SimpleDateFormat("h:mm a", Locale.forLanguageTag("ar")).format(Date(timestamp))
 
 private fun formatAssociationDate(timestamp: Long): String =
     SimpleDateFormat("yyyy/MM/dd  HH:mm", Locale.getDefault()).format(Date(timestamp))
