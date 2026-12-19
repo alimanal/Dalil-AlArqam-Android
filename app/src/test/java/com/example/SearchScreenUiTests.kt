@@ -716,7 +716,7 @@ class SearchScreenUiTests {
     fun androidManufacturerRestrictionsAreCollapsedAndExpandable() {
         composeRule.setContent { DaleelTheme { AppInfoScreen() } }
         composeRule.onNodeWithText("CallScreeningService وحدها لا تعرض واجهة عائمة", substring = true).assertDoesNotExist()
-        composeRule.onNodeWithTag("app_info_android_restrictions_toggle").performClick()
+        composeRule.onNodeWithTag("app_info_android_restrictions_toggle").performScrollTo().performClick()
         composeRule.onNodeWithText("CallScreeningService وحدها لا تعرض واجهة عائمة", substring = true).assertIsDisplayed()
     }
 
