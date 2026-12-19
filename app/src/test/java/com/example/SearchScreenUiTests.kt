@@ -212,6 +212,7 @@ class SearchScreenUiTests {
         // the result list first moves the chips off-screen and can make a click
         // target a clipped node rather than changing the selected filter.
         composeRule.onNodeWithTag("search_fixed_header").assertExists()
+        composeRule.onNodeWithTag("search_options_toggle").performClick()
         composeRule.onNodeWithTag("search_filter_yemen_mobile").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_filter_yemen_mobile").assertIsSelected()
@@ -638,4 +639,20 @@ class SearchScreenUiTests {
         composeRule.onAllNodesWithText("محمد علي", substring = false).assertCountEquals(2)
     }
 
+    @Test
+    fun advancedCarrierAndGroupingControlsAreCollapsedUntilRequested() {
+        composeRule.setContent {
+            DaleelTheme {
+                SearchScreen(query = "", response = null, isSearching = false,
+                    onQueryChange = {}, onInspectPhone = { _, _ -> }, onNavigateToImport = null,
+                    onNavigate = {}, mode = SearchScreenMode.PHONE)
+            }
+        }
+        composeRule.onNodeWithTag("search_query_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_options_toggle").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("search_filter_yemen_mobile").assertCountEquals(0)
+        composeRule.onNodeWithTag("search_options_toggle").performClick()
+        composeRule.onNodeWithTag("search_filter_yemen_mobile").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_grouped_chip").assertIsDisplayed()
+    }
 }

@@ -149,6 +149,7 @@ fun HomeDashboardScreen(
 ) {
     var dashboardQuery by rememberSaveable { mutableStateOf("") }
     var showAllStats by remember { mutableStateOf(false) }
+    var showHomeCarrierFilters by rememberSaveable { mutableStateOf(false) }
     val dashboardHazeState = remember { HazeState() }
 
     Column(
@@ -157,131 +158,65 @@ fun HomeDashboardScreen(
             .haze(state = dashboardHazeState)
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth()
-                .padding(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.md)
-                .testTag("home_dashboard_fixed_header")
+            modifier = Modifier.fillMaxWidth().padding(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.sm)
+                .testTag("home_dashboard_fixed_header"),
+            verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)
         ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(DaleelSpacing.lg)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
-                    ) {
-                        Text(
-                            text = "دليل الأرقام",
-                            // TODO: Add displayLarge token for 32sp.
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.35.sp,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "مركز إدارة الدليل والاتصالات",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    DaleelBadge(
-                        text = if (isOwner) "مدير" else "مستخدم عادي",
-                        variant = if (isOwner) DaleelBadgeVariant.Info else DaleelBadgeVariant.Neutral
-                    )
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)) {
+                    Text("دليل الأرقام", style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                    Text("مركز إدارة الدليل والاتصالات", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-
-                GlassmorphicCard(
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(DaleelCorners.xl))
-                        .testTag("home_dashboard_glass_hero"),
-                    hazeState = dashboardHazeState
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(DaleelSpacing.md)
-                    ) {
-                        DaleelTextField(
-                            value = dashboardQuery,
-                            onValueChange = { dashboardQuery = it },
-                            label = "البحث السريع",
-                            placeholder = "اكتب اسماً أو رقماً للبحث مباشرة",
+                DaleelBadge(text = if (isOwner) "مدير" else "مستخدم عادي",
+                    variant = if (isOwner) DaleelBadgeVariant.Info else DaleelBadgeVariant.Neutral)
+            }
+            GlassmorphicCard(
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(DaleelCorners.xl))
+                    .testTag("home_dashboard_glass_hero"), hazeState = dashboardHazeState
+            ) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)) {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)) {
+                        DaleelTextField(value = dashboardQuery, onValueChange = { dashboardQuery = it },
+                            label = "البحث السريع", placeholder = "اكتب اسماً أو رقماً",
                             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                            modifier = Modifier.fillMaxWidth(),
-                            testTag = "home_search_entry"
-                        )
-                        DaleelButton(
-                            text = "بحث الآن",
-                            onClick = { onQuickSearch(dashboardQuery.trim()) },
-                            modifier = Modifier.fillMaxWidth().testTag("home_search_submit"),
-                            icon = Icons.Filled.Search
-                        )
-                        LazyRow(
-                            modifier = Modifier.fillMaxWidth().testTag("home_carrier_filters"),
+                            modifier = Modifier.weight(1f), testTag = "home_search_entry")
+                        DaleelButton(text = "بحث", onClick = { onQuickSearch(dashboardQuery.trim()) },
+                            modifier = Modifier.testTag("home_search_submit"), icon = Icons.Filled.Search)
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)) {
+                        DaleelButton(text = "بحث بالاسم", onClick = { onNavigate(AppRoute.SearchByName) },
+                            modifier = Modifier.weight(1f).testTag("home_search_by_name"),
+                            variant = DaleelButtonVariant.Secondary, icon = Icons.Filled.People)
+                        DaleelButton(text = "بحث بالرقم", onClick = { onNavigate(AppRoute.SearchByPhone) },
+                            modifier = Modifier.weight(1f).testTag("home_search_by_phone"),
+                            variant = DaleelButtonVariant.Secondary, icon = Icons.Filled.Phone)
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween) {
+                        androidx.compose.material3.TextButton(
+                            onClick = { showHomeCarrierFilters = !showHomeCarrierFilters },
+                            modifier = Modifier.testTag("home_carrier_filters_toggle")
+                        ) { Text(if (showHomeCarrierFilters) "إخفاء شركات الاتصالات" else "شركات الاتصالات") }
+                        Text("يعمل دون إنترنت • بياناتك على جهازك", style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (showHomeCarrierFilters) {
+                        LazyRow(modifier = Modifier.fillMaxWidth().testTag("home_carrier_filters"),
                             horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.xs),
-                            contentPadding = PaddingValues(vertical = DaleelSpacing.xxs)
-                        ) {
+                            contentPadding = PaddingValues(vertical = DaleelSpacing.xxs)) {
                             lazyListItems(SearchCarrierFilter.entries, key = { it.name }) { filter ->
-                                FilterChip(
-                                    selected = false,
-                                    onClick = { onCarrierFilterSelected(filter) },
+                                FilterChip(selected = false, onClick = { onCarrierFilterSelected(filter) },
                                     label = { Text(filter.label) },
-                                    modifier = Modifier.testTag("home_carrier_filter_" + filter.testTag)
-                                )
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
-                        ) {
-                            DaleelButton(
-                                text = "بحث بالاسم",
-                                onClick = { onNavigate(AppRoute.SearchByName) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("home_search_by_name"),
-                                variant = DaleelButtonVariant.Secondary,
-                                icon = Icons.Filled.People
-                            )
-                            DaleelButton(
-                                text = "بحث بالرقم",
-                                onClick = { onNavigate(AppRoute.SearchByPhone) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("home_search_by_phone"),
-                                variant = DaleelButtonVariant.Secondary,
-                                icon = Icons.Filled.Phone
-                            )
-                        }
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(DaleelCorners.xl)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(
-                                    horizontal = DaleelSpacing.sm,
-                                    vertical = DaleelSpacing.xs
-                                ),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
-                            ) {
-                                Icon(
-                                    Icons.Filled.CloudOff,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(DaleelSpacing.sm)
-                                )
-                                Text(
-                                    text = "يعمل دون إنترنت • بياناتك تبقى على جهازك",
-                                    modifier = Modifier.weight(1f).widthIn(min = 0.dp),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    softWrap = true
-                                )
-                            }
-                        }
+                                    modifier = Modifier.testTag("home_carrier_filter_" + filter.testTag))
                             }
                         }
                     }
+                }
+            }
         }
 
     LazyVerticalGrid(
@@ -886,6 +821,7 @@ fun SearchScreen(
     initialCarrierFilter: SearchCarrierFilter = SearchCarrierFilter.ALL
 ) {
     var groupedMode by rememberSaveable { mutableStateOf(true) }
+    var showSearchOptions by rememberSaveable { mutableStateOf(false) }
     var selectedCarrierFilter by rememberSaveable { mutableStateOf(initialCarrierFilter) }
     LaunchedEffect(initialCarrierFilter) { selectedCarrierFilter = initialCarrierFilter }
     var quickActionTarget by remember { mutableStateOf<SearchQuickAction?>(null) }
@@ -1040,71 +976,53 @@ fun SearchScreen(
                 }
             }
         }
-        Text(
-            "المسافات والشرطات والأقواس لا تؤثر في البحث.",
-            modifier = Modifier.padding(start = 8.dp, end = 8.dp),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        LazyRow(
-            modifier = Modifier.fillMaxWidth().testTag("search_carrier_filters"),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(horizontal = 2.dp)
-        ) {
-            lazyListItems(SearchCarrierFilter.entries, key = { it.name }) { filter ->
-                FilterChip(
-                    selected = selectedCarrierFilter == filter,
-                    onClick = { selectedCarrierFilter = filter },
-                    label = { Text(filter.label) },
-                    modifier = Modifier.testTag("search_filter_${filter.testTag}")
-                )
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.material3.TextButton(onClick = { showSearchOptions = !showSearchOptions },
+                modifier = Modifier.testTag("search_options_toggle")) {
+                Text(if (showSearchOptions) "إخفاء خيارات البحث" else "خيارات البحث والشركات")
             }
         }
-
-        if (detectedNetwork != null) {
-            DaleelCard(modifier = Modifier.fillMaxWidth(), variant = DaleelCardVariant.Compact) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
-                ) {
-                    YemenOperatorLogo(detectedNetwork.operator)
-                    Column(verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)) {
-                        Text("تم التعرف على شركة الاتصالات", fontWeight = FontWeight.Bold)
-                        Text(
-                            when (detectedNetwork.lineType) {
+        if (showSearchOptions) {
+            Text("المسافات والشرطات والأقواس لا تؤثر في البحث.",
+                modifier = Modifier.padding(start = 8.dp, end = 8.dp),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            LazyRow(modifier = Modifier.fillMaxWidth().testTag("search_carrier_filters"),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 2.dp)) {
+                lazyListItems(SearchCarrierFilter.entries, key = { it.name }) { filter ->
+                    FilterChip(selected = selectedCarrierFilter == filter, onClick = { selectedCarrierFilter = filter },
+                        label = { Text(filter.label) },
+                        modifier = Modifier.testTag("search_filter_${filter.testTag}"))
+                }
+            }
+            if (detectedNetwork != null) {
+                DaleelCard(modifier = Modifier.fillMaxWidth(), variant = DaleelCardVariant.Compact) {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)) {
+                        YemenOperatorLogo(detectedNetwork.operator)
+                        Column(verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)) {
+                            Text("تم التعرف على شركة الاتصالات", fontWeight = FontWeight.Bold)
+                            Text(when (detectedNetwork.lineType) {
                                 YemenLineType.MOBILE -> "محمول • ${operatorEvidenceLabel(detectedNetwork.evidence)}"
                                 YemenLineType.FIXED_LANDLINE -> "هاتف ثابت • ${operatorEvidenceLabel(detectedNetwork.evidence)}"
                                 YemenLineType.FIXED_WIRELESS_4G -> "ثابت لاسلكي • ${operatorEvidenceLabel(detectedNetwork.evidence)}"
                                 YemenLineType.SATELLITE -> "اتصالات فضائية • ${operatorEvidenceLabel(detectedNetwork.evidence)}"
                                 YemenLineType.UNKNOWN -> ""
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                            }, style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
             }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)) {
+                DaleelButton(text = "تجميع حسب الرقم", onClick = { groupedMode = true },
+                    modifier = Modifier.weight(1f).testTag("search_grouped_chip"),
+                    variant = if (groupedMode) DaleelButtonVariant.Primary else DaleelButtonVariant.Secondary)
+                DaleelButton(text = "كل السجلات", onClick = { groupedMode = false },
+                    modifier = Modifier.weight(1f).testTag("search_individual_chip"),
+                    variant = if (!groupedMode) DaleelButtonVariant.Primary else DaleelButtonVariant.Secondary)
+            }
         }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)
-        ) {
-            DaleelButton(
-                text = "تجميع حسب الرقم",
-                onClick = { groupedMode = true },
-                modifier = Modifier.weight(1f).testTag("search_grouped_chip"),
-                variant = if (groupedMode) DaleelButtonVariant.Primary else DaleelButtonVariant.Secondary
-            )
-            DaleelButton(
-                text = "كل السجلات",
-                onClick = { groupedMode = false },
-                modifier = Modifier.weight(1f).testTag("search_individual_chip"),
-                variant = if (!groupedMode) DaleelButtonVariant.Primary else DaleelButtonVariant.Secondary
-            )
-        }
-
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
     LazyVerticalGrid(

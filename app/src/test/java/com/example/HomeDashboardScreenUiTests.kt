@@ -114,6 +114,7 @@ class HomeDashboardScreenUiTests {
             }
         }
 
+        composeRule.onNodeWithTag("home_carrier_filters_toggle").performClick()
         composeRule.onNodeWithTag("home_carrier_filters").assertIsDisplayed()
         composeRule.onNodeWithTag("home_carrier_filter_yemen_mobile").performClick()
         assertEquals(listOf(com.example.ui.screens.SearchCarrierFilter.YEMEN_MOBILE), selected)

@@ -124,27 +124,16 @@ fun ManageDatabaseScreen(
         "أسماء بأكثر من رقم (${namesMultiPhones.size})"
     )
 
-    Scaffold(
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = { showAddDialog = true },
-                modifier = Modifier.testTag("add_manual_entry_fab")
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = "إضافة سجل جديد")
+    Column(modifier = Modifier.fillMaxSize().testTag("manage_database_screen")) {
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DaleelSectionHeader(title = "إدارة سجلات الدليل",
+                subtitle = "راجع السجلات والتكرارات والعلاقات بين الأسماء والأرقام",
+                modifier = Modifier.weight(1f))
+            Button(onClick = { showAddDialog = true }, modifier = Modifier.testTag("add_manual_entry_fab")) {
+                Text("＋ إضافة سجل")
             }
         }
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("manage_database_screen")
-                .padding(padding)
-        ) {
-            DaleelSectionHeader(
-                title = "إدارة سجلات الدليل",
-                subtitle = "راجع السجلات والتكرارات والعلاقات بين الأسماء والأرقام",
-                modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)
-            )
             ScrollableTabRow(selectedTabIndex = selectedTab, modifier = Modifier.testTag("manage_database_tabs")) {
                 tabs.forEachIndexed { idx, title ->
                     Tab(
@@ -314,7 +303,6 @@ fun ManageDatabaseScreen(
                 modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 1.dp)
             )
             }
-        }
     }
 
     if (showAddDialog) {
