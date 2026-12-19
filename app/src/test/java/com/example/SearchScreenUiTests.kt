@@ -730,7 +730,7 @@ class SearchScreenUiTests {
         }
         composeRule.onNodeWithTag("search_options_toggle").performClick()
         listOf("YEMEN_MOBILE", "SABAFON", "YOU", "Y_TELECOM").forEach { operator ->
-            composeRule.onNodeWithTag("operator_logo_asset_$operator").assertExists()
+            composeRule.onNodeWithTag("operator_logo_asset_$operator").performScrollTo().assertExists()
         }
     }
 

@@ -1214,7 +1214,11 @@ fun DaleelRootApp(
                                         onClick = { navigateTo(AppRoute.Home) },
                                         icon = { Icon(Icons.Filled.Home, contentDescription = null) },
                                         label = { Text("الرئيسية") },
-                                        colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.82f))
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                                            indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.82f)
+                                        )
                                     )
                                     NavigationBarItem(
                                         selected = currentDestination?.hasRoute<AppRoute.Search>() == true ||
@@ -1224,7 +1228,11 @@ fun DaleelRootApp(
                                         modifier = Modifier.testTag("bottom_nav_search"),
                                         icon = { Icon(Icons.Filled.Search, contentDescription = null) },
                                         label = { Text("البحث") },
-                                        colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.82f))
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                                            indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.82f)
+                                        )
                                     )
                                     NavigationBarItem(
                                         selected = currentDestination?.hasRoute<AppRoute.Home>() != true &&
@@ -1235,7 +1243,11 @@ fun DaleelRootApp(
                                         modifier = Modifier.testTag("bottom_nav_more"),
                                         icon = { Icon(Icons.Filled.MoreHoriz, contentDescription = null) },
                                         label = { Text("المزيد") },
-                                        colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.82f))
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                                            indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.82f)
+                                        )
                                     )
                                 }
                             }
