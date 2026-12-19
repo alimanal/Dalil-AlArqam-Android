@@ -369,9 +369,13 @@ class HomeDashboardScreenUiTests {
         composeRule.onNodeWithTag("home_dashboard_list")
             .performScrollToIndex(2)
         composeRule.onNodeWithTag("home_internal_number_total").assertIsDisplayed()
-        composeRule.onNodeWithTag("home_sources_count").assertIsDisplayed()
         composeRule.onNodeWithText("إجمالي الأرقام").assertIsDisplayed()
         composeRule.onNodeWithText("يمني 123456 • دولي 987654").assertIsDisplayed()
+
+        // The next metric is a separate lazy-grid item; scroll to it independently.
+        composeRule.onNodeWithTag("home_dashboard_list")
+            .performScrollToIndex(3)
+        composeRule.onNodeWithTag("home_sources_count").assertIsDisplayed()
         composeRule.onNodeWithText("ملفات وقواعد داخلية وخارجية").assertIsDisplayed()
         composeRule.onAllNodesWithTag("daleel_stat_card").assertCountEquals(0)
     }

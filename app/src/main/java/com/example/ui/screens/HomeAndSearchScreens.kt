@@ -955,9 +955,6 @@ fun SearchScreen(
             }
         }
         if (showSearchOptions) {
-            Text("المسافات والشرطات والأقواس لا تؤثر في البحث.",
-                modifier = Modifier.padding(start = 8.dp, end = 8.dp),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             LazyRow(modifier = Modifier.fillMaxWidth().testTag("search_carrier_filters"),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 2.dp)) {
                 lazyListItems(SearchCarrierFilter.entries, key = { it.name }) { filter ->
@@ -967,27 +964,32 @@ fun SearchScreen(
                 }
             }
             if (detectedNetwork != null) {
-                DaleelCard(modifier = Modifier.fillMaxWidth(), variant = DaleelCardVariant.Compact) {
-                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)) {
-                        YemenOperatorLogo(detectedNetwork.operator)
-                        Column(verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)) {
-                            Text("تم التعرف على شركة الاتصالات", fontWeight = FontWeight.Bold)
-                            Text(
-                                detectedNetwork.operator.arabicName,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(when (detectedNetwork.lineType) {
-                                YemenLineType.MOBILE -> "محمول • ${operatorEvidenceLabel(detectedNetwork.evidence)}"
-                                YemenLineType.FIXED_LANDLINE -> "هاتف ثابت • ${operatorEvidenceLabel(detectedNetwork.evidence)}"
-                                YemenLineType.FIXED_WIRELESS_4G -> "ثابت لاسلكي • ${operatorEvidenceLabel(detectedNetwork.evidence)}"
-                                YemenLineType.SATELLITE -> "اتصالات فضائية • ${operatorEvidenceLabel(detectedNetwork.evidence)}"
-                                YemenLineType.UNKNOWN -> ""
-                            }, style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
+                val lineTypeLabel = when (detectedNetwork.lineType) {
+                    YemenLineType.MOBILE -> "محمول"
+                    YemenLineType.FIXED_LANDLINE -> "هاتف ثابت"
+                    YemenLineType.FIXED_WIRELESS_4G -> "ثابت لاسلكي"
+                    YemenLineType.SATELLITE -> "اتصالات فضائية"
+                    YemenLineType.UNKNOWN -> "نوع غير محدد"
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("search_detected_carrier_summary")
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
+                ) {
+                    YemenOperatorLogo(
+                        operator = detectedNetwork.operator,
+                        modifier = Modifier.size(width = 36.dp, height = 26.dp)
+                    )
+                    Text(
+                        "${detectedNetwork.operator.arabicName} • $lineTypeLabel",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)) {

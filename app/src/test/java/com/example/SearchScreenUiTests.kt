@@ -212,6 +212,7 @@ class SearchScreenUiTests {
         // independently, so filters stay available during result-list navigation.
         composeRule.onNodeWithTag("search_fixed_header").assertIsDisplayed()
         composeRule.onNodeWithTag("search_options_toggle").performClick()
+        composeRule.onNodeWithTag("search_detected_carrier_summary").assertIsDisplayed()
         composeRule.onNodeWithTag("search_filter_yemen_mobile").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_filter_yemen_mobile").assertIsSelected()
