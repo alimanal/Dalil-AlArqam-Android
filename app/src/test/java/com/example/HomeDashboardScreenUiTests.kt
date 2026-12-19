@@ -211,15 +211,15 @@ class HomeDashboardScreenUiTests {
         // [مُعدل] Scroll by stable lazy-grid item indices; text-based scroll-to-node
         // entered Robolectric's Espresso idle loop indefinitely on this animated grid.
         val dashboard = composeRule.onNodeWithTag("home_dashboard_list")
-        dashboard.performScrollToIndex(2)
+        dashboard.performScrollToIndex(1)
         composeRule.onNodeWithTag("home_dashboard_toggle_stats").performClick()
 
-        dashboard.performScrollToIndex(9)
+        dashboard.performScrollToIndex(8)
         composeRule.onNodeWithText("أرقام بأكثر من اسم").assertIsDisplayed()
-        dashboard.performScrollToIndex(10)
+        dashboard.performScrollToIndex(9)
         composeRule.onNodeWithText("أسماء بأكثر من رقم").assertIsDisplayed()
 
-        dashboard.performScrollToIndex(2)
+        dashboard.performScrollToIndex(1)
         composeRule.onNodeWithTag("home_dashboard_toggle_stats").performClick()
         composeRule.onAllNodesWithText("أرقام بأكثر من اسم").assertCountEquals(0)
     }
