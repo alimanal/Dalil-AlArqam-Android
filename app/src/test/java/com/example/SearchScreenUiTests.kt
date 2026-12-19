@@ -210,7 +210,7 @@ class SearchScreenUiTests {
         // Keep the filter row in the viewport while changing filters. Scrolling
         // the result list first moves the chips off-screen and can make a click
         // target a clipped node rather than changing the selected filter.
-        composeRule.onNodeWithTag("search_fixed_header").assertExists()
+        composeRule.onNodeWithTag("search_fixed_header").assertIsDisplayed()
         composeRule.onNodeWithTag("search_options_toggle").performClick()
         composeRule.onNodeWithTag("search_filter_yemen_mobile").performClick()
         composeRule.waitForIdle()
