@@ -83,7 +83,7 @@ fun SmsAssociationSearchScreen(
                 LazyColumn(
                     state = associationListState,
                     modifier = Modifier.fillMaxSize().testTag("sms_association_results"),
-                    contentPadding = PaddingValues(top = 10.dp, bottom = 96.dp),
+                    contentPadding = PaddingValues(top = 10.dp, bottom = 104.dp),
                     verticalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
                     itemsIndexed(state.associations, key = { _, item -> "${item.archiveId}:${item.sourceFileId}:${item.peerPhone}" }) { index, association ->
@@ -178,7 +178,7 @@ fun SmsAssociationSearchScreen(
                 state = conversationListState,
                 modifier = Modifier.fillMaxSize()
                     .testTag("sms_association_conversation"),
-                contentPadding = PaddingValues(start = 12.dp, top = 14.dp, end = 12.dp, bottom = 96.dp),
+                contentPadding = PaddingValues(start = 12.dp, top = 14.dp, end = 12.dp, bottom = 104.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 itemsIndexed(state.messages, key = { _, message -> message.id }) { index, message ->
