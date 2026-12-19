@@ -429,7 +429,7 @@ jobs:
             done
             echo "::error::Unable to install SDK package after three attempts: $package"
             if [ -d "$ANDROID_HOME/temp" ]; then
-              find "$ANDROID_HOME/temp" -maxdepth 3 -type f -printf '%p (%s bytes)\\n' | head -n 80 || true
+              find "$ANDROID_HOME/temp" -maxdepth 3 -type f -printf '%p (%s bytes)\n' | head -n 80 || true
             fi
             return 1
           }
