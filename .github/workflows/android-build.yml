@@ -860,8 +860,8 @@ jobs:
           adb -s "$emulator_serial" shell input keyevent 82 || true
           adb -s "$emulator_serial" shell wm dismiss-keyguard || true
 
-          # Install the target APK before instrumentation so run-as can verify the
-          # credential-encrypted files directory that SecurityManager must write to.
+          # Install the target APK before instrumentation so run-as can verify
+          # user 0's credential-encrypted app data access without creating files/.
           apk="app/build/outputs/apk/debug/app-debug.apk"
           test -s "$apk"
           adb -s "$emulator_serial" install -r "$apk"
