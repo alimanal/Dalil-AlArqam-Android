@@ -216,12 +216,11 @@ class SearchScreenUiTests {
         composeRule.onNodeWithTag("search_filter_yemen_mobile").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_filter_yemen_mobile").assertIsSelected()
-        // LazyVerticalGrid composes only nearby items. Scroll by the stable item
-        // key before querying its text semantics.
-        val yemenMobileResultKey = "name|0|قاعدة خارجية|+967771234567|اسم يمن موبايل"
-        composeRule.onNodeWithTag("search_screen").performScrollToKey(yemenMobileResultKey)
-        composeRule.waitForIdle()
+        // Resolve the lazy item by its text semantics and scroll it into view
+        // before asserting visibility; it may not be composed initially.
         val yemenMobileResult = composeRule.onNodeWithText("اسم يمن موبايل")
+        yemenMobileResult.performScrollTo()
+        composeRule.waitForIdle()
         yemenMobileResult.assertExists().assertIsDisplayed()
 
         composeRule.onNodeWithTag("search_filter_you").performClick()
@@ -234,9 +233,9 @@ class SearchScreenUiTests {
         composeRule.onNodeWithTag("search_filter_all").assertIsSelected()
 
         // The result remains available after clearing the carrier filter.
-        composeRule.onNodeWithTag("search_screen").performScrollToKey(yemenMobileResultKey)
+        yemenMobileResult.performScrollTo()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("اسم يمن موبايل").assertExists().assertIsDisplayed()
+        yemenMobileResult.assertExists().assertIsDisplayed()
     }
 
     @Test
