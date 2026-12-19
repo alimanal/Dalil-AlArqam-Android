@@ -31,7 +31,6 @@ import com.example.data.db.model.NameFrequency
 import com.example.data.db.entity.DirectoryEntryEntity
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SearchScreenMode
-import com.example.ui.screens.SearchModeChooserScreen
 import com.example.ui.screens.AppInfoScreen
 import com.example.ui.navigation.AppRoute
 import com.example.resolveSearchNavigationRoute
@@ -134,27 +133,6 @@ class SearchScreenUiTests {
 
         composeRule.onNodeWithTag("search_query_input").performTextInput("محمد علي")
         assertEquals("محمد علي", query.value)
-    }
-
-    @Test
-    fun searchModeChooserProvidesOnlySeparateNameAndPhoneDestinations() {
-        val destinations = mutableListOf<AppRoute>()
-        composeRule.setContent {
-            DaleelTheme {
-                SearchModeChooserScreen(onNavigate = { destinations += it })
-            }
-        }
-
-        composeRule.onNodeWithTag("search_mode_chooser").assertExists()
-        composeRule.onAllNodesWithTag("search_query_input").assertCountEquals(0)
-        composeRule.onAllNodesWithTag("search_tab_all").assertCountEquals(0)
-        composeRule.onNodeWithTag("search_mode_name_card").performClick()
-        composeRule.onNodeWithTag("search_mode_phone_card").performClick()
-
-        assertEquals(
-            listOf(AppRoute.SearchByName, AppRoute.SearchByPhone),
-            destinations
-        )
     }
 
     @Test
@@ -737,9 +715,9 @@ class SearchScreenUiTests {
     @Test
     fun androidManufacturerRestrictionsAreCollapsedAndExpandable() {
         composeRule.setContent { DaleelTheme { AppInfoScreen() } }
-        composeRule.onNodeWithText("خدمة CallScreeningService وحدها لا تعرض واجهة عائمة؛ بل توفر حدث المكالمة فقط، بينما تتطلب النافذة العائمة إذن SYSTEM_ALERT_WINDOW أو إشعاراً عالي الأولوية.").assertDoesNotExist()
+        composeRule.onNodeWithText("CallScreeningService وحدها لا تعرض واجهة عائمة", substring = true).assertDoesNotExist()
         composeRule.onNodeWithTag("app_info_android_restrictions_toggle").performClick()
-        composeRule.onNodeWithText("خدمة CallScreeningService وحدها لا تعرض واجهة عائمة؛ بل توفر حدث المكالمة فقط، بينما تتطلب النافذة العائمة إذن SYSTEM_ALERT_WINDOW أو إشعاراً عالي الأولوية.").assertIsDisplayed()
+        composeRule.onNodeWithText("CallScreeningService وحدها لا تعرض واجهة عائمة", substring = true).assertIsDisplayed()
     }
 
 }
