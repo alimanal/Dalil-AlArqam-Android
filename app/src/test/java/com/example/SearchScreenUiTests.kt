@@ -20,6 +20,7 @@ import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.hasText
 import com.example.domain.search.SearchResponse
 import com.example.domain.search.ExternalNameSearchResult
@@ -207,9 +208,8 @@ class SearchScreenUiTests {
             }
         }
 
-        // Keep the filter row in the viewport while changing filters. Scrolling
-        // the result list first moves the chips off-screen and can make a click
-        // target a clipped node rather than changing the selected filter.
+        // Search controls remain in a fixed header while the results grid scrolls
+        // independently, so filters stay available during result-list navigation.
         composeRule.onNodeWithTag("search_fixed_header").assertIsDisplayed()
         composeRule.onNodeWithTag("search_options_toggle").performClick()
         composeRule.onNodeWithTag("search_filter_yemen_mobile").performClick()
