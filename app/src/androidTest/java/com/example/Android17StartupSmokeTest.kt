@@ -38,8 +38,21 @@ class Android17StartupSmokeTest {
         val app = appContext as? DaleelApplication
             ?: throw AssertionError("The target application is not DaleelApplication.")
 
-        // [مُضاف] Emulate an installation with an already authenticated owner session.
+        // [مُضاف] Reproduce the Android 17 first-write edge case on the real platform:
+        // remove only the fresh install's files/ directory, then require SecurityManager
+        // to recreate it atomically before persisting the owner key and vault.
+        val appFilesDirectory = appContext.filesDir
+        appFilesDirectory.deleteRecursively()
+        assertFalse(
+            "The startup regression test must begin with no app files directory.",
+            appFilesDirectory.exists()
+        )
+
         app.container.securityManager.initializeOwnerPinFromInstallation("6644")
+        assertTrue(
+            "SecurityManager must recreate the missing app files directory.",
+            appFilesDirectory.isDirectory
+        )
         assertEquals(
             "The test owner PIN must be verified through the production security path.",
             PinVerificationResult.Success,
