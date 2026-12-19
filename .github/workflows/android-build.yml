@@ -950,26 +950,17 @@ jobs:
             exit 1
           fi
 
-          app_data_ready=false
-          for attempt in $(seq 1 30); do
-            app_data_state="$(adb -s "$emulator_serial" shell run-as com.aistudio.daleel.alarqam sh -c 'test -d . && echo ready' 2>/dev/null | tr -d '\r' | tr -d '[:space:]' || true)"
-            if [ "$app_data_state" = "ready" ]; then
-              app_data_ready=true
-              break
-            fi
-            if (( attempt % 10 == 0 )); then
-              echo "Waiting for run-as access to the installed app data (attempt $attempt/30): $app_data_state"
-            fi
-            sleep 2
-          done
-          if [ "$app_data_ready" != true ]; then
-            echo "::error::The installed debug package is not accessible through run-as."
-            adb -s "$emulator_serial" shell run-as com.aistudio.daleel.alarqam pwd || true
-            adb -s "$emulator_serial" shell run-as com.aistudio.daleel.alarqam ls -la . || true
+          # Instrumentation accesses the target app's private files through targetContext.
+          # Do not require adb run-as here: it is a shell/debuggable-package convenience,
+          # not a prerequisite for AndroidJUnitRunner or the authenticated startup test.
+          installed_package="$(adb -s "$emulator_serial" shell pm path com.aistudio.daleel.alarqam | tr -d '\r')"
+          if [[ "$installed_package" != package:* ]]; then
+            echo "::error::The installed app package path is unavailable after APK installation."
+            adb -s "$emulator_serial" shell pm list packages -f | grep -F 'com.aistudio.daleel.alarqam' || true
             adb -s "$emulator_serial" logcat -d -b all -t 3000 || true
             exit 1
           fi
-          echo "Android 15 user 0 is unlocked and app-private data access is available."
+          echo "Android 15 user 0 is unlocked and the target app is installed; instrumentation will access app-private data through targetContext."
 
           api_level="$(adb -s "$emulator_serial" shell getprop ro.build.version.sdk | tr -d '\r')"
           page_size="$(adb -s "$emulator_serial" shell getconf PAGE_SIZE | tr -d '\r')"
