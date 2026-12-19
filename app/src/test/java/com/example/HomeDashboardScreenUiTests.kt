@@ -163,7 +163,7 @@ class HomeDashboardScreenUiTests {
         dashboard.performScrollToIndex(1)
         composeRule.onAllNodesWithTag("home_sms_archive").assertCountEquals(0)
         composeRule.onAllNodesWithText("إعداد كاشف المتصل", substring = true).assertCountEquals(0)
-        dashboard.performScrollToNode(hasTestTag("home_sms_association_search"))
+        dashboard.performScrollToIndex(0)
         composeRule.onNodeWithTag("home_sms_association_search").assertIsDisplayed()
     }
 
@@ -182,9 +182,9 @@ class HomeDashboardScreenUiTests {
         }
 
         val dashboard = composeRule.onNodeWithTag("home_dashboard_list")
-        dashboard.performScrollToNode(hasTestTag("home_sms_archive"))
+        dashboard.performScrollToIndex(0)
         composeRule.onNodeWithTag("home_sms_archive").assertIsDisplayed()
-        dashboard.performScrollToNode(hasText("إعداد كاشف المتصل"))
+        dashboard.performScrollToIndex(1)
         composeRule.onNodeWithText("إعداد كاشف المتصل").assertIsDisplayed()
     }
 
@@ -214,6 +214,8 @@ class HomeDashboardScreenUiTests {
         val dashboard = composeRule.onNodeWithTag("home_dashboard_list")
         dashboard.performScrollToIndex(1)
         composeRule.onNodeWithTag("home_dashboard_toggle_stats").performClick()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("أرقام بأكثر من اسم").assertCountEquals(1)
 
         dashboard.performScrollToIndex(8)
         composeRule.onNodeWithText("أرقام بأكثر من اسم").assertIsDisplayed()
@@ -222,6 +224,7 @@ class HomeDashboardScreenUiTests {
 
         dashboard.performScrollToIndex(1)
         composeRule.onNodeWithTag("home_dashboard_toggle_stats").performClick()
+        composeRule.waitForIdle()
         composeRule.onAllNodesWithText("أرقام بأكثر من اسم").assertCountEquals(0)
     }
 
@@ -240,7 +243,7 @@ class HomeDashboardScreenUiTests {
         }
 
         composeRule.onNodeWithTag("home_dashboard_list")
-            .performScrollToNode(hasText("إعداد كاشف المتصل"))
+            .performScrollToIndex(1)
         composeRule.onNodeWithText("إعداد كاشف المتصل").assertIsDisplayed()
         composeRule.onNodeWithText("فعّل دور كشف المكالمات من إعدادات الجهاز.").assertIsDisplayed()
     }
@@ -265,7 +268,7 @@ class HomeDashboardScreenUiTests {
             }
         }
 
-        composeRule.onNodeWithTag("home_dashboard_list").performScrollToNode(hasTestTag("dashboard_external_sqlite_phone_count"))
+        composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(4)
         composeRule.onNodeWithTag("dashboard_external_sqlite_phone_count")
             .assertIsDisplayed()
             .performClick()
@@ -290,7 +293,7 @@ class HomeDashboardScreenUiTests {
             }
         }
 
-        composeRule.onNodeWithTag("home_dashboard_list").performScrollToNode(hasTestTag("home_external_sqlite_link"))
+        composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(7)
         composeRule.onNodeWithTag("home_external_sqlite_link").performClick()
         assertEquals(listOf(AppRoute.ImportDatabase), destinations)
     }
@@ -312,7 +315,7 @@ class HomeDashboardScreenUiTests {
                 )
             }
         }
-        composeRule.onNodeWithTag("home_dashboard_list").performScrollToNode(hasTestTag("home_internal_number_total"))
+        composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(3)
         composeRule.onNodeWithTag("home_internal_number_total").assertIsDisplayed()
         composeRule.onNodeWithText("إجمالي الأرقام", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("يمني 8 • دولي 4", substring = true)
@@ -336,7 +339,7 @@ class HomeDashboardScreenUiTests {
 
         composeRule.onNodeWithTag("home_dashboard_glass_hero").assertIsDisplayed()
         composeRule.onNodeWithTag("home_dashboard_list")
-            .performScrollToNode(hasTestTag("dashboard_glass_stat_إجمالي الأرقام"))
+            .performScrollToIndex(3)
         composeRule.onNodeWithTag("dashboard_glass_stat_إجمالي الأرقام").assertIsDisplayed()
     }
 
@@ -362,7 +365,7 @@ class HomeDashboardScreenUiTests {
         }
 
         composeRule.onNodeWithTag("home_dashboard_list")
-            .performScrollToNode(hasTestTag("home_internal_number_total"))
+            .performScrollToIndex(2)
         composeRule.onNodeWithTag("home_internal_number_total").assertIsDisplayed()
         composeRule.onNodeWithTag("home_sources_count").assertIsDisplayed()
         composeRule.onNodeWithText("إجمالي الأرقام").assertIsDisplayed()
