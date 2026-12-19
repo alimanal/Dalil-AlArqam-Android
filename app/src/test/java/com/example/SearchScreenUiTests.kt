@@ -208,9 +208,8 @@ class SearchScreenUiTests {
             }
         }
 
-        // Search controls remain in a fixed header while the results grid scrolls
-        // independently, so filters stay available during result-list navigation.
-        composeRule.onNodeWithTag("search_fixed_header").assertIsDisplayed()
+        // Search controls share the same scroll container as results; scroll back to them when filters need changing.
+        composeRule.onNodeWithTag("search_scroll_header").assertIsDisplayed()
         composeRule.onNodeWithTag("search_options_toggle").performClick()
         composeRule.onNodeWithTag("search_detected_carrier_summary").assertIsDisplayed()
         composeRule.onNodeWithTag("search_filter_yemen_mobile").performClick()
@@ -240,6 +239,46 @@ class SearchScreenUiTests {
             .performScrollToKey(yemenMobileResultKey)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("اسم يمن موبايل").assertExists()
+    }
+
+    @Test
+    fun searchHeaderScrollsAwaySoResultsCanUseTheFullViewport() {
+        val results = (0 until 24).map { index ->
+            ExternalNameSearchResult(
+                name = "اسم اختبار $index",
+                phone = "7712345" + index.toString().padStart(2, '0'),
+                sourceName = "قاعدة اختبار"
+            )
+        }
+        val response = SearchResponse(
+            query = "اسم",
+            isPhoneQuery = false,
+            individualResults = emptyList(),
+            groupedByPhone = emptyList(),
+            elapsedMillis = 1L,
+            externalNameResults = results
+        )
+        composeRule.setContent {
+            DaleelTheme {
+                SearchScreen(
+                    query = "اسم",
+                    response = response,
+                    isSearching = false,
+                    onQueryChange = {},
+                    onInspectPhone = { _, _ -> },
+                    onNavigateToImport = null,
+                    onNavigate = {},
+                    mode = SearchScreenMode.NAME
+                )
+            }
+        }
+
+        val grid = composeRule.onNodeWithTag("search_screen")
+        composeRule.onNodeWithTag("search_scroll_header").assertIsDisplayed()
+        grid.performScrollToKey("name|23|قاعدة اختبار|771234523|اسم اختبار 23")
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("search_scroll_header").assertCountEquals(0)
+        composeRule.onNodeWithText("اسم اختبار 23").assertIsDisplayed()
     }
 
     @Test

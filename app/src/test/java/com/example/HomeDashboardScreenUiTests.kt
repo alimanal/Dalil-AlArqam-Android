@@ -56,7 +56,7 @@ class HomeDashboardScreenUiTests {
     )
 
     @Test
-    fun dashboardKeepsGlassSearchHeaderAboveScrollableMetricGrid() {
+    fun dashboardSearchHeaderScrollsWithTheMetricGrid() {
         composeRule.setContent {
             DaleelTheme {
                 HomeDashboardScreen(
@@ -68,9 +68,15 @@ class HomeDashboardScreenUiTests {
             }
         }
 
-        composeRule.onNodeWithTag("home_dashboard_fixed_header").assertIsDisplayed()
-        composeRule.onNodeWithTag("home_dashboard_glass_hero").assertIsDisplayed()
+        val dashboard = composeRule.onNodeWithTag("home_dashboard_list")
+        composeRule.onNodeWithTag("home_dashboard_scroll_header").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_dashboard_search_panel").assertIsDisplayed()
         composeRule.onAllNodesWithTag("home_dashboard_list").assertCountEquals(1)
+
+        dashboard.performScrollToIndex(7)
+        composeRule.onAllNodesWithTag("home_dashboard_scroll_header").assertCountEquals(0)
+        dashboard.performScrollToIndex(0)
+        composeRule.onNodeWithTag("home_dashboard_scroll_header").assertIsDisplayed()
     }
 
     @Test
@@ -159,10 +165,10 @@ class HomeDashboardScreenUiTests {
         }
 
         val dashboard = composeRule.onNodeWithTag("home_dashboard_list")
-        dashboard.performScrollToIndex(1)
+        dashboard.performScrollToIndex(2)
         composeRule.onAllNodesWithTag("home_sms_archive").assertCountEquals(0)
         composeRule.onAllNodesWithText("إعداد كاشف المتصل", substring = true).assertCountEquals(0)
-        dashboard.performScrollToIndex(0)
+        dashboard.performScrollToIndex(1)
         composeRule.onNodeWithTag("home_sms_association_search").assertIsDisplayed()
     }
 
@@ -181,9 +187,9 @@ class HomeDashboardScreenUiTests {
         }
 
         val dashboard = composeRule.onNodeWithTag("home_dashboard_list")
-        dashboard.performScrollToIndex(0)
-        composeRule.onNodeWithTag("home_sms_archive").assertIsDisplayed()
         dashboard.performScrollToIndex(1)
+        composeRule.onNodeWithTag("home_sms_archive").assertIsDisplayed()
+        dashboard.performScrollToIndex(2)
         composeRule.onNodeWithText("إعداد كاشف المتصل").assertIsDisplayed()
     }
 
@@ -211,17 +217,17 @@ class HomeDashboardScreenUiTests {
         // [مُعدل] Scroll by stable lazy-grid item indices; text-based scroll-to-node
         // entered Robolectric's Espresso idle loop indefinitely on this animated grid.
         val dashboard = composeRule.onNodeWithTag("home_dashboard_list")
-        dashboard.performScrollToIndex(1)
+        dashboard.performScrollToIndex(2)
         composeRule.onNodeWithTag("home_dashboard_toggle_stats").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("عرض أقل").assertIsDisplayed()
 
-        dashboard.performScrollToIndex(8)
-        composeRule.onNodeWithText("أرقام بأكثر من اسم").assertIsDisplayed()
         dashboard.performScrollToIndex(9)
+        composeRule.onNodeWithText("أرقام بأكثر من اسم").assertIsDisplayed()
+        dashboard.performScrollToIndex(10)
         composeRule.onNodeWithText("أسماء بأكثر من رقم").assertIsDisplayed()
 
-        dashboard.performScrollToIndex(1)
+        dashboard.performScrollToIndex(2)
         composeRule.onNodeWithTag("home_dashboard_toggle_stats").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("كل الإحصائيات").assertIsDisplayed()
@@ -243,7 +249,7 @@ class HomeDashboardScreenUiTests {
         }
 
         composeRule.onNodeWithTag("home_dashboard_list")
-            .performScrollToIndex(1)
+            .performScrollToIndex(2)
         composeRule.onNodeWithText("إعداد كاشف المتصل").assertIsDisplayed()
         composeRule.onNodeWithText("فعّل دور كشف المكالمات من إعدادات الجهاز.").assertIsDisplayed()
     }
@@ -268,7 +274,7 @@ class HomeDashboardScreenUiTests {
             }
         }
 
-        composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(4)
+        composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(5)
         composeRule.onNodeWithTag("dashboard_external_sqlite_phone_count")
             .assertIsDisplayed()
             .performClick()
@@ -293,7 +299,7 @@ class HomeDashboardScreenUiTests {
             }
         }
 
-        composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(7)
+        composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(8)
         composeRule.onNodeWithTag("home_external_sqlite_link").performClick()
         assertEquals(listOf(AppRoute.ImportDatabase), destinations)
     }
@@ -315,7 +321,7 @@ class HomeDashboardScreenUiTests {
                 )
             }
         }
-        composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(3)
+        composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(4)
         composeRule.onNodeWithTag("home_internal_number_total").assertIsDisplayed()
         composeRule.onNodeWithText("إجمالي الأرقام", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("يمني 8 • دولي 4", substring = true)
@@ -325,7 +331,7 @@ class HomeDashboardScreenUiTests {
 
 
     @Test
-    fun dashboardUsesGlassSurfaceForTheWelcomeCardAndStatistics() {
+    fun dashboardUsesConsistentSurfacesForSearchAndStatistics() {
         composeRule.setContent {
             DaleelTheme {
                 HomeDashboardScreen(
@@ -337,9 +343,9 @@ class HomeDashboardScreenUiTests {
             }
         }
 
-        composeRule.onNodeWithTag("home_dashboard_glass_hero").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_dashboard_search_panel").assertIsDisplayed()
         composeRule.onNodeWithTag("home_dashboard_list")
-            .performScrollToIndex(3)
+            .performScrollToIndex(4)
         composeRule.onNodeWithTag("dashboard_glass_stat_إجمالي الأرقام").assertIsDisplayed()
     }
 
@@ -365,16 +371,16 @@ class HomeDashboardScreenUiTests {
         }
 
         // For a standard user the grid has no owner-only caller card:
-        // item 0 is the SMS card, item 1 the overview header, item 2 the first metric.
+        // item 0 is the scrollable search header, item 1 the SMS card, item 2 the overview header, item 3 the first metric.
         composeRule.onNodeWithTag("home_dashboard_list")
-            .performScrollToIndex(2)
+            .performScrollToIndex(3)
         composeRule.onNodeWithTag("home_internal_number_total").assertIsDisplayed()
         composeRule.onNodeWithText("إجمالي الأرقام").assertIsDisplayed()
         composeRule.onNodeWithText("يمني 123456 • دولي 987654").assertIsDisplayed()
 
         // The next metric is a separate lazy-grid item; scroll to it independently.
         composeRule.onNodeWithTag("home_dashboard_list")
-            .performScrollToIndex(3)
+            .performScrollToIndex(4)
         composeRule.onNodeWithTag("home_sources_count").assertIsDisplayed()
         composeRule.onNodeWithText("ملفات وقواعد داخلية وخارجية").assertIsDisplayed()
         composeRule.onAllNodesWithTag("daleel_stat_card").assertCountEquals(0)
