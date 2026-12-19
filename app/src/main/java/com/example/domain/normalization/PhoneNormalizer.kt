@@ -291,7 +291,7 @@ object PhoneNormalizer {
 
     private fun countryDisplayName(regionCode: String): String {
         if (regionCode == "001") return "رقم دولي غير جغرافي"
-        return Locale("", regionCode).getDisplayCountry(Locale("ar"))
+        return Locale.forLanguageTag("und-$regionCode").getDisplayCountry(Locale.forLanguageTag("ar"))
             .takeIf { it.isNotBlank() }
             ?: regionCode
     }

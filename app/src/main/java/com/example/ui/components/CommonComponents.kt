@@ -120,7 +120,7 @@ object ArabicFormatters {
 
     fun formatTimestamp(epochMs: Long?): String {
         if (epochMs == null || epochMs <= 0L) return "لا توجد عمليات استيراد بعد"
-        val fmt = SimpleDateFormat("yyyy/MM/dd - hh:mm a", Locale("ar"))
+        val fmt = SimpleDateFormat("yyyy/MM/dd - hh:mm a", Locale.forLanguageTag("ar"))
         return fmt.format(Date(epochMs))
     }
 }
@@ -716,7 +716,7 @@ fun EntryEditorDialog(
             OutlinedTextField(shape = DaleelShapes.large, value = name, onValueChange = { name = it }, label = { Text("الاسم") }, singleLine = true, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = rememberKeyboardDismissActions(), modifier = Modifier.fillMaxWidth())
             OutlinedTextField(shape = DaleelShapes.large, value = phone, onValueChange = { phone = it }, label = { Text("رقم الهاتف (اختياري للسجلات بدون رقم)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Done), keyboardActions = rememberKeyboardDismissActions(), modifier = Modifier.fillMaxWidth())
             ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = !expanded }) {
-                OutlinedTextField(shape = DaleelShapes.large, value = selectedCatName, onValueChange = {}, readOnly = true, label = { Text("التصنيف") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = rememberKeyboardDismissActions(), modifier = Modifier.menuAnchor().fillMaxWidth())
+                OutlinedTextField(shape = DaleelShapes.large, value = selectedCatName, onValueChange = {}, readOnly = true, label = { Text("التصنيف") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = rememberKeyboardDismissActions(), modifier = Modifier.menuAnchor(androidx.compose.material3.ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth())
                 ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                     DropdownMenuItem(text = { Text("بدون تصنيف") }, onClick = { selectedCatId = null; expanded = false })
                     categories.forEach { cat -> DropdownMenuItem(text = { Text(cat.name) }, onClick = { selectedCatId = cat.id; expanded = false }) }

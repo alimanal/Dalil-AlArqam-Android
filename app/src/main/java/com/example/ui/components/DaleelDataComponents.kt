@@ -292,7 +292,7 @@ fun DaleelLoading(
                 )
             }
             LinearProgressIndicator(
-                progress = normalizedProgress,
+                progress = { normalizedProgress },
                 modifier = Modifier
                     .fillMaxWidth()
                     // TODO: add dedicated token for the 4dp progress track height.

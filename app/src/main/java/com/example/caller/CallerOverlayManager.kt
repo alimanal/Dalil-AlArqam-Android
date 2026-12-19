@@ -118,10 +118,11 @@ object CallerOverlayManager {
             // Header row: Badge + SIM + Close
             val headerRow = AccessibleDragHandleLayout(appCtx).apply {
                 contentDescription = "منطقة سحب لتحريك نافذة معلومات المتصل"
+                ViewCompat.setAccessibilityLiveRegion(this, ViewCompat.ACCESSIBILITY_LIVE_REGION_POLITE)
                 isClickable = true
                 isFocusable = true
                 setOnClickListener {
-                    announceForAccessibility("يمكن سحب هذه المنطقة لتحريك نافذة معلومات المتصل")
+                    contentDescription = "يمكن سحب هذه المنطقة لتحريك نافذة معلومات المتصل"
                 }
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
