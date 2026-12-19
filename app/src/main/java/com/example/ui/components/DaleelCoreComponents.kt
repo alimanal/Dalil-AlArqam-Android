@@ -279,50 +279,42 @@ fun DaleelSectionHeader(
     subtitle: String? = null,
     action: (@Composable () -> Unit)? = null
 ) {
-    Surface(
+    Row(
         modifier = modifier
             .fillMaxWidth()
+            .padding(vertical = DaleelSpacing.xs)
             .testTag("daleel_section_header"),
-        color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(DaleelCorners.lg),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.52f))
+        horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.md),
-            horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm),
-            verticalAlignment = Alignment.CenterVertically
+                .width(3.dp)
+                .heightIn(min = 32.dp)
+                .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(3.dp))
+        )
+        Column(
+            modifier = Modifier.weight(1f).widthIn(min = 0.dp),
+            verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
         ) {
-            Box(
-                modifier = Modifier
-                    .width(3.dp)
-                    .heightIn(min = 32.dp)
-                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(3.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                softWrap = true
             )
-            Column(
-                modifier = Modifier.weight(1f).widthIn(min = 0.dp),
-                verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
-            ) {
+            if (!subtitle.isNullOrBlank()) {
                 Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    text = subtitle,
+                    modifier = Modifier.fillMaxWidth().widthIn(min = 0.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     softWrap = true
                 )
-                if (!subtitle.isNullOrBlank()) {
-                    Text(
-                        text = subtitle,
-                        modifier = Modifier.fillMaxWidth().widthIn(min = 0.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        softWrap = true
-                    )
-                }
             }
-            if (action != null) action()
         }
+        if (action != null) action()
     }
 }
 

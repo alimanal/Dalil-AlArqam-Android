@@ -221,6 +221,9 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
+internal fun resolveSearchNavigationRoute(route: AppRoute): AppRoute =
+    if (route == AppRoute.Search) AppRoute.SearchByName else route
+
 @Composable
 private fun PreScaffoldSafeArea(content: @Composable () -> Unit) {
     Surface(

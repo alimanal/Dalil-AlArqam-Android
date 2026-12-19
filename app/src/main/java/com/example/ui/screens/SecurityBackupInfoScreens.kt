@@ -16,6 +16,9 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -57,11 +60,13 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -181,7 +186,7 @@ fun BackupRestoreScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("backup_restore_screen"),
-        contentPadding = PaddingValues(start = 18.dp, top = 16.dp, end = 18.dp, bottom = 96.dp),
+        contentPadding = PaddingValues(start = 18.dp, top = 16.dp, end = 18.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
@@ -651,7 +656,7 @@ fun SecuritySettingsScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("security_settings_screen"),
-        contentPadding = PaddingValues(start = 18.dp, top = 16.dp, end = 18.dp, bottom = 96.dp),
+        contentPadding = PaddingValues(start = 18.dp, top = 16.dp, end = 18.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
@@ -1162,7 +1167,7 @@ private fun PermissionActionRow(
 fun AppInfoScreen() {
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("app_info_screen"),
-        contentPadding = PaddingValues(start = 18.dp, top = 16.dp, end = 18.dp, bottom = 96.dp),
+        contentPadding = PaddingValues(start = 18.dp, top = 16.dp, end = 18.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
@@ -1213,16 +1218,44 @@ fun AppInfoScreen() {
         }
 
         item {
-            InfoSectionCard(
-                icon = Icons.Filled.Info,
-                title = "قيود نظام Android والشركات المصنعة (بكل شفافية)",
-                bullets = listOf(
-                    "خدمة CallScreeningService وحدها لا تعرض واجهة عائمة؛ بل توفر حدث المكالمة فقط، بينما تتطلب النافذة العائمة إذن SYSTEM_ALERT_WINDOW أو إشعاراً عالي الأولوية.",
-                    "للمكالمات الصادرة: تدعم Android 10 (API 29) وما فوق استدعاء CallScreeningService عند الاتصال الصادر (DIRECTION_OUTGOING)، بينما قد تقيد بعض الشركات المصنعة أو مكالمات VoWiFi بعض الحالات.",
-                    "على شاشة القفل: يمنع Android 8+ النوافذ العائمة فوق شاشة القفل لتطبيقات غير الهاتف الافتراضي، لذا نعتمد على إشعارات VISIBILITY_PUBLIC وشاشة CallerLockScreenActivity عند تفعيل خيار شاشة القفل.",
-                    "على أجهزة Samsung (One UI مثل Galaxy S24 Ultra): يُنصح باستثناء التطبيق من وضع السكون العميق (Battery Unrestricted) لضمان استجابة فورية في الخلفية."
-                )
+            var showAndroidRestrictions by rememberSaveable { mutableStateOf(false) }
+            val restrictionBullets = listOf(
+                "خدمة CallScreeningService وحدها لا تعرض واجهة عائمة؛ بل توفر حدث المكالمة فقط، بينما تتطلب النافذة العائمة إذن SYSTEM_ALERT_WINDOW أو إشعاراً عالي الأولوية.",
+                "للمكالمات الصادرة: تدعم Android 10 (API 29) وما فوق استدعاء CallScreeningService عند الاتصال الصادر (DIRECTION_OUTGOING)، بينما قد تقيد بعض الشركات المصنعة أو مكالمات VoWiFi بعض الحالات.",
+                "على شاشة القفل: يمنع Android 8+ النوافذ العائمة فوق شاشة القفل لتطبيقات غير الهاتف الافتراضي، لذا نعتمد على إشعارات VISIBILITY_PUBLIC وشاشة CallerLockScreenActivity عند تفعيل خيار شاشة القفل.",
+                "على أجهزة Samsung (One UI مثل Galaxy S24 Ultra): يُنصح باستثناء التطبيق من وضع السكون العميق (Battery Unrestricted) لضمان استجابة فورية في الخلفية."
             )
+            Card(
+                modifier = Modifier.fillMaxWidth().animateContentSize(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable { showAndroidRestrictions = !showAndroidRestrictions }
+                            .testTag("app_info_android_restrictions_toggle"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Filled.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        DaleelSectionHeader(
+                            title = "قيود نظام Android والشركات المصنعة (بكل شفافية)",
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            if (showAndroidRestrictions) "إخفاء" else "عرض التفاصيل",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    AnimatedVisibility(visible = showAndroidRestrictions) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            restrictionBullets.forEach { line ->
+                                Text("• $line", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

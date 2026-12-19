@@ -104,7 +104,7 @@ fun SmsArchiveScreen(
         LazyColumn(
             state = archiveListState,
             modifier = Modifier.fillMaxSize().testTag("sms_archive_screen"),
-            contentPadding = PaddingValues(start = 18.dp, top = 16.dp, end = 18.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(start = 18.dp, top = 16.dp, end = 18.dp, bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item(key = "sms_archive_header") {

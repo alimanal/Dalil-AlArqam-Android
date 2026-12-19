@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsNotSelected
@@ -31,7 +32,9 @@ import com.example.data.db.entity.DirectoryEntryEntity
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SearchScreenMode
 import com.example.ui.screens.SearchModeChooserScreen
+import com.example.ui.screens.AppInfoScreen
 import com.example.ui.navigation.AppRoute
+import com.example.resolveSearchNavigationRoute
 import com.example.ui.theme.DaleelTheme
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -708,4 +711,35 @@ class SearchScreenUiTests {
         composeRule.onNodeWithTag("search_filter_yemen_mobile").assertIsDisplayed()
         composeRule.onNodeWithTag("search_grouped_chip").assertIsDisplayed()
     }
+    @Test
+    fun searchNavigationOpensNameSearchDirectlyInsteadOfChooser() {
+        assertEquals(AppRoute.SearchByName, resolveSearchNavigationRoute(AppRoute.Search))
+        assertEquals(AppRoute.SearchByPhone, resolveSearchNavigationRoute(AppRoute.SearchByPhone))
+    }
+
+    @Test
+    fun carrierFilterChipsShowTheirBundledOperatorLogos() {
+        composeRule.setContent {
+            DaleelTheme {
+                SearchScreen(
+                    query = "", response = null, isSearching = false,
+                    onQueryChange = {}, onInspectPhone = { _, _ -> },
+                    onNavigateToImport = null, onNavigate = {}, mode = SearchScreenMode.PHONE
+                )
+            }
+        }
+        composeRule.onNodeWithTag("search_options_toggle").performClick()
+        listOf("YEMEN_MOBILE", "SABAFON", "YOU", "Y_TELECOM").forEach { operator ->
+            composeRule.onNodeWithTag("operator_logo_asset_$operator").assertExists()
+        }
+    }
+
+    @Test
+    fun androidManufacturerRestrictionsAreCollapsedAndExpandable() {
+        composeRule.setContent { DaleelTheme { AppInfoScreen() } }
+        composeRule.onNodeWithText("خدمة CallScreeningService وحدها لا تعرض واجهة عائمة؛ بل توفر حدث المكالمة فقط، بينما تتطلب النافذة العائمة إذن SYSTEM_ALERT_WINDOW أو إشعاراً عالي الأولوية.").assertDoesNotExist()
+        composeRule.onNodeWithTag("app_info_android_restrictions_toggle").performClick()
+        composeRule.onNodeWithText("خدمة CallScreeningService وحدها لا تعرض واجهة عائمة؛ بل توفر حدث المكالمة فقط، بينما تتطلب النافذة العائمة إذن SYSTEM_ALERT_WINDOW أو إشعاراً عالي الأولوية.").assertIsDisplayed()
+    }
+
 }

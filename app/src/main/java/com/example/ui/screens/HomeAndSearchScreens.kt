@@ -108,6 +108,7 @@ import com.example.domain.normalization.ArabicNormalizer
 import com.example.domain.normalization.PhoneNormalizer
 import com.example.domain.normalization.YemenOperatorDetector
 import com.example.domain.normalization.YemenLineType
+import com.example.domain.normalization.YemenOperator
 import com.example.domain.search.ExternalPhoneSearchResult
 import com.example.domain.search.GroupedPhoneResult
 import com.example.domain.search.SearchResponse
@@ -156,7 +157,7 @@ fun HomeDashboardScreen(
         modifier = Modifier.fillMaxSize()
             .background(Brush.verticalGradient(listOf(MaterialTheme.colorScheme.surfaceContainerLowest, MaterialTheme.colorScheme.background)))
             .testTag("home_dashboard_list"),
-        contentPadding = PaddingValues(start = DaleelSpacing.md, top = DaleelSpacing.md, end = DaleelSpacing.md, bottom = 96.dp),
+        contentPadding = PaddingValues(start = DaleelSpacing.md, top = DaleelSpacing.md, end = DaleelSpacing.md, bottom = 104.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -251,7 +252,7 @@ fun HomeDashboardScreen(
                                     FilterChip(
                                         selected = false,
                                         onClick = { onCarrierFilterSelected(filter) },
-                                        label = { Text(filter.label) },
+                                        label = { SearchCarrierFilterLabel(filter) },
                                         modifier = Modifier.testTag("home_carrier_filter_" + filter.testTag)
                                     )
                                 }
@@ -668,6 +669,24 @@ enum class SearchCarrierFilter(val label: String, val testTag: String) {
     LANDLINE("أرضي", "landline")
 }
 
+private fun SearchCarrierFilter.operatorLogo(): YemenOperator? = when (this) {
+    SearchCarrierFilter.YEMEN_MOBILE -> YemenOperator.YEMEN_MOBILE
+    SearchCarrierFilter.SABAFON -> YemenOperator.SABAFON
+    SearchCarrierFilter.YOU -> YemenOperator.YOU
+    SearchCarrierFilter.Y_TELECOM -> YemenOperator.Y_TELECOM
+    SearchCarrierFilter.ALL, SearchCarrierFilter.LANDLINE -> null
+}
+
+@Composable
+private fun SearchCarrierFilterLabel(filter: SearchCarrierFilter) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        filter.operatorLogo()?.let { operator ->
+            YemenOperatorLogo(operator, modifier = Modifier.size(width = 30.dp, height = 22.dp))
+        }
+        Text(filter.label)
+    }
+}
+
 private data class SearchQuickAction(
     val name: String,
     val phone: String,
@@ -715,7 +734,7 @@ fun SearchModeChooserScreen(
         modifier = Modifier.fillMaxSize()
             .testTag("search_mode_chooser")
             .padding(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.md),
-        contentPadding = PaddingValues(bottom = 96.dp),
+        contentPadding = PaddingValues(bottom = 104.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -892,7 +911,7 @@ fun SearchScreen(
         modifier = Modifier.fillMaxSize()
             .testTag("search_screen")
             .padding(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.md),
-        contentPadding = PaddingValues(bottom = 96.dp),
+        contentPadding = PaddingValues(bottom = 104.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -1006,7 +1025,7 @@ fun SearchScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 2.dp)) {
                 lazyListItems(SearchCarrierFilter.entries, key = { it.name }) { filter ->
                     FilterChip(selected = selectedCarrierFilter == filter, onClick = { selectedCarrierFilter = filter },
-                        label = { Text(filter.label) },
+                        label = { SearchCarrierFilterLabel(filter) },
                         modifier = Modifier.testTag("search_filter_${filter.testTag}"))
                 }
             }
