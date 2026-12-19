@@ -581,7 +581,7 @@ private fun DashboardMetricCard(
 ) {
     Card(
         shape = DaleelShapes.large,
-        border = DaleelCardBorder(),
+        border = daleelCardBorder(),
         onClick = { onClick?.invoke() },
         enabled = onClick != null,
         modifier = modifier,
@@ -1385,7 +1385,7 @@ fun SearchScreen(
 private fun InternalDirectorySearchCard(hit: InternalDirectorySearchHit, onClick: () -> Unit) {
     Card(
         shape = DaleelShapes.large,
-        border = DaleelCardBorder(),
+        border = daleelCardBorder(),
         onClick = onClick, modifier = Modifier.fillMaxWidth(),
         
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f)),
@@ -1420,7 +1420,7 @@ private fun ExternalNameSearchCard(
 ) {
     Card(
         shape = DaleelShapes.large,
-        border = DaleelCardBorder(),
+        border = daleelCardBorder(),
         onClick = onClick,
         enabled = match.phone.isNotBlank(),
         modifier = Modifier.fillMaxWidth(),
@@ -1452,7 +1452,7 @@ private fun ExternalNameSearchCard(
 internal fun ExternalPhoneSearchCard(match: ExternalPhoneSearchResult, onClick: () -> Unit) {
     Card(
         shape = DaleelShapes.large,
-        border = DaleelCardBorder(),
+        border = daleelCardBorder(),
         onClick = onClick,
         enabled = match.phone.isNotBlank(),
         modifier = Modifier.fillMaxWidth(),
@@ -1482,7 +1482,7 @@ internal fun ExternalPhoneSearchCard(match: ExternalPhoneSearchResult, onClick: 
 private fun GroupedPhoneCard(group: GroupedPhoneResult, onClick: () -> Unit) {
     Card(
         shape = DaleelShapes.large,
-        border = DaleelCardBorder(),
+        border = daleelCardBorder(),
         onClick = onClick, modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f)),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),) {
@@ -1568,7 +1568,7 @@ private fun IndividualSearchCard(item: SearchResultItem, onClick: () -> Unit) {
     val e = d.entry
     Card(
         shape = DaleelShapes.large,
-        border = DaleelCardBorder(),
+        border = daleelCardBorder(),
         onClick = onClick, modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f)),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),) {
