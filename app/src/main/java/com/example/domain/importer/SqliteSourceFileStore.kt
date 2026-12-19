@@ -1,6 +1,7 @@
 package com.example.domain.importer
 
 import android.content.ContentResolver
+import android.content.Context
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -18,7 +19,8 @@ import java.util.zip.ZipInputStream
  */
 class SqliteSourceFileStore(
     private val contentResolver: ContentResolver,
-    private val filesDir: File
+    private val filesDir: File,
+    private val context: Context? = null
 ) {
     data class StagedSource(
         val file: File,
@@ -37,7 +39,7 @@ class SqliteSourceFileStore(
             "تعذر إنشاء مساحة تخزين قاعدة البيانات."
         }
         val reserve = MIN_FREE_SPACE_AFTER_STAGING_BYTES
-        val initialFree = directory.usableSpace
+        val initialFree = StorageSpace.availableBytes(context, directory)
         if (expectedSizeBytes > 0L && expectedSizeBytes + reserve > initialFree) {
             throw IllegalStateException(
                 "مساحة التخزين غير كافية لنسخ قاعدة البيانات بأمان. " +
