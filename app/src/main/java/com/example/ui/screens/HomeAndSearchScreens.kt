@@ -201,6 +201,7 @@ fun HomeDashboardScreen(
                                 placeholder = "اسم أو رقم",
                                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                                 modifier = Modifier.fillMaxWidth(),
+                                imeAction = ImeAction.Search,
                                 testTag = "home_search_entry"
                             )
                             DaleelButton(

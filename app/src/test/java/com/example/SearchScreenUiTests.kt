@@ -71,7 +71,7 @@ class SearchScreenUiTests {
             }
         }
 
-        composeRule.onNodeWithText("البحث بالرقم", substring = true).assertExists()
+        composeRule.onNodeWithTag("search_tab_phone").assertIsSelected()
         composeRule.onNodeWithTag("search_query_input").performTextInput("abc")
         assertEquals("", query.value)
 
@@ -125,7 +125,7 @@ class SearchScreenUiTests {
             }
         }
 
-        composeRule.onNodeWithText("البحث بالاسم", substring = true).assertExists()
+        composeRule.onNodeWithTag("search_tab_name").assertIsSelected()
         composeRule.onNodeWithTag("search_query_input").performTextInput("771234567")
         assertEquals("", query.value)
 
