@@ -337,6 +337,29 @@ jobs:
           fi
           echo "No Kotlin test sources are disabled."
 
+      - name: Verify deprecated API surface and legacy compatibility allowlist
+        shell: bash
+        run: |
+          set -euo pipefail
+          annotations="$(grep -RInE '^[[:space:]]*@Deprecated\\b' app/src --include='*.kt' || true)"
+          if [[ -n "$annotations" ]]; then
+            echo "::error::Project-owned deprecated Kotlin APIs remain:"
+            echo "$annotations"
+            exit 1
+          fi
+
+          suppressions="$(grep -RInF '@Suppress("DEPRECATION")' app/src/main --include='*.kt' || true)"
+          suppression_count="$(printf '%s\\n' "$suppressions" | sed '/^$/d' | wc -l | tr -d ' ')"
+          if [[ "$suppression_count" != "2" ]] ||
+             ! grep -q 'CallerLockScreenActivity.kt' <<< "$suppressions" ||
+             ! grep -q 'CallerOverlayManager.kt' <<< "$suppressions" ||
+             grep -vE 'CallerLockScreenActivity[.]kt|CallerOverlayManager[.]kt' <<< "$suppressions" | grep -q .; then
+            echo "::error::Unexpected deprecated-API suppression found; only the documented API 24-26 window fallbacks are permitted."
+            echo "$suppressions"
+            exit 1
+          fi
+          echo "No project-owned @Deprecated APIs remain; only the two documented API 24-26 window compatibility fallbacks are suppressed."
+
       - name: Run lint and build debug APK
         id: build
         timeout-minutes: 35

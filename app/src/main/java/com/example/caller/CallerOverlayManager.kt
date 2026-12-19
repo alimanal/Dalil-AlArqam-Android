@@ -70,6 +70,7 @@ object CallerOverlayManager {
             val layoutType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
             } else {
+                // TYPE_APPLICATION_OVERLAY starts at API 26; TYPE_PHONE is required on API 24-25.
                 @Suppress("DEPRECATION")
                 WindowManager.LayoutParams.TYPE_PHONE
             }
