@@ -216,12 +216,12 @@ class SearchScreenUiTests {
         composeRule.onNodeWithTag("search_filter_yemen_mobile").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_filter_yemen_mobile").assertIsSelected()
-        // Resolve the lazy item by its text semantics and scroll it into view
-        // before asserting visibility; it may not be composed initially.
-        val yemenMobileResult = composeRule.onNodeWithText("اسم يمن موبايل")
-        yemenMobileResult.performScrollTo()
+        // The results are in a separate LazyVerticalGrid below the fixed header.
+        // Scroll the grid to its known row index before querying text semantics;
+        // an off-screen lazy item does not exist in the semantics tree yet.
+        composeRule.onNodeWithTag("search_screen").performScrollToIndex(2)
         composeRule.waitForIdle()
-        yemenMobileResult.assertExists().assertIsDisplayed()
+        composeRule.onNodeWithText("اسم يمن موبايل").assertExists().assertIsDisplayed()
 
         composeRule.onNodeWithTag("search_filter_you").performClick()
         composeRule.waitForIdle()
@@ -232,10 +232,10 @@ class SearchScreenUiTests {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_filter_all").assertIsSelected()
 
-        // The result remains available after clearing the carrier filter.
-        yemenMobileResult.performScrollTo()
+        // Clearing the carrier filter restores the same row in the lazy grid.
+        composeRule.onNodeWithTag("search_screen").performScrollToIndex(2)
         composeRule.waitForIdle()
-        yemenMobileResult.assertExists().assertIsDisplayed()
+        composeRule.onNodeWithText("اسم يمن موبايل").assertExists().assertIsDisplayed()
     }
 
     @Test
