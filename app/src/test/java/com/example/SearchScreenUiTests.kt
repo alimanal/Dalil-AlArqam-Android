@@ -225,6 +225,9 @@ class SearchScreenUiTests {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("اسم يمن موبايل").assertExists()
 
+        // The controls scroll with the results now; return to the header before changing filters.
+        composeRule.onNodeWithTag("search_screen").performScrollToKey("search_scroll_header")
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_filter_you").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_filter_you").assertIsSelected()
