@@ -225,12 +225,11 @@ class SearchScreenUiTests {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_filter_all").assertIsSelected()
 
-        composeRule.onNodeWithTag("search_screen")
-            .performScrollToKey("name|0|قاعدة خارجية|+967771234567|اسم يمن موبايل")
+        // This fixture has exactly three grid items after restoring ALL:
+        // result-count header, external-name section header, then the matching row.
+        composeRule.onNodeWithTag("search_screen").performScrollToIndex(2)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("اسم يمن موبايل")
-            .performScrollTo()
-            .assertIsDisplayed()
+        composeRule.onNodeWithText("اسم يمن موبايل").assertIsDisplayed()
     }
 
     @Test
