@@ -96,6 +96,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
+import androidx.core.net.toUri
 import android.widget.Toast
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
@@ -1323,7 +1324,7 @@ fun SearchScreen(
                 Button(
                     onClick = {
                         runCatching {
-                            context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(action.phone)}")))
+                            context.startActivity(Intent(Intent.ACTION_DIAL, "tel:${Uri.encode(action.phone)}".toUri()))
                         }.onFailure { Toast.makeText(context, "تعذر فتح تطبيق الاتصال", Toast.LENGTH_SHORT).show() }
                     },
                     modifier = Modifier.fillMaxWidth().testTag("search_quick_call")
@@ -1342,7 +1343,7 @@ fun SearchScreen(
                             else -> digits
                         }
                         runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$whatsappDigits")))
+                            context.startActivity(Intent(Intent.ACTION_VIEW, "https://wa.me/$whatsappDigits".toUri()))
                         }.onFailure { Toast.makeText(context, "تعذر فتح WhatsApp", Toast.LENGTH_SHORT).show() }
                     },
                     modifier = Modifier.fillMaxWidth().testTag("search_quick_whatsapp")

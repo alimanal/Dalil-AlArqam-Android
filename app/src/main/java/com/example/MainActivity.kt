@@ -3,7 +3,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.runtime.SideEffect
-import android.graphics.drawable.ColorDrawable
+import androidx.core.graphics.drawable.toDrawable
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -279,7 +279,7 @@ fun DaleelRootApp(
         val window = context.findActivity()?.window
         val windowBackground = MaterialTheme.colorScheme.background
         SideEffect {
-            window?.setBackgroundDrawable(ColorDrawable(windowBackground.toArgb()))
+            window?.setBackgroundDrawable(windowBackground.toArgb().toDrawable())
         }
         if (session == null) {
             if (securityState.isOwnerConfigured || accountManager.isStandardUserConfigured()) {

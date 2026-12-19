@@ -1,6 +1,7 @@
 package com.example.security
 
 import android.content.Context
+import android.annotation.SuppressLint
 import androidx.work.WorkInfo
 import java.util.UUID
 
@@ -48,6 +49,7 @@ internal fun describeFatalBackupWorkerError(
 class BackupExportDiagnostics(context: Context) {
     private val preferences = context.applicationContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
 
+    @SuppressLint("UseKtx") // Synchronous commit result is returned to preserve durable-journal failure reporting.
     @Synchronized
     fun record(workId: UUID, state: String, stage: String, done: Long = 0L, total: Long = 0L, error: String? = null, errorClass: String? = null): Boolean =
         preferences.edit()

@@ -4,14 +4,14 @@ import com.example.ui.theme.DaleelShapes
 import com.example.ui.components.rememberKeyboardDismissActions
 import androidx.compose.ui.text.input.ImeAction
 
-import android.net.Uri
+import androidx.core.net.toUri
 import android.content.ClipboardManager
 import android.content.ClipData
-import androidx.core.net.toUri
 import android.Manifest
 import android.text.format.Formatter
 import android.content.Intent
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -234,7 +234,7 @@ fun BackupRestoreScreen(
                     )
                     OutlinedButton(onClick = {
                         runCatching {
-                            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData(Uri.parse("package:${context.packageName}")))
+                            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData("package:${context.packageName}".toUri()))
                         }
                     }, modifier = Modifier.fillMaxWidth()) { Text("فتح معلومات التطبيق وإعدادات البطارية") }
                 }

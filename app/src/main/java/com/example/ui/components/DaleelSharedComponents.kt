@@ -23,7 +23,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -38,6 +41,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import com.example.ui.theme.DaleelSpacing
 
@@ -212,6 +216,14 @@ fun DaleelCompactActionCard(
 }
 
 
+private data class DaleelScrollbarMetrics(
+    val totalItems: Int = 0,
+    val visibleItems: Int = 0,
+    val viewportHeight: Int = 1,
+    val averageItemHeight: Float = 1f,
+    val firstVisiblePosition: Float = 0f
+)
+
 /**
  * A compact, draggable scrollbar for long LazyColumn result lists.
  * It remains separate from list content so it is reachable without scrolling to an item.
@@ -221,16 +233,30 @@ fun DaleelLazyListScrollbar(
     listState: LazyListState,
     modifier: Modifier = Modifier
 ) {
-    val layoutInfo by remember(listState) { derivedStateOf { listState.layoutInfo } }
-    val totalItems = layoutInfo.totalItemsCount
-    val visibleItems = layoutInfo.visibleItemsInfo.size
+    var metrics by remember(listState) { mutableStateOf(DaleelScrollbarMetrics()) }
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val averageHeight = info.visibleItemsInfo.map { it.size }
+                .average().toFloat().coerceAtLeast(1f)
+            DaleelScrollbarMetrics(
+                totalItems = info.totalItemsCount,
+                visibleItems = info.visibleItemsInfo.size,
+                viewportHeight = (info.viewportEndOffset - info.viewportStartOffset).coerceAtLeast(1),
+                averageItemHeight = averageHeight,
+                firstVisiblePosition = listState.firstVisibleItemIndex.toFloat() +
+                    listState.firstVisibleItemScrollOffset.toFloat() / averageHeight
+            )
+        }.collect { metrics = it }
+    }
+    val totalItems = metrics.totalItems
+    val visibleItems = metrics.visibleItems
     if (totalItems <= visibleItems || visibleItems == 0) return
 
-    val viewportHeight = (layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset).coerceAtLeast(1)
-    val averageItemHeight = layoutInfo.visibleItemsInfo.map { it.size }.average().toFloat().coerceAtLeast(1f)
+    val viewportHeight = metrics.viewportHeight
+    val averageItemHeight = metrics.averageItemHeight
     val scrollRangeItems = (totalItems - visibleItems).coerceAtLeast(1)
-    val firstVisiblePosition = listState.firstVisibleItemIndex.toFloat() +
-        listState.firstVisibleItemScrollOffset.toFloat() / averageItemHeight
+    val firstVisiblePosition = metrics.firstVisiblePosition
     val scrollFraction = (firstVisiblePosition / scrollRangeItems).coerceIn(0f, 1f)
     val currentScrollFraction by rememberUpdatedState(scrollFraction)
     val visibleFraction = (viewportHeight / (averageItemHeight * totalItems)).coerceIn(0.04f, 1f)
@@ -281,15 +307,29 @@ fun DaleelLazyGridScrollbar(
     gridState: LazyGridState,
     modifier: Modifier = Modifier
 ) {
-    val layoutInfo by remember(gridState) { derivedStateOf { gridState.layoutInfo } }
-    val totalItems = layoutInfo.totalItemsCount
-    val visibleItems = layoutInfo.visibleItemsInfo.size
+    var metrics by remember(gridState) { mutableStateOf(DaleelScrollbarMetrics()) }
+    LaunchedEffect(gridState) {
+        snapshotFlow {
+            val info = gridState.layoutInfo
+            val averageHeight = info.visibleItemsInfo.map { it.size.height }
+                .average().toFloat().coerceAtLeast(1f)
+            DaleelScrollbarMetrics(
+                totalItems = info.totalItemsCount,
+                visibleItems = info.visibleItemsInfo.size,
+                viewportHeight = (info.viewportEndOffset - info.viewportStartOffset).coerceAtLeast(1),
+                averageItemHeight = averageHeight,
+                firstVisiblePosition = gridState.firstVisibleItemIndex.toFloat() +
+                    gridState.firstVisibleItemScrollOffset.toFloat() / averageHeight
+            )
+        }.collect { metrics = it }
+    }
+    val totalItems = metrics.totalItems
+    val visibleItems = metrics.visibleItems
     if (totalItems <= visibleItems || visibleItems == 0) return
-    val viewportHeight = (layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset).coerceAtLeast(1)
-    val averageItemHeight = layoutInfo.visibleItemsInfo.map { it.size.height }.average().toFloat().coerceAtLeast(1f)
+    val viewportHeight = metrics.viewportHeight
+    val averageItemHeight = metrics.averageItemHeight
     val scrollRangeItems = (totalItems - visibleItems).coerceAtLeast(1)
-    val firstVisiblePosition = gridState.firstVisibleItemIndex.toFloat() +
-        gridState.firstVisibleItemScrollOffset.toFloat() / averageItemHeight
+    val firstVisiblePosition = metrics.firstVisiblePosition
     val scrollFraction = (firstVisiblePosition / scrollRangeItems).coerceIn(0f, 1f)
     val currentScrollFraction by rememberUpdatedState(scrollFraction)
     val visibleFraction = (viewportHeight / (averageItemHeight * totalItems)).coerceIn(0.04f, 1f)
