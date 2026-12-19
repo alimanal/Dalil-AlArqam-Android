@@ -326,7 +326,7 @@ jobs:
           fi
           echo "No Kotlin test sources are disabled."
 
-      - name: Run unit tests and build debug APK
+      - name: Run lint and build debug APK
         id: build
         timeout-minutes: 35
         shell: bash
