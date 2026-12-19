@@ -365,7 +365,7 @@ class HomeDashboardScreenUiTests {
         }
 
         composeRule.onNodeWithTag("home_dashboard_list")
-            .performScrollToIndex(2)
+            .performScrollToIndex(3)
         composeRule.onNodeWithTag("home_internal_number_total").assertIsDisplayed()
         composeRule.onNodeWithTag("home_sources_count").assertIsDisplayed()
         composeRule.onNodeWithText("إجمالي الأرقام").assertIsDisplayed()
