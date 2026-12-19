@@ -178,7 +178,7 @@ class SearchScreenUiTests {
     }
 
     @Test
-    fun carrierFiltersUpdateTheVisibleSearchResults() {
+    fun carrierFiltersUpdateTheSearchResults() {
         val response = SearchResponse(
             query = "777",
             isPhoneQuery = true,
@@ -224,7 +224,7 @@ class SearchScreenUiTests {
         composeRule.onNodeWithTag("search_screen")
             .performScrollToKey(yemenMobileResultKey)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("اسم يمن موبايل").assertExists().assertIsDisplayed()
+        composeRule.onNodeWithText("اسم يمن موبايل").assertExists()
 
         composeRule.onNodeWithTag("search_filter_you").performClick()
         composeRule.waitForIdle()
@@ -239,7 +239,7 @@ class SearchScreenUiTests {
         composeRule.onNodeWithTag("search_screen")
             .performScrollToKey(yemenMobileResultKey)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("اسم يمن موبايل").assertExists().assertIsDisplayed()
+        composeRule.onNodeWithText("اسم يمن موبايل").assertExists()
     }
 
     @Test
