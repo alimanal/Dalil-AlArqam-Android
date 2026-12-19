@@ -7,11 +7,11 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.core.net.toUri
 import android.content.ClipboardManager
 import android.content.ClipData
-import androidx.core.net.toUri
 import android.Manifest
 import android.text.format.Formatter
 import android.content.Intent
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
