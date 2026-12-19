@@ -821,26 +821,44 @@ jobs:
           fi
           echo "Android 17 PackageManager and ActivityManager are ready."
 
-          # [مُضاف] Android may report boot complete while credential-encrypted storage
-          # is still locked. Dismiss the emulator keyguard before starting instrumentation.
+          # [مُعدل] A substring match in dumpsys user can accidentally observe another
+          # profile's state. Verify user 0 explicitly through UserManager's shell API.
           adb -s "$emulator_serial" shell input keyevent 82 || true
           adb -s "$emulator_serial" shell wm dismiss-keyguard || true
+
+          # Install the target APK before instrumentation so run-as can verify the
+          # credential-encrypted files directory that SecurityManager must write to.
+          apk="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$apk"
+          adb -s "$emulator_serial" install -r "$apk"
+
           user_unlocked=false
-          for attempt in $(seq 1 60); do
-            if adb -s "$emulator_serial" shell dumpsys user | grep -q 'RUNNING_UNLOCKED'; then
+          for attempt in $(seq 1 90); do
+            unlocked_state="$(adb -s "$emulator_serial" shell cmd user is-user-unlocked 0 2>/dev/null | tr -d '\r' | tr -d '[:space:]' || true)"
+            files_state="$(adb -s "$emulator_serial" shell run-as com.aistudio.daleel.alarqam sh -c 'test -d files && echo ready' 2>/dev/null | tr -d '\r' | tr -d '[:space:]' || true)"
+            if [ "$unlocked_state" = "true" ] && [ "$files_state" = "ready" ]; then
               user_unlocked=true
               break
             fi
+            if (( attempt % 15 == 0 )); then
+              echo "Waiting for user 0 credential-encrypted storage (attempt $attempt/90): unlocked=$unlocked_state files=$files_state"
+            fi
             adb -s "$emulator_serial" shell input keyevent 82 || true
+            adb -s "$emulator_serial" shell wm dismiss-keyguard || true
             sleep 2
           done
           if [ "$user_unlocked" != true ]; then
-            echo "::error::Android 17 emulator user 0 remained locked; credential-encrypted app storage is unavailable."
+            echo "::error::Android 17 user 0 is not unlocked or the app files directory is unavailable."
+            echo "UserManager unlock state:"
+            adb -s "$emulator_serial" shell cmd user is-user-unlocked 0 || true
+            echo "User diagnostics:"
             adb -s "$emulator_serial" shell dumpsys user || true
+            echo "App-private storage diagnostics:"
+            adb -s "$emulator_serial" shell run-as com.aistudio.daleel.alarqam ls -la files || true
             adb -s "$emulator_serial" logcat -d -b all -t 2000 || true
             exit 1
           fi
-          echo "Android 17 emulator user 0 is RUNNING_UNLOCKED."
+          echo "Android 17 user 0 is unlocked and the app files directory is accessible."
 
           api_level="$(adb -s "$emulator_serial" shell getprop ro.build.version.sdk | tr -d '\r')"
           page_size="$(adb -s "$emulator_serial" shell getconf PAGE_SIZE | tr -d '\r')"
