@@ -420,7 +420,55 @@ jobs:
 
           temp_dir="$(mktemp -d)"
           trap 'rm -rf "$temp_dir"' EXIT
-                    native_entries="$(unzip -Z1 "$apk" | grep -E '^lib/[^/]+/[^/]+[.]so
+          python3 - "$apk" "$temp_dir" <<'PY'
+          import os
+          import subprocess
+          import sys
+          import zipfile
+
+          apk_path, temp_dir = sys.argv[1:3]
+          with zipfile.ZipFile(apk_path) as archive:
+              native_entries = [
+                  name for name in archive.namelist()
+                  if name.startswith("lib/") and name.endswith(".so")
+              ]
+              if not native_entries:
+                  raise SystemExit("APK contains no native libraries to validate.")
+
+              for index, entry in enumerate(native_entries):
+                  native_path = os.path.join(temp_dir, f"native-{index}.so")
+                  with open(native_path, "wb") as output:
+                      output.write(archive.read(entry))
+
+                  result = subprocess.run(
+                      ["readelf", "-lW", native_path],
+                      check=True,
+                      capture_output=True,
+                      text=True,
+                  )
+                  load_alignments = [
+                      line.split()[-1]
+                      for line in result.stdout.splitlines()
+                      if line.split() and line.split()[0] == "LOAD"
+                  ]
+                  if not load_alignments:
+                      raise SystemExit(f"No ELF LOAD segments found in {entry}.")
+
+                  for alignment in load_alignments:
+                      try:
+                          alignment_bytes = int(alignment, 16)
+                      except ValueError:
+                          raise SystemExit(f"Invalid ELF LOAD alignment in {entry}: {alignment}")
+                      if alignment_bytes < 0x4000:
+                          raise SystemExit(
+                              f"16 KB page-incompatible ELF LOAD alignment in {entry}: {alignment}"
+                          )
+
+                  print(f"16 KB ELF alignment verified: {entry}")
+          PY
+
+      - name: Install Android Emulator host runtime libraries
+        if: steps.build.outcome == 'success' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.run_sqlcipher) || github.event_name == 'pull_request')
         shell: bash
         run: |
           set -euo pipefail
