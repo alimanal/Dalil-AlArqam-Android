@@ -19,11 +19,11 @@ fun rememberKeyboardDismissActions(): KeyboardActions {
         KeyboardActions(
             onDone = {
                 keyboardController?.hide()
-                focusManager.clearFocus(force = true)
+                focusManager.clearFocus()
             },
             onSearch = {
                 keyboardController?.hide()
-                focusManager.clearFocus(force = true)
+                focusManager.clearFocus()
             }
         )
     }
