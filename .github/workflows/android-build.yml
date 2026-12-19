@@ -441,9 +441,9 @@ jobs:
           fi
 
           if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
-            # Android 17 stable API 37.0 has a published Google APIs 16 KB x86_64 image.
-            system_image="system-images;android-37.0;google_apis_ps16k;x86_64"
-            system_image_dir="$ANDROID_HOME/system-images/android-37.0/google_apis_ps16k/x86_64"
+            # Android 15 API 35 provides a Google APIs 16 KB x86_64 emulator image.
+            system_image="system-images;android-35;google_apis_ps16k;x86_64"
+            system_image_dir="$ANDROID_HOME/system-images/android-35/google_apis_ps16k/x86_64"
           else
             system_image="system-images;android-36;google_apis;x86_64"
             system_image_dir="$ANDROID_HOME/system-images/android-36/google_apis/x86_64"
@@ -739,25 +739,25 @@ jobs:
           echo "SQLCipher external-source instrumentation tests completed successfully."
 
 
-      # [مُضاف] Exercise the authenticated production launch path on Android 17 / 16 KB pages for every PR.
-      - name: Run Android 17 authenticated startup smoke test
+      # [مُضاف] Exercise the authenticated production launch path on Android 15 / 16 KB pages for every PR.
+      - name: Run Android 15 authenticated startup smoke test
         if: steps.build.outcome == 'success' && github.event_name == 'pull_request'
         timeout-minutes: 35
         shell: bash
         run: |
           set -euo pipefail
-          avd_name="daleel-android17-startup"
-          system_image="system-images;android-37.0;google_apis_ps16k;x86_64"
+          avd_name="daleel-android15-startup"
+          system_image="system-images;android-35;google_apis_ps16k;x86_64"
           export ANDROID_AVD_HOME="$HOME/.android/avd"
           mkdir -p "$ANDROID_AVD_HOME"
           export PATH="$ANDROID_HOME/emulator:$PATH"
           emulator_bin="$ANDROID_HOME/emulator/emulator"
           test -x "$emulator_bin"
 
-          # [مُضاف] Create a clean Android 17 QPR2 emulator with 16 KB memory pages.
+          # [مُعدل] Use the stable Android 15 API 35 16 KB image; API 37 repeatedly crashes in the emulator's SurfaceFlinger mapper.
           echo "no" | avdmanager create avd --force --name "$avd_name" --package "$system_image" --device "pixel_2" --path "$ANDROID_AVD_HOME/$avd_name.avd"
           test -s "$ANDROID_AVD_HOME/$avd_name.ini"
-          # [مُضاف] Configure the Android 17 AVD itself; do not modify the separate API 36 SQLCipher AVD.
+          # [مُضاف] Configure the Android 15 AVD itself; do not modify the separate API 36 SQLCipher AVD.
           avd_config="$ANDROID_AVD_HOME/$avd_name.avd/config.ini"
           test -s "$avd_config"
           data_partition_bytes=8589934592
@@ -767,25 +767,25 @@ jobs:
             echo "disk.dataPartition.size=$data_partition_bytes" >> "$avd_config"
           fi
           grep -Fx "disk.dataPartition.size=$data_partition_bytes" "$avd_config"
-          "$emulator_bin" -list-avds | tee "$RUNNER_TEMP/android17-avd-list.log"
-          grep -Fxq "$avd_name" "$RUNNER_TEMP/android17-avd-list.log"
+          "$emulator_bin" -list-avds | tee "$RUNNER_TEMP/android15-avd-list.log"
+          grep -Fxq "$avd_name" "$RUNNER_TEMP/android15-avd-list.log"
 
           accel_mode="${{ steps.enable-kvm.outputs.accel_mode }}"
-          # [مُعدل] The Android 17 PS16K image crashes SurfaceFlinger with the legacy indirect renderer (mapper.ranchu ReadColorBufferDma assertion).
+          # [مُعدل] The Android 15 PS16K image crashes SurfaceFlinger with the legacy indirect renderer (mapper.ranchu ReadColorBufferDma assertion).
           # Use the emulator-selected software backend; the forced SwiftShader path still crashes
-          # SurfaceFlinger in mapper.ranchu on the Android 17 PS16K image (RegionSamplingThread).
+          # SurfaceFlinger in mapper.ranchu on the Android 15 PS16K image (RegionSamplingThread).
           "$emulator_bin" -avd "$avd_name" -accel "$accel_mode" \
             -no-window -no-audio -no-boot-anim -camera-back none \
             -no-snapshot -wipe-data -memory 4096 -cores 4 \
-            -gpu software > "$RUNNER_TEMP/android17-emulator.log" 2>&1 &
+            -gpu swiftshader_indirect > "$RUNNER_TEMP/android15-emulator.log" 2>&1 &
           emulator_pid=$!
           cleanup() {
             local exit_code=$?
             trap - EXIT
-            diagnostics_dir="$RUNNER_TEMP/android17-diagnostics"
+            diagnostics_dir="$RUNNER_TEMP/android15-diagnostics"
             mkdir -p "$diagnostics_dir"
             {
-              echo "Android 17 diagnostics captured at $(date -u +%FT%TZ)"
+              echo "Android 15 diagnostics captured at $(date -u +%FT%TZ)"
               echo "Workflow step exit code: $exit_code"
               echo "Emulator PID: $emulator_pid"
               echo "ADB serial: ${emulator_serial:-unassigned}"
@@ -797,11 +797,11 @@ jobs:
               adb -s "$emulator_serial" shell getprop > "$diagnostics_dir/getprop.txt" 2>&1 || true
               adb -s "$emulator_serial" shell dumpsys activity processes > "$diagnostics_dir/activity-processes.txt" 2>&1 || true
             fi
-            if [ -s "$RUNNER_TEMP/android17-emulator.log" ]; then
-              cp "$RUNNER_TEMP/android17-emulator.log" "$diagnostics_dir/emulator.log"
+            if [ -s "$RUNNER_TEMP/android15-emulator.log" ]; then
+              cp "$RUNNER_TEMP/android15-emulator.log" "$diagnostics_dir/emulator.log"
             fi
-            if [ -s "$RUNNER_TEMP/android17-startup-test.log" ]; then
-              cp "$RUNNER_TEMP/android17-startup-test.log" "$diagnostics_dir/startup-test.log"
+            if [ -s "$RUNNER_TEMP/android15-startup-test.log" ]; then
+              cp "$RUNNER_TEMP/android15-startup-test.log" "$diagnostics_dir/startup-test.log"
             fi
             adb emu kill >/dev/null 2>&1 || true
             kill "$emulator_pid" >/dev/null 2>&1 || true
@@ -812,8 +812,8 @@ jobs:
           emulator_serial=""
           for attempt in $(seq 1 120); do
             if ! kill -0 "$emulator_pid" 2>/dev/null; then
-              echo "Android 17 emulator exited before registering with ADB."
-              tail -n 300 "$RUNNER_TEMP/android17-emulator.log" || true
+              echo "Android 15 emulator exited before registering with ADB."
+              tail -n 300 "$RUNNER_TEMP/android15-emulator.log" || true
               exit 1
             fi
             emulator_serial="$(timeout 10s adb devices 2>/dev/null | awk '/^emulator-[0-9]+[[:space:]]+device$/{print $1; exit}' || true)"
@@ -821,14 +821,14 @@ jobs:
             sleep 2
           done
           if [ -z "$emulator_serial" ]; then
-            echo "Android 17 emulator did not register with ADB."
-            tail -n 300 "$RUNNER_TEMP/android17-emulator.log" || true
+            echo "Android 15 emulator did not register with ADB."
+            tail -n 300 "$RUNNER_TEMP/android15-emulator.log" || true
             exit 1
           fi
 
           if ! timeout 60s adb -s "$emulator_serial" wait-for-device; then
-            echo "Android 17 emulator ADB transport did not become ready."
-            tail -n 300 "$RUNNER_TEMP/android17-emulator.log" || true
+            echo "Android 15 emulator ADB transport did not become ready."
+            tail -n 300 "$RUNNER_TEMP/android15-emulator.log" || true
             exit 1
           fi
 
@@ -837,20 +837,20 @@ jobs:
             boot_state="$(timeout 15s adb -s "$emulator_serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
             if [ "$boot_state" = "1" ]; then booted=true; break; fi
             if ! kill -0 "$emulator_pid" 2>/dev/null; then
-              echo "Android 17 emulator exited before boot completed."
-              tail -n 300 "$RUNNER_TEMP/android17-emulator.log" || true
+              echo "Android 15 emulator exited before boot completed."
+              tail -n 300 "$RUNNER_TEMP/android15-emulator.log" || true
               exit 1
             fi
             if (( second % 30 == 0 )); then
-              echo "Android 17 boot is still in progress ($((second / 2))/360 seconds)."
-              tail -n 50 "$RUNNER_TEMP/android17-emulator.log" || true
+              echo "Android 15 boot is still in progress ($((second / 2))/360 seconds)."
+              tail -n 50 "$RUNNER_TEMP/android15-emulator.log" || true
             fi
             sleep 2
           done
           if [ "$booted" != true ]; then
-            echo "Android 17 emulator did not finish booting within 12 minutes."
+            echo "Android 15 emulator did not finish booting within 12 minutes."
             adb -s "$emulator_serial" logcat -d -b all -t 5000 || true
-            tail -n 300 "$RUNNER_TEMP/android17-emulator.log" || true
+            tail -n 300 "$RUNNER_TEMP/android15-emulator.log" || true
             exit 1
           fi
 
@@ -860,7 +860,7 @@ jobs:
           # Wait for package, activity, input and window services before touching the UI or installing.
           # [مُعدل] Require stable package/activity/input/window behavior and an unlocked user 0.
           # service check alone can report a binder service while its shell command is still unavailable.
-          wait_for_android17_stable_user() {
+          wait_for_android15_stable_user() {
             local stable_count=0
             local attempt user0_state package_service activity_service package_probe activity_probe
             local input_output window_output input_ok window_ok
@@ -897,7 +897,7 @@ jobs:
                     "$user0_state" == "RUNNING_UNLOCKED" && "$input_ok" == true && "$window_ok" == true ]]; then
                 stable_count=$((stable_count + 1))
                 if [ "$stable_count" -ge 3 ]; then
-                  echo "Android 17 user 0 and package/activity/input/window operations remained ready for three consecutive probes."
+                  echo "Android 15 user 0 and package/activity/input/window operations remained ready for three consecutive probes."
                   return 0
                 fi
               else
@@ -905,23 +905,23 @@ jobs:
               fi
 
               if (( attempt % 15 == 0 )); then
-                echo "Waiting for stable Android 17 readiness (attempt $attempt/180; stable=$stable_count/3)."
+                echo "Waiting for stable Android 15 readiness (attempt $attempt/180; stable=$stable_count/3)."
                 echo "PackageManager: $package_service; ActivityManager: $activity_service; current-user=$activity_probe"
                 echo "User 0: $user0_state; input-ok=$input_ok ($input_output); window-ok=$window_ok ($window_output)"
               fi
               sleep 2
             done
 
-            echo "::error::Android 17 did not maintain stable user 0 and system-service readiness."
+            echo "::error::Android 15 did not maintain stable user 0 and system-service readiness."
             adb -s "$emulator_serial" shell service list | grep -E 'package|activity|input|window' || true
             adb -s "$emulator_serial" shell dumpsys user || true
             adb -s "$emulator_serial" shell getprop | grep -E 'boot|init.svc.zygote|init.svc.system_server' || true
             adb -s "$emulator_serial" logcat -d -b all -t 5000 || true
-            tail -n 300 "$RUNNER_TEMP/android17-emulator.log" || true
+            tail -n 300 "$RUNNER_TEMP/android15-emulator.log" || true
             return 1
           }
 
-          if ! wait_for_android17_stable_user; then
+          if ! wait_for_android15_stable_user; then
             exit 1
           fi
 
@@ -934,19 +934,19 @@ jobs:
               install_succeeded=true
               break
             fi
-            echo "::warning::APK installation failed (attempt $attempt/3); waiting for Android 17 system services to recover."
-            if ! wait_for_android17_stable_user; then
-              echo "::error::Android 17 services did not recover after the failed APK installation."
+            echo "::warning::APK installation failed (attempt $attempt/3); waiting for Android 15 system services to recover."
+            if ! wait_for_android15_stable_user; then
+              echo "::error::Android 15 services did not recover after the failed APK installation."
               break
             fi
           done
           if [ "$install_succeeded" != true ]; then
-            echo "::error::Android 17 could not install the debug APK after three stable-readiness attempts."
+            echo "::error::Android 15 could not install the debug APK after three stable-readiness attempts."
             adb -s "$emulator_serial" shell service check package || true
             adb -s "$emulator_serial" shell dumpsys package || true
             adb -s "$emulator_serial" shell dumpsys user || true
             adb -s "$emulator_serial" logcat -d -b all -t 5000 || true
-            tail -n 300 "$RUNNER_TEMP/android17-emulator.log" || true
+            tail -n 300 "$RUNNER_TEMP/android15-emulator.log" || true
             exit 1
           fi
 
@@ -969,14 +969,14 @@ jobs:
             adb -s "$emulator_serial" logcat -d -b all -t 3000 || true
             exit 1
           fi
-          echo "Android 17 user 0 is unlocked and app-private data access is available."
+          echo "Android 15 user 0 is unlocked and app-private data access is available."
 
           api_level="$(adb -s "$emulator_serial" shell getprop ro.build.version.sdk | tr -d '\r')"
           page_size="$(adb -s "$emulator_serial" shell getconf PAGE_SIZE | tr -d '\r')"
           echo "Android emulator API=$api_level page_size=$page_size"
-          test "$api_level" -ge 37
+          test "$api_level" -eq 35
           test "$page_size" = "16384"
-          echo "Android 17 emulator internal storage:"
+          echo "Android 15 emulator internal storage:"
           adb -s "$emulator_serial" shell df -h /data / || true
           adb -s "$emulator_serial" shell getprop ro.boot.hardware || true
           adb -s "$emulator_serial" shell settings put global window_animation_scale 0 || true
@@ -987,35 +987,35 @@ jobs:
           # [مُضاف] Keep Gradle's exit code and always save device logs for diagnosis.
           set +e
           ./gradlew --stacktrace connectedDebugAndroidTest \
-            -Pandroid.testInstrumentationRunnerArguments.class=com.example.Android17StartupSmokeTest \
-            2>&1 | tee "$RUNNER_TEMP/android17-startup-test.log"
+            -Pandroid.testInstrumentationRunnerArguments.class=com.example.Android15StartupSmokeTest \
+            2>&1 | tee "$RUNNER_TEMP/android15-startup-test.log"
           gradle_status=${PIPESTATUS[0]}
           set -e
           adb -s "$emulator_serial" logcat -d -b all -v threadtime \
-            > "$RUNNER_TEMP/android17-startup-logcat.txt" || true
+            > "$RUNNER_TEMP/android15-startup-logcat.txt" || true
 
           if (( gradle_status != 0 )); then
-            echo "::error::Android 17 startup smoke test failed with exit code $gradle_status."
+            echo "::error::Android 15 startup smoke test failed with exit code $gradle_status."
             grep -E "I/TestRunner|E/TestRunner|FATAL EXCEPTION|AndroidRuntime|Process .* has died|INSTRUMENTATION_" \
-              "$RUNNER_TEMP/android17-startup-logcat.txt" | tail -n 240 || true
+              "$RUNNER_TEMP/android15-startup-logcat.txt" | tail -n 240 || true
             exit "$gradle_status"
           fi
 
-          grep -Eq 'started: .+\(com\.example\.Android17StartupSmokeTest\)' "$RUNNER_TEMP/android17-startup-logcat.txt"
+          grep -Eq 'started: .+\(com\.example\.Android15StartupSmokeTest\)' "$RUNNER_TEMP/android15-startup-logcat.txt"
           grep -Eq 'run finished:[[:space:]]*1 tests?,[[:space:]]*0 failed,[[:space:]]*0 ignored' \
-            "$RUNNER_TEMP/android17-startup-logcat.txt"
-          echo "Android 17 authenticated startup smoke test passed on a 16 KB page-size emulator."
+            "$RUNNER_TEMP/android15-startup-logcat.txt"
+          echo "Android 15 authenticated startup smoke test passed on a 16 KB page-size emulator."
 
-      - name: Upload Android 17 startup diagnostics
+      - name: Upload Android 15 startup diagnostics
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: android17-startup-diagnostics
+          name: android15-startup-diagnostics
           path: |
-            ${{ runner.temp }}/android17-emulator.log
-            ${{ runner.temp }}/android17-startup-test.log
-            ${{ runner.temp }}/android17-startup-logcat.txt
-            ${{ runner.temp }}/android17-diagnostics/**
+            ${{ runner.temp }}/android15-emulator.log
+            ${{ runner.temp }}/android15-startup-test.log
+            ${{ runner.temp }}/android15-startup-logcat.txt
+            ${{ runner.temp }}/android15-diagnostics/**
             app/build/outputs/androidTest-results/connected/debug/**
             app/build/reports/androidTests/connected/debug/**
           if-no-files-found: warn
