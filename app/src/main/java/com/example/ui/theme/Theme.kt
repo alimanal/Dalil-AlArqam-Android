@@ -1,17 +1,13 @@
 package com.example.ui.theme
 
-import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 
@@ -94,7 +90,6 @@ val DaleelShapes = Shapes(
 @Composable
 fun DaleelTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
-    dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val isDark = when (themeMode) {
@@ -103,12 +98,9 @@ fun DaleelTheme(
         ThemeMode.DARK -> true
     }
 
-    val context = LocalContext.current
-    val colorScheme = if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-    } else {
-        if (isDark) DarkColorScheme else LightColorScheme
-    }
+    // Keep the product identity stable across devices; system wallpaper colors
+    // must never replace Daleel's curated light/dark palettes.
+    val colorScheme = if (isDark) DarkColorScheme else LightColorScheme
 
     // The app is Arabic-first: use native RTL layout direction throughout Compose.
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {

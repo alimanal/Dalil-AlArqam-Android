@@ -609,7 +609,6 @@ fun SecuritySettingsScreen(
     onChangePin: (String, String) -> PinVerificationResult,
     onResetPinWithRecovery: (String, String) -> Boolean,
     onThemeModeChange: (ThemeMode) -> Unit,
-    onDynamicColorChange: (Boolean) -> Unit,
     onRegionChange: (String) -> Unit,
     onCallerIdToggle: (Boolean) -> Unit,
     onOverlayToggle: (Boolean) -> Unit,
@@ -875,18 +874,6 @@ fun SecuritySettingsScreen(
                             label = { Text("داكن") }
                         )
                     }
-                    SettingSwitchRow(
-                        title = "الألوان الديناميكية (Material You)",
-                        subtitle = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            "استخدم ألوان النظام على Android 12 فأعلى؛ أوقفه للعودة إلى هوية دليل الأرقام الثابتة."
-                        } else {
-                            "يتطلب Android 12 أو أحدث. ستظل ألوان هوية التطبيق مفعّلة على هذا الإصدار."
-                        },
-                        checked = prefs.dynamicColorEnabled,
-                        onCheckedChange = onDynamicColorChange,
-                        enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-                    )
-
                     Text("الدولة الافتراضية لتوحيد الأرقام المحلية:", style = MaterialTheme.typography.labelLarge)
                     val regions = listOf("YE" to "اليمن (+967)", "SA" to "السعودية (+966)", "AE" to "الإمارات (+971)", "EG" to "مصر (+20)", "OM" to "عُمان (+968)", "US" to "دولي (+1)")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

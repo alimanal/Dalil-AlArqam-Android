@@ -217,7 +217,8 @@ class SearchScreenUiTests {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_filter_yemen_mobile").assertIsSelected()
         // Yemen Mobile's 77 prefix must retain the matching external record.
-        composeRule.onNodeWithTag("search_screen").performScrollToIndex(2)
+        composeRule.onNodeWithTag("search_screen")
+            .performScrollToKey("name|0|قاعدة خارجية|+967771234567|اسم يمن موبايل")
         composeRule.waitForIdle()
         composeRule.onNodeWithText("اسم يمن موبايل").assertIsDisplayed()
 
@@ -230,9 +231,10 @@ class SearchScreenUiTests {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_filter_all").assertIsSelected()
 
-        // This fixture has exactly three grid items after restoring ALL:
-        // result-count header, external-name section header, then the matching row.
-        composeRule.onNodeWithTag("search_screen").performScrollToIndex(2)
+        // Scroll by the stable result key rather than a positional index: adaptive grids
+        // may change their item layout as the available width changes.
+        composeRule.onNodeWithTag("search_screen")
+            .performScrollToKey("name|0|قاعدة خارجية|+967771234567|اسم يمن موبايل")
         composeRule.waitForIdle()
         composeRule.onNodeWithText("اسم يمن موبايل").assertIsDisplayed()
     }
