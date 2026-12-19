@@ -121,7 +121,7 @@ import com.example.ui.components.DaleelTimestamp
 import com.example.ui.components.DaleelDataRow
 import com.example.ui.components.DaleelEmptyState
 import com.example.ui.components.ShimmerSearchCard
-import com.example.ui.components.DaleelCardBorder
+import com.example.ui.components.daleelCardBorder
 import com.example.ui.components.DaleelBadgeVariant
 import com.example.ui.components.DaleelButton
 import com.example.ui.components.DaleelButtonVariant
