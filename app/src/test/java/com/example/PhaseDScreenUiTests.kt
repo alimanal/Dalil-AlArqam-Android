@@ -441,7 +441,6 @@ class PhaseDScreenUiTests {
                     onChangePin = { _, _ -> PinVerificationResult.NotConfigured },
                     onResetPinWithRecovery = { _, _ -> false },
                     onThemeModeChange = {},
-                    onDynamicColorChange = {},
                     onRegionChange = {},
                     onCallerIdToggle = {},
                     onOverlayToggle = {},
