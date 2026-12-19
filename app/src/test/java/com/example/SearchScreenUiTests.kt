@@ -227,7 +227,7 @@ class SearchScreenUiTests {
         composeRule.onNodeWithTag("search_filter_all").assertIsSelected()
 
         composeRule.onNodeWithTag("search_screen")
-            .performScrollToNode(hasText("اسم يمن موبايل"))
+            .performScrollToKey("name|0|قاعدة خارجية|+967771234567|اسم يمن موبايل")
         composeRule.onNodeWithText("اسم يمن موبايل").assertIsDisplayed()
     }
 
@@ -255,7 +255,7 @@ class SearchScreenUiTests {
             }
         }
         composeRule.onNodeWithTag("search_screen")
-            .performScrollToNode(hasText("لا توجد نتائج مطابقة"))
+            .performScrollToKey("empty_results_card")
         composeRule.onNodeWithText("لا توجد نتائج مطابقة").assertIsDisplayed()
     }
 
@@ -290,7 +290,7 @@ class SearchScreenUiTests {
             }
         }
 
-        composeRule.onNodeWithTag("search_screen").performScrollToNode(hasText("اسم الخيارات السريعة"))
+        composeRule.onNodeWithTag("search_screen").performScrollToKey("name|0|قاعدة خارجية|+967771234567|اسم الخيارات السريعة")
         composeRule.onNodeWithText("اسم الخيارات السريعة").assertIsDisplayed()
         composeRule.onNodeWithTag("search_result_more").performClick()
         composeRule.onNodeWithTag("search_quick_call").assertIsDisplayed()
@@ -383,7 +383,7 @@ class SearchScreenUiTests {
         }
 
         composeRule.onNodeWithTag("search_screen")
-            .performScrollToNode(hasText("اسم تجريبي"))
+            .performScrollToKey("name|0|قاعدة خارجية|+967771234567|اسم تجريبي")
         composeRule.onNodeWithText("1.").assertExists()
         composeRule.onNodeWithText("اسم تجريبي").assertIsDisplayed()
     }
@@ -589,9 +589,9 @@ class SearchScreenUiTests {
         }
 
         // Results are intentionally lazy: scroll the main list until its results section is composed.
-        composeRule.onNodeWithTag("search_screen").performScrollToNode(hasText("نتائج البحث"))
+        composeRule.onNodeWithTag("search_screen").performScrollToKey("result_count_header")
         composeRule.onNodeWithTag("search_results_list").assertExists()
-        composeRule.onNodeWithTag("search_screen").performScrollToNode(hasText("الاسم الأخير"))
+        composeRule.onNodeWithTag("search_screen").performScrollToKey("17:+967771234518")
         composeRule.onNodeWithText("الاسم الأخير").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_quick_related_names").assertIsDisplayed().performClick()
@@ -635,7 +635,7 @@ class SearchScreenUiTests {
         // The results are rendered by LazyColumn; bring the matching rows into
         // composition before asserting that both duplicate records remain visible.
         composeRule.onNodeWithTag("search_screen")
-            .performScrollToNode(hasText("محمد علي"))
+            .performScrollToKey("name|0|external.db|771234567|محمد علي")
         composeRule.onAllNodesWithText("محمد علي", substring = false).assertCountEquals(2)
     }
 
