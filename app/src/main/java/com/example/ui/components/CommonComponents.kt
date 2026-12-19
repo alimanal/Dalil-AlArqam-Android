@@ -276,7 +276,7 @@ fun FirstRunSecuritySetupScreen(
                     val recKey = generatedRecoveryKey!!
                     Card(
         shape = DaleelShapes.large,
-        border = DaleelCardBorder(),
+        border = daleelCardBorder(),
         modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.errorContainer
@@ -599,7 +599,7 @@ fun PhoneDetailsBottomSheet(
                 itemsIndexed(names) { idx, nf ->
                     Card(
         shape = DaleelShapes.large,
-        border = DaleelCardBorder(),
+        border = daleelCardBorder(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                         Row(
                             modifier = Modifier
@@ -647,7 +647,7 @@ fun PhoneDetailsBottomSheet(
                 items(entries) { item ->
                     Card(
         shape = DaleelShapes.large,
-        border = DaleelCardBorder(),
+        border = daleelCardBorder(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                         Row(
                             modifier = Modifier
@@ -764,7 +764,7 @@ fun ShimmerSearchCard(
 
     Card(
         shape = DaleelShapes.large,
-        border = DaleelCardBorder(),
+        border = daleelCardBorder(),
         modifier = modifier.testTag("shimmer_search_card"),
         
         
@@ -836,7 +836,7 @@ fun StatMetricCard(
 
     Card(
         shape = DaleelShapes.large,
-        border = DaleelCardBorder(),
+        border = daleelCardBorder(),
         onClick = { onClick?.invoke() },
         enabled = onClick != null,
         modifier = modifier,
@@ -891,7 +891,7 @@ fun EmptyStateCard(
 ) {
     Card(
         shape = DaleelShapes.large,
-        border = DaleelCardBorder(),
+        border = daleelCardBorder(),
         modifier = Modifier.fillMaxWidth(),
         
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)),
