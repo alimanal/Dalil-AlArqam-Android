@@ -411,12 +411,46 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # [مُضاف] Pull requests use the Android 17 QPR2 16 KB page-size image for startup regression coverage.
-          sdkmanager --install "emulator"
-          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
-            sdkmanager --install "system-images;android-37.2;google_apis_ps16k;x86_64"
+          # [مُعدل] Reuse an installed emulator and retry transient/corrupt SDK downloads.
+          # sdkmanager can leave an incomplete archive after a network interruption; clear
+          # only its temporary download directory before retrying, never installed packages.
+          install_sdk_package() {
+            local package="$1"
+            local attempt
+            for attempt in 1 2 3; do
+              if sdkmanager --install "$package"; then
+                return 0
+              fi
+              if (( attempt < 3 )); then
+                echo "::warning::SDK package $package failed on attempt $attempt/3; clearing incomplete SDK downloads and retrying."
+                rm -rf "$ANDROID_HOME/temp"
+                sleep "$((attempt * 10))"
+              fi
+            done
+            echo "::error::Unable to install SDK package after three attempts: $package"
+            if [ -d "$ANDROID_HOME/temp" ]; then
+              find "$ANDROID_HOME/temp" -maxdepth 3 -type f -printf '%p (%s bytes)\\n' | head -n 80 || true
+            fi
+            return 1
+          }
+
+          if [ ! -x "$ANDROID_HOME/emulator/emulator" ]; then
+            install_sdk_package "emulator"
           else
-            sdkmanager --install "system-images;android-36;google_apis;x86_64"
+            echo "Reusing installed Android Emulator: $("$ANDROID_HOME/emulator/emulator" -version | head -n 1)"
+          fi
+
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            system_image="system-images;android-37.2;google_apis_ps16k;x86_64"
+            system_image_dir="$ANDROID_HOME/system-images/android-37.2/google_apis_ps16k/x86_64"
+          else
+            system_image="system-images;android-36;google_apis;x86_64"
+            system_image_dir="$ANDROID_HOME/system-images/android-36/google_apis/x86_64"
+          fi
+          if [ ! -d "$system_image_dir" ]; then
+            install_sdk_package "$system_image"
+          else
+            echo "Reusing installed Android system image: $system_image"
           fi
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y libpulse0
