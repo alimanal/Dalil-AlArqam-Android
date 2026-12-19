@@ -16,7 +16,6 @@ import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -215,7 +214,7 @@ class HomeDashboardScreenUiTests {
         dashboard.performScrollToIndex(1)
         composeRule.onNodeWithTag("home_dashboard_toggle_stats").performClick()
         composeRule.waitForIdle()
-        composeRule.onAllNodesWithText("أرقام بأكثر من اسم").assertCountEquals(1)
+        composeRule.onNodeWithText("عرض أقل").assertIsDisplayed()
 
         dashboard.performScrollToIndex(8)
         composeRule.onNodeWithText("أرقام بأكثر من اسم").assertIsDisplayed()
@@ -225,6 +224,7 @@ class HomeDashboardScreenUiTests {
         dashboard.performScrollToIndex(1)
         composeRule.onNodeWithTag("home_dashboard_toggle_stats").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithText("كل الإحصائيات").assertIsDisplayed()
         composeRule.onAllNodesWithText("أرقام بأكثر من اسم").assertCountEquals(0)
     }
 
