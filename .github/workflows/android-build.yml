@@ -441,10 +441,9 @@ jobs:
           fi
 
           if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
-            # Use the stable Android 17 API 37 image; the 37.2 QPR2 preview image
-            # repeatedly leaves user 0 in BOOTING and loses system_server services.
-            system_image="system-images;android-37;google_apis_ps16k;x86_64"
-            system_image_dir="$ANDROID_HOME/system-images/android-37/google_apis_ps16k/x86_64"
+            # Android 17 stable API 37.0 has a published Google APIs 16 KB x86_64 image.
+            system_image="system-images;android-37.0;google_apis_ps16k;x86_64"
+            system_image_dir="$ANDROID_HOME/system-images/android-37.0/google_apis_ps16k/x86_64"
           else
             system_image="system-images;android-36;google_apis;x86_64"
             system_image_dir="$ANDROID_HOME/system-images/android-36/google_apis/x86_64"
@@ -547,32 +546,8 @@ jobs:
             -gpu swiftshader_indirect > "$RUNNER_TEMP/daleel-emulator.log" 2>&1 &
           emulator_pid=$!
           cleanup() {
-            local exit_code=$?
-            trap - EXIT
-            diagnostics_dir="$RUNNER_TEMP/android17-diagnostics"
-            mkdir -p "$diagnostics_dir"
-            {
-              echo "Android 17 diagnostics captured at $(date -u +%FT%TZ)"
-              echo "Workflow step exit code: $exit_code"
-              echo "Emulator PID: $emulator_pid"
-              echo "ADB serial: ${emulator_serial:-unassigned}"
-            } > "$diagnostics_dir/summary.txt"
-            if [ -n "${emulator_serial:-}" ]; then
-              adb -s "$emulator_serial" logcat -d -b all -v threadtime > "$diagnostics_dir/logcat-all.txt" 2>&1 || true
-              adb -s "$emulator_serial" shell dumpsys user > "$diagnostics_dir/dumpsys-user.txt" 2>&1 || true
-              adb -s "$emulator_serial" shell service list > "$diagnostics_dir/service-list.txt" 2>&1 || true
-              adb -s "$emulator_serial" shell getprop > "$diagnostics_dir/getprop.txt" 2>&1 || true
-              adb -s "$emulator_serial" shell dumpsys activity processes > "$diagnostics_dir/activity-processes.txt" 2>&1 || true
-            fi
-            if [ -s "$RUNNER_TEMP/android17-emulator.log" ]; then
-              cp "$RUNNER_TEMP/android17-emulator.log" "$diagnostics_dir/emulator.log"
-            fi
-            if [ -s "$RUNNER_TEMP/android17-startup-test.log" ]; then
-              cp "$RUNNER_TEMP/android17-startup-test.log" "$diagnostics_dir/startup-test.log"
-            fi
             adb emu kill >/dev/null 2>&1 || true
             kill "$emulator_pid" >/dev/null 2>&1 || true
-            exit "$exit_code"
           }
           trap cleanup EXIT
 
@@ -772,7 +747,7 @@ jobs:
         run: |
           set -euo pipefail
           avd_name="daleel-android17-startup"
-          system_image="system-images;android-37.2;google_apis_ps16k;x86_64"
+          system_image="system-images;android-37.0;google_apis_ps16k;x86_64"
           export ANDROID_AVD_HOME="$HOME/.android/avd"
           mkdir -p "$ANDROID_AVD_HOME"
           export PATH="$ANDROID_HOME/emulator:$PATH"
@@ -804,8 +779,32 @@ jobs:
             -gpu swiftshader > "$RUNNER_TEMP/android17-emulator.log" 2>&1 &
           emulator_pid=$!
           cleanup() {
+            local exit_code=$?
+            trap - EXIT
+            diagnostics_dir="$RUNNER_TEMP/android17-diagnostics"
+            mkdir -p "$diagnostics_dir"
+            {
+              echo "Android 17 diagnostics captured at $(date -u +%FT%TZ)"
+              echo "Workflow step exit code: $exit_code"
+              echo "Emulator PID: $emulator_pid"
+              echo "ADB serial: ${emulator_serial:-unassigned}"
+            } > "$diagnostics_dir/summary.txt"
+            if [ -n "${emulator_serial:-}" ]; then
+              adb -s "$emulator_serial" logcat -d -b all -v threadtime > "$diagnostics_dir/logcat-all.txt" 2>&1 || true
+              adb -s "$emulator_serial" shell dumpsys user > "$diagnostics_dir/dumpsys-user.txt" 2>&1 || true
+              adb -s "$emulator_serial" shell service list > "$diagnostics_dir/service-list.txt" 2>&1 || true
+              adb -s "$emulator_serial" shell getprop > "$diagnostics_dir/getprop.txt" 2>&1 || true
+              adb -s "$emulator_serial" shell dumpsys activity processes > "$diagnostics_dir/activity-processes.txt" 2>&1 || true
+            fi
+            if [ -s "$RUNNER_TEMP/android17-emulator.log" ]; then
+              cp "$RUNNER_TEMP/android17-emulator.log" "$diagnostics_dir/emulator.log"
+            fi
+            if [ -s "$RUNNER_TEMP/android17-startup-test.log" ]; then
+              cp "$RUNNER_TEMP/android17-startup-test.log" "$diagnostics_dir/startup-test.log"
+            fi
             adb emu kill >/dev/null 2>&1 || true
             kill "$emulator_pid" >/dev/null 2>&1 || true
+            exit "$exit_code"
           }
           trap cleanup EXIT
 
