@@ -1266,24 +1266,30 @@ private fun InfoSectionCard(
     title: String,
     bullets: List<String>
 ) {
-    Card(
-                shape = MaterialTheme.shapes.extraLarge,
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            DaleelSectionHeader(
+                title = title,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Card(
+            shape = MaterialTheme.shapes.extraLarge,
+            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                DaleelSectionHeader(
-                    title = title,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            bullets.forEach { line ->
-                Text("• $line", style = MaterialTheme.typography.bodySmall)
+                bullets.forEach { line ->
+                    Text("• $line", style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
     }

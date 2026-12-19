@@ -1224,7 +1224,7 @@ fun DaleelRootApp(
                                         selected = currentDestination?.hasRoute<AppRoute.Search>() == true ||
                                             currentDestination?.hasRoute<AppRoute.SearchByName>() == true ||
                                             currentDestination?.hasRoute<AppRoute.SearchByPhone>() == true,
-                                        onClick = { navigateTo(AppRoute.Search) },
+                                        onClick = { navigateTo(AppRoute.SearchByName) },
                                         modifier = Modifier.testTag("bottom_nav_search"),
                                         icon = { Icon(Icons.Filled.Search, contentDescription = null) },
                                         label = { Text("البحث") },

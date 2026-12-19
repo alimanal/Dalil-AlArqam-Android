@@ -471,7 +471,7 @@ fun ManageSourcesScreen(
             columns = GridCells.Adaptive(minSize = 280.dp),
         state = sourcesGridState,
         modifier = Modifier.fillMaxSize().testTag("manage_sources_screen"),
-        contentPadding = PaddingValues(start = 18.dp, top = 16.dp, end = 18.dp, bottom = 104.dp),
+        contentPadding = PaddingValues(start = 18.dp, top = 16.dp, end = 18.dp, bottom = 120.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
