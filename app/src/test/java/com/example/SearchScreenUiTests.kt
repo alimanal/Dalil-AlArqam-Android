@@ -227,7 +227,10 @@ class SearchScreenUiTests {
 
         composeRule.onNodeWithTag("search_screen")
             .performScrollToKey("name|0|قاعدة خارجية|+967771234567|اسم يمن موبايل")
-        composeRule.onNodeWithText("اسم يمن موبايل").assertIsDisplayed()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("اسم يمن موبايل")
+            .performScrollTo()
+            .assertIsDisplayed()
     }
 
     @Test
