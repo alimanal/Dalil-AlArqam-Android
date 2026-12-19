@@ -102,7 +102,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.haze
 import com.example.caller.CallerPermissionsStatus
 import com.example.data.db.model.DatabaseStats
 import com.example.domain.normalization.ArabicNormalizer
@@ -155,7 +154,6 @@ fun HomeDashboardScreen(
     Column(
         Modifier.fillMaxSize()
             .background(Brush.verticalGradient(listOf(MaterialTheme.colorScheme.surfaceContainerLowest, MaterialTheme.colorScheme.background)))
-            .haze(state = dashboardHazeState)
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.sm)
@@ -832,7 +830,6 @@ fun SearchScreen(
         } else null
     }
     val resultGridState = rememberLazyGridState()
-    val searchHazeState = remember { HazeState() }
     val filteredInternalResults = response?.internalDirectoryResults.orEmpty()
         .filter { matchesCarrierFilter(it.rawPhone, selectedCarrierFilter) }
     val filteredExternalNameResults = response?.externalNameResults.orEmpty()
@@ -847,7 +844,7 @@ fun SearchScreen(
         Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(
             MaterialTheme.colorScheme.surfaceContainerLowest,
             MaterialTheme.colorScheme.background
-        ))).haze(state = searchHazeState)) {
+        ))) {
             Column(
                 modifier = Modifier.fillMaxWidth()
                     .padding(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.md)

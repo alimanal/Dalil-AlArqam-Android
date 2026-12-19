@@ -94,9 +94,6 @@ import com.example.data.db.model.NameFrequency
 import com.example.security.PinVerificationResult
 import com.example.security.SecurityManager
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.hazeChild
 import com.example.ui.theme.DaleelElevation
 import com.example.ui.theme.DaleelShapes
 import com.example.ui.theme.DaleelSpacing
@@ -793,47 +790,24 @@ fun ShimmerSearchCard(
 }
 
 /**
- * Reusable glass surface with a subtle vertical highlight.
- *
- * When [hazeState] is supplied, the content behind this card must use
- * Modifier.haze(state) with the same state to provide the live blur.
- * Without a state, the component keeps a translucent surface fallback.
+ * Calm shared surface for dashboard shortcuts and metrics.
+ * The legacy name and hazeState parameter remain for source compatibility.
  */
 @Composable
 fun GlassmorphicCard(
     modifier: Modifier = Modifier,
-    hazeState: HazeState? = null,
+    @Suppress("UNUSED_PARAMETER") hazeState: HazeState? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(20.dp)
-    val surfaceColor = MaterialTheme.colorScheme.surfaceContainerHigh
-    val hazeStyle = HazeStyle(
-        backgroundColor = Color.Transparent,
-        tints = listOf(
-            HazeTint(surfaceColor.copy(alpha = 0.82f))
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.56f)
         ),
-        blurRadius = 20.dp,
-        noiseFactor = 0.05f
-    )
-    val glassEffect = hazeState?.let { state ->
-        Modifier.hazeChild(state = state, style = hazeStyle)
-    } ?: Modifier.background(surfaceColor.copy(alpha = 0.88f))
-
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .then(glassEffect)
-            .border(
-                width = 1.5.dp,
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.88f),
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.74f),
-                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f)
-                    )
-                ),
-                shape = shape
-            )
+        shadowElevation = 1.dp
     ) {
         Column(
             modifier = Modifier
