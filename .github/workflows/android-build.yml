@@ -80,9 +80,9 @@ jobs:
         uses: actions/cache@v6.1.0
         with:
           path: .gradle/configuration-cache
-          key: gradle-configuration-${{ runner.os }}-${{ hashFiles('**/*.gradle', '**/*.gradle.kts', 'gradle.properties', 'gradle/libs.versions.toml') }}
+          key: gradle-configuration-${{ runner.os }}-${{ github.job }}-${{ github.job }}-${{ hashFiles('**/*.gradle', '**/*.gradle.kts', 'gradle.properties', 'gradle/libs.versions.toml') }}
           restore-keys: |
-            gradle-configuration-${{ runner.os }}-
+            gradle-configuration-${{ runner.os }}-${{ github.job }}-
 
       - name: Restore Robolectric Android 15 runtime
         uses: actions/cache@v6.1.0
@@ -245,9 +245,9 @@ jobs:
         uses: actions/cache@v6.1.0
         with:
           path: .gradle/configuration-cache
-          key: gradle-configuration-${{ runner.os }}-${{ hashFiles('**/*.gradle', '**/*.gradle.kts', 'gradle.properties', 'gradle/libs.versions.toml') }}
+          key: gradle-configuration-${{ runner.os }}-${{ github.job }}-${{ github.job }}-${{ hashFiles('**/*.gradle', '**/*.gradle.kts', 'gradle.properties', 'gradle/libs.versions.toml') }}
           restore-keys: |
-            gradle-configuration-${{ runner.os }}-
+            gradle-configuration-${{ runner.os }}-${{ github.job }}-
 
       - name: Verify checked-out Android project
         shell: bash
