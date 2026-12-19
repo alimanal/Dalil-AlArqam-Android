@@ -194,7 +194,7 @@ fun FirstRunSecuritySetupScreen(
                 if (generatedRecoveryKey == null) {
                     Card(
         shape = DaleelShapes.large,
-        border = DaleelCardBorder(),
+        border = daleelCardBorder(),
         modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                         Column(
@@ -276,7 +276,7 @@ fun FirstRunSecuritySetupScreen(
                     val recKey = generatedRecoveryKey!!
                     Card(
         shape = DaleelShapes.large,
-        border = DaleelCardBorder(),
+        border = daleelCardBorder(),
         modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.errorContainer
@@ -599,7 +599,7 @@ fun PhoneDetailsBottomSheet(
                 itemsIndexed(names) { idx, nf ->
                     Card(
         shape = DaleelShapes.large,
-        border = DaleelCardBorder(),
+        border = daleelCardBorder(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                         Row(
                             modifier = Modifier
@@ -647,7 +647,7 @@ fun PhoneDetailsBottomSheet(
                 items(entries) { item ->
                     Card(
         shape = DaleelShapes.large,
-        border = DaleelCardBorder(),
+        border = daleelCardBorder(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                         Row(
                             modifier = Modifier
@@ -731,7 +731,7 @@ fun EntryEditorDialog(
 }
 /** Standard thin outline shared by data and navigation cards. */
 @Composable
-fun DaleelCardBorder(): BorderStroke = BorderStroke(
+fun daleelCardBorder(): BorderStroke = BorderStroke(
     width = 0.5.dp,
     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
 )
@@ -764,7 +764,7 @@ fun ShimmerSearchCard(
 
     Card(
         shape = DaleelShapes.large,
-        border = DaleelCardBorder(),
+        border = daleelCardBorder(),
         modifier = modifier.testTag("shimmer_search_card"),
         
         
@@ -823,8 +823,8 @@ fun StatMetricCard(
     title: String,
     value: String,
     icon: ImageVector,
-    accentColor: Color = MaterialTheme.colorScheme.primary,
     modifier: Modifier = Modifier,
+    accentColor: Color = MaterialTheme.colorScheme.primary,
     onClick: (() -> Unit)? = null
 ) {
     val displayValue = ArabicFormatters.formatMetricCount(value)
@@ -836,7 +836,7 @@ fun StatMetricCard(
 
     Card(
         shape = DaleelShapes.large,
-        border = DaleelCardBorder(),
+        border = daleelCardBorder(),
         onClick = { onClick?.invoke() },
         enabled = onClick != null,
         modifier = modifier,
@@ -891,7 +891,7 @@ fun EmptyStateCard(
 ) {
     Card(
         shape = DaleelShapes.large,
-        border = DaleelCardBorder(),
+        border = daleelCardBorder(),
         modifier = Modifier.fillMaxWidth(),
         
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)),

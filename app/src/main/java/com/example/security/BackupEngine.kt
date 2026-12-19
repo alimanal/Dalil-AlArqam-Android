@@ -1,9 +1,11 @@
 package com.example.security
 
+import android.content.Context
 import android.util.Base64
 
 import androidx.room.withTransaction
 import com.example.data.db.DaleelDatabase
+import com.example.domain.importer.StorageSpace
 import com.example.data.db.entity.CategoryEntity
 import com.example.data.db.entity.DirectoryEntryEntity
 import com.example.data.db.entity.ExternalSqliteSourceEntity
@@ -419,7 +421,8 @@ class BackupEngine(
     private val database: DaleelDatabase,
     private val userAccounts: UserAccountManager? = null,
     private val filesDir: File,
-    private val deviceKeyProvider: (() -> ByteArray)? = null
+    private val deviceKeyProvider: (() -> ByteArray)? = null,
+    private val appContext: Context? = null
 ) {
     private data class MultiAccessKeyMaterial(
         val manifestKey: ByteArray,
@@ -1885,7 +1888,7 @@ class BackupEngine(
         val root = tempDirectory()
         check(root.exists() || root.mkdirs()) { "تعذر إنشاء مساحة مؤقتة آمنة للأرشفة" }
         check(root.canWrite()) { "لا توجد صلاحية كتابة في مساحة النسخ الاحتياطي الداخلية." }
-        check(root.usableSpace >= MIN_BACKUP_WORKING_SPACE_BYTES) {
+        check(StorageSpace.availableBytes(appContext, root) >= MIN_BACKUP_WORKING_SPACE_BYTES) {
             "مساحة التخزين المتاحة غير كافية لبدء النسخ الاحتياطي. حرر مساحة لا تقل عن 16 ميغابايت ثم أعد المحاولة."
         }
         return try {

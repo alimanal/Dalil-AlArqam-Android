@@ -1,6 +1,7 @@
 package com.example.domain.importer
 
 import android.content.ContentResolver
+import android.content.Context
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -18,7 +19,8 @@ import java.util.zip.ZipInputStream
  */
 class SqliteSourceFileStore(
     private val contentResolver: ContentResolver,
-    private val filesDir: File
+    private val filesDir: File,
+    private val context: Context? = null
 ) {
     data class StagedSource(
         val file: File,
@@ -37,7 +39,7 @@ class SqliteSourceFileStore(
             "تعذر إنشاء مساحة تخزين قاعدة البيانات."
         }
         val reserve = MIN_FREE_SPACE_AFTER_STAGING_BYTES
-        val initialFree = directory.usableSpace
+        val initialFree = StorageSpace.availableBytes(context, directory)
         if (expectedSizeBytes > 0L && expectedSizeBytes + reserve > initialFree) {
             throw IllegalStateException(
                 "مساحة التخزين غير كافية لنسخ قاعدة البيانات بأمان. " +
@@ -61,7 +63,7 @@ class SqliteSourceFileStore(
                         val count = source.read(buffer)
                         if (count < 0) break
                         if (count == 0) continue
-                        if (directory.usableSpace < count.toLong() + reserve) {
+                        if (StorageSpace.availableBytes(context, directory) < count.toLong() + reserve) {
                             throw IllegalStateException(
                                 "نفدت مساحة التخزين الآمنة أثناء النسخ؛ أُوقف النسخ وحُذفت النسخة الجزئية."
                             )
@@ -113,7 +115,7 @@ class SqliteSourceFileStore(
         check(directory.exists() || directory.mkdirs()) {
             "تعذر إنشاء مساحة تخزين قاعدة البيانات."
         }
-        check(directory.usableSpace > MIN_FREE_SPACE_AFTER_STAGING_BYTES) {
+        check(StorageSpace.availableBytes(context, directory) > MIN_FREE_SPACE_AFTER_STAGING_BYTES) {
             "مساحة التخزين غير كافية لبدء استخراج قاعدة البيانات."
         }
 
@@ -147,7 +149,7 @@ class SqliteSourceFileStore(
                                 val count = zip.read(buffer)
                                 if (count < 0) break
                                 if (count == 0) continue
-                                if (directory.usableSpace < count.toLong() + MIN_FREE_SPACE_AFTER_STAGING_BYTES) {
+                                if (StorageSpace.availableBytes(context, directory) < count.toLong() + MIN_FREE_SPACE_AFTER_STAGING_BYTES) {
                                     throw IllegalStateException(
                                         "نفدت مساحة التخزين الآمنة أثناء استخراج القاعدة؛ أُلغيت العملية."
                                     )

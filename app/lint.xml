@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- Keep the selected stable build-tool and platform levels pinned until a separately tested upgrade. -->
+    <issue id="AndroidGradlePluginVersion" severity="ignore">
+        <ignore path="../gradle/libs.versions.toml" />
+    </issue>
+    <issue id="GradleDependency" severity="ignore">
+        <ignore path="../gradle/libs.versions.toml" />
+        <ignore path="build.gradle.kts" />
+    </issue>
+    <issue id="NewerVersionAvailable" severity="ignore">
+        <ignore path="../gradle/libs.versions.toml" />
+        <ignore path="build.gradle.kts" />
+    </issue>
+    <issue id="OldTargetApi" severity="ignore">
+        <ignore path="build.gradle.kts" />
+    </issue>
+
+    <!-- Pre-26 raster fallbacks remain required; API 26+ uses the adaptive monochrome launcher resources. -->
+    <issue id="IconLauncherShape" severity="ignore">
+        <ignore path="src/main/res/mipmap-hdpi/ic_launcher.png" />
+        <ignore path="src/main/res/mipmap-mdpi/ic_launcher.png" />
+        <ignore path="src/main/res/mipmap-xhdpi/ic_launcher.png" />
+        <ignore path="src/main/res/mipmap-xxhdpi/ic_launcher.png" />
+        <ignore path="src/main/res/mipmap-xxxhdpi/ic_launcher.png" />
+    </issue>
+</lint>

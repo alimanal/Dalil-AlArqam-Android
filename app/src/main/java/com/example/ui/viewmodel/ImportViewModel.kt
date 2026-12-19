@@ -116,7 +116,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     private val importEngine = app.container.importEngine
     private val prefs = app.container.preferences
     private val userAccounts = app.container.userAccounts
-    private val sqliteSourceFileStore = SqliteSourceFileStore(app.contentResolver, app.filesDir)
+    private val sqliteSourceFileStore = SqliteSourceFileStore(app.contentResolver, app.filesDir, app)
     private val workManager = WorkManager.getInstance(app)
     private val sqliteImportSecretStore = SqliteImportSecretStore(app)
     private val sqliteImportTaskJournal = SqliteImportTaskJournal(app)

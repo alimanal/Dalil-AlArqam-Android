@@ -127,7 +127,7 @@ secrets {
 
 // Unused network/cloud dependencies are commented out to enforce 100% offline privacy and zero INTERNET permission.
 dependencies {
-  coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+  coreLibraryDesugaring(libs.desugar.jdk.libs)
   implementation(platform(libs.androidx.compose.bom))
   implementation(libs.haze)
   // implementation(platform(libs.firebase.bom))
@@ -155,7 +155,7 @@ dependencies {
   implementation(libs.androidx.sqlite.ktx)
   implementation(libs.sqlcipher.android)
   // Explicit provider: Android Conscrypt buffers large GCM updates; BC streams bounded updates.
-  implementation("org.bouncycastle:bcprov-jdk18on:1.80")
+  implementation(libs.bcprov.jdk18on)
   implementation(libs.libphonenumber)
   implementation(libs.jxl)
   implementation(libs.androidx.work.runtime)

@@ -68,7 +68,7 @@ class AppContainer(
     }
 
     val importEngine: ImportEngine by lazy {
-        ImportEngine(databaseManager.getDatabase(), userAccounts)
+        ImportEngine(databaseManager.getDatabase(), userAccounts, context.applicationContext)
     }
 
     val backupEngine: BackupEngine by lazy {
@@ -76,7 +76,8 @@ class AppContainer(
             database = databaseManager.getDatabase(),
             userAccounts = userAccounts,
             filesDir = context.applicationContext.filesDir,
-            deviceKeyProvider = securityManager::getOrCreateDatabaseKey
+            deviceKeyProvider = securityManager::getOrCreateDatabaseKey,
+            appContext = context.applicationContext
         )
     }
 }

@@ -40,7 +40,7 @@ class ExternalSqliteSourceRepository(
     // Instrumentation seam: allows deterministic cancellation while a sidecar batch is uncommitted.
     internal var phoneIndexRowObserver: (() -> Unit)? = null
     internal var nameIndexRowObserver: (() -> Unit)? = null
-    private val store = SqliteSourceFileStore(contentResolver, filesDir)
+    private val store = SqliteSourceFileStore(contentResolver, filesDir, appContext)
     private val dao get() = database.externalSqliteSourceDao()
     private val mappingDao get() = database.externalSqliteMappingDao()
     private val unlockedPassphrases = ConcurrentHashMap<Long, String>()
@@ -989,7 +989,7 @@ class ExternalSqliteSourceRepository(
         } else {
             MIN_FREE_SPACE_AFTER_INDEX_BYTES + estimatedBatchBytes
         }
-        val availableBytes = directory.usableSpace
+        val availableBytes = StorageSpace.availableBytes(appContext, directory)
         check(availableBytes >= requiredBytes) {
             "المساحة المتاحة غير كافية لمواصلة بناء فهرس قاعدة البيانات. " +
                 "المتاح: ${formatBytes(availableBytes)}، والمطلوب إبقاؤه احتياطياً: " +
