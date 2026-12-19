@@ -232,9 +232,7 @@ class SearchScreenUiTests {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_filter_all").assertIsSelected()
 
-        // Scroll by the stable result key rather than a positional index: adaptive grids
-        // may change their item layout as the available width changes.
-        val yemenMobileResult = composeRule.onNodeWithText("اسم يمن موبايل")
+        // The result remains available after clearing the carrier filter.
         yemenMobileResult.assertExists()
         yemenMobileResult.performScrollTo()
         composeRule.waitForIdle()
