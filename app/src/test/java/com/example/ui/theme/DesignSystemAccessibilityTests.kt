@@ -50,7 +50,7 @@ class DesignSystemAccessibilityTests {
     fun approvedTealAndGoldPaletteMatchesLightAndDarkIdentity() {
         assertEquals(Color(0xFF0E6B5E), DaleelV2PrimaryLight)
         assertEquals(Color(0xFFC9A227), DaleelV2AccentLight)
-        assertEquals(Color(0xFFF2F6F4), DaleelV2BackgroundLight)
+        assertEquals(Color(0xFFF7F9F8), DaleelV2BackgroundLight)
         assertEquals(Color.White, DaleelV2SurfaceLight)
         assertEquals(Color(0xFF0D1715), DaleelV2BackgroundDark)
         assertEquals(Color(0xFF75C8B7), DaleelV2PrimaryDark)
