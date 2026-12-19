@@ -216,10 +216,13 @@ class SearchScreenUiTests {
         composeRule.onNodeWithTag("search_filter_yemen_mobile").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_filter_yemen_mobile").assertIsSelected()
-        // The results are in a separate LazyVerticalGrid below the fixed header.
-        // Scroll the grid to its known row index before querying text semantics;
-        // an off-screen lazy item does not exist in the semantics tree yet.
-        composeRule.onNodeWithTag("search_screen").performScrollToIndex(2)
+        // The grid contains a count header and a section header before this row.
+        // Use the row's actual stable LazyGrid key; index-based scrolling to 2
+        // stops at the section header, leaving the lazy result uncomposed.
+        val yemenMobileResultKey =
+            "name|0|قاعدة خارجية|+967771234567|اسم يمن موبايل"
+        composeRule.onNodeWithTag("search_screen")
+            .performScrollToKey(yemenMobileResultKey)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("اسم يمن موبايل").assertExists().assertIsDisplayed()
 
@@ -232,8 +235,9 @@ class SearchScreenUiTests {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_filter_all").assertIsSelected()
 
-        // Clearing the carrier filter restores the same row in the lazy grid.
-        composeRule.onNodeWithTag("search_screen").performScrollToIndex(2)
+        // Clearing the carrier filter restores the same keyed lazy-grid row.
+        composeRule.onNodeWithTag("search_screen")
+            .performScrollToKey(yemenMobileResultKey)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("اسم يمن موبايل").assertExists().assertIsDisplayed()
     }
