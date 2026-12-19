@@ -220,7 +220,7 @@ fun HomeDashboardScreen(
         }
 
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 340.dp),
+        columns = GridCells.Adaptive(minSize = 280.dp),
         modifier = Modifier.weight(1f).fillMaxWidth()
             .testTag("home_dashboard_list"),
         contentPadding = PaddingValues(start = DaleelSpacing.md, top = DaleelSpacing.md, end = DaleelSpacing.md, bottom = 96.dp),
@@ -677,7 +677,7 @@ fun SearchModeChooserScreen(
     onNavigate: (AppRoute) -> Unit
 ) {
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 340.dp),
+        columns = GridCells.Adaptive(minSize = 280.dp),
         modifier = Modifier.fillMaxSize()
             .testTag("search_mode_chooser")
             .padding(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.md),
@@ -854,53 +854,70 @@ fun SearchScreen(
                     .testTag("search_fixed_header"),
                 verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
             ) {
-        Row(
+        Column(
             modifier = Modifier.fillMaxWidth().testTag("search_header_card"),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)
+            verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)
         ) {
-            Icon(Icons.Filled.Search, contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(DaleelSpacing.lg))
-            Text(
-                if (mode == SearchScreenMode.NAME) "البحث بالاسم" else "البحث بالرقم",
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-            FilterChip(
-                selected = mode == SearchScreenMode.NAME,
-                onClick = {
-                    if (mode != SearchScreenMode.NAME) {
-                        onQueryChange("")
-                        onNavigate(AppRoute.SearchByName)
-                    }
-                },
-                label = { Text("الاسم") },
-                modifier = Modifier.semantics { selected = (mode == SearchScreenMode.NAME) }
-                    .testTag("search_tab_name")
-            )
-            FilterChip(
-                selected = mode == SearchScreenMode.PHONE,
-                onClick = {
-                    if (mode != SearchScreenMode.PHONE) {
-                        onQueryChange("")
-                        onNavigate(AppRoute.SearchByPhone)
-                    }
-                },
-                label = { Text("الرقم") },
-                modifier = Modifier.semantics { selected = (mode == SearchScreenMode.PHONE) }
-                    .testTag("search_tab_phone")
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)
+            ) {
+                Icon(
+                    Icons.Filled.Search,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(DaleelSpacing.lg)
+                )
+                Text(
+                    if (mode == SearchScreenMode.NAME) "البحث بالاسم" else "البحث بالرقم",
+                    modifier = Modifier.weight(1f).widthIn(min = 0.dp),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.xs)
+            ) {
+                FilterChip(
+                    selected = mode == SearchScreenMode.NAME,
+                    onClick = {
+                        if (mode != SearchScreenMode.NAME) {
+                            onQueryChange("")
+                            onNavigate(AppRoute.SearchByName)
+                        }
+                    },
+                    label = { Text("بحث بالاسم") },
+                    modifier = Modifier.weight(1f)
+                        .semantics { selected = (mode == SearchScreenMode.NAME) }
+                        .testTag("search_tab_name")
+                )
+                FilterChip(
+                    selected = mode == SearchScreenMode.PHONE,
+                    onClick = {
+                        if (mode != SearchScreenMode.PHONE) {
+                            onQueryChange("")
+                            onNavigate(AppRoute.SearchByPhone)
+                        }
+                    },
+                    label = { Text("بحث بالرقم") },
+                    modifier = Modifier.weight(1f)
+                        .semantics { selected = (mode == SearchScreenMode.PHONE) }
+                        .testTag("search_tab_phone")
+                )
+            }
         }
 
         androidx.compose.material3.Surface(
             modifier = Modifier.fillMaxWidth().testTag("search_input_card"),
-            shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(DaleelCorners.lg),
+            color = MaterialTheme.colorScheme.surface,
             border = androidx.compose.foundation.BorderStroke(
-                1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.32f)
+                1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.58f)
             ),
-            shadowElevation = 2.dp
+            shadowElevation = 0.dp
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp),
@@ -920,7 +937,7 @@ fun SearchScreen(
                     },
                     modifier = Modifier.weight(1f).testTag("search_query_input"),
                     singleLine = true,
-                    shape = RoundedCornerShape(28.dp),
+                    shape = RoundedCornerShape(DaleelCorners.md),
                     label = { Text(if (mode == SearchScreenMode.NAME) "اكتب الاسم" else "اكتب رقم الهاتف") },
                     placeholder = { Text(if (mode == SearchScreenMode.NAME) "مثال: محمد علي" else "مثال: 0777 123 456") },
                     leadingIcon = {
@@ -1004,7 +1021,7 @@ fun SearchScreen(
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 340.dp),
+        columns = GridCells.Adaptive(minSize = 280.dp),
         state = resultGridState,
         modifier = Modifier.fillMaxSize()
             .testTag("search_screen")

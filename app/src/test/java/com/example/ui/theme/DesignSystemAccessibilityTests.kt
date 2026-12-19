@@ -6,7 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Regression checks for the active royal sapphire / gold design foundation. */
+/** Regression checks for the approved teal / gold design foundation. */
 class DesignSystemAccessibilityTests {
 
     @Test
@@ -47,31 +47,31 @@ class DesignSystemAccessibilityTests {
     }
 
     @Test
-    fun royalSapphireAndGoldPaletteMatchesApprovedLightAndDarkIdentity() {
-        assertEquals(Color(0xFF0D47A1), DaleelV2PrimaryLight)
-        assertEquals(Color(0xFFC59B27), DaleelV2AccentLight)
-        assertEquals(Color(0xFFF5F7FA), DaleelV2BackgroundLight)
+    fun approvedTealAndGoldPaletteMatchesLightAndDarkIdentity() {
+        assertEquals(Color(0xFF0E6B5E), DaleelV2PrimaryLight)
+        assertEquals(Color(0xFFC9A227), DaleelV2AccentLight)
+        assertEquals(Color(0xFFF2F6F4), DaleelV2BackgroundLight)
         assertEquals(Color.White, DaleelV2SurfaceLight)
-        assertEquals(Color(0xFF0B141D), DaleelV2BackgroundDark)
-        assertEquals(Color(0xFF4DA3FF), DaleelV2PrimaryDark)
-        assertEquals(Color(0xFFE5C158), DaleelV2AccentDark)
-        assertEquals(Color(0xFF13202E), DaleelV2SurfaceDark)
-        assertEquals(Color(0xFF243649), DaleelV2SurfaceElevatedDark)
+        assertEquals(Color(0xFF0D1715), DaleelV2BackgroundDark)
+        assertEquals(Color(0xFF75C8B7), DaleelV2PrimaryDark)
+        assertEquals(Color(0xFFE2C15C), DaleelV2AccentDark)
+        assertEquals(Color(0xFF14221F), DaleelV2SurfaceDark)
+        assertEquals(Color(0xFF1D302C), DaleelV2SurfaceElevatedDark)
         assertEquals(16f, DaleelCorners.large.value)
     }
 
     @Test
     fun surfaceContainerLevelsMatchTheRoyalPalette() {
         assertEquals(Color(0xFFFFFFFF), DaleelV2SurfaceContainerLowestLight)
-        assertEquals(Color(0xFFFAFBFD), DaleelV2SurfaceContainerLowLight)
-        assertEquals(Color(0xFFF5F7FA), DaleelV2SurfaceContainerLight)
-        assertEquals(Color(0xFFEEF2F8), DaleelV2SurfaceContainerHighLight)
-        assertEquals(Color(0xFFE4EAF2), DaleelV2SurfaceContainerHighestLight)
-        assertEquals(Color(0xFF0B141D), DaleelV2SurfaceContainerLowestDark)
-        assertEquals(Color(0xFF101B28), DaleelV2SurfaceContainerLowDark)
-        assertEquals(Color(0xFF13202E), DaleelV2SurfaceContainerDark)
-        assertEquals(Color(0xFF243649), DaleelV2SurfaceContainerHighDark)
-        assertEquals(Color(0xFF2C4054), DaleelV2SurfaceContainerHighestDark)
+        assertEquals(Color(0xFFFBFCFB), DaleelV2SurfaceContainerLowLight)
+        assertEquals(Color(0xFFF2F6F4), DaleelV2SurfaceContainerLight)
+        assertEquals(Color(0xFFE9EFEC), DaleelV2SurfaceContainerHighLight)
+        assertEquals(Color(0xFFDDE7E2), DaleelV2SurfaceContainerHighestLight)
+        assertEquals(Color(0xFF0D1715), DaleelV2SurfaceContainerLowestDark)
+        assertEquals(Color(0xFF111F1C), DaleelV2SurfaceContainerLowDark)
+        assertEquals(Color(0xFF14221F), DaleelV2SurfaceContainerDark)
+        assertEquals(Color(0xFF1D302C), DaleelV2SurfaceContainerHighDark)
+        assertEquals(Color(0xFF263A35), DaleelV2SurfaceContainerHighestDark)
     }
 
     @Test

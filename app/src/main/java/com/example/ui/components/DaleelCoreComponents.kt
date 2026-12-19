@@ -4,6 +4,7 @@ import com.example.ui.theme.DaleelShapes
 import android.content.res.Configuration
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
@@ -280,16 +282,23 @@ fun DaleelSectionHeader(
         modifier = modifier
             .fillMaxWidth()
             .testTag("daleel_section_header"),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.58f),
-        shape = RoundedCornerShape(DaleelCorners.md)
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(DaleelCorners.lg),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.52f))
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.sm),
+                .padding(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.md),
             horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .heightIn(min = 32.dp)
+                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(3.dp))
+            )
             Column(
                 modifier = Modifier.weight(1f).widthIn(min = 0.dp),
                 verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
@@ -298,13 +307,16 @@ fun DaleelSectionHeader(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    softWrap = true
                 )
                 if (!subtitle.isNullOrBlank()) {
                     Text(
                         text = subtitle,
+                        modifier = Modifier.fillMaxWidth().widthIn(min = 0.dp),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        softWrap = true
                     )
                 }
             }

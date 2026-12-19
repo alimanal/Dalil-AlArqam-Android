@@ -1,10 +1,12 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -50,30 +52,43 @@ fun DaleelSectionHeader(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.58f),
-        shape = MaterialTheme.shapes.medium
+        color = MaterialTheme.colorScheme.surface,
+        shape = MaterialTheme.shapes.large,
+        shadowElevation = 0.dp
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.sm),
-            verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
+                .padding(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.md),
+            horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                softWrap = true
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .heightIn(min = 30.dp)
+                    .background(MaterialTheme.colorScheme.primary, MaterialTheme.shapes.small)
             )
-            if (!subtitle.isNullOrBlank()) {
+            Column(
+                modifier = Modifier.weight(1f).widthIn(min = 0.dp),
+                verticalArrangement = Arrangement.spacedBy(DaleelSpacing.xxs)
+            ) {
                 Text(
-                    text = subtitle,
-                    modifier = Modifier.fillMaxWidth().widthIn(min = 0.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
                     softWrap = true
                 )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        modifier = Modifier.fillMaxWidth().widthIn(min = 0.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        softWrap = true
+                    )
+                }
             }
         }
     }
@@ -96,7 +111,7 @@ fun DaleelActionTile(
 ) {
     Card(
         onClick = onClick,
-        modifier = modifier.heightIn(min = 142.dp),
+        modifier = modifier.heightIn(min = 128.dp),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = containerColor),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
@@ -151,7 +166,7 @@ fun DaleelCompactActionCard(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Row(

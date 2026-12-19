@@ -147,7 +147,7 @@ fun ManageDatabaseScreen(
             val manageGridState = rememberLazyGridState()
             Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 340.dp),
+            columns = GridCells.Adaptive(minSize = 280.dp),
                 state = manageGridState,
                 modifier = Modifier.fillMaxSize().testTag("manage_database_list"),
                 contentPadding = PaddingValues(start = 18.dp, top = 14.dp, end = 18.dp, bottom = 96.dp),
@@ -468,7 +468,7 @@ fun ManageSourcesScreen(
     val sourcesGridState = rememberLazyGridState()
     Box(Modifier.fillMaxSize()) {
     LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 340.dp),
+            columns = GridCells.Adaptive(minSize = 280.dp),
         state = sourcesGridState,
         modifier = Modifier.fillMaxSize().testTag("manage_sources_screen"),
         contentPadding = PaddingValues(start = 18.dp, top = 16.dp, end = 18.dp, bottom = 96.dp),
@@ -762,7 +762,7 @@ fun InvalidNumbersScreen(    invalidEntries: List<DirectoryEntryWithDetails>,
     val invalidGridState = rememberLazyGridState()
     Box(Modifier.fillMaxSize()) {
     LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 340.dp),
+            columns = GridCells.Adaptive(minSize = 280.dp),
         state = invalidGridState,
         modifier = Modifier.fillMaxSize().testTag("invalid_numbers_screen"),
         contentPadding = PaddingValues(start = 18.dp, top = 16.dp, end = 18.dp, bottom = 96.dp),
@@ -852,7 +852,7 @@ fun ExceptionsScreen(
         val exceptionsGridState = rememberLazyGridState()
         Box(Modifier.fillMaxSize().padding(padding)) {
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 340.dp),
+            columns = GridCells.Adaptive(minSize = 280.dp),
             state = exceptionsGridState,
             modifier = Modifier.fillMaxSize().testTag("exceptions_screen"),
             contentPadding = PaddingValues(start = 18.dp, top = 16.dp, end = 18.dp, bottom = 96.dp),
@@ -961,7 +961,7 @@ fun CategoriesScreen(
         val categoriesGridState = rememberLazyGridState()
         Box(Modifier.fillMaxSize().padding(padding)) {
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 340.dp),
+            columns = GridCells.Adaptive(minSize = 280.dp),
             state = categoriesGridState,
             modifier = Modifier.fillMaxSize().testTag("categories_screen"),
             contentPadding = PaddingValues(start = 18.dp, top = 16.dp, end = 18.dp, bottom = 96.dp),
