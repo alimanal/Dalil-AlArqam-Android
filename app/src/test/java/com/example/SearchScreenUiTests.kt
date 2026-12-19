@@ -4,15 +4,37 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.hasText
 import com.example.domain.search.SearchResponse
+import com.example.domain.search.ExternalNameSearchResult
+import com.example.domain.search.GroupedPhoneResult
+import com.example.data.db.model.DirectoryEntryWithDetails
+import com.example.data.db.model.NameFrequency
+import com.example.data.db.entity.DirectoryEntryEntity
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SearchScreenMode
+import com.example.ui.screens.SearchModeChooserScreen
+import com.example.ui.navigation.AppRoute
 import com.example.ui.theme.DaleelTheme
 import org.junit.Assert.assertEquals
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -20,11 +42,16 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], shadows = [NoOpComposeTraceShadow::class])
 class SearchScreenUiTests {
 
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Before
+    fun resetComposeDispatcherBeforeEachTest() {
+        resetComposeMainChoreographerForRobolectric()
+    }
 
     @Test
     fun phoneSearchAcceptsArabicNumeralsAndRejectsLetters() {
@@ -38,17 +65,46 @@ class SearchScreenUiTests {
                     onQueryChange = { query.value = it },
                     onInspectPhone = { _, _ -> },
                     onNavigateToImport = {},
+                    onNavigate = {},
                     mode = SearchScreenMode.PHONE
                 )
             }
         }
 
-        composeRule.onNodeWithText("البحث برقم الهاتف").assertExists()
+        composeRule.onNodeWithText("البحث بالرقم", substring = true).assertExists()
         composeRule.onNodeWithTag("search_query_input").performTextInput("abc")
         assertEquals("", query.value)
 
         composeRule.onNodeWithTag("search_query_input").performTextInput("٧٧١٢٣٤٥٦٧")
         assertEquals("٧٧١٢٣٤٥٦٧", query.value)
+    }
+
+
+    @Test
+    fun searchInputKeepsFocusAcrossEachQueryRecompositionAndDoneDismissesIt() {
+        val query = mutableStateOf("")
+        composeRule.setContent {
+            DaleelTheme {
+                SearchScreen(
+                    query = query.value,
+                    response = null,
+                    isSearching = false,
+                    onQueryChange = { query.value = it },
+                    onInspectPhone = { _, _ -> },
+                    onNavigateToImport = null,
+                    onNavigate = {},
+                    mode = SearchScreenMode.PHONE
+                )
+            }
+        }
+        val input = composeRule.onNodeWithTag("search_query_input")
+        input.performTextInput("7")
+        input.assertIsFocused()
+        input.performTextInput("12")
+        input.assertIsFocused()
+        assertEquals("712", query.value)
+        input.performImeAction()
+        input.assertIsNotFocused()
     }
 
     @Test
@@ -63,17 +119,39 @@ class SearchScreenUiTests {
                     onQueryChange = { query.value = it },
                     onInspectPhone = { _, _ -> },
                     onNavigateToImport = {},
+                    onNavigate = {},
                     mode = SearchScreenMode.NAME
                 )
             }
         }
 
-        composeRule.onNodeWithText("البحث بالاسم").assertExists()
+        composeRule.onNodeWithText("البحث بالاسم", substring = true).assertExists()
         composeRule.onNodeWithTag("search_query_input").performTextInput("771234567")
         assertEquals("", query.value)
 
         composeRule.onNodeWithTag("search_query_input").performTextInput("محمد علي")
         assertEquals("محمد علي", query.value)
+    }
+
+    @Test
+    fun searchModeChooserProvidesOnlySeparateNameAndPhoneDestinations() {
+        val destinations = mutableListOf<AppRoute>()
+        composeRule.setContent {
+            DaleelTheme {
+                SearchModeChooserScreen(onNavigate = { destinations += it })
+            }
+        }
+
+        composeRule.onNodeWithTag("search_mode_chooser").assertExists()
+        composeRule.onAllNodesWithTag("search_query_input").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("search_tab_all").assertCountEquals(0)
+        composeRule.onNodeWithTag("search_mode_name_card").performClick()
+        composeRule.onNodeWithTag("search_mode_phone_card").performClick()
+
+        assertEquals(
+            listOf(AppRoute.SearchByName, AppRoute.SearchByPhone),
+            destinations
+        )
     }
 
     @Test
@@ -88,7 +166,8 @@ class SearchScreenUiTests {
                     onQueryChange = { query.value = it },
                     onInspectPhone = { _, _ -> },
                     onNavigateToImport = {},
-                    mode = SearchScreenMode.BOTH
+                    onNavigate = {},
+                    mode = SearchScreenMode.PHONE
                 )
             }
         }
@@ -97,6 +176,160 @@ class SearchScreenUiTests {
         composeRule.onNodeWithContentDescription("مسح البحث").performClick()
         assertEquals("The clear action must reset the controlled query.", "", query.value)
     }
+
+    @Test
+    fun carrierFiltersUpdateTheSearchResults() {
+        val response = SearchResponse(
+            query = "777",
+            isPhoneQuery = true,
+            individualResults = emptyList(),
+            groupedByPhone = emptyList(),
+            elapsedMillis = 1L,
+            externalNameResults = listOf(
+                ExternalNameSearchResult(
+                    name = "اسم يمن موبايل",
+                    phone = "+967771234567",
+                    sourceName = "قاعدة خارجية"
+                )
+            )
+        )
+        composeRule.setContent {
+            DaleelTheme {
+                SearchScreen(
+                    query = "777",
+                    response = response,
+                    isSearching = false,
+                    onQueryChange = {},
+                    onInspectPhone = { _, _ -> },
+                    onNavigateToImport = null,
+                    onNavigate = {},
+                    mode = SearchScreenMode.PHONE
+                )
+            }
+        }
+
+        // Search controls remain in a fixed header while the results grid scrolls
+        // independently, so filters stay available during result-list navigation.
+        composeRule.onNodeWithTag("search_fixed_header").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_options_toggle").performClick()
+        composeRule.onNodeWithTag("search_detected_carrier_summary").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_filter_yemen_mobile").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_filter_yemen_mobile").assertIsSelected()
+        // The grid contains a count header and a section header before this row.
+        // Use the row's actual stable LazyGrid key; index-based scrolling to 2
+        // stops at the section header, leaving the lazy result uncomposed.
+        val yemenMobileResultKey =
+            "name|0|قاعدة خارجية|+967771234567|اسم يمن موبايل"
+        composeRule.onNodeWithTag("search_screen")
+            .performScrollToKey(yemenMobileResultKey)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("اسم يمن موبايل").assertExists()
+
+        composeRule.onNodeWithTag("search_filter_you").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_filter_you").assertIsSelected()
+        composeRule.onAllNodesWithText("اسم يمن موبايل").assertCountEquals(0)
+
+        composeRule.onNodeWithTag("search_filter_all").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_filter_all").assertIsSelected()
+
+        // Clearing the carrier filter restores the same keyed lazy-grid row.
+        composeRule.onNodeWithTag("search_screen")
+            .performScrollToKey(yemenMobileResultKey)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("اسم يمن موبايل").assertExists()
+    }
+
+    @Test
+    fun emptySearchResultsCanBeReachedByStableGridKey() {
+        val response = SearchResponse(
+            query = "لا توجد",
+            isPhoneQuery = false,
+            individualResults = emptyList(),
+            groupedByPhone = emptyList(),
+            elapsedMillis = 1L
+        )
+        composeRule.setContent {
+            DaleelTheme {
+                SearchScreen(
+                    query = "لا توجد",
+                    response = response,
+                    isSearching = false,
+                    onQueryChange = {},
+                    onInspectPhone = { _, _ -> },
+                    onNavigateToImport = null,
+                    onNavigate = {},
+                    mode = SearchScreenMode.NAME
+                )
+            }
+        }
+        composeRule.onNodeWithTag("search_screen")
+            .performScrollToKey("empty_results_card")
+        composeRule.onNodeWithText("لا توجد نتائج مطابقة").assertIsDisplayed()
+    }
+
+    @Test
+    fun searchResultMoreMenuOpensQuickActionsSheet() {
+        val response = SearchResponse(
+            query = "اسم",
+            isPhoneQuery = false,
+            individualResults = emptyList(),
+            groupedByPhone = emptyList(),
+            elapsedMillis = 1L,
+            externalNameResults = listOf(
+                ExternalNameSearchResult(
+                    name = "اسم الخيارات السريعة",
+                    phone = "+967771234567",
+                    sourceName = "قاعدة خارجية"
+                )
+            )
+        )
+        composeRule.setContent {
+            DaleelTheme {
+                SearchScreen(
+                    query = "اسم",
+                    response = response,
+                    isSearching = false,
+                    onQueryChange = {},
+                    onInspectPhone = { _, _ -> },
+                    onNavigateToImport = null,
+                    onNavigate = {},
+                    mode = SearchScreenMode.NAME
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("search_screen").performScrollToKey("name|0|قاعدة خارجية|+967771234567|اسم الخيارات السريعة")
+        composeRule.onNodeWithText("اسم الخيارات السريعة").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_result_more").performClick()
+        composeRule.onNodeWithTag("search_quick_call").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_quick_whatsapp").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_quick_copy").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_quick_related_names").assertIsDisplayed()
+    }
+
+    @Test
+    fun searchingUsesTwoShimmerCardsInsteadOfTheGenericProgressIndicator() {
+        composeRule.setContent {
+            DaleelTheme {
+                SearchScreen(
+                    query = "محمد",
+                    response = null,
+                    isSearching = true,
+                    onQueryChange = {},
+                    onInspectPhone = { _, _ -> },
+                    onNavigateToImport = null,
+                    onNavigate = {},
+                    mode = SearchScreenMode.NAME
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithTag("shimmer_search_card").assertCountEquals(2)
+    }
+
     @Test
     fun resultCountIsReadOnlyAndDoesNotExposeAnEmptyClickAction() {
         val response = SearchResponse(
@@ -115,14 +348,322 @@ class SearchScreenUiTests {
                     onQueryChange = {},
                     onInspectPhone = { _, _ -> },
                     onNavigateToImport = null,
+                    onNavigate = {},
                     mode = SearchScreenMode.NAME
                 )
             }
         }
 
-        composeRule.onNodeWithText("0 نتيجة")
+        composeRule.onNodeWithTag("search_screen").performScrollToKey("result_count_header")
+        composeRule.onNodeWithText("0 نتيجة", substring = true)
             .assertExists()
             .assertHasNoClickAction()
     }
 
+
+
+    @Test
+    fun externalSearchResultsDisplaySequentialResultNumbers() {
+        val response = SearchResponse(
+            query = "اسم",
+            isPhoneQuery = false,
+            individualResults = emptyList(),
+            groupedByPhone = emptyList(),
+            elapsedMillis = 2L,
+            externalNameResults = listOf(
+                ExternalNameSearchResult(
+                    name = "اسم تجريبي",
+                    phone = "+967771234567",
+                    sourceName = "قاعدة خارجية"
+                )
+            )
+        )
+        composeRule.setContent {
+            DaleelTheme {
+                SearchScreen(
+                    query = "اسم",
+                    response = response,
+                    isSearching = false,
+                    onQueryChange = {},
+                    onInspectPhone = { _, _ -> },
+                    onNavigateToImport = null,
+                    onNavigate = {},
+                    mode = SearchScreenMode.NAME
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("search_screen")
+            .performScrollToKey("name|0|قاعدة خارجية|+967771234567|اسم تجريبي")
+        composeRule.onNodeWithText("1.").assertExists()
+        composeRule.onNodeWithText("اسم تجريبي").assertIsDisplayed()
+    }
+
+    @Test
+    fun tabsNavigateBetweenDedicatedModesAndClearThePreviousQuery() {
+        val navigatedRoutes = mutableListOf<AppRoute>()
+        val query = mutableStateOf("محمد")
+        val mode = mutableStateOf(SearchScreenMode.NAME)
+
+        composeRule.setContent {
+            DaleelTheme {
+                SearchScreen(
+                    query = query.value,
+                    response = null,
+                    isSearching = false,
+                    onQueryChange = { query.value = it },
+                    onInspectPhone = { _, _ -> },
+                    onNavigateToImport = {},
+                    onNavigate = { route ->
+                        navigatedRoutes += route
+                        mode.value = when (route) {
+                            AppRoute.SearchByName -> SearchScreenMode.NAME
+                            AppRoute.SearchByPhone -> SearchScreenMode.PHONE
+                            else -> mode.value
+                        }
+                    },
+                    mode = mode.value
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithTag("search_tab_all").assertCountEquals(0)
+        composeRule.onNodeWithTag("search_tab_phone").performClick()
+        composeRule.waitForIdle()
+        assertEquals("", query.value)
+        composeRule.onNodeWithTag("search_tab_name").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(
+            listOf(AppRoute.SearchByPhone, AppRoute.SearchByName),
+            navigatedRoutes
+        )
+    }
+
+
+    @Test
+    fun activeTabAlwaysMarksOneOfTheTwoDedicatedSearchModes() {
+        val mode = mutableStateOf(SearchScreenMode.NAME)
+
+        composeRule.setContent {
+            DaleelTheme {
+                SearchScreen(
+                    query = "",
+                    response = null,
+                    isSearching = false,
+                    onQueryChange = {},
+                    onInspectPhone = { _, _ -> },
+                    onNavigateToImport = {},
+                    onNavigate = {},
+                    mode = mode.value
+                )
+            }
+        }
+
+        fun assertSelectedTab(expectedTag: String) {
+            listOf("search_tab_name", "search_tab_phone").forEach { tag ->
+                val node = composeRule.onNodeWithTag(tag)
+                if (tag == expectedTag) node.assertIsSelected() else node.assertIsNotSelected()
+            }
+            composeRule.onAllNodesWithTag("search_tab_all").assertCountEquals(0)
+        }
+
+        composeRule.waitForIdle()
+        assertSelectedTab("search_tab_name")
+
+        mode.value = SearchScreenMode.PHONE
+        composeRule.waitForIdle()
+        assertSelectedTab("search_tab_phone")
+    }
+
+    @Test
+    fun phoneSearchDoesNotRenderAnInAppNumericKeypad() {
+        composeRule.setContent {
+            DaleelTheme {
+                SearchScreen(
+                    query = "",
+                    response = null,
+                    isSearching = false,
+                    onQueryChange = {},
+                    onInspectPhone = { _, _ -> },
+                    onNavigateToImport = {},
+                    onNavigate = {},
+                    mode = SearchScreenMode.PHONE
+                )
+            }
+        }
+
+        listOf(
+            "search_phone_key_0",
+            "search_phone_key_1",
+            "search_phone_key_5",
+            "search_phone_key_backspace",
+            "search_phone_key_plus"
+        ).forEach { tag ->
+            composeRule.onAllNodesWithTag(tag).assertCountEquals(0)
+        }
+    }
+
+    @Test
+    fun systemKeyboardStillWorksInPhoneMode() {
+        val query = mutableStateOf("")
+        composeRule.setContent {
+            DaleelTheme {
+                SearchScreen(
+                    query = query.value,
+                    response = null,
+                    isSearching = false,
+                    onQueryChange = { query.value = it },
+                    onInspectPhone = { _, _ -> },
+                    onNavigateToImport = {},
+                    onNavigate = {},
+                    mode = SearchScreenMode.PHONE
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("search_query_input").performTextInput("7712")
+        assertEquals("7712", query.value)
+    }
+
+    @Test
+    fun populatedPhoneResultsShareTheMainScrollAndRemainClickable() {
+        val inspected = mutableListOf<Pair<String, String>>()
+        val groups = (1..18).map { index ->
+            val digits = "7712345" + index.toString().padStart(2, '0')
+            val displayName = if (index == 18) "الاسم الأخير" else "اسم $index"
+            val entry = DirectoryEntryEntity(
+                sourceId = 1L,
+                rawName = displayName,
+                normalizedName = displayName,
+                condensedName = displayName.replace(" ", ""),
+                rawPhone = digits,
+                normalizedPhone = "+967$digits",
+                nationalDigits = digits,
+                countryCode = "YE",
+                isYemeni = true,
+                isInternational = false,
+                isValidPhone = true,
+                hasPhone = true,
+                phoneValidationReason = "",
+                sheetOrTableName = "Sheet1",
+                rowNumber = index,
+                sourceColumnName = "Phone",
+                recordFingerprint = "search-ui-$index"
+            )
+            val details = DirectoryEntryWithDetails(
+                entry = entry,
+                sourceFileName = "sample.xlsx",
+                sourceType = "XLSX",
+                categoryName = null,
+                categoryColorHex = null
+            )
+            GroupedPhoneResult(
+                normalizedPhone = "+967$digits",
+                displayPhone = digits,
+                countryCode = "YE",
+                primaryName = displayName,
+                namesByFrequency = listOf(
+                    NameFrequency(
+                        rawName = displayName,
+                        normalizedName = displayName,
+                        occurrenceCount = index,
+                        sourcesSummary = "sample.xlsx",
+                        categoryName = null
+                    )
+                ),
+                entries = listOf(details),
+                bestScore = 1.0
+            )
+        }
+        val response = SearchResponse(
+            query = "7712",
+            isPhoneQuery = true,
+            individualResults = emptyList(),
+            groupedByPhone = groups,
+            elapsedMillis = 4L
+        )
+
+        composeRule.setContent {
+            DaleelTheme {
+                SearchScreen(
+                    query = "7712",
+                    response = response,
+                    isSearching = false,
+                    onQueryChange = {},
+                    onInspectPhone = { phone, digits -> inspected += phone to digits },
+                    onNavigateToImport = null,
+                    onNavigate = {},
+                    mode = SearchScreenMode.PHONE
+                )
+            }
+        }
+
+        // Results are intentionally lazy: scroll the main list until its results section is composed.
+        composeRule.onNodeWithTag("search_screen").performScrollToKey("result_count_header")
+        composeRule.onNodeWithTag("search_results_list").assertExists()
+        composeRule.onNodeWithTag("search_screen").performScrollToKey("17:+967771234518")
+        composeRule.onNodeWithText("الاسم الأخير").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_quick_related_names").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf("+967771234518" to "771234518"), inspected)
+    }
+
+
+    @Test
+    fun duplicateExternalNameRowsDoNotCrashTheSearchResultsList() {
+        val duplicate = ExternalNameSearchResult(
+            name = "محمد علي",
+            phone = "771234567",
+            sourceName = "external.db"
+        )
+        val response = SearchResponse(
+            query = "محمد",
+            isPhoneQuery = false,
+            individualResults = emptyList(),
+            groupedByPhone = emptyList(),
+            elapsedMillis = 2L,
+            externalNameResults = listOf(duplicate, duplicate)
+        )
+
+        composeRule.setContent {
+            DaleelTheme {
+                SearchScreen(
+                    query = "محمد",
+                    response = response,
+                    isSearching = false,
+                    onQueryChange = {},
+                    onInspectPhone = { _, _ -> },
+                    onNavigateToImport = null,
+                    onNavigate = {},
+                    mode = SearchScreenMode.NAME
+                )
+            }
+        }
+
+        // The results are rendered by LazyColumn; bring the matching rows into
+        // composition before asserting that both duplicate records remain visible.
+        composeRule.onNodeWithTag("search_screen")
+            .performScrollToKey("name|0|external.db|771234567|محمد علي")
+        composeRule.onAllNodesWithText("محمد علي", substring = false).assertCountEquals(2)
+    }
+
+    @Test
+    fun advancedCarrierAndGroupingControlsAreCollapsedUntilRequested() {
+        composeRule.setContent {
+            DaleelTheme {
+                SearchScreen(query = "", response = null, isSearching = false,
+                    onQueryChange = {}, onInspectPhone = { _, _ -> }, onNavigateToImport = null,
+                    onNavigate = {}, mode = SearchScreenMode.PHONE)
+            }
+        }
+        composeRule.onNodeWithTag("search_query_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_options_toggle").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("search_filter_yemen_mobile").assertCountEquals(0)
+        composeRule.onNodeWithTag("search_options_toggle").performClick()
+        composeRule.onNodeWithTag("search_filter_yemen_mobile").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_grouped_chip").assertIsDisplayed()
+    }
 }

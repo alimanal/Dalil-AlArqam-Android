@@ -1,4 +1,6 @@
 package com.example.ui.components
+
+import com.example.ui.theme.DaleelShapes
 import androidx.compose.ui.text.input.ImeAction
 
 import androidx.compose.foundation.background
@@ -129,6 +131,7 @@ fun InstallationAccessScreen(
                         fontWeight = FontWeight.Bold
                     )
                     OutlinedTextField(
+                        shape = DaleelShapes.large,
                         value = password,
                         onValueChange = {
                             val normalized = InstallationCodeVerifier.normalizeDigits(it)
@@ -224,6 +227,7 @@ fun SessionLoginScreen(onLogin: (String) -> SessionPinLoginResult) {
             ) {
                 Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     OutlinedTextField(
+                        shape = DaleelShapes.large,
                         value = password,
                         onValueChange = {
                             val normalized = InstallationCodeVerifier.normalizeDigits(it)

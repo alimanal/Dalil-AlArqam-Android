@@ -99,4 +99,20 @@ class ManageDatabaseCompactEntriesUiTests {
         composeRule.onNodeWithText("صالح محمد").assertIsDisplayed()
         composeRule.onNodeWithText("المصدر: names.xlsx").assertIsDisplayed()
     }
+    @Test
+    fun manualAddActionIsPlacedInManagementHeaderAboveTheRecordsList() {
+        composeRule.setContent {
+            DaleelTheme {
+                ManageDatabaseScreen(initialTab = 0, allEntries = emptyList(), compactEntries = emptyList(),
+                    nameOnlyEntries = emptyList(), compactNameOnlyEntries = emptyList(), duplicates = emptyList(),
+                    phonesMultiNames = emptyList(), namesMultiPhones = emptyList(), categories = emptyList(),
+                    onAddManualEntry = { _, _, _ -> }, onEditEntry = { _, _, _, _ -> },
+                    onDeleteEntry = {}, onInspectPhone = { _, _ -> })
+            }
+        }
+        composeRule.onNodeWithTag("manage_database_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("add_manual_entry_fab").assertIsDisplayed()
+        composeRule.onNodeWithTag("add_manual_entry_fab").performClick()
+        composeRule.onNodeWithText("إضافة سجل جديد").assertIsDisplayed()
+    }
 }

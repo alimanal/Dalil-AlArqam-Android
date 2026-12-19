@@ -19,6 +19,7 @@ data class SmsColumnMapping(
     val directionColumn: Int? = null,
     val peerNameColumn: Int? = null,
     val ownerPhone: String? = null,
+    val ownerName: String? = null,
     val receivedTimestampColumn: Int? = null,
     val sentTimestampColumn: Int? = null,
     val ownerPhoneRequired: Boolean = false
@@ -67,8 +68,12 @@ object SmsImportPipeline {
         fun extractOnePhone(raw: String): String? =
             PhoneCellValueExtractor.extractDistinctValid(raw, "YE").singleOrNull()
         val ownerRaw = mapping.ownerPhone.orEmpty().trim()
+        val ownerLabel = mapping.ownerName.orEmpty().trim().ifBlank { "صاحب الهاتف غير محدد" }
+        val ownerPhone = PhoneNormalizer.normalize(ownerRaw, "YE")
+        val ownerHasVerifiedPhone = ownerPhone.isValid
+        val ownerEndpoint = if (ownerHasVerifiedPhone) ownerRaw else ownerLabel
         fun resolveEndpoint(raw: String): String {
-            if (isOwnerMarker(raw)) return ownerRaw
+            if (isOwnerMarker(raw)) return ownerEndpoint
             return extractOnePhone(raw) ?: raw.trim()
         }
         fun directionKind(raw: String): String? {
@@ -83,21 +88,26 @@ object SmsImportPipeline {
 
         val sender: String
         val receiver: String
+        var unknownOwnerIsSender = false
+        var unknownOwnerIsReceiver = false
+        var peerIsSenderForUnknownOwner: Boolean? = null
         if (mapping.peerPhoneColumn != null && mapping.directionColumn != null) {
             val peerCell = cell(mapping.peerPhoneColumn)
-            // Keep non-phone sender labels temporarily: the shared filter will reject them
-            // as non-personal endpoints without inventing a numeric identity.
-            val peerRaw = extractOnePhone(peerCell) ?: peerCell
-            val owner = PhoneNormalizer.normalize(ownerRaw, "YE")
-            if (!owner.isValid) {
-                return SmsRowImportResult(
-                    null, false, false, "INVALID_HANDSET_PHONE",
-                    "رقم صاحب الهاتف غير صالح. أدرج رمز الدولة للأرقام الدولية."
-                )
-            }
+            val peerRaw = extractOnePhone(peerCell)
+                ?: return SmsRowImportResult(null, false, false, "INVALID_PEER_PHONE", "رقم جهة الاتصال في عمود Phone غير صالح.")
             when (directionKind(cell(mapping.directionColumn))) {
-                "IN" -> { sender = peerRaw; receiver = ownerRaw }
-                "OUT" -> { sender = ownerRaw; receiver = peerRaw }
+                "IN" -> {
+                    sender = peerRaw
+                    receiver = ownerEndpoint
+                    unknownOwnerIsReceiver = !ownerHasVerifiedPhone
+                    peerIsSenderForUnknownOwner = true
+                }
+                "OUT" -> {
+                    sender = ownerEndpoint
+                    receiver = peerRaw
+                    unknownOwnerIsSender = !ownerHasVerifiedPhone
+                    peerIsSenderForUnknownOwner = false
+                }
                 else -> return SmsRowImportResult(null, false, false, "UNKNOWN_MESSAGE_DIRECTION", "قيمة اتجاه الرسالة غير معروفة؛ لم يتم تخمين اتجاهها.")
             }
         } else {
@@ -106,14 +116,11 @@ object SmsImportPipeline {
             // Preserve service IDs until the filter has had a chance to exclude carrier messages.
             var resolvedSender = resolveEndpoint(senderCell)
             var resolvedReceiver = resolveEndpoint(receiverCell)
-            val owner = PhoneNormalizer.normalize(ownerRaw, "YE")
             val direction = mapping.directionColumn?.let { directionKind(cell(it)) }
-            if (owner.isValid) {
-                // Incoming records omit the handset from the receiver column; outgoing
-                // records omit it from the sender column.
+            if (ownerHasVerifiedPhone) {
+                // When owner number is known, retain the existing endpoint resolution rules.
                 val senderMissing = senderCell.isBlank() || isOwnerMarker(senderCell)
                 val receiverMissing = receiverCell.isBlank() || isOwnerMarker(receiverCell)
-                // A single omitted endpoint identifies the handset side more reliably than a stale direction field.
                 when {
                     senderMissing && !receiverMissing -> resolvedSender = ownerRaw
                     receiverMissing && !senderMissing -> resolvedReceiver = ownerRaw
@@ -122,24 +129,59 @@ object SmsImportPipeline {
                         if (resolvedSender.isBlank() && direction == "OUT") resolvedSender = ownerRaw
                     }
                 }
+            } else {
+                // Only a missing endpoint can safely be attributed to the owner by name.
+                val senderMissing = senderCell.isBlank() || isOwnerMarker(senderCell)
+                val receiverMissing = receiverCell.isBlank() || isOwnerMarker(receiverCell)
+                when {
+                    senderMissing && !receiverMissing && direction == "OUT" -> {
+                        resolvedSender = ownerLabel
+                        unknownOwnerIsSender = true
+                        peerIsSenderForUnknownOwner = false
+                    }
+                    receiverMissing && !senderMissing && direction == "IN" -> {
+                        resolvedReceiver = ownerLabel
+                        unknownOwnerIsReceiver = true
+                        peerIsSenderForUnknownOwner = true
+                    }
+                    else -> Unit
+                }
             }
             sender = resolvedSender
             receiver = resolvedReceiver
         }
         if (sender.isBlank() || receiver.isBlank()) return SmsRowImportResult(null, false, false, null, "رقم المرسل أو المستقبل فارغ.")
-        val decision = SmsImportFilter.classify(SmsImportFilter.Message(sender, receiver, body), filterSettings)
-        if (!decision.shouldImport) return SmsRowImportResult(null, true, false, decision.reason.name)
         val senderPhone = PhoneNormalizer.normalize(sender, "YE")
         val receiverPhone = PhoneNormalizer.normalize(receiver, "YE")
-        if (!senderPhone.isValid || !receiverPhone.isValid) {
+        val hasUnknownOwnerEndpoint = unknownOwnerIsSender || unknownOwnerIsReceiver
+        val decision = if (hasUnknownOwnerEndpoint && peerIsSenderForUnknownOwner != null) {
+            val peerRaw = if (peerIsSenderForUnknownOwner == true) sender else receiver
+            SmsImportFilter.classifyWithUnknownOwner(
+                peerPhone = peerRaw,
+                body = body,
+                peerIsSender = peerIsSenderForUnknownOwner == true,
+                settings = filterSettings
+            )
+        } else {
+            SmsImportFilter.classify(SmsImportFilter.Message(sender, receiver, body), filterSettings)
+        }
+        if (!decision.shouldImport) {
+            return SmsRowImportResult(
+                null, true, decision.decision == SmsImportFilter.Decision.REVIEW,
+                decision.reason.name, decision.explanation
+            )
+        }
+        if ((!senderPhone.isValid && !unknownOwnerIsSender) ||
+            (!receiverPhone.isValid && !unknownOwnerIsReceiver)
+        ) {
             return SmsRowImportResult(
                 null, false, decision.decision == SmsImportFilter.Decision.REVIEW,
                 decision.reason.name,
-                "تعذر التحقق من رقم المرسل أو المستقبل. للأرقام الدولية أدرج رمز الدولة مثل +966 أو +971."
+                "تعذر التحقق من رقم جهة الاتصال. راجع عمود Phone وتأكد من رقم الدولة."
             )
         }
 
-        val internationalCountries = listOf(senderPhone, receiverPhone)
+        val internationalCountries = listOfNotNull(senderPhone.takeIf { it.isValid }, receiverPhone.takeIf { it.isValid })
             .filter { it.isInternational }
             .map { it.countryName }
             .filter(String::isNotBlank)
@@ -188,13 +230,14 @@ object SmsImportPipeline {
                 rowNumber = row.rowNumber,
                 senderRaw = sender,
                 receiverRaw = receiver,
-                senderNormalized = senderPhone.normalizedPhone,
-                receiverNormalized = receiverPhone.normalizedPhone,
+                senderNormalized = senderPhone.normalizedPhone.takeIf { senderPhone.isValid }.orEmpty(),
+                receiverNormalized = receiverPhone.normalizedPhone.takeIf { receiverPhone.isValid }.orEmpty(),
                 body = body,
                 timestampMs = timestamp,
                 importDecision = decision.decision.name,
                 decisionReason = storedDecisionReason,
-                importedAt = importedAt
+                importedAt = importedAt,
+                peerNameRaw = mapping.peerNameColumn?.let(::cell).orEmpty()
             ),
             excluded = false,
             needsReview = decision.decision == SmsImportFilter.Decision.REVIEW || timestampNeedsReview,

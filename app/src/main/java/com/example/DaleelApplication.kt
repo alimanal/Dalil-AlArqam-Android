@@ -2,6 +2,7 @@ package com.example
 
 import android.app.Application
 import android.content.Context
+import android.util.Log
 import androidx.work.Configuration
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import com.example.data.db.DatabaseManager
@@ -19,6 +20,10 @@ import com.example.security.UserAccountManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 class AppContainer(
     context: Context,
@@ -67,9 +72,16 @@ class AppContainer(
     }
 
     val backupEngine: BackupEngine by lazy {
-        BackupEngine(databaseManager.getDatabase(), userAccounts, context.applicationContext.filesDir)
+        BackupEngine(
+            database = databaseManager.getDatabase(),
+            userAccounts = userAccounts,
+            filesDir = context.applicationContext.filesDir,
+            deviceKeyProvider = securityManager::getOrCreateDatabaseKey
+        )
     }
 }
+
+data class DatabaseStartupState(val isChecking: Boolean = true, val errorMessage: String? = null)
 
 class DaleelApplication : Application(), Configuration.Provider {
     // WorkManager's automatic Startup initializer is intentionally absent in the merged
@@ -86,8 +98,43 @@ class DaleelApplication : Application(), Configuration.Provider {
     // A call lookup must outlive a short-lived CallScreeningService binding.
     val applicationScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    private val _databaseStartupState = MutableStateFlow(DatabaseStartupState())
+    val databaseStartupState: StateFlow<DatabaseStartupState> = _databaseStartupState.asStateFlow()
+    @Volatile private var startupCheckStarted = false
+
     override fun onCreate() {
         super.onCreate()
+        // Keep Application startup lightweight. Room/SQLCipher open and migrations run on IO
+        // only after MainActivity can display a loading or recovery state.
         container = AppContainer(this)
+    }
+
+    @Synchronized
+    fun startDatabaseStartupCheck() {
+        if (startupCheckStarted) return
+        startupCheckStarted = true
+        runDatabaseStartupCheck(retry = false)
+    }
+
+    fun retryDatabaseStartup() {
+        startupCheckStarted = true
+        _databaseStartupState.value = DatabaseStartupState(isChecking = true)
+        runDatabaseStartupCheck(retry = true)
+    }
+
+    private fun runDatabaseStartupCheck(retry: Boolean) {
+        applicationScope.launch {
+            val failure = runCatching {
+                if (retry) container.databaseManager.closeDatabase()
+                container.databaseManager.getDatabase().openHelper.writableDatabase
+            }.exceptionOrNull()
+            if (failure != null) {
+                Log.e("DaleelApplication", "Database startup failed; original user data was preserved", failure)
+            }
+            _databaseStartupState.value = DatabaseStartupState(
+                isChecking = false,
+                errorMessage = failure?.localizedMessage ?: failure?.javaClass?.simpleName
+            )
+        }
     }
 }

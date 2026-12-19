@@ -1,17 +1,13 @@
 package com.example.ui.theme
 
-import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 
@@ -22,55 +18,65 @@ enum class ThemeMode {
 }
 
 private val LightColorScheme = lightColorScheme(
-    primary = DaleelPrimaryLight,
-    onPrimary = DaleelOnPrimaryLight,
-    primaryContainer = DaleelPrimaryContainerLight,
-    onPrimaryContainer = DaleelOnPrimaryContainerLight,
-    secondary = DaleelSecondaryLight,
-    onSecondary = DaleelOnSecondaryLight,
-    secondaryContainer = DaleelSecondaryContainerLight,
-    onSecondaryContainer = DaleelOnSecondaryContainerLight,
-    tertiary = DaleelTertiaryLight,
-    onTertiary = DaleelOnTertiaryLight,
-    tertiaryContainer = DaleelTertiaryContainerLight,
-    onTertiaryContainer = DaleelOnTertiaryContainerLight,
-    error = DaleelErrorLight,
-    onError = DaleelOnErrorLight,
-    errorContainer = DaleelErrorContainerLight,
-    onErrorContainer = DaleelOnErrorContainerLight,
-    background = DaleelBackgroundLight,
-    onBackground = DaleelOnBackgroundLight,
-    surface = DaleelSurfaceLight,
-    onSurface = DaleelOnSurfaceLight,
-    surfaceVariant = DaleelSurfaceVariantLight,
-    onSurfaceVariant = DaleelOnSurfaceVariantLight,
-    outline = DaleelOutlineLight
+    primary = DaleelV2PrimaryLight,
+    onPrimary = DaleelV2OnPrimaryLight,
+    primaryContainer = DaleelV2PrimaryContainerLight,
+    onPrimaryContainer = DaleelV2OnPrimaryContainerLight,
+    secondary = DaleelV2AccentLight,
+    onSecondary = DaleelV2OnAccentLight,
+    secondaryContainer = DaleelV2AccentContainerLight,
+    onSecondaryContainer = DaleelV2OnAccentContainerLight,
+    tertiary = DaleelV2TertiaryLight,
+    onTertiary = DaleelV2OnTertiaryLight,
+    tertiaryContainer = DaleelV2TertiaryContainerLight,
+    onTertiaryContainer = DaleelV2OnTertiaryContainerLight,
+    error = DaleelV2ErrorLight,
+    onError = DaleelV2OnErrorLight,
+    errorContainer = DaleelV2ErrorContainerLight,
+    onErrorContainer = DaleelV2OnErrorContainerLight,
+    background = DaleelV2BackgroundLight,
+    onBackground = DaleelV2TextPrimaryLight,
+    surface = DaleelV2SurfaceLight,
+    surfaceContainerLowest = DaleelV2SurfaceContainerLowestLight,
+    surfaceContainerLow = DaleelV2SurfaceContainerLowLight,
+    surfaceContainer = DaleelV2SurfaceContainerLight,
+    surfaceContainerHigh = DaleelV2SurfaceContainerHighLight,
+    surfaceContainerHighest = DaleelV2SurfaceContainerHighestLight,
+    onSurface = DaleelV2TextPrimaryLight,
+    surfaceVariant = DaleelV2SurfaceVariantLight,
+    onSurfaceVariant = DaleelV2TextSecondaryLight,
+    outline = DaleelV2OutlineLight
 )
 
 private val DarkColorScheme = darkColorScheme(
-    primary = DaleelPrimaryDark,
-    onPrimary = DaleelOnPrimaryDark,
-    primaryContainer = DaleelPrimaryContainerDark,
-    onPrimaryContainer = DaleelOnPrimaryContainerDark,
-    secondary = DaleelSecondaryDark,
-    onSecondary = DaleelOnSecondaryDark,
-    secondaryContainer = DaleelSecondaryContainerDark,
-    onSecondaryContainer = DaleelOnSecondaryContainerDark,
-    tertiary = DaleelTertiaryDark,
-    onTertiary = DaleelOnTertiaryDark,
-    tertiaryContainer = DaleelTertiaryContainerDark,
-    onTertiaryContainer = DaleelOnTertiaryContainerDark,
-    error = DaleelErrorDark,
-    onError = DaleelOnErrorDark,
-    errorContainer = DaleelErrorContainerDark,
-    onErrorContainer = DaleelOnErrorContainerDark,
-    background = DaleelBackgroundDark,
-    onBackground = DaleelOnBackgroundDark,
-    surface = DaleelSurfaceDark,
-    onSurface = DaleelOnSurfaceDark,
-    surfaceVariant = DaleelSurfaceVariantDark,
-    onSurfaceVariant = DaleelOnSurfaceVariantDark,
-    outline = DaleelOutlineDark
+    primary = DaleelV2PrimaryDark,
+    onPrimary = DaleelV2OnPrimaryDark,
+    primaryContainer = DaleelV2PrimaryContainerDark,
+    onPrimaryContainer = DaleelV2OnPrimaryContainerDark,
+    secondary = DaleelV2AccentDark,
+    onSecondary = DaleelV2OnAccentDark,
+    secondaryContainer = DaleelV2AccentContainerDark,
+    onSecondaryContainer = DaleelV2OnAccentContainerDark,
+    tertiary = DaleelV2TertiaryDark,
+    onTertiary = DaleelV2OnTertiaryDark,
+    tertiaryContainer = DaleelV2TertiaryContainerDark,
+    onTertiaryContainer = DaleelV2OnTertiaryContainerDark,
+    error = DaleelV2ErrorDark,
+    onError = DaleelV2OnErrorDark,
+    errorContainer = DaleelV2ErrorContainerDark,
+    onErrorContainer = DaleelV2OnErrorContainerDark,
+    background = DaleelV2BackgroundDark,
+    onBackground = DaleelV2TextPrimaryDark,
+    surface = DaleelV2SurfaceDark,
+    surfaceContainerLowest = DaleelV2SurfaceContainerLowestDark,
+    surfaceContainerLow = DaleelV2SurfaceContainerLowDark,
+    surfaceContainer = DaleelV2SurfaceContainerDark,
+    surfaceContainerHigh = DaleelV2SurfaceContainerHighDark,
+    surfaceContainerHighest = DaleelV2SurfaceContainerHighestDark,
+    onSurface = DaleelV2TextPrimaryDark,
+    surfaceVariant = DaleelV2SurfaceVariantDark,
+    onSurfaceVariant = DaleelV2TextSecondaryDark,
+    outline = DaleelV2OutlineDark
 )
 
 val DaleelShapes = Shapes(
@@ -84,7 +90,6 @@ val DaleelShapes = Shapes(
 @Composable
 fun DaleelTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
-    dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val isDark = when (themeMode) {
@@ -93,14 +98,9 @@ fun DaleelTheme(
         ThemeMode.DARK -> true
     }
 
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
-            if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-        isDark -> DarkColorScheme
-        else -> LightColorScheme
-    }
+    // Keep the product identity stable across devices; system wallpaper colors
+    // must never replace Daleel's curated light/dark palettes.
+    val colorScheme = if (isDark) DarkColorScheme else LightColorScheme
 
     // The app is Arabic-first: use native RTL layout direction throughout Compose.
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {

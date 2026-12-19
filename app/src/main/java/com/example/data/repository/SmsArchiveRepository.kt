@@ -10,6 +10,7 @@ import com.example.data.db.entity.SmsArchiveFileEntity
 import com.example.data.db.entity.SmsMessageEntity
 import com.example.data.db.dao.InternalDirectoryDao
 import com.example.domain.normalization.PhoneNormalizer
+import com.example.domain.sms.SmsArchiveFilenameParser
 import kotlinx.coroutines.flow.Flow
 
 class SmsArchiveRepository(
@@ -20,7 +21,7 @@ class SmsArchiveRepository(
 
     fun observeFiles(archiveId: Long) = smsDao.observeFiles(archiveId)
 
-    suspend fun createArchive(name: String, folderUri: String? = null): Long {
+    suspend fun createArchive(name: String, folderUri: String? = null, collectionName: String? = null): Long {
         val cleanName = name.trim()
         require(cleanName.isNotEmpty()) { "اسم الأرشيف مطلوب." }
         if (!folderUri.isNullOrBlank()) {
@@ -31,6 +32,7 @@ class SmsArchiveRepository(
             SmsArchiveEntity(
                 name = cleanName,
                 folderUri = folderUri,
+                collectionName = collectionName?.trim()?.takeIf(String::isNotBlank),
                 createdAt = now,
                 updatedAt = now
             )
@@ -38,6 +40,65 @@ class SmsArchiveRepository(
     }
 
     suspend fun getArchive(archiveId: Long): SmsArchiveEntity? = smsDao.getArchive(archiveId)
+
+    /**
+     * Reuses an archive by verified phone, or by exact owner name when no phone is
+     * available. A filename-only dump gets its own archive so unknown handsets are
+     * never silently merged.
+     */
+    suspend fun getOrCreateArchiveForCollection(
+        collectionName: String,
+        ownerName: String?,
+        ownerPhone: String?,
+        fallbackDisplayName: String
+    ): Long {
+        val cleanCollection = collectionName.trim()
+        require(cleanCollection.isNotEmpty()) { "اسم مسار الأرشفة مطلوب." }
+
+        val suppliedPhone = ownerPhone?.trim().orEmpty()
+        val normalized = suppliedPhone.takeIf(String::isNotBlank)?.let { PhoneNormalizer.normalize(it, "YE") }
+        require(normalized == null || normalized.isValid) {
+            "رقم الهاتف المدخل غير صالح؛ صححه أو اتركه فارغاً للربط بالاسم فقط."
+        }
+        val cleanPhone = normalized?.normalizedPhone?.takeIf(String::isNotBlank)
+        val cleanName = ownerName?.trim()?.takeIf(String::isNotBlank)
+
+        val cleanFallbackName = fallbackDisplayName.trim().ifBlank { "تفريغ رسائل SMS" }
+        val existing = when {
+            cleanPhone != null -> smsDao.findArchiveByCollectionAndOwnerPhone(cleanCollection, cleanPhone)
+            cleanName != null -> smsDao.findArchiveByCollectionAndOwnerName(cleanCollection, cleanName)
+            // An automatic filename is not a handset identity; never merge unknown phones by title.
+            else -> null
+        }
+        if (existing != null) {
+            if ((existing.ownerName.isNullOrBlank() && cleanName != null) ||
+                (existing.ownerPhone.isNullOrBlank() && cleanPhone != null)
+            ) {
+                smsDao.updateArchiveOwnerIdentity(
+                    existing.id,
+                    cleanName ?: existing.ownerName,
+                    cleanPhone ?: existing.ownerPhone,
+                    System.currentTimeMillis()
+                )
+            }
+            return existing.id
+        }
+
+        val now = System.currentTimeMillis()
+        val displayName = SmsArchiveFilenameParser.archiveDisplayName(cleanName, cleanPhone)
+            .takeUnless { cleanName == null && cleanPhone == null }
+            ?: cleanFallbackName
+        return smsDao.insertArchive(
+            SmsArchiveEntity(
+                name = displayName,
+                ownerName = cleanName,
+                ownerPhone = cleanPhone,
+                createdAt = now,
+                updatedAt = now,
+                collectionName = cleanCollection
+            )
+        )
+    }
 
     suspend fun updateArchiveOwnerIdentity(archiveId: Long, ownerName: String?, ownerPhone: String?) {
         require(smsDao.getArchive(archiveId) != null) { "الأرشيف المحدد غير موجود." }
@@ -108,10 +169,11 @@ class SmsArchiveRepository(
         return smsDao.findConversations(archiveId, normalized.normalizedPhone)
     }
 
+    /** Finds messages where the supplied phone is either sender or receiver; archive-owner names are not searchable here. */
     suspend fun findAssociationsAcrossArchives(rawPhone: String): List<SmsArchiveAssociation> {
         val normalized = PhoneNormalizer.normalize(rawPhone, "YE")
         require(normalized.isValid && normalized.normalizedPhone.isNotBlank()) {
-            "رقم الهاتف غير صالح أو غير مكتمل."
+            "أدخل رقم هاتف صالحاً للبحث في أطراف رسائل SMS."
         }
         return smsDao.findAssociationsAcrossArchives(normalized.normalizedPhone)
     }
@@ -120,15 +182,16 @@ class SmsArchiveRepository(
         archiveId: Long,
         sourceFileId: Long,
         rawLookupPhone: String,
-        rawPeerPhone: String,
         limit: Int = 500,
         offset: Int = 0
     ): List<SmsMessageEntity> {
-        val lookup = PhoneNormalizer.normalize(rawLookupPhone, "YE")
-        val peer = PhoneNormalizer.normalize(rawPeerPhone, "YE")
-        require(lookup.isValid && peer.isValid) { "تعذر التحقق من رقمي المحادثة." }
+        val normalizedLookup = PhoneNormalizer.normalize(rawLookupPhone, "YE")
+        require(normalizedLookup.isValid && normalizedLookup.normalizedPhone.isNotBlank()) {
+            "رقم الهاتف محل البحث غير صالح."
+        }
+        val lookupPhone = normalizedLookup.normalizedPhone
         return smsDao.getAssociationConversationMessages(
-            archiveId, sourceFileId, lookup.normalizedPhone, peer.normalizedPhone,
+            archiveId, sourceFileId, lookupPhone,
             limit.coerceIn(1, 1000), offset.coerceAtLeast(0)
         )
     }
@@ -163,11 +226,15 @@ class SmsArchiveRepository(
         senderPhone: String,
         receiverPhone: String,
         limit: Int = 1000,
-        offset: Int = 0
+        offset: Int = 0,
+        startTimestampMs: Long? = null,
+        endTimestampMs: Long? = null
     ): List<SmsMessageEntity> = smsDao.getMessagePairConversationMessages(
         archiveId = archiveId,
         senderPhone = senderPhone,
         receiverPhone = receiverPhone,
+        startTimestampMs = startTimestampMs,
+        endTimestampMs = endTimestampMs,
         limit = limit.coerceIn(1, 1000),
         offset = offset.coerceAtLeast(0)
     )

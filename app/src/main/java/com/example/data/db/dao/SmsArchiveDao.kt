@@ -18,7 +18,8 @@ data class SmsArchiveOverview(
     val ownerName: String?,
     val ownerPhone: String?,
     val fileCount: Int,
-    val messageCount: Long
+    val messageCount: Long,
+    val collectionName: String? = null
 )
 
 data class SmsConversationSummary(
@@ -38,7 +39,9 @@ data class SmsArchiveAssociation(
     val lastTimestamp: Long,
     val messageCount: Long,
     val lastMessageBody: String,
-    val peerName: String?
+    val peerName: String?,
+    val ownerName: String? = null,
+    val ownerPhone: String? = null
 )
 
 data class SmsMessageSearchHit(
@@ -60,7 +63,7 @@ data class SmsMessageSearchHit(
 interface SmsArchiveDao {
 
     @Query("""
-        SELECT a.id, a.name, a.folderUri, a.createdAt, a.updatedAt, a.ownerName, a.ownerPhone,
+        SELECT a.id, a.name, a.folderUri, a.createdAt, a.updatedAt, a.ownerName, a.ownerPhone, a.collectionName,
                (SELECT COUNT(*) FROM sms_archive_files f WHERE f.archiveId = a.id) AS fileCount,
                (SELECT COUNT(*) FROM sms_messages m WHERE m.archiveId = a.id) AS messageCount
         FROM sms_archives a
@@ -73,6 +76,12 @@ interface SmsArchiveDao {
 
     @Query("SELECT * FROM sms_archives WHERE folderUri = :folderUri LIMIT 1")
     suspend fun findArchiveByFolderUri(folderUri: String): SmsArchiveEntity?
+
+    @Query("SELECT * FROM sms_archives WHERE collectionName = :collectionName AND ownerPhone = :ownerPhone ORDER BY updatedAt DESC, id DESC LIMIT 1")
+    suspend fun findArchiveByCollectionAndOwnerPhone(collectionName: String, ownerPhone: String): SmsArchiveEntity?
+
+    @Query("SELECT * FROM sms_archives WHERE collectionName = :collectionName AND ownerPhone IS NULL AND ownerName = :ownerName ORDER BY updatedAt DESC, id DESC LIMIT 1")
+    suspend fun findArchiveByCollectionAndOwnerName(collectionName: String, ownerName: String): SmsArchiveEntity?
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertArchive(archive: SmsArchiveEntity): Long
@@ -164,12 +173,53 @@ interface SmsArchiveDao {
 
     @Query("""
         WITH matching AS (
-            SELECT archiveId, sourceFileId,
-                   CASE WHEN senderNormalized = :lookupPhone
-                        THEN receiverNormalized ELSE senderNormalized END AS peerPhone,
-                   timestampMs, body, peerNameRaw, id
+            SELECT archiveId, sourceFileId, timestampMs, body, id
             FROM sms_messages
             WHERE senderNormalized = :lookupPhone OR receiverNormalized = :lookupPhone
+        )
+        SELECT m.archiveId AS archiveId,
+               a.name AS archiveName,
+               m.sourceFileId AS sourceFileId,
+               f.fileName AS sourceFileName,
+               :lookupPhone AS peerPhone,
+               MAX(m.timestampMs) AS lastTimestamp,
+               COUNT(*) AS messageCount,
+               (SELECT latest.body FROM matching latest
+                WHERE latest.archiveId = m.archiveId
+                  AND latest.sourceFileId = m.sourceFileId
+                ORDER BY latest.timestampMs DESC, latest.id DESC LIMIT 1) AS lastMessageBody,
+               NULL AS peerName,
+               a.ownerName AS ownerName,
+               a.ownerPhone AS ownerPhone
+        FROM matching m
+        INNER JOIN sms_archives a ON a.id = m.archiveId
+        INNER JOIN sms_archive_files f ON f.id = m.sourceFileId
+        GROUP BY m.archiveId, m.sourceFileId
+        ORDER BY lastTimestamp DESC, a.name, f.fileName
+    """)
+    suspend fun findAssociationsAcrossArchives(lookupPhone: String): List<SmsArchiveAssociation>
+
+    /**
+     * Name-only handset exports retain a blank normalized owner endpoint. Search those
+     * archives by their stored owner name and return the verified contact endpoint.
+     */
+    @Query("""
+        WITH matching AS (
+            SELECT m.archiveId, m.sourceFileId,
+                   CASE
+                       WHEN m.senderNormalized IS NULL OR m.senderNormalized = '' THEN m.receiverNormalized
+                       ELSE m.senderNormalized
+                   END AS peerPhone,
+                   m.timestampMs, m.body, m.peerNameRaw, m.id
+            FROM sms_messages m
+            INNER JOIN sms_archives a ON a.id = m.archiveId
+            WHERE a.ownerPhone IS NULL
+              AND TRIM(COALESCE(NULLIF(a.ownerName, ''), a.name, '')) = TRIM(:ownerName) COLLATE NOCASE
+              AND (
+                  ((m.senderNormalized IS NULL OR m.senderNormalized = '') AND m.receiverNormalized IS NOT NULL AND m.receiverNormalized != '')
+                  OR
+                  ((m.receiverNormalized IS NULL OR m.receiverNormalized = '') AND m.senderNormalized IS NOT NULL AND m.senderNormalized != '')
+              )
         )
         SELECT m.archiveId AS archiveId,
                a.name AS archiveName,
@@ -188,7 +238,9 @@ interface SmsArchiveDao {
                   AND latest.sourceFileId = m.sourceFileId
                   AND latest.peerPhone = m.peerPhone
                   AND latest.peerNameRaw IS NOT NULL AND latest.peerNameRaw != ''
-                ORDER BY latest.timestampMs DESC, latest.id DESC LIMIT 1) AS peerName
+                ORDER BY latest.timestampMs DESC, latest.id DESC LIMIT 1) AS peerName,
+               COALESCE(NULLIF(a.ownerName, ''), a.name, '') AS ownerName,
+               a.ownerPhone AS ownerPhone
         FROM matching m
         INNER JOIN sms_archives a ON a.id = m.archiveId
         INNER JOIN sms_archive_files f ON f.id = m.sourceFileId
@@ -196,20 +248,17 @@ interface SmsArchiveDao {
         GROUP BY m.archiveId, m.sourceFileId, m.peerPhone
         ORDER BY lastTimestamp DESC, a.name, f.fileName
     """)
-    suspend fun findAssociationsAcrossArchives(lookupPhone: String): List<SmsArchiveAssociation>
+    suspend fun findNameOnlyAssociationsAcrossArchives(ownerName: String): List<SmsArchiveAssociation>
 
     @Query("""
         SELECT * FROM sms_messages
         WHERE archiveId = :archiveId AND sourceFileId = :sourceFileId
-          AND (
-              (senderNormalized = :lookupPhone AND receiverNormalized = :peerPhone)
-              OR (senderNormalized = :peerPhone AND receiverNormalized = :lookupPhone)
-          )
+          AND (senderNormalized = :lookupPhone OR receiverNormalized = :lookupPhone)
         ORDER BY timestampMs ASC, id ASC
         LIMIT :limit OFFSET :offset
     """)
     suspend fun getAssociationConversationMessages(
-        archiveId: Long, sourceFileId: Long, lookupPhone: String, peerPhone: String,
+        archiveId: Long, sourceFileId: Long, lookupPhone: String,
         limit: Int = 500, offset: Int = 0
     ): List<SmsMessageEntity>
 
@@ -255,11 +304,19 @@ interface SmsArchiveDao {
             (senderNormalized = :senderPhone AND receiverNormalized = :receiverPhone)
             OR (senderNormalized = :receiverPhone AND receiverNormalized = :senderPhone)
         )
+          AND (:startTimestampMs IS NULL OR timestampMs >= :startTimestampMs)
+          AND (:endTimestampMs IS NULL OR timestampMs <= :endTimestampMs)
         ORDER BY timestampMs ASC, id ASC
         LIMIT :limit OFFSET :offset
     """)
     suspend fun getMessagePairConversationMessages(
-        archiveId: Long, senderPhone: String, receiverPhone: String, limit: Int, offset: Int
+        archiveId: Long,
+        senderPhone: String,
+        receiverPhone: String,
+        startTimestampMs: Long?,
+        endTimestampMs: Long?,
+        limit: Int,
+        offset: Int
     ): List<SmsMessageEntity>
 
     // Backup APIs intentionally expose bounded pages and preserve exact row identities.

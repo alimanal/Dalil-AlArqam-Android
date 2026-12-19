@@ -1,4 +1,14 @@
 package com.example.ui.components
+
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.input.ImeAction
 
 import android.content.ClipData
@@ -8,6 +18,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -34,8 +45,8 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -48,6 +59,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -59,11 +71,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -77,7 +93,9 @@ import com.example.data.db.model.DirectoryEntryWithDetails
 import com.example.data.db.model.NameFrequency
 import com.example.security.PinVerificationResult
 import com.example.security.SecurityManager
+import dev.chrisbanes.haze.HazeState
 import com.example.ui.theme.DaleelElevation
+import com.example.ui.theme.DaleelShapes
 import com.example.ui.theme.DaleelSpacing
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -95,6 +113,11 @@ object ArabicFormatters {
         }
     }
 
+    fun formatMetricCount(value: String): String {
+        if (value.length <= 6 || !value.all { it.isDigit() }) return value
+        return value.reversed().chunked(3).joinToString(" ").reversed()
+    }
+
     fun formatTimestamp(epochMs: Long?): String {
         if (epochMs == null || epochMs <= 0L) return "لا توجد عمليات استيراد بعد"
         val fmt = SimpleDateFormat("yyyy/MM/dd - hh:mm a", Locale("ar"))
@@ -108,6 +131,7 @@ fun FirstRunSecuritySetupScreen(
     onCompleted: () -> Unit
 ) {
     val context = LocalContext.current
+    val hapticFeedback = LocalHapticFeedback.current
     var pin by remember { mutableStateOf("") }
     var confirmPin by remember { mutableStateOf("") }
     var showPin by remember { mutableStateOf(false) }
@@ -169,17 +193,20 @@ fun FirstRunSecuritySetupScreen(
 
                 if (generatedRecoveryKey == null) {
                     Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                    ) {
+        shape = DaleelShapes.large,
+        border = DaleelCardBorder(),
+        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                         Column(
                             modifier = Modifier.padding(18.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             OutlinedTextField(
+                                shape = DaleelShapes.large,
                                 value = pin,
                                 onValueChange = { if (it.all(Char::isDigit)) pin = it },
                                 label = { Text("رمز المالك (4 أرقام)") },
+                                isError = errorMsg != null && pin.length < SecurityManager.MIN_PIN_LENGTH,
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
                                 visualTransformation = if (showPin) VisualTransformation.None else PasswordVisualTransformation(),
@@ -198,9 +225,11 @@ fun FirstRunSecuritySetupScreen(
                             )
 
                             OutlinedTextField(
+                                shape = DaleelShapes.large,
                                 value = confirmPin,
                                 onValueChange = { if (it.all(Char::isDigit)) confirmPin = it },
                                 label = { Text("تأكيد رمز المالك") },
+                                isError = errorMsg != null && pin != confirmPin,
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
                                 visualTransformation = if (showPin) VisualTransformation.None else PasswordVisualTransformation(),
@@ -221,10 +250,14 @@ fun FirstRunSecuritySetupScreen(
                             Button(
                                 onClick = {
                                     when {
-                                        pin.length < SecurityManager.MIN_PIN_LENGTH ->
+                                        pin.length < SecurityManager.MIN_PIN_LENGTH -> {
+                                            hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                                             errorMsg = "يجب أن لا يقل رمز المالك عن ${SecurityManager.MIN_PIN_LENGTH} أرقام"
-                                        pin != confirmPin ->
+                                        }
+                                        pin != confirmPin -> {
+                                            hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                                             errorMsg = "الرمزان غير متطابقين"
+                                        }
                                         else -> {
                                             errorMsg = null
                                             generatedRecoveryKey = onSetupPin(pin)
@@ -242,11 +275,12 @@ fun FirstRunSecuritySetupScreen(
                 } else {
                     val recKey = generatedRecoveryKey!!
                     Card(
-                        modifier = Modifier.fillMaxWidth(),
+        shape = DaleelShapes.large,
+        border = DaleelCardBorder(),
+        modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.errorContainer
-                        )
-                    ) {
+                        )) {
                         Column(
                             modifier = Modifier.padding(18.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -344,6 +378,7 @@ fun ManualLockScreen(
     var showRecoveryReset by remember { mutableStateOf(false) }
     var recKey by remember { mutableStateOf("") }
     var newPin by remember { mutableStateOf("") }
+    val hapticFeedback = LocalHapticFeedback.current
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -382,9 +417,11 @@ fun ManualLockScreen(
 
                 if (!showRecoveryReset) {
                     OutlinedTextField(
+                        shape = DaleelShapes.large,
                         value = pin,
                         onValueChange = { if (it.all(Char::isDigit)) pin = it },
                         label = { Text("رمز المالك") },
+                        isError = errorMsg != null,
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
                         visualTransformation = PasswordVisualTransformation(),
@@ -406,9 +443,11 @@ fun ManualLockScreen(
                                     errorMsg = null
                                 }
                                 is PinVerificationResult.WrongPin -> {
+                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                                     errorMsg = "رمز غير صحيح. المحاولات المتبقية: ${res.remainingAttempts}"
                                 }
                                 is PinVerificationResult.LockedOut -> {
+                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                                     errorMsg = "تم القفل مؤقتاً بعد 5 محاولات خاطئة. حاول بعد ${res.remainingSeconds} ثانية."
                                 }
                                 is PinVerificationResult.NotConfigured -> Unit
@@ -426,6 +465,7 @@ fun ManualLockScreen(
                     }
                 } else {
                     OutlinedTextField(
+                        shape = DaleelShapes.large,
                         value = recKey,
                         onValueChange = { recKey = it },
                         label = { Text("مفتاح الاسترداد") },
@@ -435,6 +475,7 @@ fun ManualLockScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
+                        shape = DaleelShapes.large,
                         value = newPin,
                         onValueChange = { if (it.all(Char::isDigit)) newPin = it },
                         label = { Text("رمز مالك جديد (4 أرقام)") },
@@ -450,11 +491,13 @@ fun ManualLockScreen(
                     Button(
                         onClick = {
                             if (newPin.length < SecurityManager.MIN_PIN_LENGTH) {
+                                hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                                 errorMsg = "الرمز الجديد يجب أن يكون 4 أرقام"
                             } else if (onResetPinWithRecovery(recKey, newPin)) {
                                 errorMsg = null
                                 showRecoveryReset = false
                             } else {
+                                hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                                 errorMsg = "مفتاح الاسترداد غير صحيح"
                             }
                         },
@@ -471,6 +514,7 @@ fun ManualLockScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PinGateDialog(
     title: String,
@@ -481,62 +525,40 @@ fun PinGateDialog(
 ) {
     var pin by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    val hapticFeedback = LocalHapticFeedback.current
 
-    AlertDialog(
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Filled.Key, contentDescription = null) },
-        title = { Text(title) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(subtitle, style = MaterialTheme.typography.bodyMedium)
-                OutlinedTextField(
-                    value = pin,
-                    onValueChange = { if (it.all(Char::isDigit)) pin = it },
-                    label = { Text("رمز المالك (4 أرقام)") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardActions = rememberKeyboardDismissActions(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("pin_gate_input")
-                )
-                errorMsg?.let {
-                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                }
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = { BottomSheetDefaults.DragHandle() }
+    ) {
+        Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(Icons.Filled.Key, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    when (val res = onVerifyPin(pin)) {
-                        is PinVerificationResult.Success -> {
-                            onVerified(pin)
-                        }
-                        is PinVerificationResult.WrongPin -> {
-                            errorMsg = "رمز خاطئ. المتبقي: ${res.remainingAttempts} محاولات"
-                        }
-                        is PinVerificationResult.LockedOut -> {
-                            errorMsg = "تم قفل الإدارة مؤقتاً لمدة ${res.remainingSeconds} ثانية."
-                        }
-                        is PinVerificationResult.NotConfigured -> {
-                            errorMsg = "لم يتم تهيئة رمز المالك بعد"
-                        }
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium)
+            OutlinedTextField(shape = DaleelShapes.large, value = pin, onValueChange = { if (it.all(Char::isDigit)) { pin = it; if (errorMsg != null) errorMsg = null } },
+                label = { Text("رمز المالك (4 أرقام)") }, isError = errorMsg != null, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
+                visualTransformation = PasswordVisualTransformation(), keyboardActions = rememberKeyboardDismissActions(),
+                modifier = Modifier.fillMaxWidth().testTag("pin_gate_input"))
+            errorMsg?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                TextButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("إلغاء") }
+                Button(onClick = {
+                    when (val result = onVerifyPin(pin)) {
+                        is PinVerificationResult.Success -> onVerified(pin)
+                        is PinVerificationResult.WrongPin -> { hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress); errorMsg = "رمز خاطئ. المتبقي: ${result.remainingAttempts} محاولات" }
+                        is PinVerificationResult.LockedOut -> { hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress); errorMsg = "تم قفل الإدارة مؤقتاً لمدة ${result.remainingSeconds} ثانية." }
+                        is PinVerificationResult.NotConfigured -> { hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress); errorMsg = "لم يتم تهيئة رمز المالك بعد" }
                     }
-                },
-                modifier = Modifier.testTag("pin_gate_confirm")
-            ) {
-                Text("تأكيد")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("إلغاء")
+                }, modifier = Modifier.weight(1f).testTag("pin_gate_confirm")) { Text("تأكيد") }
             }
         }
-    )
+    }
 }
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PhoneDetailsBottomSheet(
@@ -576,8 +598,9 @@ fun PhoneDetailsBottomSheet(
             ) {
                 itemsIndexed(names) { idx, nf ->
                     Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                    ) {
+        shape = DaleelShapes.large,
+        border = DaleelCardBorder(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -623,8 +646,9 @@ fun PhoneDetailsBottomSheet(
 
                 items(entries) { item ->
                     Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                    ) {
+        shape = DaleelShapes.large,
+        border = DaleelCardBorder(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -680,86 +704,118 @@ fun EntryEditorDialog(
     var phone by remember { mutableStateOf(initialPhone) }
     var selectedCatId by remember { mutableStateOf(initialCategoryId) }
     var expanded by remember { mutableStateOf(false) }
-
     val selectedCatName = categories.firstOrNull { it.id == selectedCatId }?.name ?: "بدون تصنيف"
-
-    AlertDialog(
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("الاسم") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = rememberKeyboardDismissActions(),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = phone,
-                    onValueChange = { phone = it },
-                    label = { Text("رقم الهاتف (اختياري للسجلات بدون رقم)") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Done),
-                    keyboardActions = rememberKeyboardDismissActions(),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                ExposedDropdownMenuBox(
-                    expanded = expanded,
-                    onExpandedChange = { expanded = !expanded }
-                ) {
-                    OutlinedTextField(
-                        value = selectedCatName,
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text("التصنيف") },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = rememberKeyboardDismissActions(),
-                        modifier = Modifier
-                            .menuAnchor()
-                            .fillMaxWidth()
-                    )
-                    ExposedDropdownMenu(
-                        expanded = expanded,
-                        onDismissRequest = { expanded = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("بدون تصنيف") },
-                            onClick = {
-                                selectedCatId = null
-                                expanded = false
-                            }
-                        )
-                        categories.forEach { cat ->
-                            DropdownMenuItem(
-                                text = { Text(cat.name) },
-                                onClick = {
-                                    selectedCatId = cat.id
-                                    expanded = false
-                                }
-                            )
-                        }
-                    }
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = { BottomSheetDefaults.DragHandle() }
+    ) {
+        Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            OutlinedTextField(shape = DaleelShapes.large, value = name, onValueChange = { name = it }, label = { Text("الاسم") }, singleLine = true, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = rememberKeyboardDismissActions(), modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(shape = DaleelShapes.large, value = phone, onValueChange = { phone = it }, label = { Text("رقم الهاتف (اختياري للسجلات بدون رقم)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Done), keyboardActions = rememberKeyboardDismissActions(), modifier = Modifier.fillMaxWidth())
+            ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = !expanded }) {
+                OutlinedTextField(shape = DaleelShapes.large, value = selectedCatName, onValueChange = {}, readOnly = true, label = { Text("التصنيف") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = rememberKeyboardDismissActions(), modifier = Modifier.menuAnchor().fillMaxWidth())
+                ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                    DropdownMenuItem(text = { Text("بدون تصنيف") }, onClick = { selectedCatId = null; expanded = false })
+                    categories.forEach { cat -> DropdownMenuItem(text = { Text(cat.name) }, onClick = { selectedCatId = cat.id; expanded = false }) }
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                enabled = name.isNotBlank() || phone.isNotBlank(),
-                onClick = { onSave(name, phone, selectedCatId) }
-            ) {
-                Text("حفظ")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("إلغاء")
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                TextButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("إلغاء") }
+                Button(enabled = name.isNotBlank() || phone.isNotBlank(), onClick = { onSave(name, phone, selectedCatId) }, modifier = Modifier.weight(1f)) { Text("حفظ") }
             }
         }
+    }
+}
+/** Standard thin outline shared by data and navigation cards. */
+@Composable
+fun DaleelCardBorder(): BorderStroke = BorderStroke(
+    width = 0.5.dp,
+    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+)
+
+/** Animated loading placeholder for search results and directory records. */
+@Composable
+fun ShimmerSearchCard(
+    modifier: Modifier = Modifier,
+    lineCount: Int = 3
+) {
+    val transition = rememberInfiniteTransition(label = "search-card-shimmer")
+    val shimmerOffset by transition.animateFloat(
+        initialValue = -360f,
+        targetValue = 900f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1_250, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "search-card-shimmer-offset"
     )
+    val shimmerBrush = Brush.linearGradient(
+        colors = listOf(
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.58f),
+            MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.58f)
+        ),
+        start = Offset(shimmerOffset, 0f),
+        end = Offset(shimmerOffset + 320f, 0f)
+    )
+
+    Card(
+        shape = DaleelShapes.large,
+        border = DaleelCardBorder(),
+        modifier = modifier.testTag("shimmer_search_card"),
+        
+        
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(DaleelSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
+        ) {
+            Box(
+                Modifier.fillMaxWidth(0.42f).height(14.dp)
+                    .clip(RoundedCornerShape(DaleelSpacing.xxs)).background(shimmerBrush)
+            )
+            repeat(lineCount.coerceIn(1, 5)) { index ->
+                Box(
+                    Modifier.fillMaxWidth(if (index == lineCount - 1) 0.62f else 0.88f)
+                        .height(11.dp)
+                        .clip(RoundedCornerShape(DaleelSpacing.xxs))
+                        .background(shimmerBrush)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Calm shared surface for dashboard shortcuts and metrics.
+ * The legacy name and hazeState parameter remain for source compatibility.
+ */
+@Composable
+fun GlassmorphicCard(
+    modifier: Modifier = Modifier,
+    @Suppress("UNUSED_PARAMETER") hazeState: HazeState? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.56f)
+        ),
+        shadowElevation = 1.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(DaleelSpacing.md),
+            content = content
+        )
+    }
 }
 
 @Composable
@@ -771,22 +827,33 @@ fun StatMetricCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null
 ) {
+    val displayValue = ArabicFormatters.formatMetricCount(value)
+    val valueStyle = when {
+        displayValue.length <= 6 -> MaterialTheme.typography.headlineSmall
+        displayValue.length <= 10 -> MaterialTheme.typography.titleLarge
+        else -> MaterialTheme.typography.titleMedium
+    }
+
     Card(
+        shape = DaleelShapes.large,
+        border = DaleelCardBorder(),
         onClick = { onClick?.invoke() },
         enabled = onClick != null,
         modifier = modifier,
-        shape = MaterialTheme.shapes.large,
+        
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = DaleelElevation.subtle)
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(
-            modifier = Modifier.padding(DaleelSpacing.md),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(DaleelSpacing.md),
             verticalArrangement = Arrangement.spacedBy(DaleelSpacing.sm)
         ) {
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(DaleelSpacing.sm),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     imageVector = icon,
@@ -795,16 +862,20 @@ fun StatMetricCard(
                     modifier = Modifier.size(24.dp)
                 )
                 Text(
-                    text = value,
-                    style = MaterialTheme.typography.headlineSmall,
+                    text = displayValue,
+                    modifier = Modifier.weight(1f).widthIn(min = 0.dp),
+                    style = valueStyle,
                     fontWeight = FontWeight.Bold,
-                    color = accentColor
+                    color = accentColor,
+                    softWrap = true
                 )
             }
             Text(
                 text = title,
+                modifier = Modifier.fillMaxWidth(),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                softWrap = true
             )
         }
     }
@@ -819,11 +890,12 @@ fun EmptyStateCard(
     onAction: (() -> Unit)? = null
 ) {
     Card(
+        shape = DaleelShapes.large,
+        border = DaleelCardBorder(),
         modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.extraLarge,
+        
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = DaleelElevation.flat)
-    ) {
+        elevation = CardDefaults.cardElevation(defaultElevation = DaleelElevation.flat)) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()

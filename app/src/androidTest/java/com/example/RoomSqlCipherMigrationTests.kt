@@ -1,0 +1,131 @@
+package com.example
+
+import androidx.room.Room
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.example.data.db.DaleelDatabase
+import com.example.data.db.entity.SmsArchiveEntity
+import kotlinx.coroutines.runBlocking
+import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
+import net.zetetic.database.sqlcipher.SQLiteDatabase as CipherSQLiteDatabase
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.security.SecureRandom
+
+/**
+ * Verifies a real encrypted Room database at schema version 21 can be upgraded to 22.
+ *
+ * The test starts from a complete Room 22 database, removes only the version-22
+ * sms_archives column/index, resets user_version to 21, then opens it through
+ * the production migration chain using the SQLCipher SupportOpenHelperFactory.
+ */
+@RunWith(AndroidJUnit4::class)
+class RoomSqlCipherMigrationTests {
+
+    @Test
+    fun encryptedVersion21DatabaseMigratesTo22WithoutLosingSmsArchiveIdentity() = runBlocking {
+        System.loadLibrary("sqlcipher")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val databaseName = "sqlcipher-room-migration-${System.nanoTime()}.db"
+        val databaseFile = context.getDatabasePath(databaseName)
+        val passphrase = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        val archiveName = "ترحيل أرشيف SMS من الإصدار 21"
+        val ownerName = "صاحب الهاتف"
+        val ownerPhone = "777123456"
+        val createdAt = 1_797_134_000_000L
+        val updatedAt = createdAt + 1234L
+        var archiveId = 0L
+
+        try {
+            // Create the full Room schema with SQLCipher and insert a row that must survive.
+            val current = Room.databaseBuilder(
+                context,
+                DaleelDatabase::class.java,
+                databaseName
+            )
+                .openHelperFactory(SupportOpenHelperFactory(passphrase))
+                .addCallback(DaleelDatabase.SEED_CALLBACK)
+                .build()
+            try {
+                current.openHelper.writableDatabase
+                archiveId = current.smsArchiveDao().insertArchive(
+                    SmsArchiveEntity(
+                        name = archiveName,
+                        ownerName = ownerName,
+                        ownerPhone = ownerPhone,
+                        createdAt = createdAt,
+                        updatedAt = updatedAt
+                    )
+                )
+            } finally {
+                current.close()
+            }
+
+            // Recreate the exact version-21 shape for the one table changed by 21 -> 22.
+            CipherSQLiteDatabase.openDatabase(
+                databaseFile.absolutePath,
+                passphrase,
+                null,
+                CipherSQLiteDatabase.OPEN_READWRITE,
+                null
+            ).use { legacy ->
+                legacy.execSQL(
+                    "DROP INDEX IF EXISTS index_sms_archives_collectionName_ownerPhone"
+                )
+                legacy.execSQL("ALTER TABLE sms_archives DROP COLUMN collectionName")
+                legacy.version = 21
+                assertEquals("Fixture must represent schema version 21.", 21, legacy.version)
+            }
+
+            // The production Room builder must execute MIGRATION_21_22 on this encrypted file.
+            val migrated = Room.databaseBuilder(
+                context,
+                DaleelDatabase::class.java,
+                databaseName
+            )
+                .openHelperFactory(SupportOpenHelperFactory(passphrase))
+                .addMigrations(*DaleelDatabase.ALL_MIGRATIONS)
+                .build()
+            try {
+                val restored = migrated.smsArchiveDao().getArchive(archiveId)
+                assertNotNull("Existing SMS archive row must survive migration.", restored)
+                assertEquals(archiveName, restored?.name)
+                assertEquals(ownerName, restored?.ownerName)
+                assertEquals(ownerPhone, restored?.ownerPhone)
+                assertEquals(createdAt, restored?.createdAt)
+                assertEquals(updatedAt, restored?.updatedAt)
+                assertNull(
+                    "New collectionName column must default to null for legacy archives.",
+                    restored?.collectionName
+                )
+
+                val schemaVersion = migrated.openHelper.writableDatabase.query(
+                    "PRAGMA user_version"
+                ).use { cursor ->
+                    check(cursor.moveToFirst()) { "Room did not return the database schema version." }
+                    cursor.getInt(0)
+                }
+                assertEquals("Encrypted Room database must finish at schema version 22.", 22, schemaVersion)
+
+                val collectionIndexCount = migrated.openHelper.writableDatabase.query(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' " +
+                        "AND name = 'index_sms_archives_collectionName_ownerPhone'"
+                ).use { cursor ->
+                    check(cursor.moveToFirst()) { "Index lookup returned no result." }
+                    cursor.getInt(0)
+                }
+                assertEquals("Migration must recreate the collection/owner index.", 1, collectionIndexCount)
+            } finally {
+                migrated.close()
+            }
+        } finally {
+            context.deleteDatabase(databaseName)
+            File(databaseFile.path + "-wal").delete()
+            File(databaseFile.path + "-shm").delete()
+        }
+    }
+}

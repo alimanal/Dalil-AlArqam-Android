@@ -6,7 +6,7 @@ import androidx.room.PrimaryKey
 
 @Entity(
     tableName = "sms_archives",
-    indices = [Index(value = ["name"])]
+    indices = [Index(value = ["name"]), Index(value = ["collectionName", "ownerPhone"])]
 )
 data class SmsArchiveEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -17,5 +17,7 @@ data class SmsArchiveEntity(
     val ownerName: String? = null,
     val ownerPhone: String? = null,
     val createdAt: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
+    /** Optional in-app archive collection, e.g. "تفريغات عام 2020". */
+    val collectionName: String? = null
 )

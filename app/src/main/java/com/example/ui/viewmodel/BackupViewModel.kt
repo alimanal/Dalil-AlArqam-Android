@@ -3,6 +3,7 @@ package com.example.ui.viewmodel
 import androidx.core.net.toUri
 import android.app.Application
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.text.format.Formatter
 import android.content.Intent
 import androidx.lifecycle.AndroidViewModel
@@ -13,13 +14,18 @@ import com.example.DaleelApplication
 import com.example.security.BackupManifest
 import com.example.security.BackupPreviewResult
 import com.example.security.BackupExportSecretStore
+import com.example.security.BackupRecoveryIndexEntry
 import com.example.security.BackupExportDiagnostics
+import com.example.security.describeBackupWorkStopReason
 import com.example.security.BackupExportWorker
+import com.example.security.AppUserRole
+import com.example.security.StandardPinResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.work.BackoffPolicy
@@ -39,7 +45,8 @@ data class BackupUiState(
     val error: String? = null,
     val exportProgressDone: Long = 0L,
     val exportProgressTotal: Long = 0L,
-    val exportStage: String? = null
+    val exportStage: String? = null,
+    val recoveryIndex: List<BackupRecoveryIndexEntry> = emptyList()
 )
 
 class BackupViewModel(application: Application) : AndroidViewModel(application) {
@@ -55,9 +62,21 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
     private var activeExportWorkId: UUID? = null
     private var exportWorkLiveData: LiveData<WorkInfo?>? = null
     private var exportWorkObserver: Observer<WorkInfo?>? = null
+    private var clearBackupScreenWhenIdle = false
 
     init {
+        viewModelScope.launch {
+            _uiState.collect { clearBackupScreenIfIdle() }
+        }
         viewModelScope.launch(Dispatchers.IO) {
+            val savedIndex = if (userAccounts.currentRole() == AppUserRole.OWNER) {
+                runCatching { secretStore.listRecoveryIndex() }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+            withContext(Dispatchers.Main.immediate) {
+                _uiState.value = _uiState.value.copy(recoveryIndex = savedIndex)
+            }
             val active = runCatching {
                 val workInfos = workManager.getWorkInfosForUniqueWork(BackupExportWorker.UNIQUE_WORK_NAME).get()
                 workInfos.firstOrNull { !it.state.isFinished }
@@ -74,6 +93,27 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun clearScreenStateOnExit() {
+        clearBackupScreenWhenIdle = true
+        clearBackupScreenIfIdle()
+    }
+
+    private fun clearBackupScreenIfIdle() {
+        if (!clearBackupScreenWhenIdle || _uiState.value.isWorking) return
+        clearBackupScreenWhenIdle = false
+        val current = _uiState.value
+        backupEngine.disposePreview(current.restorePreview)
+        _uiState.value = current.copy(
+            lastExportedManifest = null,
+            restorePreview = null,
+            message = null,
+            error = null,
+            exportProgressDone = 0L,
+            exportProgressTotal = 0L,
+            exportStage = null
+        )
+    }
+
     private fun clearExportObservation() {
         val liveData = exportWorkLiveData
         val observer = exportWorkObserver
@@ -88,6 +128,16 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
             ?.removePrefix(BackupExportWorker.KEY_OUTPUT_URI_TAG_PREFIX)
             ?: return null
         return runCatching { uriText.toUri() }.getOrNull()
+    }
+
+    private fun resolveBackupDisplayName(uri: Uri, fallback: String): String {
+        return runCatching {
+            app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    cursor.getString(cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME))
+                } else null
+            }
+        }.getOrNull()?.takeIf(String::isNotBlank)?.take(240) ?: fallback.take(240)
     }
 
     private fun releaseExportUriPermission(uri: Uri) {
@@ -146,6 +196,7 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     _uiState.value = current.copy(
                         isWorking = false,
+                        recoveryIndex = current.recoveryIndex,
                         message = if (backupType == "SMS_ARCHIVES") {
                             "تم إنشاء نسخة أرشيف الرسائل المشفرة بنجاح (" + smsArchives + " أرشيف، " +
                                 smsFiles + " ملف، " + smsMessages + " رسالة، حجم الملف " + formattedSize + ")."
@@ -160,6 +211,7 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                         exportStage = "اكتمل التصدير"
                     )
                     activeExportWorkId = null
+                    refreshRecoveryIndex()
                     clearExportObservation()
                 }
                 WorkInfo.State.FAILED -> {
@@ -183,15 +235,25 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                         info.javaClass.getMethod("getStopReason").invoke(info) as? Int
                     }.getOrNull()
                     val diagnostic = buildString {
-                        if (!workerError.isNullOrBlank()) append(workerError)
-                        else append("لم يُرجع عامل النسخ سبب خطأ تفصيلياً.")
+                        when {
+                            !workerError.isNullOrBlank() -> append(workerError)
+                            savedDiagnostic?.state == "RUNNING" || savedDiagnostic?.state == "RETRY_PENDING" ->
+                                append("انتهى عامل النسخ بحالة FAILED قبل حفظ نتيجة الفشل التفصيلية. بقي سجل التشخيص في حالة ")
+                                    .append(savedDiagnostic?.state).append("؛ قد يكون العامل قد تعطل خارج مسار معالجة الاستثناء.")
+                            else -> append("فشل تصدير النسخة، لكن لم تتوفر رسالة خطأ محفوظة من العامل.")
+                        }
                         append("\nعدد المحاولات: ").append(info.runAttemptCount)
                         append("\nمرحلة التنفيذ الأخيرة: ").append(lastStage)
                         if (total > 0L) append("\nآخر تقدم محفوظ: ").append(done).append(" من ").append(total)
                         if (errorClass != null) append("\nنوع الخطأ: ").append(errorClass)
+                        savedDiagnostic?.state?.let { append("\nحالة سجل التشخيص: ").append(it) }
+                        append("\nمعرّف مهمة النسخ: ").append(info.id)
                         append("\nحالة المهمة: ").append(info.state)
-                        append("\nرمز إيقاف النظام: ").append(stopReason?.toString() ?: "غير متاح")
-                        append("\nإذا كان رمز الإيقاف غير صفري، فهذا يدل على سبب إيقاف من Android/WorkManager؛ وإذا كان صفراً أو غير متاح فسنحتاج سجل العامل لتحديد السبب.")
+                        if (stopReason == null) {
+                            append("\nتعذر الحصول على رمز الإيقاف من إصدار WorkManager الحالي.")
+                        } else {
+                            append("\n").append(describeBackupWorkStopReason(stopReason))
+                        }
                     }
                     _uiState.value = current.copy(
                         isWorking = false,
@@ -242,13 +304,50 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
         liveData.observeForever(observer)
     }
 
+    fun updateSessionRole(isOwner: Boolean) {
+        if (isOwner) {
+            refreshRecoveryIndex()
+        } else {
+            backupEngine.disposePreview(_uiState.value.restorePreview)
+            _uiState.value = _uiState.value.copy(
+                recoveryIndex = emptyList(),
+                restorePreview = null,
+                isWorking = false,
+                message = null,
+                error = null,
+                exportStage = null
+            )
+        }
+    }
+
+    private fun refreshRecoveryIndex() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val entries = if (userAccounts.currentRole() == AppUserRole.OWNER) {
+                runCatching { secretStore.listRecoveryIndex() }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+            withContext(Dispatchers.Main.immediate) {
+                _uiState.value = _uiState.value.copy(recoveryIndex = entries)
+            }
+        }
+    }
+
     override fun onCleared() {
         clearExportObservation()
         super.onCleared()
     }
 
 
-    fun exportEncryptedBackup(uri: Uri, ownerPin: String, recoveryKey: String, backupType: String = "DIRECTORY") {
+    fun exportEncryptedBackup(
+        uri: Uri,
+        ownerPin: String,
+        recoveryKey: String,
+        backupType: String = "DIRECTORY",
+        selectedExternalSourceIds: Set<Long> = emptySet(),
+        backupRecoveryCode: String = "",
+        backupName: String = ""
+    ) {
         if (!userAccounts.isAllowed(com.example.security.OwnerPermission.BACKUP_EXPORT)) {
             runCatching { app.contentResolver.delete(uri, null, null) }
             return
@@ -274,7 +373,8 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                 if (!securityManager.verifyRecoveryKeyMatches(recoveryKey)) {
                     runCatching { app.contentResolver.delete(uri, null, null) }
                     withContext(Dispatchers.Main.immediate) {
-                        _uiState.value = BackupUiState(
+                        _uiState.value = _uiState.value.copy(
+                            isWorking = false,
                             error = "مفتاح الاسترداد المدخل لا يطابق مفتاح الاسترداد الخاص بهذا الدليل. أُزيل ملف الحفظ الفارغ."
                         )
                     }
@@ -285,14 +385,22 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                     uri,
                     Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                 )
-                val secretHandle = secretStore.store(ownerPin, recoveryKey)
+                val actualBackupName = resolveBackupDisplayName(uri, backupName)
+                val secretHandle = secretStore.store(
+                    ownerPin = ownerPin,
+                    recoveryKey = recoveryKey,
+                    backupRecoveryCode = backupRecoveryCode,
+                    backupName = actualBackupName
+                )
                 storedSecretId = secretHandle
                 val request = OneTimeWorkRequestBuilder<BackupExportWorker>()
                     .setInputData(
                         workDataOf(
                             BackupExportWorker.KEY_OUTPUT_URI to uri.toString(),
                             BackupExportWorker.KEY_SECRET_ID to secretHandle,
-                            BackupExportWorker.KEY_BACKUP_TYPE to backupType
+                            BackupExportWorker.KEY_BACKUP_TYPE to backupType,
+                            BackupExportWorker.KEY_SELECTED_EXTERNAL_SOURCE_IDS to
+                                selectedExternalSourceIds.map(Long::toString).toTypedArray()
                         )
                     )
                     .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
@@ -310,8 +418,9 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                 storedSecretId = null
                 withContext(Dispatchers.Main.immediate) {
                     activeExportWorkId = request.id
-                    _uiState.value = BackupUiState(
+                    _uiState.value = _uiState.value.copy(
                         isWorking = true,
+                        error = null,
                         exportStage = "تمت جدولة النسخ الاحتياطي؛ سيستمر حتى عند مغادرة الصفحة."
                     )
                     observeExportWork(request.id)
@@ -350,28 +459,65 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun inspectBackupForRestore(uri: Uri, ownerPin: String, recoveryKey: String) {
+    fun inspectBackupForRestore(
+        uri: Uri,
+        ownerPin: String,
+        recoveryKey: String,
+        standardPin: String? = null,
+        standardRecoveryCode: String? = null
+    ) {
         _uiState.value.restorePreview?.let(backupEngine::disposePreview)
-        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.BACKUP_RESTORE)) return
+        val isStandardUser = userAccounts.currentRole() == AppUserRole.STANDARD
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.BACKUP_RESTORE) &&
+            !userAccounts.isAllowed(com.example.security.OwnerPermission.BACKUP_RESTORE_DIRECTORY) &&
+            !userAccounts.isAllowed(com.example.security.OwnerPermission.BACKUP_RESTORE_SMS_ARCHIVES)
+        ) return
         viewModelScope.launch(Dispatchers.IO) {
-            _uiState.value = BackupUiState(isWorking = true)
+            _uiState.value = _uiState.value.copy(
+                isWorking = true,
+                restorePreview = null,
+                error = null,
+                message = null
+            )
             try {
+                if (isStandardUser) {
+                    when (val pinResult = userAccounts.verifyStandardPin(standardPin.orEmpty())) {
+                        StandardPinResult.Success -> Unit
+                        StandardPinResult.NotConfigured -> throw SecurityException("حساب المستخدم العادي غير مُعد على هذا الجهاز.")
+                        StandardPinResult.WrongPin -> throw SecurityException("رمز حساب المستخدم العادي غير صحيح.")
+                        is StandardPinResult.LockedOut ->
+                            throw SecurityException("تم إيقاف المحاولة مؤقتاً؛ حاول بعد ${pinResult.remainingSeconds} ثانية.")
+                    }
+                }
                 val preview = app.contentResolver.openInputStream(uri)?.use { input ->
-                    backupEngine.inspectAndVerifyBackup(input, ownerPin, recoveryKey)
+                    backupEngine.inspectAndVerifyBackup(
+                        input, ownerPin, recoveryKey,
+                        useDeviceCredential = isStandardUser && standardRecoveryCode.isNullOrBlank(),
+                        backupRecoveryCode = standardRecoveryCode?.takeIf(String::isNotBlank)
+                    )
                 } ?: throw IllegalStateException("تعذر قراءة ملف النسخة الاحتياطية")
 
-                _uiState.value = BackupUiState(
+                _uiState.value = _uiState.value.copy(
+                    isWorking = false,
                     restorePreview = preview,
-                    message = "تم التحقق من سلامة النسخة وتشفيرها بنجاح. راجع المحتويات قبل الاستبدال."
+                    message = "تم التحقق من سلامة النسخة وتشفيرها بنجاح. راجع المحتويات قبل الاستبدال.",
+                    error = null
                 )
             } catch (e: Exception) {
-                _uiState.value = BackupUiState(error = e.message ?: "فشل التحقق من النسخة الاحتياطية")
+                _uiState.value = _uiState.value.copy(
+                    isWorking = false,
+                    restorePreview = null,
+                    error = e.message ?: "فشل التحقق من النسخة الاحتياطية"
+                )
             }
         }
     }
 
     fun confirmRestoreBackup() {
-        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.BACKUP_RESTORE)) return
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.BACKUP_RESTORE) &&
+            !userAccounts.isAllowed(com.example.security.OwnerPermission.BACKUP_RESTORE_DIRECTORY) &&
+            !userAccounts.isAllowed(com.example.security.OwnerPermission.BACKUP_RESTORE_SMS_ARCHIVES)
+        ) return
         val preview = _uiState.value.restorePreview ?: return
         viewModelScope.launch(Dispatchers.IO) {
             _uiState.value = _uiState.value.copy(isWorking = true, error = null)
@@ -393,7 +539,12 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                         " سجل، " + preview.manifest.compactPhonesCount + " رقم، " +
                         preview.manifest.compactNamesCount + " اسم" + sqliteSummary + ")."
                 }
-                _uiState.value = BackupUiState(message = restoredMessage)
+                _uiState.value = _uiState.value.copy(
+                    isWorking = false,
+                    restorePreview = null,
+                    message = restoredMessage,
+                    error = null
+                )
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
                     isWorking = false,
@@ -405,7 +556,13 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
 
     fun cancelRestorePreview() {
         backupEngine.disposePreview(_uiState.value.restorePreview)
-        _uiState.value = BackupUiState()
+        _uiState.value = _uiState.value.copy(
+            isWorking = false,
+            restorePreview = null,
+            message = null,
+            error = null,
+            exportStage = null
+        )
     }
 
     fun clearMessages() {

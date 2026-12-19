@@ -1,10 +1,14 @@
 package com.example
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import com.example.data.db.dao.SmsArchiveAssociation
 import com.example.ui.screens.SmsAssociationSearchScreen
 import com.example.ui.theme.DaleelTheme
@@ -49,9 +53,45 @@ class SmsAssociationSearchScreenUiTests {
                 )
             }
         }
-        composeRule.onNodeWithText("البحث عن ارتباطات الرقم").assertIsDisplayed()
+        composeRule.onNodeWithText("البحث عن ارتباطات الرسائل").assertIsDisplayed()
+        composeRule.onNodeWithText("1.").assertIsDisplayed()
         composeRule.onNodeWithText("تفريغات عام 2020 / رسائل محمد أحمد محسن.xlsx").assertIsDisplayed()
         composeRule.onNodeWithText("محمد أحمد محسن").assertIsDisplayed()
+    }
+
+    @Test
+    fun ownerCanSearchByPhoneAndStillSeeArchiveContext() {
+        val association = SmsArchiveAssociation(
+            archiveId = 31L,
+            archiveName = "حسين حسن",
+            sourceFileId = 80L,
+            sourceFileName = "SMS_2020_11.xlsx",
+            peerPhone = "+967770250520",
+            lastTimestamp = 1_700_000_000_000L,
+            messageCount = 6L,
+            lastMessageBody = "رسالة محفوظة",
+            peerName = "أحمد جهة الاتصال",
+            ownerName = "حسين حسن"
+        )
+        composeRule.setContent {
+            DaleelTheme {
+                SmsAssociationSearchScreen(
+                    state = SmsArchiveUiState(
+                        associationQuery = "+967770250520",
+                        associations = listOf(association)
+                    ),
+                    onSearch = {},
+                    onOpenConversation = {},
+                    onCloseConversation = {},
+                    onLoadMoreMessages = {},
+                    onBack = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("رقم الهاتف").assertIsDisplayed()
+        composeRule.onNodeWithText("صاحب التفريغ: حسين حسن").assertIsDisplayed()
+        composeRule.onAllNodesWithText("+967770250520").assertCountEquals(2)
     }
 
     @Test
@@ -78,6 +118,104 @@ class SmsAssociationSearchScreenUiTests {
         composeRule.onNodeWithText("رسالة أخيرة").performClick()
         assertEquals(association, selected)
     }
+    @Test
+    fun standardUserAssociationResultsDoNotExposeArchiveBrowsingMetadata() {
+        val association = SmsArchiveAssociation(
+            archiveId = 21L, archiveName = "مسار خاص", sourceFileId = 91L,
+            sourceFileName = "تفريغ خاص.xlsx", peerPhone = "+967771234567",
+            lastTimestamp = 1_700_000_000_000L, messageCount = 3L,
+            lastMessageBody = "رسالة مرتبطة بالرقم", peerName = "جهة الاتصال",
+            ownerName = "صاحب الأرشيف"
+        )
+        composeRule.setContent {
+            DaleelTheme {
+                SmsAssociationSearchScreen(
+                    state = SmsArchiveUiState(associationQuery = "+967712345678", associations = listOf(association)),
+                    isOwner = false,
+                    onSearch = {}, onOpenConversation = {}, onCloseConversation = {},
+                    onLoadMoreMessages = {}, onBack = {}
+                )
+            }
+        }
+        composeRule.onNodeWithText("رقم الهاتف").assertIsDisplayed()
+        composeRule.onAllNodesWithText("مسار خاص").assertCountEquals(0)
+        composeRule.onAllNodesWithText("تفريغ خاص.xlsx").assertCountEquals(0)
+        composeRule.onAllNodesWithText("صاحب التفريغ: صاحب الأرشيف").assertCountEquals(0)
+        composeRule.onNodeWithText("رسالة مرتبطة بالرقم").assertIsDisplayed()
+    }
+
+    @Test
+    fun standardUserConversationDoesNotExposeArchiveOrSourceFileNames() {
+        val association = SmsArchiveAssociation(
+            archiveId = 22L,
+            archiveName = "مسار أرشيف سري",
+            sourceFileId = 92L,
+            sourceFileName = "تفريغ هاتف خاص.xlsx",
+            peerPhone = "+967771234567",
+            lastTimestamp = 1_700_000_000_000L,
+            messageCount = 2L,
+            lastMessageBody = "رسالة مرتبطة بالرقم",
+            peerName = "جهة الاتصال"
+        )
+        composeRule.setContent {
+            DaleelTheme {
+                SmsAssociationSearchScreen(
+                    state = SmsArchiveUiState(
+                        associationQuery = association.peerPhone,
+                        selectedAssociation = association
+                    ),
+                    isOwner = false,
+                    onSearch = {},
+                    onOpenConversation = {},
+                    onCloseConversation = {},
+                    onLoadMoreMessages = {},
+                    onBack = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText(association.peerPhone).assertIsDisplayed()
+        composeRule.onAllNodesWithText(association.archiveName).assertCountEquals(0)
+        composeRule.onAllNodesWithText(association.sourceFileName).assertCountEquals(0)
+        composeRule.onAllNodesWithText(
+            "محادثة محفوظة • ${association.archiveName} • ${association.sourceFileName}"
+        ).assertCountEquals(0)
+    }
+
+    @Test
+    fun openedAssociationHeaderWrapsLongIdentityAndSourceMetadata() {
+        val association = SmsArchiveAssociation(
+            archiveId = 15L,
+            archiveName = "أرشيف الرسائل النصية المحفوظة لعام 2026",
+            sourceFileId = 52L,
+            sourceFileName = "تفريغ رسائل محمد أحمد محسن والجهات المرتبطة به.xlsx",
+            peerPhone = "+967771234567",
+            lastTimestamp = 1_700_000_000_000L,
+            messageCount = 14L,
+            lastMessageBody = "هذه آخر رسالة محفوظة في الأرشيف",
+            peerName = "محمد أحمد محسن صاحب الاسم الطويل"
+        )
+
+        composeRule.setContent {
+            DaleelTheme {
+                SmsAssociationSearchScreen(
+                    state = SmsArchiveUiState(selectedAssociation = association),
+                    onSearch = {},
+                    onOpenConversation = {},
+                    onCloseConversation = {},
+                    onLoadMoreMessages = {},
+                    onBack = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("محمد أحمد محسن صاحب الاسم الطويل").assertIsDisplayed()
+        composeRule.onNodeWithText(
+            "محادثة محفوظة • ${association.archiveName} • ${association.sourceFileName}"
+        ).assertIsDisplayed()
+        composeRule.onNodeWithText(association.peerPhone).assertIsDisplayed()
+    }
+
     @Test
     fun internationalAssociationDisplaysItsResolvedCountry() {
         val association = SmsArchiveAssociation(
@@ -106,4 +244,31 @@ class SmsAssociationSearchScreenUiTests {
         composeRule.onNodeWithText("السعودية", substring = true).assertIsDisplayed()
     }
 
+    @Test
+    fun associationSearchClearsPhoneFieldAfterSubmittingQuery() {
+        var submittedPhone = ""
+        composeRule.setContent {
+            DaleelTheme {
+                SmsAssociationSearchScreen(
+                    state = SmsArchiveUiState(),
+                    onSearch = { submittedPhone = it },
+                    onOpenConversation = {},
+                    onCloseConversation = {},
+                    onLoadMoreMessages = {},
+                    onBack = {}
+                )
+            }
+        }
+
+        val phoneField = composeRule.onNodeWithTag("sms_association_phone_input")
+        phoneField.performTextInput("712345678")
+        composeRule.onNodeWithTag("sms_association_search_button").performClick()
+
+        assertEquals("712345678", submittedPhone)
+        assertEquals(
+            "The submitted phone input must be cleared while its label and placeholder remain available.",
+            "",
+            phoneField.fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+        )
+    }
 }

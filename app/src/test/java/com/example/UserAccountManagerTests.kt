@@ -78,7 +78,10 @@ class UserAccountManagerTests {
         assertTrue(manager.isAllowed(OwnerPermission.CALLER_ID))
         assertTrue(manager.isAllowed(OwnerPermission.IMPORT_EXTERNAL_DATABASE))
         assertFalse(manager.isAllowed(OwnerPermission.SEARCH_SMS_ARCHIVES))
+        assertTrue(manager.isAllowed(OwnerPermission.SEARCH_SMS_ASSOCIATIONS))
+        assertTrue(manager.isAllowed(OwnerPermission.BACKUP_RESTORE_SMS_ARCHIVES))
         assertFalse(manager.isAllowed(OwnerPermission.IMPORT_DATA))
+        assertTrue(manager.isAllowed(OwnerPermission.BACKUP_RESTORE_DIRECTORY))
         assertFalse(manager.isAllowed(OwnerPermission.BACKUP_RESTORE))
         assertFalse(manager.isAllowed(OwnerPermission.BACKUP_EXPORT))
         assertFalse(manager.isAllowed(OwnerPermission.MANAGE_USERS))
@@ -106,6 +109,23 @@ class UserAccountManagerTests {
         repeat(4) { assertTrue(manager.verifyStandardPin("0000", 1_000L + it) is StandardPinResult.WrongPin) }
         assertTrue(manager.verifyStandardPin("0000", 2_000L) is StandardPinResult.LockedOut)
         assertTrue(manager.verifyStandardPin("4826", 2_001L) is StandardPinResult.LockedOut)
+    }
+
+
+    @Test
+    fun malformedLegacySessionAndVaultFilesRecoverWithoutCrashingOrDeletingEvidence() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val sessionFile = context.filesDir.resolve("daleel_active_role.bin")
+        val vaultFile = context.filesDir.resolve("daleel_standard_user_vault.bin")
+        sessionFile.writeBytes(byteArrayOf(0x01, 0x02, 0x03))
+        vaultFile.writeBytes(byteArrayOf(0x7f, 0x00, 0x55))
+
+        val recovered = UserAccountManager(context, TestSealer())
+
+        assertNull("An unreadable legacy session must not be restored.", recovered.currentRole())
+        assertFalse("An unreadable legacy vault must not grant a standard account.", recovered.isStandardUserConfigured())
+        assertTrue("Recovery must not silently delete the legacy session file.", sessionFile.exists())
+        assertTrue("Recovery must not silently delete the legacy vault file.", vaultFile.exists())
     }
 
     @Test fun standardUserCannotConfigureTheirOwnPin() {

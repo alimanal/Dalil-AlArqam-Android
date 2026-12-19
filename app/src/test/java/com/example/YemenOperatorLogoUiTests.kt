@@ -70,14 +70,22 @@ class YemenOperatorLogoUiTests {
                     isSearching = false,
                     onQueryChange = {},
                     onInspectPhone = { _, _ -> },
-                    onNavigateToImport = {}
+                    onNavigate = {},
+                    onNavigateToImport = {},
+                    mode = com.example.ui.screens.SearchScreenMode.PHONE
                 )
             }
         }
         composeRule.waitForIdle()
 
-        composeRule.onAllNodesWithContentDescription("يمن موبايل").assertCountEquals(2)
-        composeRule.onNodeWithText("يمن موبايل").assertIsDisplayed()
+        // The compact search field intentionally shows the carrier artwork, not
+        // a second text label. The merged logo semantics provide its accessible name.
+        composeRule.onNodeWithTag(
+            "operator_logo_asset_YEMEN_MOBILE",
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("يمن موبايل").assertIsDisplayed()
+        composeRule.onAllNodesWithContentDescription("يمن موبايل").assertCountEquals(1)
     }
 
     @Test

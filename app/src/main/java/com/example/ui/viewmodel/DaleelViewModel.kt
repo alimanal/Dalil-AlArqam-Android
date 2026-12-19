@@ -1,6 +1,7 @@
 package com.example.ui.viewmodel
 
 import android.app.Application
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.DaleelApplication
@@ -24,6 +25,7 @@ import com.example.security.OwnerInstallationActivationResult
 import com.example.security.PinVerificationResult
 import com.example.security.PinCheckResult
 import com.example.security.SessionPinLoginResult
+import com.example.domain.normalization.PhoneNormalizer
 import com.example.security.SecurityUiState
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.Dispatchers
@@ -128,6 +130,14 @@ class DaleelViewModel(application: Application) : AndroidViewModel(application) 
     private var searchJob: Job? = null
     private var sourceJob: Job? = null
 
+    fun clearSearchState() {
+        searchJob?.cancel()
+        searchJob = null
+        _searchQuery.value = ""
+        _searchResponse.value = null
+        _isSearching.value = false
+    }
+
     fun onSearchQueryChanged(query: String) {
         _searchQuery.value = query
         searchJob?.cancel()
@@ -138,11 +148,33 @@ class DaleelViewModel(application: Application) : AndroidViewModel(application) 
         }
         searchJob = viewModelScope.launch(Dispatchers.IO) {
             delay(120)
+            if (_searchQuery.value != query) return@launch
             _isSearching.value = true
-            val region = userPreferences.value.defaultRegionCode
-            val result = searchEngine.search(query, defaultRegion = region)
-            _searchResponse.value = result
-            _isSearching.value = false
+            try {
+                val region = userPreferences.value.defaultRegionCode
+                val result = searchEngine.search(query, defaultRegion = region)
+                if (_searchQuery.value == query) {
+                    _searchResponse.value = result
+                }
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.e("DaleelSearch", "Search operation failed", error)
+                if (_searchQuery.value == query) {
+                    _searchResponse.value = SearchResponse(
+                        query = query,
+                        isPhoneQuery = PhoneNormalizer.looksLikePhoneQuery(query),
+                        individualResults = emptyList(),
+                        groupedByPhone = emptyList(),
+                        elapsedMillis = 0L
+                    )
+                    _statusMessage.value = "تعذر إكمال البحث بسبب مشكلة في مصدر البيانات. يمكنك إعادة المحاولة."
+                }
+            } finally {
+                if (_searchQuery.value == query) {
+                    _isSearching.value = false
+                }
+            }
         }
     }
 
@@ -263,6 +295,11 @@ class DaleelViewModel(application: Application) : AndroidViewModel(application) 
     fun setThemeMode(mode: ThemeMode) {
         if (!isOwnerSession()) return
         viewModelScope.launch { prefs.setThemeMode(mode) }
+    }
+
+    fun setDynamicColorEnabled(enabled: Boolean) {
+        if (!isOwnerSession()) return
+        viewModelScope.launch { prefs.setDynamicColorEnabled(enabled) }
     }
 
     fun setDefaultRegion(region: String) {

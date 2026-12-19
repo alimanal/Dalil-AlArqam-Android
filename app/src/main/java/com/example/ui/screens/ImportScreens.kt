@@ -1,22 +1,30 @@
 package com.example.ui.screens
 
+import androidx.compose.ui.text.input.ImeAction
+
+import com.example.ui.components.rememberKeyboardDismissActions
+
+import com.example.ui.theme.DaleelShapes
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
@@ -52,6 +60,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -64,6 +73,7 @@ import com.example.domain.importer.SqliteJoinMode
 import com.example.domain.importer.SqliteMappingConfig
 import com.example.domain.importer.SqliteTableInfo
 import com.example.ui.components.DaleelSectionHeader
+import com.example.ui.components.DaleelLazyListScrollbar
 import com.example.ui.viewmodel.DatabaseImportUiState
 import com.example.ui.viewmodel.SpreadsheetImportUiState
 
@@ -97,9 +107,12 @@ fun ImportSpreadsheetScreen(
         }.values.map { group -> group.first() to group.size }
     }
 
+    val spreadsheetListState = rememberLazyListState()
+    Box(Modifier.fillMaxSize()) {
     LazyColumn(
+        state = spreadsheetListState,
         modifier = Modifier.fillMaxSize().testTag("spreadsheet_import_screen"),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
+        contentPadding = PaddingValues(start = 18.dp, top = 18.dp, end = 18.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
@@ -287,15 +300,29 @@ fun ImportSpreadsheetScreen(
                 )
             }
 
-            items(sheetGroups, key = { it.first.name }) { (sheet, matchingCount) ->
+            itemsIndexed(sheetGroups, key = { _, group -> group.first.name }) { index, (sheet, matchingCount) ->
                 val mapping = state.mappings.firstOrNull { it.sheetOrTableName == sheet.name }
                 if (mapping != null) {
-                    SheetMappingCard(
-                        sheet = sheet,
-                        mapping = mapping,
-                        matchingSheetsCount = matchingCount,
-                        onMappingChange = onUpdateMapping
-                    )
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            "${index + 1}.",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Box(Modifier.weight(1f)) {
+                            SheetMappingCard(
+                                sheet = sheet,
+                                mapping = mapping,
+                                matchingSheetsCount = matchingCount,
+                                onMappingChange = onUpdateMapping
+                            )
+                        }
+                    }
                 }
             }
 
@@ -360,6 +387,11 @@ fun ImportSpreadsheetScreen(
             }
         }
     }
+    DaleelLazyListScrollbar(
+        listState = spreadsheetListState,
+        modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 1.dp)
+    )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -423,6 +455,7 @@ private fun SheetMappingCard(
                     val selectedNameHeader = mapping.nameColumnIndex
                         ?.let { sheet.headers.getOrNull(it) } ?: "بدون عمود اسم"
                     OutlinedTextField(
+                        shape = DaleelShapes.large,
                         value = selectedNameHeader,
                         onValueChange = {},
                         readOnly = true,
@@ -431,7 +464,10 @@ private fun SheetMappingCard(
                         modifier = Modifier
                             .menuAnchor()
                             .fillMaxWidth()
-                    )
+                    ,
+                        keyboardActions = rememberKeyboardDismissActions(),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
+)
                     ExposedDropdownMenu(
                         expanded = nameDropdownExpanded,
                         onDismissRequest = { nameDropdownExpanded = false }
@@ -517,9 +553,12 @@ fun ImportDatabaseScreen(
         }
     }
 
+    val databaseListState = rememberLazyListState()
+    Box(Modifier.fillMaxSize()) {
     LazyColumn(
+        state = databaseListState,
         modifier = Modifier.fillMaxSize().testTag("sqlite_import_screen"),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
+        contentPadding = PaddingValues(start = 18.dp, top = 18.dp, end = 18.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
@@ -625,15 +664,23 @@ fun ImportDatabaseScreen(
                     ) {
                         Text("قاعدة البيانات مشفرة", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         OutlinedTextField(
+                            shape = DaleelShapes.large,
                             value = dbPassphrase,
                             onValueChange = { dbPassphrase = it },
                             label = { Text("مفتاح فك تشفير SQLCipher") },
                             visualTransformation = PasswordVisualTransformation(),
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
-                        )
+                        ,
+                            keyboardActions = rememberKeyboardDismissActions(),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
+)
                         Button(
-                            onClick = { onSubmitPassphrase(dbPassphrase) },
+                            onClick = {
+                                val submittedPassphrase = dbPassphrase
+                                dbPassphrase = ""
+                                onSubmitPassphrase(submittedPassphrase)
+                            },
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text("فتح القاعدة للفحص")
@@ -652,34 +699,47 @@ fun ImportDatabaseScreen(
                 )
             }
 
-            items(state.tables, key = { it.name }) { table ->
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = table.name,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = if (table.rowCount >= 0) "${table.rowCount} صف" else "عدد الصفوف سيُقرأ أثناء الاستيراد لتسريع الفحص",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "الأعمدة: ${table.columns.joinToString("، ") { "${it.name} (${it.type.ifBlank { "TEXT" }})" }}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        if (table.foreignKeys.isNotEmpty()) {
+            itemsIndexed(state.tables, key = { _, table -> table.name }) { index, table ->
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        "${index + 1}.",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Card(
+                        modifier = Modifier.weight(1f),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(table.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                             Text(
-                                text = "العلاقات: ${table.foreignKeys.joinToString(" | ") { "${it.fromColumn} → ${it.targetTable}.${it.toColumn}" }}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
+                                if (table.rowCount >= 0) "${table.rowCount} صف"
+                                else "عدد الصفوف سيُقرأ أثناء الاستيراد لتسريع الفحص",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            Text(
+                                "الأعمدة: ${table.columns.joinToString("، ") { "${it.name} (${it.type.ifBlank { "TEXT" }})" }}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (table.foreignKeys.isNotEmpty()) {
+                                Text(
+                                    "العلاقات: ${table.foreignKeys.joinToString(" | ") { "${it.fromColumn} → ${it.targetTable}.${it.toColumn}" }}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
                         }
                     }
                 }
             }
+
 
             item {
                 SqliteMappingEditorCard(
@@ -716,6 +776,7 @@ fun ImportDatabaseScreen(
                         onClick = {
                             val rememberForBackground = rememberExternalPassphrase
                             rememberExternalPassphrase = false
+                            dbPassphrase = ""
                             onRegisterExternalSource(rememberForBackground)
                         },
                         modifier = Modifier.fillMaxWidth()
@@ -825,6 +886,11 @@ fun ImportDatabaseScreen(
                 }
             }
         }
+    }
+    DaleelLazyListScrollbar(
+        listState = databaseListState,
+        modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 1.dp)
+    )
     }
 }
 
@@ -977,6 +1043,7 @@ private fun TableColumnDropdown(
     var expanded by remember { mutableStateOf(false) }
     ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = !expanded }) {
         OutlinedTextField(
+            shape = DaleelShapes.large,
             value = selected.ifBlank { "اختر..." },
             onValueChange = {},
             readOnly = true,
@@ -985,7 +1052,10 @@ private fun TableColumnDropdown(
             modifier = Modifier
                 .menuAnchor()
                 .fillMaxWidth()
-        )
+        ,
+            keyboardActions = rememberKeyboardDismissActions(),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
+)
         ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             options.forEach { opt ->
                 DropdownMenuItem(

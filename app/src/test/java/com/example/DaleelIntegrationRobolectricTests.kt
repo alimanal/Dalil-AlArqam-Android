@@ -6,8 +6,12 @@ import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.db.DaleelDatabase
+import com.example.data.db.dao.DirectoryDao
+import com.example.data.db.model.DirectoryEntryWithDetails
 import com.example.data.db.entity.DirectoryEntryEntity
 import com.example.data.db.entity.ImportSourceEntity
+import com.example.data.db.entity.SmsMessageEntity
+import com.example.data.repository.SmsArchiveRepository
 import com.example.domain.importer.ExternalSqliteSourceRepository
 import com.example.domain.importer.ImportEngine
 import com.example.domain.importer.ImportWorker
@@ -96,7 +100,11 @@ class DaleelIntegrationRobolectricTests {
             .build()
         importEngine = ImportEngine(db)
         searchEngine = SearchEngine(db.directoryDao(), db.exceptionDao(), internalDirectoryDao = db.internalDirectoryDao())
-        backupEngine = BackupEngine(db, filesDir = tempFolder.newFolder("backup-files"))
+        backupEngine = BackupEngine(
+            database = db,
+            filesDir = tempFolder.newFolder("backup-files"),
+            deviceKeyProvider = { ByteArray(32) { 0x42.toByte() } }
+        )
     }
 
     @After
@@ -139,6 +147,76 @@ class DaleelIntegrationRobolectricTests {
         assertEquals(2, caller.namesByFrequency.size)
         assertTrue(caller.namesByFrequency.any { it.rawName == "محمد أحمد" })
         assertEquals(result.sourceId, db.importSourceDao().getAllSync().single().id)
+    }
+
+    @Test
+    fun nameSearchSkipsInfixScanWhenFtsFillsPageAndKeepsInfixFallbackWhenNeeded() = runBlocking {
+        val sourceId = db.importSourceDao().insert(
+            ImportSourceEntity(
+                fileName = "search-names.csv",
+                fileUriHash = "search-names-uri",
+                contentHash = "search-names-content",
+                sourceType = "CSV",
+                sheetOrTableCount = 1,
+                totalRecordsImported = 4,
+                validPhoneCount = 4,
+                invalidPhoneCount = 0,
+                nameOnlyCount = 0
+            )
+        )
+        val rawNames = listOf("محمد علي", "محمد أحمد", "محمد صالح", "عبدالرحمن")
+        val entries = rawNames.mapIndexed { index, rawName ->
+            val normalizedName = ArabicNormalizer.normalize(rawName)
+            DirectoryEntryEntity(
+                sourceId = sourceId,
+                rawName = rawName,
+                normalizedName = normalizedName,
+                condensedName = ArabicNormalizer.condense(normalizedName),
+                rawPhone = "077700000$index",
+                normalizedPhone = "+96777700000$index",
+                nationalDigits = "77700000$index",
+                countryCode = "YE",
+                isYemeni = true,
+                isInternational = false,
+                isValidPhone = true,
+                hasPhone = true,
+                phoneValidationReason = "",
+                sheetOrTableName = "Contacts",
+                rowNumber = index + 1,
+                sourceColumnName = "Phone",
+                recordFingerprint = "name-search-bounded-$index"
+            )
+        }
+        db.directoryDao().insertAll(entries)
+
+        val delegate = db.directoryDao()
+        var infixFallbackCalls = 0
+        val countedDao = object : DirectoryDao by delegate {
+            override suspend fun searchByNormalizedLike(
+                normalizedQuery: String,
+                condensedQuery: String,
+                limit: Int
+            ): List<DirectoryEntryWithDetails> {
+                infixFallbackCalls++
+                return delegate.searchByNormalizedLike(normalizedQuery, condensedQuery, limit)
+            }
+        }
+        val engine = SearchEngine(
+            directoryDao = countedDao,
+            exceptionDao = db.exceptionDao(),
+            internalDirectoryDao = db.internalDirectoryDao()
+        )
+
+        // FTS supplies the full requested page, so the legacy infix scan is unnecessary.
+        val prefixResponse = engine.search("محمد", limit = 3)
+        assertEquals(3, prefixResponse.individualResults.size)
+        assertEquals(0, infixFallbackCalls)
+
+        // A mid-token fragment is not an FTS prefix; the infix fallback must still find it.
+        val infixResponse = engine.search("رح", limit = 3)
+        assertEquals(1, infixResponse.individualResults.size)
+        assertEquals("عبدالرحمن", infixResponse.individualResults.single().details.entry.rawName)
+        assertEquals(1, infixFallbackCalls)
     }
 
     @Test
@@ -722,7 +800,7 @@ class DaleelIntegrationRobolectricTests {
         val outStream = ByteArrayOutputStream()
         val manifest = backupEngine.createEncryptedBackup(outStream, "654321", recKey)
         assertEquals(expectedEntryCount, manifest.entriesCount)
-        assertEquals(6, manifest.formatVersion)
+        assertEquals(7, manifest.formatVersion)
         val backupBytes = outStream.toByteArray()
         assertTrue("Encrypted backup must contain payload bytes", backupBytes.isNotEmpty())
 
@@ -880,5 +958,130 @@ class DaleelIntegrationRobolectricTests {
         assertFalse("Receiver-to-sender lookup must not scan the SMS table: $receiverFirst", receiverFirst.contains("SCAN sms_messages"))
     }
 
+
+
+    @Test
+    fun smsCollectionKeepsHandsetsSeparateAndScopesDuplicateDetection() = runBlocking {
+        val repository = SmsArchiveRepository(db.smsArchiveDao(), db.internalDirectoryDao())
+        val collection = "تفريغات عام 2020"
+
+        val ahmedArchive = repository.getOrCreateArchiveForCollection(
+            collectionName = collection,
+            ownerName = "أحمد",
+            ownerPhone = "+967 777 123 456",
+            fallbackDisplayName = "ahmed-export"
+        )
+        val sameAhmedArchive = repository.getOrCreateArchiveForCollection(
+            collectionName = collection,
+            ownerName = "أحمد علي",
+            ownerPhone = "0777123456",
+            fallbackDisplayName = "ahmed-second-export"
+        )
+        assertEquals("Phone formatting must resolve to the same handset archive.", ahmedArchive, sameAhmedArchive)
+
+        val saraArchive = repository.getOrCreateArchiveForCollection(
+            collectionName = collection,
+            ownerName = "سارة",
+            ownerPhone = "+967771234567",
+            fallbackDisplayName = "sara-export"
+        )
+        assertTrue("Different verified phone numbers must never share an archive.", ahmedArchive != saraArchive)
+
+        val nameOnlyArchive = repository.getOrCreateArchiveForCollection(
+            collectionName = collection,
+            ownerName = "صاحب بلا رقم",
+            ownerPhone = null,
+            fallbackDisplayName = "name-only-export"
+        )
+        val sameNameOnlyArchive = repository.getOrCreateArchiveForCollection(
+            collectionName = collection,
+            ownerName = "صاحب بلا رقم",
+            ownerPhone = null,
+            fallbackDisplayName = "another-name-only-export"
+        )
+        assertEquals("Name-only identity should reuse only the exact owner name.", nameOnlyArchive, sameNameOnlyArchive)
+
+        val unknownArchiveOne = repository.getOrCreateArchiveForCollection(
+            collectionName = collection,
+            ownerName = null,
+            ownerPhone = null,
+            fallbackDisplayName = "sms-export"
+        )
+        val unknownArchiveTwo = repository.getOrCreateArchiveForCollection(
+            collectionName = collection,
+            ownerName = null,
+            ownerPhone = null,
+            fallbackDisplayName = "sms-export"
+        )
+        assertTrue("Filename-only exports must not be merged as if the filename were a handset identity.", unknownArchiveOne != unknownArchiveTwo)
+
+        val sourceFileId = repository.registerSourceFile(ahmedArchive, "ahmed.xlsx", "shared-content-hash")
+        db.smsArchiveDao().updateFileStats(
+            fileId = sourceFileId,
+            totalRows = 1,
+            importedRows = 1,
+            excludedRows = 0,
+            invalidRows = 0,
+            reviewRows = 0,
+            status = "COMPLETED"
+        )
+        assertTrue(repository.hasCompletedSourceFile(ahmedArchive, "shared-content-hash"))
+        assertFalse("The same content hash in another handset archive must remain importable.",
+            repository.hasCompletedSourceFile(saraArchive, "shared-content-hash"))
+    }
+
+    @Test
+    fun smsArchiveRepositoryRejectsMessagesRoutedToAnotherHandsetArchive() = runBlocking {
+        val repository = SmsArchiveRepository(db.smsArchiveDao(), db.internalDirectoryDao())
+        val firstArchive = repository.getOrCreateArchiveForCollection(
+            collectionName = "دفعة اختبار",
+            ownerName = "أحمد",
+            ownerPhone = "+967777000001",
+            fallbackDisplayName = "ahmed"
+        )
+        val secondArchive = repository.getOrCreateArchiveForCollection(
+            collectionName = "دفعة اختبار",
+            ownerName = "سارة",
+            ownerPhone = "+967777000002",
+            fallbackDisplayName = "sara"
+        )
+        val firstFile = repository.registerSourceFile(firstArchive, "ahmed.xlsx", "ahmed-hash")
+        val secondFile = repository.registerSourceFile(secondArchive, "sara.xlsx", "sara-hash")
+
+        val firstMessage = SmsMessageEntity(
+            archiveId = firstArchive,
+            sourceFileId = firstFile,
+            sheetName = "SMS",
+            rowNumber = 2,
+            senderRaw = "+967777000001",
+            receiverRaw = "+967777123456",
+            senderNormalized = "+967777000001",
+            receiverNormalized = "+967777123456",
+            body = "رسالة أحمد",
+            timestampMs = 1_700_000_000_000,
+            importedAt = 1_700_000_000_000
+        )
+        val foreignMessage = firstMessage.copy(
+            archiveId = secondArchive,
+            sourceFileId = secondFile,
+            rowNumber = 3,
+            body = "رسالة سارة"
+        )
+
+        var rejected = false
+        try {
+            repository.insertMessageBatches(firstArchive, sequenceOf(firstMessage, foreignMessage), batchSize = 10)
+        } catch (_: IllegalArgumentException) {
+            rejected = true
+        }
+        assertTrue("A batch containing another handset's message must be rejected before insertion.", rejected)
+        assertTrue("The rejected mixed batch must not partially insert messages.",
+            repository.findConversations(firstArchive, "+967777000001").isEmpty())
+
+        repository.insertMessageBatches(firstArchive, sequenceOf(firstMessage), batchSize = 10)
+        assertTrue(repository.findConversations(firstArchive, "+967777000001").isNotEmpty())
+        assertTrue("Messages must not appear in the other handset archive.",
+            repository.findConversations(secondArchive, "+967777000002").isEmpty())
+    }
 
 }
