@@ -385,7 +385,10 @@ fun HomeDashboardScreen(
                     title = "نظرة عامة على الدليل",
                     subtitle = "إحصاءات الدليل الداخلي والقواعد الخارجية",
                     action = {
-                        androidx.compose.material3.TextButton(onClick = { showAllStats = !showAllStats }) {
+                        androidx.compose.material3.TextButton(
+                            onClick = { showAllStats = !showAllStats },
+                            modifier = Modifier.testTag("home_dashboard_toggle_stats")
+                        ) {
                             Text(if (showAllStats) "عرض أقل" else "كل الإحصائيات")
                         }
                     }
