@@ -194,7 +194,7 @@ fun FirstRunSecuritySetupScreen(
                 if (generatedRecoveryKey == null) {
                     Card(
         shape = DaleelShapes.large,
-        border = DaleelCardBorder(),
+        border = daleelCardBorder(),
         modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                         Column(
@@ -731,7 +731,7 @@ fun EntryEditorDialog(
 }
 /** Standard thin outline shared by data and navigation cards. */
 @Composable
-fun DaleelCardBorder(): BorderStroke = BorderStroke(
+fun daleelCardBorder(): BorderStroke = BorderStroke(
     width = 0.5.dp,
     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
 )
@@ -823,8 +823,8 @@ fun StatMetricCard(
     title: String,
     value: String,
     icon: ImageVector,
-    accentColor: Color = MaterialTheme.colorScheme.primary,
     modifier: Modifier = Modifier,
+    accentColor: Color = MaterialTheme.colorScheme.primary,
     onClick: (() -> Unit)? = null
 ) {
     val displayValue = ArabicFormatters.formatMetricCount(value)
