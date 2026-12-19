@@ -116,7 +116,7 @@ jobs:
           echo "Robolectric diagnostics directory: $diagnostic_dir"
 
           # Stream Gradle output and retain it for analysis even if this step times out.
-          ./gradlew --max-workers=2 --console=plain --stacktrace testDebugUnitTest 2>&1 | tee "$diagnostic_dir/gradle-test.log" &
+          ./gradlew --max-workers=2 --console=plain --stacktrace --warning-mode all testDebugUnitTest 2>&1 | tee "$diagnostic_dir/gradle-test.log" &
           gradle_pid=$!
           dump_index=0
           while kill -0 "$gradle_pid" 2>/dev/null; do
@@ -140,6 +140,16 @@ jobs:
           status=$?
           set -e
           echo "Gradle unit-test exit code: $status"
+          if (( status == 0 )) && grep -Eq "app/src/test/.* is deprecated\\." "$diagnostic_dir/gradle-test.log"; then
+            echo "::error::Deprecated Kotlin/Compose API usage remains in app/src/test."
+            grep -E "app/src/test/.* is deprecated\\." "$diagnostic_dir/gradle-test.log" || true
+            exit 1
+          fi
+          if (( status == 0 )) && grep -Eiq "Deprecated Gradle features were used in this build|The .+ (method|property) has been deprecated" "$diagnostic_dir/gradle-test.log"; then
+            echo "::error::A Gradle deprecation warning remains in testDebugUnitTest."
+            grep -Ei "Deprecated Gradle features were used in this build|The .+ (method|property) has been deprecated" "$diagnostic_dir/gradle-test.log" || true
+            exit 1
+          fi
           exit "$status"
 
       - name: Summarize unit test results
@@ -327,6 +337,29 @@ jobs:
           fi
           echo "No Kotlin test sources are disabled."
 
+      - name: Verify deprecated API surface and legacy compatibility allowlist
+        shell: bash
+        run: |
+          set -euo pipefail
+          annotations="$(grep -RInE '^[[:space:]]*@Deprecated\\b' app/src --include='*.kt' || true)"
+          if [[ -n "$annotations" ]]; then
+            echo "::error::Project-owned deprecated Kotlin APIs remain:"
+            echo "$annotations"
+            exit 1
+          fi
+
+          suppressions="$(grep -RInF '@Suppress("DEPRECATION")' app/src/main --include='*.kt' || true)"
+          suppression_count="$(grep -cF '@Suppress("DEPRECATION")' <<< "$suppressions" || true)"
+          if [[ "$suppression_count" != "2" ]] ||
+             ! grep -q 'CallerLockScreenActivity.kt' <<< "$suppressions" ||
+             ! grep -q 'CallerOverlayManager.kt' <<< "$suppressions" ||
+             grep -vE 'CallerLockScreenActivity[.]kt|CallerOverlayManager[.]kt' <<< "$suppressions" | grep -q .; then
+            echo "::error::Unexpected deprecated-API suppression found; only the documented API 24-26 window fallbacks are permitted."
+            echo "$suppressions"
+            exit 1
+          fi
+          echo "No project-owned @Deprecated APIs remain; only the two documented API 24-26 window compatibility fallbacks are suppressed."
+
       - name: Run lint and build debug APK
         id: build
         timeout-minutes: 35
@@ -334,7 +367,17 @@ jobs:
         run: |
           set -euo pipefail
           # lintDebug is a required verification gate; never exclude it or mark it non-blocking.
-          ./gradlew --max-workers=4 --console=plain --stacktrace :app:dependencies lintDebug assembleDebug compileDebugAndroidTestKotlin
+          ./gradlew --max-workers=4 --console=plain --stacktrace --warning-mode all :app:dependencies lintDebug assembleDebug compileDebugAndroidTestKotlin 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"
+          if grep -Eiq "Deprecated Gradle features were used in this build|The .+ (method|property) has been deprecated" "$RUNNER_TEMP/gradle-build.log"; then
+            echo "::error::A Gradle deprecation warning remains in the build configuration."
+            grep -Ei "Deprecated Gradle features were used in this build|The .+ (method|property) has been deprecated" "$RUNNER_TEMP/gradle-build.log" || true
+            exit 1
+          fi
+          if grep -Eq "app/src/(main|androidTest)/.* is deprecated\\." "$RUNNER_TEMP/gradle-build.log"; then
+            echo "::error::Deprecated Kotlin/Android/Compose API usage remains in production or instrumentation sources."
+            grep -E "app/src/(main|androidTest)/.* is deprecated\\." "$RUNNER_TEMP/gradle-build.log" || true
+            exit 1
+          fi
 
       - name: Summarize lintDebug findings
         if: always()
@@ -374,9 +417,8 @@ jobs:
               else:
                   path = ""
               print(f"{severity}: {issue_id}: {path}: {message}")
-          errors = counts.get("Error", 0) + counts.get("Fatal", 0)
-          if errors:
-              raise SystemExit(f"lintDebug has {errors} error(s)")
+          if issues:
+              raise SystemExit(f"lintDebug must report zero issues; found {len(issues)}")
           PY
 
       - name: Upload lintDebug report
@@ -643,7 +685,7 @@ jobs:
           # before failing the job. With set -euo pipefail alone, the old pipeline exited at
           # connectedDebugAndroidTest and hid the actual AndroidJUnitRunner failure from artifacts.
           set +e
-          ./gradlew --stacktrace connectedDebugAndroidTest 2>&1 | tee "$RUNNER_TEMP/sqlcipher-instrumentation.log"
+          ./gradlew --stacktrace --warning-mode all connectedDebugAndroidTest 2>&1 | tee "$RUNNER_TEMP/sqlcipher-instrumentation.log"
           gradle_status=${PIPESTATUS[0]}
           set -e
           adb -s "$emulator_serial" logcat -d -b all -v threadtime \
@@ -983,7 +1025,7 @@ jobs:
           while (( attempt <= 2 )); do
             adb -s "$emulator_serial" logcat -c || true
             set +e
-            ./gradlew --stacktrace connectedDebugAndroidTest \
+            ./gradlew --stacktrace --warning-mode all connectedDebugAndroidTest \
               -Pandroid.testInstrumentationRunnerArguments.class=com.example.Android15StartupSmokeTest \
               2>&1 | tee -a "$RUNNER_TEMP/android15-startup-test.log"
             gradle_status=${PIPESTATUS[0]}
@@ -1068,7 +1110,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ./gradlew --stacktrace testDebugUnitTest --tests '*SqliteScaleBenchmarkTests'
+          ./gradlew --stacktrace --warning-mode all testDebugUnitTest --tests '*SqliteScaleBenchmarkTests'
 
       - name: Report 20-million-row SQLite benchmark metrics
         if: ${{ !cancelled() && steps.sqlite-scale.outcome == 'success' }}
@@ -1096,6 +1138,7 @@ jobs:
           PY
 
       - name: Verify packaged APK manifest permissions and CallScreening registration
+        id: verify-offline-manifest
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: bash
         run: |
@@ -1109,12 +1152,13 @@ jobs:
           grep -q 'android.permission.BIND_SCREENING_SERVICE' "$manifest_dump"
           grep -q 'android.telecom.CallScreeningService' "$manifest_dump"
           ! grep -q 'android.permission.INTERNET' "$manifest_dump"
+          ! grep -q 'android.permission.ACCESS_NETWORK_STATE' "$manifest_dump"
           ! grep -q 'android.permission.BIND_CALL_SCREENING_SERVICE' "$manifest_dump"
           echo "Packaged APK manifest caller-screening registration and offline permissions verified."
 
       - name: Upload debug APK
         # Preserve a usable debug build even when an emulator-only test fails.
-        if: always() && steps.build.outcome == 'success'
+        if: always() && steps.build.outcome == 'success' && steps.verify-offline-manifest.outcome == 'success'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: Dalil-AlArqam-debug-apk

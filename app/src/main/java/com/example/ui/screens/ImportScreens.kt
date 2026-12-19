@@ -462,7 +462,7 @@ private fun SheetMappingCard(
                         label = { Text("عمود الاسم") },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = nameDropdownExpanded) },
                         modifier = Modifier
-                            .menuAnchor()
+                            .menuAnchor(androidx.compose.material3.ExposedDropdownMenuAnchorType.PrimaryNotEditable)
                             .fillMaxWidth()
                     ,
                         keyboardActions = rememberKeyboardDismissActions(),
@@ -1050,7 +1050,7 @@ private fun TableColumnDropdown(
             label = { Text(label) },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
             modifier = Modifier
-                .menuAnchor()
+                .menuAnchor(androidx.compose.material3.ExposedDropdownMenuAnchorType.PrimaryNotEditable)
                 .fillMaxWidth()
         ,
             keyboardActions = rememberKeyboardDismissActions(),

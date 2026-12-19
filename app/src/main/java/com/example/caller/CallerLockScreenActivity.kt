@@ -67,6 +67,7 @@ class CallerLockScreenActivity : ComponentActivity() {
             val km = getSystemService(KeyguardManager::class.java)
             km?.requestDismissKeyguard(this, null)
         } else {
+            // API 24-26 have no setShowWhenLocked/setTurnScreenOn methods; keep flags only for them.
             @Suppress("DEPRECATION")
             window.addFlags(
                 WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or

@@ -50,7 +50,7 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Message
+import androidx.compose.material.icons.automirrored.filled.Message
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Search
@@ -148,8 +148,8 @@ import kotlinx.coroutines.delay
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.haze
-import dev.chrisbanes.haze.hazeChild
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.hazeEffect
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -400,7 +400,7 @@ fun DaleelRootApp(
                 DrawerNavItem("البحث بالرقم", Icons.Filled.Search, AppRoute.SearchByPhone, "nav_search_phone", "ابدأ"),
                 DrawerNavItem("استيراد Excel وCSV", Icons.Filled.TableChart, AppRoute.ImportSpreadsheet, "nav_import_sheet", "إضافة البيانات"),
                 DrawerNavItem("أرشيف رسائل SMS", Icons.Filled.Sms, AppRoute.SmsArchives, "nav_sms_archive", "الرسائل"),
-                DrawerNavItem("ارتباطات أرقام SMS", Icons.Filled.Message, AppRoute.SmsAssociationSearch, "nav_sms_associations", "الرسائل"),
+                DrawerNavItem("ارتباطات أرقام SMS", Icons.AutoMirrored.Filled.Message, AppRoute.SmsAssociationSearch, "nav_sms_associations", "الرسائل"),
                 DrawerNavItem("استيراد قاعدة SQLite", Icons.Filled.Dataset, AppRoute.ImportDatabase, "nav_import_db", "إضافة البيانات"),
                 DrawerNavItem("إدارة الدليل", Icons.Filled.Storage, AppRoute.ManageDatabase(0), "nav_manage_db", "إدارة الدليل"),
                 DrawerNavItem("المصادر المستوردة", Icons.Filled.FolderOpen, AppRoute.ManageSources, "nav_sources", "إدارة الدليل"),
@@ -718,7 +718,7 @@ fun DaleelRootApp(
                             NavHost(
                                 navController = navController,
                                 startDestination = AppRoute.Home,
-                                modifier = Modifier.widthIn(max = 960.dp).fillMaxSize().haze(state = navigationHazeState)
+                                modifier = Modifier.widthIn(max = 960.dp).fillMaxSize().hazeSource(state = navigationHazeState)
                             ) {
                             composable<AppRoute.Home> {
                                 val stats by mainVm.stats.collectAsStateWithLifecycle()
@@ -1180,7 +1180,7 @@ fun DaleelRootApp(
                                     .padding(bottom = 12.dp)
                                     .clip(CircleShape)
                                     .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.55f))
-                                    .hazeChild(
+                                    .hazeEffect(
                                         state = navigationHazeState,
                                         style = HazeStyle(
                                             backgroundColor = Color.Transparent,

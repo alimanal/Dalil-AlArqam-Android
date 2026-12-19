@@ -29,11 +29,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
+import android.content.ClipData
+import kotlinx.coroutines.launch
 import androidx.compose.ui.tooling.preview.Preview
 import com.example.ui.theme.DaleelCorners
 import com.example.ui.theme.DaleelControlSize
@@ -62,7 +65,8 @@ fun DaleelEvidenceHash(
     label: String = "SHA-256",
     verified: Boolean? = null
 ) {
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val clipboardScope = rememberCoroutineScope()
     val scheme = MaterialTheme.colorScheme
 
     Column(
@@ -96,7 +100,7 @@ fun DaleelEvidenceHash(
                 null -> Unit
             }
             IconButton(
-                onClick = { clipboard.setText(AnnotatedString(hash)) },
+                onClick = { clipboardScope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("SHA-256", hash))) } },
                 modifier = Modifier.size(DaleelControlSize.iconButton)
             ) {
                 Icon(
@@ -132,7 +136,8 @@ fun DaleelTimestamp(
     showLocal: Boolean = true,
     copyable: Boolean = true
 ) {
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val clipboardScope = rememberCoroutineScope()
     val instant = remember(utcIso) { Instant.parse(utcIso) }
     val localFormatter = remember {
         DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss", Locale.ROOT)
@@ -170,7 +175,7 @@ fun DaleelTimestamp(
             }
             if (copyable) {
                 IconButton(
-                    onClick = { clipboard.setText(AnnotatedString(utcIso)) },
+                    onClick = { clipboardScope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("UTC timestamp", utcIso))) } },
                     modifier = Modifier.size(DaleelControlSize.iconButton)
                 ) {
                     Icon(

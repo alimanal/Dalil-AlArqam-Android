@@ -19,10 +19,6 @@ object DaleelSpacing {
     val xxxl = 40.dp
     val huge = 48.dp
 
-    @Deprecated("Use xxxl")
-    val section = xxxl
-    @Deprecated("Use huge")
-    val page = huge
 }
 
 object DaleelCorners {
@@ -32,16 +28,6 @@ object DaleelCorners {
     val lg = 16.dp
     val xl = 24.dp
 
-    @Deprecated("Use xs")
-    val extraSmall = xs
-    @Deprecated("Use sm")
-    val small = sm
-    @Deprecated("Use md")
-    val medium = md
-    @Deprecated("Use lg")
-    val large = lg
-    @Deprecated("Use xl")
-    val extraLarge = xl
 }
 
 object DaleelElevation {
@@ -50,12 +36,6 @@ object DaleelElevation {
     val medium = 3.dp
     val high = 6.dp
 
-    @Deprecated("Use low")
-    val subtle = low
-    @Deprecated("Use medium")
-    val raised = medium
-    @Deprecated("Use high")
-    val overlay = high
 }
 
 object DaleelControlSize {
@@ -67,12 +47,6 @@ object DaleelControlSize {
     val standardIcon = 20.dp
     val largeIcon = 24.dp
 
-    @Deprecated("Use touchTarget")
-    val minimumTouchTarget = touchTarget
-    @Deprecated("Use buttonLarge")
-    val prominentButton = buttonLarge
-    @Deprecated("Use input")
-    val textField = input
 }
 
 object DaleelMotion {
@@ -80,14 +54,6 @@ object DaleelMotion {
     const val medium = 250
     const val slow = 300
 
-    @Deprecated("Use fast")
-    const val immediateFeedbackMillis = fast
-    @Deprecated("Use medium")
-    const val standardMillis = medium
-    @Deprecated("Use medium")
-    const val emphasizedMillis = medium
-    @Deprecated("Use slow")
-    const val navigationMillis = slow
 
     val standardEasing: Easing = FastOutSlowInEasing
     val decelerateEasing: Easing = LinearOutSlowInEasing

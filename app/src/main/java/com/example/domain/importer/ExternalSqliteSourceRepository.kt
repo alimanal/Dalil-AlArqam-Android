@@ -804,17 +804,6 @@ class ExternalSqliteSourceRepository(
         )
     }
 
-    /**
-     * Legacy entry point retained only to fail safely if an old caller remains.
-     * External SQLite sources are searched through their original native indexes.
-     */
-    @Deprecated("External SQLite sources are read directly; auxiliary sidecars are forbidden.")
-    suspend fun buildAuxiliaryIndex(sourceId: Long) {
-        require(dao.getById(sourceId) != null) { "مصدر قاعدة البيانات غير موجود." }
-        throw UnsupportedOperationException(
-            "إنشاء فهارس مساعدة لقواعد SQLite الخارجية معطّل؛ استخدم الفهارس الأصلية داخل القاعدة."
-        )
-    }
 
     private fun migrateLegacySidecar(file: File, sourceId: Long, purpose: String) {
         val keyId = "$sourceId-$purpose"

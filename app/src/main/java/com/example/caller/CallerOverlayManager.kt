@@ -70,6 +70,7 @@ object CallerOverlayManager {
             val layoutType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
             } else {
+                // TYPE_APPLICATION_OVERLAY starts at API 26; TYPE_PHONE is required on API 24-25.
                 @Suppress("DEPRECATION")
                 WindowManager.LayoutParams.TYPE_PHONE
             }
@@ -118,10 +119,11 @@ object CallerOverlayManager {
             // Header row: Badge + SIM + Close
             val headerRow = AccessibleDragHandleLayout(appCtx).apply {
                 contentDescription = "منطقة سحب لتحريك نافذة معلومات المتصل"
+                setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE)
                 isClickable = true
                 isFocusable = true
                 setOnClickListener {
-                    announceForAccessibility("يمكن سحب هذه المنطقة لتحريك نافذة معلومات المتصل")
+                    contentDescription = "يمكن سحب هذه المنطقة لتحريك نافذة معلومات المتصل"
                 }
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL

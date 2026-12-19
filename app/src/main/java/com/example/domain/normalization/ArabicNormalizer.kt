@@ -215,7 +215,7 @@ object ArabicNormalizer {
             "SD" -> "السودان"
             "US" -> "الولايات المتحدة"
             "GB" -> "المملكة المتحدة"
-            else -> Locale("", regionCode).getDisplayCountry(Locale("ar")).ifBlank { regionCode }
+            else -> Locale.forLanguageTag("und-$regionCode").getDisplayCountry(Locale.forLanguageTag("ar")).ifBlank { regionCode }
         }
     }
 }
