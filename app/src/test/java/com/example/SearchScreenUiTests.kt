@@ -19,7 +19,6 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.hasText
@@ -710,7 +709,7 @@ class SearchScreenUiTests {
         listOf("YEMEN_MOBILE", "SABAFON", "YOU").forEach { operator ->
             composeRule.onNodeWithTag("operator_logo_asset_$operator").assertExists()
         }
-        composeRule.onNodeWithTag("search_carrier_filters").performTouchInput { swipeLeft() }
+        composeRule.onNodeWithTag("search_carrier_filters").performScrollToIndex(4)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("operator_logo_asset_Y_TELECOM").assertExists()
     }
