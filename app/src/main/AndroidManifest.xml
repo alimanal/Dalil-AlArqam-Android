@@ -9,8 +9,7 @@
         </intent>
     </queries>
 
-    <!-- Offline-only privacy guarantee: NO INTERNET or network permissions in final merged manifest. -->
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
+    <!-- Offline-only privacy guarantee: no network permissions are declared by the app. -->
     <!-- Optional permissions requested only with explicit user explanation: -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -50,17 +49,6 @@
             android:showWhenLocked="true"
             android:turnScreenOn="true"
             android:theme="@style/Theme.DaleelAlArqam" />
-
-        <!-- WorkManager is configured by DaleelApplication (Configuration.Provider); disable only its automatic Startup initializer. -->
-        <provider
-            android:name="androidx.startup.InitializationProvider"
-            android:authorities="${applicationId}.androidx-startup"
-            android:exported="false"
-            tools:node="merge">
-            <meta-data
-                android:name="androidx.work.WorkManagerInitializer"
-                tools:node="remove" />
-        </provider>
 
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"
