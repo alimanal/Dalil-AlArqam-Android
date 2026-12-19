@@ -844,7 +844,7 @@ fun SearchScreen(
         Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(
             MaterialTheme.colorScheme.surfaceContainerLowest,
             MaterialTheme.colorScheme.background
-        ))) {
+        )))) {
             Column(
                 modifier = Modifier.fillMaxWidth()
                     .padding(horizontal = DaleelSpacing.md, vertical = DaleelSpacing.md)
