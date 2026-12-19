@@ -869,13 +869,13 @@ jobs:
           user_unlocked=false
           for attempt in $(seq 1 90); do
             unlocked_state="$(adb -s "$emulator_serial" shell cmd user is-user-unlocked 0 2>/dev/null | tr -d '\r' | tr -d '[:space:]' || true)"
-            files_state="$(adb -s "$emulator_serial" shell run-as com.aistudio.daleel.alarqam sh -c 'test -d files && echo ready' 2>/dev/null | tr -d '\r' | tr -d '[:space:]' || true)"
-            if [ "$unlocked_state" = "true" ] && [ "$files_state" = "ready" ]; then
+            app_data_state="$(adb -s "$emulator_serial" shell run-as com.aistudio.daleel.alarqam sh -c 'test -d . && echo ready' 2>/dev/null | tr -d '\r' | tr -d '[:space:]' || true)"
+            if [ "$unlocked_state" = "true" ] && [ "$app_data_state" = "ready" ]; then
               user_unlocked=true
               break
             fi
             if (( attempt % 15 == 0 )); then
-              echo "Waiting for user 0 credential-encrypted storage (attempt $attempt/90): unlocked=$unlocked_state files=$files_state"
+              echo "Waiting for user 0 credential-encrypted app data access (attempt $attempt/90): unlocked=$unlocked_state app_data=$app_data_state"
             fi
             adb -s "$emulator_serial" shell input keyevent 82 || true
             adb -s "$emulator_serial" shell wm dismiss-keyguard || true
@@ -888,7 +888,8 @@ jobs:
             echo "User diagnostics:"
             adb -s "$emulator_serial" shell dumpsys user || true
             echo "App-private storage diagnostics:"
-            adb -s "$emulator_serial" shell run-as com.aistudio.daleel.alarqam ls -la files || true
+            adb -s "$emulator_serial" shell run-as com.aistudio.daleel.alarqam pwd || true
+            adb -s "$emulator_serial" shell run-as com.aistudio.daleel.alarqam ls -la . || true
             adb -s "$emulator_serial" logcat -d -b all -t 2000 || true
             exit 1
           fi
