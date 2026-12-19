@@ -1,5 +1,6 @@
 package com.example.domain.importer
 
+import android.content.Context
 import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SimpleSQLiteQuery
@@ -21,7 +22,8 @@ import java.io.File
 
 class ImportEngine(
     private val database: DaleelDatabase,
-    private val userAccounts: UserAccountManager? = null
+    private val userAccounts: UserAccountManager? = null,
+    private val appContext: Context? = null
 ) {
     private fun requireImportPermission() {
         if (userAccounts != null && !userAccounts.isAllowed(OwnerPermission.IMPORT_DATA)) {
@@ -388,7 +390,7 @@ class ImportEngine(
         val freePages = readPragmaLong(db, "freelist_count")
         val pageSize = readPragmaLong(db, "page_size")
         val reusableBytes = saturatingMultiply(freePages, pageSize)
-        val availableBytes = saturatingAdd(parent.usableSpace, reusableBytes)
+        val availableBytes = saturatingAdd(StorageSpace.availableBytes(appContext, parent), reusableBytes)
 
         if (availableBytes < requiredFreeBytes) {
             throw ImportInsufficientStorageException(
