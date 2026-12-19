@@ -217,10 +217,11 @@ class SearchScreenUiTests {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_filter_yemen_mobile").assertIsSelected()
         // Yemen Mobile's 77 prefix must retain the matching external record.
-        composeRule.onNodeWithTag("search_screen")
-            .performScrollToKey("name|0|قاعدة خارجية|+967771234567|اسم يمن موبايل")
+        val yemenMobileResult = composeRule.onNodeWithText("اسم يمن موبايل")
+        yemenMobileResult.assertExists()
+        yemenMobileResult.performScrollTo()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("اسم يمن موبايل").assertIsDisplayed()
+        yemenMobileResult.assertIsDisplayed()
 
         composeRule.onNodeWithTag("search_filter_you").performClick()
         composeRule.waitForIdle()
@@ -233,10 +234,11 @@ class SearchScreenUiTests {
 
         // Scroll by the stable result key rather than a positional index: adaptive grids
         // may change their item layout as the available width changes.
-        composeRule.onNodeWithTag("search_screen")
-            .performScrollToKey("name|0|قاعدة خارجية|+967771234567|اسم يمن موبايل")
+        val yemenMobileResult = composeRule.onNodeWithText("اسم يمن موبايل")
+        yemenMobileResult.assertExists()
+        yemenMobileResult.performScrollTo()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("اسم يمن موبايل").assertIsDisplayed()
+        yemenMobileResult.assertIsDisplayed()
     }
 
     @Test

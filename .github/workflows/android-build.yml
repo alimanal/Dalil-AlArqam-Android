@@ -975,20 +975,43 @@ jobs:
           adb -s "$emulator_serial" shell settings put global animator_duration_scale 0 || true
           adb -s "$emulator_serial" logcat -c
 
-          # [مُضاف] Keep Gradle's exit code and always save device logs for diagnosis.
-          set +e
-          ./gradlew --stacktrace connectedDebugAndroidTest \
-            -Pandroid.testInstrumentationRunnerArguments.class=com.example.Android15StartupSmokeTest \
-            2>&1 | tee "$RUNNER_TEMP/android15-startup-test.log"
-          gradle_status=${PIPESTATUS[0]}
-          set -e
-          adb -s "$emulator_serial" logcat -d -b all -v threadtime \
-            > "$RUNNER_TEMP/android15-startup-logcat.txt" || true
+          # [مُعدل] Retry once only for a confirmed emulator system-service failure.
+          # A real instrumentation assertion/crash must fail immediately and must never be retried away.
+          gradle_status=1
+          attempt=1
+          while (( attempt <= 2 )); do
+            adb -s "$emulator_serial" logcat -c || true
+            set +e
+            ./gradlew --stacktrace connectedDebugAndroidTest \
+              -Pandroid.testInstrumentationRunnerArguments.class=com.example.Android15StartupSmokeTest \
+              2>&1 | tee -a "$RUNNER_TEMP/android15-startup-test.log"
+            gradle_status=${PIPESTATUS[0]}
+            set -e
+            adb -s "$emulator_serial" logcat -d -b all -v threadtime \
+              > "$RUNNER_TEMP/android15-startup-logcat.txt" || true
+
+            if (( gradle_status == 0 )); then
+              break
+            fi
+
+            if (( attempt >= 2 )) || ! grep -Eq "Can't find service: (package|activity)|Failed to get current user ID|DELETE_FAILED_INTERNAL_ERROR" \
+              "$RUNNER_TEMP/android15-startup-test.log"; then
+              echo "::error::Android 15 startup smoke test failed with exit code $gradle_status; no retryable emulator-service failure was confirmed or the single retry was exhausted."
+              grep -E "I/TestRunner|E/TestRunner|FATAL EXCEPTION|AndroidRuntime|Process .* has died|INSTRUMENTATION_|Can't find service|Failed to get current user ID|DELETE_FAILED_INTERNAL_ERROR" \
+                "$RUNNER_TEMP/android15-startup-logcat.txt" | tail -n 240 || true
+              exit "$gradle_status"
+            fi
+
+            echo "::warning::Android 15 emulator lost PackageManager/ActivityManager before instrumentation; waiting for stable services before one infrastructure-only retry."
+            if ! wait_for_android15_stable_user; then
+              echo "::error::Android 15 system services did not recover; preserving the original instrumentation failure."
+              exit "$gradle_status"
+            fi
+            attempt=$((attempt + 1))
+          done
 
           if (( gradle_status != 0 )); then
-            echo "::error::Android 15 startup smoke test failed with exit code $gradle_status."
-            grep -E "I/TestRunner|E/TestRunner|FATAL EXCEPTION|AndroidRuntime|Process .* has died|INSTRUMENTATION_" \
-              "$RUNNER_TEMP/android15-startup-logcat.txt" | tail -n 240 || true
+            echo "::error::Android 15 startup smoke test still failed after the single infrastructure retry."
             exit "$gradle_status"
           fi
 
