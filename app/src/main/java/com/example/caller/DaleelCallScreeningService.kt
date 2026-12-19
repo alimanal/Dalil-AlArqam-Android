@@ -2,7 +2,10 @@ package com.example.caller
 
 import android.Manifest
 import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
@@ -10,7 +13,6 @@ import android.telecom.Call
 import android.telecom.CallScreeningService
 import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
-import android.telephony.PhoneStateListener
 import android.telephony.TelephonyCallback
 import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
@@ -125,19 +127,41 @@ class DaleelCallScreeningService : CallScreeningService() {
             }
             runCatching { tm.registerTelephonyCallback(mainExecutor, callback) }
         } else {
-            @Suppress("DEPRECATION")
-            val listener = object : PhoneStateListener() {
-                @Suppress("OVERRIDE_DEPRECATION")
-                override fun onCallStateChanged(state: Int, phoneNumber: String?) {
-                    if (state == TelephonyManager.CALL_STATE_IDLE) {
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    if (
+                        intent.action == TelephonyManager.ACTION_PHONE_STATE_CHANGED &&
+                        intent.getStringExtra(TelephonyManager.EXTRA_STATE) ==
+                        TelephonyManager.EXTRA_STATE_IDLE
+                    ) {
                         CallerOverlayManager.dismissOverlay(applicationContext)
-                        @Suppress("DEPRECATION")
-                        runCatching { tm.listen(this, LISTEN_NONE) }
+                        runCatching { applicationContext.unregisterReceiver(this) }
                     }
                 }
             }
-            @Suppress("DEPRECATION")
-            runCatching { tm.listen(listener, PhoneStateListener.LISTEN_CALL_STATE) }
+
+            try {
+                // PHONE_STATE is a framework-protected broadcast sent by the privileged telephony process.
+                // EXPORTED is required because that sender may use a non-system privileged UID.
+                ContextCompat.registerReceiver(
+                    applicationContext,
+                    receiver,
+                    IntentFilter(TelephonyManager.ACTION_PHONE_STATE_CHANGED),
+                    ContextCompat.RECEIVER_EXPORTED
+                )
+            } catch (error: RuntimeException) {
+                Log.w(TAG, "Unable to register the legacy call-state broadcast receiver", error)
+                return
+            }
+
+            // Close the race where the call ended before the one-shot receiver was registered.
+            val callStillActive = runCatching {
+                getSystemService(TelecomManager::class.java)?.isInCall
+            }.getOrNull()
+            if (callStillActive == false) {
+                CallerOverlayManager.dismissOverlay(applicationContext)
+                runCatching { applicationContext.unregisterReceiver(receiver) }
+            }
         }
     }
 
