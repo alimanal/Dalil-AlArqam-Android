@@ -19,6 +19,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.hasText
@@ -706,16 +707,20 @@ class SearchScreenUiTests {
             }
         }
         composeRule.onNodeWithTag("search_options_toggle").performClick()
-        listOf("YEMEN_MOBILE", "SABAFON", "YOU", "Y_TELECOM").forEach { operator ->
-            composeRule.onNodeWithTag("operator_logo_asset_$operator").performScrollTo().assertExists()
+        listOf("YEMEN_MOBILE", "SABAFON", "YOU").forEach { operator ->
+            composeRule.onNodeWithTag("operator_logo_asset_$operator").assertExists()
         }
+        composeRule.onNodeWithTag("search_carrier_filters").performTouchInput { swipeLeft() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("operator_logo_asset_Y_TELECOM").assertExists()
     }
 
     @Test
     fun androidManufacturerRestrictionsAreCollapsedAndExpandable() {
         composeRule.setContent { DaleelTheme { AppInfoScreen() } }
         composeRule.onAllNodesWithText("CallScreeningService وحدها لا تعرض واجهة عائمة", substring = true).assertCountEquals(0)
-        composeRule.onNodeWithTag("app_info_android_restrictions_toggle").performScrollTo().performClick()
+        composeRule.onNodeWithTag("app_info_screen").performScrollToKey("app_info_android_restrictions")
+        composeRule.onNodeWithTag("app_info_android_restrictions_toggle").performClick()
         composeRule.onNodeWithText("CallScreeningService وحدها لا تعرض واجهة عائمة", substring = true).assertIsDisplayed()
     }
 

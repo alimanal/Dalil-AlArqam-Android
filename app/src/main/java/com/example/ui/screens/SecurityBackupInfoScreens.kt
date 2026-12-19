@@ -1217,7 +1217,7 @@ fun AppInfoScreen() {
             )
         }
 
-        item {
+        item(key = "app_info_android_restrictions") {
             var showAndroidRestrictions by rememberSaveable { mutableStateOf(false) }
             val restrictionBullets = listOf(
                 "خدمة CallScreeningService وحدها لا تعرض واجهة عائمة؛ بل توفر حدث المكالمة فقط، بينما تتطلب النافذة العائمة إذن SYSTEM_ALERT_WINDOW أو إشعاراً عالي الأولوية.",
