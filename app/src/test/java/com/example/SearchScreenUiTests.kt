@@ -216,12 +216,13 @@ class SearchScreenUiTests {
         composeRule.onNodeWithTag("search_filter_yemen_mobile").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_filter_yemen_mobile").assertIsSelected()
-        // Yemen Mobile's 77 prefix must retain the matching external record.
-        val yemenMobileResult = composeRule.onNodeWithText("اسم يمن موبايل")
-        yemenMobileResult.assertExists()
-        yemenMobileResult.performScrollTo()
+        // LazyVerticalGrid composes only nearby items. Scroll by the stable item
+        // key before querying its text semantics.
+        val yemenMobileResultKey = "name|0|قاعدة خارجية|+967771234567|اسم يمن موبايل"
+        composeRule.onNodeWithTag("search_screen").performScrollToKey(yemenMobileResultKey)
         composeRule.waitForIdle()
-        yemenMobileResult.assertIsDisplayed()
+        val yemenMobileResult = composeRule.onNodeWithText("اسم يمن موبايل")
+        yemenMobileResult.assertExists().assertIsDisplayed()
 
         composeRule.onNodeWithTag("search_filter_you").performClick()
         composeRule.waitForIdle()
@@ -233,10 +234,9 @@ class SearchScreenUiTests {
         composeRule.onNodeWithTag("search_filter_all").assertIsSelected()
 
         // The result remains available after clearing the carrier filter.
-        yemenMobileResult.assertExists()
-        yemenMobileResult.performScrollTo()
+        composeRule.onNodeWithTag("search_screen").performScrollToKey(yemenMobileResultKey)
         composeRule.waitForIdle()
-        yemenMobileResult.assertIsDisplayed()
+        composeRule.onNodeWithText("اسم يمن موبايل").assertExists().assertIsDisplayed()
     }
 
     @Test
