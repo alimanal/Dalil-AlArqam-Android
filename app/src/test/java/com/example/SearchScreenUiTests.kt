@@ -11,7 +11,6 @@ import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsNotSelected
@@ -715,7 +714,7 @@ class SearchScreenUiTests {
     @Test
     fun androidManufacturerRestrictionsAreCollapsedAndExpandable() {
         composeRule.setContent { DaleelTheme { AppInfoScreen() } }
-        composeRule.onNodeWithText("CallScreeningService وحدها لا تعرض واجهة عائمة", substring = true).assertDoesNotExist()
+        composeRule.onAllNodesWithText("CallScreeningService وحدها لا تعرض واجهة عائمة", substring = true).assertCountEquals(0)
         composeRule.onNodeWithTag("app_info_android_restrictions_toggle").performScrollTo().performClick()
         composeRule.onNodeWithText("CallScreeningService وحدها لا تعرض واجهة عائمة", substring = true).assertIsDisplayed()
     }
