@@ -46,7 +46,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import com.example.ui.components.DaleelCardBorder
+import com.example.ui.components.daleelCardBorder
 import com.example.ui.theme.DaleelShapes
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FloatingActionButton
