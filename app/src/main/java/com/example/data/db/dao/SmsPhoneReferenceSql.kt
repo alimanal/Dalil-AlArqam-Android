@@ -77,7 +77,7 @@ internal object SmsPhoneReferenceSql {
         """.trimIndent()
         return SimpleSQLiteQuery(
             sql,
-            arrayOf(archiveId, sourceFileId, if (ownerMatches) 1 else 0,
+            arrayOf<Any>(archiveId, sourceFileId, if (ownerMatches) 1 else 0,
                 lookupPhone, lookupPhone, *patterns.toTypedArray(), limit, offset)
         )
     }
