@@ -43,12 +43,12 @@ class SmsPhoneReferenceDaoTests {
     }
 
     @Test
-    fun numberReferenceFindsArchiveOwnerSenderReceiverAndSmsBodyFormats() = runBlocking {
+    fun numberReferenceFindsSenderReceiverAndFormattedSmsBodyTokens() = runBlocking {
         val archiveId = database.smsArchiveDao().insertArchive(
             SmsArchiveEntity(
-                name = "أرشيف اختبار الرقم",
-                ownerName = "صاحب الأرشيف",
-                ownerPhone = "+967771234567",
+                name = "أرشيف اختبار صيغ الرقم",
+                ownerName = "صاحب آخر",
+                ownerPhone = "+967700000099",
                 createdAt = 1_700_000_000_000L,
                 updatedAt = 1_700_000_000_000L
             )
@@ -63,36 +63,12 @@ class SmsPhoneReferenceDaoTests {
         )
         database.smsArchiveDao().insertMessages(
             listOf(
-                message(
-                    archiveId, sourceId, row = 1,
-                    sender = "+967700000001", receiver = "+967700000002",
-                    body = "رسالة لا تحتوي الرقم محل البحث"
-                ),
-                message(
-                    archiveId, sourceId, row = 2,
-                    sender = "+967771234567", receiver = "+967700000002",
-                    body = "الرقم طرف مرسل"
-                ),
-                message(
-                    archiveId, sourceId, row = 3,
-                    sender = "+967700000003", receiver = "+967771234567",
-                    body = "الرقم طرف مستقبل"
-                ),
-                message(
-                    archiveId, sourceId, row = 4,
-                    sender = "+967700000004", receiver = "+967700000005",
-                    body = "رقم في النص: 00967771234567"
-                ),
-                message(
-                    archiveId, sourceId, row = 5,
-                    sender = "+967700000006", receiver = "+967700000007",
-                    body = "رقم محلي: 77-123-4567"
-                ),
-                message(
-                    archiveId, sourceId, row = 6,
-                    sender = "+967700000008", receiver = "+967700000009",
-                    body = "أرقام عربية: ٠٧٧١٢٣٤٥٦٧"
-                )
+                message(archiveId, sourceId, 1, "+967771234567", "+967700000002", "الرقم طرف مرسل"),
+                message(archiveId, sourceId, 2, "+967700000003", "+967771234567", "الرقم طرف مستقبل"),
+                message(archiveId, sourceId, 3, "+967700000004", "+967700000005", "رقم دولي بصيغة 00967771234567"),
+                message(archiveId, sourceId, 4, "+967700000006", "+967700000007", "رقم محلي: 0771-234-567"),
+                message(archiveId, sourceId, 5, "+967700000008", "+967700000009", "أرقام عربية: ٠٧٧١٢٣٤٥٦٧"),
+                message(archiveId, sourceId, 6, "+967700000010", "+967700000011", "رقم أطول لا يجب مطابقته: 97712345678")
             )
         )
 
@@ -100,14 +76,50 @@ class SmsPhoneReferenceDaoTests {
         assertEquals(1, found.size)
         assertEquals(archiveId, found.single().archiveId)
         assertEquals(sourceId, found.single().sourceFileId)
-        assertEquals(6L, found.single().messageCount)
+        assertEquals(5L, found.single().messageCount)
 
         val conversation = repository.getAssociationConversation(
             archiveId = archiveId,
             sourceFileId = sourceId,
             rawLookupPhone = "+967771234567"
         )
-        assertEquals(6, conversation.size)
+        assertEquals(5, conversation.size)
+        assertTrue(conversation.none { it.body.contains("97712345678") })
+    }
+
+    @Test
+    fun archiveOwnerPhoneCreatesAssociationEvenWhenMessageEndpointsDoNotMatch() = runBlocking {
+        val archiveId = database.smsArchiveDao().insertArchive(
+            SmsArchiveEntity(
+                name = "أرشيف صاحب الرقم",
+                ownerName = "صاحب الأرشيف",
+                ownerPhone = "+967771234567",
+                createdAt = 1_700_000_000_000L,
+                updatedAt = 1_700_000_000_000L
+            )
+        )
+        val sourceId = database.smsArchiveDao().insertArchiveFile(
+            SmsArchiveFileEntity(
+                archiveId = archiveId,
+                fileName = "رسائل صاحب الأرشيف.xlsx",
+                contentHash = "hash-sms-owner-phone",
+                importedAt = 1_700_000_000_000L
+            )
+        )
+        database.smsArchiveDao().insertMessages(
+            listOf(
+                message(
+                    archiveId, sourceId, 1,
+                    "+967700000001", "+967700000002",
+                    "محتوى لا يحتوي رقم صاحب الأرشيف"
+                )
+            )
+        )
+
+        val found = repository.findAssociationsAcrossArchives("+967771234567")
+        assertEquals(1, found.size)
+        assertEquals(archiveId, found.single().archiveId)
+        assertEquals(1L, found.single().messageCount)
     }
 
     @Test

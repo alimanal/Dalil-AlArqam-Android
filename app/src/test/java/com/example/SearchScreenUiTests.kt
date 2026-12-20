@@ -382,7 +382,7 @@ class SearchScreenUiTests {
         assertEquals("+967771234567", lookedUpPhone)
         assertEquals("+967771234567", query.value)
         assertEquals(SearchScreenMode.PHONE, mode.value)
-        composeRule.onNodeWithTag("search_quick_call").assertDoesNotExist()
+        composeRule.onAllNodesWithTag("search_quick_call").assertCountEquals(0)
     }
 
     @Test

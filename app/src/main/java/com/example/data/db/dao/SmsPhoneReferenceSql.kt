@@ -33,9 +33,10 @@ internal object SmsPhoneReferenceSql {
 
     private fun tokenMatch(token: String): String = """
         (
-            instr(bodyDigits, $token) > 0
-            AND substr(bodyDigits, instr(bodyDigits, $token) - 1, 1) NOT GLOB '[0-9]'
-            AND substr(bodyDigits, instr(bodyDigits, $token) + length($token), 1) NOT GLOB '[0-9]'
+            bodyDigits = $token
+            OR bodyDigits GLOB ($token || '[^0-9]*')
+            OR bodyDigits GLOB ('*[^0-9]' || $token)
+            OR bodyDigits GLOB ('*[^0-9]' || $token || '[^0-9]*')
         )
     """.trimIndent()
 
