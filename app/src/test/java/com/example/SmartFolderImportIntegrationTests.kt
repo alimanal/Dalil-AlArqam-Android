@@ -62,19 +62,31 @@ class SmartFolderImportIntegrationTests {
                 )
             }
 
-            importFor("محمد صالح")
-            val firstSource = database.importSourceDao().getAllSync().single()
+            val folderBatch = listOf(
+                ImportWorker.SerializableSpreadsheetSource(
+                    order = 1, fileName = "first.xlsx", sourceType = "XLSX",
+                    filePath = "/tmp/first.xlsx", ownerName = "محمد صالح", contentHash = "identical-logical-content"
+                ),
+                ImportWorker.SerializableSpreadsheetSource(
+                    order = 2, fileName = "second.xlsx", sourceType = "XLSX",
+                    filePath = "/tmp/second.xlsx", ownerName = "أحمد علي", contentHash = "identical-logical-content"
+                )
+            )
+            ImportWorker.selectIncludedSources(folderBatch).forEach { source ->
+                importFor(source.ownerName)
+            }
+
+            val sourcesAfterBatch = database.importSourceDao().getAllSync()
+            assertEquals(2, sourcesAfterBatch.size)
+            assertEquals(setOf("محمد صالح", "أحمد علي"), sourcesAfterBatch.map { it.fileName }.toSet())
+            assertNotEquals(sourcesAfterBatch[0].id, sourcesAfterBatch[1].id)
+            assertTrue(sourcesAfterBatch.all { it.contentHash == "identical-logical-content" })
+
+            val firstSource = sourcesAfterBatch.first { it.fileName == "محمد صالح" }
             importFor("محمد صالح")
             val afterSameOwnerRetry = database.importSourceDao().getAllSync()
-            assertEquals(1, afterSameOwnerRetry.size)
-            assertEquals(firstSource.id, afterSameOwnerRetry.single().id)
-
-            importFor("أحمد علي")
-            val sources = database.importSourceDao().getAllSync()
-            assertEquals(2, sources.size)
-            assertEquals(setOf("محمد صالح", "أحمد علي"), sources.map { it.fileName }.toSet())
-            assertNotEquals(sources[0].id, sources[1].id)
-            assertTrue(sources.all { it.contentHash == "identical-logical-content" })
+            assertEquals(2, afterSameOwnerRetry.size)
+            assertEquals(firstSource.id, afterSameOwnerRetry.first { it.fileName == "محمد صالح" }.id)
         } finally {
             database.close()
         }
