@@ -36,9 +36,10 @@ class ContactsOnlyFileFilterTests {
         assertEquals(SheetContentType.CONTACTS, SheetContentClassifier.classify(contacts.first()).type)
     }
 
-    @Test fun worksheetContentTakesPriorityOverAnSmsLikeWorkbookFilename() {
+    @Test fun smsFilenameAlwaysExcludesEvenWhenWorksheetLooksLikeContacts() {
         assertTrue(ContactsOnlyFileFilter.isSmsLikeFile("SMS_export.xlsx"))
-        assertTrue(ContactsOnlyFileFilter.isContactsOnlyCandidate("SMS_export.xlsx", contacts))
+        assertFalse(ContactsOnlyFileFilter.isContactsOnlyCandidate("SMS_export.xlsx", contacts))
+        assertFalse(ContactsOnlyFileFilter.isContactsOnlyCandidate("phone_sms_backup.xlsx", contacts))
     }
 
     @Test fun excludesMessageBodyColumnsWhenMessageStructureIsPresent() {
