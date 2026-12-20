@@ -1,7 +1,7 @@
 package com.example
 
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -11,6 +11,7 @@ import com.example.domain.importer.ImportWorker
 import com.example.ui.screens.ImportSpreadsheetScreen
 import com.example.ui.theme.DaleelTheme
 import com.example.ui.viewmodel.SpreadsheetImportUiState
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -91,8 +92,14 @@ class SmartFolderImportScreenUiTests {
                 )
             }
         }
-        composeRule.onNodeWithText("SMS_export.xlsx", substring = true).assertDoesNotExist()
-        composeRule.onNodeWithText("الأوراق المستبعدة تلقائياً").assertDoesNotExist()
+        assertTrue(
+            composeRule.onAllNodesWithText("SMS_export.xlsx", substring = true)
+                .fetchSemanticsNodes().isEmpty()
+        )
+        assertTrue(
+            composeRule.onAllNodesWithText("الأوراق المستبعدة تلقائياً")
+                .fetchSemanticsNodes().isEmpty()
+        )
         composeRule.onNodeWithText("رسائل/مكالمات مستبعدة: 1", substring = true).assertIsDisplayed()
     }
 
