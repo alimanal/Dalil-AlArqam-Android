@@ -122,7 +122,7 @@ class ImportEngine(
         // A matching filename or URI is not enough: identical content is the only
         // automatic re-import identity. Old versions may be matched using their raw hash.
         val existingSource = contentHash.takeIf { it.isNotBlank() }?.let {
-            database.importSourceDao().findByContentHash(it)
+            database.importSourceDao().findByOwnerAndContentHash(fileName.trim(), it)
         } ?: legacyContentHash.takeIf { it.isNotBlank() }?.let {
             database.importSourceDao().findByLegacyUriAndContentHash(fileUriHash, it)
         }
@@ -753,23 +753,24 @@ class ImportEngine(
         onProgress: (Int, Int) -> Unit = { _, _ -> }
     ): ImportExecutionResult {
         requireImportPermission()
-        if (contentHash.isNotBlank()) {
-            val existing = database.importSourceDao().findByContentHash(contentHash)
-            if (existing != null) return ImportExecutionResult(
-                sourceId = existing.id, fileName = fileName, insertedCount = 0,
-                validPhonesCount = 0, invalidPhonesCount = 0, nameOnlyCount = 0
-            )
-        }
         val total = preparedEntries.size
         val validPhones = preparedEntries.count { it.hasPhone && it.isValidPhone }
         val invalidPhones = preparedEntries.count { it.hasPhone && !it.isValidPhone }
         val nameOnly = preparedEntries.count { !it.hasPhone }
         var insertedSourceId = 0L
+        var existingOwnerSource: ImportSourceEntity? = null
 
         database.withTransaction {
             requireImportPermission()
             if (cancelFlag.get()) throw CancellationException("تم إلغاء الاستيراد")
             coroutineContext.ensureActive()
+
+            // Check inside the same transaction as source creation so concurrent retries
+            // cannot create two sources for the same owner/content pair.
+            existingOwnerSource = contentHash.takeIf { it.isNotBlank() }?.let {
+                database.importSourceDao().findByOwnerAndContentHash(fileName.trim(), it)
+            }
+            if (existingOwnerSource != null) return@withTransaction
 
             val sourceId = database.importSourceDao().insert(
                 ImportSourceEntity(
@@ -820,6 +821,12 @@ class ImportEngine(
             coroutineContext.ensureActive()
         }
 
+        existingOwnerSource?.let { existing ->
+            return ImportExecutionResult(
+                sourceId = existing.id, fileName = fileName, insertedCount = 0,
+                validPhonesCount = 0, invalidPhonesCount = 0, nameOnlyCount = 0
+            )
+        }
         return ImportExecutionResult(
             sourceId = insertedSourceId,
             fileName = fileName,
