@@ -120,16 +120,17 @@ class ImportEngine(
         }
         require(includedSheets.isNotEmpty()) { "تم استبعاد جميع أوراق الملف." }
         val candidates = extractCandidatesFromSheets(includedSheets, mappings, defaultRegion)
+        val logicalHash = contentHash.takeIf { it.isNotBlank() }
+            ?: SpreadsheetImporter.computeContentHash(sheets)
         val (_, entities) = buildPreview(
             fileName = fileName,
             fileUriHash = fileUriHash,
             sourceType = sourceType,
             sheetOrTableCount = mappings.count { it.include },
             candidates = candidates,
-            defaultRegion = defaultRegion
+            defaultRegion = defaultRegion,
+            contentHash = logicalHash
         )
-        val logicalHash = contentHash.takeIf { it.isNotBlank() }
-            ?: SpreadsheetImporter.computeContentHash(sheets)
         return commitCompactImportTransaction(
             fileName = fileName,
             fileUriHash = fileUriHash,
