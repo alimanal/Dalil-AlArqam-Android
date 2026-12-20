@@ -58,7 +58,8 @@ class SmartFolderImportScreenUiTests {
         composeRule.onNodeWithTag("spreadsheet_import_screen")
             .performScrollToNode(hasTestTag("folder_owner_1"))
         composeRule.onNodeWithTag("folder_owner_1").assertIsDisplayed()
-        composeRule.onNodeWithText("ملفات الدليل: 1 — المستبعدة تلقائياً: 2").assertIsDisplayed()
+        composeRule.onNodeWithText("ملفات قابلة للاستيراد: 1").assertIsDisplayed()
+        composeRule.onNodeWithText("ملفات متعذرة أو غير مدعومة: 2").assertIsDisplayed()
     }
 
     @Test
