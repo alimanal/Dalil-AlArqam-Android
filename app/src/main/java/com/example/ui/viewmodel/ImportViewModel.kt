@@ -657,13 +657,17 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     check(partialStagedFile.renameTo(stagedFile)) {
                         "تعذر تثبيت النسخة المرحلية للملف: $fileName"
                     }
+                    var previewRowsRemaining = FOLDER_PREVIEW_ROWS
                     parsed.forEach { sheet ->
-                        // Keep only bounded preview rows in ViewModel state. The staged source
-                        // remains complete; ImportWorker reparses it during sequential import.
+                        // Bound the whole file's preview sample, not 50 rows per worksheet.
+                        // Headers and detected mappings are retained for every sheet; the staged
+                        // source remains complete and ImportWorker reparses it during import.
+                        val previewRows = sheet.rows.take(previewRowsRemaining)
+                        previewRowsRemaining -= previewRows.size
                         combinedSheets.add(
                             sheet.copy(
                                 name = (index + 1).toString() + " • " + fileName + " • " + sheet.name,
-                                rows = sheet.rows.take(FOLDER_PREVIEW_ROWS)
+                                rows = previewRows
                             )
                         )
                     }
