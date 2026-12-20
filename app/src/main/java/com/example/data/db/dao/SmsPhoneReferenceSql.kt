@@ -10,11 +10,11 @@ import com.example.domain.sms.SmsPhoneLookupTokens
  * SQL digit boundaries prevent a phone from matching as a substring of a longer number.
  */
 internal object SmsPhoneReferenceSql {
-    private val bodyDigitsExpression: String = buildString {
-        var expression = "COALESCE(m.body, '')"
+    private fun normalizedDigitsExpression(source: String): String = buildString {
+        var expression = source
         val separators = listOf(
             "' '", "char(9)", "char(10)", "char(13)", "char(160)",
-            "'+'", "'-'", "'‐'", "'‑'", "'‒'", "'–'", "'—'", "'―'",
+            "'+'", "','", "'،'", "':'", "'-'", "'‐'", "'‑'", "'‒'", "'–'", "'—'", "'―'",
             "'('", "')'", "'.'", "'/'", "'['", "']'"
         )
         separators.forEach { separator ->
@@ -31,21 +31,27 @@ internal object SmsPhoneReferenceSql {
         append(expression)
     }
 
-    private fun tokenMatch(token: String): String = """
+    private val bodyDigitsExpression = normalizedDigitsExpression("COALESCE(m.body, '')")
+    private val ownerDigitsExpression = normalizedDigitsExpression("COALESCE(a.ownerPhone, '')")
+
+    private fun tokenMatch(column: String, token: String): String = """
         (
-            bodyDigits = $token
-            OR bodyDigits GLOB ($token || '[^0-9]*')
-            OR bodyDigits GLOB ('*[^0-9]' || $token)
-            OR bodyDigits GLOB ('*[^0-9]' || $token || '[^0-9]*')
+            $column = $token
+            OR $column GLOB ($token || '[^0-9]*')
+            OR $column GLOB ('*[^0-9]' || $token)
+            OR $column GLOB ('*[^0-9]' || $token || '[^0-9]*')
         )
     """.trimIndent()
 
-    private fun bodyMatch(): String = listOf(
-        tokenMatch(":nationalDigits"),
-        tokenMatch(":internationalDigits"),
-        tokenMatch(":international00Digits"),
-        tokenMatch(":localDigits")
+    private fun tokenMatches(column: String): String = listOf(
+        tokenMatch(column, ":nationalDigits"),
+        tokenMatch(column, ":internationalDigits"),
+        tokenMatch(column, ":international00Digits"),
+        tokenMatch(column, ":localDigits")
     ).joinToString(" OR ", prefix = "(", postfix = ")")
+
+    private fun bodyMatch(): String = tokenMatches("bodyDigits")
+    private fun ownerMatch(): String = tokenMatches("ownerDigits")
 
     private fun matchingCte(): String = """
         WITH normalized_messages AS (
@@ -55,7 +61,8 @@ internal object SmsPhoneReferenceSql {
                 a.ownerName AS ownerName,
                 a.ownerPhone AS ownerPhone,
                 f.fileName AS sourceFileName,
-                $bodyDigitsExpression AS bodyDigits
+                $bodyDigitsExpression AS bodyDigits,
+                $ownerDigitsExpression AS ownerDigits
             FROM sms_messages m
             INNER JOIN sms_archives a ON a.id = m.archiveId
             INNER JOIN sms_archive_files f ON f.id = m.sourceFileId
@@ -66,6 +73,7 @@ internal object SmsPhoneReferenceSql {
             WHERE senderNormalized = :lookupPhone
                OR receiverNormalized = :lookupPhone
                OR ownerPhone = :lookupPhone
+               OR ${ownerMatch()}
                OR ${bodyMatch()}
         )
     """.trimIndent()

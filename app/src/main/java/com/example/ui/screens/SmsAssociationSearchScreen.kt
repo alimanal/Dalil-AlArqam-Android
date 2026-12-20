@@ -31,6 +31,8 @@ import com.example.ui.viewmodel.SmsArchiveUiState
 import com.example.ui.components.DaleelSectionHeader
 import com.example.ui.components.DaleelLazyListScrollbar
 import com.example.domain.normalization.PhoneNormalizer
+import com.example.domain.sms.SmsPhoneLookupTokens
+import com.example.domain.sms.SmsPhoneReferenceMatcher
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -190,7 +192,11 @@ fun SmsAssociationSearchScreen(
                         Text("${index + 1}.", style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Box(Modifier.weight(1f)) {
-                            AssociationMessageBubble(message, state.normalizedLookupPhone)
+                            AssociationMessageBubble(
+                                message = message,
+                                lookupPhone = state.normalizedLookupPhone,
+                                isArchiveOwner = state.selectedAssociation?.ownerPhone == state.normalizedLookupPhone
+                            )
                         }
                     }
                 }
@@ -289,8 +295,22 @@ private fun AssociationCard(
 }
 
 @Composable
-private fun AssociationMessageBubble(message: SmsMessageEntity, lookupPhone: String) {
-    // The lookup number is the archive owner: messages sent by it are outgoing.
+private fun AssociationMessageBubble(
+    message: SmsMessageEntity,
+    lookupPhone: String,
+    isArchiveOwner: Boolean
+) {
+    val normalizedLookup = PhoneNormalizer.normalize(lookupPhone, "YE")
+    val bodyMatches = normalizedLookup.isValid && runCatching {
+        SmsPhoneReferenceMatcher.containsReference(
+            message.body,
+            SmsPhoneLookupTokens.from(normalizedLookup)
+        )
+    }.getOrDefault(false)
+    val isRelevant = isArchiveOwner ||
+        message.senderNormalized == lookupPhone ||
+        message.receiverNormalized == lookupPhone ||
+        bodyMatches
     val outgoing = message.senderNormalized == lookupPhone
     Column(Modifier.fillMaxWidth()) {
         Row(
@@ -298,12 +318,22 @@ private fun AssociationMessageBubble(message: SmsMessageEntity, lookupPhone: Str
             horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start
         ) {
             Surface(
-                modifier = Modifier.widthIn(max = 312.dp),
+                modifier = Modifier.widthIn(max = 312.dp)
+                    .then(
+                        if (isRelevant) Modifier.testTag("sms_association_relevant_message")
+                        else Modifier
+                    ),
                 color = if (outgoing) {
                     MaterialTheme.colorScheme.primaryContainer
                 } else {
                     MaterialTheme.colorScheme.surfaceVariant
                 },
+                border = if (isRelevant) {
+                    androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.tertiary.copy(alpha = 0.85f)
+                    )
+                } else null,
                 shape = RoundedCornerShape(
                     topStart = 19.dp,
                     topEnd = 19.dp,
@@ -311,13 +341,23 @@ private fun AssociationMessageBubble(message: SmsMessageEntity, lookupPhone: Str
                     bottomEnd = if (outgoing) 5.dp else 19.dp
                 )
             ) {
-                Text(
-                    text = message.body,
-                    modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = if (outgoing) MaterialTheme.colorScheme.onPrimaryContainer
-                    else MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Column(Modifier.padding(horizontal = 15.dp, vertical = 10.dp)) {
+                    Text(
+                        text = message.body,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = if (outgoing) MaterialTheme.colorScheme.onPrimaryContainer
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (isRelevant) {
+                        Text(
+                            "مطابقة الرقم",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.align(Alignment.End).padding(top = 3.dp)
+                        )
+                    }
+                }
             }
         }
         Text(

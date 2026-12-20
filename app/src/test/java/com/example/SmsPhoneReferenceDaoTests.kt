@@ -116,6 +116,10 @@ class SmsPhoneReferenceDaoTests {
             )
         )
 
+        repository.updateArchiveOwnerIdentity(archiveId, "صاحب الأرشيف", "0771 234 567")
+        val storedOwner = database.smsArchiveDao().getArchive(archiveId)
+        assertEquals("+967771234567", storedOwner?.ownerPhone)
+
         val found = repository.findAssociationsAcrossArchives("+967771234567")
         assertEquals(1, found.size)
         assertEquals(archiveId, found.single().archiveId)

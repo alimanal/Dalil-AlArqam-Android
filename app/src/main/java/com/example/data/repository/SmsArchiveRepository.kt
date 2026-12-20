@@ -104,7 +104,19 @@ class SmsArchiveRepository(
 
     suspend fun updateArchiveOwnerIdentity(archiveId: Long, ownerName: String?, ownerPhone: String?) {
         require(smsDao.getArchive(archiveId) != null) { "الأرشيف المحدد غير موجود." }
-        smsDao.updateArchiveOwnerIdentity(archiveId, ownerName, ownerPhone, System.currentTimeMillis())
+        val suppliedPhone = ownerPhone?.trim().orEmpty()
+        val normalizedPhone = suppliedPhone.takeIf(String::isNotBlank)?.let {
+            PhoneNormalizer.normalize(it, "YE")
+        }
+        require(normalizedPhone == null || normalizedPhone.isValid) {
+            "رقم صاحب الأرشيف غير صالح؛ صححه أو اتركه فارغاً."
+        }
+        smsDao.updateArchiveOwnerIdentity(
+            archiveId,
+            ownerName?.trim()?.takeIf(String::isNotBlank),
+            normalizedPhone?.normalizedPhone?.takeIf(String::isNotBlank),
+            System.currentTimeMillis()
+        )
     }
 
     suspend fun renameArchive(archiveId: Long, rawName: String) {
