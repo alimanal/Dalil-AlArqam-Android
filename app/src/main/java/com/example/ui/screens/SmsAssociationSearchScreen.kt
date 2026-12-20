@@ -108,7 +108,7 @@ fun SmsAssociationSearchScreen(
                 )
             }
         } else {
-            val association = state.selectedAssociation!!
+            val association = state.selectedAssociation
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 color = MaterialTheme.colorScheme.surface,
@@ -195,7 +195,7 @@ fun SmsAssociationSearchScreen(
                             AssociationMessageBubble(
                                 message = message,
                                 lookupPhone = state.normalizedLookupPhone,
-                                isArchiveOwner = state.selectedAssociation?.ownerPhone == state.normalizedLookupPhone
+                                isArchiveOwner = state.selectedAssociation.ownerPhone == state.normalizedLookupPhone
                             )
                         }
                     }
