@@ -1407,7 +1407,7 @@ class BackupEngine(
             }
             return stagedExternalSources
         } catch (error: Throwable) {
-            runCatching { currentExternalOutput?.close() }
+            runCatching { currentExternalOutput?.close() }.fold(onSuccess = {}, onFailure = {})
             currentExternalFile?.delete()
             stagedExternalSources.forEach { it.file.delete() }
             throw error
@@ -1844,7 +1844,7 @@ class BackupEngine(
                         installed.copyTo(stagedFile, overwrite = true)
                         installed.delete()
                     }
-                }
+                }.fold(onSuccess = {}, onFailure = {})
                 deleteExternalSqliteArtifacts(installed.absolutePath)
             }
             throw error
@@ -1856,7 +1856,7 @@ class BackupEngine(
     }
 
     fun disposePreview(preview: BackupPreviewResult?) {
-        preview?.stagedPayloadFile?.let { path -> runCatching { File(path).delete() } }
+        preview?.stagedPayloadFile?.let { path -> runCatching { File(path).delete() }.fold(onSuccess = {}, onFailure = {}) }
         preview?.stagedPayloadKey?.fill(0)
         preview?.stagedExternalSqliteSources?.forEach { staged ->
             runCatching { staged.file.delete() }.fold(onSuccess = {}, onFailure = {})
@@ -2240,7 +2240,7 @@ class BackupEngine(
                     file
                 ).forEach { it.delete() }
             }
-        }
+        }.fold(onSuccess = {}, onFailure = {})
     }
 
     private fun SmsArchiveEntity.toBackupDto() = BackupSmsArchiveDto(
