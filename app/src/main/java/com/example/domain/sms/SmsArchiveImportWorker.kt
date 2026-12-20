@@ -192,7 +192,7 @@ class SmsArchiveImportWorker(
                 runCatching {
                     dao.deleteMessagesForSourceFile(failedFileId)
                     dao.updateFileStats(failedFileId, 0, 0, 0, 0, 0, "FAILED")
-                }
+                }.fold(onSuccess = {}, onFailure = {})
             }
             sourceFile.delete()
             journal.delete(taskId)
@@ -210,7 +210,7 @@ class SmsArchiveImportWorker(
                             reviewRows = 0,
                             status = "RETRYING"
                         )
-                    }
+                    }.fold(onSuccess = {}, onFailure = {})
                 }
                 return Result.retry()
             } else {
@@ -218,7 +218,7 @@ class SmsArchiveImportWorker(
                     runCatching {
                         dao.deleteMessagesForSourceFile(failedFileId)
                         dao.updateFileStats(failedFileId, 0, 0, 0, 0, 0, "FAILED")
-                    }
+                    }.fold(onSuccess = {}, onFailure = {})
                 }
                 sourceFile.delete()
                 journal.delete(taskId)
