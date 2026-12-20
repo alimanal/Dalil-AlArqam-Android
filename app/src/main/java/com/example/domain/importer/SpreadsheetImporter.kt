@@ -29,6 +29,251 @@ object SpreadsheetImporter {
     }
 
     /**
+     * Bounded preview path for folder discovery. XLSX/CSV/VCF rows are sampled while
+     * streaming; the worker later reparses the staged source in full for actual import.
+     */
+    fun parsePreviewFile(file: File, sourceType: ImportSourceType): List<ParsedSheetTable> =
+        when (sourceType) {
+            ImportSourceType.XLSX -> parseXlsxPreview(file)
+            ImportSourceType.XLS -> parseXlsWithFallback(file).map { sheet ->
+                sheet.copy(sourceRowCount = sheet.rows.size.toLong(), rows = distributedPreviewRows(sheet.rows))
+            }
+            ImportSourceType.CSV -> parseCsvPreview(file)
+            ImportSourceType.VCF -> parseVcfInternal(file, previewOnly = true)
+            ImportSourceType.SQLITE_DB, ImportSourceType.BATCH -> emptyList()
+        }
+
+    private fun distributedPreviewRows(rows: List<List<String>>): List<List<String>> =
+        if (rows.size <= PREVIEW_SAMPLE_ROWS) rows else {
+            val head = PREVIEW_SAMPLE_ROWS / 2
+            val tail = PREVIEW_SAMPLE_ROWS - head
+            buildList {
+                addAll(rows.take(head))
+                val remainder = rows.size - head
+                for (index in 0 until tail) {
+                    val offset = (((index + 0.5) * remainder) / tail).toInt().coerceIn(0, remainder - 1)
+                    add(rows[head + offset])
+                }
+            }
+        }
+
+    private fun parseXlsxPreview(file: File): List<ParsedSheetTable> {
+        val sheets = mutableListOf<ParsedSheetTable>()
+        ZipFile(file).use { zip ->
+            val sharedStrings = readSharedStrings(zip)
+            for ((sheetName, entryPath) in readWorkbookSheetTargets(zip)) {
+                val entry = zip.getEntry(entryPath) ?: continue
+                val sampled = zip.getInputStream(entry).use { input ->
+                    parseWorksheetXmlSampled(input, sharedStrings)
+                }
+                if (sampled.rows.isNotEmpty()) {
+                    val detected = ColumnDetector.detectColumns(sampled.rows)
+                    val dataCount = (sampled.totalRows - if (detected.headerRowIndex != null) 1L else 0L)
+                        .coerceAtLeast(0L)
+                    sheets.add(
+                        ParsedSheetTable(
+                            name = sheetName,
+                            headers = detected.headers,
+                            rows = detected.dataRows,
+                            hasHeaderRow = detected.hasHeaderRow,
+                            detectedNameColumn = detected.detectedNameColumn,
+                            detectedPhoneColumns = detected.detectedPhoneColumns,
+                            firstDataRowNumber = detected.firstDataRowNumber,
+                            sourceRowCount = dataCount
+                        )
+                    )
+                }
+            }
+        }
+        return sheets
+    }
+
+    private fun parseWorksheetXmlSampled(
+        input: InputStream,
+        sharedStrings: List<String>
+    ): SampledRows {
+        val sampler = RowSampleCollector(PREVIEW_SAMPLE_ROWS)
+        val parser = Xml.newPullParser()
+        parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+        parser.setInput(input, "UTF-8")
+        var event = parser.eventType
+        var currentRow = mutableListOf<String>()
+        var inRow = false
+        var inCell = false
+        var cellType = ""
+        var cellColIndex = -1
+        var inValueTag = false
+        var inInlineTag = false
+        val cellBuffer = StringBuilder()
+
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> when (parser.name) {
+                    "row" -> {
+                        inRow = true
+                        currentRow = mutableListOf()
+                    }
+                    "c" -> if (inRow) {
+                        inCell = true
+                        cellType = parser.getAttributeValue(null, "t").orEmpty()
+                        val ref = parser.getAttributeValue(null, "r").orEmpty()
+                        cellColIndex = columnRefToIndex(ref).takeIf { it >= 0 } ?: currentRow.size
+                        cellBuffer.setLength(0)
+                    }
+                    "v" -> if (inCell) inValueTag = true
+                    "t" -> if (inCell && cellType == "inlineStr") inInlineTag = true
+                }
+                XmlPullParser.TEXT -> if (inValueTag || inInlineTag) cellBuffer.append(parser.text ?: "")
+                XmlPullParser.END_TAG -> when (parser.name) {
+                    "v" -> inValueTag = false
+                    "t" -> inInlineTag = false
+                    "c" -> if (inCell) {
+                        val rawVal = cellBuffer.toString().trim()
+                        val resolved = when (cellType) {
+                            "s" -> rawVal.toIntOrNull()?.let { sharedStrings.getOrNull(it) }.orEmpty()
+                            "inlineStr", "str", "e" -> rawVal
+                            "b" -> if (rawVal == "1") "true" else "false"
+                            else -> normalizeExcelNumericString(rawVal)
+                        }
+                        while (currentRow.size <= cellColIndex) currentRow.add("")
+                        currentRow[cellColIndex] = resolved.trim()
+                        inCell = false
+                    }
+                    "row" -> if (inRow) {
+                        if (currentRow.any { it.isNotBlank() }) sampler.add(currentRow)
+                        inRow = false
+                    }
+                }
+            }
+            event = parser.next()
+        }
+        return sampler.finish()
+    }
+
+    private fun parseCsvPreview(file: File): List<ParsedSheetTable> {
+        val input = file.inputStream()
+        val prefix = try {
+            readPrefix(input, SNIFF_BYTES)
+        } catch (error: Exception) {
+            input.close()
+            throw error
+        }
+        val (charset, offset) = detectCharset(prefix)
+        val prefixText = String(prefix, offset, prefix.size - offset, charset)
+        val delimiter = detectCsvDelimiter(prefixText)
+        val replay = java.io.SequenceInputStream(
+            ByteArrayInputStream(prefix.copyOfRange(offset, prefix.size)),
+            input
+        )
+        val sampler = RowSampleCollector(PREVIEW_SAMPLE_ROWS)
+        BufferedReader(InputStreamReader(replay, charset)).use { reader ->
+            var field = StringBuilder()
+            var row = mutableListOf<String>()
+            var quoted = false
+            while (true) {
+                val value = reader.read()
+                if (value < 0) break
+                val ch = value.toChar()
+                when {
+                    ch == '"' -> {
+                        if (quoted) {
+                            reader.mark(1)
+                            val next = reader.read()
+                            if (next == '"'.code) field.append('"')
+                            else {
+                                quoted = false
+                                if (next >= 0) reader.reset()
+                            }
+                        } else quoted = true
+                    }
+                    ch == delimiter && !quoted -> {
+                        row.add(field.toString().trim())
+                        field = StringBuilder()
+                    }
+                    (ch == '\n' || ch == '\r') && !quoted -> {
+                        if (ch == '\r') {
+                            reader.mark(1)
+                            val next = reader.read()
+                            if (next != '\n'.code && next >= 0) reader.reset()
+                        }
+                        row.add(field.toString().trim())
+                        field = StringBuilder()
+                        if (row.any(String::isNotBlank)) sampler.add(row)
+                        row = mutableListOf()
+                    }
+                    else -> field.append(ch)
+                }
+            }
+            if (field.isNotEmpty() || row.isNotEmpty()) {
+                row.add(field.toString().trim())
+                if (row.any(String::isNotBlank)) sampler.add(row)
+            }
+        }
+        val sampled = sampler.finish()
+        if (sampled.rows.isEmpty()) return emptyList()
+        val detected = ColumnDetector.detectColumns(sampled.rows)
+        val dataCount = (sampled.totalRows - if (detected.headerRowIndex != null) 1L else 0L)
+            .coerceAtLeast(0L)
+        return listOf(
+            ParsedSheetTable(
+                name = "CSV",
+                headers = detected.headers,
+                rows = detected.dataRows,
+                hasHeaderRow = detected.hasHeaderRow,
+                detectedNameColumn = detected.detectedNameColumn,
+                detectedPhoneColumns = detected.detectedPhoneColumns,
+                firstDataRowNumber = detected.firstDataRowNumber,
+                sourceRowCount = dataCount
+            )
+        )
+    }
+
+    private fun readPrefix(input: InputStream, maximumBytes: Int): ByteArray {
+        val output = ByteArray(maximumBytes)
+        var offset = 0
+        while (offset < maximumBytes) {
+            val count = input.read(output, offset, maximumBytes - offset)
+            if (count <= 0) break
+            offset += count
+        }
+        return output.copyOf(offset)
+    }
+
+    private data class SampledRows(val rows: List<List<String>>, val totalRows: Long)
+
+    private class RowSampleCollector(private val maximumRows: Int) {
+        private val random = java.util.Random(0L)
+        private val sampled = mutableListOf<Pair<Long, List<String>>>()
+        var totalRows: Long = 0L
+            private set
+
+        fun add(row: List<String>) {
+            if (row.none(String::isNotBlank)) return
+            totalRows++
+            val headCount = maximumRows / 2
+            val tailCount = maximumRows - headCount
+            if (totalRows <= headCount) {
+                sampled.add((totalRows - 1L) to row.toList())
+                return
+            }
+            val seenTail = totalRows - headCount
+            val slot = random.nextInt(seenTail.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+            if (slot < tailCount) {
+                val position = headCount + slot
+                val item = (totalRows - 1L) to row.toList()
+                if (sampled.size <= position) sampled.add(item) else sampled[position] = item
+            }
+        }
+
+        fun finish(): SampledRows = SampledRows(
+            rows = sampled.sortedBy { it.first }.map { it.second },
+            totalRows = totalRows
+        )
+    }
+
+    private const val PREVIEW_SAMPLE_ROWS = 100
+
+    /**
      * Hashes logical workbook values, not the filename or ZIP/container metadata.
      * Identical sheets and cell values therefore have the same identity when renamed or repacked.
      */
@@ -669,85 +914,85 @@ object SpreadsheetImporter {
     }
 
     // ==================== VCF (vCard) Parser ====================
-    fun parseVcf(file: File): List<ParsedSheetTable> {
-        val rawText = file.readText(Charsets.UTF_8)
-        // Unfold folded lines (RFC 2425 / 6350) and quoted-printable continuations
-        val unfolded = rawText
-            .replace("=\r\n", "")
-            .replace("=\n", "")
-            .replace("\r\n ", "")
-            .replace("\n ", "")
-            .replace("\r\n\t", "")
-            .replace("\n\t", "")
+    fun parseVcf(file: File): List<ParsedSheetTable> = parseVcfInternal(file, previewOnly = false)
 
-        val rows = mutableListOf<List<String>>()
+    private fun parseVcfInternal(file: File, previewOnly: Boolean): List<ParsedSheetTable> {
+        val allContacts = mutableListOf<List<String>>()
+        val sample = RowSampleCollector(PREVIEW_SAMPLE_ROWS)
         var maxPhones = 1
-        val contacts = mutableListOf<Pair<String, List<String>>>()
-
         var inCard = false
         var fnName = ""
         var nName = ""
         val phones = mutableListOf<String>()
 
-        BufferedReader(InputStreamReader(ByteArrayInputStream(unfolded.toByteArray(Charsets.UTF_8)))).useLines { lines ->
-            for (line in lines) {
-                val trimmed = line.trim()
-                if (trimmed.equals("BEGIN:VCARD", ignoreCase = true)) {
+        fun finishCard() {
+            if (inCard) {
+                val finalName = fnName.ifBlank { nName }.trim()
+                if (finalName.isNotBlank() || phones.isNotEmpty()) {
+                    val row = listOf(finalName) + phones.toList()
+                    if (previewOnly) sample.add(row) else allContacts.add(row)
+                    maxPhones = maxOf(maxPhones, phones.size)
+                }
+            }
+            inCard = false
+        }
+
+        fun processLine(rawLine: String) {
+            val trimmed = rawLine.trim()
+            when {
+                trimmed.equals("BEGIN:VCARD", ignoreCase = true) -> {
                     inCard = true
                     fnName = ""
                     nName = ""
                     phones.clear()
-                } else if (trimmed.equals("END:VCARD", ignoreCase = true)) {
-                    if (inCard) {
-                        val finalName = fnName.ifBlank { nName }.trim()
-                        if (finalName.isNotBlank() || phones.isNotEmpty()) {
-                            contacts.add(finalName to phones.toList())
-                            if (phones.size > maxPhones) maxPhones = phones.size
-                        }
-                    }
-                    inCard = false
-                } else if (inCard) {
+                }
+                trimmed.equals("END:VCARD", ignoreCase = true) -> finishCard()
+                inCard -> {
                     val colonIdx = trimmed.indexOf(':')
                     if (colonIdx > 0) {
                         val propHeader = trimmed.substring(0, colonIdx).uppercase(Locale.US)
                         val propValue = trimmed.substring(colonIdx + 1)
-                        val isQp = propHeader.contains("QUOTED-PRINTABLE")
-                        val decodedVal = if (isQp) decodeQuotedPrintableUtf8(propValue) else propValue
-                        val propName = propHeader.substringBefore(';')
-
-                        when (propName) {
+                        val decodedVal = if (propHeader.contains("QUOTED-PRINTABLE")) {
+                            decodeQuotedPrintableUtf8(propValue)
+                        } else propValue
+                        when (propHeader.substringBefore(';')) {
                             "FN" -> fnName = decodedVal.trim()
-                            "N" -> {
-                                if (nName.isBlank()) {
-                                    nName = decodedVal.split(';')
-                                        .filter { it.isNotBlank() }
-                                        .joinToString(" ")
-                                        .trim()
-                                }
+                            "N" -> if (nName.isBlank()) {
+                                nName = decodedVal.split(';').filter(String::isNotBlank).joinToString(" ").trim()
                             }
-                            "TEL" -> {
-                                val tel = decodedVal.trim()
-                                if (tel.isNotBlank()) phones.add(tel)
-                            }
+                            "TEL" -> decodedVal.trim().takeIf(String::isNotBlank)?.let(phones::add)
                         }
                     }
                 }
             }
         }
 
-        if (contacts.isEmpty()) return emptyList()
+        file.inputStream().bufferedReader(Charsets.UTF_8).use { reader ->
+            var pending = ""
+            while (true) {
+                val line = reader.readLine() ?: break
+                if (pending.isNotEmpty() &&
+                    (line.startsWith(" ") || line.startsWith("\t") || pending.endsWith("="))
+                ) {
+                    pending = pending.removeSuffix("=") + line.trimStart()
+                } else {
+                    if (pending.isNotEmpty()) processLine(pending)
+                    pending = line
+                }
+            }
+            if (pending.isNotEmpty()) processLine(pending)
+            if (inCard) finishCard()
+        }
 
+        val records = if (previewOnly) sample.finish() else SampledRows(allContacts, allContacts.size.toLong())
+        if (records.rows.isEmpty()) return emptyList()
         val headers = buildList {
             add("الاسم")
             for (i in 1..maxPhones) add("الهاتف $i")
         }
-        for ((name, tels) in contacts) {
-            val row = MutableList(1 + maxPhones) { "" }
-            row[0] = name
-            tels.forEachIndexed { idx, tel -> row[idx + 1] = tel }
-            rows.add(row)
+        val rows = records.rows.map { contact ->
+            List(1 + maxPhones) { index -> contact.getOrNull(index).orEmpty() }
         }
-
         return listOf(
             ParsedSheetTable(
                 name = "VCF",
@@ -756,7 +1001,8 @@ object SpreadsheetImporter {
                 hasHeaderRow = true,
                 detectedNameColumn = 0,
                 detectedPhoneColumns = (1..maxPhones).toList(),
-                firstDataRowNumber = 1
+                firstDataRowNumber = 1,
+                sourceRowCount = records.totalRows
             )
         )
     }
