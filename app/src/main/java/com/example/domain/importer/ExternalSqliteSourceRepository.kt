@@ -705,7 +705,7 @@ class ExternalSqliteSourceRepository(
             runCatching {
                 if (needsPreparation) prepareSource(source.id)
                 if (needsStatistics) refreshSourceStatistics(source.id)
-            }
+            }.fold(onSuccess = {}, onFailure = {})
         }
     }
 
@@ -954,7 +954,7 @@ class ExternalSqliteSourceRepository(
             "PRAGMA temp_store=MEMORY"
         ).forEach { pragma ->
             indexDb.rawQuery(pragma, null).use { cursor ->
-                while (cursor.moveToNext()) Unit
+                cursor.moveToFirst()
             }
         }
     }
