@@ -5,12 +5,14 @@ import com.example.data.db.dao.SmsArchiveOverview
 import com.example.data.db.dao.SmsConversationSummary
 import com.example.data.db.dao.SmsArchiveAssociation
 import com.example.data.db.dao.SmsMessageSearchHit
+import com.example.data.db.dao.SmsPhoneReferenceCandidate
 import com.example.data.db.entity.SmsArchiveEntity
 import com.example.data.db.entity.SmsArchiveFileEntity
 import com.example.data.db.entity.SmsMessageEntity
 import com.example.data.db.dao.InternalDirectoryDao
 import com.example.domain.normalization.PhoneNormalizer
 import com.example.domain.sms.SmsPhoneLookupTokens
+import com.example.domain.sms.SmsPhoneReferenceMatcher
 import com.example.data.db.dao.SmsPhoneReferenceSql
 import com.example.domain.sms.SmsArchiveFilenameParser
 import kotlinx.coroutines.flow.Flow
@@ -183,16 +185,43 @@ class SmsArchiveRepository(
         return smsDao.findConversations(archiveId, normalized.normalizedPhone)
     }
 
-    /** Finds messages where the supplied phone is either sender or receiver; archive-owner names are not searchable here. */
+    /** Finds one SMS archive/source link when the number is the owner, a message endpoint, or in a body. */
     suspend fun findAssociationsAcrossArchives(rawPhone: String): List<SmsArchiveAssociation> {
         val normalized = PhoneNormalizer.normalize(rawPhone, "YE")
         require(normalized.isValid && normalized.normalizedPhone.isNotBlank()) {
-            "أدخل رقم هاتف صالحاً للبحث في أطراف رسائل SMS."
+            "أدخل رقم هاتف صالحاً للبحث في ارتباطات رسائل SMS."
         }
+        val lookupPhone = normalized.normalizedPhone
         val tokens = SmsPhoneLookupTokens.from(normalized)
-        return smsDao.findPhoneReferenceAssociations(
-            SmsPhoneReferenceSql.associations(normalized.normalizedPhone, tokens)
+        val candidates = smsDao.findPhoneReferenceCandidates(
+            SmsPhoneReferenceSql.associationCandidates(lookupPhone, tokens)
         )
+        val matches = candidates.filter { candidate ->
+            candidate.senderNormalized == lookupPhone ||
+                candidate.receiverNormalized == lookupPhone ||
+                SmsPhoneReferenceMatcher.containsReference(candidate.ownerPhone.orEmpty(), tokens) ||
+                SmsPhoneReferenceMatcher.containsReference(candidate.body, tokens)
+        }
+        return matches
+            .groupBy { it.archiveId to it.sourceFileId }
+            .map { (_, items) ->
+                val latest = items.maxBy { it.timestampMs }
+                SmsArchiveAssociation(
+                    archiveId = latest.archiveId,
+                    archiveName = latest.archiveName,
+                    sourceFileId = latest.sourceFileId,
+                    sourceFileName = latest.sourceFileName,
+                    peerPhone = lookupPhone,
+                    lastTimestamp = latest.timestampMs,
+                    messageCount = items.size.toLong(),
+                    lastMessageBody = latest.body,
+                    peerName = items.asSequence().sortedByDescending { it.timestampMs }
+                        .map { it.peerNameRaw.trim() }.firstOrNull(String::isNotBlank),
+                    ownerName = latest.ownerName,
+                    ownerPhone = latest.ownerPhone
+                )
+            }
+            .sortedByDescending { it.lastTimestamp }
     }
 
     suspend fun getAssociationConversation(
@@ -208,16 +237,39 @@ class SmsArchiveRepository(
         }
         val lookupPhone = normalizedLookup.normalizedPhone
         val tokens = SmsPhoneLookupTokens.from(normalizedLookup)
-        return smsDao.getPhoneReferenceConversationMessages(
-            SmsPhoneReferenceSql.conversation(
-                archiveId = archiveId,
-                sourceFileId = sourceFileId,
-                lookupPhone = lookupPhone,
-                tokens = tokens,
-                limit = limit.coerceIn(1, 1000),
-                offset = offset.coerceAtLeast(0)
-            )
+        val ownerMatches = SmsPhoneReferenceMatcher.containsReference(
+            smsDao.getArchive(archiveId)?.ownerPhone.orEmpty(), tokens
         )
+        val pageSize = 500
+        val safeLimit = limit.coerceIn(1, 1000)
+        val safeOffset = offset.coerceAtLeast(0)
+        val matched = ArrayList<SmsMessageEntity>(safeLimit + safeOffset)
+        var candidateOffset = 0
+        var hasMoreCandidates = true
+        val targetCount = safeOffset + safeLimit
+
+        while (matched.size < targetCount && hasMoreCandidates) {
+            val batch = smsDao.getPhoneReferenceMessageCandidates(
+                SmsPhoneReferenceSql.conversationCandidates(
+                    archiveId, sourceFileId, lookupPhone, tokens, ownerMatches,
+                    limit = pageSize, offset = candidateOffset
+                )
+            )
+            if (batch.isEmpty()) break
+            candidateOffset += batch.size
+            hasMoreCandidates = batch.size == pageSize
+            for (message in batch) {
+                if (ownerMatches ||
+                    message.senderNormalized == lookupPhone ||
+                    message.receiverNormalized == lookupPhone ||
+                    SmsPhoneReferenceMatcher.containsReference(message.body, tokens)
+                ) {
+                    matched += message
+                    if (matched.size >= targetCount) break
+                }
+            }
+        }
+        return matched.drop(safeOffset).take(safeLimit)
     }
 
     suspend fun getConversation(

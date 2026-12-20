@@ -20,6 +20,20 @@ data class SmsPhoneLookupTokens(
         localDigits
     ).filter(String::isNotBlank).distinct()
 
+    /** Broad SQLite LIKE filters; exact boundaries are checked by SmsPhoneReferenceMatcher on IO. */
+    fun candidateLikePatterns(): List<String> {
+        val arabic = "٠١٢٣٤٥٦٧٨٩"
+        val easternArabic = "۰۱۲۳۴۵۶۷۸۹"
+        return all().flatMap { token ->
+            val variants = listOf(
+                token,
+                token.map { digit -> if (digit in '0'..'9') arabic[digit - '0'] else digit }.joinToString(""),
+                token.map { digit -> if (digit in '0'..'9') easternArabic[digit - '0'] else digit }.joinToString("")
+            )
+            variants.map { value -> "%${value.toCharArray().joinToString("%")}%" }
+        }.distinct()
+    }
+
     companion object {
         fun from(phone: NormalizedPhoneResult): SmsPhoneLookupTokens {
             require(phone.isValid && phone.nationalDigits.isNotBlank() && phone.normalizedPhone.isNotBlank()) {

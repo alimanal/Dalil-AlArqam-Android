@@ -101,6 +101,8 @@ import android.net.Uri
 import androidx.core.net.toUri
 import android.widget.Toast
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -1367,7 +1369,8 @@ fun SearchScreen(
             dragHandle = { BottomSheetDefaults.DragHandle() }
         ) {
             Column(
-                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(action.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)

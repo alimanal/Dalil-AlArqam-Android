@@ -330,7 +330,7 @@ class SearchScreenUiTests {
         composeRule.onNodeWithTag("search_quick_call").assertIsDisplayed()
         composeRule.onNodeWithTag("search_quick_whatsapp").assertIsDisplayed()
         composeRule.onNodeWithTag("search_quick_copy").assertIsDisplayed()
-        composeRule.onNodeWithTag("search_quick_related_names").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_quick_related_names").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -377,7 +377,7 @@ class SearchScreenUiTests {
         composeRule.onNodeWithTag("search_screen")
             .performScrollToKey("name|0|قاعدة اختبار|0771 234 567|اسم عكسي")
         composeRule.onNodeWithTag("search_result_more").performClick()
-        composeRule.onNodeWithTag("search_quick_reverse_phone").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("search_quick_reverse_phone").performScrollTo().assertIsDisplayed().performClick()
 
         assertEquals("+967771234567", lookedUpPhone)
         assertEquals("+967771234567", query.value)

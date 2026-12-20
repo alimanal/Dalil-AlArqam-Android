@@ -61,6 +61,21 @@ data class SmsMessageSearchHit(
     val peerNameRaw: String
 )
 
+data class SmsPhoneReferenceCandidate(
+    val messageId: Long,
+    val archiveId: Long,
+    val archiveName: String,
+    val sourceFileId: Long,
+    val sourceFileName: String,
+    val senderNormalized: String,
+    val receiverNormalized: String,
+    val body: String,
+    val timestampMs: Long,
+    val peerNameRaw: String,
+    val ownerName: String?,
+    val ownerPhone: String?
+)
+
 @Dao
 interface SmsArchiveDao {
 
@@ -332,10 +347,10 @@ interface SmsArchiveDao {
     suspend fun exportMessagesAfter(afterId: Long, limit: Int): List<SmsMessageEntity>
 
     @RawQuery
-    suspend fun findPhoneReferenceAssociations(query: SupportSQLiteQuery): List<SmsArchiveAssociation>
+    suspend fun findPhoneReferenceCandidates(query: SupportSQLiteQuery): List<SmsPhoneReferenceCandidate>
 
     @RawQuery
-    suspend fun getPhoneReferenceConversationMessages(query: SupportSQLiteQuery): List<SmsMessageEntity>
+    suspend fun getPhoneReferenceMessageCandidates(query: SupportSQLiteQuery): List<SmsMessageEntity>
 
     @Query("SELECT COUNT(*) FROM sms_archives")
     suspend fun countArchives(): Long
