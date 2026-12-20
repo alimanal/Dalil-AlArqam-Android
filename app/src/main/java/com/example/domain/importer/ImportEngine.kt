@@ -774,7 +774,7 @@ class ImportEngine(
 
             val sourceId = database.importSourceDao().insert(
                 ImportSourceEntity(
-                    fileName = fileName,
+                    fileName = fileName.trim(),
                     fileUriHash = fileUriHash,
                     contentHash = contentHash,
                     sourceType = sourceType.name,
