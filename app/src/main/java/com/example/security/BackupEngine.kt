@@ -1356,18 +1356,18 @@ class BackupEngine(
                                     }
                                     externalMappingCount++
                                 }
-                                RECORD_SOURCE -> { json.decodeFromString<BackupSourceDto>(recordJson); sources++ }
-                                RECORD_CATEGORY -> { json.decodeFromString<BackupCategoryDto>(recordJson); categories++ }
-                                RECORD_ENTRY -> { json.decodeFromString<BackupEntryDto>(recordJson); entries++ }
-                                RECORD_EXCEPTION -> { json.decodeFromString<BackupExceptionDto>(recordJson); exceptions++ }
-                                RECORD_COMPACT_PHONE -> { json.decodeFromString<BackupCompactPhoneDto>(recordJson); compactPhones++ }
-                                RECORD_COMPACT_NAME -> { json.decodeFromString<BackupCompactNameDto>(recordJson); compactNames++ }
-                                RECORD_COMPACT_NAME_ONLY -> { json.decodeFromString<BackupCompactNameOnlyDto>(recordJson); compactNameOnly++ }
-                                RECORD_COMPACT_ORIGIN -> { json.decodeFromString<BackupCompactOriginDto>(recordJson); compactOrigins++ }
-                                RECORD_COMPACT_PHONE_ORIGIN -> { json.decodeFromString<BackupCompactPhoneOriginDto>(recordJson); compactPhoneOrigins++ }
-                                RECORD_SMS_ARCHIVE -> { json.decodeFromString<BackupSmsArchiveDto>(recordJson); smsArchives++ }
-                                RECORD_SMS_FILE -> { json.decodeFromString<BackupSmsArchiveFileDto>(recordJson); smsFiles++ }
-                                RECORD_SMS_MESSAGE -> { json.decodeFromString<BackupSmsMessageDto>(recordJson); smsMessages++ }
+                                RECORD_SOURCE -> { json.decodeFromString<BackupSourceDto>(recordJson).let { }; sources++ }
+                                RECORD_CATEGORY -> { json.decodeFromString<BackupCategoryDto>(recordJson).let { }; categories++ }
+                                RECORD_ENTRY -> { json.decodeFromString<BackupEntryDto>(recordJson).let { }; entries++ }
+                                RECORD_EXCEPTION -> { json.decodeFromString<BackupExceptionDto>(recordJson).let { }; exceptions++ }
+                                RECORD_COMPACT_PHONE -> { json.decodeFromString<BackupCompactPhoneDto>(recordJson).let { }; compactPhones++ }
+                                RECORD_COMPACT_NAME -> { json.decodeFromString<BackupCompactNameDto>(recordJson).let { }; compactNames++ }
+                                RECORD_COMPACT_NAME_ONLY -> { json.decodeFromString<BackupCompactNameOnlyDto>(recordJson).let { }; compactNameOnly++ }
+                                RECORD_COMPACT_ORIGIN -> { json.decodeFromString<BackupCompactOriginDto>(recordJson).let { }; compactOrigins++ }
+                                RECORD_COMPACT_PHONE_ORIGIN -> { json.decodeFromString<BackupCompactPhoneOriginDto>(recordJson).let { }; compactPhoneOrigins++ }
+                                RECORD_SMS_ARCHIVE -> { json.decodeFromString<BackupSmsArchiveDto>(recordJson).let { }; smsArchives++ }
+                                RECORD_SMS_FILE -> { json.decodeFromString<BackupSmsArchiveFileDto>(recordJson).let { }; smsFiles++ }
+                                RECORD_SMS_MESSAGE -> { json.decodeFromString<BackupSmsMessageDto>(recordJson).let { }; smsMessages++ }
                                 else -> throw IllegalArgumentException("نوع سجل غير معروف في النسخة الاحتياطية")
                             }
                         }
