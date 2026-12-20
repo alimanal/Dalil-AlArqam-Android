@@ -750,7 +750,7 @@ fun ImportDatabaseScreen(
             }
 
             if (state.mappingConfig?.joinMode == SqliteJoinMode.SINGLE_TABLE &&
-                !state.mappingConfig?.phoneColumns.isNullOrEmpty()
+                !state.mappingConfig.phoneColumns.isNullOrEmpty()
             ) {
                 item {
                     if (state.encryptedDatabase && !state.needsPassphrase && state.fileName != null) {
