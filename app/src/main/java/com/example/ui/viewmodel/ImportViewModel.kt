@@ -624,7 +624,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     return@forEachIndexed
                 }
                 _sheetState.value = _sheetState.value.copy(
-                    infoMessage = "تحليل الملف " + (index + 1) + " من " + uris.size + ": " + fileName
+                    infoMessage = "تحليل الملف " + (index + 1) + " من " + discoveredFiles.size + ": " + fileName
                 )
                 var tempFile: File? = null
                 val stagedFile = File(stagingDirectory, "${index + 1}.source")
