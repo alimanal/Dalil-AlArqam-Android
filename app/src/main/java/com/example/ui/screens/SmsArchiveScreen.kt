@@ -471,7 +471,7 @@ fun SmsArchiveScreen(
                             }
                         }
                         if (isOwner && state.selectedArchiveId != null) {
-                            IconButton(onClick = { state.selectedArchiveId?.let(onDeleteArchive) }) {
+                            IconButton(onClick = { onDeleteArchive(state.selectedArchiveId) }) {
                                 Icon(Icons.Filled.Delete, "حذف الأرشيف", tint = MaterialTheme.colorScheme.error)
                             }
                         }
