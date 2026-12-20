@@ -37,7 +37,6 @@ import com.example.domain.importer.SqliteJoinMode
 import com.example.domain.importer.SqliteTableInfo
 import com.example.domain.importer.ImportWorker
 import com.example.domain.importer.OwnerFolderNameResolver
-import com.example.domain.importer.ContactsOnlyFileFilter
 import com.example.domain.importer.SheetContentClassifier
 import com.example.domain.importer.SheetContentType
 import com.example.domain.importer.SqliteImportSecretStore

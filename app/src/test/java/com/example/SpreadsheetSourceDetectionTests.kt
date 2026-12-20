@@ -6,6 +6,7 @@ import com.example.domain.importer.SheetContentClassifier
 import com.example.domain.importer.SheetContentType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.util.zip.ZipEntry
@@ -18,6 +19,8 @@ class SpreadsheetSourceDetectionTests {
         try {
             assertEquals(ImportSourceType.CSV, SpreadsheetImporter.detectSourceType("contacts", "application/octet-stream", csv))
             assertEquals(ImportSourceType.CSV, SpreadsheetImporter.detectSourceType("export", "application/octet-stream", tsv))
+            assertTrue(SpreadsheetImporter.parseFile(csv, ImportSourceType.CSV).isNotEmpty())
+            assertTrue(SpreadsheetImporter.parseFile(tsv, ImportSourceType.CSV).isNotEmpty())
         } finally {
             csv.delete()
             tsv.delete()
@@ -28,6 +31,7 @@ class SpreadsheetSourceDetectionTests {
         val vcf = tempFile("BEGIN:VCARD\nVERSION:3.0\nFN:Mohammed\nTEL:712345678\nEND:VCARD\n")
         try {
             assertEquals(ImportSourceType.VCF, SpreadsheetImporter.detectSourceType("contacts", "application/octet-stream", vcf))
+            assertTrue(SpreadsheetImporter.parseFile(vcf, ImportSourceType.VCF).isNotEmpty())
         } finally {
             vcf.delete()
         }
@@ -116,11 +120,34 @@ class SpreadsheetSourceDetectionTests {
                     listOf("Mohammed", "712345678", "00:01:20", "Incoming")
                 ))
             }
+            assertEquals(
+                ImportSourceType.XLSX,
+                SpreadsheetImporter.detectSourceType("workbook-without-extension", "application/octet-stream", file)
+            )
             val sheets = SpreadsheetImporter.parseFile(file, ImportSourceType.XLSX)
             assertEquals(3, sheets.size)
             assertEquals(SheetContentType.CONTACTS, SheetContentClassifier.classify(sheets[0]).type)
             assertEquals(SheetContentType.SMS, SheetContentClassifier.classify(sheets[1]).type)
             assertEquals(SheetContentType.CALL_LOG, SheetContentClassifier.classify(sheets[2]).type)
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test fun csvFolderPreviewStreamsRowsAndKeepsBoundedDistributedSample() {
+        val file = tempFile()
+        try {
+            file.bufferedWriter().use { writer ->
+                writer.append("Name,Phone Number\\n")
+                repeat(1_000) { index ->
+                    writer.append("Person ").append(index.toString()).append(",")
+                        .append("712").append(index.toString().padStart(6, '0')).append("\\n")
+                }
+            }
+            val preview = SpreadsheetImporter.parsePreviewFile(file, ImportSourceType.CSV).single()
+            assertEquals(1_000L, preview.sourceRowCount)
+            assertTrue(preview.rows.size <= 100)
+            assertTrue(preview.rows.size >= 90)
         } finally {
             file.delete()
         }

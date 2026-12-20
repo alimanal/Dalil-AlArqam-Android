@@ -41,20 +41,6 @@ object SpreadsheetImporter {
             ImportSourceType.SQLITE_DB, ImportSourceType.BATCH -> emptyList()
         }
 
-    private fun distributedPreviewRows(rows: List<List<String>>): List<List<String>> =
-        if (rows.size <= PREVIEW_SAMPLE_ROWS) rows else {
-            val head = PREVIEW_SAMPLE_ROWS / 2
-            val tail = PREVIEW_SAMPLE_ROWS - head
-            buildList {
-                addAll(rows.take(head))
-                val remainder = rows.size - head
-                for (index in 0 until tail) {
-                    val offset = (((index + 0.5) * remainder) / tail).toInt().coerceIn(0, remainder - 1)
-                    add(rows[head + offset])
-                }
-            }
-        }
-
     private fun parseXlsxPreview(file: File): List<ParsedSheetTable> {
         val sheets = mutableListOf<ParsedSheetTable>()
         ZipFile(file).use { zip ->
