@@ -38,27 +38,14 @@ class SmartFolderImportIntegrationTests {
                 detectedNameColumn = 0,
                 detectedPhoneColumns = listOf(1)
             )
-            val candidates = engine.extractCandidatesFromSheets(
-                listOf(sheet),
-                listOf(SheetColumnMapping("contacts", true, true, 0, listOf(1)))
-            )
-
             suspend fun importFor(owner: String) {
-                val (_, entries) = engine.buildPreview(
-                    fileName = owner,
-                    fileUriHash = "uri-$owner",
-                    sourceType = ImportSourceType.XLSX,
-                    sheetOrTableCount = 1,
-                    candidates = candidates,
-                    contentHash = "identical-logical-content"
-                )
-                engine.commitCompactImportTransaction(
+                engine.commitParsedSpreadsheetSource(
                     fileName = owner,
                     fileUriHash = "uri-$owner",
                     contentHash = "identical-logical-content",
                     sourceType = ImportSourceType.XLSX,
-                    sheetOrTableCount = 1,
-                    preparedEntries = entries
+                    sheets = listOf(sheet),
+                    mappings = listOf(SheetColumnMapping("contacts", true, true, 0, listOf(1)))
                 )
             }
 
