@@ -10,8 +10,6 @@ import com.example.data.db.entity.SmsArchiveFileEntity
 import com.example.data.db.entity.SmsMessageEntity
 import com.example.data.db.dao.InternalDirectoryDao
 import com.example.domain.normalization.PhoneNormalizer
-import com.example.domain.sms.SmsPhoneLookupTokens
-import com.example.data.db.dao.SmsPhoneReferenceSql
 import com.example.domain.sms.SmsArchiveFilenameParser
 import kotlinx.coroutines.flow.Flow
 
@@ -177,10 +175,7 @@ class SmsArchiveRepository(
         require(normalized.isValid && normalized.normalizedPhone.isNotBlank()) {
             "أدخل رقم هاتف صالحاً للبحث في أطراف رسائل SMS."
         }
-        val tokens = SmsPhoneLookupTokens.from(normalized)
-        return smsDao.findPhoneReferenceAssociations(
-            SmsPhoneReferenceSql.associations(normalized.normalizedPhone, tokens)
-        )
+        return smsDao.findAssociationsAcrossArchives(normalized.normalizedPhone)
     }
 
     suspend fun getAssociationConversation(
@@ -195,16 +190,9 @@ class SmsArchiveRepository(
             "رقم الهاتف محل البحث غير صالح."
         }
         val lookupPhone = normalizedLookup.normalizedPhone
-        val tokens = SmsPhoneLookupTokens.from(normalizedLookup)
-        return smsDao.getPhoneReferenceConversationMessages(
-            SmsPhoneReferenceSql.conversation(
-                archiveId = archiveId,
-                sourceFileId = sourceFileId,
-                lookupPhone = lookupPhone,
-                tokens = tokens,
-                limit = limit.coerceIn(1, 1000),
-                offset = offset.coerceAtLeast(0)
-            )
+        return smsDao.getAssociationConversationMessages(
+            archiveId, sourceFileId, lookupPhone,
+            limit.coerceIn(1, 1000), offset.coerceAtLeast(0)
         )
     }
 

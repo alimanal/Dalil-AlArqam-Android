@@ -18,6 +18,7 @@ import com.example.data.db.model.DuplicateRecordSummary
 import com.example.data.db.model.MultiNamePhoneSummary
 import com.example.data.db.model.MultiPhoneNameSummary
 import com.example.data.db.model.NameFrequency
+import com.example.data.db.dao.SmsArchiveAssociation
 import com.example.data.preferences.UserPreferencesState
 import com.example.domain.search.SearchResponse
 import com.example.security.InstallationCodeVerifier
@@ -27,6 +28,7 @@ import com.example.security.PinCheckResult
 import com.example.security.SessionPinLoginResult
 import com.example.domain.normalization.PhoneNormalizer
 import com.example.security.SecurityUiState
+import com.example.security.OwnerPermission
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -38,6 +40,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 
 class DaleelViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -47,6 +51,7 @@ class DaleelViewModel(application: Application) : AndroidViewModel(application) 
     val securityManager = container.securityManager
     private val userAccounts = container.userAccounts
     private val prefs = container.preferences
+    private val smsArchives = container.smsArchives
 
     val securityState: StateFlow<SecurityUiState> = securityManager.securityState
 
@@ -115,6 +120,9 @@ class DaleelViewModel(application: Application) : AndroidViewModel(application) 
     private val _isSearching = MutableStateFlow(false)
     val isSearching: StateFlow<Boolean> = _isSearching.asStateFlow()
 
+    private val _smsPhoneLinkAssociation = MutableStateFlow<SmsArchiveAssociation?>(null)
+    val smsPhoneLinkAssociation: StateFlow<SmsArchiveAssociation?> = _smsPhoneLinkAssociation.asStateFlow()
+
     private val _selectedSourceEntries = MutableStateFlow<List<DirectoryEntryWithDetails>>(emptyList())
     val selectedSourceEntries: StateFlow<List<DirectoryEntryWithDetails>> = _selectedSourceEntries.asStateFlow()
 
@@ -128,11 +136,15 @@ class DaleelViewModel(application: Application) : AndroidViewModel(application) 
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
     private var searchJob: Job? = null
+    private var smsArchiveLookupJob: Job? = null
     private var sourceJob: Job? = null
 
     fun clearSearchState() {
         searchJob?.cancel()
         searchJob = null
+        smsArchiveLookupJob?.cancel()
+        smsArchiveLookupJob = null
+        _smsPhoneLinkAssociation.value = null
         _searchQuery.value = ""
         _searchResponse.value = null
         _isSearching.value = false
@@ -141,11 +153,15 @@ class DaleelViewModel(application: Application) : AndroidViewModel(application) 
     fun onSearchQueryChanged(query: String) {
         _searchQuery.value = query
         searchJob?.cancel()
+        smsArchiveLookupJob?.cancel()
+        smsArchiveLookupJob = null
+        _smsPhoneLinkAssociation.value = null
         if (query.isBlank()) {
             _searchResponse.value = null
             _isSearching.value = false
             return
         }
+        scheduleSmsArchiveLookup(query)
         searchJob = viewModelScope.launch(Dispatchers.IO) {
             delay(120)
             if (_searchQuery.value != query) return@launch
@@ -174,6 +190,33 @@ class DaleelViewModel(application: Application) : AndroidViewModel(application) 
                 if (_searchQuery.value == query) {
                     _isSearching.value = false
                 }
+            }
+        }
+    }
+
+    /**
+     * Checks the local SMS archives independently from directory search. This runs only
+     * for valid phone queries and is cancelled whenever the query changes.
+     */
+    private fun scheduleSmsArchiveLookup(query: String) {
+        if (!PhoneNormalizer.looksLikePhoneQuery(query) ||
+            !userAccounts.isAllowed(OwnerPermission.SEARCH_SMS_ASSOCIATIONS)
+        ) return
+
+        val normalized = PhoneNormalizer.normalize(query, userPreferences.value.defaultRegionCode)
+        if (!normalized.isValid || normalized.normalizedPhone.isBlank()) return
+
+        smsArchiveLookupJob = viewModelScope.launch(Dispatchers.IO) {
+            val linked = try {
+                smsArchives.findAssociationsAcrossArchives(normalized.normalizedPhone).firstOrNull()
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.w("DaleelSmsLink", "Local SMS archive lookup failed", error)
+                null
+            }
+            if (currentCoroutineContext().isActive && _searchQuery.value == query) {
+                _smsPhoneLinkAssociation.value = linked
             }
         }
     }
