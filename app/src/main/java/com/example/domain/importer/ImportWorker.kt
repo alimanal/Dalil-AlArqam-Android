@@ -87,7 +87,7 @@ class ImportWorker(
                             fileUriHash = uriHash, contentHash = inputData.getString(KEY_CONTENT_HASH).orEmpty()
                         ))
                     }
-                    val selectedSources = manifestSources.filter { it.included }.sortedBy { it.order }
+                    val selectedSources = selectIncludedSources(manifestSources)
                     require(selectedSources.isNotEmpty()) { "لم يتم تحديد أي ملف للاستيراد." }
                     val safeSources = selectedSources.map { source ->
                         val sourceFile = File(source.filePath).canonicalFile
@@ -323,6 +323,10 @@ class ImportWorker(
     }
 
     companion object {
+        internal fun selectIncludedSources(
+            sources: List<SerializableSpreadsheetSource>
+        ): List<SerializableSpreadsheetSource> = sources.filter { it.included }.sortedBy { it.order }
+
         /**
          * Resolves mappings for one staged file. Null/absent mappings are accepted only for
          * legacy tasks; an explicit mapping payload is authoritative, including all-false sets.
