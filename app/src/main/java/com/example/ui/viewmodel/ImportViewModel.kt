@@ -658,8 +658,13 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                         "تعذر تثبيت النسخة المرحلية للملف: $fileName"
                     }
                     parsed.forEach { sheet ->
+                        // Keep only bounded preview rows in ViewModel state. The staged source
+                        // remains complete; ImportWorker reparses it during sequential import.
                         combinedSheets.add(
-                            sheet.copy(name = (index + 1).toString() + " • " + fileName + " • " + sheet.name)
+                            sheet.copy(
+                                name = (index + 1).toString() + " • " + fileName + " • " + sheet.name,
+                                rows = sheet.rows.take(FOLDER_PREVIEW_ROWS)
+                            )
                         )
                     }
                     val logicalHash = SpreadsheetImporter.computeContentHash(parsed)
@@ -745,7 +750,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 stagedDirectoryPath = stagingDirectory.absolutePath,
                 excludedFilesCount = skippedFiles.size,
                 infoMessage = listOfNotNull(
-                    "اكتُشف ${stagedSources.size} ملف دليل هاتف، واستُبعد تلقائياً ${skippedFiles.size} ملف رسائل أو ملف غير مطابق.",
+                    "اكتُشف ${stagedSources.size} ملف دليل هاتف، واستُبعد تلقائياً ${skippedFiles.size} ملف رسائل أو ملف غير مطابق. المعاينة تعرض أول ${FOLDER_PREVIEW_ROWS} صفوف فقط لكل ورقة؛ سيُعاد تحليل الملف المرحلي الكامل عند الاستيراد.",
                     skippedMessage
                 ).joinToString("\n")
             )
@@ -1475,6 +1480,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
 
     companion object {
         private const val STREAMING_SQLITE_THRESHOLD_BYTES = 64L * 1024L * 1024L
+        private const val FOLDER_PREVIEW_ROWS = 50
         private const val MAX_FOLDER_DEPTH = 32
         private const val MAX_FOLDER_FILES = 500
         private val SUPPORTED_SPREADSHEET_EXTENSIONS = listOf(".xlsx", ".xls", ".csv", ".vcf")
