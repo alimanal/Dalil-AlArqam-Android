@@ -527,7 +527,7 @@ object SqliteDbImporter {
         val oneToManyMixedCursorExpressions = if (
             oneToManyMixedParentExpressions.isNotEmpty() &&
             oneToManyMixedChildExpressions.isNotEmpty()
-        ) oneToManyMixedParentExpressions + oneToManyMixedChildRank +
+        ) oneToManyMixedParentExpressions + oneToManyMixedChildRank!! +
             oneToManyMixedChildExpressions else emptyList()
         val decodedOneToManyMixedCursor = if (oneToManyMixedCursorExpressions.isNotEmpty()) {
             SqlitePrimaryKeyCursorToken.decodeSqlLiterals(
@@ -635,9 +635,9 @@ object SqliteDbImporter {
                     append(", p.").append(quoteIdentifier(column))
                 }
             }
-            val parentKey = manyParentKey!!
-            val bridgeKey = manyBridgeKey!!
-            val phoneKey = manyPhoneKey!!
+            val parentKey = manyParentKey
+            val bridgeKey = manyBridgeKey
+            val phoneKey = manyPhoneKey
             val bridgeRank = "CASE WHEN $bridgeKey IS NULL THEN 0 ELSE 1 END"
             val phoneRank = "CASE WHEN $phoneKey IS NULL THEN 0 ELSE 1 END"
             val where = if (decodedManyCursor != null) {
@@ -662,9 +662,9 @@ object SqliteDbImporter {
             selectQuery = "SELECT $baseProjection, $parentKey AS __daleel_parent_cursor, " +
                 "$bridgeKey AS __daleel_bridge_cursor, $phoneKey AS __daleel_phone_cursor " +
                 "FROM ${quoteIdentifier(namesTableInfo.name)} n " +
-                "LEFT JOIN ${quoteIdentifier(manyToManyBridgeInfo.name)} b ON " +
+                "LEFT JOIN ${quoteIdentifier(manyToManyBridgeInfo!!.name)} b ON " +
                 "n.${quoteIdentifier(config.namesJoinKeyColumn!!)} = b.${quoteIdentifier(config.bridgeToNamesColumn!!)} " +
-                "LEFT JOIN ${quoteIdentifier(manyToManyPhoneInfo.name)} p ON " +
+                "LEFT JOIN ${quoteIdentifier(manyToManyPhoneInfo!!.name)} p ON " +
                 "b.${quoteIdentifier(config.bridgeToPhonesColumn!!)} = p.${quoteIdentifier(config.phonesJoinKeyColumn!!)}" +
                 where + " ORDER BY $parentKey, $bridgeRank, $bridgeKey, $phoneRank, $phoneKey"
             queryArgs = args
@@ -675,8 +675,8 @@ object SqliteDbImporter {
                     append(", p.").append(quoteIdentifier(column))
                 }
             }
-            val parentKey = joinedParentKey!!
-            val childKey = joinedChildKey!!
+            val parentKey = joinedParentKey
+            val childKey = joinedChildKey
             val rank = "CASE WHEN $childKey IS NULL THEN 0 ELSE 1 END"
             val where = if (decodedJoinedCursor != null) {
                 " WHERE ($parentKey > ?) OR ($parentKey = ? AND ($rank > ? OR ($rank = ? AND $childKey > ?)))"
