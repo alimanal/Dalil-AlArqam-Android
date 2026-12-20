@@ -107,6 +107,7 @@ class ImportWorker(
                     var totalInvalid = 0
                     var totalNameOnly = 0
                     var lastSourceId = 0L
+                    var importedFilesCount = 0
                     safeSources.forEachIndexed { fileIndex, (source, sourceFile) ->
                         currentCoroutineContext().ensureActive()
                         val actualType = ImportSourceType.valueOf(source.sourceType)
@@ -163,6 +164,7 @@ class ImportWorker(
                             }
                         )
                         lastSourceId = result.sourceId
+                        importedFilesCount++
                         totalInserted += result.insertedCount
                         totalValid += result.validPhonesCount
                         totalInvalid += result.invalidPhonesCount
@@ -171,6 +173,9 @@ class ImportWorker(
                             KEY_PROGRESS_DONE to (fileIndex + 1), KEY_PROGRESS_TOTAL to safeSources.size,
                             KEY_STAGE to "اكتمل ملف ${source.ownerName} — ${source.fileName}"
                         ))
+                    }
+                    require(importedFilesCount > 0) {
+                        "تم استبعاد جميع أوراق الملفات المحددة؛ لم يُنشأ أي مصدر."
                     }
                     Result.success(workDataOf(
                         KEY_RESULT_COUNT to totalInserted, KEY_RESULT_SOURCE_ID to lastSourceId,
