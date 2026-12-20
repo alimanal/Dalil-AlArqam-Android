@@ -63,6 +63,39 @@ class SmartFolderImportScreenUiTests {
     }
 
     @Test
+    fun doesNotRenderRejectedSheetRowsOrEvidenceInPreview() {
+        composeRule.setContent {
+            DaleelTheme {
+                ImportSpreadsheetScreen(
+                    state = SpreadsheetImportUiState(
+                        excludedSheetsCount = 1,
+                        sheetClassifications = listOf(
+                            com.example.ui.viewmodel.FolderSheetClassification(
+                                sheetName = "2 • SMS_export.xlsx • Sheet1",
+                                type = com.example.domain.importer.SheetContentType.SMS,
+                                confidencePercent = 100,
+                                evidence = listOf("عُثر على ترويسات رسائل."),
+                                recordCount = 20
+                            )
+                        )
+                    ),
+                    onFilesPicked = {},
+                    onFolderPicked = {},
+                    onUpdateMapping = {},
+                    onGeneratePreview = {},
+                    onCommitImportWithPin = {},
+                    onApplyReimportWithPin = { _, _, _ -> },
+                    onCancelImport = {},
+                    onReset = {}
+                )
+            }
+        }
+        composeRule.onNodeWithText("SMS_export.xlsx", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("الأوراق المستبعدة تلقائياً").assertDoesNotExist()
+        composeRule.onNodeWithText("رسائل/مكالمات مستبعدة: 1", substring = true).assertIsDisplayed()
+    }
+
+    @Test
     fun showsCurrentOwnerInBackgroundProgressMessage() {
         composeRule.setContent {
             DaleelTheme {

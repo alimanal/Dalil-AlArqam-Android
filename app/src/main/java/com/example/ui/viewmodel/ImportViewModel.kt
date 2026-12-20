@@ -814,9 +814,6 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                         }
                         if (SheetContentClassifier.isSmsFileName(name)) {
                             skippedUnsupportedCount++
-                            if (issues.size < MAX_FOLDER_ISSUES) {
-                                issues += name + ": استُبعد الملف تلقائياً لأن اسمه يحتوي على SMS."
-                            }
                             continue
                         }
                         if (isPotentialSpreadsheetDocument(name, mime)) {
@@ -949,7 +946,6 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 val fileName = discovered.fileName
                 if (SheetContentClassifier.isSmsFileName(fileName)) {
                     skippedFiles += fileName
-                    folderIssues += fileName + ": استُبعد الملف تلقائياً لأن اسمه يحتوي على SMS."
                     return@forEachIndexed
                 }
                 val ownerName = OwnerFolderNameResolver.resolve(discovered.pathSegments, fileName)
