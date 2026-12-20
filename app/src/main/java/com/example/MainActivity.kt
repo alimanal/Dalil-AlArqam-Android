@@ -321,7 +321,6 @@ fun DaleelRootApp(
         val statusMsg by mainVm.statusMessage.collectAsStateWithLifecycle()
         val topBarStats by mainVm.stats.collectAsStateWithLifecycle()
         val smsNavigationState by smsVm.state.collectAsStateWithLifecycle()
-        val smsPhoneLinkAssociation by mainVm.smsPhoneLinkAssociation.collectAsStateWithLifecycle()
 
         var pendingSearchCarrierFilter by rememberSaveable { mutableStateOf(SearchCarrierFilter.ALL) }
         var pendingPhoneSearch by rememberSaveable { mutableStateOf<String?>(null) }
@@ -792,6 +791,7 @@ fun DaleelRootApp(
                             }
 
                             composable<AppRoute.SearchByPhone> {
+                                val smsPhoneLinkAssociation by mainVm.smsPhoneLinkAssociation.collectAsStateWithLifecycle()
                                 DisposableEffect(Unit) {
                                     onDispose { mainVm.clearSearchState() }
                                 }
