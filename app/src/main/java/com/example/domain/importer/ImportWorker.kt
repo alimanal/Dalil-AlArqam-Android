@@ -96,8 +96,9 @@ class ImportWorker(
                         additionalCleanupFiles.add(sourceFile)
                         source to sourceFile
                     }
-                    val mappings = if (!mappingsJson.isNullOrBlank()) {
-                        Json.decodeFromString<List<SerializableSheetMapping>>(mappingsJson).map {
+                    val mappingsProvided = !mappingsJson.isNullOrBlank()
+                    val mappings = if (mappingsProvided) {
+                        Json.decodeFromString<List<SerializableSheetMapping>>(requireNotNull(mappingsJson)).map {
                             SheetColumnMapping(it.sheetOrTableName, it.include, it.hasHeaderRow, it.nameColumnIndex, it.phoneColumnIndices)
                         }
                     } else emptyList()
@@ -118,12 +119,29 @@ class ImportWorker(
                         val sheets = parsed.map { sheet ->
                             sheet.copy(name = "${source.order} • ${source.fileName} • ${sheet.name}")
                         }
-                        val sourceMappings = mappings.filter {
-                            it.sheetOrTableName.startsWith("${source.order} • ${source.fileName} •")
-                        }.ifEmpty {
-                            sheets.map { SheetColumnMapping(it.name, true, it.hasHeaderRow, it.detectedNameColumn, it.detectedPhoneColumns) }
+                        // Missing mappings are a legacy-task compatibility case only.
+                        // An explicitly supplied mapping set is authoritative: omitted or
+                        // unchecked sheets must never be silently re-enabled.
+                        val sourceMappings = resolveSourceMappings(
+                            sheets = sheets,
+                            mappings = mappings,
+                            mappingsProvided = mappingsProvided,
+                            sourcePrefix = "${source.order} • ${source.fileName} •"
+                        )
+                        if (sourceMappings.isEmpty()) {
+                            setProgress(workDataOf(
+                                KEY_PROGRESS_DONE to (fileIndex + 1),
+                                KEY_PROGRESS_TOTAL to safeSources.size,
+                                KEY_STAGE to "تم تخطي الملف المستبعد: ${source.ownerName} — ${source.fileName}"
+                            ))
+                            return@forEachIndexed
                         }
-                        val candidates = app.container.importEngine.extractCandidatesFromSheets(sheets, sourceMappings)
+                        val includedSheets = sheets.filter { sheet ->
+                            sourceMappings.any { it.sheetOrTableName == sheet.name }
+                        }
+                        val candidates = app.container.importEngine.extractCandidatesFromSheets(
+                            includedSheets, sourceMappings
+                        )
                         currentCoroutineContext().ensureActive()
                         val (_, entities) = app.container.importEngine.buildPreview(
                             fileName = source.ownerName, fileUriHash = source.fileUriHash,
@@ -305,6 +323,32 @@ class ImportWorker(
     }
 
     companion object {
+        /**
+         * Resolves mappings for one staged file. Null/absent mappings are accepted only for
+         * legacy tasks; an explicit mapping payload is authoritative, including all-false sets.
+         */
+        internal fun resolveSourceMappings(
+            sheets: List<ParsedSheetTable>,
+            mappings: List<SheetColumnMapping>,
+            mappingsProvided: Boolean,
+            sourcePrefix: String
+        ): List<SheetColumnMapping> {
+            if (!mappingsProvided) {
+                return sheets.map { sheet ->
+                    SheetColumnMapping(
+                        sheetOrTableName = sheet.name,
+                        include = true,
+                        hasHeaderRow = sheet.hasHeaderRow,
+                        nameColumnIndex = sheet.detectedNameColumn,
+                        phoneColumnIndices = sheet.detectedPhoneColumns
+                    )
+                }
+            }
+            return mappings.filter { mapping ->
+                mapping.include && mapping.sheetOrTableName.startsWith(sourcePrefix)
+            }
+        }
+
         internal fun decodeSpreadsheetBatchManifest(encoded: String): SerializableSpreadsheetBatchManifest =
             Json.decodeFromString(encoded)
 
