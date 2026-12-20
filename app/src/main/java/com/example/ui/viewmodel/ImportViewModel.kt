@@ -521,7 +521,11 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                         invalidPhonesCount = output.getInt(ImportWorker.KEY_RESULT_INVALID_COUNT, 0),
                         nameOnlyCount = output.getInt(ImportWorker.KEY_RESULT_NAME_ONLY_COUNT, 0)
                     )
-                    val completedMessage = "اكتمل الاستيراد في الخلفية: ${result.insertedCount} سجل."
+                    val completedMessage = if (result.sourceId == 0L) {
+                        "لم يتم الاستيراد لأن جميع أوراق الملفات المحددة مستبعدة."
+                    } else {
+                        "اكتمل الاستيراد في الخلفية: ${result.insertedCount} سجل."
+                    }
                     _sheetState.value = SpreadsheetImportUiState(
                         executionResult = result,
                         infoMessage = completedMessage
