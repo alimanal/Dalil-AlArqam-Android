@@ -636,7 +636,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                         if (!session.visitedDocumentIds.add(documentId)) continue
 
                         val directoryMime = isDirectoryMime(mime)
-                        val directoryProbe = !directoryMime && mime.isBlank() &&
+                        val directoryProbe = !directoryMime &&
                             name.substringAfterLast('.', "").isBlank() &&
                             isDirectoryDocument(session.treeUri, documentId)
                         if (directoryMime || directoryProbe) {
@@ -700,7 +700,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             null,
             null,
             null
-        )?.use { true } ?: false
+        )?.use { cursor -> cursor.moveToFirst() } ?: false
     }.getOrDefault(false)
 
     private fun isDirectoryMime(mime: String): Boolean {
@@ -739,14 +739,15 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
 
         val previousState = _sheetState.value
         val previousStaging = previousState.stagedDirectoryPath?.let(::File)
-        val canAppend = appendToExisting && previousStaging?.isDirectory == true
+        val canAppend = appendToExisting && previousState.isFolderImport &&
+            (previousStaging == null || previousStaging.isDirectory)
         if (!canAppend) {
             previousState.stagedDirectoryPath?.let { path ->
                 runCatching { File(path).deleteRecursively() }.fold(onSuccess = {}, onFailure = {})
             }
         }
-        val stagingDirectory = if (canAppend) {
-            requireNotNull(previousStaging)
+        val stagingDirectory = if (canAppend && previousStaging?.isDirectory == true) {
+            previousStaging
         } else {
             File(app.noBackupFilesDir, "spreadsheet-import-staging/" + UUID.randomUUID()).also {
                 check(it.mkdirs()) { "تعذر إنشاء مساحة مرحلية آمنة لملفات الاستيراد." }

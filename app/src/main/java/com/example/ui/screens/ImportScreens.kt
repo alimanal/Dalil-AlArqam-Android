@@ -570,7 +570,7 @@ private fun SheetMappingCard(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "${sheet.rows.size} صف • ${sheet.headers.size} أعمدة" +
+                        text = "${sheet.sourceRowCount} صف • ${sheet.headers.size} أعمدة" +
                             if (matchingSheetsCount > 1) " • ينطبق على $matchingSheetsCount جداول مطابقة" else "",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
