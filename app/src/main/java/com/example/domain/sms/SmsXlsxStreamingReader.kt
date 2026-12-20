@@ -311,7 +311,7 @@ class SmsXlsxStreamingReader(
         if (isEmpty()) null else lastKey()
 
     override fun close() {
-        runCatching { sharedStringLookup.close() }
+        runCatching { sharedStringLookup.close() }.fold(onSuccess = {}, onFailure = {})
         runCatching { sharedStringsDb.close() }
         runCatching { zip.close() }
         runCatching { sharedStringsFile.delete() }
