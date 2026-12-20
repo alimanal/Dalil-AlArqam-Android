@@ -243,30 +243,31 @@ object SpreadsheetImporter {
 
     private class RowSampleCollector(private val maximumRows: Int) {
         private val random = java.util.Random(0L)
-        private val sampled = mutableListOf<Pair<Long, List<String>>>()
+        private val headCount = maximumRows / 2
+        private val tailCount = maximumRows - headCount
+        private val head = mutableListOf<Pair<Long, List<String>>>()
+        private val reservoir = MutableList<Pair<Long, List<String>>?>(tailCount) { null }
         var totalRows: Long = 0L
             private set
 
         fun add(row: List<String>) {
             if (row.none(String::isNotBlank)) return
             totalRows++
-            val headCount = maximumRows / 2
-            val tailCount = maximumRows - headCount
-            if (totalRows <= headCount) {
-                sampled.add((totalRows - 1L) to row.toList())
+            val indexedRow = (totalRows - 1L) to row.toList()
+            if (head.size < headCount) {
+                head += indexedRow
                 return
             }
+            if (tailCount == 0) return
             val seenTail = totalRows - headCount
-            val slot = random.nextInt(seenTail.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
-            if (slot < tailCount) {
-                val position = headCount + slot
-                val item = (totalRows - 1L) to row.toList()
-                if (sampled.size <= position) sampled.add(item) else sampled[position] = item
+            val slot = random.nextLong(seenTail)
+            if (slot < tailCount.toLong()) {
+                reservoir[slot.toInt()] = indexedRow
             }
         }
 
         fun finish(): SampledRows = SampledRows(
-            rows = sampled.sortedBy { it.first }.map { it.second },
+            rows = (head + reservoir.filterNotNull()).sortedBy { it.first }.map { it.second },
             totalRows = totalRows
         )
     }
@@ -334,11 +335,7 @@ object SpreadsheetImporter {
         if (lower.endsWith(".zip")) return null
         if (!file.isFile || file.length() <= 0L) return null
 
-        val prefix = file.inputStream().use { input ->
-            val buffer = ByteArray(SNIFF_BYTES)
-            val count = input.read(buffer)
-            if (count > 0) buffer.copyOf(count) else ByteArray(0)
-        }
+        val prefix = file.inputStream().use { input -> readPrefix(input, SNIFF_BYTES) }
         val oleSignature = byteArrayOf(
             0xD0.toByte(), 0xCF.toByte(), 0x11.toByte(), 0xE0.toByte(),
             0xA1.toByte(), 0xB1.toByte(), 0x1A.toByte(), 0xE1.toByte()
