@@ -164,7 +164,7 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                     uri,
                     Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                 )
-            }.fold(onSuccess = {}, onFailure = {}).fold(onSuccess = {}, onFailure = {})
+            }.fold(onSuccess = {}, onFailure = {})
         }
     }
 
