@@ -217,7 +217,7 @@ fun ImportSpreadsheetScreen(
                         val rejected = state.sheetClassifications.count {
                             it.type == SheetContentType.SMS || it.type == SheetContentType.CALL_LOG
                         }
-                        Text("نتيجة اكتشاف المجلد", fontWeight = FontWeight.Bold)
+                        Text("اكتشاف ملفات دليل الهاتف", fontWeight = FontWeight.Bold)
                         Text("ملفات قابلة للاستيراد: ${state.stagedSources.size}")
                         Text("أوراق دليل الهاتف: $accepted — للمراجعة: $uncertain — رسائل/مكالمات مستبعدة: $rejected")
                         Text("ملفات متعذرة أو غير مدعومة: ${state.excludedFilesCount}")
