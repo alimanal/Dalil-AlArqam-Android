@@ -838,6 +838,7 @@ fun DaleelRootApp(
                                     onUpdateFolderSource = { order, owner, included ->
                                         importVm.updateFolderSource(order, owner, included)
                                     },
+                                    onContinueFolderScan = { importVm.continueFolderTreeScan() },
                                     onGeneratePreview = { importVm.generateSpreadsheetPreview() },
                                     onCommitImportWithPin = {
                                         pendingPinAction = PendingPinAction(
