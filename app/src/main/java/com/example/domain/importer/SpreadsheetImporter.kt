@@ -35,9 +35,7 @@ object SpreadsheetImporter {
     fun parsePreviewFile(file: File, sourceType: ImportSourceType): List<ParsedSheetTable> =
         when (sourceType) {
             ImportSourceType.XLSX -> parseXlsxPreview(file)
-            ImportSourceType.XLS -> parseXlsWithFallback(file).map { sheet ->
-                sheet.copy(sourceRowCount = sheet.rows.size.toLong(), rows = distributedPreviewRows(sheet.rows))
-            }
+            ImportSourceType.XLS -> parseXlsPreview(file)
             ImportSourceType.CSV -> parseCsvPreview(file)
             ImportSourceType.VCF -> parseVcfInternal(file, previewOnly = true)
             ImportSourceType.SQLITE_DB, ImportSourceType.BATCH -> emptyList()
@@ -60,14 +58,27 @@ object SpreadsheetImporter {
     private fun parseXlsxPreview(file: File): List<ParsedSheetTable> {
         val sheets = mutableListOf<ParsedSheetTable>()
         ZipFile(file).use { zip ->
-            val sharedStrings = readSharedStrings(zip)
-            for ((sheetName, entryPath) in readWorkbookSheetTargets(zip)) {
-                val entry = zip.getEntry(entryPath) ?: continue
-                val sampled = zip.getInputStream(entry).use { input ->
-                    parseWorksheetXmlSampled(input, sharedStrings)
-                }
+            val sampledSheets = readWorkbookSheetTargets(zip).mapNotNull { (sheetName, entryPath) ->
+                val entry = zip.getEntry(entryPath) ?: return@mapNotNull null
+                val sampled = zip.getInputStream(entry).use(::parseWorksheetXmlSampled)
+                sheetName to sampled
+            }
+            // Keep only shared strings actually referenced by sampled cells, not the whole
+            // workbook-wide sharedStrings table.
+            val requiredIndices = sampledSheets.flatMap { it.second.rows }
+                .flatMap { it.asSequence() }
+                .mapNotNull(::sharedStringIndex)
+                .toSet()
+            val sharedStrings = readSelectedSharedStrings(zip, requiredIndices)
+            for ((sheetName, sampled) in sampledSheets) {
                 if (sampled.rows.isNotEmpty()) {
-                    val detected = ColumnDetector.detectColumns(sampled.rows)
+                    val resolvedRows = sampled.rows.map { row ->
+                        row.map { value ->
+                            val index = sharedStringIndex(value)
+                            if (index == null) value else sharedStrings[index].orEmpty()
+                        }
+                    }
+                    val detected = ColumnDetector.detectColumns(resolvedRows)
                     val dataCount = (sampled.totalRows - if (detected.headerRowIndex != null) 1L else 0L)
                         .coerceAtLeast(0L)
                     sheets.add(
@@ -88,10 +99,54 @@ object SpreadsheetImporter {
         return sheets
     }
 
-    private fun parseWorksheetXmlSampled(
-        input: InputStream,
-        sharedStrings: List<String>
-    ): SampledRows {
+    private fun sharedStringIndex(value: String): Int? =
+        value.takeIf { it.startsWith(SHARED_STRING_MARKER) }
+            ?.removePrefix(SHARED_STRING_MARKER)?.toIntOrNull()
+
+    private fun readSelectedSharedStrings(zip: ZipFile, requiredIndices: Set<Int>): Map<Int, String> {
+        if (requiredIndices.isEmpty()) return emptyMap()
+        val entry = zip.getEntry("xl/sharedStrings.xml") ?: return emptyMap()
+        val values = HashMap<Int, String>(requiredIndices.size)
+        zip.getInputStream(entry).use { input ->
+            val parser = Xml.newPullParser()
+            parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+            parser.setInput(input, "UTF-8")
+            var event = parser.eventType
+            var currentIndex = -1
+            var insideSi = false
+            var insideText = false
+            var insidePhonetic = false
+            val currentText = StringBuilder()
+            while (event != XmlPullParser.END_DOCUMENT) {
+                when (event) {
+                    XmlPullParser.START_TAG -> when (parser.name) {
+                        "si" -> {
+                            currentIndex++
+                            insideSi = currentIndex in requiredIndices
+                            if (insideSi) currentText.setLength(0)
+                        }
+                        "rPh" -> insidePhonetic = true
+                        "t" -> if (insideSi && !insidePhonetic) insideText = true
+                    }
+                    XmlPullParser.TEXT -> if (insideSi && insideText && !insidePhonetic) {
+                        currentText.append(parser.text ?: "")
+                    }
+                    XmlPullParser.END_TAG -> when (parser.name) {
+                        "t" -> insideText = false
+                        "rPh" -> insidePhonetic = false
+                        "si" -> {
+                            if (insideSi) values[currentIndex] = currentText.toString()
+                            insideSi = false
+                        }
+                    }
+                }
+                event = parser.next()
+            }
+        }
+        return values
+    }
+
+    private fun parseWorksheetXmlSampled(input: InputStream): SampledRows {
         val sampler = RowSampleCollector(PREVIEW_SAMPLE_ROWS)
         val parser = Xml.newPullParser()
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
@@ -130,7 +185,7 @@ object SpreadsheetImporter {
                     "c" -> if (inCell) {
                         val rawVal = cellBuffer.toString().trim()
                         val resolved = when (cellType) {
-                            "s" -> rawVal.toIntOrNull()?.let { sharedStrings.getOrNull(it) }.orEmpty()
+                            "s" -> rawVal.toIntOrNull()?.let { SHARED_STRING_MARKER + it }.orEmpty()
                             "inlineStr", "str", "e" -> rawVal
                             "b" -> if (rawVal == "1") "true" else "false"
                             else -> normalizeExcelNumericString(rawVal)
@@ -149,6 +204,147 @@ object SpreadsheetImporter {
         }
         return sampler.finish()
     }
+
+    private fun parseXlsPreview(file: File): List<ParsedSheetTable> {
+        val header = file.inputStream().use { input -> readPrefix(input, 64) }
+        val isZip = header.size >= 2 && header[0] == 0x50.toByte() && header[1] == 0x4B.toByte()
+        if (isZip) return if (isXlsxWorkbookPackage(file)) parseXlsxPreview(file) else emptyList()
+
+        val oleSignature = byteArrayOf(
+            0xD0.toByte(), 0xCF.toByte(), 0x11.toByte(), 0xE0.toByte(),
+            0xA1.toByte(), 0xB1.toByte(), 0x1A.toByte(), 0xE1.toByte()
+        )
+        if (header.size >= oleSignature.size &&
+            header.copyOfRange(0, oleSignature.size).contentEquals(oleSignature)
+        ) return parseBinaryXlsPreview(file)
+
+        val textPrefix = String(header, Charsets.UTF_8).trimStart()
+        return if (textPrefix.startsWith("<?xml", ignoreCase = true) ||
+            textPrefix.startsWith("<Workbook", ignoreCase = true)
+        ) {
+            parseSpreadsheetMlXmlPreview(file)
+        } else {
+            parseCsvPreview(file)
+        }
+    }
+
+    private fun parseBinaryXlsPreview(file: File): List<ParsedSheetTable> {
+        val sheets = mutableListOf<ParsedSheetTable>()
+        val settings = WorkbookSettings().apply {
+            encoding = "Cp1256"
+            setSuppressWarnings(true)
+        }
+        var workbook: Workbook? = null
+        try {
+            workbook = Workbook.getWorkbook(file, settings)
+            for (sheet in workbook.sheets) {
+                val rowCount = sheet.rows
+                val columnCount = sheet.columns
+                if (rowCount == 0 || columnCount == 0) continue
+                val sampler = RowSampleCollector(PREVIEW_SAMPLE_ROWS)
+                for (rowIndex in 0 until rowCount) {
+                    val row = MutableList(columnCount) { columnIndex ->
+                        val cell = sheet.getCell(columnIndex, rowIndex)
+                        when (cell.type) {
+                            CellType.NUMBER, CellType.NUMBER_FORMULA -> {
+                                val number = (cell as? NumberCell)?.value
+                                if (number != null) {
+                                    val decimal = BigDecimal.valueOf(number).stripTrailingZeros()
+                                    if (decimal.scale() <= 0) decimal.toPlainString()
+                                    else cell.contents.trim()
+                                } else cell.contents.trim()
+                            }
+                            else -> cell.contents?.trim().orEmpty()
+                        }
+                    }
+                    if (row.any(String::isNotBlank)) sampler.add(row)
+                }
+                val sampled = sampler.finish()
+                if (sampled.rows.isNotEmpty()) {
+                    val detected = ColumnDetector.detectColumns(sampled.rows)
+                    val dataCount = (sampled.totalRows -
+                        if (detected.headerRowIndex != null) 1L else 0L).coerceAtLeast(0L)
+                    sheets += ParsedSheetTable(
+                        name = sheet.name.ifBlank { "ورقة" },
+                        headers = detected.headers,
+                        rows = detected.dataRows,
+                        hasHeaderRow = detected.hasHeaderRow,
+                        detectedNameColumn = detected.detectedNameColumn,
+                        detectedPhoneColumns = detected.detectedPhoneColumns,
+                        firstDataRowNumber = detected.firstDataRowNumber,
+                        sourceRowCount = dataCount
+                    )
+                }
+            }
+        } finally {
+            workbook?.close()
+        }
+        return sheets
+    }
+
+    private fun parseSpreadsheetMlXmlPreview(file: File): List<ParsedSheetTable> {
+        val sheets = mutableListOf<ParsedSheetTable>()
+        file.inputStream().use { input ->
+            val parser = Xml.newPullParser()
+            parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+            parser.setInput(input, "UTF-8")
+            var event = parser.eventType
+            var currentSheetName = "ورقة 1"
+            var sampler = RowSampleCollector(PREVIEW_SAMPLE_ROWS)
+            var currentRow = mutableListOf<String>()
+            var inData = false
+            val buffer = StringBuilder()
+            while (event != XmlPullParser.END_DOCUMENT) {
+                when (event) {
+                    XmlPullParser.START_TAG -> when {
+                        parser.name.endsWith("Worksheet") -> {
+                            currentSheetName = parser.getAttributeValue(null, "ss:Name")
+                                ?: parser.getAttributeValue(null, "Name")
+                                ?: "ورقة " + (sheets.size + 1)
+                            sampler = RowSampleCollector(PREVIEW_SAMPLE_ROWS)
+                        }
+                        parser.name.endsWith("Row") -> currentRow = mutableListOf()
+                        parser.name.endsWith("Data") -> {
+                            inData = true
+                            buffer.setLength(0)
+                        }
+                    }
+                    XmlPullParser.TEXT -> if (inData) buffer.append(parser.text ?: "")
+                    XmlPullParser.END_TAG -> when {
+                        parser.name.endsWith("Data") -> {
+                            inData = false
+                            currentRow.add(buffer.toString().trim())
+                        }
+                        parser.name.endsWith("Row") -> {
+                            if (currentRow.any(String::isNotBlank)) sampler.add(currentRow)
+                        }
+                        parser.name.endsWith("Worksheet") -> {
+                            val sampled = sampler.finish()
+                            if (sampled.rows.isNotEmpty()) {
+                                val detected = ColumnDetector.detectColumns(sampled.rows)
+                                val dataCount = (sampled.totalRows -
+                                    if (detected.headerRowIndex != null) 1L else 0L).coerceAtLeast(0L)
+                                sheets += ParsedSheetTable(
+                                    name = currentSheetName,
+                                    headers = detected.headers,
+                                    rows = detected.dataRows,
+                                    hasHeaderRow = detected.hasHeaderRow,
+                                    detectedNameColumn = detected.detectedNameColumn,
+                                    detectedPhoneColumns = detected.detectedPhoneColumns,
+                                    firstDataRowNumber = detected.firstDataRowNumber,
+                                    sourceRowCount = dataCount
+                                )
+                            }
+                        }
+                    }
+                }
+                event = parser.next()
+            }
+        }
+        return sheets
+    }
+
+    private const val SHARED_STRING_MARKER = "\u0000DALIL_SHARED_STRING:"
 
     private fun parseCsvPreview(file: File): List<ParsedSheetTable> {
         val input = file.inputStream()
