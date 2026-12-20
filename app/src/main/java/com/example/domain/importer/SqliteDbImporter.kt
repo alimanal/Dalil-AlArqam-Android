@@ -521,13 +521,13 @@ object SqliteDbImporter {
         val oneToManyMixedParentExpressions = if (oneToManyMixedStorageShape)
             orderedKeyExpressions("n", namesTableInfo) else emptyList()
         val oneToManyMixedChildExpressions = if (oneToManyMixedStorageShape)
-            orderedKeyExpressions("p", oneToManyMixedPhoneInfo!!) else emptyList()
+            orderedKeyExpressions("p", oneToManyMixedPhoneInfo) else emptyList()
         val oneToManyMixedChildRank = oneToManyMixedChildExpressions.firstOrNull()
             ?.let { "CASE WHEN $it IS NULL THEN 0 ELSE 1 END" }
         val oneToManyMixedCursorExpressions = if (
             oneToManyMixedParentExpressions.isNotEmpty() &&
             oneToManyMixedChildExpressions.isNotEmpty()
-        ) oneToManyMixedParentExpressions + oneToManyMixedChildRank!! +
+        ) oneToManyMixedParentExpressions + oneToManyMixedChildRank +
             oneToManyMixedChildExpressions else emptyList()
         val decodedOneToManyMixedCursor = if (oneToManyMixedCursorExpressions.isNotEmpty()) {
             SqlitePrimaryKeyCursorToken.decodeSqlLiterals(
@@ -662,9 +662,9 @@ object SqliteDbImporter {
             selectQuery = "SELECT $baseProjection, $parentKey AS __daleel_parent_cursor, " +
                 "$bridgeKey AS __daleel_bridge_cursor, $phoneKey AS __daleel_phone_cursor " +
                 "FROM ${quoteIdentifier(namesTableInfo.name)} n " +
-                "LEFT JOIN ${quoteIdentifier(manyToManyBridgeInfo!!.name)} b ON " +
+                "LEFT JOIN ${quoteIdentifier(manyToManyBridgeInfo.name)} b ON " +
                 "n.${quoteIdentifier(config.namesJoinKeyColumn!!)} = b.${quoteIdentifier(config.bridgeToNamesColumn!!)} " +
-                "LEFT JOIN ${quoteIdentifier(manyToManyPhoneInfo!!.name)} p ON " +
+                "LEFT JOIN ${quoteIdentifier(manyToManyPhoneInfo.name)} p ON " +
                 "b.${quoteIdentifier(config.bridgeToPhonesColumn!!)} = p.${quoteIdentifier(config.phonesJoinKeyColumn!!)}" +
                 where + " ORDER BY $parentKey, $bridgeRank, $bridgeKey, $phoneRank, $phoneKey"
             queryArgs = args
@@ -760,7 +760,7 @@ object SqliteDbImporter {
                 "n.${quoteIdentifier(config.nameColumn)}, $phoneColumnsSql"
             }
             val fromClause = "FROM ${quoteIdentifier(namesTableInfo.name)} n"
-            val keyExpression = keysetExpression!!
+            val keyExpression = keysetExpression
             val projection = "$selectList, $keyExpression AS __daleel_source_cursor"
             selectQuery = if (startAfterSourceKey != null) {
                 "SELECT $projection $fromClause WHERE $keyExpression > ? ORDER BY $keyExpression"
