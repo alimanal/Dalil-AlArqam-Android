@@ -88,7 +88,8 @@ fun ImportSpreadsheetScreen(
     onCommitImportWithPin: () -> Unit,
     onApplyReimportWithPin: (Boolean, Boolean, Boolean) -> Unit,
     onCancelImport: () -> Unit,
-    onReset: () -> Unit
+    onReset: () -> Unit,
+    onUpdateFolderSource: (Int, String?, Boolean?) -> Unit = { _, _, _ -> }
 ) {
     val filesPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
@@ -190,6 +191,40 @@ fun ImportSpreadsheetScreen(
                         OutlinedButton(onClick = onReset, modifier = Modifier.fillMaxWidth()) {
                             Text("مجموعة جديدة")
                         }
+                    }
+                }
+            }
+        }
+
+        if (state.stagedSources.isNotEmpty() && !state.isImporting) {
+            item {
+                Card(Modifier.fillMaxWidth().testTag("folder_import_discovery_summary"),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("اكتشاف ملفات دليل الهاتف", fontWeight = FontWeight.Bold)
+                        Text("ملفات الدليل: ${state.stagedSources.size} — المستبعدة تلقائياً: ${state.excludedFilesCount}")
+                    }
+                }
+            }
+            itemsIndexed(state.stagedSources, key = { _, source -> source.order }) { _, source ->
+                var owner by remember(source.order, source.ownerName) { mutableStateOf(source.ownerName) }
+                Card(Modifier.fillMaxWidth().testTag("folder_source_${source.order}"),
+                    colors = CardDefaults.cardColors(containerColor = if (source.included)
+                        MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant)) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = source.included,
+                                onCheckedChange = { onUpdateFolderSource(source.order, null, it) })
+                            Text("تضمين الملف", style = MaterialTheme.typography.labelLarge)
+                        }
+                        OutlinedTextField(value = owner,
+                            onValueChange = { owner = it; onUpdateFolderSource(source.order, it, null) },
+                            label = { Text("اسم صاحب التفريغ / المصدر") }, singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("folder_owner_${source.order}"))
+                        Text(source.fileName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                        Text((source.pathSegments + source.fileName).joinToString(" / "),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("السجلات المكتشفة: ${source.recordCount}", style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
@@ -302,7 +337,7 @@ fun ImportSpreadsheetScreen(
 
             itemsIndexed(sheetGroups, key = { _, group -> group.first.name }) { index, (sheet, matchingCount) ->
                 val mapping = state.mappings.firstOrNull { it.sheetOrTableName == sheet.name }
-                if (mapping != null) {
+                if (mapping != null && mapping.include) {
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,

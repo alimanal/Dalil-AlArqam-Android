@@ -753,6 +753,13 @@ class ImportEngine(
         onProgress: (Int, Int) -> Unit = { _, _ -> }
     ): ImportExecutionResult {
         requireImportPermission()
+        if (contentHash.isNotBlank()) {
+            val existing = database.importSourceDao().findByContentHash(contentHash)
+            if (existing != null) return ImportExecutionResult(
+                sourceId = existing.id, fileName = fileName, insertedCount = 0,
+                validPhonesCount = 0, invalidPhonesCount = 0, nameOnlyCount = 0
+            )
+        }
         val total = preparedEntries.size
         val validPhones = preparedEntries.count { it.hasPhone && it.isValidPhone }
         val invalidPhones = preparedEntries.count { it.hasPhone && !it.isValidPhone }

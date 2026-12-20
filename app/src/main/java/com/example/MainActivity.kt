@@ -835,6 +835,9 @@ fun DaleelRootApp(
                                     onFilesPicked = { importVm.loadSpreadsheetUris(it) },
                                     onFolderPicked = { importVm.loadSpreadsheetTree(it) },
                                     onUpdateMapping = { importVm.updateSheetMapping(it) },
+                                    onUpdateFolderSource = { order, owner, included ->
+                                        importVm.updateFolderSource(order, owner, included)
+                                    },
                                     onGeneratePreview = { importVm.generateSpreadsheetPreview() },
                                     onCommitImportWithPin = {
                                         pendingPinAction = PendingPinAction(

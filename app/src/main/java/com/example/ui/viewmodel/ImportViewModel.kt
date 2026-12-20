@@ -36,6 +36,8 @@ import com.example.domain.importer.SqliteMappingConfig
 import com.example.domain.importer.SqliteJoinMode
 import com.example.domain.importer.SqliteTableInfo
 import com.example.domain.importer.ImportWorker
+import com.example.domain.importer.OwnerFolderNameResolver
+import com.example.domain.importer.ContactsOnlyFileFilter
 import com.example.domain.importer.SqliteImportSecretStore
 import com.example.domain.importer.SqliteImportTaskJournal
 import com.example.domain.importer.SpreadsheetImportTaskJournal
@@ -73,6 +75,7 @@ data class SpreadsheetImportUiState(
     val preparedEntries: List<DirectoryEntryEntity> = emptyList(),
     val stagedSources: List<ImportWorker.SerializableSpreadsheetSource> = emptyList(),
     val stagedDirectoryPath: String? = null,
+    val excludedFilesCount: Int = 0,
     val reimportDiff: ReimportDiffReport? = null,
     val isImporting: Boolean = false,
     val importProgressDone: Int = 0,
@@ -418,7 +421,9 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     fun loadSpreadsheetUris(uris: List<Uri>) {
         if (uris.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
-            processSpreadsheetUris(uris.distinctBy { it.toString() })
+            processSpreadsheetUris(uris.distinctBy { it.toString() }.mapIndexed { index, uri ->
+                DiscoveredSpreadsheetFile(uri, resolveFileName(uri) ?: ("import_" + (index + 1)), emptyList())
+            })
         }
     }
 
@@ -579,7 +584,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         liveData.observeForever(observer)
     }
 
-    private suspend fun processSpreadsheetUris(uris: List<Uri>) {
+    private suspend fun processSpreadsheetUris(discoveredFiles: List<DiscoveredSpreadsheetFile>) {
         val activeSpreadsheetWork = runCatching {
             workManager.getWorkInfosForUniqueWork(ImportWorker.SPREADSHEET_UNIQUE_WORK_NAME).get()
                 .any { !it.state.isFinished }
@@ -609,9 +614,15 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         val skippedFiles = mutableListOf<String>()
 
         try {
-            uris.forEachIndexed { index, uri ->
+            discoveredFiles.forEachIndexed { index, discovered ->
                 coroutineContext.ensureActive()
-                val fileName = resolveFileName(uri) ?: ("import_" + (index + 1))
+                val uri = discovered.uri
+                val fileName = discovered.fileName
+                val ownerName = OwnerFolderNameResolver.resolve(discovered.pathSegments, fileName)
+                if (ContactsOnlyFileFilter.isSmsLikeFile(fileName)) {
+                    skippedFiles.add(fileName)
+                    return@forEachIndexed
+                }
                 _sheetState.value = _sheetState.value.copy(
                     infoMessage = "تحليل الملف " + (index + 1) + " من " + uris.size + ": " + fileName
                 )
@@ -635,7 +646,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     }
 
                     val parsed = SpreadsheetImporter.parseFile(sourceFile, detectedType)
-                    if (parsed.isEmpty()) {
+                    if (parsed.isEmpty() || !ContactsOnlyFileFilter.isContactsOnlyCandidate(fileName, parsed)) {
                         skippedFiles.add(fileName)
                         return@forEachIndexed
                     }
@@ -651,16 +662,18 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                             sheet.copy(name = (index + 1).toString() + " • " + fileName + " • " + sheet.name)
                         )
                     }
+                    val logicalHash = SpreadsheetImporter.computeContentHash(parsed)
                     stagedSources.add(
                         ImportWorker.SerializableSpreadsheetSource(
-                            order = index + 1,
-                            fileName = fileName,
-                            sourceType = detectedType.name,
-                            filePath = stagedFile.absolutePath
+                            order = index + 1, fileName = fileName, sourceType = detectedType.name,
+                            filePath = stagedFile.absolutePath, ownerName = ownerName,
+                            pathSegments = discovered.pathSegments,
+                            fileUriHash = ImportEngine.sha256(uri.toString()),
+                            contentHash = logicalHash, recordCount = parsed.sumOf { it.rows.size }
                         )
                     )
                     usedTypes.add(detectedType)
-                    logicalHashes.add(SpreadsheetImporter.computeContentHash(parsed))
+                    logicalHashes.add(logicalHash)
                     rawHashes.add(ImportEngine.sha256(sourceFile))
                     successfulFileNames.add(fileName)
                 } catch (cancelled: CancellationException) {
@@ -699,7 +712,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             }
             val contentHash = ImportEngine.sha256(logicalHashes.sorted().joinToString("|"))
             val legacyHash = ImportEngine.sha256(rawHashes.sorted().joinToString("|"))
-            val uriHash = ImportEngine.sha256(uris.map { it.toString() }.sorted().joinToString("|"))
+            val uriHash = ImportEngine.sha256(discoveredFiles.map { it.uri.toString() }.sorted().joinToString("|"))
             val sourceType = if (successfulFileNames.size == 1 && uris.size == 1) {
                 usedTypes.first()
             } else {
@@ -728,7 +741,11 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 mappings = mappings,
                 stagedSources = stagedSources,
                 stagedDirectoryPath = stagingDirectory.absolutePath,
-                infoMessage = skippedMessage
+                excludedFilesCount = skippedFiles.size,
+                infoMessage = listOfNotNull(
+                    "اكتُشف ${stagedSources.size} ملف دليل هاتف، واستُبعد تلقائياً ${skippedFiles.size} ملف رسائل أو ملف غير مطابق.",
+                    skippedMessage
+                ).joinToString("\n")
             )
         } catch (cancelled: CancellationException) {
             stagingDirectory.deleteRecursively()
@@ -744,12 +761,16 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun collectSpreadsheetUrisFromTree(treeUri: Uri): List<Uri> {
+    private data class DiscoveredSpreadsheetFile(
+        val uri: Uri, val fileName: String, val pathSegments: List<String>
+    )
+
+    private fun collectSpreadsheetUrisFromTree(treeUri: Uri): List<DiscoveredSpreadsheetFile> {
         val resolver = app.contentResolver
-        val found = mutableListOf<Uri>()
+        val found = mutableListOf<DiscoveredSpreadsheetFile>()
         val visited = HashSet<String>()
 
-        fun visit(parentDocumentId: String, depth: Int) {
+        fun visit(parentDocumentId: String, depth: Int, parentSegments: List<String>) {
             if (depth > MAX_FOLDER_DEPTH) {
                 throw IllegalStateException("المجلد يحتوي على تداخل أعمق من الحد الآمن.")
             }
@@ -775,9 +796,12 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     if (id.isNullOrBlank() || !visited.add(id)) continue
 
                     if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                        visit(id, depth + 1)
+                        visit(id, depth + 1, parentSegments + name)
                     } else if (SUPPORTED_SPREADSHEET_EXTENSIONS.any { name.endsWith(it, ignoreCase = true) }) {
-                        found.add(DocumentsContract.buildDocumentUriUsingTree(treeUri, id))
+                        found.add(DiscoveredSpreadsheetFile(
+                            uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id),
+                            fileName = name, pathSegments = parentSegments
+                        ))
                         if (found.size > MAX_FOLDER_FILES) {
                             throw IllegalStateException(
                                 "المجلد يتجاوز الحد الآمن البالغ " + MAX_FOLDER_FILES + " ملفاً في الدفعة الواحدة."
@@ -788,10 +812,26 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
 
-        visit(DocumentsContract.getTreeDocumentId(treeUri), 0)
+        visit(DocumentsContract.getTreeDocumentId(treeUri), 0, emptyList())
         return found
     }
 
+
+    fun updateFolderSource(order: Int, ownerName: String? = null, included: Boolean? = null) {
+        val current = _sheetState.value
+        val updatedSources = current.stagedSources.map { source ->
+            if (source.order == order) source.copy(
+                ownerName = ownerName?.trim()?.takeIf(String::isNotBlank) ?: source.ownerName,
+                included = included ?: source.included
+            ) else source
+        }
+        val selected = updatedSources.firstOrNull { it.order == order }
+        val prefix = selected?.let { "${it.order} • ${it.fileName} •" }
+        val mappings = if (prefix != null && included != null) current.mappings.map { mapping ->
+            if (mapping.sheetOrTableName.startsWith(prefix)) mapping.copy(include = included) else mapping
+        } else current.mappings
+        _sheetState.value = current.copy(stagedSources = updatedSources, mappings = mappings)
+    }
 
     fun updateSheetMapping(updated: SheetColumnMapping) {
         val current = _sheetState.value
@@ -859,7 +899,8 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         val sourceType = s.sourceType ?: return
         val fileName = s.fileName ?: return
         if (s.isImporting) return
-        if (s.stagedSources.isEmpty() || s.stagedDirectoryPath.isNullOrBlank()) {
+        val selectedSources = s.stagedSources.filter { it.included }
+        if (selectedSources.isEmpty() || s.stagedDirectoryPath.isNullOrBlank()) {
             _sheetState.value = s.copy(errorMessage = "ملفات الاستيراد المرحلية غير موجودة؛ أعد اختيار الملفات.")
             return
         }
@@ -878,16 +919,11 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 val directory = File(s.stagedDirectoryPath)
                 check(directory.isDirectory) { "مجلد الملفات المرحلية غير موجود." }
-                val inputFile = if (sourceType == ImportSourceType.BATCH) {
-                    val manifest = File(directory, "manifest.json")
-                    manifest.writeText(
-                        ImportWorker.encodeSpreadsheetBatchManifest(s.stagedSources),
-                        Charsets.UTF_8
-                    )
-                    manifest
-                } else {
-                    File(s.stagedSources.single().filePath)
-                }
+                val manifest = File(directory, "manifest.json")
+                manifest.writeText(
+                    ImportWorker.encodeSpreadsheetBatchManifest(selectedSources), Charsets.UTF_8
+                )
+                val inputFile = manifest
                 check(inputFile.isFile) { "ملف المصدر المرحلي غير موجود." }
                 val region = prefs.preferencesFlow.first().defaultRegionCode
                 val input = workDataOf(
@@ -927,7 +963,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     _sheetState.value = s.copy(
                         isImporting = true,
                         importProgressDone = 0,
-                        importProgressTotal = s.preparedEntries.size,
+                        importProgressTotal = selectedSources.size,
                         errorMessage = null,
                         infoMessage = "بدأ الاستيراد في الخلفية؛ سيستمر عند مغادرة التطبيق."
                     )
