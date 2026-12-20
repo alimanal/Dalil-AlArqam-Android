@@ -28,8 +28,11 @@ object SheetContentClassifier {
 
     private val messageHeaders = listOf(
         "message", "messages", "sms", "sent messages", "received messages", "inbox", "outbox",
-        "sent", "received", "صادر", "وارد", "الرسالة", "الرساله", "الرسائل", "رساله", "رسائل"
+        "الرسالة", "الرساله", "الرسائل", "رساله", "رسائل"
     ).map(::normalize)
+
+    private val genericBodyHeaders = listOf("text", "content", "body", "نص", "محتوى").map(::normalize)
+    private val directionHeaders = listOf("sent", "received", "صادر", "وارد", "مرسل", "مستلم").map(::normalize)
 
     private val senderHeaders = listOf(
         "sender", "from number", "from", "المرسل", "مرسل", "رقم المرسل", "من رقم"
@@ -73,7 +76,10 @@ object SheetContentClassifier {
 
         val hasSender = containsAny(senderHeaders)
         val hasRecipient = containsAny(recipientHeaders)
-        val hasBody = containsAny(messageBodyHeaders)
+        val hasExplicitBody = containsAny(messageBodyHeaders)
+        val hasGenericBody = normalizedHeaders.any { it in genericBodyHeaders }
+        val hasBody = hasExplicitBody || hasGenericBody
+        val hasDirection = normalizedHeaders.any { it in directionHeaders }
         val hasMessageHeader = containsAny(messageHeaders)
         val hasDate = containsAny(dateHeaders)
         val hasTime = containsAny(timeHeaders)
@@ -94,8 +100,13 @@ object SheetContentClassifier {
         val contactEvidence = mutableListOf<String>()
 
         if (hasSender && hasRecipient) smsEvidence += "وجود عمودي المرسل والمستلم."
-        if (hasBody) smsEvidence += "وجود عمود مخصص لنص الرسالة أو محتواها."
-        else if (hasMessageHeader) smsEvidence += "وجود ترويسة تشير صراحةً إلى الرسائل."
+        if (hasExplicitBody) smsEvidence += "وجود عمود مخصص لنص الرسالة أو محتواها."
+        else if (hasGenericBody && (hasSender || hasRecipient || hasDirection)) {
+            smsEvidence += "وجود عمود نصي مع مؤشرات أطراف الرسالة أو اتجاه الإرسال."
+        } else if (hasMessageHeader) smsEvidence += "وجود ترويسة تشير صراحةً إلى الرسائل."
+        if (hasDirection && (hasSender || hasRecipient || hasDateTime)) {
+            smsEvidence += "وجود مؤشر لاتجاه الرسالة مع طرف إرسال أو بيانات زمنية."
+        }
         if (hasDateTime && (hasSender || hasRecipient || hasBody || hasMessageHeader)) {
             smsEvidence += "اجتماع التاريخ والوقت مع مؤشرات أطراف الرسالة أو محتواها."
         }
@@ -117,8 +128,10 @@ object SheetContentClassifier {
         }
 
         val strongSms = (hasSender && hasRecipient) ||
-            (hasBody && (hasSender || hasRecipient || hasDate || hasMessageHeader)) ||
+            (hasExplicitBody && (hasSender || hasRecipient || hasMessageHeader || hasDateTime)) ||
+            (hasGenericBody && (hasSender || hasRecipient) && (hasDate || hasTime || hasMessageHeader)) ||
             (hasMessageHeader && hasDate && (hasPhoneHeader || hasSender || hasRecipient)) ||
+            (hasDirection && (hasSender || hasRecipient) && (hasDate || hasTime)) ||
             (hasUnlabelledLongPayload && hasDateTime && hasPhoneHeader && !neutralColumns)
 
         val strongCallLog = hasDuration || hasCallType ||
