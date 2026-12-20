@@ -546,7 +546,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         }
         runCatching {
             app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
+        }.fold(onSuccess = {}, onFailure = {})
         val stagingDirectory = File(app.filesDir, "sms-archive-staging").apply { mkdirs() }
         val staged = File(stagingDirectory, "${UUID.randomUUID()}-${safeFileName(name)}")
         try {
