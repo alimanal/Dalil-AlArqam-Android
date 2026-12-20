@@ -103,7 +103,7 @@ class DaleelCallScreeningService : CallScreeningService() {
                 val account = tm?.getPhoneAccount(handle)
                 val label = account?.label?.toString()?.trim()
                 if (!label.isNullOrBlank()) return label
-            }
+            }.fold(onSuccess = {}, onFailure = {})
         }
         return handle.id?.takeIf { it.length in 1..12 }?.let { "شريحة $it" }
     }
@@ -121,11 +121,11 @@ class DaleelCallScreeningService : CallScreeningService() {
                 override fun onCallStateChanged(state: Int) {
                     if (state == TelephonyManager.CALL_STATE_IDLE) {
                         CallerOverlayManager.dismissOverlay(applicationContext)
-                        runCatching { tm.unregisterTelephonyCallback(this) }
+                        runCatching { tm.unregisterTelephonyCallback(this) }.fold(onSuccess = {}, onFailure = {})
                     }
                 }
             }
-            runCatching { tm.registerTelephonyCallback(mainExecutor, callback) }
+            runCatching { tm.registerTelephonyCallback(mainExecutor, callback) }.fold(onSuccess = {}, onFailure = {})
         } else {
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(context: Context, intent: Intent) {
@@ -135,7 +135,7 @@ class DaleelCallScreeningService : CallScreeningService() {
                         TelephonyManager.EXTRA_STATE_IDLE
                     ) {
                         CallerOverlayManager.dismissOverlay(applicationContext)
-                        runCatching { applicationContext.unregisterReceiver(this) }
+                        runCatching { applicationContext.unregisterReceiver(this) }.fold(onSuccess = {}, onFailure = {})
                     }
                 }
             }
@@ -160,7 +160,7 @@ class DaleelCallScreeningService : CallScreeningService() {
             }.getOrNull()
             if (callStillActive == false) {
                 CallerOverlayManager.dismissOverlay(applicationContext)
-                runCatching { applicationContext.unregisterReceiver(receiver) }
+                runCatching { applicationContext.unregisterReceiver(receiver) }.fold(onSuccess = {}, onFailure = {})
             }
         }
     }
