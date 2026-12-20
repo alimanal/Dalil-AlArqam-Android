@@ -33,6 +33,10 @@ interface ImportSourceDao {
     @Query("SELECT * FROM import_sources WHERE contentHash = :contentHash ORDER BY importedAt DESC LIMIT 1")
     suspend fun findByContentHash(contentHash: String): ImportSourceEntity?
 
+    /** Match identical content only when it belongs to the same logical owner/source name. */
+    @Query("SELECT * FROM import_sources WHERE contentHash = :contentHash AND fileName = :ownerName ORDER BY importedAt DESC LIMIT 1")
+    suspend fun findByOwnerAndContentHash(ownerName: String, contentHash: String): ImportSourceEntity?
+
     /** Return the completed SQLite import committed by this exact WorkManager request. */
     @Query("SELECT * FROM import_sources WHERE importTaskId = :taskId LIMIT 1")
     suspend fun findByImportTaskId(taskId: String): ImportSourceEntity?
