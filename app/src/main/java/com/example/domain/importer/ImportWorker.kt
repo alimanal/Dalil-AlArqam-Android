@@ -115,19 +115,33 @@ class ImportWorker(
                             KEY_PROGRESS_DONE to fileIndex, KEY_PROGRESS_TOTAL to safeSources.size,
                             KEY_STAGE to "جاري استيراد: ${source.ownerName} — ${source.fileName}"
                         ))
+                        val actualStagedHash = ImportEngine.sha256(sourceFile)
+                        require(stagedFileMatchesFingerprint(source.stagedFileHash, actualStagedHash)) {
+                            "تغير محتوى الملف المرحلي بعد المعاينة: ${source.fileName}. أعد اختيار المجلد."
+                        }
                         val parsed = SpreadsheetImporter.parseFile(sourceFile, actualType)
                         require(parsed.isNotEmpty()) { "الملف ${source.fileName} لا يحتوي على بيانات." }
+                        val actualLogicalHash = SpreadsheetImporter.computeContentHash(parsed)
+                        require(stagedFileMatchesFingerprint(source.contentHash, actualLogicalHash)) {
+                            "تغير محتوى جداول الملف بعد المعاينة: ${source.fileName}. أعد اختيار المجلد."
+                        }
                         val sheets = parsed.map { sheet ->
                             sheet.copy(name = "${source.order} • ${source.fileName} • ${sheet.name}")
                         }
                         // Missing mappings are a legacy-task compatibility case only.
-                        // An explicitly supplied mapping set is authoritative: omitted or
-                        // unchecked sheets must never be silently re-enabled.
-                        val sourceMappings = resolveSourceMappings(
+                        // Even legacy tasks must pass the classifier: SMS/call-log sheets
+                        // are never importable, while UNCERTAIN requires explicit user choice.
+                        val requestedMappings = resolveSourceMappings(
                             sheets = sheets,
                             mappings = mappings,
                             mappingsProvided = mappingsProvided,
                             sourcePrefix = "${source.order} • ${source.fileName} •"
+                        )
+                        val sourceMappings = filterSafeSheetMappings(
+                            sheets = sheets,
+                            mappings = requestedMappings,
+                            mappingsProvided = mappingsProvided,
+                            fileName = source.fileName
                         )
                         if (sourceMappings.isEmpty()) {
                             setProgress(workDataOf(
@@ -138,8 +152,7 @@ class ImportWorker(
                             return@forEachIndexed
                         }
                         currentCoroutineContext().ensureActive()
-                        val logicalHash = source.contentHash.takeIf { it.isNotBlank() }
-                            ?: SpreadsheetImporter.computeContentHash(parsed)
+                        val logicalHash = actualLogicalHash
                         val result = app.container.importEngine.commitParsedSpreadsheetSource(
                             fileName = source.ownerName,
                             fileUriHash = source.fileUriHash.ifBlank { ImportEngine.sha256(sourceFile) },
@@ -287,7 +300,8 @@ class ImportWorker(
         val order: Int, val fileName: String, val sourceType: String, val filePath: String,
         val ownerName: String = fileName.substringBeforeLast('.', fileName),
         val pathSegments: List<String> = emptyList(), val fileUriHash: String = "",
-        val contentHash: String = "", val recordCount: Int = 0, val included: Boolean = true
+        val contentHash: String = "", val recordCount: Int = 0, val included: Boolean = true,
+        val stagedFileHash: String = "", val sampleRows: List<List<String>> = emptyList()
     )
 
     @Serializable
@@ -347,13 +361,47 @@ class ImportWorker(
                         sheetOrTableName = sheet.name,
                         include = true,
                         hasHeaderRow = sheet.hasHeaderRow,
-                        nameColumnIndex = sheet.detectedNameColumn,
-                        phoneColumnIndices = sheet.detectedPhoneColumns
+                        nameColumnIndex = SheetContentClassifier.suggestedNameColumn(sheet),
+                        phoneColumnIndices = SheetContentClassifier.suggestedPhoneColumns(sheet)
                     )
                 }
             }
             return mappings.filter { mapping ->
                 mapping.include && mapping.sheetOrTableName.startsWith(sourcePrefix)
+            }
+        }
+
+        internal fun stagedFileMatchesFingerprint(expected: String, actual: String): Boolean =
+            expected.isBlank() || expected.equals(actual, ignoreCase = true)
+
+        /**
+         * The worker is the final trust boundary: user mappings can include CONTACTS and
+         * explicitly confirmed UNCERTAIN sheets, but never SMS or call-log sheets.
+         */
+        internal fun filterSafeSheetMappings(
+            sheets: List<ParsedSheetTable>,
+            mappings: List<SheetColumnMapping>,
+            mappingsProvided: Boolean,
+            fileName: String? = null
+        ): List<SheetColumnMapping> {
+            if (SheetContentClassifier.isSmsFileName(fileName.orEmpty())) return emptyList()
+            val mappingsByName = mappings.associateBy { it.sheetOrTableName }
+            return sheets.mapNotNull { sheet ->
+                val mapping = mappingsByName[sheet.name] ?: if (!mappingsProvided) {
+                    SheetColumnMapping(
+                        sheetOrTableName = sheet.name,
+                        include = true,
+                        hasHeaderRow = sheet.hasHeaderRow,
+                        nameColumnIndex = SheetContentClassifier.suggestedNameColumn(sheet),
+                        phoneColumnIndices = SheetContentClassifier.suggestedPhoneColumns(sheet)
+                    )
+                } else null
+                if (mapping == null || !mapping.include) return@mapNotNull null
+                when (SheetContentClassifier.classify(sheet, fileName).type) {
+                    SheetContentType.CONTACTS -> mapping
+                    SheetContentType.UNCERTAIN -> mapping.takeIf { mappingsProvided }
+                    SheetContentType.SMS, SheetContentType.CALL_LOG -> null
+                }
             }
         }
 

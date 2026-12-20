@@ -1,6 +1,7 @@
 package com.example
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -10,6 +11,7 @@ import com.example.domain.importer.ImportWorker
 import com.example.ui.screens.ImportSpreadsheetScreen
 import com.example.ui.theme.DaleelTheme
 import com.example.ui.viewmodel.SpreadsheetImportUiState
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -58,7 +60,47 @@ class SmartFolderImportScreenUiTests {
         composeRule.onNodeWithTag("spreadsheet_import_screen")
             .performScrollToNode(hasTestTag("folder_owner_1"))
         composeRule.onNodeWithTag("folder_owner_1").assertIsDisplayed()
-        composeRule.onNodeWithText("ملفات الدليل: 1 — المستبعدة تلقائياً: 2").assertIsDisplayed()
+        composeRule.onNodeWithText("ملفات قابلة للاستيراد: 1").assertIsDisplayed()
+        composeRule.onNodeWithText("ملفات متعذرة أو غير مدعومة: 2").assertIsDisplayed()
+    }
+
+    @Test
+    fun doesNotRenderRejectedSheetRowsOrEvidenceInPreview() {
+        composeRule.setContent {
+            DaleelTheme {
+                ImportSpreadsheetScreen(
+                    state = SpreadsheetImportUiState(
+                        excludedSheetsCount = 1,
+                        sheetClassifications = listOf(
+                            com.example.ui.viewmodel.FolderSheetClassification(
+                                sheetName = "2 • SMS_export.xlsx • Sheet1",
+                                type = com.example.domain.importer.SheetContentType.SMS,
+                                confidencePercent = 100,
+                                evidence = listOf("عُثر على ترويسات رسائل."),
+                                recordCount = 20
+                            )
+                        )
+                    ),
+                    onFilesPicked = {},
+                    onFolderPicked = {},
+                    onUpdateMapping = {},
+                    onGeneratePreview = {},
+                    onCommitImportWithPin = {},
+                    onApplyReimportWithPin = { _, _, _ -> },
+                    onCancelImport = {},
+                    onReset = {}
+                )
+            }
+        }
+        assertTrue(
+            composeRule.onAllNodesWithText("SMS_export.xlsx", substring = true)
+                .fetchSemanticsNodes().isEmpty()
+        )
+        assertTrue(
+            composeRule.onAllNodesWithText("الأوراق المستبعدة تلقائياً")
+                .fetchSemanticsNodes().isEmpty()
+        )
+        composeRule.onNodeWithText("رسائل/مكالمات مستبعدة: 1", substring = true).assertIsDisplayed()
     }
 
     @Test

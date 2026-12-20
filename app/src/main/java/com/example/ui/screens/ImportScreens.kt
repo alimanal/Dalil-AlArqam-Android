@@ -76,6 +76,8 @@ import com.example.ui.components.DaleelSectionHeader
 import com.example.ui.components.DaleelLazyListScrollbar
 import com.example.ui.viewmodel.DatabaseImportUiState
 import com.example.ui.viewmodel.SpreadsheetImportUiState
+import com.example.ui.viewmodel.FolderSheetClassification
+import com.example.domain.importer.SheetContentType
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -89,7 +91,8 @@ fun ImportSpreadsheetScreen(
     onApplyReimportWithPin: (Boolean, Boolean, Boolean) -> Unit,
     onCancelImport: () -> Unit,
     onReset: () -> Unit,
-    onUpdateFolderSource: (Int, String?, Boolean?) -> Unit = { _, _, _ -> }
+    onUpdateFolderSource: (Int, String?, Boolean?) -> Unit = { _, _, _ -> },
+    onContinueFolderScan: () -> Unit = {}
 ) {
     val filesPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
@@ -101,10 +104,15 @@ fun ImportSpreadsheetScreen(
     var applyAdd by remember { mutableStateOf(true) }
     var applyMod by remember { mutableStateOf(true) }
     var applyDel by remember { mutableStateOf(false) }
-    val sheetGroups = remember(state.sheets) {
+    val sheetGroups = remember(state.sheets, state.sheetClassifications) {
         state.sheets.groupBy { sheet ->
-            com.example.domain.importer.SpreadsheetTemplateIdentity.key(sheet.headers, sheet.hasHeaderRow)
-                ?: "individual:${sheet.name}"
+            val template = com.example.domain.importer.SpreadsheetTemplateIdentity.key(
+                sheet.headers,
+                sheet.hasHeaderRow
+            ) ?: "individual:${sheet.name}"
+            val type = state.sheetClassifications.firstOrNull { it.sheetName == sheet.name }?.type
+                ?: SheetContentType.UNCERTAIN
+            template + "|" + type.name
         }.values.map { group -> group.first() to group.size }
     }
 
@@ -196,13 +204,24 @@ fun ImportSpreadsheetScreen(
             }
         }
 
-        if ((state.stagedSources.isNotEmpty() || state.excludedFilesCount > 0) && !state.isImporting) {
+        if ((state.stagedSources.isNotEmpty() || state.excludedFilesCount > 0 ||
+                state.sheetClassifications.isNotEmpty() || state.folderScanIssues.isNotEmpty()) &&
+            !state.isImporting
+        ) {
             item {
                 Card(Modifier.fillMaxWidth().testTag("folder_import_discovery_summary"),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        val accepted = state.sheetClassifications.count { it.type == SheetContentType.CONTACTS }
+                        val uncertain = state.sheetClassifications.count { it.type == SheetContentType.UNCERTAIN }
+                        val rejected = state.excludedSheetsCount
                         Text("اكتشاف ملفات دليل الهاتف", fontWeight = FontWeight.Bold)
-                        Text("ملفات الدليل: ${state.stagedSources.size} — المستبعدة تلقائياً: ${state.excludedFilesCount}")
+                        Text("ملفات قابلة للاستيراد: ${state.stagedSources.size}")
+                        Text("أوراق دليل الهاتف: $accepted — للمراجعة: $uncertain — رسائل/مكالمات مستبعدة: $rejected")
+                        Text("ملفات متعذرة أو غير مدعومة: ${state.excludedFilesCount}")
+                        if (state.hasMoreFolderFiles) {
+                            Text("لم يكتمل مسح المجلد بعد؛ تابع الدفعة التالية قبل تنفيذ الاستيراد.")
+                        }
                     }
                 }
             }
@@ -225,6 +244,41 @@ fun ImportSpreadsheetScreen(
                         Text((source.pathSegments + source.fileName).joinToString(" / "),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("السجلات المكتشفة: ${source.recordCount}", style = MaterialTheme.typography.labelMedium)
+                        if (source.sampleRows.isNotEmpty()) {
+                            Text("عينة تأكيدية", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            source.sampleRows.take(2).forEachIndexed { rowIndex, row ->
+                                Text((rowIndex + 1).toString() + ". " + row.joinToString(" | "),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+            if (state.folderScanIssues.isNotEmpty()) {
+                item {
+                    Card(Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("أسباب التجاوز أو تعذر القراءة", fontWeight = FontWeight.Bold)
+                            state.folderScanIssues.take(30).forEach { reason ->
+                                Text("• " + reason, style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (state.folderScanIssues.size > 30) {
+                                Text("وتوجد أسباب أخرى غير معروضة.", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+            }
+            if (state.hasMoreFolderFiles) {
+                item {
+                    OutlinedButton(
+                        onClick = onContinueFolderScan,
+                        enabled = !state.isLoading,
+                        modifier = Modifier.fillMaxWidth().testTag("continue_folder_scan_button")
+                    ) {
+                        Text("متابعة مسح بقية المجلد")
                     }
                 }
             }
@@ -337,7 +391,7 @@ fun ImportSpreadsheetScreen(
 
             itemsIndexed(sheetGroups, key = { _, group -> group.first.name }) { index, (sheet, matchingCount) ->
                 val mapping = state.mappings.firstOrNull { it.sheetOrTableName == sheet.name }
-                if (mapping != null && mapping.include) {
+                if (mapping != null) {
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -354,6 +408,9 @@ fun ImportSpreadsheetScreen(
                                 sheet = sheet,
                                 mapping = mapping,
                                 matchingSheetsCount = matchingCount,
+                                classification = state.sheetClassifications.firstOrNull {
+                                    it.sheetName == sheet.name
+                                },
                                 onMappingChange = onUpdateMapping
                             )
                         }
@@ -361,16 +418,42 @@ fun ImportSpreadsheetScreen(
                 }
             }
 
-            item {
-                Button(
-                    onClick = onGeneratePreview,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("preview_spreadsheet_button")
+            if (state.isFolderImport) {
+                val confirmedContacts = state.mappings.any { mapping ->
+                    mapping.include && state.sheetClassifications.firstOrNull {
+                        it.sheetName == mapping.sheetOrTableName
+                    }?.type in setOf(SheetContentType.CONTACTS, SheetContentType.UNCERTAIN)
+                }
+                if (confirmedContacts && !state.hasMoreFolderFiles &&
+                    state.stagedSources.any { it.included }
                 ) {
-                    Icon(Icons.Filled.Preview, contentDescription = null)
-                    Spacer(Modifier.size(6.dp))
-                    Text("معاينة قبل الاستيراد")
+                    item {
+                        Button(
+                            onClick = onCommitImportWithPin,
+                            enabled = !state.isLoading,
+                            modifier = Modifier.fillMaxWidth().testTag("direct_folder_import_button")
+                        ) {
+                            Icon(Icons.Filled.Lock, contentDescription = null)
+                            Spacer(Modifier.size(6.dp))
+                            Text("تنفيذ الاستيراد مباشرة")
+                        }
+                        Text(
+                            "سيُطلب رمز المالك قبل الحفظ، وستُعاد مراجعة بصمة كل ملف وتصنيفه داخل مهمة الاستيراد.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            } else {
+                item {
+                    Button(
+                        onClick = onGeneratePreview,
+                        modifier = Modifier.fillMaxWidth().testTag("preview_spreadsheet_button")
+                    ) {
+                        Icon(Icons.Filled.Preview, contentDescription = null)
+                        Spacer(Modifier.size(6.dp))
+                        Text("معاينة قبل الاستيراد")
+                    }
                 }
             }
         }
@@ -435,6 +518,7 @@ private fun SheetMappingCard(
     sheet: ParsedSheetTable,
     mapping: SheetColumnMapping,
     matchingSheetsCount: Int,
+    classification: FolderSheetClassification? = null,
     onMappingChange: (SheetColumnMapping) -> Unit
 ) {
     var nameDropdownExpanded by remember { mutableStateOf(false) }
@@ -463,7 +547,7 @@ private fun SheetMappingCard(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "${sheet.rows.size} صف • ${sheet.headers.size} أعمدة" +
+                        text = "${sheet.sourceRowCount} صف • ${sheet.headers.size} أعمدة" +
                             if (matchingSheetsCount > 1) " • ينطبق على $matchingSheetsCount جداول مطابقة" else "",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -473,6 +557,29 @@ private fun SheetMappingCard(
                     checked = mapping.include,
                     onCheckedChange = { onMappingChange(mapping.copy(include = it)) }
                 )
+            }
+
+            classification?.let { decision ->
+                val label = when (decision.type) {
+                    SheetContentType.CONTACTS -> "دليل هاتف مؤكد"
+                    SheetContentType.SMS -> "رسائل SMS مستبعدة"
+                    SheetContentType.CALL_LOG -> "سجل مكالمات مستبعد"
+                    SheetContentType.UNCERTAIN -> "غير محسوم — يحتاج تأكيدك"
+                }
+                Text(
+                    label + " (" + decision.confidencePercent + "%)",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = when (decision.type) {
+                        SheetContentType.CONTACTS -> MaterialTheme.colorScheme.primary
+                        SheetContentType.UNCERTAIN -> MaterialTheme.colorScheme.tertiary
+                        else -> MaterialTheme.colorScheme.error
+                    }
+                )
+                decision.evidence.forEach { reason ->
+                    Text("• " + reason, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
 
             if (mapping.include) {

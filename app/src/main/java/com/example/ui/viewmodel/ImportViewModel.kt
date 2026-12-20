@@ -37,7 +37,8 @@ import com.example.domain.importer.SqliteJoinMode
 import com.example.domain.importer.SqliteTableInfo
 import com.example.domain.importer.ImportWorker
 import com.example.domain.importer.OwnerFolderNameResolver
-import com.example.domain.importer.ContactsOnlyFileFilter
+import com.example.domain.importer.SheetContentClassifier
+import com.example.domain.importer.SheetContentType
 import com.example.domain.importer.SqliteImportSecretStore
 import com.example.domain.importer.SqliteImportTaskJournal
 import com.example.domain.importer.SpreadsheetImportTaskJournal
@@ -62,6 +63,14 @@ import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
+data class FolderSheetClassification(
+    val sheetName: String,
+    val type: SheetContentType,
+    val confidencePercent: Int,
+    val evidence: List<String>,
+    val recordCount: Long
+)
+
 data class SpreadsheetImportUiState(
     val isLoading: Boolean = false,
     val fileName: String? = null,
@@ -76,6 +85,11 @@ data class SpreadsheetImportUiState(
     val stagedSources: List<ImportWorker.SerializableSpreadsheetSource> = emptyList(),
     val stagedDirectoryPath: String? = null,
     val excludedFilesCount: Int = 0,
+    val excludedSheetsCount: Int = 0,
+    val sheetClassifications: List<FolderSheetClassification> = emptyList(),
+    val folderScanIssues: List<String> = emptyList(),
+    val hasMoreFolderFiles: Boolean = false,
+    val isFolderImport: Boolean = false,
     val reimportDiff: ReimportDiffReport? = null,
     val isImporting: Boolean = false,
     val importProgressDone: Int = 0,
@@ -134,6 +148,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     private var activeSpreadsheetWorkObserver: Observer<WorkInfo?>? = null
     private var clearSpreadsheetScreenWhenIdle = false
     private var clearDatabaseScreenWhenIdle = false
+    private var activeFolderScanSession: FolderScanSession? = null
 
     private val _sheetState = MutableStateFlow(SpreadsheetImportUiState())
     val sheetState: StateFlow<SpreadsheetImportUiState> = _sheetState.asStateFlow()
@@ -416,44 +431,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-      fun loadSpreadsheetUri(uri: Uri) = loadSpreadsheetUris(listOf(uri))
-
-    fun loadSpreadsheetUris(uris: List<Uri>) {
-        if (uris.isEmpty()) return
-        viewModelScope.launch(Dispatchers.IO) {
-            processSpreadsheetUris(uris.distinctBy { it.toString() }.mapIndexed { index, uri ->
-                DiscoveredSpreadsheetFile(uri, resolveFileName(uri) ?: ("import_" + (index + 1)), emptyList())
-            })
-        }
-    }
-
-    fun loadSpreadsheetTree(treeUri: Uri) {
-        viewModelScope.launch(Dispatchers.IO) {
-            _sheetState.value = SpreadsheetImportUiState(isLoading = true)
-            try {
-                runCatching {
-                    app.contentResolver.takePersistableUriPermission(
-                        treeUri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    )
-                }.fold(onSuccess = {}, onFailure = {})
-                val files = collectSpreadsheetUrisFromTree(treeUri)
-                if (files.isEmpty()) {
-                    _sheetState.value = SpreadsheetImportUiState(
-                        errorMessage = "لم يُعثر على ملفات XLSX أو XLS أو CSV أو VCF داخل المجلد."
-                    )
-                    return@launch
-                }
-                processSpreadsheetUris(files)
-            } catch (error: Exception) {
-                _sheetState.value = SpreadsheetImportUiState(
-                    errorMessage = "تعذر قراءة المجلد المحدد: " + (error.message ?: "خطأ غير متوقع")
-                )
-            }
-        }
-    }
-
-    private suspend fun restoreSpreadsheetWork() {
+      private suspend fun restoreSpreadsheetWork() {
         val workInfos = runCatching {
             workManager.getWorkInfosForUniqueWork(ImportWorker.SPREADSHEET_UNIQUE_WORK_NAME).get()
         }.getOrDefault(emptyList())
@@ -588,7 +566,331 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         liveData.observeForever(observer)
     }
 
-    private suspend fun processSpreadsheetUris(discoveredFiles: List<DiscoveredSpreadsheetFile>) {
+    fun loadSpreadsheetUri(uri: Uri) = loadSpreadsheetUris(listOf(uri))
+
+    fun loadSpreadsheetUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        activeFolderScanSession = null
+        viewModelScope.launch(Dispatchers.IO) {
+            processSpreadsheetUris(uris.distinctBy { it.toString() }.mapIndexed { index, uri ->
+                DiscoveredSpreadsheetFile(
+                    uri = uri,
+                    fileName = resolveFileName(uri) ?: ("import_" + (index + 1)),
+                    pathSegments = emptyList(),
+                    mimeType = app.contentResolver.getType(uri)
+                )
+            })
+        }
+    }
+
+    fun loadSpreadsheetTree(treeUri: Uri) {
+        activeFolderScanSession = null
+        viewModelScope.launch(Dispatchers.IO) {
+            _sheetState.value = SpreadsheetImportUiState(isLoading = true)
+            try {
+                runCatching {
+                    app.contentResolver.takePersistableUriPermission(
+                        treeUri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }.fold(onSuccess = {}, onFailure = {})
+                val batch = collectSpreadsheetUrisFromTree(treeUri)
+                if (batch.files.isEmpty() && !batch.hasMore) {
+                    _sheetState.value = SpreadsheetImportUiState(
+                        excludedFilesCount = batch.skippedUnsupportedCount,
+                        folderScanIssues = batch.issues,
+                        errorMessage = if (batch.issues.isEmpty()) {
+                            "لم يُعثر على ملفات جداول أو جهات اتصال مدعومة داخل المجلد."
+                        } else {
+                            "لم تُكتشف ملفات قابلة للقراءة. راجع أسباب التجاوز."
+                        }
+                    )
+                    return@launch
+                }
+                processSpreadsheetUris(batch.files, folderBatch = batch)
+            } catch (error: Exception) {
+                activeFolderScanSession = null
+                _sheetState.value = SpreadsheetImportUiState(
+                    errorMessage = "تعذر بدء مسح المجلد: " + (error.message ?: "خطأ غير متوقع")
+                )
+            }
+        }
+    }
+
+    /** Continues the current 500-file scan without revisiting previously discovered documents. */
+    fun continueFolderTreeScan() {
+        val session = activeFolderScanSession ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val batch = scanNextFolderBatch(session)
+                if (batch.files.isEmpty() && !batch.hasMore) {
+                    _sheetState.value = _sheetState.value.copy(
+                        hasMoreFolderFiles = false,
+                        excludedFilesCount = _sheetState.value.excludedFilesCount +
+                            batch.skippedUnsupportedCount,
+                        folderScanIssues = (_sheetState.value.folderScanIssues + batch.issues)
+                            .distinct().take(MAX_FOLDER_ISSUES),
+                        infoMessage = "اكتمل مسح المجلد؛ لم تبقَ ملفات إضافية مدعومة."
+                    )
+                } else {
+                    processSpreadsheetUris(
+                        batch.files,
+                        appendToExisting = true,
+                        folderBatch = batch
+                    )
+                }
+            } catch (error: Exception) {
+                activeFolderScanSession = null
+                _sheetState.value = _sheetState.value.copy(
+                    isLoading = false,
+                    hasMoreFolderFiles = false,
+                    folderScanIssues = (_sheetState.value.folderScanIssues +
+                        ("تعذر استكمال مسح المجلد: " + (error.message ?: "خطأ غير متوقع")))
+                        .distinct().take(MAX_FOLDER_ISSUES)
+                )
+            }
+        }
+    }
+
+    private data class DiscoveredSpreadsheetFile(
+        val uri: Uri,
+        val fileName: String,
+        val pathSegments: List<String>,
+        val mimeType: String? = null
+    )
+
+    private data class FolderScanDirectory(
+        val documentId: String,
+        val depth: Int,
+        val pathSegments: List<String>
+    )
+
+    private data class FolderScanSession(
+        val treeUri: Uri,
+        val pendingDirectories: MutableList<FolderScanDirectory>,
+        val visitedDocumentIds: MutableSet<String>
+    )
+
+    private data class FolderScanBatch(
+        val files: List<DiscoveredSpreadsheetFile>,
+        val issues: List<String>,
+        val hasMore: Boolean,
+        val skippedUnsupportedCount: Int = 0
+    )
+
+    private fun collectSpreadsheetUrisFromTree(treeUri: Uri): FolderScanBatch {
+        val resolver = app.contentResolver
+        val rootDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
+        val rootUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocumentId)
+        val rootName = runCatching {
+            resolver.query(
+                rootUri,
+                arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                val nameIndex = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                if (cursor.moveToFirst() && nameIndex >= 0) cursor.getString(nameIndex) else null
+            }
+        }.getOrNull()
+        val session = FolderScanSession(
+            treeUri = treeUri,
+            pendingDirectories = mutableListOf(
+                FolderScanDirectory(
+                    documentId = rootDocumentId,
+                    depth = 0,
+                    pathSegments = rootName?.takeIf(String::isNotBlank)?.let(::listOf).orEmpty()
+                )
+            ),
+            visitedDocumentIds = mutableSetOf(rootDocumentId)
+        )
+        activeFolderScanSession = session
+        return scanNextFolderBatch(session)
+    }
+
+    private fun scanNextFolderBatch(session: FolderScanSession): FolderScanBatch {
+        val resolver = app.contentResolver
+        val found = mutableListOf<DiscoveredSpreadsheetFile>()
+        val issues = mutableListOf<String>()
+        var skippedUnsupportedCount = 0
+        var reachedBatchLimit = false
+        var examinedDocuments = 0
+
+        while (session.pendingDirectories.isNotEmpty() &&
+            found.size < MAX_FOLDER_FILES &&
+            examinedDocuments < MAX_FOLDER_DOCUMENTS
+        ) {
+            val directory = session.pendingDirectories.removeAt(0)
+            if (directory.depth > MAX_FOLDER_DEPTH) {
+                issues += "تجاوز عمق المجلد " +
+                    directory.pathSegments.joinToString("/") + " الحد الآمن " + MAX_FOLDER_DEPTH + "."
+                continue
+            }
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
+                session.treeUri,
+                directory.documentId
+            )
+            val cursor = try {
+                resolver.query(
+                    childrenUri,
+                    arrayOf(
+                        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                        DocumentsContract.Document.COLUMN_MIME_TYPE
+                    ),
+                    null,
+                    null,
+                    null
+                )
+            } catch (error: SecurityException) {
+                issues += "صلاحية مفقودة لقراءة المجلد " +
+                    (directory.pathSegments.lastOrNull() ?: "المجلد المحدد") + "."
+                null
+            } catch (error: Exception) {
+                issues += "تعذر فتح المجلد " +
+                    (directory.pathSegments.lastOrNull() ?: "المجلد المحدد") + ": " +
+                    (error.message ?: "خطأ غير معروف")
+                null
+            }
+
+            if (cursor == null) {
+                if (issues.isEmpty() || !issues.last().contains(directory.pathSegments.lastOrNull().orEmpty())) {
+                    issues += "لم يتمكن مزود الملفات من فتح المجلد " +
+                        (directory.pathSegments.lastOrNull() ?: "المجلد المحدد") + "."
+                }
+                continue
+            }
+
+            try {
+                cursor.use { current ->
+                    val idIndex = current.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                    val nameIndex = current.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                    val mimeIndex = current.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                    var childOrdinal = 0
+                    while (current.moveToNext()) {
+                        val rowOrdinal = childOrdinal++
+                        val documentId = if (idIndex >= 0) current.getString(idIndex) else null
+                        val name = if (nameIndex >= 0) current.getString(nameIndex).orEmpty() else ""
+                        val mime = if (mimeIndex >= 0) current.getString(mimeIndex).orEmpty() else ""
+                        val visitKey = documentId?.takeIf(String::isNotBlank)
+                            ?: "__missing__:${directory.documentId}:$rowOrdinal"
+                        if (visitKey in session.visitedDocumentIds) continue
+                        if (examinedDocuments >= MAX_FOLDER_DOCUMENTS) {
+                            session.pendingDirectories.add(0, directory)
+                            reachedBatchLimit = true
+                            break
+                        }
+                        session.visitedDocumentIds.add(visitKey)
+                        examinedDocuments++
+                        if (documentId.isNullOrBlank()) {
+                            issues += "تجاهل مستنداً بلا معرّف داخل " +
+                                (directory.pathSegments.lastOrNull() ?: "المجلد المحدد") + "."
+                            continue
+                        }
+
+                        val directoryMime = isDirectoryMime(mime)
+                        val directoryProbe = !directoryMime &&
+                            name.substringAfterLast('.', "").isBlank() &&
+                            isDirectoryDocument(session.treeUri, documentId)
+                        if (directoryMime || directoryProbe) {
+                            if (directory.depth + 1 > MAX_FOLDER_DEPTH) {
+                                issues += "تجاوز المجلد " + name + " الحد الآمن لعمق المجلدات."
+                            } else {
+                                session.pendingDirectories.add(
+                                    FolderScanDirectory(
+                                        documentId = documentId,
+                                        depth = directory.depth + 1,
+                                        pathSegments = directory.pathSegments + name
+                                    )
+                                )
+                            }
+                            continue
+                        }
+
+                        if (name.endsWith(".zip", ignoreCase = true)) {
+                            // ZIP archives are intentionally ignored, not extracted or parsed.
+                            continue
+                        }
+                        if (SheetContentClassifier.isSmsFileName(name)) {
+                            skippedUnsupportedCount++
+                            continue
+                        }
+                        if (isPotentialSpreadsheetDocument(name, mime)) {
+                            found += DiscoveredSpreadsheetFile(
+                                uri = DocumentsContract.buildDocumentUriUsingTree(session.treeUri, documentId),
+                                fileName = name.ifBlank { "ملف بلا اسم" },
+                                pathSegments = directory.pathSegments,
+                                mimeType = mime
+                            )
+                            if (found.size >= MAX_FOLDER_FILES) {
+                                // Re-query this parent on resume; visited IDs suppress prior siblings.
+                                session.pendingDirectories.add(0, directory)
+                                reachedBatchLimit = true
+                                break
+                            }
+                        } else {
+                            skippedUnsupportedCount++
+                            if (issues.size < MAX_FOLDER_ISSUES) {
+                                issues += name.ifBlank { "مستند بلا اسم" } + ": نوع ملف غير مدعوم."
+                            }
+                        }
+                    }
+                }
+            } catch (error: SecurityException) {
+                issues += "فُقدت صلاحية قراءة عناصر المجلد " +
+                    (directory.pathSegments.lastOrNull() ?: "المجلد المحدد") + "."
+            } catch (error: Exception) {
+                issues += "تعذرت قراءة بعض عناصر المجلد " +
+                    (directory.pathSegments.lastOrNull() ?: "المجلد المحدد") + ": " +
+                    (error.message ?: "خطأ غير معروف")
+            }
+            if (reachedBatchLimit) break
+        }
+
+        val hasMore = session.pendingDirectories.isNotEmpty()
+        if (!hasMore) activeFolderScanSession = null
+        return FolderScanBatch(
+            files = found,
+            issues = issues.distinct().take(MAX_FOLDER_ISSUES),
+            hasMore = hasMore,
+            skippedUnsupportedCount = skippedUnsupportedCount
+        )
+    }
+
+    private fun isDirectoryDocument(treeUri: Uri, documentId: String): Boolean = runCatching {
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, documentId)
+        app.contentResolver.query(
+            childrenUri,
+            arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID),
+            null,
+            null,
+            null
+        )?.use { cursor -> cursor.moveToFirst() } ?: false
+    }.getOrDefault(false)
+
+    private fun isDirectoryMime(mime: String): Boolean {
+        val normalized = mime.lowercase(java.util.Locale.ROOT)
+        return normalized == DocumentsContract.Document.MIME_TYPE_DIR ||
+            normalized.contains("directory") || normalized == "inode/dir"
+    }
+
+    private fun isPotentialSpreadsheetDocument(name: String, mime: String): Boolean {
+        val lowerName = name.lowercase(java.util.Locale.ROOT)
+        if (lowerName.endsWith(".zip")) return false
+        if (SUPPORTED_SPREADSHEET_EXTENSIONS.any(lowerName::endsWith)) return true
+        val lowerMime = mime.lowercase(java.util.Locale.ROOT)
+        if (listOf("spreadsheetml", "ms-excel", "text/csv", "csv", "tab-separated", "vcard")
+                .any(lowerMime::contains)
+        ) return true
+        return lowerName.substringAfterLast('.', "").isBlank()
+    }
+
+    private suspend fun processSpreadsheetUris(
+        discoveredFiles: List<DiscoveredSpreadsheetFile>,
+        appendToExisting: Boolean = false,
+        folderBatch: FolderScanBatch? = null
+    ) {
         val activeSpreadsheetWork = runCatching {
             workManager.getWorkInfosForUniqueWork(ImportWorker.SPREADSHEET_UNIQUE_WORK_NAME).get()
                 .any { !it.state.isFinished }
@@ -600,250 +902,240 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             )
             return
         }
-        _sheetState.value.stagedDirectoryPath?.let { oldPath ->
-            runCatching { File(oldPath).deleteRecursively() }.fold(onSuccess = {}, onFailure = {})
+
+        val previousState = _sheetState.value
+        val previousStaging = previousState.stagedDirectoryPath?.let(::File)
+        val canAppend = appendToExisting && previousState.isFolderImport &&
+            (previousStaging == null || previousStaging.isDirectory)
+        if (!canAppend) {
+            previousState.stagedDirectoryPath?.let { path ->
+                runCatching { File(path).deleteRecursively() }.fold(onSuccess = {}, onFailure = {})
+            }
         }
-        val stagingDirectory = File(
-            app.noBackupFilesDir,
-            "spreadsheet-import-staging/${UUID.randomUUID()}"
-        )
-        check(stagingDirectory.mkdirs()) { "تعذر إنشاء مساحة مرحلية آمنة لملفات الاستيراد." }
-        val stagedSources = mutableListOf<ImportWorker.SerializableSpreadsheetSource>()
-        _sheetState.value = SpreadsheetImportUiState(isLoading = true)
-        val combinedSheets = mutableListOf<ParsedSheetTable>()
-        val usedTypes = mutableListOf<ImportSourceType>()
-        val logicalHashes = mutableListOf<String>()
-        val rawHashes = mutableListOf<String>()
-        val successfulFileNames = mutableListOf<String>()
+        val stagingDirectory = if (canAppend && previousStaging?.isDirectory == true) {
+            previousStaging
+        } else {
+            File(app.noBackupFilesDir, "spreadsheet-import-staging/" + UUID.randomUUID()).also {
+                check(it.mkdirs()) { "تعذر إنشاء مساحة مرحلية آمنة لملفات الاستيراد." }
+            }
+        }
+
+        val stagedSources = if (canAppend) previousState.stagedSources.toMutableList() else mutableListOf()
+        val combinedSheets = if (canAppend) previousState.sheets.toMutableList() else mutableListOf()
+        val mappings = if (canAppend) previousState.mappings.toMutableList() else mutableListOf()
+        val classifications = if (canAppend) previousState.sheetClassifications.toMutableList() else mutableListOf()
+        val folderIssues = if (canAppend) previousState.folderScanIssues.toMutableList() else mutableListOf()
+        folderIssues += folderBatch?.issues.orEmpty()
+        var excludedFiles = if (canAppend) previousState.excludedFilesCount else 0
         val skippedFiles = mutableListOf<String>()
+        var excludedSheets = if (canAppend) previousState.excludedSheetsCount else 0
+        val nextOrder = (stagedSources.maxOfOrNull { it.order } ?: 0) + 1
+
+        _sheetState.value = (if (canAppend) previousState else SpreadsheetImportUiState()).copy(
+            isLoading = true,
+            errorMessage = null,
+            hasMoreFolderFiles = folderBatch?.hasMore ?: false,
+            isFolderImport = folderBatch != null || (canAppend && previousState.isFolderImport),
+            folderScanIssues = folderIssues.distinct().take(MAX_FOLDER_ISSUES)
+        )
 
         try {
             discoveredFiles.forEachIndexed { index, discovered ->
                 coroutineContext.ensureActive()
-                val uri = discovered.uri
+                val order = nextOrder + index
                 val fileName = discovered.fileName
-                val ownerName = OwnerFolderNameResolver.resolve(discovered.pathSegments, fileName)
-                if (ContactsOnlyFileFilter.isSmsLikeFile(fileName)) {
-                    skippedFiles.add(fileName)
+                if (SheetContentClassifier.isSmsFileName(fileName)) {
+                    skippedFiles += fileName
                     return@forEachIndexed
                 }
+                val ownerName = OwnerFolderNameResolver.resolve(discovered.pathSegments, fileName)
                 _sheetState.value = _sheetState.value.copy(
-                    infoMessage = "تحليل الملف " + (index + 1) + " من " + discoveredFiles.size + ": " + fileName
+                    infoMessage = "تحليل الملف " + order + ": " + fileName
                 )
                 var tempFile: File? = null
-                val stagedFile = File(stagingDirectory, "${index + 1}.source")
-                val partialStagedFile = File(stagingDirectory, "${index + 1}.source.part")
+                val stagedFile = File(stagingDirectory, order.toString() + ".source")
+                val partialStagedFile = File(stagingDirectory, order.toString() + ".source.part")
                 try {
-                    // Opening/copying the SAF document is part of this file's isolated attempt.
-                    // A provider failure must not abort the remaining files in the selected batch.
-                    tempFile = copyUriToTempFile(uri, "imp_sheet_")
-                    val sourceFile = tempFile
-                    val header = sourceFile.inputStream().use { input ->
-                        val bytes = ByteArray(32)
-                        val count = input.read(bytes)
-                        if (count > 0) bytes.copyOf(count) else ByteArray(0)
-                    }
-                    val detectedType = SpreadsheetImporter.detectSourceType(fileName, header)
+                    tempFile = copyUriToTempFile(discovered.uri, "imp_sheet_")
+                    val detectedType = SpreadsheetImporter.detectSourceType(
+                        fileName,
+                        discovered.mimeType,
+                        tempFile
+                    )
                     if (detectedType == null || detectedType == ImportSourceType.SQLITE_DB) {
-                        skippedFiles.add(fileName)
+                        skippedFiles += fileName
+                        folderIssues += if (fileName.endsWith(".zip", ignoreCase = true)) {
+                            fileName + ": أرشيف ZIP مستبعد تماماً من استيراد المجلدات."
+                        } else {
+                            fileName + ": نوع غير مدعوم أو ترويسة تالفة أو بنية غير صالحة."
+                        }
                         return@forEachIndexed
                     }
 
-                    val parsed = SpreadsheetImporter.parseFile(sourceFile, detectedType)
-                    if (parsed.isEmpty() || !ContactsOnlyFileFilter.isContactsOnlyCandidate(fileName, parsed)) {
-                        skippedFiles.add(fileName)
+                    val parsed = if (folderBatch != null) {
+                        SpreadsheetImporter.parsePreviewFile(tempFile, detectedType)
+                    } else {
+                        SpreadsheetImporter.parseFile(tempFile, detectedType)
+                    }
+                    if (parsed.isEmpty()) {
+                        skippedFiles += fileName
+                        folderIssues += fileName + ": الملف فارغ أو لا يحتوي على أوراق قابلة للقراءة."
                         return@forEachIndexed
                     }
 
-                    // Publish a staged source atomically: the worker must never observe a
-                    // partially copied file after a process interruption or storage error.
-                    sourceFile.copyTo(partialStagedFile, overwrite = true)
+                    val decisions = parsed.map { sheet ->
+                        sheet to SheetContentClassifier.classify(sheet, fileName)
+                    }
+                    val sourcePrefix = order.toString() + " • " + fileName + " •"
+                    excludedSheets += decisions.count { (_, result) ->
+                        result.type == SheetContentType.SMS || result.type == SheetContentType.CALL_LOG
+                    }
+                    decisions.filter { (_, result) ->
+                        result.type == SheetContentType.CONTACTS || result.type == SheetContentType.UNCERTAIN
+                    }.forEach { (sheet, result) ->
+                        val qualifiedName = sourcePrefix + " " + sheet.name
+                        classifications += FolderSheetClassification(
+                            sheetName = qualifiedName,
+                            type = result.type,
+                            confidencePercent = result.confidencePercent,
+                            evidence = result.evidence,
+                            recordCount = sheet.sourceRowCount
+                        )
+                    }
+
+                    val eligible = decisions.filter { (_, result) ->
+                        result.type == SheetContentType.CONTACTS ||
+                            result.type == SheetContentType.UNCERTAIN
+                    }
+                    if (eligible.isEmpty()) {
+                        skippedFiles += fileName
+                        return@forEachIndexed
+                    }
+
+                    tempFile.copyTo(partialStagedFile, overwrite = true)
                     check(partialStagedFile.renameTo(stagedFile)) {
-                        "تعذر تثبيت النسخة المرحلية للملف: $fileName"
+                        "تعذر تثبيت النسخة المرحلية للملف: " + fileName
                     }
+                    val stagedFileHash = ImportEngine.sha256(stagedFile)
                     var previewRowsRemaining = FOLDER_PREVIEW_ROWS
-                    parsed.forEach { sheet ->
-                        // Bound the whole file's preview sample, not 50 rows per worksheet.
-                        // Headers and detected mappings are retained for every sheet; the staged
-                        // source remains complete and ImportWorker reparses it during import.
+                    val samples = mutableListOf<List<String>>()
+                    eligible.forEach { (sheet, result) ->
+                        val qualifiedName = sourcePrefix + " " + sheet.name
                         val previewRows = sheet.rows.take(previewRowsRemaining)
                         previewRowsRemaining -= previewRows.size
-                        combinedSheets.add(
-                            sheet.copy(
-                                name = (index + 1).toString() + " • " + fileName + " • " + sheet.name,
-                                rows = previewRows
-                            )
+                        combinedSheets += sheet.copy(name = qualifiedName, rows = previewRows)
+                        mappings += SheetColumnMapping(
+                            sheetOrTableName = qualifiedName,
+                            include = result.type == SheetContentType.CONTACTS,
+                            hasHeaderRow = sheet.hasHeaderRow,
+                            nameColumnIndex = SheetContentClassifier.suggestedNameColumn(sheet),
+                            phoneColumnIndices = SheetContentClassifier.suggestedPhoneColumns(sheet)
                         )
+                        if (samples.size < 2) {
+                            samples += sheet.rows.take(2 - samples.size)
+                        }
                     }
-                    val logicalHash = SpreadsheetImporter.computeContentHash(parsed)
-                    stagedSources.add(
-                        ImportWorker.SerializableSpreadsheetSource(
-                            order = index + 1, fileName = fileName, sourceType = detectedType.name,
-                            filePath = stagedFile.absolutePath, ownerName = ownerName,
-                            pathSegments = discovered.pathSegments,
-                            fileUriHash = ImportEngine.sha256(uri.toString()),
-                            contentHash = logicalHash, recordCount = parsed.sumOf { it.rows.size }
-                        )
+
+                    val recordCount = eligible.sumOf { it.first.sourceRowCount }
+                    stagedSources += ImportWorker.SerializableSpreadsheetSource(
+                        order = order,
+                        fileName = fileName,
+                        sourceType = detectedType.name,
+                        filePath = stagedFile.absolutePath,
+                        ownerName = ownerName,
+                        pathSegments = discovered.pathSegments,
+                        fileUriHash = ImportEngine.sha256(discovered.uri.toString()),
+                        contentHash = if (folderBatch == null) {
+                            SpreadsheetImporter.computeContentHash(parsed)
+                        } else "",
+                        stagedFileHash = stagedFileHash,
+                        recordCount = recordCount.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                        sampleRows = samples
                     )
-                    usedTypes.add(detectedType)
-                    logicalHashes.add(logicalHash)
-                    rawHashes.add(ImportEngine.sha256(sourceFile))
-                    successfulFileNames.add(fileName)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
-                    // A damaged, unreadable, or partially copied file must not discard valid
-                    // files from the same selected folder/batch.
                     stagedFile.delete()
                     partialStagedFile.delete()
-                    skippedFiles.add(fileName)
+                    skippedFiles += fileName
+                    folderIssues += fileName + ": تعذرت قراءة الملف أو تحليله (" +
+                        (error.message ?: "خطأ غير معروف") + ")."
                 } finally {
                     tempFile?.delete()
                 }
             }
 
-            if (combinedSheets.isEmpty()) {
-                stagingDirectory.deleteRecursively()
-                _sheetState.value = SpreadsheetImportUiState(
-                    excludedFilesCount = skippedFiles.size,
-                    infoMessage = "اكتُشف 0 ملف دليل هاتف، واستُبعد تلقائياً ${skippedFiles.size} ملف رسائل أو ملف غير مطابق.",
-                    errorMessage = if (skippedFiles.isEmpty()) {
-                        "لم يتم العثور على صفوف أو أوراق عمل صالحة داخل الملفات المحددة."
-                    } else {
-                        "لم يُعثر على ملفات دليل هاتف صالحة بعد استبعاد الملفات غير المطابقة."
-                    }
-                )
-                return
+            excludedFiles += skippedFiles.size + (folderBatch?.skippedUnsupportedCount ?: 0)
+            val acceptedCount = classifications.count { it.type == SheetContentType.CONTACTS }
+            val uncertainCount = classifications.count { it.type == SheetContentType.UNCERTAIN }
+            val rejectedCount = excludedSheets
+            val allRawHashes = stagedSources.map { it.stagedFileHash }.filter(String::isNotBlank).sorted()
+            val allUriHashes = stagedSources.map { it.fileUriHash }.filter(String::isNotBlank).sorted()
+            val sourceType = when {
+                folderBatch != null -> ImportSourceType.BATCH
+                stagedSources.size == 1 -> ImportSourceType.valueOf(stagedSources.first().sourceType)
+                stagedSources.isNotEmpty() -> ImportSourceType.BATCH
+                else -> null
             }
+            val displayName = when {
+                stagedSources.isEmpty() -> null
+                stagedSources.size == 1 -> stagedSources.first().fileName
+                else -> "مجموعة ملفات (" + stagedSources.size + ")"
+            }
+            val hasMore = folderBatch?.hasMore == true
+            if (stagedSources.isEmpty()) stagingDirectory.deleteRecursively()
 
-            val mappings = combinedSheets.map { sheet ->
-                SheetColumnMapping(
-                    sheetOrTableName = sheet.name,
-                    include = true,
-                    hasHeaderRow = sheet.hasHeaderRow,
-                    nameColumnIndex = sheet.detectedNameColumn,
-                    phoneColumnIndices = sheet.detectedPhoneColumns
-                )
-            }
-            val contentHash = ImportEngine.sha256(logicalHashes.sorted().joinToString("|"))
-            val legacyHash = ImportEngine.sha256(rawHashes.sorted().joinToString("|"))
-            val uriHash = ImportEngine.sha256(discoveredFiles.map { it.uri.toString() }.sorted().joinToString("|"))
-            val sourceType = if (successfulFileNames.size == 1 && discoveredFiles.size == 1) {
-                usedTypes.first()
-            } else {
-                ImportSourceType.BATCH
-            }
-            val displayName = if (successfulFileNames.size == 1) {
-                successfulFileNames.first()
-            } else {
-                "مجموعة ملفات (" + successfulFileNames.size + ")"
-            }
-            val skippedMessage = if (skippedFiles.isEmpty()) null else {
-                val sample = skippedFiles.take(5).joinToString("، ")
-                val remainder = skippedFiles.size - minOf(skippedFiles.size, 5)
-                "تم تجاوز " + skippedFiles.size + " ملف غير مدعوم أو فارغ أو تعذر قراءته: " +
-                    sample + if (remainder > 0) "، وملفات أخرى (" + remainder + ")" else ""
-            }
+            val summary = "أوراق دليل الهاتف المقبولة: " + acceptedCount +
+                " — تحتاج مراجعة: " + uncertainCount +
+                " — أوراق الرسائل/المكالمات المستبعدة: " + rejectedCount +
+                " — الملفات المتعذرة/غير المدعومة: " + excludedFiles + "."
 
             _sheetState.value = SpreadsheetImportUiState(
                 isLoading = false,
                 fileName = displayName,
-                fileUriHash = uriHash,
-                contentHash = contentHash,
-                legacyContentHash = legacyHash,
+                fileUriHash = ImportEngine.sha256(allUriHashes.joinToString("|")),
+                contentHash = ImportEngine.sha256(allRawHashes.joinToString("|")),
                 sourceType = sourceType,
                 sheets = combinedSheets,
                 mappings = mappings,
                 stagedSources = stagedSources,
-                stagedDirectoryPath = stagingDirectory.absolutePath,
-                excludedFilesCount = skippedFiles.size,
-                infoMessage = listOfNotNull(
-                    "اكتُشف ${stagedSources.size} ملف دليل هاتف، واستُبعد تلقائياً ${skippedFiles.size} ملف رسائل أو ملف غير مطابق. المعاينة تعرض أول ${FOLDER_PREVIEW_ROWS} صفوف فقط لكل ورقة؛ سيُعاد تحليل الملف المرحلي الكامل عند الاستيراد.",
-                    skippedMessage
-                ).joinToString("\n")
+                stagedDirectoryPath = stagingDirectory.absolutePath.takeIf { stagedSources.isNotEmpty() },
+                excludedFilesCount = excludedFiles,
+                excludedSheetsCount = excludedSheets,
+                sheetClassifications = classifications,
+                folderScanIssues = folderIssues.distinct().take(MAX_FOLDER_ISSUES),
+                hasMoreFolderFiles = hasMore,
+                isFolderImport = folderBatch != null || (canAppend && previousState.isFolderImport),
+                infoMessage = buildList {
+                    add(summary)
+                    if (folderBatch != null) {
+                        add("تمت معاينة عينة موزعة لا تتجاوز 100 صف لكل ورقة؛ سيُعاد تحليل المصدر المرحلي كاملاً عند الاستيراد.")
+                    }
+                    if (hasMore) {
+                        add("بلغ المسح حد الدفعة: " + MAX_FOLDER_FILES +
+                            " ملفاً مقبولاً أو " + MAX_FOLDER_DOCUMENTS +
+                            " مستنداً مفحوصاً؛ تابع المسح لاستكشاف بقية المجلد قبل تنفيذ الاستيراد.")
+                    }
+                    if (folderIssues.isNotEmpty()) add("توجد تفاصيل ملفات أو مجلدات متعذرة في قائمة الأسباب.")
+                }.joinToString("\n"),
+                errorMessage = if (combinedSheets.isEmpty() && !hasMore) {
+                    "لم يُعثر على أوراق دليل هاتف مؤكدة أو غير محسومة قابلة للمراجعة."
+                } else null
             )
         } catch (cancelled: CancellationException) {
-            stagingDirectory.deleteRecursively()
+            if (!canAppend) stagingDirectory.deleteRecursively()
             _sheetState.value = SpreadsheetImportUiState(
                 errorMessage = "أُلغيت قراءة الملفات قبل اكتمالها."
             )
             throw cancelled
         } catch (error: Exception) {
-            stagingDirectory.deleteRecursively()
-            _sheetState.value = SpreadsheetImportUiState(
+            if (!canAppend) stagingDirectory.deleteRecursively()
+            _sheetState.value = (if (canAppend) previousState else SpreadsheetImportUiState()).copy(
+                isLoading = false,
                 errorMessage = "فشل تحليل الملفات: " + (error.message ?: "خطأ غير متوقع")
             )
         }
     }
-
-    private data class DiscoveredSpreadsheetFile(
-        val uri: Uri, val fileName: String, val pathSegments: List<String>
-    )
-
-    private fun collectSpreadsheetUrisFromTree(treeUri: Uri): List<DiscoveredSpreadsheetFile> {
-        val resolver = app.contentResolver
-        val found = mutableListOf<DiscoveredSpreadsheetFile>()
-        val visited = HashSet<String>()
-
-        fun visit(parentDocumentId: String, depth: Int, parentSegments: List<String>) {
-            if (depth > MAX_FOLDER_DEPTH) {
-                throw IllegalStateException("المجلد يحتوي على تداخل أعمق من الحد الآمن.")
-            }
-            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocumentId)
-            resolver.query(
-                childrenUri,
-                arrayOf(
-                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                    DocumentsContract.Document.COLUMN_MIME_TYPE
-                ),
-                null,
-                null,
-                null
-            )?.use { cursor ->
-                val idIndex = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-                val nameIndex = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-                val mimeIndex = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
-                while (cursor.moveToNext()) {
-                    val id = if (idIndex >= 0) cursor.getString(idIndex) else null
-                    val name = if (nameIndex >= 0) cursor.getString(nameIndex).orEmpty() else ""
-                    val mime = if (mimeIndex >= 0) cursor.getString(mimeIndex).orEmpty() else ""
-                    if (id.isNullOrBlank() || !visited.add(id)) continue
-
-                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                        visit(id, depth + 1, parentSegments + name)
-                    } else if (SUPPORTED_SPREADSHEET_EXTENSIONS.any { name.endsWith(it, ignoreCase = true) }) {
-                        found.add(DiscoveredSpreadsheetFile(
-                            uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id),
-                            fileName = name, pathSegments = parentSegments
-                        ))
-                        if (found.size > MAX_FOLDER_FILES) {
-                            throw IllegalStateException(
-                                "المجلد يتجاوز الحد الآمن البالغ " + MAX_FOLDER_FILES + " ملفاً في الدفعة الواحدة."
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        val rootDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
-        val rootUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocumentId)
-        val rootName = resolver.query(
-            rootUri,
-            arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
-            null,
-            null,
-            null
-        )?.use { cursor ->
-            val nameIndex = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-            if (cursor.moveToFirst() && nameIndex >= 0) cursor.getString(nameIndex) else null
-        }
-        val rootSegments = rootName?.takeIf(String::isNotBlank)?.let(::listOf).orEmpty()
-        visit(rootDocumentId, 0, rootSegments)
-        return found
-    }
-
 
     fun updateFolderSource(order: Int, ownerName: String? = null, included: Boolean? = null) {
         val current = _sheetState.value
@@ -855,21 +1147,38 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         }
         val selected = updatedSources.firstOrNull { it.order == order }
         val prefix = selected?.let { "${it.order} • ${it.fileName} •" }
+        val classifications = current.sheetClassifications.associateBy { it.sheetName }
         val mappings = if (prefix != null && included != null) current.mappings.map { mapping ->
-            if (mapping.sheetOrTableName.startsWith(prefix)) mapping.copy(include = included) else mapping
+            if (!mapping.sheetOrTableName.startsWith(prefix)) mapping
+            else if (!included) mapping.copy(include = false)
+            else {
+                val type = classifications[mapping.sheetOrTableName]?.type
+                mapping.copy(include = mapping.include || type == SheetContentType.CONTACTS)
+            }
         } else current.mappings
         _sheetState.value = current.copy(stagedSources = updatedSources, mappings = mappings)
     }
 
     fun updateSheetMapping(updated: SheetColumnMapping) {
         val current = _sheetState.value
+        val classification = current.sheetClassifications.firstOrNull {
+            it.sheetName == updated.sheetOrTableName
+        }
+        if (updated.include && classification != null &&
+            classification.type !in setOf(SheetContentType.CONTACTS, SheetContentType.UNCERTAIN)
+        ) return
         val source = current.sheets.firstOrNull { it.name == updated.sheetOrTableName }
         val templateKey = source?.let {
             com.example.domain.importer.SpreadsheetTemplateIdentity.key(it.headers, it.hasHeaderRow)
         }
+        val sourceType = classification?.type
         val mappings = current.mappings.map { mapping ->
             val target = current.sheets.firstOrNull { it.name == mapping.sheetOrTableName }
+            val targetType = current.sheetClassifications.firstOrNull {
+                it.sheetName == mapping.sheetOrTableName
+            }?.type
             val sameTemplate = templateKey != null && target != null &&
+                targetType == sourceType &&
                 com.example.domain.importer.SpreadsheetTemplateIdentity.key(target.headers, target.hasHeaderRow) == templateKey
             if (mapping.sheetOrTableName == updated.sheetOrTableName || sameTemplate) {
                 mapping.copy(include = updated.include, hasHeaderRow = updated.hasHeaderRow,
@@ -927,7 +1236,17 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         val sourceType = s.sourceType ?: return
         val fileName = s.fileName ?: return
         if (s.isImporting) return
+        if (s.hasMoreFolderFiles) {
+            _sheetState.value = s.copy(
+                errorMessage = "أكمل مسح بقية المجلد قبل تنفيذ الاستيراد حتى لا تُترك ملفات غير مفحوصة."
+            )
+            return
+        }
         val selectedSources = s.stagedSources.filter { it.included }
+        if (s.isFolderImport && s.mappings.none { it.include }) {
+            _sheetState.value = s.copy(errorMessage = "لم يتم تأكيد أي ورقة دليل هاتف للاستيراد.")
+            return
+        }
         if (selectedSources.isEmpty() || s.stagedDirectoryPath.isNullOrBlank()) {
             _sheetState.value = s.copy(errorMessage = "ملفات الاستيراد المرحلية غير موجودة؛ أعد اختيار الملفات.")
             return
@@ -1491,7 +1810,10 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         private const val FOLDER_PREVIEW_ROWS = 50
         private const val MAX_FOLDER_DEPTH = 32
         private const val MAX_FOLDER_FILES = 500
-        private val SUPPORTED_SPREADSHEET_EXTENSIONS = listOf(".xlsx", ".xls", ".csv", ".vcf")
+        private const val MAX_FOLDER_DOCUMENTS = 2_000
+        private const val MAX_FOLDER_ISSUES = 200
+        private val SUPPORTED_SPREADSHEET_EXTENSIONS =
+            listOf(".xlsx", ".xlsm", ".xls", ".csv", ".tsv", ".vcf")
         private const val MIN_FREE_SPACE_AFTER_STAGING_BYTES = 128L * 1024L * 1024L
     }
 }

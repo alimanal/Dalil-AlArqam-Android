@@ -19,7 +19,13 @@ data class ParsedSheetTable(
     val detectedNameColumn: Int?,
     val detectedPhoneColumns: List<Int>,
     /** One-based source row where the first importable data row starts. */
-    val firstDataRowNumber: Int = if (hasHeaderRow) 2 else 1
+    val firstDataRowNumber: Int = if (hasHeaderRow) 2 else 1,
+    /** Total non-empty source data rows; preview tables may retain only a bounded sample. */
+    val sourceRowCount: Long = rows.size.toLong(),
+    /** First five non-empty source rows, retained for classification before header detection. */
+    val sourceTopRows: List<List<String>> = emptyList(),
+    /** Last five non-empty source rows, retained for end-of-table classification markers. */
+    val sourceBottomRows: List<List<String>> = emptyList()
 )
 
 data class SheetColumnMapping(
