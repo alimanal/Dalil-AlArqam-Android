@@ -814,7 +814,20 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
 
-        visit(DocumentsContract.getTreeDocumentId(treeUri), 0, emptyList())
+        val rootDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
+        val rootUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocumentId)
+        val rootName = resolver.query(
+            rootUri,
+            arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            val nameIndex = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            if (cursor.moveToFirst() && nameIndex >= 0) cursor.getString(nameIndex) else null
+        }
+        val rootSegments = rootName?.takeIf(String::isNotBlank)?.let(::listOf).orEmpty()
+        visit(rootDocumentId, 0, rootSegments)
         return found
     }
 

@@ -7,6 +7,7 @@ object OwnerFolderNameResolver {
     private val genericNames = setOf(
         "تفريغ", "تفريغات", "عام", "سنة", "سنوات", "السنوات", "شهر", "اشهر", "الشهور",
         "contacts", "contact", "phonebook", "phonebooks", "sms", "messages", "message",
+        "year", "years", "month", "months", "new contacts", "أسماء", "الاسماء", "الأسماء", "الأرقام",
         "inbox", "sent", "دليل", "ارقام", "جهات", "جهات الاتصال", "رسائل",
         "مجلد جديد", "new folder", "newfolder"
     )
