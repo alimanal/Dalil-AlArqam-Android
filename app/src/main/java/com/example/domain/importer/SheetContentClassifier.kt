@@ -130,6 +130,7 @@ object SheetContentClassifier {
         val strongSms = (hasSender && hasRecipient) ||
             (hasExplicitBody && (hasSender || hasRecipient || hasMessageHeader || hasDateTime)) ||
             (hasGenericBody && (hasSender || hasRecipient) && (hasDate || hasTime || hasMessageHeader)) ||
+            (hasGenericBody && hasDateTime && hasPhoneHeader) ||
             (hasMessageHeader && hasDate && (hasPhoneHeader || hasSender || hasRecipient)) ||
             (hasDirection && (hasSender || hasRecipient) && (hasDate || hasTime)) ||
             (hasUnlabelledLongPayload && hasDateTime && hasPhoneHeader && !neutralColumns)

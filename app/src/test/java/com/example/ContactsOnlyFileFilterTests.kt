@@ -52,6 +52,14 @@ class ContactsOnlyFileFilterTests {
         assertEquals(SheetContentType.CALL_LOG, SheetContentClassifier.classify(calls).type)
     }
 
+    @Test fun ordinaryPresentColumnDoesNotTurnContactsIntoSms() {
+        val sheet = contacts.first().copy(
+            headers = listOf("Name", "Phone Number", "Present", "Added Date"),
+            rows = listOf(listOf("Mohammed", "712345678", "yes", "2026-12-19"))
+        )
+        assertEquals(SheetContentType.CONTACTS, SheetContentClassifier.classify(sheet).type)
+    }
+
     @Test fun longNotesAndAddedDateDoNotRejectContacts() {
         val sheet = contacts.first().copy(
             headers = listOf("الاسم", "رقم الهاتف", "ملاحظات", "تاريخ الإضافة"),
