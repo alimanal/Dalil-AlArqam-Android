@@ -99,6 +99,48 @@ class ImportEngine(
         return candidates
     }
 
+    /**
+     * Parses no files itself: the caller owns one staged file at a time and passes its
+     * parsed tables here. Candidate/entity allocations therefore become unreachable as soon
+     * as this method returns for the current source.
+     */
+    suspend fun commitParsedSpreadsheetSource(
+        fileName: String,
+        fileUriHash: String,
+        contentHash: String,
+        sourceType: ImportSourceType,
+        sheets: List<ParsedSheetTable>,
+        mappings: List<SheetColumnMapping>,
+        defaultRegion: String = "YE",
+        onProgress: (Int, Int) -> Unit = { _, _ -> }
+    ): ImportExecutionResult {
+        require(sheets.isNotEmpty()) { "ملف المصدر لا يحتوي على أوراق قابلة للاستيراد." }
+        val includedSheets = sheets.filter { sheet ->
+            mappings.any { it.include && it.sheetOrTableName == sheet.name }
+        }
+        require(includedSheets.isNotEmpty()) { "تم استبعاد جميع أوراق الملف." }
+        val candidates = extractCandidatesFromSheets(includedSheets, mappings, defaultRegion)
+        val (_, entities) = buildPreview(
+            fileName = fileName,
+            fileUriHash = fileUriHash,
+            sourceType = sourceType,
+            sheetOrTableCount = mappings.count { it.include },
+            candidates = candidates,
+            defaultRegion = defaultRegion
+        )
+        val logicalHash = contentHash.takeIf { it.isNotBlank() }
+            ?: SpreadsheetImporter.computeContentHash(sheets)
+        return commitCompactImportTransaction(
+            fileName = fileName,
+            fileUriHash = fileUriHash,
+            contentHash = logicalHash,
+            sourceType = sourceType,
+            sheetOrTableCount = mappings.count { it.include },
+            preparedEntries = entities,
+            onProgress = onProgress
+        )
+    }
+
     suspend fun buildPreview(
         fileName: String,
         fileUriHash: String,
