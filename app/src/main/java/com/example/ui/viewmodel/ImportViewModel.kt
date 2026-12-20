@@ -430,7 +430,142 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-      fun loadSpreadsheetUri(uri: Uri) = loadSpreadsheetUris(listOf(uri))
+      private suspend fun restoreSpreadsheetWork() {
+        val workInfos = runCatching {
+            workManager.getWorkInfosForUniqueWork(ImportWorker.SPREADSHEET_UNIQUE_WORK_NAME).get()
+        }.getOrDefault(emptyList())
+        val knownIds = workInfos.map { it.id.toString() }.toSet()
+        spreadsheetImportTaskJournal.list().filter { it.workId !in knownIds }.forEach { entry ->
+            runCatching { File(entry.directoryPath).deleteRecursively() }.fold(onSuccess = {}, onFailure = {})
+            spreadsheetImportTaskJournal.delete(entry.workId)
+        }
+        val active = workInfos.firstOrNull { !it.state.isFinished }
+        if (active == null) {
+            workInfos.filter { it.state.isFinished }.forEach { info ->
+                spreadsheetImportTaskJournal.get(info.id)?.let { entry ->
+                    runCatching { File(entry.directoryPath).deleteRecursively() }.fold(onSuccess = {}, onFailure = {})
+                    spreadsheetImportTaskJournal.delete(entry.workId)
+                }
+            }
+            return
+        }
+        val entry = spreadsheetImportTaskJournal.get(active.id)
+        if (entry == null) {
+            workManager.cancelWorkById(active.id)
+            return
+        }
+        activeSpreadsheetWorkId = active.id
+        withContext(Dispatchers.Main.immediate) {
+            _sheetState.value = SpreadsheetImportUiState(
+                fileName = entry.fileName,
+                fileUriHash = entry.fileUriHash,
+                contentHash = entry.contentHash,
+                isImporting = true,
+                importProgressDone = active.progress.getInt(ImportWorker.KEY_PROGRESS_DONE, 0),
+                importProgressTotal = active.progress.getInt(ImportWorker.KEY_PROGRESS_TOTAL, 0),
+                infoMessage = active.progress.getString(ImportWorker.KEY_STAGE)
+                    ?: "تستمر مهمة استيراد الملفات في الخلفية."
+            )
+            observeSpreadsheetWork(active.id)
+        }
+    }
+
+    private fun clearSpreadsheetWorkObservation() {
+        val liveData = activeSpreadsheetWorkLiveData
+        val observer = activeSpreadsheetWorkObserver
+        if (liveData != null && observer != null) liveData.removeObserver(observer)
+        activeSpreadsheetWorkLiveData = null
+        activeSpreadsheetWorkObserver = null
+    }
+
+    private fun observeSpreadsheetWork(workId: UUID) {
+        clearSpreadsheetWorkObservation()
+        val liveData = workManager.getWorkInfoByIdLiveData(workId)
+        val observer = Observer<WorkInfo?> { info ->
+            if (info == null) return@Observer
+            val current = _sheetState.value
+            val done = info.progress.getInt(ImportWorker.KEY_PROGRESS_DONE, 0)
+            val total = info.progress.getInt(ImportWorker.KEY_PROGRESS_TOTAL, 0)
+            val stage = info.progress.getString(ImportWorker.KEY_STAGE)
+            when (info.state) {
+                WorkInfo.State.SUCCEEDED -> {
+                    val output = info.outputData
+                    val result = ImportExecutionResult(
+                        sourceId = output.getLong(ImportWorker.KEY_RESULT_SOURCE_ID, 0L),
+                        fileName = output.getString(ImportWorker.KEY_FILE_NAME) ?: current.fileName.orEmpty(),
+                        insertedCount = output.getInt(ImportWorker.KEY_RESULT_COUNT, 0),
+                        validPhonesCount = output.getInt(ImportWorker.KEY_RESULT_VALID_COUNT, 0),
+                        invalidPhonesCount = output.getInt(ImportWorker.KEY_RESULT_INVALID_COUNT, 0),
+                        nameOnlyCount = output.getInt(ImportWorker.KEY_RESULT_NAME_ONLY_COUNT, 0)
+                    )
+                    val completedMessage = if (result.sourceId == 0L) {
+                        "لم يتم الاستيراد لأن جميع أوراق الملفات المحددة مستبعدة."
+                    } else {
+                        "اكتمل الاستيراد في الخلفية: ${result.insertedCount} سجل."
+                    }
+                    _sheetState.value = SpreadsheetImportUiState(
+                        executionResult = result,
+                        infoMessage = completedMessage
+                    )
+                    spreadsheetImportTaskJournal.get(workId)?.let { entry ->
+                        viewModelScope.launch(Dispatchers.IO) {
+                            runCatching { File(entry.directoryPath).deleteRecursively() }
+                                .fold(onSuccess = {}, onFailure = {})
+                        }
+                    }
+                    spreadsheetImportTaskJournal.delete(workId.toString())
+                    activeSpreadsheetWorkId = null
+                    clearSpreadsheetScreenIfIdle()
+                    clearSpreadsheetWorkObservation()
+                }
+                WorkInfo.State.FAILED -> {
+                    val entry = spreadsheetImportTaskJournal.get(workId)
+                    if (entry != null) {
+                        viewModelScope.launch(Dispatchers.IO) {
+                            runCatching { File(entry.directoryPath).deleteRecursively() }.fold(onSuccess = {}, onFailure = {})
+                            spreadsheetImportTaskJournal.delete(entry.workId)
+                        }
+                    }
+                    _sheetState.value = SpreadsheetImportUiState(
+                        errorMessage = info.outputData.getString(ImportWorker.KEY_ERROR)
+                            ?: "فشل استيراد الملفات بعد محاولات إعادة التنفيذ."
+                    )
+                    spreadsheetImportTaskJournal.delete(workId.toString())
+                    activeSpreadsheetWorkId = null
+                    clearSpreadsheetScreenIfIdle()
+                    clearSpreadsheetWorkObservation()
+                }
+                WorkInfo.State.CANCELLED -> {
+                    val entry = spreadsheetImportTaskJournal.get(workId)
+                    if (entry != null) {
+                        viewModelScope.launch(Dispatchers.IO) {
+                            runCatching { File(entry.directoryPath).deleteRecursively() }.fold(onSuccess = {}, onFailure = {})
+                            spreadsheetImportTaskJournal.delete(entry.workId)
+                        }
+                    }
+                    _sheetState.value = SpreadsheetImportUiState(
+                        infoMessage = "تم إلغاء الاستيراد وتنظيف الملفات المرحلية."
+                    )
+                    activeSpreadsheetWorkId = null
+                    clearSpreadsheetScreenIfIdle()
+                    clearSpreadsheetWorkObservation()
+                }
+                else -> {
+                    _sheetState.value = current.copy(
+                        isImporting = true,
+                        importProgressDone = done,
+                        importProgressTotal = total,
+                        infoMessage = stage ?: "مهمة استيراد الملفات تعمل في الخلفية."
+                    )
+                }
+            }
+        }
+        activeSpreadsheetWorkLiveData = liveData
+        activeSpreadsheetWorkObserver = observer
+        liveData.observeForever(observer)
+    }
+
+    fun loadSpreadsheetUri(uri: Uri) = loadSpreadsheetUris(listOf(uri))
 
     fun loadSpreadsheetUris(uris: List<Uri>) {
         if (uris.isEmpty()) return
