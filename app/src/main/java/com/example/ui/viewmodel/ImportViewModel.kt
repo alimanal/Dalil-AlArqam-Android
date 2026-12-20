@@ -714,8 +714,12 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         val issues = mutableListOf<String>()
         var skippedUnsupportedCount = 0
         var reachedBatchLimit = false
+        var examinedDocuments = 0
 
-        while (session.pendingDirectories.isNotEmpty() && found.size < MAX_FOLDER_FILES) {
+        while (session.pendingDirectories.isNotEmpty() &&
+            found.size < MAX_FOLDER_FILES &&
+            examinedDocuments < MAX_FOLDER_DOCUMENTS
+        ) {
             val directory = session.pendingDirectories.removeAt(0)
             if (directory.depth > MAX_FOLDER_DEPTH) {
                 issues += "تجاوز عمق المجلد " +
@@ -763,6 +767,12 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     val nameIndex = current.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
                     val mimeIndex = current.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
                     while (current.moveToNext()) {
+                        if (examinedDocuments >= MAX_FOLDER_DOCUMENTS) {
+                            session.pendingDirectories.add(0, directory)
+                            reachedBatchLimit = true
+                            break
+                        }
+                        examinedDocuments++
                         val documentId = if (idIndex >= 0) current.getString(idIndex) else null
                         val name = if (nameIndex >= 0) current.getString(nameIndex).orEmpty() else ""
                         val mime = if (mimeIndex >= 0) current.getString(mimeIndex).orEmpty() else ""
@@ -794,6 +804,13 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
 
                         if (name.endsWith(".zip", ignoreCase = true)) {
                             // ZIP archives are intentionally ignored, not extracted or parsed.
+                            continue
+                        }
+                        if (SheetContentClassifier.isSmsFileName(name)) {
+                            skippedUnsupportedCount++
+                            if (issues.size < MAX_FOLDER_ISSUES) {
+                                issues += name + ": استُبعد الملف تلقائياً لأن اسمه يحتوي على SMS."
+                            }
                             continue
                         }
                         if (isPotentialSpreadsheetDocument(name, mime)) {
@@ -923,6 +940,11 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 coroutineContext.ensureActive()
                 val order = nextOrder + index
                 val fileName = discovered.fileName
+                if (SheetContentClassifier.isSmsFileName(fileName)) {
+                    skippedFiles += fileName
+                    folderIssues += fileName + ": استُبعد الملف تلقائياً لأن اسمه يحتوي على SMS."
+                    return@forEachIndexed
+                }
                 val ownerName = OwnerFolderNameResolver.resolve(discovered.pathSegments, fileName)
                 _sheetState.value = _sheetState.value.copy(
                     infoMessage = "تحليل الملف " + order + ": " + fileName
@@ -959,7 +981,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     }
 
                     val decisions = parsed.map { sheet ->
-                        sheet to SheetContentClassifier.classify(sheet)
+                        sheet to SheetContentClassifier.classify(sheet, fileName)
                     }
                     val sourcePrefix = order.toString() + " • " + fileName + " •"
                     decisions.forEach { (sheet, result) ->
@@ -999,8 +1021,8 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                             sheetOrTableName = qualifiedName,
                             include = result.type == SheetContentType.CONTACTS,
                             hasHeaderRow = sheet.hasHeaderRow,
-                            nameColumnIndex = sheet.detectedNameColumn,
-                            phoneColumnIndices = sheet.detectedPhoneColumns
+                            nameColumnIndex = SheetContentClassifier.suggestedNameColumn(sheet),
+                            phoneColumnIndices = SheetContentClassifier.suggestedPhoneColumns(sheet)
                         )
                         if (samples.size < 2) {
                             samples += sheet.rows.take(2 - samples.size)
@@ -1084,8 +1106,9 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                         add("تمت معاينة عينة موزعة لا تتجاوز 100 صف لكل ورقة؛ سيُعاد تحليل المصدر المرحلي كاملاً عند الاستيراد.")
                     }
                     if (hasMore) {
-                        add("بلغ المسح حد الدفعة " + MAX_FOLDER_FILES +
-                            " ملفاً؛ تابع المسح لاستكشاف بقية المجلد قبل تنفيذ الاستيراد.")
+                        add("بلغ المسح حد الدفعة: " + MAX_FOLDER_FILES +
+                            " ملفاً مقبولاً أو " + MAX_FOLDER_DOCUMENTS +
+                            " مستنداً مفحوصاً؛ تابع المسح لاستكشاف بقية المجلد قبل تنفيذ الاستيراد.")
                     }
                     if (folderIssues.isNotEmpty()) add("توجد تفاصيل ملفات أو مجلدات متعذرة في قائمة الأسباب.")
                 }.joinToString("\n"),
@@ -1781,6 +1804,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         private const val FOLDER_PREVIEW_ROWS = 50
         private const val MAX_FOLDER_DEPTH = 32
         private const val MAX_FOLDER_FILES = 500
+        private const val MAX_FOLDER_DOCUMENTS = 2_000
         private const val MAX_FOLDER_ISSUES = 200
         private val SUPPORTED_SPREADSHEET_EXTENSIONS =
             listOf(".xlsx", ".xlsm", ".xls", ".csv", ".tsv", ".vcf")

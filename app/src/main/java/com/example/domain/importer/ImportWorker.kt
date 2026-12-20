@@ -140,7 +140,8 @@ class ImportWorker(
                         val sourceMappings = filterSafeSheetMappings(
                             sheets = sheets,
                             mappings = requestedMappings,
-                            mappingsProvided = mappingsProvided
+                            mappingsProvided = mappingsProvided,
+                            fileName = source.fileName
                         )
                         if (sourceMappings.isEmpty()) {
                             setProgress(workDataOf(
@@ -360,8 +361,8 @@ class ImportWorker(
                         sheetOrTableName = sheet.name,
                         include = true,
                         hasHeaderRow = sheet.hasHeaderRow,
-                        nameColumnIndex = sheet.detectedNameColumn,
-                        phoneColumnIndices = sheet.detectedPhoneColumns
+                        nameColumnIndex = SheetContentClassifier.suggestedNameColumn(sheet),
+                        phoneColumnIndices = SheetContentClassifier.suggestedPhoneColumns(sheet)
                     )
                 }
             }
@@ -380,8 +381,10 @@ class ImportWorker(
         internal fun filterSafeSheetMappings(
             sheets: List<ParsedSheetTable>,
             mappings: List<SheetColumnMapping>,
-            mappingsProvided: Boolean
+            mappingsProvided: Boolean,
+            fileName: String? = null
         ): List<SheetColumnMapping> {
+            if (SheetContentClassifier.isSmsFileName(fileName.orEmpty())) return emptyList()
             val mappingsByName = mappings.associateBy { it.sheetOrTableName }
             return sheets.mapNotNull { sheet ->
                 val mapping = mappingsByName[sheet.name] ?: if (!mappingsProvided) {
@@ -389,12 +392,12 @@ class ImportWorker(
                         sheetOrTableName = sheet.name,
                         include = true,
                         hasHeaderRow = sheet.hasHeaderRow,
-                        nameColumnIndex = sheet.detectedNameColumn,
-                        phoneColumnIndices = sheet.detectedPhoneColumns
+                        nameColumnIndex = SheetContentClassifier.suggestedNameColumn(sheet),
+                        phoneColumnIndices = SheetContentClassifier.suggestedPhoneColumns(sheet)
                     )
                 } else null
                 if (mapping == null || !mapping.include) return@mapNotNull null
-                when (SheetContentClassifier.classify(sheet).type) {
+                when (SheetContentClassifier.classify(sheet, fileName).type) {
                     SheetContentType.CONTACTS -> mapping
                     SheetContentType.UNCERTAIN -> mapping.takeIf { mappingsProvided }
                     SheetContentType.SMS, SheetContentType.CALL_LOG -> null

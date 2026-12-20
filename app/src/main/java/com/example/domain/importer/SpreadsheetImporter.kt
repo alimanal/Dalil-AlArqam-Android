@@ -51,19 +51,22 @@ object SpreadsheetImporter {
             }
             // Keep only shared strings actually referenced by sampled cells, not the whole
             // workbook-wide sharedStrings table.
-            val requiredIndices = sampledSheets.flatMap { it.second.rows }
-                .flatMap { it.asSequence() }
+            val requiredIndices = sampledSheets.flatMap { (_, sampled) ->
+                sampled.rows + sampled.sourceTopRows + sampled.sourceBottomRows
+            }.flatMap { it.asSequence() }
                 .mapNotNull(::sharedStringIndex)
                 .toSet()
             val sharedStrings = readSelectedSharedStrings(zip, requiredIndices)
             for ((sheetName, sampled) in sampledSheets) {
                 if (sampled.rows.isNotEmpty()) {
-                    val resolvedRows = sampled.rows.map { row ->
-                        row.map { value ->
-                            val index = sharedStringIndex(value)
-                            if (index == null) value else sharedStrings[index].orEmpty()
+                    fun resolveRows(rows: List<List<String>>): List<List<String>> =
+                        rows.map { row ->
+                            row.map { value ->
+                                val index = sharedStringIndex(value)
+                                if (index == null) value else sharedStrings[index].orEmpty()
+                            }
                         }
-                    }
+                    val resolvedRows = resolveRows(sampled.rows)
                     val detected = ColumnDetector.detectColumns(resolvedRows)
                     val dataCount = (sampled.totalRows - if (detected.headerRowIndex != null) 1L else 0L)
                         .coerceAtLeast(0L)
@@ -76,7 +79,9 @@ object SpreadsheetImporter {
                             detectedNameColumn = detected.detectedNameColumn,
                             detectedPhoneColumns = detected.detectedPhoneColumns,
                             firstDataRowNumber = detected.firstDataRowNumber,
-                            sourceRowCount = dataCount
+                            sourceRowCount = dataCount,
+                            sourceTopRows = resolveRows(sampled.sourceTopRows),
+                            sourceBottomRows = resolveRows(sampled.sourceBottomRows)
                         )
                     )
                 }
@@ -202,7 +207,12 @@ object SpreadsheetImporter {
         )
         if (header.size >= oleSignature.size &&
             header.copyOfRange(0, oleSignature.size).contentEquals(oleSignature)
-        ) return parseBinaryXlsPreview(file)
+        ) {
+            require(file.length() <= MAX_BINARY_XLS_PREVIEW_BYTES) {
+                "تجاوز ملف XLS الثنائي سقف المعاينة الآمن البالغ 15 MiB؛ لم يُفتح في الذاكرة."
+            }
+            return parseBinaryXlsPreview(file)
+        }
 
         val textPrefix = String(header, Charsets.UTF_8).trimStart()
         return if (textPrefix.startsWith("<?xml", ignoreCase = true) ||
@@ -258,7 +268,9 @@ object SpreadsheetImporter {
                         detectedNameColumn = detected.detectedNameColumn,
                         detectedPhoneColumns = detected.detectedPhoneColumns,
                         firstDataRowNumber = detected.firstDataRowNumber,
-                        sourceRowCount = dataCount
+                        sourceRowCount = dataCount,
+                        sourceTopRows = sampled.sourceTopRows,
+                        sourceBottomRows = sampled.sourceBottomRows
                     )
                 }
             }
@@ -318,7 +330,9 @@ object SpreadsheetImporter {
                                     detectedNameColumn = detected.detectedNameColumn,
                                     detectedPhoneColumns = detected.detectedPhoneColumns,
                                     firstDataRowNumber = detected.firstDataRowNumber,
-                                    sourceRowCount = dataCount
+                                    sourceRowCount = dataCount,
+                                    sourceTopRows = sampled.sourceTopRows,
+                                    sourceBottomRows = sampled.sourceBottomRows
                                 )
                             }
                         }
@@ -405,7 +419,9 @@ object SpreadsheetImporter {
                 detectedNameColumn = detected.detectedNameColumn,
                 detectedPhoneColumns = detected.detectedPhoneColumns,
                 firstDataRowNumber = detected.firstDataRowNumber,
-                sourceRowCount = dataCount
+                sourceRowCount = dataCount,
+                sourceTopRows = sampled.sourceTopRows,
+                sourceBottomRows = sampled.sourceBottomRows
             )
         )
     }
@@ -421,10 +437,17 @@ object SpreadsheetImporter {
         return output.copyOf(offset)
     }
 
-    private data class SampledRows(val rows: List<List<String>>, val totalRows: Long)
+    private data class SampledRows(
+        val rows: List<List<String>>,
+        val totalRows: Long,
+        val sourceTopRows: List<List<String>> = emptyList(),
+        val sourceBottomRows: List<List<String>> = emptyList()
+    )
 
     private class RowSampleCollector(private val maximumRows: Int) {
         private val random = kotlin.random.Random(0)
+        private val sourceTopRows = mutableListOf<List<String>>()
+        private val sourceBottomRows = mutableListOf<List<String>>()
         private val headCount = maximumRows / 2
         private val tailCount = maximumRows - headCount
         private val head = mutableListOf<Pair<Long, List<String>>>()
@@ -435,7 +458,11 @@ object SpreadsheetImporter {
         fun add(row: List<String>) {
             if (row.none(String::isNotBlank)) return
             totalRows++
-            val indexedRow = (totalRows - 1L) to row.toList()
+            val copy = row.toList()
+            if (sourceTopRows.size < CLASSIFICATION_EDGE_ROWS) sourceTopRows += copy
+            sourceBottomRows += copy
+            if (sourceBottomRows.size > CLASSIFICATION_EDGE_ROWS) sourceBottomRows.removeAt(0)
+            val indexedRow = (totalRows - 1L) to copy
             if (head.size < headCount) {
                 head += indexedRow
                 return
@@ -450,7 +477,9 @@ object SpreadsheetImporter {
 
         fun finish(): SampledRows = SampledRows(
             rows = (head + reservoir.filterNotNull()).sortedBy { it.first }.map { it.second },
-            totalRows = totalRows
+            totalRows = totalRows,
+            sourceTopRows = sourceTopRows.toList(),
+            sourceBottomRows = sourceBottomRows.toList()
         )
     }
 
@@ -588,6 +617,8 @@ object SpreadsheetImporter {
     }
 
     private const val SNIFF_BYTES = 64 * 1024
+    private const val MAX_BINARY_XLS_PREVIEW_BYTES = 15L * 1024L * 1024L
+    private const val CLASSIFICATION_EDGE_ROWS = 5
 
     // ==================== XLSX Streaming Parser ====================
     fun parseXlsx(file: File): List<ParsedSheetTable> {
@@ -611,7 +642,9 @@ object SpreadsheetImporter {
                             hasHeaderRow = detected.hasHeaderRow,
                             detectedNameColumn = detected.detectedNameColumn,
                             detectedPhoneColumns = detected.detectedPhoneColumns,
-                            firstDataRowNumber = detected.firstDataRowNumber
+                            firstDataRowNumber = detected.firstDataRowNumber,
+                            sourceTopRows = rawRows.take(CLASSIFICATION_EDGE_ROWS),
+                            sourceBottomRows = rawRows.takeLast(CLASSIFICATION_EDGE_ROWS)
                         )
                     )
                 }
@@ -902,7 +935,9 @@ object SpreadsheetImporter {
                             hasHeaderRow = detected.hasHeaderRow,
                             detectedNameColumn = detected.detectedNameColumn,
                             detectedPhoneColumns = detected.detectedPhoneColumns,
-                            firstDataRowNumber = detected.firstDataRowNumber
+                            firstDataRowNumber = detected.firstDataRowNumber,
+                            sourceTopRows = rawRows.take(CLASSIFICATION_EDGE_ROWS),
+                            sourceBottomRows = rawRows.takeLast(CLASSIFICATION_EDGE_ROWS)
                         )
                     )
                 }
@@ -961,7 +996,9 @@ object SpreadsheetImporter {
                                         hasHeaderRow = detected.hasHeaderRow,
                                         detectedNameColumn = detected.detectedNameColumn,
                                         detectedPhoneColumns = detected.detectedPhoneColumns,
-                                        firstDataRowNumber = detected.firstDataRowNumber
+                                        firstDataRowNumber = detected.firstDataRowNumber,
+                                        sourceTopRows = currentRows.take(CLASSIFICATION_EDGE_ROWS),
+                                        sourceBottomRows = currentRows.takeLast(CLASSIFICATION_EDGE_ROWS)
                                     )
                                 )
                             }
@@ -996,7 +1033,9 @@ object SpreadsheetImporter {
                 hasHeaderRow = detected.hasHeaderRow,
                 detectedNameColumn = detected.detectedNameColumn,
                 detectedPhoneColumns = detected.detectedPhoneColumns,
-                firstDataRowNumber = detected.firstDataRowNumber
+                firstDataRowNumber = detected.firstDataRowNumber,
+                sourceTopRows = rawRows.take(CLASSIFICATION_EDGE_ROWS),
+                sourceBottomRows = rawRows.takeLast(CLASSIFICATION_EDGE_ROWS)
             )
         )
     }
