@@ -1,6 +1,8 @@
 package com.example
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -53,6 +55,8 @@ class SmartFolderImportScreenUiTests {
         }
 
         composeRule.onNodeWithText("اكتشاف ملفات دليل الهاتف").assertIsDisplayed()
+        composeRule.onNodeWithTag("spreadsheet_import_screen")
+            .performScrollToNode(hasTestTag("folder_owner_1"))
         composeRule.onNodeWithTag("folder_owner_1").assertIsDisplayed()
         composeRule.onNodeWithText("ملفات الدليل: 1 — المستبعدة تلقائياً: 2").assertIsDisplayed()
     }
