@@ -312,10 +312,10 @@ class SmsXlsxStreamingReader(
 
     override fun close() {
         runCatching { sharedStringLookup.close() }.fold(onSuccess = {}, onFailure = {})
-        runCatching { sharedStringsDb.close() }
-        runCatching { zip.close() }
-        runCatching { sharedStringsFile.delete() }
-        runCatching { File(sharedStringsFile.absolutePath + "-journal").delete() }
+        runCatching { sharedStringsDb.close() }.fold(onSuccess = {}, onFailure = {})
+        runCatching { zip.close() }.fold(onSuccess = {}, onFailure = {})
+        runCatching { sharedStringsFile.delete() }.fold(onSuccess = {}, onFailure = {})
+        runCatching { File(sharedStringsFile.absolutePath + "-journal").delete() }.fold(onSuccess = {}, onFailure = {})
     }
 
     companion object {
