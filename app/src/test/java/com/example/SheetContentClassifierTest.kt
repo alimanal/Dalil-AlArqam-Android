@@ -54,6 +54,30 @@ class SheetContentClassifierTest {
     }
 
     @Test
+    fun eachFieldTestedSmsEdgeMarkerRejectsWhenAtTheTopOrBottom() {
+        val markers = listOf(
+            "Index", "MsgId", "ScNo", "Calling Number", "Called Number",
+            "Submit Time", "Message Data"
+        )
+        markers.forEach { marker ->
+            assertEquals(
+                "Expected top-edge marker $marker to reject the sheet",
+                SheetContentType.SMS,
+                SheetContentClassifier.classify(
+                    table(headers = listOf("Full Name", "Mobile 1"), top = listOf(listOf(marker)))
+                ).type
+            )
+            assertEquals(
+                "Expected bottom-edge marker $marker to reject the sheet",
+                SheetContentType.SMS,
+                SheetContentClassifier.classify(
+                    table(headers = listOf("Full Name", "Mobile 1"), bottom = listOf(listOf(marker)))
+                ).type
+            )
+        }
+    }
+
+    @Test
     fun excludesFirstRealWorldCdrHeaderSet() {
         val sheet = table(headers = listOf(
             "Date", "Caller", "Called No.", "Duration(sec/Kb)", "Destination",
