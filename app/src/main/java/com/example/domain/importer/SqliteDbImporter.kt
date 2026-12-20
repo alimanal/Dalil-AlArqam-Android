@@ -521,7 +521,7 @@ object SqliteDbImporter {
         val oneToManyMixedParentExpressions = if (oneToManyMixedStorageShape)
             orderedKeyExpressions("n", namesTableInfo) else emptyList()
         val oneToManyMixedChildExpressions = if (oneToManyMixedStorageShape)
-            orderedKeyExpressions("p", oneToManyMixedPhoneInfo!!) else emptyList()
+            orderedKeyExpressions("p", oneToManyMixedPhoneInfo) else emptyList()
         val oneToManyMixedChildRank = oneToManyMixedChildExpressions.firstOrNull()
             ?.let { "CASE WHEN $it IS NULL THEN 0 ELSE 1 END" }
         val oneToManyMixedCursorExpressions = if (
@@ -635,9 +635,9 @@ object SqliteDbImporter {
                     append(", p.").append(quoteIdentifier(column))
                 }
             }
-            val parentKey = manyParentKey!!
-            val bridgeKey = manyBridgeKey!!
-            val phoneKey = manyPhoneKey!!
+            val parentKey = manyParentKey
+            val bridgeKey = manyBridgeKey
+            val phoneKey = manyPhoneKey
             val bridgeRank = "CASE WHEN $bridgeKey IS NULL THEN 0 ELSE 1 END"
             val phoneRank = "CASE WHEN $phoneKey IS NULL THEN 0 ELSE 1 END"
             val where = if (decodedManyCursor != null) {
@@ -675,8 +675,8 @@ object SqliteDbImporter {
                     append(", p.").append(quoteIdentifier(column))
                 }
             }
-            val parentKey = joinedParentKey!!
-            val childKey = joinedChildKey!!
+            val parentKey = joinedParentKey
+            val childKey = joinedChildKey
             val rank = "CASE WHEN $childKey IS NULL THEN 0 ELSE 1 END"
             val where = if (decodedJoinedCursor != null) {
                 " WHERE ($parentKey > ?) OR ($parentKey = ? AND ($rank > ? OR ($rank = ? AND $childKey > ?)))"
@@ -760,7 +760,7 @@ object SqliteDbImporter {
                 "n.${quoteIdentifier(config.nameColumn)}, $phoneColumnsSql"
             }
             val fromClause = "FROM ${quoteIdentifier(namesTableInfo.name)} n"
-            val keyExpression = keysetExpression!!
+            val keyExpression = keysetExpression
             val projection = "$selectList, $keyExpression AS __daleel_source_cursor"
             selectQuery = if (startAfterSourceKey != null) {
                 "SELECT $projection $fromClause WHERE $keyExpression > ? ORDER BY $keyExpression"

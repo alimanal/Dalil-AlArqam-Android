@@ -70,7 +70,7 @@ class SecurityManager(
     init {
         // Upgrade installations that already received the old random recovery string.
         // The vault and database-encryption key remain intact; only the recovery wrapper changes.
-        runCatching { migrateRecoveryCredentialToFixedCode() }
+        runCatching { migrateRecoveryCredentialToFixedCode() }.fold(onSuccess = {}, onFailure = {})
     }
 
     @Synchronized

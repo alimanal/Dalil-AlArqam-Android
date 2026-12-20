@@ -221,7 +221,7 @@ class BackupStreamingSafetyTests {
                 input.read()
             }
             assertEquals("New backups must use the dual-access V7 streaming format.", 7, version)
-            val databaseDirectory = File(database.openHelper.writableDatabase.path).parentFile
+            val databaseDirectory = database.openHelper.writableDatabase.path?.let(::File)?.parentFile
             assertTrue(
                 "Directory export must not stage another full-size encrypted payload on local storage.",
                 databaseDirectory?.listFiles()?.none { file ->
@@ -258,17 +258,17 @@ class BackupStreamingSafetyTests {
             engine.restoreVerifiedBackup(preview)
             val restoredExternal = database.externalSqliteSourceDao().getAll().single()
             restoredExternalFile = File(restoredExternal.filePath)
-            assertTrue("Restored external SQLite file must exist.", restoredExternalFile!!.isFile)
+            assertTrue("Restored external SQLite file must exist.", restoredExternalFile.isFile)
             val restoredMappings = database.externalSqliteMappingDao().getForSource(restoredExternal.id)
             assertEquals("Restore must preserve every logical SQLite mapping.", 1, restoredMappings.size)
             assertEquals("backup-mapping-fixture", restoredMappings.single().mappingKey)
             assertEquals("contacts", restoredMappings.single().namesTable)
             assertEquals("""["phone"]""", restoredMappings.single().phoneColumnsJson)
             assertTrue("Restored logical mapping must remain enabled.", restoredMappings.single().enabled)
-            assertEquals("Restored external SQLite file size must be byte-exact.", expectedExternalSize, restoredExternalFile!!.length())
-            assertEquals("Restored external SQLite file hash must be byte-exact.", externalHash, sha256(restoredExternalFile!!))
+            assertEquals("Restored external SQLite file size must be byte-exact.", expectedExternalSize, restoredExternalFile.length())
+            assertEquals("Restored external SQLite file hash must be byte-exact.", externalHash, sha256(restoredExternalFile))
             val restoredDb = SQLiteDatabase.openDatabase(
-                restoredExternalFile!!.absolutePath,
+                restoredExternalFile.absolutePath,
                 null,
                 SQLiteDatabase.OPEN_READONLY
             )
@@ -488,8 +488,8 @@ class BackupStreamingSafetyTests {
             engine.restoreVerifiedBackup(preview)
             val restored = database.externalSqliteSourceDao().getAll().single()
             restoredFile = File(restored.filePath)
-            assertEquals(fixtureSize, restoredFile!!.length())
-            assertEquals(expectedHash, sha256(restoredFile!!))
+            assertEquals(fixtureSize, restoredFile.length())
+            assertEquals(expectedHash, sha256(restoredFile))
         } finally {
             database.close()
             backupFile.delete()

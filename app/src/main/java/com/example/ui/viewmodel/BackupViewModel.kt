@@ -147,7 +147,7 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                     uri,
                     Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                 )
-            }
+            }.fold(onSuccess = {}, onFailure = {})
         }
     }
 
@@ -158,12 +158,13 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
         // left looking like a valid archive in the user's document picker.
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { app.contentResolver.delete(uri, null, null) }
+                .fold(onSuccess = {}, onFailure = {})
             runCatching {
                 app.contentResolver.releasePersistableUriPermission(
                     uri,
                     Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                 )
-            }
+            }.fold(onSuccess = {}, onFailure = {})
         }
     }
 
@@ -239,7 +240,7 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                             !workerError.isNullOrBlank() -> append(workerError)
                             savedDiagnostic?.state == "RUNNING" || savedDiagnostic?.state == "RETRY_PENDING" ->
                                 append("انتهى عامل النسخ بحالة FAILED قبل حفظ نتيجة الفشل التفصيلية. بقي سجل التشخيص في حالة ")
-                                    .append(savedDiagnostic?.state).append("؛ قد يكون العامل قد تعطل خارج مسار معالجة الاستثناء.")
+                                    .append(savedDiagnostic.state).append("؛ قد يكون العامل قد تعطل خارج مسار معالجة الاستثناء.")
                             else -> append("فشل تصدير النسخة، لكن لم تتوفر رسالة خطأ محفوظة من العامل.")
                         }
                         append("\nعدد المحاولات: ").append(info.runAttemptCount)
@@ -349,7 +350,7 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
         backupName: String = ""
     ) {
         if (!userAccounts.isAllowed(com.example.security.OwnerPermission.BACKUP_EXPORT)) {
-            runCatching { app.contentResolver.delete(uri, null, null) }
+            runCatching { app.contentResolver.delete(uri, null, null) }.fold(onSuccess = {}, onFailure = {})
             return
         }
         viewModelScope.launch(Dispatchers.IO) {
@@ -361,7 +362,7 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                 ).get()
                 if (existing.any { !it.state.isFinished }) {
                     // ACTION_CREATE_DOCUMENT has already created an empty placeholder.
-                    runCatching { app.contentResolver.delete(uri, null, null) }
+                    runCatching { app.contentResolver.delete(uri, null, null) }.fold(onSuccess = {}, onFailure = {})
                     withContext(Dispatchers.Main.immediate) {
                         _uiState.value = _uiState.value.copy(
                             isWorking = true,
@@ -371,7 +372,7 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
                     return@launch
                 }
                 if (!securityManager.verifyRecoveryKeyMatches(recoveryKey)) {
-                    runCatching { app.contentResolver.delete(uri, null, null) }
+                    runCatching { app.contentResolver.delete(uri, null, null) }.fold(onSuccess = {}, onFailure = {})
                     withContext(Dispatchers.Main.immediate) {
                         _uiState.value = _uiState.value.copy(
                             isWorking = false,
@@ -428,25 +429,25 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
             } catch (cancelled: CancellationException) {
                 secretStore.delete(storedSecretId)
                 if (!workWasEnqueued) {
-                    runCatching { app.contentResolver.delete(uri, null, null) }
+                    runCatching { app.contentResolver.delete(uri, null, null) }.fold(onSuccess = {}, onFailure = {})
                     runCatching {
                         app.contentResolver.releasePersistableUriPermission(
                             uri,
                             Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                         )
-                    }
+                    }.fold(onSuccess = {}, onFailure = {})
                 }
                 throw cancelled
             } catch (e: Exception) {
                 secretStore.delete(storedSecretId)
                 if (!workWasEnqueued) {
-                    runCatching { app.contentResolver.delete(uri, null, null) }
+                    runCatching { app.contentResolver.delete(uri, null, null) }.fold(onSuccess = {}, onFailure = {})
                     runCatching {
                         app.contentResolver.releasePersistableUriPermission(
                             uri,
                             Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                         )
-                    }
+                    }.fold(onSuccess = {}, onFailure = {})
                 }
                 withContext(Dispatchers.Main.immediate) {
                     _uiState.value = _uiState.value.copy(

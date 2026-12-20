@@ -298,7 +298,7 @@ object CallerOverlayManager {
                             expandedScroll.visibility = View.GONE
                             text = appCtx.getString(R.string.caller_overlay_show_alternatives, othersCount)
                         }
-                        runCatching { wm.updateViewLayout(container, params) }
+                        runCatching { wm.updateViewLayout(container, params) }.fold(onSuccess = {}, onFailure = {})
                     }
                 }
 
@@ -326,7 +326,7 @@ object CallerOverlayManager {
                         }
                         if (isDragging) {
                             params.y = initialY + deltaY
-                            runCatching { wm.updateViewLayout(container, params) }
+                            runCatching { wm.updateViewLayout(container, params) }.fold(onSuccess = {}, onFailure = {})
                         }
                         true
                     }
@@ -347,7 +347,7 @@ object CallerOverlayManager {
                         val targetY = topInset + dp(16)
                         if (params.y != targetY) {
                             params.y = targetY
-                            runCatching { wm.updateViewLayout(view, params) }
+                            runCatching { wm.updateViewLayout(view, params) }.fold(onSuccess = {}, onFailure = {})
                         }
                         insets
                     }
@@ -369,7 +369,7 @@ object CallerOverlayManager {
         val existing = currentViewRef?.get()
         if (existing != null && existing.isAttachedToWindow) {
             val wm = appCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-            runCatching { wm.removeViewImmediate(existing) }
+            runCatching { wm.removeViewImmediate(existing) }.fold(onSuccess = {}, onFailure = {})
         }
         currentViewRef = null
     }

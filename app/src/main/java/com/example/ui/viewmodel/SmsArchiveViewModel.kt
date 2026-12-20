@@ -532,7 +532,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 }
             } catch (error: Exception) {
                 withContext(Dispatchers.IO) {
-                    stagedPreviews.forEach { preview -> runCatching { File(preview.stagedFilePath).delete() } }
+                    stagedPreviews.forEach { preview -> runCatching { File(preview.stagedFilePath).delete() }.fold(onSuccess = {}, onFailure = {}) }
                 }
                 _state.update { it.copy(isInspectingFile = false, errorMessage = error.message ?: "تعذر تحليل ملفات Excel المحددة.") }
             }
@@ -546,7 +546,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         }
         runCatching {
             app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
+        }.fold(onSuccess = {}, onFailure = {})
         val stagingDirectory = File(app.filesDir, "sms-archive-staging").apply { mkdirs() }
         val staged = File(stagingDirectory, "${UUID.randomUUID()}-${safeFileName(name)}")
         try {
@@ -1401,7 +1401,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             .map { it.stagedFilePath }
             .distinct()
             .filter { it != activePath }
-            .forEach { path -> runCatching { File(path).delete() } }
+            .forEach { path -> runCatching { File(path).delete() }.fold(onSuccess = {}, onFailure = {}) }
     }
 
     private fun queryDisplayName(uri: Uri): String? =

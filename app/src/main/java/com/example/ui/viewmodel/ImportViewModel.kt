@@ -155,7 +155,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     fun setExternalSqliteSourceEnabled(id: Long, enabled: Boolean) {
         if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_EXTERNAL_DATABASE)) return
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching { app.container.externalSqliteSources.setEnabled(id, enabled) }
+            runCatching { app.container.externalSqliteSources.setEnabled(id, enabled) }.fold(onSuccess = {}, onFailure = {})
         }
     }
 
@@ -178,7 +178,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     fun deleteExternalSqliteSource(id: Long) {
         if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_DATA)) return
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching { app.container.externalSqliteSources.remove(id) }
+            runCatching { app.container.externalSqliteSources.remove(id) }.fold(onSuccess = {}, onFailure = {})
         }
     }
 
@@ -198,7 +198,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         // Recover older external sources whose metadata/statistics were left PENDING by
         // previous builds. This runs off the UI thread and does not create indexes or alter DBs.
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching { app.container.externalSqliteSources.refreshPendingSources() }
+            runCatching { app.container.externalSqliteSources.refreshPendingSources() }.fold(onSuccess = {}, onFailure = {})
         }
         // WorkInfo does not expose inputData. The local journal maps its UUID to staged input
         // metadata and the encrypted one-time secret handle after process recreation.
@@ -245,9 +245,9 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private suspend fun cleanupSqliteJournalEntry(entry: SqliteImportTaskJournal.Entry) {
-        runCatching { importEngine.discardSqliteImportCheckpoint(entry.workId) }
-        runCatching { sqliteSourceFileStore.delete(File(entry.filePath)) }
-        runCatching { sqliteImportSecretStore.delete(entry.secretId) }
+        runCatching { importEngine.discardSqliteImportCheckpoint(entry.workId) }.fold(onSuccess = {}, onFailure = {})
+        runCatching { sqliteSourceFileStore.delete(File(entry.filePath)) }.fold(onSuccess = {}, onFailure = {})
+        runCatching { sqliteImportSecretStore.delete(entry.secretId) }.fold(onSuccess = {}, onFailure = {})
         sqliteImportTaskJournal.delete(entry.workId)
     }
 
@@ -322,10 +322,10 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         clearSqliteWorkObservation()
         viewModelScope.launch(Dispatchers.IO) {
             if (deleteStagedInput && workId != null) {
-                runCatching { importEngine.discardSqliteImportCheckpoint(workId.toString()) }
+                runCatching { importEngine.discardSqliteImportCheckpoint(workId.toString()) }.fold(onSuccess = {}, onFailure = {})
             }
-            if (deleteStagedInput && file != null) runCatching { sqliteSourceFileStore.delete(file) }
-            if (secretId != null) runCatching { sqliteImportSecretStore.delete(secretId) }
+            if (deleteStagedInput && file != null) runCatching { sqliteSourceFileStore.delete(file) }.fold(onSuccess = {}, onFailure = {})
+            if (secretId != null) runCatching { sqliteImportSecretStore.delete(secretId) }.fold(onSuccess = {}, onFailure = {})
             if (workId != null) sqliteImportTaskJournal.delete(workId.toString())
         }
     }
@@ -431,7 +431,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                         treeUri,
                         Intent.FLAG_GRANT_READ_URI_PERMISSION
                     )
-                }
+                }.fold(onSuccess = {}, onFailure = {})
                 val files = collectSpreadsheetUrisFromTree(treeUri)
                 if (files.isEmpty()) {
                     _sheetState.value = SpreadsheetImportUiState(
@@ -454,14 +454,14 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         }.getOrDefault(emptyList())
         val knownIds = workInfos.map { it.id.toString() }.toSet()
         spreadsheetImportTaskJournal.list().filter { it.workId !in knownIds }.forEach { entry ->
-            runCatching { File(entry.directoryPath).deleteRecursively() }
+            runCatching { File(entry.directoryPath).deleteRecursively() }.fold(onSuccess = {}, onFailure = {})
             spreadsheetImportTaskJournal.delete(entry.workId)
         }
         val active = workInfos.firstOrNull { !it.state.isFinished }
         if (active == null) {
             workInfos.filter { it.state.isFinished }.forEach { info ->
                 spreadsheetImportTaskJournal.get(info.id)?.let { entry ->
-                    runCatching { File(entry.directoryPath).deleteRecursively() }
+                    runCatching { File(entry.directoryPath).deleteRecursively() }.fold(onSuccess = {}, onFailure = {})
                     spreadsheetImportTaskJournal.delete(entry.workId)
                 }
             }
@@ -524,6 +524,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     spreadsheetImportTaskJournal.get(workId)?.let { entry ->
                         viewModelScope.launch(Dispatchers.IO) {
                             runCatching { File(entry.directoryPath).deleteRecursively() }
+                                .fold(onSuccess = {}, onFailure = {})
                         }
                     }
                     spreadsheetImportTaskJournal.delete(workId.toString())
@@ -535,7 +536,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     val entry = spreadsheetImportTaskJournal.get(workId)
                     if (entry != null) {
                         viewModelScope.launch(Dispatchers.IO) {
-                            runCatching { File(entry.directoryPath).deleteRecursively() }
+                            runCatching { File(entry.directoryPath).deleteRecursively() }.fold(onSuccess = {}, onFailure = {})
                             spreadsheetImportTaskJournal.delete(entry.workId)
                         }
                     }
@@ -552,7 +553,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     val entry = spreadsheetImportTaskJournal.get(workId)
                     if (entry != null) {
                         viewModelScope.launch(Dispatchers.IO) {
-                            runCatching { File(entry.directoryPath).deleteRecursively() }
+                            runCatching { File(entry.directoryPath).deleteRecursively() }.fold(onSuccess = {}, onFailure = {})
                             spreadsheetImportTaskJournal.delete(entry.workId)
                         }
                     }
@@ -591,7 +592,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         _sheetState.value.stagedDirectoryPath?.let { oldPath ->
-            runCatching { File(oldPath).deleteRecursively() }
+            runCatching { File(oldPath).deleteRecursively() }.fold(onSuccess = {}, onFailure = {})
         }
         val stagingDirectory = File(
             app.noBackupFilesDir,
@@ -1024,7 +1025,9 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         _sheetState.value.stagedDirectoryPath?.let { path ->
-            viewModelScope.launch(Dispatchers.IO) { runCatching { File(path).deleteRecursively() } }
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { File(path).deleteRecursively() }.fold(onSuccess = {}, onFailure = {})
+            }
         }
         _sheetState.value = SpreadsheetImportUiState()
     }
@@ -1194,7 +1197,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 // This may read the source table once, but never writes to the external DB.
                 runCatching {
                     app.container.externalSqliteSources.refreshSourceStatistics(registration.source.id)
-                }
+                }.fold(onSuccess = {}, onFailure = {})
             } catch (error: Exception) {
                 _dbState.value = _dbState.value.copy(
                     isLoading = false,
@@ -1416,7 +1419,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         clearSpreadsheetWorkObservation()
         super.onCleared()
         // A file transferred to WorkManager belongs to the worker, not this ViewModel.
-        if (activeSqliteWorkId == null) runCatching { cleanupDbTempFile() }
+        if (activeSqliteWorkId == null) runCatching { cleanupDbTempFile() }.fold(onSuccess = {}, onFailure = {})
     }
 
     companion object {

@@ -154,7 +154,7 @@ class BackupExportWorker(
                             KEY_PROGRESS_TOTAL to lastProgressTotal,
                             KEY_STAGE to currentStage
                         )
-                        runCatching { setProgressAsync(data) }
+                        runCatching { setProgressAsync(data) }.fold(onSuccess = {}, onFailure = {})
                         recordDiagnosticSafely(
                             diagnostics, "RUNNING", currentStage, lastProgressDone, lastProgressTotal,
                             retainedError, retainedErrorClass
@@ -282,7 +282,7 @@ class BackupExportWorker(
                 releaseDestinationPermission = true
                 // CreateDocument creates the destination before WorkManager starts.
                 // Remove that placeholder if the final attempt failed.
-                runCatching { applicationContext.contentResolver.delete(destinationUri, null, null) }
+                runCatching { applicationContext.contentResolver.delete(destinationUri, null, null) }.fold(onSuccess = {}, onFailure = {})
                 Result.failure(workDataOf(
                     KEY_ERROR to diagnostic,
                     KEY_LAST_ERROR to diagnostic,
@@ -296,7 +296,7 @@ class BackupExportWorker(
                         destinationUri,
                         Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                     )
-                }
+                }.fold(onSuccess = {}, onFailure = {})
             }
             if (deleteSecret) runCatching { secretStore.delete(secretId) }
                 .onFailure { Log.w(TAG, "Could not remove the completed export credential envelope", it) }

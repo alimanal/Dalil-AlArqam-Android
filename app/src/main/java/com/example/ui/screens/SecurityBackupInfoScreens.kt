@@ -235,7 +235,7 @@ fun BackupRestoreScreen(
                     OutlinedButton(onClick = {
                         runCatching {
                             context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData("package:${context.packageName}".toUri()))
-                        }
+                        }.fold(onSuccess = {}, onFailure = {})
                     }, modifier = Modifier.fillMaxWidth()) { Text("فتح معلومات التطبيق وإعدادات البطارية") }
                 }
             }
