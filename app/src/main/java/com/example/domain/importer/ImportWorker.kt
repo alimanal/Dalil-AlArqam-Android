@@ -137,25 +137,17 @@ class ImportWorker(
                             ))
                             return@forEachIndexed
                         }
-                        val includedSheets = sheets.filter { sheet ->
-                            sourceMappings.any { it.sheetOrTableName == sheet.name }
-                        }
-                        val candidates = app.container.importEngine.extractCandidatesFromSheets(
-                            includedSheets, sourceMappings
-                        )
                         currentCoroutineContext().ensureActive()
-                        val (_, entities) = app.container.importEngine.buildPreview(
-                            fileName = source.ownerName, fileUriHash = source.fileUriHash,
-                            sourceType = actualType, sheetOrTableCount = sourceMappings.count { it.include },
-                            candidates = candidates, defaultRegion = defaultRegion
-                        )
                         val logicalHash = source.contentHash.takeIf { it.isNotBlank() }
                             ?: SpreadsheetImporter.computeContentHash(parsed)
-                        val result = app.container.importEngine.commitCompactImportTransaction(
+                        val result = app.container.importEngine.commitParsedSpreadsheetSource(
                             fileName = source.ownerName,
                             fileUriHash = source.fileUriHash.ifBlank { ImportEngine.sha256(sourceFile) },
-                            contentHash = logicalHash, sourceType = actualType,
-                            sheetOrTableCount = sourceMappings.count { it.include }, preparedEntries = entities,
+                            contentHash = logicalHash,
+                            sourceType = actualType,
+                            sheets = sheets,
+                            mappings = sourceMappings,
+                            defaultRegion = defaultRegion,
                             onProgress = { done, total ->
                                 setProgressAsync(workDataOf(
                                     KEY_ROW_PROGRESS_DONE to done.toLong(), KEY_ROW_PROGRESS_TOTAL to total.toLong(),
