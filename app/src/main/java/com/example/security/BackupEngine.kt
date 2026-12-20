@@ -1859,7 +1859,7 @@ class BackupEngine(
         preview?.stagedPayloadFile?.let { path -> runCatching { File(path).delete() } }
         preview?.stagedPayloadKey?.fill(0)
         preview?.stagedExternalSqliteSources?.forEach { staged ->
-            runCatching { staged.file.delete() }
+            runCatching { staged.file.delete() }.fold(onSuccess = {}, onFailure = {})
         }
     }
 
@@ -1900,7 +1900,7 @@ class BackupEngine(
 
     private fun tempDirectory(): File {
         val path = database.openHelper.writableDatabase.path
-        return File(path).parentFile?.takeIf { it.isDirectory }
+        return path?.let(::File)?.parentFile?.takeIf { it.isDirectory }
             ?: File(System.getProperty("java.io.tmpdir") ?: ".").absoluteFile
     }
 
