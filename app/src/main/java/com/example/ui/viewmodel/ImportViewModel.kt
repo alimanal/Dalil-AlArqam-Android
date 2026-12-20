@@ -155,7 +155,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     fun setExternalSqliteSourceEnabled(id: Long, enabled: Boolean) {
         if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_EXTERNAL_DATABASE)) return
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching { app.container.externalSqliteSources.setEnabled(id, enabled) }
+            runCatching { app.container.externalSqliteSources.setEnabled(id, enabled) }.fold(onSuccess = {}, onFailure = {})
         }
     }
 
@@ -178,7 +178,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     fun deleteExternalSqliteSource(id: Long) {
         if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_DATA)) return
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching { app.container.externalSqliteSources.remove(id) }
+            runCatching { app.container.externalSqliteSources.remove(id) }.fold(onSuccess = {}, onFailure = {})
         }
     }
 
@@ -198,7 +198,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         // Recover older external sources whose metadata/statistics were left PENDING by
         // previous builds. This runs off the UI thread and does not create indexes or alter DBs.
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching { app.container.externalSqliteSources.refreshPendingSources() }
+            runCatching { app.container.externalSqliteSources.refreshPendingSources() }.fold(onSuccess = {}, onFailure = {})
         }
         // WorkInfo does not expose inputData. The local journal maps its UUID to staged input
         // metadata and the encrypted one-time secret handle after process recreation.
@@ -524,6 +524,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     spreadsheetImportTaskJournal.get(workId)?.let { entry ->
                         viewModelScope.launch(Dispatchers.IO) {
                             runCatching { File(entry.directoryPath).deleteRecursively() }
+                                .fold(onSuccess = {}, onFailure = {})
                         }
                     }
                     spreadsheetImportTaskJournal.delete(workId.toString())
@@ -1024,7 +1025,9 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         _sheetState.value.stagedDirectoryPath?.let { path ->
-            viewModelScope.launch(Dispatchers.IO) { runCatching { File(path).deleteRecursively() } }
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { File(path).deleteRecursively() }.fold(onSuccess = {}, onFailure = {})
+            }
         }
         _sheetState.value = SpreadsheetImportUiState()
     }
@@ -1194,7 +1197,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 // This may read the source table once, but never writes to the external DB.
                 runCatching {
                     app.container.externalSqliteSources.refreshSourceStatistics(registration.source.id)
-                }
+                }.fold(onSuccess = {}, onFailure = {})
             } catch (error: Exception) {
                 _dbState.value = _dbState.value.copy(
                     isLoading = false,
