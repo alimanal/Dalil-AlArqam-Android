@@ -23,6 +23,7 @@ import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.hasText
 import com.example.domain.search.SearchResponse
+import com.example.data.db.dao.SmsArchiveAssociation
 import com.example.domain.search.ExternalNameSearchResult
 import com.example.domain.search.GroupedPhoneResult
 import com.example.data.db.model.DirectoryEntryWithDetails
@@ -330,6 +331,122 @@ class SearchScreenUiTests {
         composeRule.onNodeWithTag("search_quick_whatsapp").assertIsDisplayed()
         composeRule.onNodeWithTag("search_quick_copy").assertIsDisplayed()
         composeRule.onNodeWithTag("search_quick_related_names").assertIsDisplayed()
+    }
+
+    @Test
+    fun reverseNumberLookupActionNormalizesPhoneAndRequestsPhoneSearch() {
+        val response = SearchResponse(
+            query = "اسم",
+            isPhoneQuery = false,
+            individualResults = emptyList(),
+            groupedByPhone = emptyList(),
+            elapsedMillis = 1L,
+            externalNameResults = listOf(
+                ExternalNameSearchResult(
+                    name = "اسم عكسي",
+                    phone = "0771 234 567",
+                    sourceName = "قاعدة اختبار"
+                )
+            )
+        )
+        val query = mutableStateOf("اسم")
+        val mode = mutableStateOf(SearchScreenMode.NAME)
+        var lookedUpPhone = ""
+        composeRule.setContent {
+            DaleelTheme {
+                SearchScreen(
+                    query = query.value,
+                    response = response,
+                    isSearching = false,
+                    onQueryChange = { query.value = it },
+                    onInspectPhone = { _, _ -> },
+                    onNavigateToImport = null,
+                    onNavigate = { route ->
+                        if (route == AppRoute.SearchByPhone) mode.value = SearchScreenMode.PHONE
+                    },
+                    mode = mode.value,
+                    onReversePhoneLookup = { phone ->
+                        lookedUpPhone = phone
+                        query.value = phone
+                        mode.value = SearchScreenMode.PHONE
+                    }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("search_screen")
+            .performScrollToKey("name|0|قاعدة اختبار|0771 234 567|اسم عكسي")
+        composeRule.onNodeWithTag("search_result_more").performClick()
+        composeRule.onNodeWithTag("search_quick_reverse_phone").assertIsDisplayed().performClick()
+
+        assertEquals("+967771234567", lookedUpPhone)
+        assertEquals("+967771234567", query.value)
+        assertEquals(SearchScreenMode.PHONE, mode.value)
+        composeRule.onNodeWithTag("search_quick_call").assertDoesNotExist()
+    }
+
+    @Test
+    fun phoneSearchShowsSmsArchiveLinkAlertAndOpensMatchingConversation() {
+        val association = SmsArchiveAssociation(
+            archiveId = 4L,
+            archiveName = "أرشيف 2026",
+            sourceFileId = 7L,
+            sourceFileName = "تفريغ الرسائل.xlsx",
+            peerPhone = "+967771234568",
+            lastTimestamp = 1_700_000_000_000L,
+            messageCount = 2L,
+            lastMessageBody = "رقم مرتبط داخل الرسالة",
+            peerName = "جهة اتصال"
+        )
+        var openedAssociation: SmsArchiveAssociation? = null
+        var openedPhone = ""
+        composeRule.setContent {
+            DaleelTheme {
+                SearchScreen(
+                    query = "+967771234567",
+                    response = null,
+                    isSearching = false,
+                    onQueryChange = {},
+                    onInspectPhone = { _, _ -> },
+                    onNavigateToImport = null,
+                    onNavigate = {},
+                    mode = SearchScreenMode.PHONE,
+                    smsPhoneLink = association,
+                    onOpenSmsPhoneLink = { selected, phone ->
+                        openedAssociation = selected
+                        openedPhone = phone
+                    }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("sms_phone_link_alert").assertIsDisplayed()
+        composeRule.onNodeWithText("وُجد ارتباط لهذا الرقم في أرشيف الرسائل").assertIsDisplayed()
+        composeRule.onNodeWithTag("sms_phone_link_open").performClick()
+        assertEquals(association, openedAssociation)
+        assertEquals("+967771234567", openedPhone)
+    }
+
+    @Test
+    fun phoneSearchDoesNotShowSmsArchiveAlertWhenNoAssociationExists() {
+        composeRule.setContent {
+            DaleelTheme {
+                SearchScreen(
+                    query = "+967771234567",
+                    response = null,
+                    isSearching = false,
+                    onQueryChange = {},
+                    onInspectPhone = { _, _ -> },
+                    onNavigateToImport = null,
+                    onNavigate = {},
+                    mode = SearchScreenMode.PHONE,
+                    smsPhoneLink = null
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithTag("sms_phone_link_alert").assertCountEquals(0)
+        composeRule.onAllNodesWithText("وُجد ارتباط لهذا الرقم في أرشيف الرسائل").assertCountEquals(0)
     }
 
     @Test
