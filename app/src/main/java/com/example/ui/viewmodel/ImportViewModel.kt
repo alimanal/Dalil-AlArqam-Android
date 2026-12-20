@@ -596,7 +596,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 val batch = collectSpreadsheetUrisFromTree(treeUri)
                 if (batch.files.isEmpty() && !batch.hasMore) {
                     _sheetState.value = SpreadsheetImportUiState(
-                        excludedFilesCount = batch.issues.size,
+                        excludedFilesCount = batch.skippedUnsupportedCount,
                         folderScanIssues = batch.issues,
                         errorMessage = if (batch.issues.isEmpty()) {
                             "لم يُعثر على ملفات جداول أو جهات اتصال مدعومة داخل المجلد."
@@ -625,6 +625,8 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 if (batch.files.isEmpty() && !batch.hasMore) {
                     _sheetState.value = _sheetState.value.copy(
                         hasMoreFolderFiles = false,
+                        excludedFilesCount = _sheetState.value.excludedFilesCount +
+                            batch.skippedUnsupportedCount,
                         folderScanIssues = (_sheetState.value.folderScanIssues + batch.issues)
                             .distinct().take(MAX_FOLDER_ISSUES),
                         infoMessage = "اكتمل مسح المجلد؛ لم تبقَ ملفات إضافية مدعومة."
@@ -671,7 +673,8 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     private data class FolderScanBatch(
         val files: List<DiscoveredSpreadsheetFile>,
         val issues: List<String>,
-        val hasMore: Boolean
+        val hasMore: Boolean,
+        val skippedUnsupportedCount: Int = 0
     )
 
     private fun collectSpreadsheetUrisFromTree(treeUri: Uri): FolderScanBatch {
@@ -709,6 +712,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         val resolver = app.contentResolver
         val found = mutableListOf<DiscoveredSpreadsheetFile>()
         val issues = mutableListOf<String>()
+        var skippedUnsupportedCount = 0
         var reachedBatchLimit = false
 
         while (session.pendingDirectories.isNotEmpty() && found.size < MAX_FOLDER_FILES) {
@@ -805,8 +809,11 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                                 reachedBatchLimit = true
                                 break
                             }
-                        } else if (issues.size < MAX_FOLDER_ISSUES) {
-                            issues += name.ifBlank { "مستند بلا اسم" } + ": نوع ملف غير مدعوم."
+                        } else {
+                            skippedUnsupportedCount++
+                            if (issues.size < MAX_FOLDER_ISSUES) {
+                                issues += name.ifBlank { "مستند بلا اسم" } + ": نوع ملف غير مدعوم."
+                            }
                         }
                     }
                 }
@@ -823,7 +830,12 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
 
         val hasMore = session.pendingDirectories.isNotEmpty()
         if (!hasMore) activeFolderScanSession = null
-        return FolderScanBatch(found, issues.distinct().take(MAX_FOLDER_ISSUES), hasMore)
+        return FolderScanBatch(
+            files = found,
+            issues = issues.distinct().take(MAX_FOLDER_ISSUES),
+            hasMore = hasMore,
+            skippedUnsupportedCount = skippedUnsupportedCount
+        )
     }
 
     private fun isDirectoryDocument(treeUri: Uri, documentId: String): Boolean = runCatching {
@@ -1024,7 +1036,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
 
-            excludedFiles += skippedFiles.size
+            excludedFiles += skippedFiles.size + (folderBatch?.skippedUnsupportedCount ?: 0)
             val acceptedCount = classifications.count { it.type == SheetContentType.CONTACTS }
             val uncertainCount = classifications.count { it.type == SheetContentType.UNCERTAIN }
             val rejectedCount = classifications.count {

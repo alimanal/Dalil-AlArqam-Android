@@ -546,7 +546,7 @@ object SpreadsheetImporter {
                 else -> null
             }
             lower.endsWith(".csv") || lower.endsWith(".tsv") ->
-                ImportSourceType.CSV.takeIf { delimited || file.length() > prefix.size }
+                ImportSourceType.CSV.takeIf { delimited }
             lower.endsWith(".vcf") -> ImportSourceType.VCF.takeIf { vCard }
             isZip -> ImportSourceType.XLSX.takeIf { xlsxPackage }
             isOle -> ImportSourceType.XLS
