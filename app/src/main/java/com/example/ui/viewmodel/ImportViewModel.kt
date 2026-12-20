@@ -1009,7 +1009,6 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     if (eligible.isEmpty()) {
                         skippedFiles += fileName
-                        folderIssues += fileName + ": استُبعدت جميع الأوراق لأنها رسائل SMS أو سجل مكالمات."
                         return@forEachIndexed
                     }
 
