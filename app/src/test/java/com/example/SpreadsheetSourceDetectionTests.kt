@@ -2,6 +2,8 @@ package com.example
 
 import com.example.domain.importer.ImportSourceType
 import com.example.domain.importer.SpreadsheetImporter
+import com.example.domain.importer.SheetContentClassifier
+import com.example.domain.importer.SheetContentType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -63,6 +65,62 @@ class SpreadsheetSourceDetectionTests {
                 out.closeEntry()
             }
             assertEquals(ImportSourceType.XLSX, SpreadsheetImporter.detectSourceType("book.xlsm", null, file))
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test fun classifiesEachSheetIndependentlyInsideOneWorkbook() {
+        val file = tempFile()
+        val workbookXml = """<?xml version="1.0" encoding="UTF-8"?>
+            <workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+              <sheets>
+                <sheet name="Contacts" sheetId="1" r:id="rId1"/>
+                <sheet name="SMS" sheetId="2" r:id="rId2"/>
+                <sheet name="CallLog" sheetId="3" r:id="rId3"/>
+              </sheets>
+            </workbook>
+        """.trimIndent()
+        val relationshipsXml = """<?xml version="1.0" encoding="UTF-8"?>
+            <Relationships>
+              <Relationship Id="rId1" Target="worksheets/sheet1.xml"/>
+              <Relationship Id="rId2" Target="worksheets/sheet2.xml"/>
+              <Relationship Id="rId3" Target="worksheets/sheet3.xml"/>
+            </Relationships>
+        """.trimIndent()
+        fun worksheet(headers: List<String>, values: List<String>): String {
+            fun cell(column: Char, row: Int, value: String): String =
+                "<c r=\"$column$row\" t=\"inlineStr\"><is><t>$value</t></is></c>"
+            val headerRow = headers.mapIndexed { index, value -> cell('A' + index, 1, value) }.joinToString("")
+            val dataRow = values.mapIndexed { index, value -> cell('A' + index, 2, value) }.joinToString("")
+            return "<worksheet><sheetData><row r=\"1\">$headerRow</row><row r=\"2\">$dataRow</row></sheetData></worksheet>"
+        }
+        try {
+            ZipOutputStream(file.outputStream()).use { out ->
+                fun add(name: String, contents: String) {
+                    out.putNextEntry(ZipEntry(name))
+                    out.write(contents.toByteArray(Charsets.UTF_8))
+                    out.closeEntry()
+                }
+                add("xl/workbook.xml", workbookXml)
+                add("xl/_rels/workbook.xml.rels", relationshipsXml)
+                add("xl/worksheets/sheet1.xml", worksheet(
+                    listOf("Name", "Phone Number"), listOf("Mohammed", "712345678")
+                ))
+                add("xl/worksheets/sheet2.xml", worksheet(
+                    listOf("Sender", "Receiver", "Message", "Date"),
+                    listOf("712345678", "733456789", "Hello", "2026-12-20")
+                ))
+                add("xl/worksheets/sheet3.xml", worksheet(
+                    listOf("Caller Name", "Phone Number", "Duration", "Call Type"),
+                    listOf("Mohammed", "712345678", "00:01:20", "Incoming")
+                ))
+            }
+            val sheets = SpreadsheetImporter.parseFile(file, ImportSourceType.XLSX)
+            assertEquals(3, sheets.size)
+            assertEquals(SheetContentType.CONTACTS, SheetContentClassifier.classify(sheets[0]).type)
+            assertEquals(SheetContentType.SMS, SheetContentClassifier.classify(sheets[1]).type)
+            assertEquals(SheetContentType.CALL_LOG, SheetContentClassifier.classify(sheets[2]).type)
         } finally {
             file.delete()
         }
