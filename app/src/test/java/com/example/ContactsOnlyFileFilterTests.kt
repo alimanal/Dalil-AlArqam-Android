@@ -1,23 +1,65 @@
 package com.example
+
 import com.example.domain.importer.ContactsOnlyFileFilter
 import com.example.domain.importer.ParsedSheetTable
+import com.example.domain.importer.SheetContentClassifier
+import com.example.domain.importer.SheetContentType
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+
 class ContactsOnlyFileFilterTests {
     private val contacts = listOf(ParsedSheetTable(
-        name = "Sheet1", headers = listOf("الاسم", "رقم الهاتف"),
+        name = "Contacts", headers = listOf("الاسم", "رقم الهاتف"),
         rows = listOf(listOf("محمد صالح", "712345678")), hasHeaderRow = true,
-        detectedNameColumn = 0, detectedPhoneColumns = listOf(1), firstDataRowNumber = 2))
+        detectedNameColumn = 0, detectedPhoneColumns = listOf(1), firstDataRowNumber = 2
+    ))
+
     @Test fun excludesSmsNamedFiles() {
         assertTrue(ContactsOnlyFileFilter.isSmsLikeFile("SMS_١٨-يونيو-٢٠٢٢-٠٥_٤٨.xlsx"))
         assertFalse(ContactsOnlyFileFilter.isContactsOnlyCandidate("SMS_١٨-يونيو-٢٠٢٢-٠٥_٤٨.xlsx", contacts))
     }
+
     @Test fun acceptsRandomlyNamedContactFileWithNameAndPhoneColumns() {
         assertTrue(ContactsOnlyFileFilter.isContactsOnlyCandidate("export_001.xlsx", contacts))
+        assertEquals(SheetContentType.CONTACTS, SheetContentClassifier.classify(contacts.first()).type)
     }
+
     @Test fun excludesMessageBodyColumns() {
-        val messages = listOf(contacts.first().copy(headers = listOf("الاسم", "رقم الهاتف", "body")))
-        assertFalse(ContactsOnlyFileFilter.isContactsOnlyCandidate("export.xlsx", messages))
+        val messages = contacts.first().copy(
+            headers = listOf("المرسل", "المستلم", "نص الرسالة", "التاريخ"),
+            detectedNameColumn = null,
+            detectedPhoneColumns = emptyList(),
+            rows = listOf(listOf("712345678", "733456789", "مرحبا", "2026-12-20"))
+        )
+        assertEquals(SheetContentType.SMS, SheetContentClassifier.classify(messages).type)
+        assertFalse(ContactsOnlyFileFilter.isContactsOnlyCandidate("export.xlsx", listOf(messages)))
+    }
+
+    @Test fun separatesContactsSmsAndCallLogSheetsIndependently() {
+        val sms = contacts.first().copy(
+            name = "SMS", headers = listOf("Sender", "Receiver", "Message", "Date"),
+            rows = listOf(listOf("712345678", "733456789", "hello", "2026-12-20")),
+            detectedNameColumn = null, detectedPhoneColumns = emptyList()
+        )
+        val calls = contacts.first().copy(
+            name = "CallLog", headers = listOf("Caller Name", "Phone Number", "Duration", "Call Type"),
+            rows = listOf(listOf("محمد", "712345678", "00:02:10", "Incoming"))
+        )
+        assertEquals(SheetContentType.CONTACTS, SheetContentClassifier.classify(contacts.first()).type)
+        assertEquals(SheetContentType.SMS, SheetContentClassifier.classify(sms).type)
+        assertEquals(SheetContentType.CALL_LOG, SheetContentClassifier.classify(calls).type)
+    }
+
+    @Test fun longNotesAndAddedDateDoNotRejectContacts() {
+        val sheet = contacts.first().copy(
+            headers = listOf("الاسم", "رقم الهاتف", "ملاحظات", "تاريخ الإضافة"),
+            rows = listOf(
+                listOf("محمد", "712345678", "ملاحظة مطولة عن جهة الاتصال وتفاصيلها", "2026-12-19"),
+                listOf("أحمد", "733456789", "وصف طويل آخر مع تفاصيل إضافية لا تمثل رسالة", "2026-12-18")
+            )
+        )
+        assertEquals(SheetContentType.CONTACTS, SheetContentClassifier.classify(sheet).type)
     }
 }

@@ -80,6 +80,91 @@ object SpreadsheetImporter {
         }
     }
 
+    /**
+     * Content-aware source detection for folder scans. ZIP archives are never import
+     * sources: a PK signature is accepted only after the Excel workbook entry is verified.
+     */
+    fun detectSourceType(fileName: String, mimeType: String?, file: File): ImportSourceType? {
+        val lower = fileName.lowercase(Locale.ROOT)
+        if (lower.endsWith(".zip")) return null
+        if (!file.isFile || file.length() <= 0L) return null
+
+        val prefix = file.inputStream().use { input ->
+            val buffer = ByteArray(SNIFF_BYTES)
+            val count = input.read(buffer)
+            if (count > 0) buffer.copyOf(count) else ByteArray(0)
+        }
+        val oleSignature = byteArrayOf(
+            0xD0.toByte(), 0xCF.toByte(), 0x11.toByte(), 0xE0.toByte(),
+            0xA1.toByte(), 0xB1.toByte(), 0x1A.toByte(), 0xE1.toByte()
+        )
+        val isOle = prefix.size >= oleSignature.size &&
+            prefix.copyOfRange(0, oleSignature.size).contentEquals(oleSignature)
+        val isZip = prefix.size >= 4 && prefix[0] == 0x50.toByte() && prefix[1] == 0x4B.toByte()
+        val mime = mimeType.orEmpty().lowercase(Locale.ROOT)
+        val text = runCatching {
+            val (charset, offset) = detectCharset(prefix)
+            String(prefix, offset, prefix.size - offset, charset)
+                .trimStart('\uFEFF', '\u0000', ' ', '\t', '\r', '\n')
+        }.getOrDefault("")
+
+        val xlsxPackage = isZip && isXlsxWorkbookPackage(file)
+        val vCard = text.startsWith("BEGIN:VCARD", ignoreCase = true)
+        val delimited = looksLikeDelimitedText(text)
+
+        return when {
+            lower.endsWith(".xlsx") || lower.endsWith(".xlsm") ->
+                ImportSourceType.XLSX.takeIf { xlsxPackage }
+            lower.endsWith(".xls") -> when {
+                isOle -> ImportSourceType.XLS
+                text.startsWith("<?xml", ignoreCase = true) || text.startsWith("<Workbook", ignoreCase = true) ->
+                    ImportSourceType.XLS
+                else -> null
+            }
+            lower.endsWith(".csv") || lower.endsWith(".tsv") ->
+                ImportSourceType.CSV.takeIf { delimited || file.length() > prefix.size }
+            lower.endsWith(".vcf") -> ImportSourceType.VCF.takeIf { vCard }
+            isZip -> ImportSourceType.XLSX.takeIf { xlsxPackage }
+            isOle -> ImportSourceType.XLS
+            vCard -> ImportSourceType.VCF
+            mime.contains("vcard") -> ImportSourceType.VCF.takeIf { vCard }
+            mime.contains("spreadsheetml") || mime.contains("ms-excel") ->
+                when {
+                    xlsxPackage -> ImportSourceType.XLSX
+                    isOle -> ImportSourceType.XLS
+                    else -> null
+                }
+            mime.contains("csv") || mime.contains("tab-separated") ->
+                ImportSourceType.CSV.takeIf { delimited }
+            delimited -> ImportSourceType.CSV
+            else -> null
+        }
+    }
+
+    private fun isXlsxWorkbookPackage(file: File): Boolean = runCatching {
+        ZipFile(file).use { zip -> zip.getEntry("xl/workbook.xml") != null }
+    }.getOrDefault(false)
+
+    private fun looksLikeDelimitedText(sample: String): Boolean {
+        val lines = sample.lineSequence().filter { it.isNotBlank() }.take(8).toList()
+        if (lines.size < 2) return false
+        val delimiter = detectCsvDelimiter(lines.joinToString("\n"))
+        val widths = lines.map { line ->
+            var quoted = false
+            var separators = 0
+            line.forEach { ch ->
+                when {
+                    ch == '"' -> quoted = !quoted
+                    ch == delimiter && !quoted -> separators++
+                }
+            }
+            separators + 1
+        }
+        return widths.count { it >= 2 } >= 2 && widths.distinct().size <= 2
+    }
+
+    private const val SNIFF_BYTES = 64 * 1024
+
     // ==================== XLSX Streaming Parser ====================
     fun parseXlsx(file: File): List<ParsedSheetTable> {
         val sheets = mutableListOf<ParsedSheetTable>()
