@@ -77,104 +77,108 @@ class ImportWorker(
                 }
 
                 else -> {
-                    val sheets = if (sourceType == ImportSourceType.BATCH) {
-                        val manifest = decodeSpreadsheetBatchManifest(file.readText(Charsets.UTF_8))
-                        val manifestRoot = requireNotNull(file.parentFile) { "ملف بيان الاستيراد يجب أن يكون داخل مجلد مرحلي." }.canonicalFile
-                        val orderedSources = manifest.files.sortedBy { it.order }
-                        require(orderedSources.isNotEmpty()) { "بيان مجموعة الاستيراد فارغ." }
-                        val stagedSources = orderedSources.map { source ->
-                            val sourceFile = File(source.filePath).canonicalFile
-                            require(sourceFile.parentFile == manifestRoot) {
-                                "مسار ملف داخل بيان الاستيراد خارج مجلد المهمة."
-                            }
-                            additionalCleanupFiles.add(sourceFile)
-                            source to sourceFile
-                        }
-                        stagedSources.forEach { (source, sourceFile) ->
-                            require(sourceFile.isFile) { "ملف مصدر مفقود من مجموعة الاستيراد: ${source.fileName}" }
-                        }
-                        stagedSources.flatMap { (source, sourceFile) ->
-                            val parsed = SpreadsheetImporter.parseFile(
-                                sourceFile,
-                                ImportSourceType.valueOf(source.sourceType)
-                            )
-                            parsed.map { sheet ->
-                                sheet.copy(
-                                    name = "${source.order} • ${source.fileName} • ${sheet.name}"
-                                )
-                            }
-                        }
+                    val manifestRoot = requireNotNull(file.parentFile) { "ملف الاستيراد يجب أن يكون داخل مجلد مرحلي." }.canonicalFile
+                    val manifestSources = if (sourceType == ImportSourceType.BATCH) {
+                        decodeSpreadsheetBatchManifest(file.readText(Charsets.UTF_8)).files
                     } else {
-                        SpreadsheetImporter.parseFile(file, sourceType).map { sheet ->
-                            sheet.copy(name = "1 • $fileName • ${sheet.name}")
-                        }
+                        listOf(SerializableSpreadsheetSource(
+                            order = 1, fileName = fileName, sourceType = sourceType.name,
+                            filePath = file.absolutePath, ownerName = OwnerFolderNameResolver.cleanFileName(fileName),
+                            fileUriHash = uriHash, contentHash = inputData.getString(KEY_CONTENT_HASH).orEmpty()
+                        ))
                     }
-                    currentCoroutineContext().ensureActive()
-                    require(sheets.isNotEmpty()) { "لم يتم العثور على أوراق أو صفوف صالحة في الملفات المحددة." }
-                    val mappings = if (!mappingsJson.isNullOrBlank()) {
-                        Json.decodeFromString<List<SerializableSheetMapping>>(mappingsJson).map {
-                            SheetColumnMapping(
-                                sheetOrTableName = it.sheetOrTableName,
-                                include = it.include,
-                                hasHeaderRow = it.hasHeaderRow,
-                                nameColumnIndex = it.nameColumnIndex,
-                                phoneColumnIndices = it.phoneColumnIndices
-                            )
-                        }
-                    } else {
-                        sheets.map {
-                            SheetColumnMapping(
-                                sheetOrTableName = it.name,
-                                include = true,
-                                hasHeaderRow = it.hasHeaderRow,
-                                nameColumnIndex = it.detectedNameColumn,
-                                phoneColumnIndices = it.detectedPhoneColumns
-                            )
-                        }
+                    val selectedSources = selectIncludedSources(manifestSources)
+                    require(selectedSources.isNotEmpty()) { "لم يتم تحديد أي ملف للاستيراد." }
+                    val safeSources = selectedSources.map { source ->
+                        val sourceFile = File(source.filePath).canonicalFile
+                        require(sourceFile.parentFile == manifestRoot) { "مسار ملف داخل بيان الاستيراد خارج مجلد المهمة." }
+                        require(sourceFile.isFile) { "ملف مصدر مفقود: ${source.fileName}" }
+                        additionalCleanupFiles.add(sourceFile)
+                        source to sourceFile
                     }
-
-                    val candidates = app.container.importEngine.extractCandidatesFromSheets(sheets, mappings)
-                    currentCoroutineContext().ensureActive()
-                    val (_, entities) = app.container.importEngine.buildPreview(
-                        fileName = fileName,
-                        fileUriHash = uriHash,
-                        sourceType = sourceType,
-                        sheetOrTableCount = mappings.count { it.include },
-                        candidates = candidates,
-                        defaultRegion = defaultRegion
-                    )
-
-                    currentCoroutineContext().ensureActive()
-                    val contentHash = inputData.getString(KEY_CONTENT_HASH)
-                        ?.takeIf { it.isNotBlank() }
-                        ?: ImportEngine.sha256(file)
-                    val result = app.container.importEngine.commitCompactImportTransaction(
-                        fileName = fileName,
-                        fileUriHash = uriHash,
-                        contentHash = contentHash,
-                        sourceType = sourceType,
-                        sheetOrTableCount = mappings.count { it.include },
-                        preparedEntries = entities,
-                        onProgress = { done, total ->
-                            setProgressAsync(
-                                workDataOf(
-                                    KEY_PROGRESS_DONE to done,
-                                    KEY_PROGRESS_TOTAL to total,
-                                    KEY_STAGE to "جاري حفظ السجلات: $done من $total"
-                                )
-                            )
+                    val mappingsProvided = !mappingsJson.isNullOrBlank()
+                    val mappings = if (mappingsProvided) {
+                        Json.decodeFromString<List<SerializableSheetMapping>>(requireNotNull(mappingsJson)).map {
+                            SheetColumnMapping(it.sheetOrTableName, it.include, it.hasHeaderRow, it.nameColumnIndex, it.phoneColumnIndices)
                         }
-                    )
-                    Result.success(
-                        workDataOf(
-                            KEY_RESULT_COUNT to result.insertedCount,
-                            KEY_RESULT_SOURCE_ID to result.sourceId,
-                            KEY_RESULT_VALID_COUNT to result.validPhonesCount,
-                            KEY_RESULT_INVALID_COUNT to result.invalidPhonesCount,
-                            KEY_RESULT_NAME_ONLY_COUNT to result.nameOnlyCount,
-                            KEY_FILE_NAME to result.fileName
+                    } else emptyList()
+                    var totalInserted = 0
+                    var totalValid = 0
+                    var totalInvalid = 0
+                    var totalNameOnly = 0
+                    var lastSourceId = 0L
+                    var importedFilesCount = 0
+                    safeSources.forEachIndexed { fileIndex, (source, sourceFile) ->
+                        currentCoroutineContext().ensureActive()
+                        val actualType = ImportSourceType.valueOf(source.sourceType)
+                        setProgress(workDataOf(
+                            KEY_PROGRESS_DONE to fileIndex, KEY_PROGRESS_TOTAL to safeSources.size,
+                            KEY_STAGE to "جاري استيراد: ${source.ownerName} — ${source.fileName}"
+                        ))
+                        val parsed = SpreadsheetImporter.parseFile(sourceFile, actualType)
+                        require(parsed.isNotEmpty()) { "الملف ${source.fileName} لا يحتوي على بيانات." }
+                        val sheets = parsed.map { sheet ->
+                            sheet.copy(name = "${source.order} • ${source.fileName} • ${sheet.name}")
+                        }
+                        // Missing mappings are a legacy-task compatibility case only.
+                        // An explicitly supplied mapping set is authoritative: omitted or
+                        // unchecked sheets must never be silently re-enabled.
+                        val sourceMappings = resolveSourceMappings(
+                            sheets = sheets,
+                            mappings = mappings,
+                            mappingsProvided = mappingsProvided,
+                            sourcePrefix = "${source.order} • ${source.fileName} •"
                         )
-                    )
+                        if (sourceMappings.isEmpty()) {
+                            setProgress(workDataOf(
+                                KEY_PROGRESS_DONE to (fileIndex + 1),
+                                KEY_PROGRESS_TOTAL to safeSources.size,
+                                KEY_STAGE to "تم تخطي الملف المستبعد: ${source.ownerName} — ${source.fileName}"
+                            ))
+                            return@forEachIndexed
+                        }
+                        currentCoroutineContext().ensureActive()
+                        val logicalHash = source.contentHash.takeIf { it.isNotBlank() }
+                            ?: SpreadsheetImporter.computeContentHash(parsed)
+                        val result = app.container.importEngine.commitParsedSpreadsheetSource(
+                            fileName = source.ownerName,
+                            fileUriHash = source.fileUriHash.ifBlank { ImportEngine.sha256(sourceFile) },
+                            contentHash = logicalHash,
+                            sourceType = actualType,
+                            sheets = sheets,
+                            mappings = sourceMappings,
+                            defaultRegion = defaultRegion,
+                            onProgress = { done, total ->
+                                setProgressAsync(workDataOf(
+                                    KEY_ROW_PROGRESS_DONE to done.toLong(), KEY_ROW_PROGRESS_TOTAL to total.toLong(),
+                                    KEY_STAGE to "جاري حفظ ${source.ownerName}: $done من $total"
+                                ))
+                            }
+                        )
+                        lastSourceId = result.sourceId
+                        importedFilesCount++
+                        totalInserted += result.insertedCount
+                        totalValid += result.validPhonesCount
+                        totalInvalid += result.invalidPhonesCount
+                        totalNameOnly += result.nameOnlyCount
+                        setProgress(workDataOf(
+                            KEY_PROGRESS_DONE to (fileIndex + 1), KEY_PROGRESS_TOTAL to safeSources.size,
+                            KEY_STAGE to "اكتمل ملف ${source.ownerName} — ${source.fileName}"
+                        ))
+                    }
+                    if (importedFilesCount == 0) {
+                        return Result.success(workDataOf(
+                            KEY_RESULT_COUNT to 0,
+                            KEY_RESULT_SOURCE_ID to 0L,
+                            KEY_FILE_NAME to fileName,
+                            KEY_STAGE to "لم يتم الاستيراد لأن المستخدم استبعد جميع أوراق الملفات المحددة."
+                        ))
+                    }
+                    Result.success(workDataOf(
+                        KEY_RESULT_COUNT to totalInserted, KEY_RESULT_SOURCE_ID to lastSourceId,
+                        KEY_RESULT_VALID_COUNT to totalValid, KEY_RESULT_INVALID_COUNT to totalInvalid,
+                        KEY_RESULT_NAME_ONLY_COUNT to totalNameOnly, KEY_FILE_NAME to fileName
+                    ))
                 }
             }
         } catch (error: ImportInsufficientStorageException) {
@@ -229,7 +233,9 @@ class ImportWorker(
                 } else {
                     file.delete()
                     additionalCleanupFiles.forEach { source -> source.delete() }
-                    file.parentFile?.delete()
+                    // Also remove staged files excluded by the user; they are intentionally
+                    // absent from additionalCleanupFiles but belong to this private batch dir.
+                    file.parentFile?.deleteRecursively()
                 }
                 secretStore.delete(secretId)
                 SqliteImportTaskJournal(applicationContext).delete(id.toString())
@@ -278,10 +284,10 @@ class ImportWorker(
 
     @Serializable
     data class SerializableSpreadsheetSource(
-        val order: Int,
-        val fileName: String,
-        val sourceType: String,
-        val filePath: String
+        val order: Int, val fileName: String, val sourceType: String, val filePath: String,
+        val ownerName: String = fileName.substringBeforeLast('.', fileName),
+        val pathSegments: List<String> = emptyList(), val fileUriHash: String = "",
+        val contentHash: String = "", val recordCount: Int = 0, val included: Boolean = true
     )
 
     @Serializable
@@ -321,6 +327,36 @@ class ImportWorker(
     }
 
     companion object {
+        internal fun selectIncludedSources(
+            sources: List<SerializableSpreadsheetSource>
+        ): List<SerializableSpreadsheetSource> = sources.filter { it.included }.sortedBy { it.order }
+
+        /**
+         * Resolves mappings for one staged file. Null/absent mappings are accepted only for
+         * legacy tasks; an explicit mapping payload is authoritative, including all-false sets.
+         */
+        internal fun resolveSourceMappings(
+            sheets: List<ParsedSheetTable>,
+            mappings: List<SheetColumnMapping>,
+            mappingsProvided: Boolean,
+            sourcePrefix: String
+        ): List<SheetColumnMapping> {
+            if (!mappingsProvided) {
+                return sheets.map { sheet ->
+                    SheetColumnMapping(
+                        sheetOrTableName = sheet.name,
+                        include = true,
+                        hasHeaderRow = sheet.hasHeaderRow,
+                        nameColumnIndex = sheet.detectedNameColumn,
+                        phoneColumnIndices = sheet.detectedPhoneColumns
+                    )
+                }
+            }
+            return mappings.filter { mapping ->
+                mapping.include && mapping.sheetOrTableName.startsWith(sourcePrefix)
+            }
+        }
+
         internal fun decodeSpreadsheetBatchManifest(encoded: String): SerializableSpreadsheetBatchManifest =
             Json.decodeFromString(encoded)
 

@@ -1,0 +1,89 @@
+package com.example
+
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import com.example.domain.importer.ImportWorker
+import com.example.ui.screens.ImportSpreadsheetScreen
+import com.example.ui.theme.DaleelTheme
+import com.example.ui.viewmodel.SpreadsheetImportUiState
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class SmartFolderImportScreenUiTests {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun showsOwnerEditorAndDiscoveredFileSummary() {
+        val source = ImportWorker.SerializableSpreadsheetSource(
+            order = 1,
+            fileName = "Contacts.xlsx",
+            sourceType = "XLSX",
+            filePath = "/tmp/Contacts.xlsx",
+            ownerName = "محمد صالح",
+            pathSegments = listOf("تفريغات ٢٠٢٠", "محمد صالح"),
+            recordCount = 12
+        )
+        composeRule.setContent {
+            DaleelTheme {
+                ImportSpreadsheetScreen(
+                    state = SpreadsheetImportUiState(
+                        fileName = "مجموعة ملفات (1)",
+                        stagedSources = listOf(source),
+                        excludedFilesCount = 2
+                    ),
+                    onFilesPicked = {},
+                    onFolderPicked = {},
+                    onUpdateMapping = {},
+                    onGeneratePreview = {},
+                    onCommitImportWithPin = {},
+                    onApplyReimportWithPin = { _, _, _ -> },
+                    onCancelImport = {},
+                    onReset = {},
+                    onUpdateFolderSource = { _, _, _ -> }
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("اكتشاف ملفات دليل الهاتف").assertIsDisplayed()
+        composeRule.onNodeWithTag("spreadsheet_import_screen")
+            .performScrollToNode(hasTestTag("folder_owner_1"))
+        composeRule.onNodeWithTag("folder_owner_1").assertIsDisplayed()
+        composeRule.onNodeWithText("ملفات الدليل: 1 — المستبعدة تلقائياً: 2").assertIsDisplayed()
+    }
+
+    @Test
+    fun showsCurrentOwnerInBackgroundProgressMessage() {
+        composeRule.setContent {
+            DaleelTheme {
+                ImportSpreadsheetScreen(
+                    state = SpreadsheetImportUiState(
+                        isImporting = true,
+                        infoMessage = "جاري استيراد: محمد صالح الحداد — Contacts.xlsx",
+                        importProgressDone = 0,
+                        importProgressTotal = 1
+                    ),
+                    onFilesPicked = {},
+                    onFolderPicked = {},
+                    onUpdateMapping = {},
+                    onGeneratePreview = {},
+                    onCommitImportWithPin = {},
+                    onApplyReimportWithPin = { _, _, _ -> },
+                    onCancelImport = {},
+                    onReset = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("جاري استيراد: محمد صالح الحداد — Contacts.xlsx").assertIsDisplayed()
+    }
+}
