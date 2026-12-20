@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import com.example.data.db.dao.SmsArchiveAssociation
+import com.example.data.db.entity.SmsMessageEntity
 import com.example.ui.screens.SmsAssociationSearchScreen
 import com.example.ui.theme.DaleelTheme
 import com.example.ui.viewmodel.SmsArchiveUiState

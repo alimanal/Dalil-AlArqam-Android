@@ -39,7 +39,7 @@ data class SmsPhoneLookupTokens(
 
 /** Formatting-insensitive exact phone-token matching for SMS bodies. */
 object SmsPhoneReferenceMatcher {
-    private val formatting = Regex("[\\s\\p{Z}\\-‐‑‒–—―()+./\\u200E\\u200F\\u202A-\\u202E\\[\\]]")
+    private val formatting = Regex("[\\s\\p{Z}\\-‐‑‒–—―()+./,:،\\u200E\\u200F\\u202A-\\u202E\\[\\]]")
 
     fun containsReference(body: String, tokens: SmsPhoneLookupTokens): Boolean {
         if (body.isBlank()) return false
