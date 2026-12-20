@@ -138,10 +138,10 @@ class SpreadsheetSourceDetectionTests {
         val file = tempFile()
         try {
             file.bufferedWriter().use { writer ->
-                writer.append("Name,Phone Number\\n")
+                writer.append("Name,Phone Number\n")
                 repeat(1_000) { index ->
                     writer.append("Person ").append(index.toString()).append(",")
-                        .append("712").append(index.toString().padStart(6, '0')).append("\\n")
+                        .append("712").append(index.toString().padStart(6, '0')).append("\n")
                 }
             }
             val preview = SpreadsheetImporter.parsePreviewFile(file, ImportSourceType.CSV).single()
