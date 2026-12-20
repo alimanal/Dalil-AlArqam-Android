@@ -236,7 +236,9 @@ class ImportWorker(
                 } else {
                     file.delete()
                     additionalCleanupFiles.forEach { source -> source.delete() }
-                    file.parentFile?.delete()
+                    // Also remove staged files excluded by the user; they are intentionally
+                    // absent from additionalCleanupFiles but belong to this private batch dir.
+                    file.parentFile?.deleteRecursively()
                 }
                 secretStore.delete(secretId)
                 SqliteImportTaskJournal(applicationContext).delete(id.toString())
