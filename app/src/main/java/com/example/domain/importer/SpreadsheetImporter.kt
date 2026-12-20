@@ -242,7 +242,7 @@ object SpreadsheetImporter {
     private data class SampledRows(val rows: List<List<String>>, val totalRows: Long)
 
     private class RowSampleCollector(private val maximumRows: Int) {
-        private val random = java.util.Random(0L)
+        private val random = kotlin.random.Random(0)
         private val headCount = maximumRows / 2
         private val tailCount = maximumRows - headCount
         private val head = mutableListOf<Pair<Long, List<String>>>()

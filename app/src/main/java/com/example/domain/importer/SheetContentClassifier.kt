@@ -22,12 +22,13 @@ data class SheetContentClassification(
  */
 object SheetContentClassifier {
     private val messageBodyHeaders = listOf(
-        "message body", "message text", "text message", "sms body", "body",
+        "message body", "message text", "text message", "sms body", "body", "text", "content",
         "نص الرسالة", "نص الرساله", "محتوى الرسالة", "محتوى الرساله", "رسالة نصية", "رساله نصيه"
     ).map(::normalize)
 
     private val messageHeaders = listOf(
-        "message", "messages", "sms", "الرسالة", "الرساله", "الرسائل", "رساله", "رسائل"
+        "message", "messages", "sms", "sent messages", "received messages", "inbox", "outbox",
+        "sent", "received", "صادر", "وارد", "الرسالة", "الرساله", "الرسائل", "رساله", "رسائل"
     ).map(::normalize)
 
     private val senderHeaders = listOf(

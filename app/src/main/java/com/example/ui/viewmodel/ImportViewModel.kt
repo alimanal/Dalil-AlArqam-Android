@@ -89,6 +89,7 @@ data class SpreadsheetImportUiState(
     val sheetClassifications: List<FolderSheetClassification> = emptyList(),
     val folderScanIssues: List<String> = emptyList(),
     val hasMoreFolderFiles: Boolean = false,
+    val isFolderImport: Boolean = false,
     val reimportDiff: ReimportDiffReport? = null,
     val isImporting: Boolean = false,
     val importProgressDone: Int = 0,
@@ -766,6 +767,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             isLoading = true,
             errorMessage = null,
             hasMoreFolderFiles = folderBatch?.hasMore ?: false,
+            isFolderImport = folderBatch != null || (canAppend && previousState.isFolderImport),
             folderScanIssues = folderIssues.distinct().take(MAX_FOLDER_ISSUES)
         )
 
@@ -928,6 +930,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 sheetClassifications = classifications,
                 folderScanIssues = folderIssues.distinct().take(MAX_FOLDER_ISSUES),
                 hasMoreFolderFiles = hasMore,
+                isFolderImport = folderBatch != null || (canAppend && previousState.isFolderImport),
                 infoMessage = buildList {
                     add(summary)
                     if (folderBatch != null) {
@@ -992,9 +995,14 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         val templateKey = source?.let {
             com.example.domain.importer.SpreadsheetTemplateIdentity.key(it.headers, it.hasHeaderRow)
         }
+        val sourceType = classification?.type
         val mappings = current.mappings.map { mapping ->
             val target = current.sheets.firstOrNull { it.name == mapping.sheetOrTableName }
+            val targetType = current.sheetClassifications.firstOrNull {
+                it.sheetName == mapping.sheetOrTableName
+            }?.type
             val sameTemplate = templateKey != null && target != null &&
+                targetType == sourceType &&
                 com.example.domain.importer.SpreadsheetTemplateIdentity.key(target.headers, target.hasHeaderRow) == templateKey
             if (mapping.sheetOrTableName == updated.sheetOrTableName || sameTemplate) {
                 mapping.copy(include = updated.include, hasHeaderRow = updated.hasHeaderRow,
@@ -1052,7 +1060,17 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         val sourceType = s.sourceType ?: return
         val fileName = s.fileName ?: return
         if (s.isImporting) return
+        if (s.hasMoreFolderFiles) {
+            _sheetState.value = s.copy(
+                errorMessage = "أكمل مسح بقية المجلد قبل تنفيذ الاستيراد حتى لا تُترك ملفات غير مفحوصة."
+            )
+            return
+        }
         val selectedSources = s.stagedSources.filter { it.included }
+        if (s.isFolderImport && s.mappings.none { it.include }) {
+            _sheetState.value = s.copy(errorMessage = "لم يتم تأكيد أي ورقة دليل هاتف للاستيراد.")
+            return
+        }
         if (selectedSources.isEmpty() || s.stagedDirectoryPath.isNullOrBlank()) {
             _sheetState.value = s.copy(errorMessage = "ملفات الاستيراد المرحلية غير موجودة؛ أعد اختيار الملفات.")
             return

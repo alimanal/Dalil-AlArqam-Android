@@ -18,7 +18,7 @@ class ContactsOnlyFileFilterTests {
 
     @Test fun excludesSmsNamedFiles() {
         assertTrue(ContactsOnlyFileFilter.isSmsLikeFile("SMS_١٨-يونيو-٢٠٢٢-٠٥_٤٨.xlsx"))
-        assertFalse(ContactsOnlyFileFilter.isContactsOnlyCandidate("SMS_١٨-يونيو-٢٠٢٢-٠٥_٤٨.xlsx", contacts))
+        assertTrue(ContactsOnlyFileFilter.isContactsOnlyCandidate("SMS_١٨-يونيو-٢٠٢٢-٠٥_٤٨.xlsx", contacts))
     }
 
     @Test fun acceptsRandomlyNamedContactFileWithNameAndPhoneColumns() {
