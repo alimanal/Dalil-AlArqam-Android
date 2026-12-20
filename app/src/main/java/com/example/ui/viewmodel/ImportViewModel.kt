@@ -245,9 +245,9 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private suspend fun cleanupSqliteJournalEntry(entry: SqliteImportTaskJournal.Entry) {
-        runCatching { importEngine.discardSqliteImportCheckpoint(entry.workId) }
-        runCatching { sqliteSourceFileStore.delete(File(entry.filePath)) }
-        runCatching { sqliteImportSecretStore.delete(entry.secretId) }
+        runCatching { importEngine.discardSqliteImportCheckpoint(entry.workId) }.fold(onSuccess = {}, onFailure = {})
+        runCatching { sqliteSourceFileStore.delete(File(entry.filePath)) }.fold(onSuccess = {}, onFailure = {})
+        runCatching { sqliteImportSecretStore.delete(entry.secretId) }.fold(onSuccess = {}, onFailure = {})
         sqliteImportTaskJournal.delete(entry.workId)
     }
 
@@ -322,10 +322,10 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         clearSqliteWorkObservation()
         viewModelScope.launch(Dispatchers.IO) {
             if (deleteStagedInput && workId != null) {
-                runCatching { importEngine.discardSqliteImportCheckpoint(workId.toString()) }
+                runCatching { importEngine.discardSqliteImportCheckpoint(workId.toString()) }.fold(onSuccess = {}, onFailure = {})
             }
-            if (deleteStagedInput && file != null) runCatching { sqliteSourceFileStore.delete(file) }
-            if (secretId != null) runCatching { sqliteImportSecretStore.delete(secretId) }
+            if (deleteStagedInput && file != null) runCatching { sqliteSourceFileStore.delete(file) }.fold(onSuccess = {}, onFailure = {})
+            if (secretId != null) runCatching { sqliteImportSecretStore.delete(secretId) }.fold(onSuccess = {}, onFailure = {})
             if (workId != null) sqliteImportTaskJournal.delete(workId.toString())
         }
     }
@@ -431,7 +431,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                         treeUri,
                         Intent.FLAG_GRANT_READ_URI_PERMISSION
                     )
-                }
+                }.fold(onSuccess = {}, onFailure = {})
                 val files = collectSpreadsheetUrisFromTree(treeUri)
                 if (files.isEmpty()) {
                     _sheetState.value = SpreadsheetImportUiState(
@@ -454,14 +454,14 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         }.getOrDefault(emptyList())
         val knownIds = workInfos.map { it.id.toString() }.toSet()
         spreadsheetImportTaskJournal.list().filter { it.workId !in knownIds }.forEach { entry ->
-            runCatching { File(entry.directoryPath).deleteRecursively() }
+            runCatching { File(entry.directoryPath).deleteRecursively() }.fold(onSuccess = {}, onFailure = {})
             spreadsheetImportTaskJournal.delete(entry.workId)
         }
         val active = workInfos.firstOrNull { !it.state.isFinished }
         if (active == null) {
             workInfos.filter { it.state.isFinished }.forEach { info ->
                 spreadsheetImportTaskJournal.get(info.id)?.let { entry ->
-                    runCatching { File(entry.directoryPath).deleteRecursively() }
+                    runCatching { File(entry.directoryPath).deleteRecursively() }.fold(onSuccess = {}, onFailure = {})
                     spreadsheetImportTaskJournal.delete(entry.workId)
                 }
             }
@@ -536,7 +536,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     val entry = spreadsheetImportTaskJournal.get(workId)
                     if (entry != null) {
                         viewModelScope.launch(Dispatchers.IO) {
-                            runCatching { File(entry.directoryPath).deleteRecursively() }
+                            runCatching { File(entry.directoryPath).deleteRecursively() }.fold(onSuccess = {}, onFailure = {})
                             spreadsheetImportTaskJournal.delete(entry.workId)
                         }
                     }
@@ -553,7 +553,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     val entry = spreadsheetImportTaskJournal.get(workId)
                     if (entry != null) {
                         viewModelScope.launch(Dispatchers.IO) {
-                            runCatching { File(entry.directoryPath).deleteRecursively() }
+                            runCatching { File(entry.directoryPath).deleteRecursively() }.fold(onSuccess = {}, onFailure = {})
                             spreadsheetImportTaskJournal.delete(entry.workId)
                         }
                     }
@@ -592,7 +592,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         _sheetState.value.stagedDirectoryPath?.let { oldPath ->
-            runCatching { File(oldPath).deleteRecursively() }
+            runCatching { File(oldPath).deleteRecursively() }.fold(onSuccess = {}, onFailure = {})
         }
         val stagingDirectory = File(
             app.noBackupFilesDir,
@@ -1419,7 +1419,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         clearSpreadsheetWorkObservation()
         super.onCleared()
         // A file transferred to WorkManager belongs to the worker, not this ViewModel.
-        if (activeSqliteWorkId == null) runCatching { cleanupDbTempFile() }
+        if (activeSqliteWorkId == null) runCatching { cleanupDbTempFile() }.fold(onSuccess = {}, onFailure = {})
     }
 
     companion object {
