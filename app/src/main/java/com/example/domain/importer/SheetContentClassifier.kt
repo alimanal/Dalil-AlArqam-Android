@@ -82,15 +82,16 @@ object SheetContentClassifier {
         fileName.substringAfterLast('/').startsWith("contact", ignoreCase = true)
 
     fun suggestedNameColumn(sheet: ParsedSheetTable): Int? {
-        sheet.detectedNameColumn?.let { return it }
-        return sheet.headers.indexOfFirst { normalizeHeader(it) == "full name" }.takeIf { it >= 0 }
+        val standardName = sheet.headers.indexOfFirst { normalizeHeader(it) == "full name" }
+        if (standardName >= 0) return standardName
+        return sheet.detectedNameColumn
     }
 
     fun suggestedPhoneColumns(sheet: ParsedSheetTable): List<Int> {
-        if (sheet.detectedPhoneColumns.isNotEmpty()) return sheet.detectedPhoneColumns
-        return sheet.headers.mapIndexedNotNull { index, header ->
+        val standardPhones = sheet.headers.mapIndexedNotNull { index, header ->
             index.takeIf { normalizeHeader(header) in mobileHeaders }
         }
+        return standardPhones.ifEmpty { sheet.detectedPhoneColumns }
     }
 
     fun classify(sheet: ParsedSheetTable, fileName: String? = null): SheetContentClassification {
@@ -117,6 +118,8 @@ object SheetContentClassifier {
         }
 
         val smsPrimary = smsExplicitHeaders.intersect(allHeaderCells)
+        val smsGeneralMarkers = setOf("msgid", "scno", "message data")
+            .intersect(allHeaderCells)
         val smsEdge = smsEdgeHeaders.intersect(edgeCells)
         val indexWithMessageMarker = "index" in edgeCells && smsEdge.isNotEmpty()
         val callSignals = callLogHeaders.intersect(allHeaderCells)
@@ -135,11 +138,17 @@ object SheetContentClassifier {
             return SheetContentClassification(SheetContentType.CALL_LOG, 100, evidence.distinct())
         }
 
-        if (smsPrimary.isNotEmpty() || smsEdge.isNotEmpty() || indexWithMessageMarker) {
+        if (smsPrimary.isNotEmpty() || smsGeneralMarkers.isNotEmpty() ||
+            smsEdge.isNotEmpty() || indexWithMessageMarker
+        ) {
             val evidence = buildList {
                 if (smsPrimary.isNotEmpty()) {
                     add("عُثر على ترويسات تفريغ رسائل: " +
                         smsPrimary.sorted().joinToString("، ") + ".")
+                }
+                if (smsGeneralMarkers.isNotEmpty()) {
+                    add("عُثر على مؤشرات سجل رسائل/شبكة حاسمة: " +
+                        smsGeneralMarkers.sorted().joinToString("، ") + ".")
                 }
                 if (smsEdge.isNotEmpty() || indexWithMessageMarker) {
                     val fields = smsEdge + if (indexWithMessageMarker) setOf("index") else emptySet()

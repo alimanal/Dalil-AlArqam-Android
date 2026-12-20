@@ -72,6 +72,16 @@ class SheetContentClassifierTest {
     }
 
     @Test
+    fun rejectsMessageDataAndMsgIdEvenWhenTheyAppearOutsideTheFirstOrLastRows() {
+        val sheet = table(
+            headers = listOf("Full Name", "Mobile 1", "MsgId", "Message Data"),
+            nameColumn = 0,
+            phoneColumns = listOf(1)
+        )
+        assertEquals(SheetContentType.SMS, SheetContentClassifier.classify(sheet).type)
+    }
+
+    @Test
     fun contactPrefixedFileAndStandardFullNameMobileHeadersAreAcceptedImmediately() {
         val sheet = table(
             headers = listOf(

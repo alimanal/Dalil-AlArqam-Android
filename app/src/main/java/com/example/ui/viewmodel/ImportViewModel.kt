@@ -85,6 +85,7 @@ data class SpreadsheetImportUiState(
     val stagedSources: List<ImportWorker.SerializableSpreadsheetSource> = emptyList(),
     val stagedDirectoryPath: String? = null,
     val excludedFilesCount: Int = 0,
+    val excludedSheetsCount: Int = 0,
     val sheetClassifications: List<FolderSheetClassification> = emptyList(),
     val folderScanIssues: List<String> = emptyList(),
     val hasMoreFolderFiles: Boolean = false,
@@ -766,22 +767,27 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     val idIndex = current.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
                     val nameIndex = current.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
                     val mimeIndex = current.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                    var childOrdinal = 0
                     while (current.moveToNext()) {
+                        val rowOrdinal = childOrdinal++
+                        val documentId = if (idIndex >= 0) current.getString(idIndex) else null
+                        val name = if (nameIndex >= 0) current.getString(nameIndex).orEmpty() else ""
+                        val mime = if (mimeIndex >= 0) current.getString(mimeIndex).orEmpty() else ""
+                        val visitKey = documentId?.takeIf(String::isNotBlank)
+                            ?: "__missing__:${directory.documentId}:$rowOrdinal"
+                        if (visitKey in session.visitedDocumentIds) continue
                         if (examinedDocuments >= MAX_FOLDER_DOCUMENTS) {
                             session.pendingDirectories.add(0, directory)
                             reachedBatchLimit = true
                             break
                         }
+                        session.visitedDocumentIds.add(visitKey)
                         examinedDocuments++
-                        val documentId = if (idIndex >= 0) current.getString(idIndex) else null
-                        val name = if (nameIndex >= 0) current.getString(nameIndex).orEmpty() else ""
-                        val mime = if (mimeIndex >= 0) current.getString(mimeIndex).orEmpty() else ""
                         if (documentId.isNullOrBlank()) {
                             issues += "تجاهل مستنداً بلا معرّف داخل " +
                                 (directory.pathSegments.lastOrNull() ?: "المجلد المحدد") + "."
                             continue
                         }
-                        if (!session.visitedDocumentIds.add(documentId)) continue
 
                         val directoryMime = isDirectoryMime(mime)
                         val directoryProbe = !directoryMime &&
@@ -925,6 +931,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         folderIssues += folderBatch?.issues.orEmpty()
         var excludedFiles = if (canAppend) previousState.excludedFilesCount else 0
         val skippedFiles = mutableListOf<String>()
+        var excludedSheets = if (canAppend) previousState.excludedSheetsCount else 0
         val nextOrder = (stagedSources.maxOfOrNull { it.order } ?: 0) + 1
 
         _sheetState.value = (if (canAppend) previousState else SpreadsheetImportUiState()).copy(
@@ -984,7 +991,12 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                         sheet to SheetContentClassifier.classify(sheet, fileName)
                     }
                     val sourcePrefix = order.toString() + " • " + fileName + " •"
-                    decisions.forEach { (sheet, result) ->
+                    excludedSheets += decisions.count { (_, result) ->
+                        result.type == SheetContentType.SMS || result.type == SheetContentType.CALL_LOG
+                    }
+                    decisions.filter { (_, result) ->
+                        result.type == SheetContentType.CONTACTS || result.type == SheetContentType.UNCERTAIN
+                    }.forEach { (sheet, result) ->
                         val qualifiedName = sourcePrefix + " " + sheet.name
                         classifications += FolderSheetClassification(
                             sheetName = qualifiedName,
@@ -1061,9 +1073,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             excludedFiles += skippedFiles.size + (folderBatch?.skippedUnsupportedCount ?: 0)
             val acceptedCount = classifications.count { it.type == SheetContentType.CONTACTS }
             val uncertainCount = classifications.count { it.type == SheetContentType.UNCERTAIN }
-            val rejectedCount = classifications.count {
-                it.type == SheetContentType.SMS || it.type == SheetContentType.CALL_LOG
-            }
+            val rejectedCount = excludedSheets
             val allRawHashes = stagedSources.map { it.stagedFileHash }.filter(String::isNotBlank).sorted()
             val allUriHashes = stagedSources.map { it.fileUriHash }.filter(String::isNotBlank).sorted()
             val sourceType = when {
@@ -1096,6 +1106,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 stagedSources = stagedSources,
                 stagedDirectoryPath = stagingDirectory.absolutePath.takeIf { stagedSources.isNotEmpty() },
                 excludedFilesCount = excludedFiles,
+                excludedSheetsCount = excludedSheets,
                 sheetClassifications = classifications,
                 folderScanIssues = folderIssues.distinct().take(MAX_FOLDER_ISSUES),
                 hasMoreFolderFiles = hasMore,

@@ -65,6 +65,27 @@ class SpreadsheetSourceDetectionTests {
         }
     }
 
+    @Test fun binaryXlsPreviewRejectsFilesLargerThan15MiBBeforeOpeningWorkbook() {
+        val file = tempFile()
+        try {
+            file.outputStream().use { output ->
+                output.write(byteArrayOf(
+                    0xD0.toByte(), 0xCF.toByte(), 0x11.toByte(), 0xE0.toByte(),
+                    0xA1.toByte(), 0xB1.toByte(), 0x1A.toByte(), 0xE1.toByte()
+                ))
+            }
+            java.io.RandomAccessFile(file, "rw").use { it.setLength(15L * 1024L * 1024L + 1L) }
+            try {
+                SpreadsheetImporter.parsePreviewFile(file, ImportSourceType.XLS)
+                throw AssertionError("Oversized binary XLS preview must be refused")
+            } catch (expected: IllegalArgumentException) {
+                assertTrue(expected.message.orEmpty().contains("15 MiB"))
+            }
+        } finally {
+            file.delete()
+        }
+    }
+
     @Test fun detectsMacroEnabledWorkbookAsXlsx() {
         val file = tempFile()
         try {

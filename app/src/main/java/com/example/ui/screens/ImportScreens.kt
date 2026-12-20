@@ -214,9 +214,7 @@ fun ImportSpreadsheetScreen(
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         val accepted = state.sheetClassifications.count { it.type == SheetContentType.CONTACTS }
                         val uncertain = state.sheetClassifications.count { it.type == SheetContentType.UNCERTAIN }
-                        val rejected = state.sheetClassifications.count {
-                            it.type == SheetContentType.SMS || it.type == SheetContentType.CALL_LOG
-                        }
+                        val rejected = state.excludedSheetsCount
                         Text("اكتشاف ملفات دليل الهاتف", fontWeight = FontWeight.Bold)
                         Text("ملفات قابلة للاستيراد: ${state.stagedSources.size}")
                         Text("أوراق دليل الهاتف: $accepted — للمراجعة: $uncertain — رسائل/مكالمات مستبعدة: $rejected")
@@ -281,27 +279,6 @@ fun ImportSpreadsheetScreen(
                         modifier = Modifier.fillMaxWidth().testTag("continue_folder_scan_button")
                     ) {
                         Text("متابعة مسح بقية المجلد")
-                    }
-                }
-            }
-        }
-
-        val rejectedSheets = state.sheetClassifications.filter {
-            it.type == SheetContentType.SMS || it.type == SheetContentType.CALL_LOG
-        }
-        if (rejectedSheets.isNotEmpty()) {
-            item {
-                Card(Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("الأوراق المستبعدة تلقائياً", fontWeight = FontWeight.Bold)
-                        rejectedSheets.forEach { decision ->
-                            Text(decision.sheetName, fontWeight = FontWeight.Medium)
-                            Text(
-                                decision.evidence.joinToString(" "),
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
                     }
                 }
             }
