@@ -174,8 +174,13 @@ class ImportWorker(
                             KEY_STAGE to "اكتمل ملف ${source.ownerName} — ${source.fileName}"
                         ))
                     }
-                    require(importedFilesCount > 0) {
-                        "تم استبعاد جميع أوراق الملفات المحددة؛ لم يُنشأ أي مصدر."
+                    if (importedFilesCount == 0) {
+                        return Result.success(workDataOf(
+                            KEY_RESULT_COUNT to 0,
+                            KEY_RESULT_SOURCE_ID to 0L,
+                            KEY_FILE_NAME to fileName,
+                            KEY_STAGE to "لم يتم الاستيراد لأن المستخدم استبعد جميع أوراق الملفات المحددة."
+                        ))
                     }
                     Result.success(workDataOf(
                         KEY_RESULT_COUNT to totalInserted, KEY_RESULT_SOURCE_ID to lastSourceId,
