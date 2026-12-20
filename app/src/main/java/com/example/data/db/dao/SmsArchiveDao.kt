@@ -4,6 +4,8 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.RawQuery
+import androidx.sqlite.db.SupportSQLiteQuery
 import com.example.data.db.entity.SmsArchiveEntity
 import com.example.data.db.entity.SmsArchiveFileEntity
 import com.example.data.db.entity.SmsMessageEntity
@@ -57,6 +59,21 @@ data class SmsMessageSearchHit(
     val body: String,
     val timestampMs: Long,
     val peerNameRaw: String
+)
+
+data class SmsPhoneReferenceCandidate(
+    val messageId: Long,
+    val archiveId: Long,
+    val archiveName: String,
+    val sourceFileId: Long,
+    val sourceFileName: String,
+    val senderNormalized: String,
+    val receiverNormalized: String,
+    val body: String,
+    val timestampMs: Long,
+    val peerNameRaw: String,
+    val ownerName: String?,
+    val ownerPhone: String?
 )
 
 @Dao
@@ -328,6 +345,12 @@ interface SmsArchiveDao {
 
     @Query("SELECT * FROM sms_messages WHERE id > :afterId ORDER BY id LIMIT :limit")
     suspend fun exportMessagesAfter(afterId: Long, limit: Int): List<SmsMessageEntity>
+
+    @RawQuery
+    suspend fun findPhoneReferenceCandidates(query: SupportSQLiteQuery): List<SmsPhoneReferenceCandidate>
+
+    @RawQuery
+    suspend fun getPhoneReferenceMessageCandidates(query: SupportSQLiteQuery): List<SmsMessageEntity>
 
     @Query("SELECT COUNT(*) FROM sms_archives")
     suspend fun countArchives(): Long

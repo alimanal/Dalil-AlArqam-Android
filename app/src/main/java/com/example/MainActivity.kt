@@ -323,6 +323,8 @@ fun DaleelRootApp(
         val smsNavigationState by smsVm.state.collectAsStateWithLifecycle()
 
         var pendingSearchCarrierFilter by rememberSaveable { mutableStateOf(SearchCarrierFilter.ALL) }
+        var pendingPhoneSearch by rememberSaveable { mutableStateOf<String?>(null) }
+        var skipSearchClearForReverseLookup by remember { mutableStateOf(false) }
         var callerStatus by remember { mutableStateOf(CallCapabilitiesHelper.getStatus(context)) }
         var pendingPinAction by remember { mutableStateOf<PendingPinAction?>(null) }
         val smsFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -757,7 +759,13 @@ fun DaleelRootApp(
 
                             composable<AppRoute.SearchByName> {
                                 DisposableEffect(Unit) {
-                                    onDispose { mainVm.clearSearchState() }
+                                    onDispose {
+                                        if (skipSearchClearForReverseLookup) {
+                                            skipSearchClearForReverseLookup = false
+                                        } else {
+                                            mainVm.clearSearchState()
+                                        }
+                                    }
                                 }
                                 val searchQuery by mainVm.searchQuery.collectAsStateWithLifecycle()
                                 val searchResponse by mainVm.searchResponse.collectAsStateWithLifecycle()
@@ -773,13 +781,26 @@ fun DaleelRootApp(
                                     onNavigateToImport = if (isOwner) ({ navigateTo(AppRoute.ImportSpreadsheet) }) else null,
                                     onNavigate = { navigateTo(it, clearSearchQuery = false) },
                                     mode = SearchScreenMode.NAME,
-                                    initialCarrierFilter = pendingSearchCarrierFilter
+                                    initialCarrierFilter = pendingSearchCarrierFilter,
+                                    onReversePhoneLookup = { normalizedPhone ->
+                                        skipSearchClearForReverseLookup = true
+                                        pendingPhoneSearch = normalizedPhone
+                                        navigateTo(AppRoute.SearchByPhone, clearSearchQuery = false)
+                                    }
                                 )
                             }
 
                             composable<AppRoute.SearchByPhone> {
+                                val smsPhoneLinkAssociation by mainVm.smsPhoneLinkAssociation.collectAsStateWithLifecycle()
                                 DisposableEffect(Unit) {
                                     onDispose { mainVm.clearSearchState() }
+                                }
+                                LaunchedEffect(Unit) {
+                                    val pending = pendingPhoneSearch
+                                    if (!pending.isNullOrBlank()) {
+                                        pendingPhoneSearch = null
+                                        mainVm.onSearchQueryChanged(pending)
+                                    }
                                 }
                                 val searchQuery by mainVm.searchQuery.collectAsStateWithLifecycle()
                                 val searchResponse by mainVm.searchResponse.collectAsStateWithLifecycle()
@@ -795,7 +816,12 @@ fun DaleelRootApp(
                                     onNavigateToImport = if (isOwner) ({ navigateTo(AppRoute.ImportSpreadsheet) }) else null,
                                     onNavigate = { navigateTo(it, clearSearchQuery = false) },
                                     mode = SearchScreenMode.PHONE,
-                                    initialCarrierFilter = pendingSearchCarrierFilter
+                                    initialCarrierFilter = pendingSearchCarrierFilter,
+                                    smsPhoneLink = smsPhoneLinkAssociation,
+                                    onOpenSmsPhoneLink = { association, phone ->
+                                        smsVm.openLinkedSmsConversation(association, phone)
+                                        navigateTo(AppRoute.SmsAssociationSearch, clearSearchQuery = false)
+                                    }
                                 )
                             }
 

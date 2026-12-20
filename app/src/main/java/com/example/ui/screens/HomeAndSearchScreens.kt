@@ -2,6 +2,7 @@ package com.example.ui.screens
 import com.example.ui.components.rememberKeyboardDismissActions
 
 import androidx.compose.foundation.clickable
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -76,6 +77,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -99,12 +101,15 @@ import android.net.Uri
 import androidx.core.net.toUri
 import android.widget.Toast
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import dev.chrisbanes.haze.HazeState
 import com.example.caller.CallerPermissionsStatus
 import com.example.data.db.model.DatabaseStats
+import com.example.data.db.dao.SmsArchiveAssociation
 import com.example.domain.normalization.ArabicNormalizer
 import com.example.domain.normalization.PhoneNormalizer
 import com.example.domain.normalization.YemenOperatorDetector
@@ -872,7 +877,10 @@ fun SearchScreen(
     onNavigateToImport: (() -> Unit)?,
     onNavigate: (AppRoute) -> Unit,
     mode: SearchScreenMode,
-    initialCarrierFilter: SearchCarrierFilter = SearchCarrierFilter.ALL
+    initialCarrierFilter: SearchCarrierFilter = SearchCarrierFilter.ALL,
+    onReversePhoneLookup: (String) -> Unit = {},
+    smsPhoneLink: SmsArchiveAssociation? = null,
+    onOpenSmsPhoneLink: (SmsArchiveAssociation, String) -> Unit = { _, _ -> }
 ) {
     var groupedMode by rememberSaveable { mutableStateOf(true) }
     var showSearchOptions by rememberSaveable { mutableStateOf(false) }
@@ -1010,6 +1018,55 @@ fun SearchScreen(
                 if (query.isNotEmpty()) {
                     IconButton(onClick = { onQueryChange("") }, modifier = Modifier.testTag("search_clear_button")) {
                         Icon(Icons.Filled.Clear, contentDescription = "مسح البحث")
+                    }
+                }
+            }
+        }
+        AnimatedVisibility(
+            visible = mode == SearchScreenMode.PHONE && smsPhoneLink != null && query.isNotBlank(),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxWidth()
+                    .animateContentSize()
+                    .testTag("sms_phone_link_alert"),
+                shape = RoundedCornerShape(DaleelCorners.lg),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.74f),
+                border = androidx.compose.foundation.BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.tertiary.copy(alpha = 0.78f)
+                ),
+                shadowElevation = 2.dp
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.tertiaryContainer
+                    ) {
+                        Icon(
+                            Icons.Filled.Sms,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.padding(9.dp).size(21.dp)
+                        )
+                    }
+                    Text(
+                        "وُجد ارتباط لهذا الرقم في أرشيف الرسائل",
+                        modifier = Modifier.weight(1f).widthIn(min = 0.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        softWrap = true
+                    )
+                    androidx.compose.material3.TextButton(
+                        onClick = { smsPhoneLink?.let { onOpenSmsPhoneLink(it, query) } },
+                        modifier = Modifier.testTag("sms_phone_link_open")
+                    ) {
+                        Text("عرض المحادثة", fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -1312,7 +1369,8 @@ fun SearchScreen(
             dragHandle = { BottomSheetDefaults.DragHandle() }
         ) {
             Column(
-                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(action.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -1363,6 +1421,20 @@ fun SearchScreen(
                     Icon(Icons.Filled.ContentCopy, contentDescription = null)
                     Spacer(Modifier.width(10.dp))
                     Text("نسخ الرقم")
+                }
+                if (mode == SearchScreenMode.NAME) {
+                    OutlinedButton(
+                        onClick = {
+                            val normalized = PhoneNormalizer.normalize(action.phone)
+                            quickActionTarget = null
+                            if (normalized.isValid) onReversePhoneLookup(normalized.normalizedPhone)
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("search_quick_reverse_phone")
+                    ) {
+                        Icon(Icons.Filled.Search, contentDescription = null)
+                        Spacer(Modifier.width(10.dp))
+                        Text("البحث عن هذا الرقم")
+                    }
                 }
                 OutlinedButton(
                     onClick = {

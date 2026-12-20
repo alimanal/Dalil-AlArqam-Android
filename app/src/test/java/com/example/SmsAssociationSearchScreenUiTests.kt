@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import com.example.data.db.dao.SmsArchiveAssociation
+import com.example.data.db.entity.SmsMessageEntity
 import com.example.ui.screens.SmsAssociationSearchScreen
 import com.example.ui.theme.DaleelTheme
 import com.example.ui.viewmodel.SmsArchiveUiState
@@ -118,6 +119,55 @@ class SmsAssociationSearchScreenUiTests {
         composeRule.onNodeWithText("رسالة أخيرة").performClick()
         assertEquals(association, selected)
     }
+    @Test
+    fun selectedConversationHighlightsMessagesRelatedToTheLookupNumber() {
+        val association = SmsArchiveAssociation(
+            archiveId = 31L,
+            archiveName = "أرشيف المطابقة",
+            sourceFileId = 32L,
+            sourceFileName = "مطابقة.xlsx",
+            peerPhone = "+967700000001",
+            lastTimestamp = 1_700_000_000_000L,
+            messageCount = 1L,
+            lastMessageBody = "رقمي هو 00967771234567",
+            peerName = "جهة أخرى"
+        )
+        val message = SmsMessageEntity(
+            id = 33L,
+            archiveId = 31L,
+            sourceFileId = 32L,
+            sheetName = "Sheet1",
+            rowNumber = 1L,
+            senderRaw = "+967700000001",
+            receiverRaw = "+967700000002",
+            senderNormalized = "+967700000001",
+            receiverNormalized = "+967700000002",
+            body = "رقمي هو 00967771234567",
+            timestampMs = 1_700_000_000_000L,
+            importedAt = 1_700_000_000_000L
+        )
+        composeRule.setContent {
+            DaleelTheme {
+                SmsAssociationSearchScreen(
+                    state = SmsArchiveUiState(
+                        associationQuery = "+967771234567",
+                        normalizedLookupPhone = "+967771234567",
+                        selectedAssociation = association,
+                        messages = listOf(message)
+                    ),
+                    onSearch = {},
+                    onOpenConversation = {},
+                    onCloseConversation = {},
+                    onLoadMoreMessages = {},
+                    onBack = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("sms_association_relevant_message").assertIsDisplayed()
+        composeRule.onNodeWithText("مطابقة الرقم").assertIsDisplayed()
+    }
+
     @Test
     fun standardUserAssociationResultsDoNotExposeArchiveBrowsingMetadata() {
         val association = SmsArchiveAssociation(

@@ -1147,24 +1147,59 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun openAssociationConversation(association: SmsArchiveAssociation) {
+        openLinkedSmsConversation(association, _state.value.associationQuery)
+    }
+
+    /** Opens the matching archive/file conversation directly from a phone-search alert. */
+    fun openLinkedSmsConversation(association: SmsArchiveAssociation, rawLookupPhone: String) {
         if (!userAccounts.isAllowed(OwnerPermission.SEARCH_SMS_ASSOCIATIONS)) return
+        val normalized = PhoneNormalizer.normalize(rawLookupPhone, "YE")
+        if (!normalized.isValid || normalized.normalizedPhone.isBlank()) return
         associationJob?.cancel()
-        val lookup = _state.value.associationQuery
-        _state.update { it.copy(selectedAssociation = association, messages = emptyList(), isLoadingMoreMessages = true) }
+        val lookup = normalized.normalizedPhone
+        _state.update {
+            it.copy(
+                associationQuery = lookup,
+                associations = listOf(association),
+                selectedAssociation = association,
+                selectedPeerPhone = association.peerPhone,
+                selectedPeerNames = emptyList(),
+                messages = emptyList(),
+                normalizedLookupPhone = lookup,
+                isSearching = false,
+                isLoadingMoreMessages = true,
+                hasMoreMessages = false,
+                errorMessage = null,
+                infoMessage = null
+            )
+        }
         associationJob = viewModelScope.launch(Dispatchers.IO) {
             runCatching {
-                repository.getAssociationConversation(association.archiveId, association.sourceFileId,
-                    lookup, limit = 1000, offset = 0)
+                repository.getAssociationConversation(
+                    association.archiveId,
+                    association.sourceFileId,
+                    lookup,
+                    limit = MESSAGE_PAGE_SIZE,
+                    offset = 0
+                )
             }.onSuccess { messages ->
-                _state.update {
-                    it.copy(selectedAssociation = association, selectedPeerPhone = association.peerPhone,
-                        selectedPeerNames = emptyList(),
-                        normalizedLookupPhone = PhoneNormalizer.normalize(lookup, "YE").normalizedPhone,
-                        messages = messages, isLoadingMoreMessages = false,
-                        hasMoreMessages = messages.size >= MESSAGE_PAGE_SIZE, errorMessage = null)
+                _state.update { current ->
+                    if (current.selectedAssociation != association || current.associationQuery != lookup) current
+                    else current.copy(
+                        messages = messages,
+                        isLoadingMoreMessages = false,
+                        hasMoreMessages = messages.size >= MESSAGE_PAGE_SIZE,
+                        errorMessage = null
+                    )
                 }
             }.onFailure { error ->
-                _state.update { it.copy(isLoadingMoreMessages = false, errorMessage = error.message ?: "تعذر فتح المحادثة.") }
+                _state.update { current ->
+                    if (current.selectedAssociation != association) current
+                    else current.copy(
+                        isLoadingMoreMessages = false,
+                        errorMessage = error.message ?: "تعذر فتح المحادثة."
+                    )
+                }
             }
         }
     }
