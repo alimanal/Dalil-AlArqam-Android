@@ -19,7 +19,7 @@ data class SheetContentClassification(
 object SheetContentClassifier {
     private val smsExplicitHeaders = setOf("sends", "receives", "datesend", "datereceive", "messages")
     private val smsEdgeHeaders = setOf(
-        "msgid", "scno", "calling number", "called number", "submit time", "message data"
+        "index", "msgid", "scno", "calling number", "called number", "submit time", "message data"
     )
     private val callLogHeaders = setOf(
         "called no", "calling no", "duration sec kb", "cell id", "cell name",
@@ -121,7 +121,6 @@ object SheetContentClassifier {
         val smsGeneralMarkers = setOf("msgid", "scno", "message data")
             .intersect(allHeaderCells)
         val smsEdge = smsEdgeHeaders.intersect(edgeCells)
-        val indexWithMessageMarker = "index" in edgeCells && smsEdge.isNotEmpty()
         val callSignals = callLogHeaders.intersect(allHeaderCells)
         val fullFirstCallSignature = firstCallLogSignature.all { it in allHeaderCells }
         val fullSecondCallSignature = secondCallLogSignature.all { it in allHeaderCells }
@@ -139,7 +138,7 @@ object SheetContentClassifier {
         }
 
         if (smsPrimary.isNotEmpty() || smsGeneralMarkers.isNotEmpty() ||
-            smsEdge.isNotEmpty() || indexWithMessageMarker
+            smsEdge.isNotEmpty()
         ) {
             val evidence = buildList {
                 if (smsPrimary.isNotEmpty()) {
@@ -150,10 +149,9 @@ object SheetContentClassifier {
                     add("عُثر على مؤشرات سجل رسائل/شبكة حاسمة: " +
                         smsGeneralMarkers.sorted().joinToString("، ") + ".")
                 }
-                if (smsEdge.isNotEmpty() || indexWithMessageMarker) {
-                    val fields = smsEdge + if (indexWithMessageMarker) setOf("index") else emptySet()
+                if (smsEdge.isNotEmpty()) {
                     add("عُثر على مؤشرات سجل رسائل عند بداية/نهاية الجدول: " +
-                        fields.sorted().joinToString("، ") + ".")
+                        smsEdge.sorted().joinToString("، ") + ".")
                 }
             }
             return SheetContentClassification(SheetContentType.SMS, 100, evidence)
