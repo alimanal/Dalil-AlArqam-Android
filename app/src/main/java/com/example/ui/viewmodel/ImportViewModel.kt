@@ -933,7 +933,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     ImportWorker.KEY_FILE_NAME to fileName,
                     ImportWorker.KEY_URI_HASH to s.fileUriHash,
                     ImportWorker.KEY_CONTENT_HASH to s.contentHash,
-                    ImportWorker.KEY_SOURCE_TYPE to sourceType.name,
+                    ImportWorker.KEY_SOURCE_TYPE to ImportSourceType.BATCH.name,
                     ImportWorker.KEY_DEFAULT_REGION to region
                 )
                 val request = OneTimeWorkRequestBuilder<ImportWorker>()

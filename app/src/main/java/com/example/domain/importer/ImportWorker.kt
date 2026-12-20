@@ -77,9 +77,17 @@ class ImportWorker(
                 }
 
                 else -> {
-                    val manifest = decodeSpreadsheetBatchManifest(file.readText(Charsets.UTF_8))
-                    val manifestRoot = requireNotNull(file.parentFile) { "ملف بيان الاستيراد يجب أن يكون داخل مجلد مرحلي." }.canonicalFile
-                    val selectedSources = manifest.files.filter { it.included }.sortedBy { it.order }
+                    val manifestRoot = requireNotNull(file.parentFile) { "ملف الاستيراد يجب أن يكون داخل مجلد مرحلي." }.canonicalFile
+                    val manifestSources = if (sourceType == ImportSourceType.BATCH) {
+                        decodeSpreadsheetBatchManifest(file.readText(Charsets.UTF_8)).files
+                    } else {
+                        listOf(SerializableSpreadsheetSource(
+                            order = 1, fileName = fileName, sourceType = sourceType.name,
+                            filePath = file.absolutePath, ownerName = OwnerFolderNameResolver.cleanFileName(fileName),
+                            fileUriHash = uriHash, contentHash = inputData.getString(KEY_CONTENT_HASH).orEmpty()
+                        ))
+                    }
+                    val selectedSources = manifestSources.filter { it.included }.sortedBy { it.order }
                     require(selectedSources.isNotEmpty()) { "لم يتم تحديد أي ملف للاستيراد." }
                     val safeSources = selectedSources.map { source ->
                         val sourceFile = File(source.filePath).canonicalFile
