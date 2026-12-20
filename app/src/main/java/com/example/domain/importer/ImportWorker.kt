@@ -50,7 +50,7 @@ class ImportWorker(
 
         if (!file.isFile) {
             if (sourceType == ImportSourceType.SQLITE_DB) {
-                runCatching { app.container.importEngine.discardSqliteImportCheckpoint(id.toString()) }
+                runCatching { app.container.importEngine.discardSqliteImportCheckpoint(id.toString()) }.fold(onSuccess = {}, onFailure = {})
             }
             secretStore.delete(secretId)
             SqliteImportTaskJournal(applicationContext).delete(id.toString())
@@ -79,7 +79,7 @@ class ImportWorker(
                 else -> {
                     val sheets = if (sourceType == ImportSourceType.BATCH) {
                         val manifest = decodeSpreadsheetBatchManifest(file.readText(Charsets.UTF_8))
-                        val manifestRoot = file.parentFile.canonicalFile
+                        val manifestRoot = requireNotNull(file.parentFile) { "ملف بيان الاستيراد يجب أن يكون داخل مجلد مرحلي." }.canonicalFile
                         val orderedSources = manifest.files.sortedBy { it.order }
                         require(orderedSources.isNotEmpty()) { "بيان مجموعة الاستيراد فارغ." }
                         val stagedSources = orderedSources.map { source ->
@@ -219,13 +219,13 @@ class ImportWorker(
         } finally {
             if (cleanupResources) {
                 if (sourceType == ImportSourceType.SQLITE_DB) {
-                    runCatching { app.container.importEngine.discardSqliteImportCheckpoint(id.toString()) }
+                    runCatching { app.container.importEngine.discardSqliteImportCheckpoint(id.toString()) }.fold(onSuccess = {}, onFailure = {})
                     runCatching {
                         SqliteSourceFileStore(
                             applicationContext.contentResolver,
                             applicationContext.filesDir
                         ).delete(file)
-                    }
+                    }.fold(onSuccess = {}, onFailure = {})
                 } else {
                     file.delete()
                     additionalCleanupFiles.forEach { source -> source.delete() }
