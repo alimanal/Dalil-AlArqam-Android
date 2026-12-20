@@ -196,7 +196,7 @@ fun ImportSpreadsheetScreen(
             }
         }
 
-        if (state.stagedSources.isNotEmpty() && !state.isImporting) {
+        if ((state.stagedSources.isNotEmpty() || state.excludedFilesCount > 0) && !state.isImporting) {
             item {
                 Card(Modifier.fillMaxWidth().testTag("folder_import_discovery_summary"),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {

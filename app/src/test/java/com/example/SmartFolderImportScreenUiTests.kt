@@ -31,4 +31,23 @@ class SmartFolderImportScreenUiTests {
         composeRule.onNodeWithTag("folder_owner_1").assertIsDisplayed()
         composeRule.onNodeWithText("ملفات الدليل: 1 — المستبعدة تلقائياً: 2").assertIsDisplayed()
     }
+
+    @Test fun showsCurrentOwnerInBackgroundProgressMessage() {
+        composeRule.setContent {
+            MaterialTheme {
+                ImportSpreadsheetScreen(
+                    state = SpreadsheetImportUiState(
+                        isImporting = true,
+                        infoMessage = "جاري استيراد: محمد صالح الحداد — Contacts.xlsx",
+                        importProgressDone = 0,
+                        importProgressTotal = 1
+                    ),
+                    onFilesPicked = {}, onFolderPicked = {}, onUpdateMapping = {},
+                    onGeneratePreview = {}, onCommitImportWithPin = {},
+                    onApplyReimportWithPin = { _, _, _ -> }, onCancelImport = {}, onReset = {}
+                )
+            }
+        }
+        composeRule.onNodeWithText("جاري استيراد: محمد صالح الحداد — Contacts.xlsx").assertIsDisplayed()
+    }
 }

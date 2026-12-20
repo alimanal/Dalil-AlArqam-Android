@@ -692,10 +692,12 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             if (combinedSheets.isEmpty()) {
                 stagingDirectory.deleteRecursively()
                 _sheetState.value = SpreadsheetImportUiState(
+                    excludedFilesCount = skippedFiles.size,
+                    infoMessage = "اكتُشف 0 ملف دليل هاتف، واستُبعد تلقائياً ${skippedFiles.size} ملف رسائل أو ملف غير مطابق.",
                     errorMessage = if (skippedFiles.isEmpty()) {
                         "لم يتم العثور على صفوف أو أوراق عمل صالحة داخل الملفات المحددة."
                     } else {
-                        "لم يمكن تحليل الملفات المحددة. الصيغ المدعومة: XLSX و XLS و CSV و VCF."
+                        "لم يُعثر على ملفات دليل هاتف صالحة بعد استبعاد الملفات غير المطابقة."
                     }
                 )
                 return
@@ -713,7 +715,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             val contentHash = ImportEngine.sha256(logicalHashes.sorted().joinToString("|"))
             val legacyHash = ImportEngine.sha256(rawHashes.sorted().joinToString("|"))
             val uriHash = ImportEngine.sha256(discoveredFiles.map { it.uri.toString() }.sorted().joinToString("|"))
-            val sourceType = if (successfulFileNames.size == 1 && uris.size == 1) {
+            val sourceType = if (successfulFileNames.size == 1 && discoveredFiles.size == 1) {
                 usedTypes.first()
             } else {
                 ImportSourceType.BATCH
