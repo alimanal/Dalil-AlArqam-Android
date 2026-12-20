@@ -194,8 +194,8 @@ object SmsColumnDetector {
             usesDirectEndpoints -> SmsColumnMapping(
                 senderColumn = sender,
                 receiverColumn = receiver,
-                bodyColumn = body!!,
-                dateColumn = date!!,
+                bodyColumn = body,
+                dateColumn = date,
                 timeColumn = time,
                 directionColumn = direction,
                 receivedTimestampColumn = receivedCandidates.firstOrNull(),
@@ -203,8 +203,8 @@ object SmsColumnDetector {
                 ownerPhoneRequired = ownerRequired
             )
             usesPeerAndDirection -> SmsColumnMapping(
-                bodyColumn = body!!,
-                dateColumn = date!!,
+                bodyColumn = body,
+                dateColumn = date,
                 timeColumn = time,
                 peerPhoneColumn = peerPhone,
                 directionColumn = direction,
