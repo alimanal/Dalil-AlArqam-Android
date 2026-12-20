@@ -284,27 +284,25 @@ fun ImportSpreadsheetScreen(
                     }
                 }
             }
-            val confirmedContacts = state.mappings.any { mapping ->
-                mapping.include && state.sheetClassifications.firstOrNull {
-                    it.sheetName == mapping.sheetOrTableName
-                }?.type in setOf(SheetContentType.CONTACTS, SheetContentType.UNCERTAIN)
-            }
-            if (confirmedContacts && !state.hasMoreFolderFiles && state.stagedSources.any { it.included }) {
-                item {
-                    Button(
-                        onClick = onCommitImportWithPin,
-                        enabled = !state.isLoading,
-                        modifier = Modifier.fillMaxWidth().testTag("direct_folder_import_button")
-                    ) {
-                        Icon(Icons.Filled.Lock, contentDescription = null)
-                        Spacer(Modifier.size(6.dp))
-                        Text("تنفيذ الاستيراد مباشرة")
+        }
+
+        val rejectedSheets = state.sheetClassifications.filter {
+            it.type == SheetContentType.SMS || it.type == SheetContentType.CALL_LOG
+        }
+        if (rejectedSheets.isNotEmpty()) {
+            item {
+                Card(Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("الأوراق المستبعدة تلقائياً", fontWeight = FontWeight.Bold)
+                        rejectedSheets.forEach { decision ->
+                            Text(decision.sheetName, fontWeight = FontWeight.Medium)
+                            Text(
+                                decision.evidence.joinToString(" "),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
                     }
-                    Text(
-                        "سيُطلب رمز المالك قبل الحفظ، وستُعاد مراجعة بصمة كل ملف وتصنيفه داخل مهمة الاستيراد.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
             }
         }
@@ -443,16 +441,42 @@ fun ImportSpreadsheetScreen(
                 }
             }
 
-            item {
-                Button(
-                    onClick = onGeneratePreview,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("preview_spreadsheet_button")
+            if (state.isFolderImport) {
+                val confirmedContacts = state.mappings.any { mapping ->
+                    mapping.include && state.sheetClassifications.firstOrNull {
+                        it.sheetName == mapping.sheetOrTableName
+                    }?.type in setOf(SheetContentType.CONTACTS, SheetContentType.UNCERTAIN)
+                }
+                if (confirmedContacts && !state.hasMoreFolderFiles &&
+                    state.stagedSources.any { it.included }
                 ) {
-                    Icon(Icons.Filled.Preview, contentDescription = null)
-                    Spacer(Modifier.size(6.dp))
-                    Text("معاينة قبل الاستيراد")
+                    item {
+                        Button(
+                            onClick = onCommitImportWithPin,
+                            enabled = !state.isLoading,
+                            modifier = Modifier.fillMaxWidth().testTag("direct_folder_import_button")
+                        ) {
+                            Icon(Icons.Filled.Lock, contentDescription = null)
+                            Spacer(Modifier.size(6.dp))
+                            Text("تنفيذ الاستيراد مباشرة")
+                        }
+                        Text(
+                            "سيُطلب رمز المالك قبل الحفظ، وستُعاد مراجعة بصمة كل ملف وتصنيفه داخل مهمة الاستيراد.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            } else {
+                item {
+                    Button(
+                        onClick = onGeneratePreview,
+                        modifier = Modifier.fillMaxWidth().testTag("preview_spreadsheet_button")
+                    ) {
+                        Icon(Icons.Filled.Preview, contentDescription = null)
+                        Spacer(Modifier.size(6.dp))
+                        Text("معاينة قبل الاستيراد")
+                    }
                 }
             }
         }
