@@ -47,6 +47,18 @@ class SmsArchiveRepository(
     }
 
     suspend fun getArchive(archiveId: Long): SmsArchiveEntity? = smsDao.getArchive(archiveId)
+    /** Finds an existing handset archive regardless of its current collection. */
+    suspend fun findExistingArchiveForOwner(ownerName: String?, ownerPhone: String?): SmsArchiveEntity? {
+        val suppliedPhone = ownerPhone?.trim().orEmpty()
+        if (suppliedPhone.isNotBlank()) {
+            val normalized = PhoneNormalizer.normalize(suppliedPhone, "YE")
+            require(normalized.isValid) { "رقم الهاتف المستخرج غير صالح." }
+            smsDao.findArchiveByOwnerPhone(normalized.normalizedPhone)?.let { return it }
+        }
+        val cleanName = ownerName?.trim()?.takeIf(String::isNotBlank) ?: return null
+        return smsDao.findArchiveByOwnerName(cleanName)
+    }
+
 
     /**
      * Reuses an archive by verified phone, or by exact owner name when no phone is

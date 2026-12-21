@@ -92,6 +92,12 @@ interface SmsArchiveDao {
     @Query("SELECT * FROM sms_archives WHERE id = :archiveId LIMIT 1")
     suspend fun getArchive(archiveId: Long): SmsArchiveEntity?
 
+    @Query("SELECT * FROM sms_archives WHERE ownerPhone = :ownerPhone ORDER BY updatedAt DESC, id DESC LIMIT 1")
+    suspend fun findArchiveByOwnerPhone(ownerPhone: String): SmsArchiveEntity?
+
+    @Query("SELECT * FROM sms_archives WHERE ownerPhone IS NULL AND ownerName = :ownerName ORDER BY updatedAt DESC, id DESC LIMIT 1")
+    suspend fun findArchiveByOwnerName(ownerName: String): SmsArchiveEntity?
+
     @Query("SELECT * FROM sms_archives WHERE folderUri = :folderUri LIMIT 1")
     suspend fun findArchiveByFolderUri(folderUri: String): SmsArchiveEntity?
 
