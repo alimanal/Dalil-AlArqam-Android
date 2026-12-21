@@ -92,7 +92,7 @@ interface SmsArchiveDao {
     @Query("SELECT * FROM sms_archives WHERE id = :archiveId LIMIT 1")
     suspend fun getArchive(archiveId: Long): SmsArchiveEntity?
 
-    @Query("SELECT * FROM sms_archives WHERE ownerPhone = :ownerPhone ORDER BY updatedAt DESC, id DESC LIMIT 1")
+    @Query("SELECT * FROM sms_archives WHERE ownerPhone = :ownerPhone OR instr('|' || ownerPhoneAliases || '|', '|' || :ownerPhone || '|') > 0 ORDER BY updatedAt DESC, id DESC LIMIT 1")
     suspend fun findArchiveByOwnerPhone(ownerPhone: String): SmsArchiveEntity?
 
     @Query("SELECT * FROM sms_archives WHERE ownerName = :ownerName ORDER BY updatedAt DESC, id DESC LIMIT 1")
@@ -101,13 +101,13 @@ interface SmsArchiveDao {
     @Query("SELECT * FROM sms_archives WHERE folderUri = :folderUri LIMIT 1")
     suspend fun findArchiveByFolderUri(folderUri: String): SmsArchiveEntity?
 
-    @Query("SELECT * FROM sms_archives WHERE collectionId = :collectionId AND ownerPhone = :ownerPhone ORDER BY updatedAt DESC, id DESC LIMIT 1")
+    @Query("SELECT * FROM sms_archives WHERE collectionId = :collectionId AND (ownerPhone = :ownerPhone OR instr('|' || ownerPhoneAliases || '|', '|' || :ownerPhone || '|') > 0) ORDER BY updatedAt DESC, id DESC LIMIT 1")
     suspend fun findArchiveByCollectionIdAndOwnerPhone(collectionId: String, ownerPhone: String): SmsArchiveEntity?
 
     @Query("SELECT * FROM sms_archives WHERE collectionId = :collectionId AND ownerPhone IS NULL AND ownerName = :ownerName ORDER BY updatedAt DESC, id DESC LIMIT 1")
     suspend fun findArchiveByCollectionIdAndOwnerName(collectionId: String, ownerName: String): SmsArchiveEntity?
 
-    @Query("SELECT * FROM sms_archives WHERE collectionName = :collectionName AND ownerPhone = :ownerPhone ORDER BY updatedAt DESC, id DESC LIMIT 1")
+    @Query("SELECT * FROM sms_archives WHERE collectionName = :collectionName AND (ownerPhone = :ownerPhone OR instr('|' || ownerPhoneAliases || '|', '|' || :ownerPhone || '|') > 0) ORDER BY updatedAt DESC, id DESC LIMIT 1")
     suspend fun findArchiveByCollectionAndOwnerPhone(collectionName: String, ownerPhone: String): SmsArchiveEntity?
 
     @Query("SELECT * FROM sms_archives WHERE collectionName = :collectionName AND ownerPhone IS NULL AND ownerName = :ownerName ORDER BY updatedAt DESC, id DESC LIMIT 1")
@@ -136,6 +136,9 @@ interface SmsArchiveDao {
 
     @Query("UPDATE sms_archives SET ownerName = :ownerName, ownerPhone = :ownerPhone, updatedAt = :updatedAt WHERE id = :archiveId")
     suspend fun updateArchiveOwnerIdentity(archiveId: Long, ownerName: String?, ownerPhone: String?, updatedAt: Long)
+
+    @Query("UPDATE sms_archives SET ownerPhoneAliases = :aliases, updatedAt = :updatedAt WHERE id = :archiveId")
+    suspend fun updateArchiveOwnerPhoneAliases(archiveId: Long, aliases: String, updatedAt: Long)
 
     @Query("UPDATE sms_archives SET collectionName = :collectionName, collectionId = :collectionId, updatedAt = :updatedAt WHERE id = :archiveId")
     suspend fun updateArchiveCollection(archiveId: Long, collectionName: String?, collectionId: String?, updatedAt: Long)
