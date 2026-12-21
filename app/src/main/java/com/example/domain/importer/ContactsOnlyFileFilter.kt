@@ -3,7 +3,7 @@ package com.example.domain.importer
 /** Compatibility facade; all content decisions are delegated to the sheet classifier. */
 object ContactsOnlyFileFilter {
     fun isSmsLikeFile(fileName: String, sheets: List<ParsedSheetTable> = emptyList()): Boolean =
-        SheetContentClassifier.isSmsFileName(fileName) || sheets.any { sheet ->
+        SheetContentClassifier.isExcludedContactImportFileName(fileName) || sheets.any { sheet ->
             SheetContentClassifier.classify(sheet, fileName).type in
                 setOf(SheetContentType.SMS, SheetContentType.CALL_LOG)
         }

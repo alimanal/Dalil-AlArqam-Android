@@ -812,7 +812,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                             // ZIP archives are intentionally ignored, not extracted or parsed.
                             continue
                         }
-                        if (SheetContentClassifier.isSmsFileName(name)) {
+                        if (SheetContentClassifier.isExcludedContactImportFileName(name)) {
                             skippedUnsupportedCount++
                             continue
                         }
@@ -944,7 +944,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 coroutineContext.ensureActive()
                 val order = nextOrder + index
                 val fileName = discovered.fileName
-                if (SheetContentClassifier.isSmsFileName(fileName)) {
+                if (SheetContentClassifier.isExcludedContactImportFileName(fileName)) {
                     skippedFiles += fileName
                     return@forEachIndexed
                 }
