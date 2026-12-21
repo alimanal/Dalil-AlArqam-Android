@@ -28,6 +28,7 @@ import com.example.domain.importer.SheetContentClassifier
 import com.example.domain.importer.SheetContentType
 import com.example.domain.importer.FolderSelectionKind
 import com.example.domain.importer.OwnerFolderNameResolver
+import com.example.domain.importer.OwnerFolderNameResolver
 import com.example.domain.sms.SmsArchiveImportTask
 import com.example.domain.sms.SmsArchiveFilenameParser
 import com.example.domain.sms.SmsArchiveImportTaskJournal
@@ -137,6 +138,7 @@ data class SmsArchiveImportPreview(
     val sheets: List<SmsSheetMappingDraft>,
     val ownerName: String? = null,
     val ownerPhone: String? = null,
+    val ownerPhones: List<String> = listOfNotNull(ownerPhone),
     val fallbackDisplayName: String = "",
     /** Non-null for a batch that routes each workbook to its own handset archive. */
     val collectionName: String? = null,
@@ -772,6 +774,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 sheets = drafts,
                 ownerName = ownerSuggestion.ownerName ?: archive?.ownerName,
                 ownerPhone = ownerSuggestion.ownerPhone ?: archive?.ownerPhone,
+                ownerPhones = ownerSuggestion.ownerPhones,
                 fallbackDisplayName = SmsArchiveFilenameParser.fallbackDisplayName(name),
                 collectionName = collectionName?.takeIf(String::isNotBlank),
                 collectionId = collectionId?.takeIf(String::isNotBlank)
