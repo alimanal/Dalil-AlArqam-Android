@@ -729,7 +729,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         autoImportQueue = stagedPreviews.size > 1,
                         isInspectingFile = false,
                         infoMessage = buildString {
-                            append(if (stagedPreviews.size == 1) "تم تحليل الملف واكتشاف الأعمدة. راجع التعيين قبل الاستيراد."
+                            if (stagedPreviews.isEmpty()) append("لم يتم العثور على ملفات SMS مؤكدة. تم تجاهل ملفات جهات الاتصال وسجلات المكالمات وملفات ZIP.")
+                            else append(if (stagedPreviews.size == 1) "تم تحليل الملف واكتشاف الأعمدة. راجع التعيين قبل الاستيراد."
                                 else "تم تحليل ${stagedPreviews.size} ملفات. راجع التعيين؛ ستُعالج الملفات بالتتابع مع عزل هوية كل ملف. ")
                             val unknownIdentity = stagedPreviews.count { it.ownerName.isNullOrBlank() && it.ownerPhone.isNullOrBlank() }
                             val nameOnly = stagedPreviews.count { !it.ownerName.isNullOrBlank() && it.ownerPhone.isNullOrBlank() }
@@ -955,8 +956,12 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         val included = preview.sheets.filter { it.include }
         val ownerNormalized = PhoneNormalizer.normalize(preview.ownerPhone.orEmpty(), "YE")
         val existingOwnerNormalized = if (collectionName == null) PhoneNormalizer.normalize(current.archiveOwnerPhone, "YE") else null
+        val previewVerifiedPhones = preview.ownerPhones.mapNotNull { raw ->
+            PhoneNormalizer.normalize(raw, "YE").takeIf { it.isValid }?.normalizedPhone
+        }.toSet()
         if (existingOwnerNormalized?.isValid == true && ownerNormalized.isValid &&
-            existingOwnerNormalized.normalizedPhone != ownerNormalized.normalizedPhone
+            existingOwnerNormalized.normalizedPhone != ownerNormalized.normalizedPhone &&
+            existingOwnerNormalized.normalizedPhone !in previewVerifiedPhones
         ) {
             _state.update { it.copy(isImporting = false, importStage = null,
                 autoImportQueue = it.autoImportQueue && !clearArchiveScreenWhenIdle,

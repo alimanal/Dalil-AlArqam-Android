@@ -92,13 +92,20 @@ class SmsArchiveRepository(
         val cleanName = ownerName?.trim()?.takeIf(String::isNotBlank)
 
         val cleanFallbackName = fallbackDisplayName.trim().ifBlank { "تفريغ رسائل SMS" }
-        val existing = when {
-            cleanPhone != null && !collectionId.isNullOrBlank() -> smsDao.findArchiveByCollectionIdAndOwnerPhone(collectionId, cleanPhone)
-            cleanName != null && !collectionId.isNullOrBlank() -> smsDao.findArchiveByCollectionIdAndOwnerName(collectionId, cleanName)
-            cleanPhone != null -> smsDao.findArchiveByCollectionAndOwnerPhone(cleanCollection, cleanPhone)
-            cleanName != null -> smsDao.findArchiveByCollectionAndOwnerName(cleanCollection, cleanName)
-            // An automatic filename is not a handset identity; never merge unknown phones by title.
-            else -> null
+        val candidatePhones = (listOfNotNull(cleanPhone) + ownerPhoneAliases)
+            .mapNotNull { raw -> PhoneNormalizer.normalize(raw, "YE").takeIf { it.isValid }?.normalizedPhone }
+            .distinct()
+        val existingByPhone = candidatePhones.firstNotNullOfOrNull { phone ->
+            when {
+                !collectionId.isNullOrBlank() -> smsDao.findArchiveByCollectionIdAndOwnerPhone(collectionId, phone)
+                else -> smsDao.findArchiveByCollectionAndOwnerPhone(cleanCollection, phone)
+            }
+        }
+        val existing = existingByPhone ?: cleanName?.let { name ->
+            when {
+                !collectionId.isNullOrBlank() -> smsDao.findArchiveByCollectionIdAndOwnerName(collectionId, name)
+                else -> smsDao.findArchiveByCollectionAndOwnerName(cleanCollection, name)
+            }
         }
         if (existing != null) {
             val aliases = encodeOwnerPhoneAliases(existing.ownerPhone, listOf(existing.ownerPhoneAliases) + ownerPhoneAliases)

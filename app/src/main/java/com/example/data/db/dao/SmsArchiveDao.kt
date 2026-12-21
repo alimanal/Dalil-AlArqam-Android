@@ -95,6 +95,9 @@ interface SmsArchiveDao {
     @Query("SELECT * FROM sms_archives WHERE ownerPhone = :ownerPhone OR instr('|' || ownerPhoneAliases || '|', '|' || :ownerPhone || '|') > 0 ORDER BY updatedAt DESC, id DESC LIMIT 1")
     suspend fun findArchiveByOwnerPhone(ownerPhone: String): SmsArchiveEntity?
 
+    @Query("SELECT * FROM sms_archives WHERE ownerName = :ownerName AND (ownerPhone IS NULL OR TRIM(ownerPhone) = '') ORDER BY updatedAt DESC, id DESC LIMIT 1")
+    suspend fun findArchiveByNameOnly(ownerName: String): SmsArchiveEntity?
+
     @Query("SELECT * FROM sms_archives WHERE ownerName = :ownerName ORDER BY updatedAt DESC, id DESC LIMIT 1")
     suspend fun findArchiveByOwnerName(ownerName: String): SmsArchiveEntity?
 
