@@ -25,7 +25,7 @@ class SmsArchiveRepository(
 
     fun observeFiles(archiveId: Long) = smsDao.observeFiles(archiveId)
 
-    suspend fun createArchive(name: String, folderUri: String? = null, collectionName: String? = null): Long {
+    suspend fun createArchive(name: String, folderUri: String? = null, collectionName: String? = null, collectionId: String? = null, ownerName: String? = null, ownerPhone: String? = null): Long {
         val cleanName = name.trim()
         require(cleanName.isNotEmpty()) { "اسم الأرشيف مطلوب." }
         if (!folderUri.isNullOrBlank()) {
@@ -37,6 +37,9 @@ class SmsArchiveRepository(
                 name = cleanName,
                 folderUri = folderUri,
                 collectionName = collectionName?.trim()?.takeIf(String::isNotBlank),
+                collectionId = collectionId?.trim()?.takeIf(String::isNotBlank),
+                ownerName = ownerName?.trim()?.takeIf(String::isNotBlank),
+                ownerPhone = ownerPhone?.trim()?.takeIf(String::isNotBlank),
                 createdAt = now,
                 updatedAt = now
             )
@@ -54,7 +57,8 @@ class SmsArchiveRepository(
         collectionName: String,
         ownerName: String?,
         ownerPhone: String?,
-        fallbackDisplayName: String
+        fallbackDisplayName: String,
+        collectionId: String? = null
     ): Long {
         val cleanCollection = collectionName.trim()
         require(cleanCollection.isNotEmpty()) { "اسم مسار الأرشفة مطلوب." }
@@ -69,6 +73,8 @@ class SmsArchiveRepository(
 
         val cleanFallbackName = fallbackDisplayName.trim().ifBlank { "تفريغ رسائل SMS" }
         val existing = when {
+            cleanPhone != null && !collectionId.isNullOrBlank() -> smsDao.findArchiveByCollectionIdAndOwnerPhone(collectionId, cleanPhone)
+            cleanName != null && !collectionId.isNullOrBlank() -> smsDao.findArchiveByCollectionIdAndOwnerName(collectionId, cleanName)
             cleanPhone != null -> smsDao.findArchiveByCollectionAndOwnerPhone(cleanCollection, cleanPhone)
             cleanName != null -> smsDao.findArchiveByCollectionAndOwnerName(cleanCollection, cleanName)
             // An automatic filename is not a handset identity; never merge unknown phones by title.
@@ -99,7 +105,8 @@ class SmsArchiveRepository(
                 ownerPhone = cleanPhone,
                 createdAt = now,
                 updatedAt = now,
-                collectionName = cleanCollection
+                collectionName = cleanCollection,
+                collectionId = collectionId?.trim()?.takeIf(String::isNotBlank)
             )
         )
     }
