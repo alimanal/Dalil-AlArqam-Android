@@ -78,12 +78,14 @@ data class SmsSheetMappingDraft(
     val peerNameColumn: Int? = null,
     val receivedTimestampColumn: Int? = null,
     val sentTimestampColumn: Int? = null,
+    val messageIdColumn: Int? = null,
+    val serviceCenterColumn: Int? = null,
     val requiresOwnerPhone: Boolean = false
 ) {
     val isComplete: Boolean
         get() = bodyColumn != null && dateColumn != null &&
             ((senderColumn != null && receiverColumn != null) || (peerPhoneColumn != null && directionColumn != null)) &&
-            listOfNotNull(senderColumn, receiverColumn, peerPhoneColumn, directionColumn, peerNameColumn, bodyColumn, dateColumn, timeColumn).distinct().size ==
+            listOfNotNull(senderColumn, receiverColumn, peerPhoneColumn, directionColumn, peerNameColumn, bodyColumn, dateColumn, timeColumn, messageIdColumn, serviceCenterColumn).distinct().size ==
             listOfNotNull(senderColumn, receiverColumn, peerPhoneColumn, directionColumn, peerNameColumn, bodyColumn, dateColumn, timeColumn).size
 
     fun toSerializable(ownerPhone: String?, ownerName: String?): SmsSheetImportMapping? {
@@ -103,6 +105,8 @@ data class SmsSheetMappingDraft(
             hasHeaderRow = hasHeaderRow,
             receivedTimestampColumn = receivedTimestampColumn,
             sentTimestampColumn = sentTimestampColumn,
+            messageIdColumn = messageIdColumn,
+            serviceCenterColumn = serviceCenterColumn,
             ownerPhoneRequired = requiresOwnerPhone,
             headerRowNumber = headerRowNumber
         )
@@ -761,6 +765,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         peerNameColumn = auto?.peerNameColumn,
                         receivedTimestampColumn = auto?.receivedTimestampColumn,
                         sentTimestampColumn = auto?.sentTimestampColumn,
+                        messageIdColumn = auto?.messageIdCandidates?.firstOrNull(),
+                        serviceCenterColumn = auto?.serviceCenterCandidates?.firstOrNull(),
                         requiresOwnerPhone = detected.requiresOwnerPhone
                     )
                 }

@@ -25,7 +25,9 @@ data class SmsSheetImportMapping(
     val headerRowNumber: Long = 1L,
     val receivedTimestampColumn: Int? = null,
     val sentTimestampColumn: Int? = null,
-    val ownerPhoneRequired: Boolean = false
+    val ownerPhoneRequired: Boolean = false,
+    val messageIdColumn: Int? = null,
+    val serviceCenterColumn: Int? = null
 ) {
     fun toDomain(): SmsColumnMapping = SmsColumnMapping(
         senderColumn = senderColumn,
@@ -40,7 +42,9 @@ data class SmsSheetImportMapping(
         ownerName = ownerName,
         receivedTimestampColumn = receivedTimestampColumn,
         sentTimestampColumn = sentTimestampColumn,
-        ownerPhoneRequired = ownerPhoneRequired
+        ownerPhoneRequired = ownerPhoneRequired,
+        messageIdColumn = messageIdColumn,
+        serviceCenterColumn = serviceCenterColumn
     )
 }
 

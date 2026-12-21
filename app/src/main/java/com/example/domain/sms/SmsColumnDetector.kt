@@ -20,7 +20,9 @@ data class SmsColumnDetection(
     val headerRowNumber: Long? = null,
     val receivedTimestampCandidates: List<Int> = emptyList(),
     val sentTimestampCandidates: List<Int> = emptyList(),
-    val requiresOwnerPhone: Boolean = false
+    val requiresOwnerPhone: Boolean = false,
+    val messageIdCandidates: List<Int> = emptyList(),
+    val serviceCenterCandidates: List<Int> = emptyList()
 )
 
 /**
@@ -62,6 +64,8 @@ object SmsColumnDetector {
         "اسم الطرف", "اسم جهة الاتصال", "جهة الاتصال", "جهات الاتصال",
         "contact name", "contact", "contacts", "peer name", "name", "الاسم"
     )
+    private val messageIdHeaders = listOf("msg id", "msgid", "message id", "معرف الرسالة", "رقم الرسالة")
+    private val serviceCenterHeaders = listOf("scno", "sc no", "service centre number", "service center number", "smsc", "رقم مركز الرسائل")
     private val timeHeaders = listOf("وقت فقط", "وقت الرسالة", "الساعة", "time", "sent time")
 
     fun detect(sampleRows: List<SmsRawSpreadsheetRow>): SmsColumnDetection {
@@ -106,6 +110,8 @@ object SmsColumnDetector {
         ).distinct().filter { column -> directionCoverage(dataRows, column) > 0.0 }
         val peerPhoneCandidates = rankedHeaderCandidates(headers, peerPhoneHeaders)
         val peerNameCandidates = rankedHeaderCandidates(headers, peerNameHeaders)
+        val messageIdCandidates = rankedHeaderCandidates(headers, messageIdHeaders)
+        val serviceCenterCandidates = rankedHeaderCandidates(headers, serviceCenterHeaders)
 
         val phoneColumnsByContent = (0 until maxColumns).mapNotNull { column ->
             val values = dataRows.mapNotNull { row ->
@@ -200,7 +206,9 @@ object SmsColumnDetector {
                 directionColumn = direction,
                 receivedTimestampColumn = receivedCandidates.firstOrNull(),
                 sentTimestampColumn = sentCandidates.firstOrNull(),
-                ownerPhoneRequired = ownerRequired
+                ownerPhoneRequired = ownerRequired,
+                messageIdColumn = messageIdCandidates.firstOrNull(),
+                serviceCenterColumn = serviceCenterCandidates.firstOrNull()
             )
             usesPeerAndDirection -> SmsColumnMapping(
                 bodyColumn = body,
@@ -231,7 +239,9 @@ object SmsColumnDetector {
             headerRowNumber = headerRow?.rowNumber,
             receivedTimestampCandidates = receivedCandidates,
             sentTimestampCandidates = sentCandidates,
-            requiresOwnerPhone = ownerRequired
+            requiresOwnerPhone = ownerRequired,
+            messageIdCandidates = messageIdCandidates,
+            serviceCenterCandidates = serviceCenterCandidates
         )
     }
 
