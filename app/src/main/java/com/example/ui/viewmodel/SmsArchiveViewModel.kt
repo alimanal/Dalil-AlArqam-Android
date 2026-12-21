@@ -521,9 +521,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         _state.update { it.copy(pendingMatchingArchiveId = null, pendingMatchingArchiveName = null) }
     }
 
-    fun importPendingFolderAsNewCollection() {
+    fun importPendingFolderAsNewCollection(collectionName: String) {
         val pending = pendingFolderImport?.takeIf { it.isCollection } ?: return
-        openPendingCollectionFolder(pending, pending.collectionName.orEmpty(), pending.collectionId.orEmpty())
+        openPendingCollectionFolder(pending, collectionName.trim().ifBlank { pending.collectionName.orEmpty() }, pending.collectionId.orEmpty())
     }
 
     fun attachPendingFolderToExistingCollection(collectionName: String, collectionId: String) {

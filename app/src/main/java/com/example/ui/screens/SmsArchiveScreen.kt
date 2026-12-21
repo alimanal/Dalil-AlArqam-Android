@@ -86,7 +86,7 @@ fun SmsArchiveScreen(
     onAttachToExistingOwnerArchive: () -> Unit = {},
     onCreateSeparateOwnerArchive: () -> Unit = {},
     onDismissOwnerArchiveChoice: () -> Unit = {},
-    onImportPendingFolderAsNewCollection: () -> Unit = {},
+    onImportPendingFolderAsNewCollection: (String) -> Unit = {},
     onAttachPendingFolderToExistingCollection: (String, String) -> Unit = { _, _ -> },
     onDismissPendingCollectionFolderChoice: () -> Unit = {},
     onMoveArchiveToCollection: (Long, String, String) -> Unit = { _, _, _ -> },
@@ -591,7 +591,7 @@ fun SmsArchiveScreen(
             confirmButton = {
                 TextButton(onClick = {
                     // Name-based manual collection IDs are stable across sessions.
-                    onImportPendingFolderAsNewCollection()
+                    onImportPendingFolderAsNewCollection(manageNewCollectionName.ifBlank { state.pendingCollectionFolderName.orEmpty() })
                 }) { Text("اعتماد المسار المحدد") }
             },
             dismissButton = { TextButton(onClick = onDismissPendingCollectionFolderChoice) { Text("إلغاء") } }
