@@ -499,8 +499,8 @@ abstract class DaleelDatabase : RoomDatabase() {
 
         private val MIGRATION_24_25 = object : Migration(24, 25) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE sms_archives ADD COLUMN ownerPhoneAliases TEXT NOT NULL DEFAULT '")
-                db.execSQL("UPDATE sms_archives SET ownerPhoneAliases = '|' || ownerPhone || '|' WHERE ownerPhone IS NOT NULL AND TRIM(ownerPhone) != '')
+                db.execSQL("ALTER TABLE sms_archives ADD COLUMN ownerPhoneAliases TEXT NOT NULL DEFAULT ''")
+                db.execSQL("UPDATE sms_archives SET ownerPhoneAliases = '|' || ownerPhone || '|' WHERE ownerPhone IS NOT NULL AND TRIM(ownerPhone) != ''")
             }
         }
 

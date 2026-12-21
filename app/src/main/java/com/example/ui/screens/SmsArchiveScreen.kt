@@ -345,11 +345,11 @@ fun SmsArchiveScreen(
                                         archive, isOwner,
                                         { onSelectArchive(archive.id) },
                                         { onDeleteArchive(archive.id) },
-                                        { manageArchiveId = archive.id; manageNewCollectionName = "" },
                                         {
                                             renameArchiveId = archive.id
                                             renameArchiveName = archive.name
-                                        }
+                                        },
+                                        { manageArchiveId = archive.id; manageNewCollectionName = "" }
                                     )
                                 }
                             }
@@ -453,7 +453,8 @@ fun SmsArchiveScreen(
                                         {
                                             renameArchiveId = archive.id
                                             renameArchiveName = archive.name
-                                        }
+                                        },
+                                        { manageArchiveId = archive.id; manageNewCollectionName = "" }
                                     )
                                 }
                             }
@@ -535,7 +536,7 @@ fun SmsArchiveScreen(
                             "${state.queuedPreviews.size + 1} ملفاً مكتشفاً • اختر أي ملف لتعديل هويته وأعمدته قبل الاستيراد."
                         )
                     }
-                    itemsIndexed(state.queuedPreviews, key = { _, item -> item.contentHash }) { index, item ->
+                    itemsIndexed(state.queuedPreviews, key = { index, item -> "${item.contentHash}_${item.fileName}_$index" }) { index, item ->
                         Card(
                             Modifier.fillMaxWidth().clickable { onSelectQueuedPreview(index) },
                             shape = MaterialTheme.shapes.large,
