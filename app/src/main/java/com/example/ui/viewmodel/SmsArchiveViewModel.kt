@@ -138,6 +138,7 @@ data class SmsArchiveUiState(
     val selectedArchiveId: Long? = null,
     val selectedArchiveName: String? = null,
     val selectedCollectionName: String? = null,
+    val selectedCollectionId: String? = null,
     val selectedArchiveCollectionName: String? = null,
     val archiveOwnerName: String = "",
     val archiveOwnerPhone: String = "",
@@ -307,7 +308,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     /** Opens an existing named collection; later imports are attached to this same path. */
-    fun selectCollection(collectionName: String) {
+    fun selectCollection(collectionName: String, collectionId: String? = null) {
         val cleanName = collectionName.trim()
         if (cleanName.isBlank()) return
         val currentState = _state.value
@@ -323,6 +324,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 selectedArchiveName = null,
                 selectedArchiveCollectionName = cleanName,
                 selectedCollectionName = cleanName,
+                selectedCollectionId = collectionId,
                 archiveOwnerName = "",
                 archiveOwnerPhone = "",
                 preview = null,
@@ -554,7 +556,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
 
     /** Stages several exports that will be archived separately under one named collection. */
     fun inspectCollectionImports(uris: List<Uri>, collectionName: String, collectionId: String? = null) =
-        inspectImportsInternal(uris, archiveIdOverride = null, collectionName = collectionName.trim(), collectionId = collectionId)
+        inspectImportsInternal(uris, archiveIdOverride = null, collectionName = collectionName.trim(), collectionId = collectionId ?: ("manual:" + collectionName.trim().lowercase()))
 
     private fun inspectImportsInternal(uris: List<Uri>, archiveIdOverride: Long?, collectionName: String?, collectionId: String? = null, folderSegmentsByUri: Map<String, List<String>> = emptyMap()) {
         if (_state.value.isImporting || _state.value.isInspectingFile) {
@@ -578,6 +580,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 it.copy(
                     isInspectingFile = true,
                     selectedCollectionName = collectionName ?: it.selectedCollectionName,
+                    selectedCollectionId = collectionId ?: it.selectedCollectionId,
                     errorMessage = null,
                     infoMessage = null,
                     preview = null,
