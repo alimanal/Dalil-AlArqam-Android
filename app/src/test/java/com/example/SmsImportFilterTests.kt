@@ -187,4 +187,36 @@ class SmsImportFilterTests {
         assertTrue(result.explanation.contains("السعودية"))
     }
 
+    @Test fun excludesSabafonMissedCallNoticeEvenWhenSenderIsNumeric() {
+        val result = SmsImportFilter.classify(
+            SmsImportFilter.Message(
+                sender = "+967712598216",
+                receiver = "777123456",
+                body = "لديك (1) مكالمة فائتة من +967712598216 في 03/11 01:32 PM"
+            )
+        )
+        assertEquals(SmsImportFilter.Decision.EXCLUDE, result.decision)
+        assertEquals(SmsImportFilter.Reason.MISSED_CALL_NOTIFICATION, result.reason)
+    }
+
+    @Test fun excludesYemenMobileMissedCallNoticeWithArabicDigits() {
+        val result = SmsImportFilter.classify(
+            SmsImportFilter.Message(
+                sender = "779849372",
+                receiver = "777123456",
+                body = "لديك مكالمة مفقودة من ٧٧٩٨٤٩٣٧٢ في ٢٠٢٢.٠٤.٠٣ الساعة ٢٠:٠٣:١٥"
+            )
+        )
+        assertEquals(SmsImportFilter.Decision.EXCLUDE, result.decision)
+        assertEquals(SmsImportFilter.Reason.MISSED_CALL_NOTIFICATION, result.reason)
+    }
+
+    @Test fun missedCallNotificationRuleCanBeDisabled() {
+        val result = SmsImportFilter.classify(
+            SmsImportFilter.Message("779849372", "777123456", "لديك مكالمة مفقودة من 779849372"),
+            SmsImportFilter.Settings(excludeMissedCallNotifications = false)
+        )
+        assertEquals(SmsImportFilter.Decision.KEEP, result.decision)
+    }
+
 }
