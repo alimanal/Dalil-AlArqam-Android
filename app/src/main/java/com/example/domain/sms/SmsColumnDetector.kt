@@ -32,24 +32,24 @@ data class SmsColumnDetection(
 object SmsColumnDetector {
     private val senderHeaders = listOf(
         "المرسل", "رقم المرسل", "اسم المرسل", "رقم المتصل", "من",
-        "sender", "sender phone", "sender number", "from", "from number",
+        "sender", "sender phone", "sender number", "from", "from number", "sends", "calling number",
         "originator", "originating address"
     )
     private val receiverHeaders = listOf(
         "المستقبل", "المستلم", "رقم المستقبل", "رقم المستلم", "الى", "إلى",
-        "to", "to number", "receiver", "receiver phone", "recipient", "recipient phone", "destination"
+        "to", "to number", "receiver", "receiver phone", "recipient", "recipient phone", "destination", "receives", "called number"
     )
     private val bodyHeaders = listOf(
         "المضمون", "نص الرسالة", "محتوى الرسالة", "محتوى نص الرسالة", "الرسالة", "نص",
-        "message body", "message text", "sms text", "message content", "message", "body", "content", "text"
+        "message body", "message text", "sms text", "message content", "message data", "messages", "message", "body", "content", "text"
     )
     private val dateHeaders = listOf(
         "الختم الزمني", "التاريخ والوقت", "تاريخ ووقت الرسالة", "تاريخ الرسالة", "تاريخ",
         "التاريخ", "وقت الرسالة", "message date", "received date", "sent date",
-        "date time", "date/time", "timestamp", "datetime", "date", "sent at"
+        "date time", "date/time", "timestamp", "datetime", "submit time", "date", "sent at"
     )
-    private val receivedTimestampHeaders = listOf("وقت الاستلام", "تاريخ الاستلام", "received at", "received date", "received time", "received timestamp")
-    private val sentTimestampHeaders = listOf("وقت الارسال", "وقت الإرسال", "تاريخ الإرسال", "sent date", "sent time", "sent timestamp", "sent at")
+    private val receivedTimestampHeaders = listOf("وقت الاستلام", "تاريخ الاستلام", "received at", "received date", "received time", "received timestamp", "datereceive")
+    private val sentTimestampHeaders = listOf("وقت الارسال", "وقت الإرسال", "تاريخ الإرسال", "sent date", "sent time", "sent timestamp", "sent at", "datesend")
     private val peerPhoneHeaders = listOf(
         "phone", "رقم الهاتف", "الهاتف", "phone number", "phone no",
         "peer phone", "contact phone", "contact number", "رقم جهة الاتصال", "رقم الطرف الآخر"
@@ -263,6 +263,8 @@ object SmsColumnDetector {
         }
         return hasBody && hasDate && ((hasSender && hasReceiver) || (hasPeerPhone && hasDirection))
     }
+
+    fun isRepeatedHeaderRow(cells: List<String>): Boolean = isSmsHeaderRow(cells)
 
     private fun rankedHeaderCandidates(headers: List<String>, keywords: List<String>): List<Int> =
         headers.mapIndexedNotNull { index, value ->

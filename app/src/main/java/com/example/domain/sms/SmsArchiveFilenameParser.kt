@@ -3,7 +3,7 @@ package com.example.domain.sms
 import com.example.domain.normalization.PhoneNormalizer
 
 /** Optional owner identity inferred from a consistently named source workbook. */
-data class SmsArchiveOwnerSuggestion(val ownerName: String?, val ownerPhone: String?)
+data class SmsArchiveOwnerSuggestion(val ownerName: String?, val ownerPhone: String?, val ownerPhones: List<String> = listOfNotNull(ownerPhone))
 
 object SmsArchiveFilenameParser {
     private val phoneCandidate = Regex(
@@ -12,7 +12,7 @@ object SmsArchiveFilenameParser {
 
     fun parse(fileName: String): SmsArchiveOwnerSuggestion {
         val stem = fileName.substringAfterLast('/').substringAfterLast('\\')
-            .replace(Regex("\\.(xlsx|xlsm|xls|csv)$", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\.(xlsx|xlsm|xls|csv|tsv)$", RegexOption.IGNORE_CASE), "")
             .trim()
         if (stem.isBlank()) {
             return SmsArchiveOwnerSuggestion(null, null)
@@ -34,6 +34,15 @@ object SmsArchiveFilenameParser {
             .trim()
             .takeIf { candidate -> !isAutomaticName && candidate.any(Char::isLetter) }
         return SmsArchiveOwnerSuggestion(name, phone)
+    }
+
+    fun mergeFolderIdentity(fileName: String, folder: com.example.domain.importer.OwnerFolderIdentity): SmsArchiveOwnerSuggestion {
+        val fromFile = parse(fileName)
+        return SmsArchiveOwnerSuggestion(
+            ownerName = folder.ownerName ?: fromFile.ownerName,
+            ownerPhone = fromFile.ownerPhone ?: folder.normalizedPhoneNumbers.firstOrNull(),
+            ownerPhones = (listOfNotNull(fromFile.ownerPhone) + folder.normalizedPhoneNumbers).distinct()
+        )
     }
 
     fun fallbackDisplayName(fileName: String): String {

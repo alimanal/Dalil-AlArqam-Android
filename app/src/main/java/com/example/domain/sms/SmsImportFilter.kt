@@ -2,6 +2,7 @@ package com.example.domain.sms
 
 import java.util.Locale
 import com.example.domain.normalization.PhoneNormalizer
+import com.example.domain.normalization.ArabicNormalizer
 
 /**
  * Conservative import-time SMS archive filter.
@@ -25,6 +26,7 @@ object SmsImportFilter {
         INTERNATIONAL_PERSONAL_ENDPOINT,
         CLEAR_ADVERTISEMENT,
         POSSIBLE_ADVERTISEMENT,
+        MISSED_CALL_NOTIFICATION,
         PERSONAL_OR_UNCLASSIFIED
     }
 
@@ -42,7 +44,8 @@ object SmsImportFilter {
         /** Set false to retain carrier-originated messages in the archive. */
         val excludeKnownCarriers: Boolean = true,
         /** Set false to retain messages classified as clear advertisements. */
-        val excludeAdvertisements: Boolean = true
+        val excludeAdvertisements: Boolean = true,
+        val excludeMissedCallNotifications: Boolean = true
     )
 
     data class Result(
@@ -126,6 +129,10 @@ object SmsImportFilter {
             return Result(Decision.KEEP, Reason.PERSONAL_OR_UNCLASSIFIED, "رسالة تحقق أو رمز أمان؛ تم الاحتفاظ بها.")
         }
 
+        if (settings.excludeMissedCallNotifications && isMissedCallNotification(normalizedBody)) {
+            return Result(Decision.EXCLUDE, Reason.MISSED_CALL_NOTIFICATION, "إشعار آلي بمكالمة فائتة أو مفقودة.")
+        }
+
         val strongSignals = promotionalSignals.count { it.containsMatchIn(normalizedBody) }
         val hasWeakSignal = weakPromotionalSignals.any { it.containsMatchIn(normalizedBody) }
         val hasClearServiceNotice = clearServiceNoticePatterns.any { it.containsMatchIn(normalizedBody) }
@@ -192,6 +199,10 @@ object SmsImportFilter {
             return Result(Decision.KEEP, Reason.PERSONAL_OR_UNCLASSIFIED, "رسالة تحقق أو رمز أمان؛ تم الاحتفاظ بها.")
         }
 
+        if (settings.excludeMissedCallNotifications && isMissedCallNotification(body)) {
+            return Result(Decision.EXCLUDE, Reason.MISSED_CALL_NOTIFICATION, "إشعار آلي بمكالمة فائتة أو مفقودة.")
+        }
+
         val strongSignals = promotionalSignals.count { it.containsMatchIn(body) }
         val hasWeakSignal = weakPromotionalSignals.any { it.containsMatchIn(body) }
         val hasClearServiceNotice = clearServiceNoticePatterns.any { it.containsMatchIn(body) }
@@ -215,6 +226,17 @@ object SmsImportFilter {
             Result(Decision.KEEP, Reason.PERSONAL_OR_UNCLASSIFIED, "لا توجد مؤشرات كافية للاستبعاد؛ تم الاحتفاظ بالرسالة.")
         }
     }
+
+    internal fun isMissedCallNotification(body: String): Boolean {
+        val normalized = normalizeBody(ArabicNormalizer.normalizeDigitsToAscii(ArabicNormalizer.normalize(body)))
+        return MISSED_CALL_PATTERNS.any { it.containsMatchIn(normalized) }
+    }
+
+    private val MISSED_CALL_PATTERNS = listOf(
+        Regex("""لديك\s*(?:\d+\s*)?مكالم(?:ة|ات)\s*(?:فائتة|فائته|مفقودة|مفقوده)"""),
+        Regex("""(?:مكالمة|مكالمات)\s*(?:فائتة|فائته|مفقودة|مفقوده)\s*من\s*[+0-9]"""),
+        Regex("""(?:missed|miss)\s*call(?:s)?\s*(?:from)?\s*[+0-9]""")
+    )
 
     private fun isKnownCarrierSender(sender: String): Boolean =
         carrierSenderAliases.any { alias ->
