@@ -15,6 +15,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.automirrored.filled.Message
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sms
@@ -84,12 +85,19 @@ fun SmsArchiveScreen(
     onSelectCollection: (String, String?) -> Unit = {},
     onAttachToExistingOwnerArchive: () -> Unit = {},
     onCreateSeparateOwnerArchive: () -> Unit = {},
-    onDismissOwnerArchiveChoice: () -> Unit = {}
+    onDismissOwnerArchiveChoice: () -> Unit = {},
+    onImportPendingFolderAsNewCollection: () -> Unit = {},
+    onAttachPendingFolderToExistingCollection: (String, String) -> Unit = { _, _ -> },
+    onDismissPendingCollectionFolderChoice: () -> Unit = {},
+    onMoveArchiveToCollection: (Long, String, String) -> Unit = { _, _, _ -> },
+    onDetachArchiveFromCollection: (Long) -> Unit = {}
 ) {
     var showCreateCollectionDialog by remember { mutableStateOf(false) }
     var collectionName by remember { mutableStateOf("") }
     var renameArchiveId by remember { mutableStateOf<Long?>(null) }
     var renameArchiveName by remember { mutableStateOf("") }
+    var manageArchiveId by remember { mutableStateOf<Long?>(null) }
+    var manageNewCollectionName by remember { mutableStateOf("") }
     var showMessageDateRangePicker by remember { mutableStateOf(false) }
     var showArchiveDateRangePicker by remember { mutableStateOf(false) }
     var archiveStartDateMillis by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -336,6 +344,7 @@ fun SmsArchiveScreen(
                                         archive, isOwner,
                                         { onSelectArchive(archive.id) },
                                         { onDeleteArchive(archive.id) },
+                                        { manageArchiveId = archive.id; manageNewCollectionName = "" },
                                         {
                                             renameArchiveId = archive.id
                                             renameArchiveName = archive.name
@@ -552,6 +561,77 @@ fun SmsArchiveScreen(
         }
     }
 
+    if (state.pendingCollectionFolderName != null) {
+        val existingCollections = state.archives.filter { !it.collectionName.isNullOrBlank() }
+            .groupBy { it.collectionId?.takeIf(String::isNotBlank) ?: ("legacy:" + it.collectionName!!.trim()) }
+            .map { (id, archives) -> id to archives.first().collectionName.orEmpty().trim() }
+            .distinctBy { it.first }
+        AlertDialog(
+            onDismissRequest = onDismissPendingCollectionFolderChoice,
+            title = { Text("اختيار مسار مجلد التفريغات") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("المجلد المحدد: «" + state.pendingCollectionFolderName.orEmpty() + "»")
+                    Text("يمكنك اعتماد اسمه كمسار جديد، أو ضمه إلى مسار جماعي موجود.")
+                    OutlinedTextField(
+                        value = manageNewCollectionName.ifBlank { state.pendingCollectionFolderName.orEmpty() },
+                        onValueChange = { manageNewCollectionName = it },
+                        singleLine = true, label = { Text("اسم المسار") }, modifier = Modifier.fillMaxWidth()
+                    )
+                    if (existingCollections.isNotEmpty()) {
+                        Text("إلحاق بمسار موجود", style = MaterialTheme.typography.titleSmall)
+                        existingCollections.forEach { (id, name) ->
+                            TextButton(onClick = {
+                                onAttachPendingFolderToExistingCollection(name, id)
+                            }, modifier = Modifier.fillMaxWidth()) { Text(name) }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    // Name-based manual collection IDs are stable across sessions.
+                    onImportPendingFolderAsNewCollection()
+                }) { Text("اعتماد المسار المحدد") }
+            },
+            dismissButton = { TextButton(onClick = onDismissPendingCollectionFolderChoice) { Text("إلغاء") } }
+        )
+    }
+
+    manageArchiveId?.let { archiveId ->
+        val existingCollections = state.archives.filter { !it.collectionName.isNullOrBlank() }
+            .groupBy { it.collectionId?.takeIf(String::isNotBlank) ?: ("legacy:" + it.collectionName!!.trim()) }
+            .map { (id, archives) -> id to archives.first().collectionName.orEmpty().trim() }
+            .distinctBy { it.first }
+        AlertDialog(
+            onDismissRequest = { manageArchiveId = null },
+            title = { Text("تنظيم ارتباط الأرشيف") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("يمكنك نقل هذا الأرشيف إلى مسار جماعي آخر، أو فصله ليصبح مستقلاً.")
+                    OutlinedTextField(value = manageNewCollectionName, onValueChange = { manageNewCollectionName = it },
+                        singleLine = true, label = { Text("اسم مسار جديد") }, modifier = Modifier.fillMaxWidth())
+                    existingCollections.forEach { (id, name) ->
+                        TextButton(onClick = { onMoveArchiveToCollection(archiveId, name, id); manageArchiveId = null },
+                            modifier = Modifier.fillMaxWidth()) { Text("نقل إلى: " + name) }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val name = manageNewCollectionName.trim()
+                    if (name.isNotBlank()) onMoveArchiveToCollection(archiveId, name, "manual:" + name.lowercase())
+                    manageArchiveId = null
+                }) { Text("إنشاء مسار ونقل الأرشيف") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { onDetachArchiveFromCollection(archiveId); manageArchiveId = null }) { Text("فصل المسار") }
+                    TextButton(onClick = { manageArchiveId = null }) { Text("إغلاق") }
+                }
+            }
+        )
+    }
     if (state.pendingMatchingArchiveId != null) {
         AlertDialog(
             onDismissRequest = onDismissOwnerArchiveChoice,
@@ -683,7 +763,7 @@ private fun EmptyArchiveCard(title: String, subtitle: String) {
 }
 
 @Composable
-private fun ArchiveCard(archive: SmsArchiveOverview, isOwner: Boolean, onOpen: () -> Unit, onDelete: () -> Unit, onRename: () -> Unit) {
+private fun ArchiveCard(archive: SmsArchiveOverview, isOwner: Boolean, onOpen: () -> Unit, onDelete: () -> Unit, onRename: () -> Unit, onManage: () -> Unit) {
     Card(
         Modifier.fillMaxWidth().clickable(onClick = onOpen),
         shape = MaterialTheme.shapes.extraLarge,
@@ -701,6 +781,7 @@ private fun ArchiveCard(archive: SmsArchiveOverview, isOwner: Boolean, onOpen: (
                 Text(archive.fileCount.toString() + " ملف • " + archive.messageCount + " رسالة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (isOwner) {
+                IconButton(onClick = onManage) { Icon(Icons.Filled.MoreVert, "نقل الأرشيف أو فصله عن المسار") }
                 IconButton(onClick = onRename) { Icon(Icons.Filled.Edit, "إعادة تسمية") }
                 IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, "حذف", tint = MaterialTheme.colorScheme.error) }
             }
