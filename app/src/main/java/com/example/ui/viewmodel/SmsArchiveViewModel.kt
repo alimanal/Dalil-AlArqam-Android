@@ -24,6 +24,8 @@ import com.example.data.db.dao.SmsMessageSearchHit
 import com.example.data.db.entity.SmsArchiveFileEntity
 import com.example.data.db.entity.SmsMessageEntity
 import com.example.domain.normalization.PhoneNormalizer
+import com.example.domain.importer.SheetContentClassifier
+import com.example.domain.importer.SheetContentType
 import com.example.domain.sms.SmsArchiveImportTask
 import com.example.domain.sms.SmsArchiveFilenameParser
 import com.example.domain.sms.SmsArchiveImportTaskJournal
@@ -138,6 +140,7 @@ data class SmsArchiveUiState(
     val files: List<SmsArchiveFileEntity> = emptyList(),
     val excludeKnownCarriers: Boolean = true,
     val excludeAdvertisements: Boolean = true,
+    val excludeMissedCallNotifications: Boolean = true,
     val allowedSendersText: String = "",
     val allowedPhrasesText: String = "",
     val preview: SmsArchiveImportPreview? = null,
@@ -211,6 +214,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             it.copy(
                 excludeKnownCarriers = filterPrefs.getBoolean(KEY_EXCLUDE_CARRIERS, true),
                 excludeAdvertisements = filterPrefs.getBoolean(KEY_EXCLUDE_ADVERTISEMENTS, true),
+                excludeMissedCallNotifications = filterPrefs.getBoolean(KEY_EXCLUDE_MISSED_CALL_NOTICES, true),
                 allowedSendersText = filterPrefs.getString(KEY_ALLOWED_SENDERS, "").orEmpty(),
                 allowedPhrasesText = filterPrefs.getString(KEY_ALLOWED_PHRASES, "").orEmpty()
             )
@@ -425,7 +429,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     val mime = cursor.getString(mimeIndex).orEmpty()
                     if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
                         if (visited.size + pending.size < 5000) pending.addLast(id)
-                    } else if (name.endsWith(".xlsx", ignoreCase = true)) {
+                    } else if (SmsStreamingReaderFactory.isSupportedExtension(name)) {
                         result += DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
                     }
                 }
@@ -565,7 +569,10 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 val result = ArrayList<SmsSheetMappingDraft>()
                 for (sheet in reader.sheets()) {
                     val sample = reader.readSampleRows(sheet, 40)
+                    val classification = SheetContentClassifier.classifySmsSheet(sample.map { it.cells }, name)
+                    if (classification.type != SheetContentType.SMS) continue
                     val detected = SmsColumnDetector.detect(sample)
+                    if (!detected.hasHeaderRow || detected.mapping == null) continue
                     val auto = detected.mapping
                     result += SmsSheetMappingDraft(
                         sheetName = sheet.name,
@@ -589,7 +596,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 result
             }
-            require(drafts.isNotEmpty()) { "لم يتم العثور على أوراق بيانات في الملف: $name" }
+            require(drafts.isNotEmpty()) { "لم يُعثر على أي ورقة SMS مؤكدة داخل الملف: $name. تم تجاهل أوراق جهات الاتصال وسجلات المكالمات." }
             return SmsArchiveImportPreview(
                 fileName = name,
                 stagedFilePath = staged.absolutePath,
@@ -673,6 +680,12 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         _state.update { it.copy(excludeAdvertisements = value) }
         app.getSharedPreferences(FILTER_PREFS, android.content.Context.MODE_PRIVATE)
             .edit { putBoolean(KEY_EXCLUDE_ADVERTISEMENTS, value) }
+    }
+
+    fun setExcludeMissedCallNotifications(value: Boolean) {
+        _state.update { it.copy(excludeMissedCallNotifications = value) }
+        app.getSharedPreferences(FILTER_PREFS, android.content.Context.MODE_PRIVATE)
+            .edit { putBoolean(KEY_EXCLUDE_MISSED_CALL_NOTICES, value) }
     }
 
     fun setAllowedSendersText(value: String) {
@@ -820,6 +833,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     mappingsJson = Json.encodeToString(mappings),
                     excludeKnownCarriers = current.excludeKnownCarriers,
                     excludeAdvertisements = current.excludeAdvertisements,
+                    excludeMissedCallNotifications = current.excludeMissedCallNotifications,
                     allowedSenders = splitFilterList(current.allowedSendersText),
                     allowedPhrases = splitFilterList(current.allowedPhrasesText)
                 )
@@ -1437,6 +1451,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         private const val FILTER_PREFS = "sms_archive_filter_preferences"
         private const val KEY_EXCLUDE_CARRIERS = "exclude_carrier_messages"
         private const val KEY_EXCLUDE_ADVERTISEMENTS = "exclude_advertisements"
+        private const val KEY_EXCLUDE_MISSED_CALL_NOTICES = "exclude_missed_call_notifications"
         private const val KEY_ALLOWED_SENDERS = "allowed_sender_ids"
         private const val KEY_ALLOWED_PHRASES = "allowed_message_phrases"
     }
