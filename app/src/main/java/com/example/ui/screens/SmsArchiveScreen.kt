@@ -80,8 +80,8 @@ fun SmsArchiveScreen(
     onLoadMoreMessageSearchMessages: () -> Unit = {},
     onCloseMessageSearchConversation: () -> Unit = {},
     onFilterMessageSearchConversationByDateRange: (Long?, Long?) -> Unit = { _, _ -> },
-    onPickCollectionFiles: (String) -> Unit = {},
-    onSelectCollection: (String) -> Unit = {}
+    onPickCollectionFiles: (String, String?) -> Unit = {},
+    onSelectCollection: (String, String?) -> Unit = {}
 ) {
     var showCreateCollectionDialog by remember { mutableStateOf(false) }
     var collectionName by remember { mutableStateOf("") }
@@ -293,7 +293,7 @@ fun SmsArchiveScreen(
                     if (isOwner) {
                         item(key = "sms_archive_collection_add_dump") {
                             OutlinedButton(
-                                onClick = { onPickCollectionFiles(state.selectedCollectionName) },
+                                onClick = { onPickCollectionFiles(state.selectedCollectionName, state.selectedCollectionId) },
                                 enabled = !state.isImporting && !state.isInspectingFile,
                                 modifier = Modifier.fillMaxWidth().testTag("sms_archive_add_dump_to_collection")
                             ) {
@@ -304,7 +304,7 @@ fun SmsArchiveScreen(
                         }
                     }
                     val groupArchives = archivesInDateRange.filter {
-                        it.collectionName?.trim() == state.selectedCollectionName.trim()
+                        if (!state.selectedCollectionId.isNullOrBlank()) it.collectionId == state.selectedCollectionId else it.collectionName?.trim() == state.selectedCollectionName.trim()
                     }
                     item(key = "sms_archive_collection_handsets_header") {
                         SectionHeading(
@@ -375,9 +375,9 @@ fun SmsArchiveScreen(
                     item { SectionHeading("مسارات وأرشيفات SMS", "افتح المسار لإضافة تفريغات أخرى إلى المجموعة نفسها.") }
                     val namedGroups = archivesInDateRange
                         .filter { !it.collectionName.isNullOrBlank() }
-                        .groupBy { it.collectionName!!.trim() }
-                        .toList()
-                        .sortedByDescending { (_, group) -> group.maxOfOrNull { it.updatedAt } ?: 0L }
+                        .groupBy { it.collectionId?.takeIf(String::isNotBlank) ?: ("legacy:" + it.collectionName!!.trim()) }
+                        .map { (collectionId, group) -> Triple(collectionId, group.first().collectionName.orEmpty().trim(), group) }
+                        .sortedByDescending { (_, _, group) -> group.maxOfOrNull { it.updatedAt } ?: 0L }
                     if (namedGroups.isEmpty() && archivesInDateRange.isEmpty()) {
                         item {
                             EmptyArchiveCard(
@@ -386,7 +386,7 @@ fun SmsArchiveScreen(
                             )
                         }
                     }
-                    itemsIndexed(namedGroups, key = { _, pair -> "sms_collection_${pair.first}" }) { index, (groupName, groupArchives) ->
+                    itemsIndexed(namedGroups, key = { _, group -> "sms_collection_${group.first}" }) { index, (groupId, groupName, groupArchives) ->
                         Row(
                             Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -397,7 +397,7 @@ fun SmsArchiveScreen(
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onSelectCollection(groupName) }
+                                .clickable { onSelectCollection(groupName, groupId) }
                                 .testTag("sms_archive_collection_${groupName}"),
                             shape = RoundedCornerShape(16.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
@@ -585,7 +585,7 @@ fun SmsArchiveScreen(
 )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TextButton(onClick = { showCreateCollectionDialog = false; collectionName = "" }, modifier = Modifier.weight(1f)) { Text("إلغاء") }
-                    Button(enabled = collectionName.isNotBlank(), onClick = { onPickCollectionFiles(collectionName.trim()); collectionName = ""; showCreateCollectionDialog = false }, modifier = Modifier.weight(1f)) { Text("اختيار ملفات متعددة") }
+                    Button(enabled = collectionName.isNotBlank(), onClick = { onPickCollectionFiles(collectionName.trim(), "manual:" + collectionName.trim().lowercase()); collectionName = ""; showCreateCollectionDialog = false }, modifier = Modifier.weight(1f)) { Text("اختيار ملفات متعددة") }
                 }
             }
         }
