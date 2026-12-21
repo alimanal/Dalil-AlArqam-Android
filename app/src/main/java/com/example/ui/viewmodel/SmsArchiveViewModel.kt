@@ -276,6 +276,30 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun moveArchiveToCollection(archiveId: Long, collectionName: String, collectionId: String) {
+        if (!userAccounts.isAllowed(OwnerPermission.IMPORT_DATA)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repository.updateArchiveCollection(archiveId, collectionName, collectionId) }
+                .onSuccess { _state.update { it.copy(infoMessage = "تم ربط الأرشيف بالمسار «" + collectionName + "». ") } }
+                .onFailure { error -> _state.update { it.copy(errorMessage = error.message ?: "تعذر نقل الأرشيف إلى المسار.") } }
+        }
+    }
+
+    fun detachArchiveFromCollection(archiveId: Long) {
+        if (!userAccounts.isAllowed(OwnerPermission.IMPORT_DATA)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repository.updateArchiveCollection(archiveId, null, null) }
+                .onSuccess {
+                    _state.update { state ->
+                        if (state.selectedArchiveId == archiveId) state.copy(
+                            selectedArchiveCollectionName = null, selectedCollectionName = null, selectedCollectionId = null,
+                            infoMessage = "تم فصل الأرشيف عن المسار الجماعي."
+                        ) else state.copy(infoMessage = "تم فصل الأرشيف عن المسار الجماعي.")
+                    }
+                }
+                .onFailure { error -> _state.update { it.copy(errorMessage = error.message ?: "تعذر فصل الأرشيف عن المسار.") } }
+        }
+    }
     fun renameArchive(archiveId: Long, name: String) {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { repository.renameArchive(archiveId, name) }
@@ -301,6 +325,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     selectedArchiveName = archive.name,
                     selectedArchiveCollectionName = archive.collectionName,
                     selectedCollectionName = archive.collectionName,
+                    selectedCollectionId = archive.collectionId,
                     archiveOwnerName = archive.ownerName.orEmpty(),
                     archiveOwnerPhone = archive.ownerPhone.orEmpty(),
                     preview = null,
