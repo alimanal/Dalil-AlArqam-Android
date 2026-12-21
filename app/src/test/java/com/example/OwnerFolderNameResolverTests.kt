@@ -1,6 +1,8 @@
 package com.example
 
 import com.example.domain.importer.OwnerFolderNameResolver
+import com.example.domain.importer.FolderSelectionKind
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -54,4 +56,39 @@ class OwnerFolderNameResolverTests {
             )
         )
     }
+    @Test fun extractsThreeOwnerPhonesFromFolderName() {
+        val identity = OwnerFolderNameResolver.parseIdentity(
+            "يحيى محمد قاسم اليمني 771234567 - 712345678 - 777123456"
+        )
+        assertEquals("يحيى محمد قاسم اليمني", identity.ownerName)
+        assertEquals(3, identity.normalizedPhoneNumbers.size)
+        assertTrue(identity.normalizedPhoneNumbers.contains("+967771234567"))
+        assertTrue(identity.normalizedPhoneNumbers.contains("+967712345678"))
+        assertTrue(identity.normalizedPhoneNumbers.contains("+967777123456"))
+    }
+
+    @Test fun monthAndYearFoldersAreCollections() {
+        assertEquals(FolderSelectionKind.COLLECTION,
+            OwnerFolderNameResolver.analyzeSelection("تفريغات شهر 5", listOf("محمد حسن 734567890")).kind)
+        assertEquals(FolderSelectionKind.COLLECTION,
+            OwnerFolderNameResolver.analyzeSelection("تفريغات 2020", listOf("أحمد علي 771234567")).kind)
+    }
+
+    @Test fun directPersonFolderIsNotACollection() {
+        val result = OwnerFolderNameResolver.analyzeSelection(
+            "محمد حسن علي صالح اليمني 734567890", listOf("2020", "2021")
+        )
+        assertEquals(FolderSelectionKind.PERSONAL_ARCHIVE, result.kind)
+        assertEquals("محمد حسن علي صالح اليمني", result.owner.ownerName)
+        assertEquals("+967734567890", result.owner.primaryPhone)
+    }
+
+    @Test fun folderWithDifferentOwnerChildrenIsACollection() {
+        assertEquals(FolderSelectionKind.COLLECTION,
+            OwnerFolderNameResolver.analyzeSelection(
+                "ملف الأعمال",
+                listOf("محمد حسن 734567890", "يحيى قاسم 771234567")
+            ).kind)
+    }
+
 }
