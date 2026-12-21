@@ -106,7 +106,7 @@ object OwnerFolderNameResolver {
         if (ascii.matches(Regex("\\d{1,2}[-_/]\\d{1,2}[-_/]20\\d{2}"))) return true
         if (ascii.matches(Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"))) return true
         val prefix = ascii.replace(Regex("^(تفريغات|تفريغ|السنوات|سنوات|سنه|عام)"), "")
-        if (prefix.matches(year)) return true
+        if (prefix.matches(year) || prefix.matches(Regex("شهر(0?[1-9]|1[0-2])"))) return true
         return normalizedMonths.any { month ->
             ascii.startsWith(month) && ascii.removePrefix(month).matches(year)
         }

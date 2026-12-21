@@ -219,7 +219,9 @@ object SmsColumnDetector {
                 peerNameColumn = peerName,
                 receivedTimestampColumn = receivedCandidates.firstOrNull(),
                 sentTimestampColumn = sentCandidates.firstOrNull(),
-                ownerPhoneRequired = true
+                ownerPhoneRequired = true,
+                messageIdColumn = messageIdCandidates.firstOrNull(),
+                serviceCenterColumn = serviceCenterCandidates.firstOrNull()
             )
             else -> null
         }
