@@ -17,12 +17,12 @@ data class SmsArchiveEntity(
     val folderUri: String? = null,
     val ownerName: String? = null,
     val ownerPhone: String? = null,
-    /** All verified phone aliases belonging to this handset, pipe-delimited and normalized. */
-    @ColumnInfo(defaultValue = "''") val ownerPhoneAliases: String = "",
     val createdAt: Long,
     val updatedAt: Long,
     /** Optional in-app archive collection, e.g. "تفريغات عام 2020". */
     val collectionName: String? = null,
     /** Stable identity of the selected SAF root, independent from its editable display name. */
-    val collectionId: String? = null
+    val collectionId: String? = null,
+    /** All verified phone aliases belonging to this handset, pipe-delimited and normalized. */
+    @ColumnInfo(defaultValue = "''") val ownerPhoneAliases: String = ""
 )
