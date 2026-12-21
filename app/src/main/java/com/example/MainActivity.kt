@@ -904,6 +904,9 @@ fun DaleelRootApp(
                                         }
                                     },
                                     onSelectCollection = { collectionName, collectionId -> smsVm.selectCollection(collectionName, collectionId) },
+                                    onAttachToExistingOwnerArchive = { smsVm.attachPendingFolderToExistingArchive() },
+                                    onCreateSeparateOwnerArchive = { smsVm.createSeparateArchiveForPendingFolder() },
+                                    onDismissOwnerArchiveChoice = { smsVm.dismissPendingFolderArchiveChoice() },
                                     onPickExcelFolder = { if (isOwner) smsFolderPicker.launch(null) },
                                     onStartImport = {
                                         pendingPinAction = PendingPinAction(
