@@ -140,6 +140,13 @@ class SmsArchiveRepository(
         )
     }
 
+    suspend fun updateArchiveCollection(archiveId: Long, collectionName: String?, collectionId: String?) {
+        require(smsDao.getArchive(archiveId) != null) { "الأرشيف المحدد غير موجود." }
+        val cleanName = collectionName?.trim()?.takeIf(String::isNotBlank)
+        require(cleanName == null || !collectionId.isNullOrBlank()) { "معرّف المسار مطلوب عند ربط الأرشيف بمسار جماعي." }
+        smsDao.updateArchiveCollection(archiveId, cleanName, if (cleanName == null) null else collectionId?.trim(), System.currentTimeMillis())
+    }
+
     suspend fun renameArchive(archiveId: Long, rawName: String) {
         val name = rawName.trim()
         require(name.isNotEmpty()) { "اسم الأرشيف مطلوب." }
