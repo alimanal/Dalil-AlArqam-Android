@@ -7,6 +7,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.InputStreamReader
 import java.io.PushbackReader
+import java.util.zip.ZipFile
 import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
 import java.util.Locale
@@ -32,8 +33,15 @@ object SmsStreamingReaderFactory {
         val isZip = count >= 4 && signature.copyOfRange(0, 4).contentEquals(zipSignature)
         val isOle = count >= 8 && signature.contentEquals(oleSignature)
         return when {
-            isZip || extension == "xlsx" || extension == "xlsm" ->
+            isZip -> {
+                val isOoxmlWorkbook = ZipFile(file).use { zip -> zip.getEntry("xl/workbook.xml") != null }
+                require(isOoxmlWorkbook) { "ملف ZIP عادي وليس مصنف Excel؛ تم استبعاده من استيراد SMS." }
                 SmsXlsxStreamingReader(file, cacheDirectory)
+            }
+            extension == "xlsx" || extension == "xlsm" -> {
+                require(isZip) { "محتوى XLSX/XLSM غير صالح أو لا يطابق توقيع المصنف." }
+                SmsXlsxStreamingReader(file, cacheDirectory)
+            }
             isOle || extension == "xls" -> {
                 require(file.length() <= MAX_XLS_BYTES) {
                     "ملف XLS الثنائي أكبر من حد المعاينة الآمن البالغ 15 MiB."

@@ -563,20 +563,24 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 arrayOf(
                     DocumentsContract.Document.COLUMN_DOCUMENT_ID,
                     DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                    DocumentsContract.Document.COLUMN_MIME_TYPE
+                    DocumentsContract.Document.COLUMN_MIME_TYPE,
+                    DocumentsContract.Document.COLUMN_SIZE
                 ),
                 null, null, null
             )?.use { cursor ->
                 val idIndex = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
                 val nameIndex = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
                 val mimeIndex = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                val sizeIndex = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
                 while (cursor.moveToNext()) {
                     val id = cursor.getString(idIndex) ?: continue
                     val name = cursor.getString(nameIndex).orEmpty()
                     val mime = cursor.getString(mimeIndex).orEmpty()
+                    val sizeBytes = if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) cursor.getLong(sizeIndex) else -1L
                     if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
                         if (visited.size + pending.size < 5000) pending.addLast(id to (parentSegments + name))
                     } else if (SmsStreamingReaderFactory.isSupportedExtension(name)) {
+                        if (SmsStreamingReaderFactory.shouldSkipLegacyXls(name, ByteArray(0), sizeBytes)) continue
                         result += SmsFolderImportFile(
                             DocumentsContract.buildDocumentUriUsingTree(treeUri, id),
                             parentSegments
@@ -590,7 +594,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                                 bytes.copyOf(count)
                             }
                         }.getOrNull()
-                        if (prefix != null && SmsStreamingReaderFactory.looksLikeSupportedExtensionlessFile(prefix)) {
+                        if (prefix != null && SmsStreamingReaderFactory.looksLikeSupportedExtensionlessFile(prefix) &&
+                            !SmsStreamingReaderFactory.shouldSkipLegacyXls(name, prefix, sizeBytes)
+                        ) {
                             result += SmsFolderImportFile(fileUri, parentSegments)
                         }
                     }
