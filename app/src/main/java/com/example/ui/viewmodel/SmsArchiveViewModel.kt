@@ -133,6 +133,7 @@ private data class SmsPendingFolderImport(
     val files: List<SmsFolderImportFile>,
     val ownerName: String?,
     val ownerPhone: String?,
+    val ownerPhones: List<String> = listOfNotNull(ownerPhone),
     val existingArchiveId: Long?,
     val existingArchiveName: String?,
     val isCollection: Boolean = false,
@@ -428,19 +429,20 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 val selection = OwnerFolderNameResolver.analyzeSelection(rootName, childNames)
                 if (selection.kind == FolderSelectionKind.PERSONAL_ARCHIVE) {
                     val owner = selection.owner
-                    val existing = repository.findExistingArchiveForOwner(owner.ownerName, owner.primaryPhone)
+                    val existing = repository.findExistingArchiveForOwner(owner.ownerName, owner.primaryPhone, owner.normalizedPhoneNumbers)
                     if (existing != null && existing.folderUri != uri.toString()) {
-                        SmsPendingFolderImport(uri, files, owner.ownerName, owner.primaryPhone, existing.id, existing.name)
+                        SmsPendingFolderImport(uri, files, owner.ownerName, owner.primaryPhone, owner.normalizedPhoneNumbers, existing.id, existing.name)
                     } else {
                         val archiveId = repository.createArchive(
                             name = SmsArchiveFilenameParser.archiveDisplayName(owner.ownerName, owner.primaryPhone),
-                            folderUri = uri.toString(), ownerName = owner.ownerName, ownerPhone = owner.primaryPhone
+                            folderUri = uri.toString(), ownerName = owner.ownerName, ownerPhone = owner.primaryPhone,
+                            ownerPhoneAliases = owner.normalizedPhoneNumbers
                         )
-                        SmsPendingFolderImport(uri, files, owner.ownerName, owner.primaryPhone, archiveId, null)
+                        SmsPendingFolderImport(uri, files, owner.ownerName, owner.primaryPhone, owner.normalizedPhoneNumbers, archiveId, null)
                     }
                 } else {
                     SmsPendingFolderImport(
-                        rootUri = uri, files = files, ownerName = rootName, ownerPhone = null,
+                        rootUri = uri, files = files, ownerName = rootName, ownerPhone = null, ownerPhones = emptyList(),
                         existingArchiveId = null, existingArchiveName = null, isCollection = true,
                         collectionName = rootName, collectionId = uri.toString()
                     )
@@ -506,7 +508,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     name = SmsArchiveFilenameParser.archiveDisplayName(pending.ownerName, pending.ownerPhone),
                     folderUri = pending.rootUri.toString(),
                     ownerName = pending.ownerName,
-                    ownerPhone = pending.ownerPhone
+                    ownerPhone = pending.ownerPhone,
+                    ownerPhoneAliases = pending.ownerPhones
                 )
             }.onSuccess { archiveId ->
                 openPendingPersonalFolder(pending, archiveId)
@@ -983,7 +986,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         ownerName = preview.ownerName,
                         ownerPhone = ownerNormalized.normalizedPhone.takeIf { ownerNormalized.isValid },
                         fallbackDisplayName = preview.fallbackDisplayName,
-                        collectionId = collectionId
+                        collectionId = collectionId,
+                        ownerPhoneAliases = preview.ownerPhones
                     )
                 } else {
                     selectedArchiveId ?: throw IllegalStateException("الأرشيف المحدد غير موجود.")
