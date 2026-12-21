@@ -285,7 +285,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         if (!userAccounts.isAllowed(OwnerPermission.IMPORT_DATA)) return
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { repository.updateArchiveCollection(archiveId, collectionName, collectionId) }
-                .onSuccess { _state.update { it.copy(infoMessage = "تم ربط الأرشيف بالمسار «" + collectionName + "». ") } }
+                .onSuccess { _state.update { state -> if (state.selectedArchiveId == archiveId) state.copy(selectedArchiveCollectionName = collectionName, selectedCollectionName = collectionName, selectedCollectionId = collectionId, infoMessage = "تم ربط الأرشيف بالمسار «" + collectionName + "». ") else state.copy(infoMessage = "تم ربط الأرشيف بالمسار «" + collectionName + "». ") } }
                 .onFailure { error -> _state.update { it.copy(errorMessage = error.message ?: "تعذر نقل الأرشيف إلى المسار.") } }
         }
     }
@@ -915,6 +915,16 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             .map(String::trim)
             .filter(String::isNotEmpty)
             .distinct()
+
+    fun selectQueuedPreview(index: Int) {
+        val current = _state.value
+        val active = current.preview ?: return
+        if (index !in current.queuedPreviews.indices || current.isImporting) return
+        val queued = current.queuedPreviews.toMutableList()
+        val selected = queued[index]
+        queued[index] = active
+        _state.update { it.copy(preview = selected, queuedPreviews = queued) }
+    }
 
     fun startImport() {
         if (!userAccounts.isAllowed(OwnerPermission.IMPORT_DATA)) {

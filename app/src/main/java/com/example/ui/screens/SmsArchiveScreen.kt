@@ -90,7 +90,8 @@ fun SmsArchiveScreen(
     onAttachPendingFolderToExistingCollection: (String, String) -> Unit = { _, _ -> },
     onDismissPendingCollectionFolderChoice: () -> Unit = {},
     onMoveArchiveToCollection: (Long, String, String) -> Unit = { _, _, _ -> },
-    onDetachArchiveFromCollection: (Long) -> Unit = {}
+    onDetachArchiveFromCollection: (Long) -> Unit = {},
+    onSelectQueuedPreview: (Int) -> Unit = {}
 ) {
     var showCreateCollectionDialog by remember { mutableStateOf(false) }
     var collectionName by remember { mutableStateOf("") }
@@ -523,6 +524,38 @@ fun SmsArchiveScreen(
                             Text("${index + 1}.", style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Box(Modifier.weight(1f)) { ArchiveFileRow(file) }
+                        }
+                    }
+                }
+
+                if (state.queuedPreviews.isNotEmpty()) {
+                    item(key = "sms_import_batch_review_header") {
+                        SectionHeading(
+                            "ملفات SMS في دفعة المراجعة",
+                            "${state.queuedPreviews.size + 1} ملفاً مكتشفاً • اختر أي ملف لتعديل هويته وأعمدته قبل الاستيراد."
+                        )
+                    }
+                    itemsIndexed(state.queuedPreviews, key = { _, item -> item.contentHash }) { index, item ->
+                        Card(
+                            Modifier.fillMaxWidth().clickable { onSelectQueuedPreview(index) },
+                            shape = MaterialTheme.shapes.large,
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                        ) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(item.fileName, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    (item.ownerName?.takeIf(String::isNotBlank) ?: "اسم غير محدد") +
+                                        " • " + (item.ownerPhone?.takeIf(String::isNotBlank) ?: "رقم غير محدد"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    item.sheets.size.toString() + " أوراق SMS • " +
+                                        if (item.sheets.all { it.isComplete }) "التعيين مكتمل" else "يحتاج مراجعة",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (item.sheets.all { it.isComplete }) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                                )
+                            }
                         }
                     }
                 }
