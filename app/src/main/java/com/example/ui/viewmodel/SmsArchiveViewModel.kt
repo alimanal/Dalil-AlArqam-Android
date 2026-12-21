@@ -365,26 +365,60 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
-                app.contentResolver.takePersistableUriPermission(
-                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-                val folderName = app.contentResolver.query(
-                    uri, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null
-                )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }?.trim().orEmpty()
-                val fallbackName = DocumentsContract.getTreeDocumentId(uri).substringAfterLast(':')
-                val name = folderName.ifBlank { fallbackName.ifBlank { "أرشيف هاتف" } }
-                val archiveId = repository.createArchive(name, uri.toString())
-                archiveId to findXlsxFilesInTree(uri)
-            }.onSuccess { (id, files) ->
-                selectArchive(id)
-                if (files.isEmpty()) {
-                    _state.update { it.copy(infoMessage = "تم إنشاء الأرشيف، لكن لم يُعثر على ملفات XLSX داخل المجلد أو مجلداته الفرعية.") }
+                app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                val files = findSmsFilesInTree(uri)
+                val rootDocumentId = DocumentsContract.getTreeDocumentId(uri)
+                val rootName = files.firstOrNull()?.folderSegments?.firstOrNull()
+                    ?: queryDocumentName(uri, rootDocumentId)
+                    ?: rootDocumentId.substringAfterLast(':').ifBlank { "تفريغات" }
+                val childNames = files.mapNotNull { it.folderSegments.getOrNull(1) }.distinct()
+                val selection = OwnerFolderNameResolver.analyzeSelection(rootName, childNames)
+                if (selection.kind == FolderSelectionKind.PERSONAL_ARCHIVE) {
+                    val owner = selection.owner
+                    val archiveName = SmsArchiveFilenameParser.archiveDisplayName(owner.ownerName, owner.primaryPhone)
+                    val archiveId = repository.createArchive(
+                        name = archiveName,
+                        folderUri = uri.toString(),
+                        ownerName = owner.ownerName,
+                        ownerPhone = owner.primaryPhone
+                    )
+                    Triple(archiveId, files, null as String?)
                 } else {
-                    inspectImports(files, id)
-                    _state.update { it.copy(infoMessage = "تم إنشاء الأرشيف واكتشاف ${files.size} ملف Excel داخل المجلد ومجلداته الفرعية.") }
+                    Triple(null, files, rootName)
+                }
+            }.onSuccess { (personalArchiveId, files, collectionName) ->
+                if (files.isEmpty()) {
+                    _state.update { it.copy(infoMessage = "لم يُعثر على ملفات SMS مدعومة داخل المجلد أو مجلداته الفرعية. تم تجاهل الصور والملفات غير المدعومة.") }
+                } else {
+                    val paths = files.associate { it.uri.toString() to it.folderSegments }
+                    if (collectionName == null) {
+                        val archiveId = personalArchiveId ?: throw IllegalStateException("تعذر إنشاء الأرشيف الشخصي.")
+                        selectArchive(archiveId)
+                        inspectImportsInternal(
+                            uris = files.map { it.uri },
+                            archiveIdOverride = archiveId,
+                            collectionName = null,
+                            folderSegmentsByUri = paths
+                        )
+                        _state.update { it.copy(infoMessage = "تم التعرف على مجلد شخصي مباشر؛ ستُراجع الملفات في أرشيف صاحبه دون إنشاء مسار جماعي مكرر.") }
+                    } else {
+                        _state.update { it.copy(
+                            selectedArchiveId = null,
+                            selectedArchiveName = null,
+                            selectedCollectionName = collectionName
+                        ) }
+                        inspectImportsInternal(
+                            uris = files.map { it.uri },
+                            archiveIdOverride = null,
+                            collectionName = collectionName,
+                            collectionId = uri.toString(),
+                            folderSegmentsByUri = paths
+                        )
+                        _state.update { it.copy(infoMessage = "تم التعرف على مسار جماعي «$collectionName»؛ ستُفصل ملفات كل صاحب هاتف في أرشيف مستقل.") }
+                    }
                 }
             }.onFailure { error ->
-                _state.update { it.copy(errorMessage = error.message ?: "تعذر إنشاء أرشيف من المجلد.") }
+                _state.update { it.copy(errorMessage = error.message ?: "تعذر تحليل مجلد تفريغات SMS.") }
             }
         }
     }
@@ -400,28 +434,40 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 app.contentResolver.takePersistableUriPermission(
                     uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
-                findXlsxFilesInTree(uri)
+                findSmsFilesInTree(uri)
             }.onSuccess { files ->
-                if (files.isEmpty()) _state.update { it.copy(errorMessage = "لم يُعثر على ملفات XLSX في المجلد المحدد.") }
-                else inspectImports(files, archiveId)
+                if (files.isEmpty()) _state.update { it.copy(errorMessage = "لم يُعثر على ملفات SMS مدعومة في المجلد المحدد.") }
+                else inspectImportsInternal(
+                    uris = files.map { it.uri },
+                    archiveIdOverride = archiveId,
+                    collectionName = null,
+                    folderSegmentsByUri = files.associate { it.uri.toString() to it.folderSegments }
+                )
             }.onFailure { error ->
                 _state.update { it.copy(errorMessage = error.message ?: "تعذر قراءة محتويات المجلد.") }
             }
         }
     }
 
-    private fun findXlsxFilesInTree(treeUri: Uri): List<Uri> {
-        val result = ArrayList<Uri>()
-        val pending = ArrayDeque<String>()
+    private fun findSmsFilesInTree(treeUri: Uri): List<SmsFolderImportFile> {
+        val result = ArrayList<SmsFolderImportFile>()
+        val rootDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
+        val rootName = queryDocumentName(treeUri, rootDocumentId)
+            ?: rootDocumentId.substringAfterLast('/').substringAfterLast(':').ifBlank { "تفريغات" }
+        val pending = ArrayDeque<Pair<String, List<String>>>()
         val visited = HashSet<String>()
-        pending.addLast(DocumentsContract.getTreeDocumentId(treeUri))
+        pending.addLast(rootDocumentId to listOf(rootName))
         while (pending.isNotEmpty() && visited.size < 5000) {
-            val parentId = pending.removeFirst()
+            val (parentId, parentSegments) = pending.removeFirst()
             if (!visited.add(parentId)) continue
             val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId)
             app.contentResolver.query(
                 childrenUri,
-                arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE),
+                arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    DocumentsContract.Document.COLUMN_MIME_TYPE
+                ),
                 null, null, null
             )?.use { cursor ->
                 val idIndex = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
@@ -432,14 +478,40 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     val name = cursor.getString(nameIndex).orEmpty()
                     val mime = cursor.getString(mimeIndex).orEmpty()
                     if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                        if (visited.size + pending.size < 5000) pending.addLast(id)
+                        if (visited.size + pending.size < 5000) pending.addLast(id to (parentSegments + name))
                     } else if (SmsStreamingReaderFactory.isSupportedExtension(name)) {
-                        result += DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
+                        result += SmsFolderImportFile(
+                            DocumentsContract.buildDocumentUriUsingTree(treeUri, id),
+                            parentSegments
+                        )
+                    } else if (name.substringAfterLast('.', "").isBlank() && name.isNotBlank()) {
+                        val fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
+                        val prefix = runCatching {
+                            app.contentResolver.openInputStream(fileUri)?.use { input ->
+                                val bytes = ByteArray(512)
+                                val count = input.read(bytes).coerceAtLeast(0)
+                                bytes.copyOf(count)
+                            }
+                        }.getOrNull()
+                        if (prefix != null && SmsStreamingReaderFactory.looksLikeSupportedExtensionlessFile(prefix)) {
+                            result += SmsFolderImportFile(fileUri, parentSegments)
+                        }
                     }
                 }
             }
         }
         return result
+    }
+
+    private fun queryDocumentName(treeUri: Uri, documentId: String): String? {
+        val documentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, documentId)
+        return app.contentResolver.query(
+            documentUri,
+            arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+            null, null, null
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0)?.trim()?.takeIf(String::isNotBlank) else null
+        }
     }
 
     fun deleteArchive(archiveId: Long) {
