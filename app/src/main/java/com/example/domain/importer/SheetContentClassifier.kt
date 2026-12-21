@@ -108,6 +108,15 @@ object SheetContentClassifier {
         return standardPhones.ifEmpty { sheet.detectedPhoneColumns }
     }
 
+    private val excludedSmsFileNameMarkers = setOf("contact", "phonebook", "callhistory", "calllog", "calldetail", "cdr", "networkrecord", "networkusage")
+
+    /** Filename deny hints; worksheet inclusion still requires SMS content validation. */
+    fun isExcludedSmsArchiveFileName(fileName: String): Boolean {
+        val name = fileName.substringAfterLast('/').substringAfterLast(92.toChar())
+            .lowercase(Locale.ROOT).filter(Char::isLetterOrDigit)
+        return name.endsWith("zip") || excludedSmsFileNameMarkers.any { marker -> name.contains(marker) }
+    }
+
     /**
      * Strict SMS-only classifier for the dedicated archive importer. Each worksheet is
      * evaluated independently, allowing SMS sheets while suppressing contacts and CDR.
