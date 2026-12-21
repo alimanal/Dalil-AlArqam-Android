@@ -1,5 +1,6 @@
 package com.example.data.db.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -16,6 +17,8 @@ data class SmsArchiveEntity(
     val folderUri: String? = null,
     val ownerName: String? = null,
     val ownerPhone: String? = null,
+    /** All verified phone aliases belonging to this handset, pipe-delimited and normalized. */
+    @ColumnInfo(defaultValue = "''") val ownerPhoneAliases: String = "",
     val createdAt: Long,
     val updatedAt: Long,
     /** Optional in-app archive collection, e.g. "تفريغات عام 2020". */
