@@ -912,6 +912,7 @@ fun DaleelRootApp(
                                     onDismissPendingCollectionFolderChoice = { smsVm.dismissPendingCollectionFolderChoice() },
                                     onMoveArchiveToCollection = { id, name, collectionId -> smsVm.moveArchiveToCollection(id, name, collectionId) },
                                     onDetachArchiveFromCollection = { smsVm.detachArchiveFromCollection(it) },
+                                    onSelectQueuedPreview = { smsVm.selectQueuedPreview(it) },
                                     onPickExcelFolder = { if (isOwner) smsFolderPicker.launch(null) },
                                     onStartImport = {
                                         pendingPinAction = PendingPinAction(
