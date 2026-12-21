@@ -25,7 +25,7 @@ class SmsArchiveRepository(
 
     fun observeFiles(archiveId: Long) = smsDao.observeFiles(archiveId)
 
-    suspend fun createArchive(name: String, folderUri: String? = null, collectionName: String? = null, collectionId: String? = null, ownerName: String? = null, ownerPhone: String? = null): Long {
+    suspend fun createArchive(name: String, folderUri: String? = null, collectionName: String? = null, collectionId: String? = null, ownerName: String? = null, ownerPhone: String? = null, ownerPhoneAliases: List<String> = emptyList()): Long {
         val cleanName = name.trim()
         require(cleanName.isNotEmpty()) { "اسم الأرشيف مطلوب." }
         if (!folderUri.isNullOrBlank()) {
@@ -40,21 +40,28 @@ class SmsArchiveRepository(
                 collectionId = collectionId?.trim()?.takeIf(String::isNotBlank),
                 ownerName = ownerName?.trim()?.takeIf(String::isNotBlank),
                 ownerPhone = ownerPhone?.trim()?.takeIf(String::isNotBlank),
+                ownerPhoneAliases = encodeOwnerPhoneAliases(ownerPhone, ownerPhoneAliases),
                 createdAt = now,
                 updatedAt = now
             )
         )
     }
 
+    private fun encodeOwnerPhoneAliases(primaryPhone: String?, aliases: List<String>): String {
+        val values = (listOfNotNull(primaryPhone) + aliases.flatMap { it.split('|') })
+            .mapNotNull { raw -> PhoneNormalizer.normalize(raw, "YE").takeIf { it.isValid }?.normalizedPhone }
+            .distinct()
+        return if (values.isEmpty()) "" else values.joinToString("|", prefix = "|", postfix = "|")
+    }
+
     suspend fun getArchive(archiveId: Long): SmsArchiveEntity? = smsDao.getArchive(archiveId)
     /** Finds an existing handset archive regardless of its current collection. */
-    suspend fun findExistingArchiveForOwner(ownerName: String?, ownerPhone: String?): SmsArchiveEntity? {
-        val suppliedPhone = ownerPhone?.trim().orEmpty()
-        if (suppliedPhone.isNotBlank()) {
-            val normalized = PhoneNormalizer.normalize(suppliedPhone, "YE")
-            require(normalized.isValid) { "رقم الهاتف المستخرج غير صالح." }
-            smsDao.findArchiveByOwnerPhone(normalized.normalizedPhone)?.let { return it }
-        }
+    suspend fun findExistingArchiveForOwner(ownerName: String?, ownerPhone: String?, ownerPhoneAliases: List<String> = emptyList()): SmsArchiveEntity? {
+        val suppliedPhones = (listOfNotNull(ownerPhone) + ownerPhoneAliases).map { it.trim() }.filter(String::isNotBlank)
+        val normalizedPhones = suppliedPhones.mapNotNull { raw ->
+            PhoneNormalizer.normalize(raw, "YE").takeIf { it.isValid }?.normalizedPhone
+        }.distinct()
+        normalizedPhones.forEach { phone -> smsDao.findArchiveByOwnerPhone(phone)?.let { return it } }
         val cleanName = ownerName?.trim()?.takeIf(String::isNotBlank) ?: return null
         return smsDao.findArchiveByOwnerName(cleanName)
     }
@@ -70,7 +77,8 @@ class SmsArchiveRepository(
         ownerName: String?,
         ownerPhone: String?,
         fallbackDisplayName: String,
-        collectionId: String? = null
+        collectionId: String? = null,
+        ownerPhoneAliases: List<String> = emptyList()
     ): Long {
         val cleanCollection = collectionName.trim()
         require(cleanCollection.isNotEmpty()) { "اسم مسار الأرشفة مطلوب." }
@@ -93,6 +101,10 @@ class SmsArchiveRepository(
             else -> null
         }
         if (existing != null) {
+            val aliases = encodeOwnerPhoneAliases(existing.ownerPhone, listOf(existing.ownerPhoneAliases) + ownerPhoneAliases)
+            if (aliases != existing.ownerPhoneAliases) {
+                smsDao.updateArchiveOwnerPhoneAliases(existing.id, aliases, System.currentTimeMillis())
+            }
             if ((existing.ownerName.isNullOrBlank() && cleanName != null) ||
                 (existing.ownerPhone.isNullOrBlank() && cleanPhone != null)
             ) {
@@ -118,7 +130,8 @@ class SmsArchiveRepository(
                 createdAt = now,
                 updatedAt = now,
                 collectionName = cleanCollection,
-                collectionId = collectionId?.trim()?.takeIf(String::isNotBlank)
+                collectionId = collectionId?.trim()?.takeIf(String::isNotBlank),
+                ownerPhoneAliases = encodeOwnerPhoneAliases(cleanPhone, ownerPhoneAliases)
             )
         )
     }
