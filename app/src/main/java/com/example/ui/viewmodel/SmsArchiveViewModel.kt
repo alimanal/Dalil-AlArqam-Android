@@ -805,8 +805,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         peerNameColumn = auto?.peerNameColumn,
                         receivedTimestampColumn = auto?.receivedTimestampColumn,
                         sentTimestampColumn = auto?.sentTimestampColumn,
-                        messageIdColumn = auto?.messageIdCandidates?.firstOrNull(),
-                        serviceCenterColumn = auto?.serviceCenterCandidates?.firstOrNull(),
+                        messageIdColumn = detected.messageIdCandidates.firstOrNull(),
+                        serviceCenterColumn = detected.serviceCenterCandidates.firstOrNull(),
                         requiresOwnerPhone = detected.requiresOwnerPhone
                     )
                 }
