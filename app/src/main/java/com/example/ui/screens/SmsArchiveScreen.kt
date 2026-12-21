@@ -81,7 +81,10 @@ fun SmsArchiveScreen(
     onCloseMessageSearchConversation: () -> Unit = {},
     onFilterMessageSearchConversationByDateRange: (Long?, Long?) -> Unit = { _, _ -> },
     onPickCollectionFiles: (String, String?) -> Unit = {},
-    onSelectCollection: (String, String?) -> Unit = {}
+    onSelectCollection: (String, String?) -> Unit = {},
+    onAttachToExistingOwnerArchive: () -> Unit = {},
+    onCreateSeparateOwnerArchive: () -> Unit = {},
+    onDismissOwnerArchiveChoice: () -> Unit = {}
 ) {
     var showCreateCollectionDialog by remember { mutableStateOf(false) }
     var collectionName by remember { mutableStateOf("") }
@@ -547,6 +550,27 @@ fun SmsArchiveScreen(
             Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 1.dp)
         )
         }
+    }
+
+    if (state.pendingMatchingArchiveId != null) {
+        AlertDialog(
+            onDismissRequest = onDismissOwnerArchiveChoice,
+            title = { Text("عُثر على أرشيف سابق لصاحب الهاتف") },
+            text = {
+                Text(
+                    "الأرشيف «${state.pendingMatchingArchiveName.orEmpty()}» يطابق رقم الهاتف أو الاسم الكامل المستخرج من المجلد. اختر إلحاق التفريغات به أو إنشاء أرشيف مستقل."
+                )
+            },
+            confirmButton = {
+                Column(horizontalAlignment = Alignment.End) {
+                    TextButton(onClick = onAttachToExistingOwnerArchive) { Text("إلحاق بالأرشيف الموجود") }
+                    TextButton(onClick = onCreateSeparateOwnerArchive) { Text("إنشاء أرشيف مستقل") }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissOwnerArchiveChoice) { Text("إلغاء") }
+            }
+        )
     }
 
     renameArchiveId?.let { archiveId ->
