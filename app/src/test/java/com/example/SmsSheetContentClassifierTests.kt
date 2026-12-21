@@ -3,6 +3,7 @@ package com.example
 import com.example.domain.importer.SheetContentClassifier
 import com.example.domain.importer.SheetContentType
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SmsSheetContentClassifierTests {
@@ -38,4 +39,12 @@ class SmsSheetContentClassifierTests {
         ), "Call History.xlsx")
         assertEquals(SheetContentType.CALL_LOG, result.type)
     }
+    @Test fun excludesContactsAndCallHistoryFileNamesButKeepsSmsFiles() {
+        assertTrue(SheetContentClassifier.isExcludedSmsArchiveFileName("Contacts_2020.xlsx"))
+        assertTrue(SheetContentClassifier.isExcludedSmsArchiveFileName("Call_History_2020.xls"))
+        assertTrue(SheetContentClassifier.isExcludedSmsArchiveFileName("network_CDR_export.csv"))
+        assertTrue(SheetContentClassifier.isExcludedSmsArchiveFileName("export.zip"))
+        assertEquals(false, SheetContentClassifier.isExcludedSmsArchiveFileName("SMS_771234567.xlsx"))
+    }
+
 }
