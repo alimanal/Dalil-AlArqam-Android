@@ -47,7 +47,7 @@ object SmsArchiveFilenameParser {
 
     fun fallbackDisplayName(fileName: String): String {
         val stem = fileName.substringAfterLast('/').substringAfterLast('\\')
-            .replace(Regex("\\.(xlsx|xlsm|xls|csv)$", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\.(xlsx|xlsm|xls|csv|tsv)$", RegexOption.IGNORE_CASE), "")
             .trim()
         return stem.ifBlank { "تفريغ رسائل SMS" }
     }
