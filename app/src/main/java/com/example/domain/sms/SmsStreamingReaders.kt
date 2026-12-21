@@ -53,10 +53,29 @@ object SmsStreamingReaderFactory {
         if (prefix.isEmpty()) return false
         if (prefix.size >= 4 && prefix.copyOfRange(0, 4).contentEquals(zipSignature)) return true
         if (prefix.size >= 8 && prefix.copyOfRange(0, 8).contentEquals(oleSignature)) return true
-        return prefix.take(256).none { it == 0.toByte() }
+        val sample = when {
+            prefix.size >= 2 && prefix[0] == 0xff.toByte() && prefix[1] == 0xfe.toByte() ->
+                String(prefix, 2, prefix.size - 2, Charsets.UTF_16LE)
+            prefix.size >= 2 && prefix[0] == 0xfe.toByte() && prefix[1] == 0xff.toByte() ->
+                String(prefix, 2, prefix.size - 2, Charsets.UTF_16BE)
+            prefix.any { it == 0.toByte() } -> return false
+            else -> String(prefix, Charsets.UTF_8)
+        }.lowercase(Locale.ROOT)
+        val smsSignatures = listOf(
+            "sends", "receives", "datesend", "datereceive", "messages",
+            "calling number", "called number", "submit time", "message data",
+            "brief message export", "رقم المرسل", "المرسل", "المستقبل", "نص الرسالة", "نص الرساله"
+        )
+        return smsSignatures.any { sample.contains(it) }
     }
 
-    private const val MAX_XLS_BYTES = 15L * 1024L * 1024L
+    fun shouldSkipLegacyXls(name: String, prefix: ByteArray, sizeBytes: Long): Boolean {
+        val extension = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        val isOle = prefix.size >= 8 && prefix.copyOfRange(0, 8).contentEquals(oleSignature)
+        return (extension == "xls" || extension.isBlank() && isOle) && sizeBytes > MAX_XLS_BYTES
+    }
+
+    const val MAX_XLS_BYTES = 15L * 1024L * 1024L
 }
 
 private class SmsDelimitedStreamingReader(private val file: File) : SmsStreamingSpreadsheetReader {
@@ -224,7 +243,6 @@ private suspend fun readDelimitedRecords(
 
 private fun detectDelimiter(file: File): Char {
     if (file.extension.equals("tsv", ignoreCase = true)) return '\t'
-    if (file.extension.equals("csv", ignoreCase = true)) return ','
     val line = FileInputStream(file).use { input ->
         val bytes = ByteArray(8192)
         val count = input.read(bytes).coerceAtLeast(0)
