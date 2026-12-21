@@ -134,7 +134,10 @@ private data class SmsPendingFolderImport(
     val ownerName: String?,
     val ownerPhone: String?,
     val existingArchiveId: Long?,
-    val existingArchiveName: String?
+    val existingArchiveName: String?,
+    val isCollection: Boolean = false,
+    val collectionName: String? = null,
+    val collectionId: String? = null
 )
 
 data class SmsArchiveImportPreview(
@@ -159,6 +162,8 @@ data class SmsArchiveUiState(
     val selectedCollectionId: String? = null,
     val pendingMatchingArchiveId: Long? = null,
     val pendingMatchingArchiveName: String? = null,
+    val pendingCollectionFolderName: String? = null,
+    val pendingCollectionFolderId: String? = null,
     val selectedArchiveCollectionName: String? = null,
     val archiveOwnerName: String = "",
     val archiveOwnerPhone: String = "",
@@ -421,82 +426,51 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     ?: rootDocumentId.substringAfterLast(':').ifBlank { "تفريغات" }
                 val childNames = files.mapNotNull { it.folderSegments.getOrNull(1) }.distinct()
                 val selection = OwnerFolderNameResolver.analyzeSelection(rootName, childNames)
-                val paths = files.associate { it.uri.toString() to it.folderSegments }
                 if (selection.kind == FolderSelectionKind.PERSONAL_ARCHIVE) {
                     val owner = selection.owner
                     val existing = repository.findExistingArchiveForOwner(owner.ownerName, owner.primaryPhone)
                     if (existing != null && existing.folderUri != uri.toString()) {
-                        SmsPendingFolderImport(
-                            rootUri = uri,
-                            files = files,
-                            ownerName = owner.ownerName,
-                            ownerPhone = owner.primaryPhone,
-                            existingArchiveId = existing.id,
-                            existingArchiveName = existing.name
-                        )
+                        SmsPendingFolderImport(uri, files, owner.ownerName, owner.primaryPhone, existing.id, existing.name)
                     } else {
                         val archiveId = repository.createArchive(
                             name = SmsArchiveFilenameParser.archiveDisplayName(owner.ownerName, owner.primaryPhone),
-                            folderUri = uri.toString(),
-                            ownerName = owner.ownerName,
-                            ownerPhone = owner.primaryPhone
+                            folderUri = uri.toString(), ownerName = owner.ownerName, ownerPhone = owner.primaryPhone
                         )
-                        SmsPendingFolderImport(
-                            rootUri = uri, files = files, ownerName = owner.ownerName,
-                            ownerPhone = owner.primaryPhone, existingArchiveId = archiveId, existingArchiveName = null
-                        )
+                        SmsPendingFolderImport(uri, files, owner.ownerName, owner.primaryPhone, archiveId, null)
                     }
                 } else {
-                    _state.update { it.copy(
-                        selectedArchiveId = null, selectedArchiveName = null,
-                        selectedCollectionName = rootName, selectedCollectionId = uri.toString()
-                    ) }
-                    val stagedPlan = SmsArchiveImportPreview(
-                        fileName = "", stagedFilePath = "", contentHash = "", sheets = emptyList(),
+                    SmsPendingFolderImport(
+                        rootUri = uri, files = files, ownerName = rootName, ownerPhone = null,
+                        existingArchiveId = null, existingArchiveName = null, isCollection = true,
                         collectionName = rootName, collectionId = uri.toString()
                     )
-                    pendingFolderImport = SmsPendingFolderImport(
-                        rootUri = uri, files = files, ownerName = rootName, ownerPhone = null,
-                        existingArchiveId = null, existingArchiveName = null
-                    )
-                    stagedPlan
                 }
-            }.onSuccess { result ->
-                when (result) {
-                    is SmsPendingFolderImport -> {
-                        if (result.files.isEmpty()) {
-                            _state.update { it.copy(infoMessage = "لم يُعثر على ملفات SMS مدعومة. تم تجاهل الصور والملفات غير المدعومة.") }
-                        } else if (result.existingArchiveName != null) {
-                            pendingFolderImport = result
-                            _state.update { it.copy(
-                                selectedArchiveId = null, selectedArchiveName = null,
-                                pendingMatchingArchiveId = result.existingArchiveId,
-                                pendingMatchingArchiveName = result.existingArchiveName,
-                                infoMessage = "عُثر على أرشيف سابق لهذا الهاتف. اختر إلحاق هذه التفريغات به أو إنشاء أرشيف مستقل."
-                            ) }
-                        } else {
-                            openPendingPersonalFolder(result, result.existingArchiveId)
-                        }
-                    }
-                    is SmsArchiveImportPreview -> {
-                        val pending = pendingFolderImport
-                        if (pending == null || pending.files.isEmpty()) {
-                            _state.update { it.copy(infoMessage = "لم يُعثر على ملفات SMS مدعومة داخل المسار.") }
-                        } else {
-                            inspectImportsInternal(
-                                uris = pending.files.map { it.uri },
-                                archiveIdOverride = null,
-                                collectionName = result.collectionName,
-                                collectionId = result.collectionId,
-                                folderSegmentsByUri = pending.files.associate { it.uri.toString() to it.folderSegments }
-                            )
-                            _state.update { it.copy(infoMessage = "تم التعرف على مسار جماعي «${result.collectionName}»؛ ستُفصل ملفات كل صاحب هاتف في أرشيف مستقل.") }
-                        }
+            }.onSuccess { pending ->
+                pendingFolderImport = pending
+                when {
+                    pending.files.isEmpty() -> {
                         pendingFolderImport = null
+                        _state.update { it.copy(infoMessage = "لم يُعثر على ملفات SMS مدعومة. تم تجاهل الصور والملفات غير المدعومة.") }
                     }
-                    else -> Unit
+                    pending.isCollection -> {
+                        _state.update { it.copy(
+                            selectedArchiveId = null, selectedArchiveName = null,
+                            selectedCollectionName = pending.collectionName, selectedCollectionId = pending.collectionId,
+                            pendingCollectionFolderName = pending.collectionName, pendingCollectionFolderId = pending.collectionId,
+                            infoMessage = "حدد هل تريد اعتماد هذا الاسم كمسار جديد أو إلحاق المجلد بمسار موجود."
+                        ) }
+                    }
+                    pending.existingArchiveName != null -> {
+                        _state.update { it.copy(
+                            selectedArchiveId = null, selectedArchiveName = null,
+                            pendingMatchingArchiveId = pending.existingArchiveId, pendingMatchingArchiveName = pending.existingArchiveName,
+                            infoMessage = "عُثر على أرشيف سابق لهذا الهاتف. اختر إلحاق هذه التفريغات به أو إنشاء أرشيف مستقل."
+                        ) }
+                    }
+                    else -> openPendingPersonalFolder(pending, pending.existingArchiveId)
                 }
             }.onFailure { error ->
+                pendingFolderImport = null
                 _state.update { it.copy(errorMessage = error.message ?: "تعذر تحليل مجلد تفريغات SMS.") }
             }
         }
@@ -545,6 +519,32 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     fun dismissPendingFolderArchiveChoice() {
         pendingFolderImport = null
         _state.update { it.copy(pendingMatchingArchiveId = null, pendingMatchingArchiveName = null) }
+    }
+
+    fun importPendingFolderAsNewCollection() {
+        val pending = pendingFolderImport?.takeIf { it.isCollection } ?: return
+        openPendingCollectionFolder(pending, pending.collectionName.orEmpty(), pending.collectionId.orEmpty())
+    }
+
+    fun attachPendingFolderToExistingCollection(collectionName: String, collectionId: String) {
+        val pending = pendingFolderImport?.takeIf { it.isCollection } ?: return
+        openPendingCollectionFolder(pending, collectionName, collectionId)
+    }
+
+    private fun openPendingCollectionFolder(pending: SmsPendingFolderImport, collectionName: String, collectionId: String) {
+        pendingFolderImport = null
+        _state.update { it.copy(pendingCollectionFolderName = null, pendingCollectionFolderId = null) }
+        inspectImportsInternal(
+            uris = pending.files.map { it.uri }, archiveIdOverride = null, collectionName = collectionName,
+            collectionId = collectionId,
+            folderSegmentsByUri = pending.files.associate { it.uri.toString() to it.folderSegments }
+        )
+        _state.update { it.copy(infoMessage = "تم اختيار المسار «" + collectionName + "»؛ سيظل كل صاحب هاتف في أرشيف مستقل.") }
+    }
+
+    fun dismissPendingCollectionFolderChoice() {
+        pendingFolderImport = null
+        _state.update { it.copy(pendingCollectionFolderName = null, pendingCollectionFolderId = null) }
     }
 
     fun inspectImportTree(uri: Uri) {
