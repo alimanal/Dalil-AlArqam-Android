@@ -85,7 +85,7 @@ class SmsArchiveImportWorker(
             var batch = ArrayList<SmsMessageEntity>(BATCH_SIZE)
             val importedAt = System.currentTimeMillis()
 
-            SmsXlsxStreamingReader(sourceFile, applicationContext.cacheDir).use { reader ->
+            SmsStreamingReaderFactory.open(sourceFile, applicationContext.cacheDir).use { reader ->
                 val sheets = reader.sheets()
                 val selectedSheets = sheets.filter { it.name in mappings.keys }
                 require(selectedSheets.isNotEmpty()) { "لم يتم اختيار أي ورقة لها تعيين أعمدة." }
@@ -93,7 +93,7 @@ class SmsArchiveImportWorker(
                 for (sheet in selectedSheets) {
                     val mapping = mappings.getValue(sheet.name)
                     reader.forEachRow(sheet) { row ->
-                        if (mapping.hasHeaderRow && row.rowNumber <= mapping.headerRowNumber) {
+                        if ((mapping.hasHeaderRow && row.rowNumber <= mapping.headerRowNumber) || SmsColumnDetector.isRepeatedHeaderRow(row.cells)) {
                             true
                         } else {
                             totalRows++

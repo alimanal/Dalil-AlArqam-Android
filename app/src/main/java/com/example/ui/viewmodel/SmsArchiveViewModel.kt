@@ -31,7 +31,7 @@ import com.example.domain.sms.SmsArchiveImportWorker
 import com.example.domain.sms.SmsImportFilter
 import com.example.domain.sms.SmsColumnDetector
 import com.example.domain.sms.SmsSheetImportMapping
-import com.example.domain.sms.SmsXlsxStreamingReader
+import com.example.domain.sms.SmsStreamingReaderFactory
 import com.example.security.OwnerPermission
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -534,15 +534,15 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 withContext(Dispatchers.IO) {
                     stagedPreviews.forEach { preview -> runCatching { File(preview.stagedFilePath).delete() }.fold(onSuccess = {}, onFailure = {}) }
                 }
-                _state.update { it.copy(isInspectingFile = false, errorMessage = error.message ?: "تعذر تحليل ملفات Excel المحددة.") }
+                _state.update { it.copy(isInspectingFile = false, errorMessage = error.message ?: "تعذر تحليل ملفات SMS المحددة.") }
             }
         }
     }
 
     private suspend fun stageAndInspect(uri: Uri, archiveId: Long?, collectionName: String? = null): SmsArchiveImportPreview {
-        val name = queryDisplayName(uri) ?: "sms-export.xlsx"
-        require(name.endsWith(".xlsx", ignoreCase = true)) {
-            "صيغة الاستيراد المتدفقة الحالية هي XLSX. احفظ الملف بصيغة .xlsx ثم أعد اختياره."
+        val name = queryDisplayName(uri) ?: "sms-export"
+        require(!name.endsWith(".zip", ignoreCase = true)) {
+            "ملفات ZIP المضغوطة ليست ملفات تفريغ SMS مباشرة."
         }
         runCatching {
             app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -561,7 +561,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             val hash = sha256(staged)
             val ownerSuggestion = SmsArchiveFilenameParser.parse(name)
             val archive = archiveId?.let { repository.getArchive(it) }
-            val drafts = SmsXlsxStreamingReader(staged, app.cacheDir).use { reader ->
+            val drafts = SmsStreamingReaderFactory.open(staged, app.cacheDir).use { reader ->
                 val result = ArrayList<SmsSheetMappingDraft>()
                 for (sheet in reader.sheets()) {
                     val sample = reader.readSampleRows(sheet, 40)
@@ -570,7 +570,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     result += SmsSheetMappingDraft(
                         sheetName = sheet.name,
                         headers = detected.headers,
-                        include = sample.isNotEmpty(),
+                        include = detected.hasHeaderRow && detected.mapping != null,
                         hasHeaderRow = detected.hasHeaderRow,
                         headerRowNumber = detected.headerRowNumber ?: sample.firstOrNull()?.rowNumber ?: 1L,
                         senderColumn = auto?.senderColumn,

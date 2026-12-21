@@ -54,6 +54,7 @@ data class SmsArchiveImportTask(
     val mappingsJson: String,
     val excludeKnownCarriers: Boolean = true,
     val excludeAdvertisements: Boolean = true,
+    val excludeMissedCallNotifications: Boolean = true,
     val allowedSenders: List<String> = emptyList(),
     val allowedPhrases: List<String> = emptyList(),
     val sourceFileId: Long? = null

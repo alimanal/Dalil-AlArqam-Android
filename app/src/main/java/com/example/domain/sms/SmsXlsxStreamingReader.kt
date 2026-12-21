@@ -23,7 +23,7 @@ data class SmsWorkbookSheet(
 class SmsXlsxStreamingReader(
     private val file: File,
     cacheDirectory: File
-) : Closeable {
+) : SmsStreamingSpreadsheetReader {
 
     private val zip = ZipFile(file)
     private val sharedStringsFile = File.createTempFile("sms-shared-strings-", ".db", cacheDirectory)
@@ -41,7 +41,7 @@ class SmsXlsxStreamingReader(
         spoolSharedStrings()
     }
 
-    fun sheets(): List<SmsWorkbookSheet> {
+    override fun sheets(): List<SmsWorkbookSheet> {
         val relationships = readWorkbookRelationships()
         val result = ArrayList<SmsWorkbookSheet>()
         val entry = zip.getEntry("xl/workbook.xml") ?: return result
@@ -72,7 +72,7 @@ class SmsXlsxStreamingReader(
         return result
     }
 
-    suspend fun readSampleRows(sheet: SmsWorkbookSheet, maxRows: Int = 30): List<SmsRawSpreadsheetRow> {
+    override suspend fun readSampleRows(sheet: SmsWorkbookSheet, maxRows: Int): List<SmsRawSpreadsheetRow> {
         // Normally the headers are on row 1: collect that row and only a small data sample.
         // If row 1 is a title/description, keep looking for the first recognizable table header.
         val dataSampleLimit = maxRows.coerceAtLeast(1)
@@ -106,7 +106,7 @@ class SmsXlsxStreamingReader(
     }
 
     /** Returns the number of non-empty worksheet rows delivered to the callback. */
-    suspend fun forEachRow(
+    override suspend fun forEachRow(
         sheet: SmsWorkbookSheet,
         onRow: suspend (SmsRawSpreadsheetRow) -> Boolean
     ): Long {
