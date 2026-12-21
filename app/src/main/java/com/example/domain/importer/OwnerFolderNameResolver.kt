@@ -1,9 +1,27 @@
 package com.example.domain.importer
 
 import com.example.domain.normalization.ArabicNormalizer
+import com.example.domain.normalization.PhoneNormalizer
 import java.util.Locale
 
-/** Resolves a source owner from the nearest meaningful personal folder. */
+data class OwnerFolderIdentity(
+    val ownerName: String?,
+    val rawPhoneNumbers: List<String>,
+    val normalizedPhoneNumbers: List<String>
+) {
+    val primaryPhone: String? get() = normalizedPhoneNumbers.firstOrNull()
+}
+
+enum class FolderSelectionKind { PERSONAL_ARCHIVE, COLLECTION }
+
+data class FolderSelectionAnalysis(
+    val kind: FolderSelectionKind,
+    val folderName: String,
+    val owner: OwnerFolderIdentity,
+    val containsDifferentPersonalSubfolders: Boolean
+)
+
+/** Resolves a handset owner from the nearest meaningful folder and keeps every verified number. */
 object OwnerFolderNameResolver {
     private val genericNames = setOf(
         "تفريغ", "تفريغات", "عام", "سنة", "سنوات", "السنوات", "شهر", "اشهر", "الشهور",
@@ -20,15 +38,60 @@ object OwnerFolderNameResolver {
         "اغسطس", "سبتمبر", "اكتوبر", "نوفمبر", "ديسمبر",
         "january", "february", "march", "april", "may", "june", "july",
         "august", "september", "october", "november", "december",
-        "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "oct", "nov", "dec"
+        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"
     )
     private val normalizedGeneric = genericNames.map(::normalizeToken).toSet()
     private val normalizedMonths = monthNames.map(::normalizeToken).toSet()
+    private val phoneCandidate = Regex(
+        "(?<![\\p{L}\\p{N}])(?:\\+|00)?[0-9٠-٩۰-۹][0-9٠-٩۰-۹ .()]{5,}[0-9٠-٩۰-۹](?![\\p{L}\\p{N}])"
+    )
+
+    fun parseIdentity(folderName: String): OwnerFolderIdentity {
+        val source = folderName.substringAfterLast('/').substringAfterLast('\\').trim()
+        val matches = phoneCandidate.findAll(source).toList()
+        val rawPhones = matches.map { it.value.trim() }.distinct()
+        val normalizedPhones = rawPhones.mapNotNull { raw ->
+            PhoneNormalizer.normalize(raw, "YE").takeIf { it.isValid }?.normalizedPhone
+        }.distinct()
+        val name = buildString {
+            var cursor = 0
+            matches.forEach { match ->
+                append(source.substring(cursor, match.range.first))
+                append(' ')
+                cursor = match.range.last + 1
+            }
+            append(source.substring(cursor))
+        }.replace(Regex("""[\s_.,،;|–—-]+"""), " ").trim()
+            .takeIf { candidate -> candidate.any(Char::isLetter) }
+            ?.takeUnless { isGenericFolder(it) }
+        return OwnerFolderIdentity(name, rawPhones, normalizedPhones)
+    }
+
+    fun analyzeSelection(selectedFolderName: String, childFolderNames: List<String>): FolderSelectionAnalysis {
+        val owner = parseIdentity(selectedFolderName)
+        val personalChildren = childFolderNames.mapNotNull { child ->
+            if (isGenericFolder(child)) null else parseIdentity(child).ownerName
+        }.filter(String::isNotBlank)
+        val differentChildren = personalChildren.any { child ->
+            owner.ownerName.isNullOrBlank() || !child.equals(owner.ownerName, ignoreCase = true)
+        }
+        val kind = if (isGenericFolder(selectedFolderName) || differentChildren || owner.ownerName.isNullOrBlank()) {
+            FolderSelectionKind.COLLECTION
+        } else {
+            FolderSelectionKind.PERSONAL_ARCHIVE
+        }
+        return FolderSelectionAnalysis(kind, selectedFolderName, owner, differentChildren)
+    }
+
+    fun resolveIdentity(pathSegments: List<String>, fileName: String): OwnerFolderIdentity {
+        pathSegments.asReversed().firstOrNull { it.isNotBlank() && !isGenericFolder(it) }
+            ?.let { folder -> parseIdentity(folder).takeIf { !it.ownerName.isNullOrBlank() } }
+            ?.let { return it }
+        return parseIdentity(fileName)
+    }
 
     fun resolve(pathSegments: List<String>, fileName: String): String =
-        pathSegments.asReversed().firstOrNull { it.isNotBlank() && !isGenericFolder(it) }
-            ?.let { cleanOwnerName(it) }
-            ?: cleanFileName(fileName)
+        resolveIdentity(pathSegments, fileName).ownerName ?: cleanFileName(fileName)
 
     fun isGenericFolder(value: String): Boolean {
         val token = normalizeToken(value)
