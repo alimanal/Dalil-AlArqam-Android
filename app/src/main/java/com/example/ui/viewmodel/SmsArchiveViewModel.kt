@@ -118,6 +118,8 @@ data class SmsSheetMappingDraft(
     }
 }
 
+data class SmsFolderImportFile(val uri: Uri, val folderSegments: List<String>)
+
 data class SmsArchiveImportPreview(
     val fileName: String,
     val stagedFilePath: String,
@@ -127,7 +129,8 @@ data class SmsArchiveImportPreview(
     val ownerPhone: String? = null,
     val fallbackDisplayName: String = "",
     /** Non-null for a batch that routes each workbook to its own handset archive. */
-    val collectionName: String? = null
+    val collectionName: String? = null,
+    val collectionId: String? = null
 )
 
 data class SmsArchiveUiState(
@@ -478,10 +481,10 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         inspectImportsInternal(uris, archiveIdOverride, collectionName = null)
 
     /** Stages several exports that will be archived separately under one named collection. */
-    fun inspectCollectionImports(uris: List<Uri>, collectionName: String) =
-        inspectImportsInternal(uris, archiveIdOverride = null, collectionName = collectionName.trim())
+    fun inspectCollectionImports(uris: List<Uri>, collectionName: String, collectionId: String? = null) =
+        inspectImportsInternal(uris, archiveIdOverride = null, collectionName = collectionName.trim(), collectionId = collectionId)
 
-    private fun inspectImportsInternal(uris: List<Uri>, archiveIdOverride: Long?, collectionName: String?) {
+    private fun inspectImportsInternal(uris: List<Uri>, archiveIdOverride: Long?, collectionName: String?, collectionId: String? = null, folderSegmentsByUri: Map<String, List<String>> = emptyMap()) {
         if (_state.value.isImporting || _state.value.isInspectingFile) {
             _state.update { it.copy(errorMessage = "انتظر اكتمال الاستيراد الحالي قبل إضافة ملفات جديدة.") }
             return
@@ -511,7 +514,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             }
             try {
                 withContext(Dispatchers.IO) {
-                    for (uri in uris.distinct()) stagedPreviews += stageAndInspect(uri, archiveId, collectionName)
+                    for (uri in uris.distinct()) stagedPreviews += stageAndInspect(uri, archiveId, collectionName, folderSegmentsByUri[uri.toString()], collectionId)
                 }
                 _state.update {
                     it.copy(
@@ -544,7 +547,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    private suspend fun stageAndInspect(uri: Uri, archiveId: Long?, collectionName: String? = null): SmsArchiveImportPreview {
+    private suspend fun stageAndInspect(uri: Uri, archiveId: Long?, collectionName: String? = null, ownerFolderSegments: List<String>? = null, collectionId: String? = null): SmsArchiveImportPreview {
         val name = queryDisplayName(uri) ?: "sms-export"
         require(!name.endsWith(".zip", ignoreCase = true)) {
             "ملفات ZIP المضغوطة ليست ملفات تفريغ SMS مباشرة."
@@ -564,7 +567,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         }
         try {
             val hash = sha256(staged)
-            val ownerSuggestion = SmsArchiveFilenameParser.parse(name)
+            val ownerSuggestion = if (ownerFolderSegments.isNullOrEmpty()) SmsArchiveFilenameParser.parse(name) else SmsArchiveFilenameParser.mergeFolderIdentity(name, OwnerFolderNameResolver.resolveIdentity(ownerFolderSegments, name))
             val archive = archiveId?.let { repository.getArchive(it) }
             val drafts = SmsStreamingReaderFactory.open(staged, app.cacheDir).use { reader ->
                 val result = ArrayList<SmsSheetMappingDraft>()
@@ -606,7 +609,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 ownerName = ownerSuggestion.ownerName ?: archive?.ownerName,
                 ownerPhone = ownerSuggestion.ownerPhone ?: archive?.ownerPhone,
                 fallbackDisplayName = SmsArchiveFilenameParser.fallbackDisplayName(name),
-                collectionName = collectionName?.takeIf(String::isNotBlank)
+                collectionName = collectionName?.takeIf(String::isNotBlank),
+                collectionId = collectionId?.takeIf(String::isNotBlank)
             )
         } catch (error: Exception) {
             staged.delete()
@@ -724,6 +728,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         val selectedArchiveId = current.selectedArchiveId
         val preview = current.preview
         val collectionName = preview?.collectionName?.trim()?.takeIf(String::isNotBlank)
+        val collectionId = preview?.collectionId?.trim()?.takeIf(String::isNotBlank)
         if (preview == null || (selectedArchiveId == null && collectionName == null)) {
             _state.update { it.copy(isImporting = false, importStage = null,
                 autoImportQueue = it.autoImportQueue && !clearArchiveScreenWhenIdle,
@@ -763,7 +768,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         collectionName = collectionName,
                         ownerName = preview.ownerName,
                         ownerPhone = ownerNormalized.normalizedPhone.takeIf { ownerNormalized.isValid },
-                        fallbackDisplayName = preview.fallbackDisplayName
+                        fallbackDisplayName = preview.fallbackDisplayName,
+                        collectionId = collectionId
                     )
                 } else {
                     selectedArchiveId ?: throw IllegalStateException("الأرشيف المحدد غير موجود.")
