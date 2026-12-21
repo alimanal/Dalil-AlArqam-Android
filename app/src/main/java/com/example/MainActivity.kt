@@ -257,12 +257,15 @@ fun DaleelRootApp(
 ) {
     val context = LocalContext.current
     var pendingSmsCollectionName by remember { mutableStateOf<String?>(null) }
+    var pendingSmsCollectionId by remember { mutableStateOf<String?>(null) }
     val smsExcelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         val collectionName = pendingSmsCollectionName
+        val collectionId = pendingSmsCollectionId
         pendingSmsCollectionName = null
+        pendingSmsCollectionId = null
         if (uris.isNotEmpty()) {
             if (collectionName.isNullOrBlank()) smsVm.inspectImports(uris)
-            else smsVm.inspectCollectionImports(uris, collectionName)
+            else smsVm.inspectCollectionImports(uris, collectionName, collectionId)
         }
     }
     val securityState by mainVm.securityState.collectAsStateWithLifecycle()
@@ -891,15 +894,16 @@ fun DaleelRootApp(
                                             arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.ms-excel", "application/vnd.ms-excel.sheet.macroEnabled.12", "text/csv", "text/tab-separated-values", "text/plain", "application/octet-stream", "*/*")
                                         )
                                     },
-                                    onPickCollectionFiles = { collectionName ->
+                                    onPickCollectionFiles = { collectionName, collectionId ->
                                         if (isOwner && collectionName.isNotBlank()) {
                                             pendingSmsCollectionName = collectionName
+                                            pendingSmsCollectionId = collectionId
                                             smsExcelPicker.launch(
                                                 arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
                                             )
                                         }
                                     },
-                                    onSelectCollection = { collectionName -> smsVm.selectCollection(collectionName) },
+                                    onSelectCollection = { collectionName, collectionId -> smsVm.selectCollection(collectionName, collectionId) },
                                     onPickExcelFolder = { if (isOwner) smsFolderPicker.launch(null) },
                                     onStartImport = {
                                         pendingPinAction = PendingPinAction(
