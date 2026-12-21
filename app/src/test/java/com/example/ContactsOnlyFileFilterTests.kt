@@ -42,6 +42,48 @@ class ContactsOnlyFileFilterTests {
         assertFalse(ContactsOnlyFileFilter.isContactsOnlyCandidate("phone_sms_backup.xlsx", contacts))
     }
 
+    @Test fun callHistoryAndMessageExportNamesAreExcludedBeforePreviewSelection() {
+        val excludedNames = listOf(
+            "Call History_2022.xlsx",
+            "Call_History.csv",
+            "CallHistory.xls",
+            "Call Histo_2022.xlsx",
+            "Message_Export.xlsx",
+            "Messages.csv",
+            "تفريغ رسائل.xlsx",
+            "رسائل_2022.csv"
+        )
+
+        excludedNames.forEach { fileName ->
+            assertTrue(
+                "Expected $fileName to be immediately excluded",
+                SheetContentClassifier.isExcludedContactImportFileName(fileName)
+            )
+            assertTrue(
+                "Expected $fileName to be hidden by the import filename filter",
+                ContactsOnlyFileFilter.isSmsLikeFile(fileName)
+            )
+            assertFalse(
+                "Expected $fileName not to be offered as a contacts preview candidate",
+                ContactsOnlyFileFilter.isContactsOnlyCandidate(fileName, contacts)
+            )
+        }
+    }
+
+    @Test fun callHistoryAndMessageFilenameMatchingIsCaseInsensitiveAndSeparatorIndependent() {
+        val names = listOf(
+            "CALL HISTORY.xlsx",
+            "call_history.csv",
+            "callhistory.xls",
+            "cAlL hIsTo_2022.xlsx",
+            "MESSAGE_export.xlsx",
+            "mEsSaGeS.csv"
+        )
+        names.forEach { fileName ->
+            assertTrue(fileName, SheetContentClassifier.isExcludedContactImportFileName(fileName))
+        }
+    }
+
     @Test fun excludesMessageBodyColumnsWhenMessageStructureIsPresent() {
         val messages = contacts.first().copy(
             headers = listOf("Sender", "Receiver", "Message Body", "Date"),

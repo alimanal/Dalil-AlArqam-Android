@@ -75,8 +75,20 @@ object SheetContentClassifier {
     ).map(::normalizeHeader).toSet()
     private val mobileHeaders = setOf("mobile 1", "mobile 2", "mobile 3", "mobile 4")
 
+    /**
+     * Names that identify call-history or message exports are excluded before
+     * preview selection. Removing separators first handles Call History,
+     * CallHistory, Call_History and similar filename spellings uniformly.
+     */
+    fun isExcludedContactImportFileName(fileName: String): Boolean {
+        val normalizedName = fileName.lowercase(Locale.ROOT)
+            .filter { it.isLetterOrDigit() }
+        return EXCLUDED_CONTACT_IMPORT_FILENAME_MARKERS.any(normalizedName::contains)
+    }
+
+    /** Backward-compatible name retained for worker and import-filter call sites. */
     fun isSmsFileName(fileName: String): Boolean =
-        fileName.contains("sms", ignoreCase = true)
+        isExcludedContactImportFileName(fileName)
 
     fun isContactFileName(fileName: String): Boolean =
         fileName.substringAfterLast('/').startsWith("contact", ignoreCase = true)
@@ -288,6 +300,13 @@ object SheetContentClassifier {
     private fun normalizeHeader(value: String): String =
         normalize(value).replace(Regex("[^\\p{L}\\p{N}]+"), " ")
             .trim().replace(Regex("\\s+"), " ")
+
+    private val EXCLUDED_CONTACT_IMPORT_FILENAME_MARKERS = listOf(
+        "sms",
+        "callhisto",
+        "message",
+        "رسائل"
+    )
 
     private const val SAMPLE_LIMIT = 100
     private const val LONG_TEXT_LENGTH = 75
