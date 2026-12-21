@@ -160,6 +160,12 @@ class SmsArchiveRepository(
         )
     }
 
+    suspend fun mergeArchiveOwnerPhoneAliases(archiveId: Long, aliases: List<String>) {
+        val archive = smsDao.getArchive(archiveId) ?: throw IllegalArgumentException("الأرشيف المحدد غير موجود.")
+        val merged = encodeOwnerPhoneAliases(archive.ownerPhone, listOf(archive.ownerPhoneAliases) + aliases)
+        if (merged != archive.ownerPhoneAliases) smsDao.updateArchiveOwnerPhoneAliases(archiveId, merged, System.currentTimeMillis())
+    }
+
     suspend fun updateArchiveCollection(archiveId: Long, collectionName: String?, collectionId: String?) {
         require(smsDao.getArchive(archiveId) != null) { "الأرشيف المحدد غير موجود." }
         val cleanName = collectionName?.trim()?.takeIf(String::isNotBlank)

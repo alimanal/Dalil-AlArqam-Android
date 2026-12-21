@@ -478,11 +478,12 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    private fun openPendingPersonalFolder(pending: SmsPendingFolderImport, archiveId: Long?) {
+    private suspend fun openPendingPersonalFolder(pending: SmsPendingFolderImport, archiveId: Long?) {
         if (archiveId == null || pending.files.isEmpty()) {
             _state.update { it.copy(errorMessage = "تعذر تحديد أرشيف صاحب الهاتف.") }
             return
         }
+        repository.mergeArchiveOwnerPhoneAliases(archiveId, pending.ownerPhones)
         pendingFolderImport = null
         _state.update { it.copy(pendingMatchingArchiveId = null, pendingMatchingArchiveName = null) }
         selectArchive(archiveId)
@@ -497,7 +498,11 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
 
     fun attachPendingFolderToExistingArchive() {
         val pending = pendingFolderImport ?: return
-        openPendingPersonalFolder(pending, pending.existingArchiveId)
+        val archiveId = pending.existingArchiveId ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { openPendingPersonalFolder(pending, archiveId) }
+                .onFailure { error -> _state.update { it.copy(errorMessage = error.message ?: "تعذر إلحاق المجلد بالأرشيف الموجود.") } }
+        }
     }
 
     fun createSeparateArchiveForPendingFolder() {

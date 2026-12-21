@@ -5,7 +5,6 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteStatement
 import android.util.Xml
 import org.xmlpull.v1.XmlPullParser
-import java.io.Closeable
 import java.io.File
 import java.math.BigDecimal
 import java.util.TreeMap
