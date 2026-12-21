@@ -781,6 +781,13 @@ private fun ImportPreviewCard(
                 keyboardActions = rememberKeyboardDismissActions(),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
 )
+            if (preview.ownerPhones.size > 1) {
+                Text(
+                    "أرقام مستخرجة من اسم المجلد: " + preview.ownerPhones.joinToString(" • "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             OutlinedTextField(
                 shape = DaleelShapes.large,
                 value = preview.ownerPhone.orEmpty(),
