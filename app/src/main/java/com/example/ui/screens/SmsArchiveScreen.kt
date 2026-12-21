@@ -67,6 +67,7 @@ fun SmsArchiveScreen(
     onIncludeSheet: (String, Boolean) -> Unit,
     onExcludeCarriersChange: (Boolean) -> Unit,
     onExcludeAdvertisementsChange: (Boolean) -> Unit,
+    onExcludeMissedCallNotificationsChange: (Boolean) -> Unit,
     onAllowedSendersChange: (String) -> Unit,
     onAllowedPhrasesChange: (String) -> Unit,
     onSearchPhone: (String) -> Unit,
@@ -521,6 +522,7 @@ fun SmsArchiveScreen(
                             queuedFileCount = state.queuedPreviews.size + 1,
                             excludeKnownCarriers = state.excludeKnownCarriers,
                             excludeAdvertisements = state.excludeAdvertisements,
+                            excludeMissedCallNotifications = state.excludeMissedCallNotifications,
                             allowedSendersText = state.allowedSendersText,
                             allowedPhrasesText = state.allowedPhrasesText,
                             onUpdateColumn = onUpdateColumn,
@@ -528,6 +530,7 @@ fun SmsArchiveScreen(
                             onIncludeSheet = onIncludeSheet,
                             onExcludeCarriersChange = onExcludeCarriersChange,
                             onExcludeAdvertisementsChange = onExcludeAdvertisementsChange,
+                            onExcludeMissedCallNotificationsChange = onExcludeMissedCallNotificationsChange,
                             onAllowedSendersChange = onAllowedSendersChange,
                             onAllowedPhrasesChange = onAllowedPhrasesChange,
                             onStartImport = onStartImport,
@@ -709,6 +712,7 @@ private fun ImportPreviewCard(
     queuedFileCount: Int,
     excludeKnownCarriers: Boolean,
     excludeAdvertisements: Boolean,
+    excludeMissedCallNotifications: Boolean,
     allowedSendersText: String,
     allowedPhrasesText: String,
     onUpdateColumn: (String, SmsColumnRole, Int?) -> Unit,
@@ -716,6 +720,7 @@ private fun ImportPreviewCard(
     onIncludeSheet: (String, Boolean) -> Unit,
     onExcludeCarriersChange: (Boolean) -> Unit,
     onExcludeAdvertisementsChange: (Boolean) -> Unit,
+    onExcludeMissedCallNotificationsChange: (Boolean) -> Unit,
     onAllowedSendersChange: (String) -> Unit,
     onAllowedPhrasesChange: (String) -> Unit,
     onStartImport: () -> Unit,
@@ -777,6 +782,13 @@ private fun ImportPreviewCard(
                 Column(Modifier.weight(1f)) {
                     Text("استبعاد الإعلانات والعروض الواضحة")
                     Text("الرسائل الملتبسة تبقى محفوظة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = excludeMissedCallNotifications, onCheckedChange = onExcludeMissedCallNotificationsChange)
+                Column(Modifier.weight(1f)) {
+                    Text("استبعاد إشعارات المكالمات الفائتة")
+                    Text("مثل إشعارات سبأفون ويمن موبايل التي يظهر فيها رقم المتصل كمرسل.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             OutlinedTextField(

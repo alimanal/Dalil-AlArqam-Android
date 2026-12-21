@@ -888,7 +888,7 @@ fun DaleelRootApp(
                                     onSelectArchive = { smsVm.selectArchive(it) },
                                     onPickExcel = {
                                         if (isOwner) smsExcelPicker.launch(
-                                            arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                                            arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.ms-excel", "application/vnd.ms-excel.sheet.macroEnabled.12", "text/csv", "text/tab-separated-values", "text/plain", "application/octet-stream", "*/*")
                                         )
                                     },
                                     onPickCollectionFiles = { collectionName ->
@@ -913,6 +913,7 @@ fun DaleelRootApp(
                                     onIncludeSheet = { sheet, include -> smsVm.setSheetIncluded(sheet, include) },
                                     onExcludeCarriersChange = { smsVm.setExcludeKnownCarriers(it) },
                                     onExcludeAdvertisementsChange = { smsVm.setExcludeAdvertisements(it) },
+                                    onExcludeMissedCallNotificationsChange = { smsVm.setExcludeMissedCallNotifications(it) },
                                     onAllowedSendersChange = { smsVm.setAllowedSendersText(it) },
                                     onAllowedPhrasesChange = { smsVm.setAllowedPhrasesText(it) },
                                     onSearchPhone = { smsVm.searchPhone(it) },

@@ -107,7 +107,8 @@ class SmsArchiveImportWorker(
                                     allowedSenders = task.allowedSenders.toSet(),
                                     allowedPhrases = task.allowedPhrases.toSet(),
                                     excludeKnownCarriers = task.excludeKnownCarriers,
-                                    excludeAdvertisements = task.excludeAdvertisements
+                                    excludeAdvertisements = task.excludeAdvertisements,
+                                    excludeMissedCallNotifications = task.excludeMissedCallNotifications
                                 )
                             )
                             when {
