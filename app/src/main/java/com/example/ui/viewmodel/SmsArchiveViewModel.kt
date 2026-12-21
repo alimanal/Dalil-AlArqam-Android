@@ -82,10 +82,13 @@ data class SmsSheetMappingDraft(
     val requiresOwnerPhone: Boolean = false
 ) {
     val isComplete: Boolean
-        get() = bodyColumn != null && dateColumn != null &&
-            ((senderColumn != null && receiverColumn != null) || (peerPhoneColumn != null && directionColumn != null)) &&
-            listOfNotNull(senderColumn, receiverColumn, peerPhoneColumn, directionColumn, peerNameColumn, bodyColumn, dateColumn, timeColumn, messageIdColumn, serviceCenterColumn).distinct().size ==
-            listOfNotNull(senderColumn, receiverColumn, peerPhoneColumn, directionColumn, peerNameColumn, bodyColumn, dateColumn, timeColumn).size
+        get() {
+            val coreColumns = listOfNotNull(senderColumn, receiverColumn, peerPhoneColumn, directionColumn, peerNameColumn, bodyColumn, dateColumn, timeColumn)
+            val allColumns = coreColumns + listOfNotNull(messageIdColumn, serviceCenterColumn)
+            return bodyColumn != null && dateColumn != null &&
+                ((senderColumn != null && receiverColumn != null) || (peerPhoneColumn != null && directionColumn != null)) &&
+                allColumns.distinct().size == allColumns.size
+        }
 
     fun toSerializable(ownerPhone: String?, ownerName: String?): SmsSheetImportMapping? {
         if (!include || !isComplete) return null
@@ -689,7 +692,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             }
             try {
                 withContext(Dispatchers.IO) {
-                    for (uri in uris.distinct()) stagedPreviews += stageAndInspect(uri, archiveId, collectionName, folderSegmentsByUri[uri.toString()], collectionId)
+                    for (uri in uris.distinct()) stageAndInspect(uri, archiveId, collectionName, folderSegmentsByUri[uri.toString()], collectionId)?.let(stagedPreviews::add)
                 }
                 _state.update {
                     it.copy(
@@ -722,11 +725,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    private suspend fun stageAndInspect(uri: Uri, archiveId: Long?, collectionName: String? = null, ownerFolderSegments: List<String>? = null, collectionId: String? = null): SmsArchiveImportPreview {
+    private suspend fun stageAndInspect(uri: Uri, archiveId: Long?, collectionName: String? = null, ownerFolderSegments: List<String>? = null, collectionId: String? = null): SmsArchiveImportPreview? {
         val name = queryDisplayName(uri) ?: "sms-export"
-        require(!name.endsWith(".zip", ignoreCase = true)) {
-            "ملفات ZIP المضغوطة ليست ملفات تفريغ SMS مباشرة."
-        }
+        if (name.endsWith(".zip", ignoreCase = true) || SheetContentClassifier.isExcludedSmsArchiveFileName(name)) return null
         runCatching {
             app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }.fold(onSuccess = {}, onFailure = {})
