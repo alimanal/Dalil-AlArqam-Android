@@ -83,7 +83,9 @@ object SheetContentClassifier {
     fun isExcludedContactImportFileName(fileName: String): Boolean {
         val normalizedName = fileName.lowercase(Locale.ROOT)
             .filter { it.isLetterOrDigit() }
-        return EXCLUDED_CONTACT_IMPORT_FILENAME_MARKERS.any(normalizedName::contains)
+        return EXCLUDED_CONTACT_IMPORT_FILENAME_MARKERS.any { marker ->
+            normalizedName.contains(marker)
+        }
     }
 
     /** Backward-compatible name retained for worker and import-filter call sites. */
