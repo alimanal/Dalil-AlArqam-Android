@@ -2,6 +2,7 @@ package com.example.domain.sms
 
 import java.util.Locale
 import com.example.domain.normalization.PhoneNormalizer
+import com.example.domain.normalization.NormalizedPhoneResult
 import com.example.domain.normalization.ArabicNormalizer
 
 /**
@@ -99,9 +100,10 @@ object SmsImportFilter {
         peerPhone: String,
         body: String,
         peerIsSender: Boolean,
-        settings: Settings = Settings()
+        settings: Settings = Settings(),
+        validatedPeerPhone: NormalizedPhoneResult? = null
     ): Result {
-        val peer = PhoneNormalizer.normalize(peerPhone, "YE")
+        val peer = validatedPeerPhone ?: PhoneNormalizer.normalize(peerPhone, "YE")
         if (!peer.isValid) {
             return Result(
                 Decision.EXCLUDE,
@@ -159,7 +161,12 @@ object SmsImportFilter {
         }
     }
 
-    fun classify(message: Message, settings: Settings = Settings()): Result {
+    fun classify(
+        message: Message,
+        settings: Settings = Settings(),
+        validatedSenderPhone: NormalizedPhoneResult? = null,
+        validatedReceiverPhone: NormalizedPhoneResult? = null
+    ): Result {
         val sender = normalizeToken(message.sender)
         val body = normalizeBody(message.body)
 
@@ -167,8 +174,9 @@ object SmsImportFilter {
             return Result(Decision.EXCLUDE, Reason.KNOWN_CARRIER_SENDER, "رسالة واردة من معرّف معروف لشركة اتصالات.")
         }
 
-        val senderPhone = PhoneNormalizer.normalize(message.sender, "YE")
-        val receiverPhone = PhoneNormalizer.normalize(message.receiver, "YE")
+        // [مُعدل] يستقبل نتيجة التطبيع المحسوبة في مسار الصف بدلاً من تحليل الطرفين مرتين.
+        val senderPhone = validatedSenderPhone ?: PhoneNormalizer.normalize(message.sender, "YE")
+        val receiverPhone = validatedReceiverPhone ?: PhoneNormalizer.normalize(message.receiver, "YE")
         if (!senderPhone.isValid || !receiverPhone.isValid) {
             return Result(
                 Decision.EXCLUDE,
