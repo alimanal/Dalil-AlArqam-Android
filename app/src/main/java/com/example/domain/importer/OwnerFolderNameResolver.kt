@@ -32,6 +32,10 @@ object OwnerFolderNameResolver {
         "backups", "backup", "exports", "export", "files", "storage", "internal storage",
         "external storage", "shared", "root", "dcim", "android", "media", "data",
         "sms export", "sms backup", "sms dump", "messages export", "messages backup", "message dump", "exported sms",
+        "contact to excel", "contacts to excel", "excel contacts", "vcf to excel",
+        "sms backup and restore", "super backup", "all backup", "export contacts",
+        "phone contacts", "sim contacts", "sim", "phone", "device", "whatsapp", "telegram", "viber",
+        "vcf", "contact export", "contacts export",
         "import", "imports", "temp", "tmp"
     )
     private val monthNames = setOf(
@@ -139,6 +143,12 @@ object OwnerFolderNameResolver {
         val token = normalizeToken(value)
         if (token.isBlank() || token in normalizedGeneric || token in normalizedMonths) return true
         val ascii = ArabicNormalizer.normalizeDigitsToAscii(token)
+        // Export utilities and backup applications are technical path containers, not owner names.
+        // normalizeToken removes whitespace, so "to\\s*excel" accepts spaced and compact variants.
+        if (Regex(""".*to\\s*excel.*""").matches(ascii) ||
+            ascii.contains("backup") ||
+            ascii.contains("export")
+        ) return true
         val year = Regex("20(1[5-9]|2[0-9]|30)")
         if (ascii.matches(year) ||
             ascii.matches(Regex("(0?[1-9]|1[0-2])")) ||
