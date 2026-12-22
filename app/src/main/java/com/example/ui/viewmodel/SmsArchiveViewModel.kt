@@ -715,29 +715,6 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         }
                         result += SmsFolderImportFile(DocumentsContract.buildDocumentUriUsingTree(treeUri, id), parentSegments)
                         onProgress("فحص المجلدات: ${visited.size} — اكتُشف ${result.size} ملف مرشح…")
-                    } else if (name.substringAfterLast('.', "").isBlank() && name.isNotBlank() &&
-                        !SmsArchiveFilenameParser.isExcludedNonSmsFileName(name)
-                    ) {
-                        val fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
-                        val prefix = app.contentResolver.openInputStream(fileUri)?.use { input ->
-                            val bytes = ByteArray(SmsStreamingReaderFactory.MAX_SIGNATURE_SNIFF_BYTES)
-                            var count = 0
-                            while (count < bytes.size) {
-                                val read = input.read(bytes, count, bytes.size - count)
-                                if (read <= 0) break
-                                count += read
-                            }
-                            bytes.copyOf(count)
-                        } ?: throw IllegalStateException("تعذر فحص الملف بلا امتداد: $name")
-                        if (SmsStreamingReaderFactory.looksLikeSupportedExtensionlessFile(prefix) &&
-                            !SmsStreamingReaderFactory.shouldSkipLegacyXls(name, prefix, sizeBytes)
-                        ) {
-                            if (result.size >= MAX_SMS_FOLDER_SCAN_FILES) {
-                                throw IllegalStateException("تجاوز المجلد حد 20,000 ملف؛ اختر مجلداً فرعياً أصغر حتى لا تُستورد بيانات ناقصة.")
-                            }
-                            result += SmsFolderImportFile(fileUri, parentSegments)
-                            onProgress("فحص المجلدات: ${visited.size} — اكتُشف ${result.size} ملف مرشح…")
-                        }
                     }
                 }
             }
@@ -890,9 +867,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         // Filename labels are not proof of content type. Only the inspected worksheet structure
         // decides whether a file is an SMS export; a workbook named "contacts.xlsx" may still
         // contain a confirmed SMS sheet.
+        // [معدل] لا تمر إلى الفحص أو النسخ المرحلي إلا ملفات Excel ذات الامتداد الصريح.
         if (SmsArchiveFilenameParser.isExcludedNonSmsFileName(name) ||
-            name.endsWith(".zip", ignoreCase = true) ||
-            (extension.isNotBlank() && !SmsStreamingReaderFactory.isSupportedExtension(name))
+            !SmsStreamingReaderFactory.isSupportedExtension(name)
         ) return null
         runCatching {
             app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -908,10 +885,6 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             throw error
         }
         try {
-            if (extension.isBlank() && !SmsStreamingReaderFactory.looksLikeSupportedExtensionlessFile(SmsStreamingReaderFactory.readPrefix(staged))) {
-                staged.delete()
-                return null
-            }
             val hash = SmsArchiveFileFingerprint.sha256(staged)
             val ownerSuggestion = if (ownerFolderSegments.isNullOrEmpty()) SmsArchiveFilenameParser.parse(name) else SmsArchiveFilenameParser.mergeFolderIdentity(name, OwnerFolderNameResolver.resolveIdentity(ownerFolderSegments, name))
             val archive = archiveId?.let { repository.getArchive(it) }

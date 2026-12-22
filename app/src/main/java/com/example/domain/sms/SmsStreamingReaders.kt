@@ -21,7 +21,8 @@ interface SmsStreamingSpreadsheetReader : Closeable {
 
 /** Chooses a reader from verified file signatures, not the display-name extension alone. */
 object SmsStreamingReaderFactory {
-    private val extensions = setOf("xlsx", "xlsm", "xls", "csv", "tsv")
+    // [معدل] استيراد SMS يقبل مصنفات Excel فقط؛ CSV وTSV والملفات بلا امتداد معطلة.
+    private val extensions = setOf("xlsx", "xlsm", "xls")
     private val zipSignature = byteArrayOf(0x50, 0x4b, 0x03, 0x04)
     private val oleSignature = byteArrayOf(0xd0.toByte(), 0xcf.toByte(), 0x11, 0xe0.toByte(), 0xa1.toByte(), 0xb1.toByte(), 0x1a, 0xe1.toByte())
 
@@ -42,33 +43,26 @@ object SmsStreamingReaderFactory {
     fun open(file: File, cacheDirectory: File): SmsStreamingSpreadsheetReader {
         require(file.isFile && file.length() > 0L) { "ملف التفريغ فارغ أو غير موجود." }
         val extension = file.extension.lowercase(Locale.ROOT)
-        require(extension != "zip") { "ملفات ZIP المضغوطة ليست ملفات تفريغ SMS مباشرة." }
+        require(extension in extensions) {
+            "يُسمح باستيراد ملفات SMS بصيغ Excel فقط: XLSX أو XLS أو XLSM."
+        }
         val prefix = readPrefix(file)
         val isZip = prefix.size >= 4 && prefix.copyOfRange(0, 4).contentEquals(zipSignature)
         val isOle = prefix.size >= 8 && prefix.copyOfRange(0, 8).contentEquals(oleSignature)
-        if (extension.isBlank()) {
-            require(looksLikeSupportedExtensionlessFile(prefix)) {
-                "الملف بلا امتداد ولا يحمل توقيع تفريغ SMS أو مصنف Excel معروفاً."
-            }
-        }
-        return when {
-            isZip -> {
+        return when (extension) {
+            "xlsx", "xlsm" -> {
+                require(isZip) { "محتوى XLSX/XLSM غير صالح أو لا يطابق توقيع مصنف Excel." }
                 val isOoxmlWorkbook = ZipFile(file).use { zip -> zip.getEntry("xl/workbook.xml") != null }
-                require(isOoxmlWorkbook) { "ملف ZIP عادي وليس مصنف Excel؛ تم استبعاده من استيراد SMS." }
+                require(isOoxmlWorkbook) { "الملف المضغوط المحدد ليس مصنف Excel صالحاً؛ تم استبعاده من استيراد SMS." }
                 SmsXlsxStreamingReader(file, cacheDirectory)
             }
-            extension == "xlsx" || extension == "xlsm" -> {
-                require(isZip) { "محتوى XLSX/XLSM غير صالح أو لا يطابق توقيع المصنف." }
-                SmsXlsxStreamingReader(file, cacheDirectory)
-            }
-            isOle || extension == "xls" -> {
+            "xls" -> {
+                require(isOle) { "محتوى XLS غير صالح أو لا يطابق توقيع مصنف Excel الثنائي." }
                 require(file.length() <= MAX_XLS_BYTES) {
                     "ملف XLS الثنائي أكبر من حد المعاينة الآمن البالغ 15 MiB."
                 }
                 SmsLegacyXlsStreamingReader(file)
             }
-            extension == "csv" || extension == "tsv" || extension.isBlank() ->
-                SmsDelimitedStreamingReader(file)
             else -> throw IllegalArgumentException("صيغة الملف غير مدعومة في استيراد SMS.")
         }
     }
@@ -76,27 +70,6 @@ object SmsStreamingReaderFactory {
     fun isSupportedExtension(name: String): Boolean =
         name.substringAfterLast('.', "").lowercase(Locale.ROOT) in extensions
 
-    fun looksLikeSupportedExtensionlessFile(prefix: ByteArray): Boolean {
-        if (prefix.isEmpty()) return false
-        if (prefix.size >= 4 && prefix.copyOfRange(0, 4).contentEquals(zipSignature)) return true
-        if (prefix.size >= 8 && prefix.copyOfRange(0, 8).contentEquals(oleSignature)) return true
-        val sample = when {
-            prefix.size >= 2 && prefix[0] == 0xff.toByte() && prefix[1] == 0xfe.toByte() ->
-                String(prefix, 2, prefix.size - 2, Charsets.UTF_16LE)
-            prefix.size >= 2 && prefix[0] == 0xfe.toByte() && prefix[1] == 0xff.toByte() ->
-                String(prefix, 2, prefix.size - 2, Charsets.UTF_16BE)
-            prefix.any { it == 0.toByte() } -> return false
-            else -> String(prefix, Charsets.UTF_8)
-        }.lowercase(Locale.ROOT)
-        val smsSignatures = listOf(
-            "sends", "receives", "datesend", "datereceive", "messages",
-            "sender", "receiver", "recipient", "from number", "to number",
-            "message body", "message text", "timestamp", "date/time", "body",
-            "calling number", "called number", "submit time", "message data",
-            "brief message export", "رقم المرسل", "المرسل", "المستقبل", "نص الرسالة", "نص الرساله"
-        )
-        return smsSignatures.any { sample.contains(it) }
-    }
 
     fun shouldSkipLegacyXls(name: String, prefix: ByteArray, sizeBytes: Long): Boolean {
         val extension = name.substringAfterLast('.', "").lowercase(Locale.ROOT)

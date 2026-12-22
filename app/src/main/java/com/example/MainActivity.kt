@@ -908,7 +908,7 @@ fun DaleelRootApp(
                                                 ?.trim()?.takeIf { currentSmsState.selectedArchiveId == null && it.isNotBlank() }
                                             pendingSmsCollectionId = currentSmsState.selectedCollectionId
                                             smsExcelPicker.launch(
-                                                arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.ms-excel", "application/vnd.ms-excel.sheet.macroEnabled.12", "text/csv", "text/tab-separated-values", "text/plain", "application/octet-stream", "*/*")
+                                                arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.ms-excel", "application/vnd.ms-excel.sheet.macroEnabled.12")
                                             )
                                         }
                                     },
@@ -917,7 +917,7 @@ fun DaleelRootApp(
                                             pendingSmsCollectionName = collectionName
                                             pendingSmsCollectionId = collectionId
                                             smsExcelPicker.launch(
-                                                arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.ms-excel", "application/vnd.ms-excel.sheet.macroEnabled.12", "text/csv", "text/tab-separated-values", "text/plain", "application/octet-stream", "*/*")
+                                                arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.ms-excel", "application/vnd.ms-excel.sheet.macroEnabled.12")
                                             )
                                         }
                                     },
