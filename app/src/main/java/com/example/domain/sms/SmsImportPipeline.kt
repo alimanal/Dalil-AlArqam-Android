@@ -362,12 +362,12 @@ object SmsImportPipeline {
         if (value.isBlank()) return ""
         val withoutPhone = ArabicNormalizer.normalizeDigitsToAscii(value)
             .replace(
-                Regex("""(?<![\\p{L}\\p{N}])\\+?[0-9][0-9\\s().,/-]*[0-9](?![\\p{L}\\p{N}])"""),
+                Regex("""(?<![\p{L}\p{N}])\+?[0-9][0-9\s().,/-]*[0-9](?![\p{L}\p{N}])"""),
                 " "
             )
-            .replace(Regex("""(?iu)\\b(?:رقم|هاتف|phone|number|mobile)\\b"""), " ")
-            .replace(Regex("""[|,;:()\\[\\]{}]+"""), " ")
-            .replace(Regex("""\\s+"""), " ")
+            .replace(Regex("""(?iu)\b(?:رقم|هاتف|phone|number|mobile)\b"""), " ")
+            .replace(Regex("""[|,;:()\[\]{}]+"""), " ")
+            .replace(Regex("""\s+"""), " ")
             .trim()
         return withoutPhone.takeIf { name ->
             name.length <= 120 && name.any(Char::isLetter) && name.none(Char::isDigit)
