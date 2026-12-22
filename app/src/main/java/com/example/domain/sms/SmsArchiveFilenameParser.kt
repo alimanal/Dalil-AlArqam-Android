@@ -2,6 +2,7 @@ package com.example.domain.sms
 
 import com.example.domain.importer.OwnerFolderNameResolver
 import com.example.domain.normalization.PhoneNormalizer
+import com.example.domain.normalization.ArabicNormalizer
 
 /** Optional owner identity inferred from a consistently named source workbook. */
 data class SmsArchiveOwnerSuggestion(
@@ -19,14 +20,14 @@ object SmsArchiveFilenameParser {
     fun isExcludedNonSmsFileName(fileName: String): Boolean {
         val leaf = fileName.substringAfterLast('/').substringAfterLast('\\')
         val stem = leaf.substringBeforeLast('.', leaf)
-        val token = stem.lowercase().filter(Char::isLetterOrDigit)
-        return token.startsWith("callhisto") ||
-            token.startsWith("callhistory") ||
-            token.startsWith("calllog") ||
-            token.startsWith("callrecord") ||
-            token.startsWith("سجلالمكالمات") ||
-            token.startsWith("سجلمكالمات") ||
-            token.startsWith("تاريخالمكالمات")
+        // [مُعدل] افحص الاسم كاملاً بعد إزالة المسافات والرموز وتوحيد أشكال الحروف العربية.
+        // يتم استدعاء هذا الفلتر قبل النسخ المرحلي أو فتح مصنف Excel.
+        val token = ArabicNormalizer.normalize(stem).lowercase().filter(Char::isLetterOrDigit)
+        val excludedNameTokens = listOf(
+            "contacts", "contact", "callhisto", "callhistory", "calllog", "callrecord",
+            "ارقام", "دليلالهاتف", "سجلالمكالمات", "سجلمكالمات", "تاريخالمكالمات"
+        )
+        return excludedNameTokens.any(token::contains)
     }
 
     private val phoneCandidate = Regex(
