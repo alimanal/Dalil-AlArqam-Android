@@ -503,4 +503,85 @@ class SmsArchiveScreenUiTests {
         assertEquals(null, requestedStart)
         assertEquals(null, requestedEnd)
     }
+
+    @Test
+    fun ownerCanChooseSmsFilesOrStartRecursiveFolderImportFromArchiveHome() {
+        var filePickerCalls = 0
+        var folderPickerCalls = 0
+        composeRule.setContent {
+            DaleelTheme {
+                SmsArchiveScreen(
+                    state = SmsArchiveUiState(),
+                    isOwner = true,
+                    onPickArchiveFolder = {},
+                    onDeleteArchive = {},
+                    onRenameArchive = { _, _ -> },
+                    onSelectArchive = {},
+                    onPickExcel = { filePickerCalls++ },
+                    onPickExcelFolder = { folderPickerCalls++ },
+                    onStartImport = {},
+                    onUpdateColumn = { _, _, _ -> },
+                    onOwnerIdentityChange = { _, _ -> },
+                    onIncludeSheet = { _, _ -> },
+                    onExcludeCarriersChange = {},
+                    onExcludeAdvertisementsChange = {},
+                    onExcludeMissedCallNotificationsChange = {},
+                    onAllowedSendersChange = {},
+                    onAllowedPhrasesChange = {},
+                    onSearchPhone = {},
+                    onOpenConversation = {},
+                    onLoadMoreMessages = {},
+                    onCloseConversation = {},
+                    onBackToArchives = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("sms_archive_pick_files").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("sms_archive_pick_folder").assertIsDisplayed().performClick()
+        assertEquals(1, filePickerCalls)
+        assertEquals(1, folderPickerCalls)
+    }
+
+    @Test
+    fun ownerCanChooseSmsFilesOrStartRecursiveFolderImportInsideCollection() {
+        var filePickerCalls = 0
+        var folderPickerCalls = 0
+        composeRule.setContent {
+            DaleelTheme {
+                SmsArchiveScreen(
+                    state = SmsArchiveUiState(
+                        selectedCollectionName = "تفريغات عام 2026",
+                        selectedCollectionId = "collection-2026"
+                    ),
+                    isOwner = true,
+                    onPickArchiveFolder = {},
+                    onDeleteArchive = {},
+                    onRenameArchive = { _, _ -> },
+                    onSelectArchive = {},
+                    onPickExcel = { filePickerCalls++ },
+                    onPickExcelFolder = { folderPickerCalls++ },
+                    onStartImport = {},
+                    onUpdateColumn = { _, _, _ -> },
+                    onOwnerIdentityChange = { _, _ -> },
+                    onIncludeSheet = { _, _ -> },
+                    onExcludeCarriersChange = {},
+                    onExcludeAdvertisementsChange = {},
+                    onExcludeMissedCallNotificationsChange = {},
+                    onAllowedSendersChange = {},
+                    onAllowedPhrasesChange = {},
+                    onSearchPhone = {},
+                    onOpenConversation = {},
+                    onLoadMoreMessages = {},
+                    onCloseConversation = {},
+                    onBackToArchives = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("sms_archive_add_dump_to_collection").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("sms_archive_add_folder_to_collection").assertIsDisplayed().performClick()
+        assertEquals(1, filePickerCalls)
+        assertEquals(1, folderPickerCalls)
+    }
 }
