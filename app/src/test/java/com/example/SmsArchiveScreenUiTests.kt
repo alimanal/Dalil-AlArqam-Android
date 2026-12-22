@@ -19,6 +19,8 @@ import com.example.data.db.dao.SmsArchiveOverview
 import com.example.ui.screens.SmsArchiveScreen
 import com.example.ui.theme.DaleelTheme
 import com.example.ui.viewmodel.SmsArchiveUiState
+import com.example.ui.viewmodel.SmsArchiveImportPreview
+import com.example.ui.viewmodel.SmsSheetMappingDraft
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -583,5 +585,63 @@ class SmsArchiveScreenUiTests {
         composeRule.onNodeWithTag("sms_archive_add_folder_to_collection").assertIsDisplayed().performClick()
         assertEquals(1, filePickerCalls)
         assertEquals(1, folderPickerCalls)
+    }
+
+    @Test
+    fun unidentifiedSmsWorkbookRequiresOwnerNameAndShowsPhoneAsOptional() {
+        val preview = SmsArchiveImportPreview(
+            fileName = "MessagesBackup.xlsx",
+            stagedFilePath = "/tmp/messages.xlsx",
+            contentHash = "content-hash",
+            sheets = listOf(
+                SmsSheetMappingDraft(
+                    sheetName = "Messages",
+                    headers = listOf("Sender", "Receiver", "Body", "Date"),
+                    include = true,
+                    hasHeaderRow = true,
+                    headerRowNumber = 1L,
+                    senderColumn = 0,
+                    receiverColumn = 1,
+                    bodyColumn = 2,
+                    dateColumn = 3,
+                    timeColumn = null
+                )
+            ),
+            requiresOwnerName = true
+        )
+        composeRule.setContent {
+            DaleelTheme {
+                SmsArchiveScreen(
+                    state = SmsArchiveUiState(preview = preview),
+                    isOwner = true,
+                    onPickArchiveFolder = {},
+                    onDeleteArchive = {},
+                    onRenameArchive = { _, _ -> },
+                    onSelectArchive = {},
+                    onPickExcel = {},
+                    onPickExcelFolder = {},
+                    onStartImport = {},
+                    onUpdateColumn = { _, _, _ -> },
+                    onOwnerIdentityChange = { _, _ -> },
+                    onIncludeSheet = { _, _ -> },
+                    onExcludeCarriersChange = {},
+                    onExcludeAdvertisementsChange = {},
+                    onExcludeMissedCallNotificationsChange = {},
+                    onAllowedSendersChange = {},
+                    onAllowedPhrasesChange = {},
+                    onSearchPhone = {},
+                    onOpenConversation = {},
+                    onLoadMoreMessages = {},
+                    onCloseConversation = {},
+                    onBackToArchives = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("sms_archive_owner_name").assertIsDisplayed()
+        composeRule.onNodeWithText("اسم صاحب التفريغ (مطلوب)").assertIsDisplayed()
+        composeRule.onNodeWithText(
+            "لم يُستنتج اسم من الملف أو المجلد. أدخل الاسم قبل الاستيراد؛ رقم الهاتف اختياري."
+        ).assertIsDisplayed()
     }
 }
