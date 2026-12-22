@@ -61,10 +61,10 @@ object SmsImportPipeline {
     private val AT_SEPARATOR_REGEX = Regex("""\s+at\s+""", RegexOption.IGNORE_CASE)
     private val EXPLICIT_UTC_OFFSET_REGEX = Regex("""\(UTC([+-])(\d{1,2})(?::?(\d{2}))?\)""", RegexOption.IGNORE_CASE)
     private val DIRECTION_SEPARATOR_REGEX = Regex("""[\s_\-]+""")
-    private val EMBEDDED_PHONE_REGEX = Regex("""(?<![\p{L}\p{N}])\+?[0-9][0-9\s().,/-]*[0-9](?![\p{L}\p{N}])""")
-    private val EMBEDDED_LABEL_REGEX = Regex("""(?iu)\b(?:رقم|هاتف|phone|number|mobile)\b""")
-    private val EMBEDDED_PUNCTUATION_REGEX = Regex("""[|,;:()\[\]{}]+""")
-    private val WHITESPACE_REGEX = Regex("""\s+""")
+    private val EMBEDDED_PHONE_REGEX = """(?<![\p{L}\p{N}])\+?[0-9][0-9\s().,/-]*[0-9](?![\p{L}\p{N}])""")
+    private val EMBEDDED_LABEL_REGEX = EMBEDDED_LABEL_REGEX
+    private val EMBEDDED_PUNCTUATION_REGEX = EMBEDDED_PUNCTUATION_REGEX
+    private val WHITESPACE_REGEX = WHITESPACE_REGEX
     private val FORMATTERS = ThreadLocal.withInitial { HashMap<String, SimpleDateFormat>() }
 
     private fun formatter(pattern: String, timeZone: TimeZone): SimpleDateFormat {
@@ -423,12 +423,12 @@ object SmsImportPipeline {
         val withoutPhone = ArabicNormalizer.normalizeDigitsToAscii(value)
             .replace("_x000d_", " ", ignoreCase = true)
             .replace(
-                Regex("""(?<![\p{L}\p{N}])\+?[0-9][0-9\s().,/-]*[0-9](?![\p{L}\p{N}])"""),
+                """(?<![\p{L}\p{N}])\+?[0-9][0-9\s().,/-]*[0-9](?![\p{L}\p{N}])"""),
                 " "
             )
-            .replace(Regex("""(?iu)\b(?:رقم|هاتف|phone|number|mobile)\b"""), " ")
-            .replace(Regex("""[|,;:()\[\]{}]+"""), " ")
-            .replace(Regex("""\s+"""), " ")
+            .replace(EMBEDDED_LABEL_REGEX, " ")
+            .replace(EMBEDDED_PUNCTUATION_REGEX, " ")
+            .replace(WHITESPACE_REGEX, " ")
             .trim()
         return withoutPhone.takeIf { name ->
             name.length <= 120 && name.any(Char::isLetter) && name.none(Char::isDigit)
