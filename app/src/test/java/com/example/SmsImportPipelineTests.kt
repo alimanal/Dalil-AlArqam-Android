@@ -601,4 +601,19 @@ class SmsImportPipelineTests {
         )
     }
 
+    @Test
+    fun cachedTimestampParsingRemainsStableAcrossRepeatedRowsAndTimeZones() {
+        val utc = TimeZone.getTimeZone("UTC")
+        val plusThree = TimeZone.getTimeZone("GMT+03:00")
+        val utcExpected = SmsImportPipeline.parseTimestamp("2026-12-05 14:35:20", timeZone = utc)
+        val plusThreeExpected = SmsImportPipeline.parseTimestamp("2026-12-05 14:35:20", timeZone = plusThree)
+        assertNotNull(utcExpected)
+        assertNotNull(plusThreeExpected)
+        assertEquals(3L * 60L * 60L * 1000L, utcExpected!! - plusThreeExpected!!)
+        repeat(500) {
+            assertEquals(utcExpected, SmsImportPipeline.parseTimestamp("2026-12-05 14:35:20", timeZone = utc))
+            assertEquals(plusThreeExpected, SmsImportPipeline.parseTimestamp("2026-12-05 14:35:20", timeZone = plusThree))
+        }
+    }
+
 }
