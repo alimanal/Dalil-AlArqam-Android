@@ -281,7 +281,27 @@ class SmsRealWorldTemplatesTests {
         assertEquals(SheetContentType.SMS, classify(rows).type)
         assertEquals(listOf(3), detection.receivedTimestampCandidates)
         assertEquals(listOf(4), detection.sentTimestampCandidates)
-        assertTrue(detection.requiresOwnerPhoneForTimestampSelection)
+        // [مُعدل] عمود المجلد يحدد الاتجاه صراحةً (Inbox)، لذلك لا نطلب رقم المالك
+        // للاختيار بين ختم الاستلام والإرسال؛ نتحقق من اختيار وقت الاستلام فعلياً.
+        val mapping = detection.mapping
+        assertNotNull(mapping)
+        assertEquals(6, mapping?.directionColumn)
+        assertFalse(detection.requiresOwnerPhoneForTimestampSelection)
+        val imported = SmsImportPipeline.mapRow(
+            rows[1],
+            mapping!!,
+            archiveId = 1,
+            sourceFileId = 1,
+            timeZone = TimeZone.getTimeZone("UTC")
+        )
+        assertNotNull(imported.message)
+        assertEquals(
+            SmsImportPipeline.parseTimestamp(
+                "2020-05-22 10:58:00",
+                timeZone = TimeZone.getTimeZone("UTC")
+            ),
+            imported.message?.timestampMs
+        )
     }
 
     @Test
