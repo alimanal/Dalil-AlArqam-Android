@@ -888,6 +888,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             }
             if (drafts.isEmpty()) { staged.delete(); return null }
             val resolvedOwnerName = ownerSuggestion.ownerName ?: archive?.ownerName
+            val resolvedOwnerPhone = ownerSuggestion.ownerPhone ?: archive?.ownerPhone
             val ownerFolderKey = collectionName?.takeIf(String::isNotBlank)?.let {
                 collectionId?.takeIf(String::isNotBlank)?.let { id ->
                     OwnerFolderNameResolver.identityFolderKey(ownerFolderSegments.orEmpty(), id)
@@ -899,7 +900,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 contentHash = hash,
                 sheets = drafts,
                 ownerName = resolvedOwnerName,
-                ownerPhone = ownerSuggestion.ownerPhone ?: archive?.ownerPhone,
+                ownerPhone = resolvedOwnerPhone,
                 ownerPhones = (ownerSuggestion.ownerPhones + listOfNotNull(archive?.ownerPhone)).distinct(),
                 fallbackDisplayName = SmsArchiveFilenameParser.fallbackDisplayName(name),
                 collectionName = collectionName?.takeIf(String::isNotBlank),
@@ -907,7 +908,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 ownerFolderKey = ownerFolderKey,
                 primaryPhoneFromFile = ownerSuggestion.primaryPhoneFromFile && ownerSuggestion.ownerPhone != null,
                 allowNameOnlyReuse = ownerFolderKey == null,
-                requiresOwnerName = resolvedOwnerName.isNullOrBlank()
+                requiresOwnerName = resolvedOwnerName.isNullOrBlank() && resolvedOwnerPhone.isNullOrBlank()
             )
         } catch (error: Exception) {
             staged.delete()
