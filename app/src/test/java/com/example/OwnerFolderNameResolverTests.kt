@@ -38,6 +38,24 @@ class OwnerFolderNameResolverTests {
         )
     }
 
+    @Test fun technicalContactToExcelFolderDoesNotOverrideHumanOwnerFolder() {
+        assertEquals(
+            "يحيى محمد قاسم اليمني",
+            OwnerFolderNameResolver.resolve(
+                listOf("تفريغات شهر 11", "يحيى محمد قاسم اليمني", "Contact To Excel"),
+                "file.xlsx"
+            )
+        )
+    }
+
+    @Test fun commonExportAndBackupApplicationFoldersAreGeneric() {
+        listOf(
+            "Contact To Excel", "Contacts To Excel", "Excel Contacts", "VCF To Excel",
+            "SMS Backup and Restore", "Super Backup", "All Backup", "Export Contacts",
+            "Phone Contacts", "SIM Contacts", "WhatsApp", "Telegram", "Viber"
+        ).forEach { folder -> assertTrue("$folder should be treated as a technical folder", OwnerFolderNameResolver.isGenericFolder(folder)) }
+    }
+
     @Test fun nearestPersonalFolderWinsOverGenericAndDateFolders() {
         assertEquals(
             "محمد صالح",
