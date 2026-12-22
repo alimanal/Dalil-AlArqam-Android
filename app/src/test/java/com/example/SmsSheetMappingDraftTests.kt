@@ -35,4 +35,33 @@ class SmsSheetMappingDraftTests {
         assertNull(manuallyOverridden.sentTimestampColumn)
         assertFalse(manuallyOverridden.requiresOwnerPhone)
     }
+
+    @Test
+    fun manualDateOverrideDoesNotRemoveIndependentDirectionPhoneRequirement() {
+        val detected = SmsSheetMappingDraft(
+            sheetName = "Messages",
+            headers = listOf("Phone", "Direction", "Body", "DateReceive", "DateSend"),
+            include = true,
+            hasHeaderRow = true,
+            headerRowNumber = 1L,
+            senderColumn = null,
+            receiverColumn = null,
+            bodyColumn = 2,
+            dateColumn = 3,
+            timeColumn = null,
+            peerPhoneColumn = 0,
+            directionColumn = 1,
+            receivedTimestampColumn = 3,
+            sentTimestampColumn = 4,
+            requiresOwnerPhone = true,
+            requiresOwnerPhoneForDirection = true,
+            requiresOwnerPhoneForTimestampSelection = true
+        )
+
+        val manuallyOverridden = detected.withColumn(SmsColumnRole.DATE, 4)
+
+        assertFalse(manuallyOverridden.requiresOwnerPhoneForTimestampSelection)
+        assertEquals(true, manuallyOverridden.requiresOwnerPhoneForDirection)
+        assertEquals(true, manuallyOverridden.requiresOwnerPhone)
+    }
 }
