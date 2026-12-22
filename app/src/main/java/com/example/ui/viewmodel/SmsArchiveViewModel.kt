@@ -1118,6 +1118,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         }
         val included = preview.sheets.filter { it.include }
         val ownerNormalized = PhoneNormalizer.normalize(preview.ownerPhone.orEmpty(), "YE")
+        val importingIntoSelectedArchive = selectedArchiveId != null &&
+            !preview.resolveOwnerArchiveIndependently && collectionName == null
         if (included.any { it.requiresOwnerPhone } && preview.ownerPhone.isNullOrBlank()) {
             _state.update {
                 it.copy(
@@ -1128,7 +1130,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             }
             return
         }
-        val existingOwnerNormalized = if (collectionName == null) PhoneNormalizer.normalize(current.archiveOwnerPhone, "YE") else null
+        val existingOwnerNormalized = if (importingIntoSelectedArchive) PhoneNormalizer.normalize(current.archiveOwnerPhone, "YE") else null
         val previewVerifiedPhones = preview.ownerPhones.mapNotNull { raw ->
             PhoneNormalizer.normalize(raw, "YE").takeIf { it.isValid }?.normalizedPhone
         }.toSet()
@@ -1210,10 +1212,10 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 val taskId = UUID.randomUUID().toString()
                 val persistedName = preview.ownerName?.trim()?.takeIf(String::isNotBlank)
                     ?: archive.ownerName?.takeIf(String::isNotBlank)
-                    ?: current.archiveOwnerName.takeIf { collectionName == null && it.isNotBlank() }
+                    ?: current.archiveOwnerName.takeIf { importingIntoSelectedArchive && it.isNotBlank() }
                 val persistedPhone = ownerNormalized.normalizedPhone.takeIf { ownerNormalized.isValid }
                     ?: archive.ownerPhone?.takeIf(String::isNotBlank)
-                    ?: current.archiveOwnerPhone.takeIf { collectionName == null && it.isNotBlank() }
+                    ?: current.archiveOwnerPhone.takeIf { importingIntoSelectedArchive && it.isNotBlank() }
                 val mappings = included.mapNotNull {
                     it.toSerializable(
                         persistedPhone,
