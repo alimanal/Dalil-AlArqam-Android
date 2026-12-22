@@ -48,6 +48,15 @@ class OwnerFolderNameResolverTests {
         )
     }
 
+    @Test fun resolveIdentityPrefersHumanOwnerAboveContactToExcelFolder() {
+        val identity = OwnerFolderNameResolver.resolveIdentity(
+            listOf("تفريغات شهر 11", "يحيى محمد قاسم اليمني", "Contact To Excel"),
+            "contacts.xlsx"
+        )
+        assertEquals("يحيى محمد قاسم اليمني", identity.ownerName)
+        assertTrue(identity.normalizedPhoneNumbers.isEmpty())
+    }
+
     @Test fun commonExportAndBackupApplicationFoldersAreGeneric() {
         listOf(
             "Contact To Excel", "Contacts To Excel", "Excel Contacts", "VCF To Excel",
