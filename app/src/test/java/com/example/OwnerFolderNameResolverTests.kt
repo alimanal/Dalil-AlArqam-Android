@@ -118,4 +118,10 @@ class OwnerFolderNameResolverTests {
         )
     }
 
+
+    @Test fun recognizesGenericFolderNamesWithYearAndDateSuffixes() {
+        assertTrue(OwnerFolderNameResolver.isGenericFolder("تفريغات عام 2020"))
+        assertTrue(OwnerFolderNameResolver.isGenericFolder("Contacts_١٣-يونيو-٢٠٢٢"))
+        assertTrue(OwnerFolderNameResolver.isGenericFolder("Backup_2026-12"))
+    }
 }

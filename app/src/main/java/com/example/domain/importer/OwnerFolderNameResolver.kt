@@ -117,14 +117,31 @@ object OwnerFolderNameResolver {
             ascii.matches(Regex("(0?[1-9]|1[0-2])")) ||
             ascii.matches(Regex("شهر(0?[1-9]|1[0-2])"))
         ) return true
-        if (ascii.matches(Regex("\\d{4}([_-]?\\d{2}){1,2}"))) return true
-        if (ascii.matches(Regex("\\d{1,2}[-_/]\\d{1,2}[-_/]20\\d{2}"))) return true
-        if (ascii.matches(Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"))) return true
-        val prefix = ascii.replace(Regex("^(تفريغات|تفريغ|السنوات|سنوات|سنه|عام)"), "")
-        if (prefix.matches(year) || prefix.matches(Regex("شهر(0?[1-9]|1[0-2])"))) return true
-        if (prefix in normalizedMonths ||
-            (prefix.startsWith("شهر") && prefix.removePrefix("شهر") in normalizedMonths)
-        ) return true
+        if (ascii.matches(Regex("""20(1[5-9]|2[0-9]|30)\d{2,4}"""))) return true
+        if (ascii.matches(Regex("""\d{1,2}[-_/]\d{1,2}[-_/]20\d{2}"""))) return true
+        if (ascii.matches(Regex("""[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"""))) return true
+
+        // Generic storage/export labels often carry a year or date suffix, for example
+        // "Contacts 2020", "Backup_2026-12", or "تفريغات عام 2020".
+        val genericPrefixes = normalizedGeneric.sortedByDescending(String::length)
+        var suffix = ascii
+        while (true) {
+            val prefix = genericPrefixes.firstOrNull(suffix::startsWith) ?: break
+            suffix = suffix.removePrefix(prefix)
+        }
+        if (suffix.isNotBlank()) {
+            if (suffix.matches(year) ||
+                suffix.matches(Regex("""20(1[5-9]|2[0-9]|30)\d{2,4}""")) ||
+                suffix.matches(Regex("""(0?[1-9]|1[0-2])""")) ||
+                suffix.matches(Regex("""شهر(0?[1-9]|1[0-2])"""))
+            ) return true
+            if (normalizedMonths.any { month ->
+                    suffix.startsWith(month) && suffix.removePrefix(month).matches(year)
+                }) return true
+            if (normalizedMonths.any { month ->
+                    Regex("""\d{1,2}\${Regex.escape(month)}20\d{2}""").matches(suffix)
+                }) return true
+        }
         return normalizedMonths.any { month ->
             ascii.startsWith(month) && ascii.removePrefix(month).matches(year)
         }
