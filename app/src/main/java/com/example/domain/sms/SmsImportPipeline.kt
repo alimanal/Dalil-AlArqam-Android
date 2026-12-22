@@ -138,7 +138,12 @@ object SmsImportPipeline {
             val peerCell = cell(mapping.peerPhoneColumn)
             inferredPeerName = extractEmbeddedName(peerCell)
             val peerRaw = extractOnePhone(peerCell)
-                ?: return SmsRowImportResult(null, false, false, "INVALID_PEER_PHONE", "رقم جهة الاتصال في عمود Phone غير صالح.")
+                ?: if (directionKind(cell(mapping.directionColumn)) == "IN" && isServiceSenderId(peerCell)) {
+                    // [مُعدل] بعض قوالب الهاتف تضع اسم خدمة أو رمزاً قصيراً في Phone للرسائل الواردة.
+                    peerCell.trim()
+                } else {
+                    return SmsRowImportResult(null, false, false, "INVALID_PEER_PHONE", "رقم جهة الاتصال في عمود Phone غير صالح.")
+                }
             when (directionKind(cell(mapping.directionColumn))) {
                 "IN" -> {
                     sender = peerRaw
@@ -240,7 +245,8 @@ object SmsImportPipeline {
                 decision.reason.name, decision.explanation
             )
         }
-        if ((!senderPhone.isValid && !unknownOwnerIsSender) ||
+        val senderIsServiceId = !senderPhone.isValid && isServiceSenderId(sender)
+        if ((!senderPhone.isValid && !unknownOwnerIsSender && !senderIsServiceId) ||
             (!receiverPhone.isValid && !unknownOwnerIsReceiver)
         ) {
             return SmsRowImportResult(
@@ -392,6 +398,16 @@ object SmsImportPipeline {
             if (parsed != null && position.index == normalized.length) return parsed.time
         }
         return null
+    }
+
+    // [مُضاف] معرّفات المرسل الخدمية والرموز القصيرة ليست أرقام هواتف شخصية.
+    // تُقبل فقط في موضع المرسل؛ أما المستقبل فيظل بحاجة إلى رقم/طرف موثوق.
+    private fun isServiceSenderId(value: String): Boolean {
+        val token = value.trim()
+        if (token.isEmpty()) return false
+        if (token.any(Char::isLetter)) return true
+        val digits = ArabicNormalizer.normalizeDigitsToAscii(token).filter(Char::isDigit)
+        return digits.length in 3..6
     }
 
     private fun cleanMessageBody(value: String): String = value
