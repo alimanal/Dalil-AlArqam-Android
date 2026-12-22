@@ -13,6 +13,7 @@ import androidx.work.workDataOf
 import com.example.DaleelApplication
 import com.example.R
 import com.example.data.db.entity.SmsArchiveFileEntity
+import com.example.data.db.dao.insertMessagesDeduplicated
 import com.example.data.db.entity.SmsMessageEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.decodeFromString
@@ -117,7 +118,7 @@ class SmsArchiveImportWorker(
                                     if (result.needsReview) reviewRows++
                                     batch.add(result.message)
                                     if (batch.size >= BATCH_SIZE) {
-                                        dao.insertMessages(batch)
+                                        dao.insertMessagesDeduplicated(batch)
                                         batch = ArrayList(BATCH_SIZE)
                                         setProgress(
                                             workDataOf(
@@ -137,7 +138,7 @@ class SmsArchiveImportWorker(
                     }
 
                     if (batch.isNotEmpty()) {
-                        dao.insertMessages(batch)
+                        dao.insertMessagesDeduplicated(batch)
                         batch = ArrayList(BATCH_SIZE)
                     }
                     val savedCount = dao.countMessagesForSourceFile(resolvedSourceFileId)
