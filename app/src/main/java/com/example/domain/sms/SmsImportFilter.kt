@@ -104,7 +104,8 @@ object SmsImportFilter {
         validatedPeerPhone: NormalizedPhoneResult? = null
     ): Result {
         val peer = validatedPeerPhone ?: PhoneNormalizer.normalize(peerPhone, "YE")
-        if (!peer.isValid) {
+        val peerIsServiceSender = peerIsSender && !peer.isValid && isServiceSenderId(peerPhone)
+        if (!peer.isValid && !peerIsServiceSender) {
             return Result(
                 Decision.EXCLUDE,
                 Reason.NON_PERSONAL_ENDPOINT,
@@ -177,7 +178,8 @@ object SmsImportFilter {
         // [مُعدل] يستقبل نتيجة التطبيع المحسوبة في مسار الصف بدلاً من تحليل الطرفين مرتين.
         val senderPhone = validatedSenderPhone ?: PhoneNormalizer.normalize(message.sender, "YE")
         val receiverPhone = validatedReceiverPhone ?: PhoneNormalizer.normalize(message.receiver, "YE")
-        if (!senderPhone.isValid || !receiverPhone.isValid) {
+        val senderIsServiceId = !senderPhone.isValid && isServiceSenderId(message.sender)
+        if ((!senderPhone.isValid && !senderIsServiceId) || !receiverPhone.isValid) {
             return Result(
                 Decision.EXCLUDE,
                 Reason.NON_PERSONAL_ENDPOINT,
@@ -214,7 +216,7 @@ object SmsImportFilter {
         val strongSignals = promotionalSignals.count { it.containsMatchIn(body) }
         val hasWeakSignal = weakPromotionalSignals.any { it.containsMatchIn(body) }
         val hasClearServiceNotice = clearServiceNoticePatterns.any { it.containsMatchIn(body) }
-        val senderIsAlphaId = !looksLikePhoneNumber(message.sender)
+        val senderIsAlphaId = senderIsServiceId
 
         if (settings.excludeAdvertisements && (strongSignals >= 1 || (hasWeakSignal && senderIsAlphaId && hasClearServiceNotice))) {
             return Result(Decision.EXCLUDE, Reason.CLEAR_ADVERTISEMENT, "محتوى ترويجي أو إشعار خدمة آلي واضح.")
@@ -267,6 +269,14 @@ object SmsImportFilter {
         "مكالمات فائتة",
         "مكالمات مفقودة"
     ).map(ArabicNormalizer::normalize).map(::normalizeBody)
+
+    private fun isServiceSenderId(value: String): Boolean {
+        val token = value.trim()
+        if (token.isEmpty()) return false
+        if (token.any(Char::isLetter)) return true
+        val digits = ArabicNormalizer.normalizeDigitsToAscii(token).filter(Char::isDigit)
+        return digits.length in 3..6
+    }
 
     private fun isKnownCarrierSender(sender: String): Boolean =
         carrierSenderAliases.any { alias ->
