@@ -60,6 +60,11 @@ object SmsImportPipeline {
     private val WEEKDAY_PREFIX_REGEX = Regex("""^\s*[\p{L}]+\s+""")
     private val AT_SEPARATOR_REGEX = Regex("""\s+at\s+""", RegexOption.IGNORE_CASE)
     private val EXPLICIT_UTC_OFFSET_REGEX = Regex("""\(UTC([+-])(\d{1,2})(?::?(\d{2}))?\)""", RegexOption.IGNORE_CASE)
+    private val DIRECTION_SEPARATOR_REGEX = Regex("""[\s_\-]+""")
+    private val EMBEDDED_PHONE_REGEX = Regex("""(?<![\p{L}\p{N}])\+?[0-9][0-9\s().,/-]*[0-9](?![\p{L}\p{N}])""")
+    private val EMBEDDED_LABEL_REGEX = Regex("""(?iu)\b(?:رقم|هاتف|phone|number|mobile)\b""")
+    private val EMBEDDED_PUNCTUATION_REGEX = Regex("""[|,;:()\[\]{}]+""")
+    private val WHITESPACE_REGEX = Regex("""\s+""")
     private val FORMATTERS = ThreadLocal.withInitial { HashMap<String, SimpleDateFormat>() }
 
     private fun formatter(pattern: String, timeZone: TimeZone): SimpleDateFormat {
@@ -116,7 +121,7 @@ object SmsImportPipeline {
         }
         fun directionKind(raw: String): String? {
             val normalized = ArabicNormalizer.normalize(raw).lowercase(Locale.ROOT)
-                .replace(Regex("[\\s_\\-]+"), "")
+                .replace(DIRECTION_SEPARATOR_REGEX, "")
             return when (normalized) {
                 "inbox", "incoming", "received", "receive", "in", "وارد", "واردة", "وارده", "استلام" -> "IN"
                 "sent", "outbox", "outgoing", "send", "out", "صادر", "صادرة", "صادره", "ارسال" -> "OUT"
