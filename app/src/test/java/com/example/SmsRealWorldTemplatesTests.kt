@@ -25,6 +25,69 @@ class SmsRealWorldTemplatesTests {
     private fun classify(rows: List<SmsRawSpreadsheetRow>, fileName: String = "export.xlsx") =
         SheetContentClassifier.classifySmsSheet(rows.map { it.cells }, fileName)
 
+
+    @Test
+    fun detectsSixDirectSmsWorkbookModelsUsingTheirRealHeaderShapes() {
+        val samples = listOf(
+            listOf(
+                row("Model 1", 1, "", "رسائل فورية (16)"),
+                row("Model 1", 2, "#", "من", "إلى", "الاتجاه", "المضمون", "Message Type", "الختم الزمني-التاريخ", "الختم الزمني-الوقت"),
+                row("Model 1", 3, "1", "714996746 يوسف", "", "واردة", "رسالة شخصية", "SMS", "2020-05-22 22:57:15", "22/05/2020 10:57:15 PM(UTC+3)")
+            ),
+            listOf(
+                row("Model 2", 1, "#", "من", "إلى", "نسخة", "نسخة مختفية", "الأولوية", "الاتجاه", "الموضوع", "المضمون", "نوع الرسالة", "SMSC", "وصف الجهاز", "المجلد", "الموقع", "المصدر", "الختم الزمني-التاريخ", "الختم الزمني-الوقت"),
+                row("Model 2", 2, "1", "712698952", "", "", "", "", "واردة", "", "رسالة شخصية", "SMS", "", "", "Inbox", "", "", "2021-02-05 10:13:23", "05/02/2021 10:13:23 AM(UTC+3)")
+            ),
+            listOf(
+                row("Model 3", 1, "وقت الاستلام", "رقم المستقبل", "المرسل", "الحالة", "وقت الارسال", "الرسالة", "-", "-"),
+                row("Model 3", 2, "2020-02-14 17:07:45", "967736035954", "967735337009", "s-delivered", "2020-02-14 17:07:00", "رسالة شخصية", "Reciever", "064a0648")
+            ),
+            listOf(
+                row("Model 4", 1, "", "رسائل فورية (1087)"),
+                row("Model 4", 2, "#", "من", "إلى", "المضمون", "نوع الرسالة", "SMSC", "وصف الجهاز", "المجلد", "الموقع", "المصدر", "الختم الزمني-التاريخ", "الختم الزمني-الوقت"),
+                row("Model 4", 3, "1", "MYSAWA-AD", "", "رسالة خدمة", "SMS", "+966505051152", "", "Inbox", "", "Phone", "2021-05-28 22:36:43", "28/05/2021 10:36:43 PM(UTC+3)")
+            ),
+            listOf(
+                row("Model 6", 1, "SNo", "Name", "Phone", "Body", "Date", "Type"),
+                row("Model 6", 2, "1", "محرش", "+967716204445", "رسالة شخصية", "السبت ٢٠/٠٢/٢٠٢١ at ٠٩:٤٠:٤٩ م", "inbox")
+            ),
+            listOf(
+                row("Model 7", 1, "#", "من", "إلى", "الاتجاه", "المضمون", "Message Type", "المجلد", "الختم الزمني-التاريخ", "الختم الزمني-الوقت"),
+                row("Model 7", 2, "1", "+966551016947", "", "واردة", "رسالة شخصية", "SMS", "Inbox", "2018-04-30 19:37:08", "4/30/2018 7:37:08 PM")
+            )
+        )
+
+        samples.forEachIndexed { index, rows ->
+            val detection = SmsColumnDetector.detect(rows)
+            assertNotNull("Model ${index + 1} must have a usable mapping", detection.mapping)
+            assertEquals("Model ${index + 1} must classify as SMS", SheetContentType.SMS, classify(rows).type)
+        }
+    }
+
+    @Test
+    fun preservesAlphaAndShortCodeSendersWhenTheReceiverIsVerified() {
+        val mapping = SmsColumnMapping(
+            senderColumn = 0,
+            receiverColumn = 1,
+            bodyColumn = 2,
+            dateColumn = 3,
+            directionColumn = 4,
+            ownerPhone = "771234567"
+        )
+        listOf("Facebook", "111 111").forEach { serviceSender ->
+            val result = SmsImportPipeline.mapRow(
+                row("Service SMS", 2, serviceSender, "", "إشعار خدمة شخصي", "2026-12-20 10:15:00", ""),
+                mapping,
+                archiveId = 3,
+                sourceFileId = 9,
+                timeZone = TimeZone.getTimeZone("UTC")
+            )
+            assertNotNull("$serviceSender should be preserved as a sender ID", result.message)
+            assertEquals("", result.message?.senderNormalized)
+            assertEquals("+967771234567", result.message?.receiverNormalized)
+        }
+    }
+
     @Test
     fun detectsInstantMessagesModel16AfterTitlePreamble() {
         val rows = listOf(
