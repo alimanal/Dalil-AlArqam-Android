@@ -337,7 +337,9 @@ class SmsImportPipelineTests {
         assertEquals(4, d1.mapping?.bodyColumn)
         assertEquals(7, d1.mapping?.dateColumn)
         assertEquals(3, d1.mapping?.directionColumn)
-        assertTrue(d1.requiresOwnerPhone)
+        assertFalse(d1.requiresOwnerPhone)
+        assertFalse(d1.requiresOwnerPhoneForDirection)
+        assertFalse(d1.requiresOwnerPhoneForTimestampSelection)
 
         val m2Headers = MutableList(17) { "" }
         m2Headers[1] = "من"; m2Headers[2] = "إلى"; m2Headers[6] = "الاتجاه"
@@ -372,7 +374,9 @@ class SmsImportPipelineTests {
         assertEquals(3, d4.mapping?.bodyColumn)
         assertEquals(11, d4.mapping?.dateColumn)
         assertEquals(7, d4.mapping?.directionColumn)
-        assertTrue(d4.requiresOwnerPhone)
+        assertFalse(d4.requiresOwnerPhone)
+        assertFalse(d4.requiresOwnerPhoneForDirection)
+        assertFalse(d4.requiresOwnerPhoneForTimestampSelection)
 
         val m5Headers = MutableList(42) { "" }
         m5Headers[18] = "من"; m5Headers[19] = "إلى"; m5Headers[25] = "المضمون"
@@ -399,7 +403,9 @@ class SmsImportPipelineTests {
         assertEquals(1, d6.mapping?.peerNameColumn)
         assertEquals(3, d6.mapping?.bodyColumn)
         assertEquals(5, d6.mapping?.directionColumn)
-        assertTrue(d6.requiresOwnerPhone)
+        assertFalse(d6.requiresOwnerPhone)
+        assertFalse(d6.requiresOwnerPhoneForDirection)
+        assertFalse(d6.requiresOwnerPhoneForTimestampSelection)
 
         val d7 = SmsColumnDetector.detect(
             listOf(
@@ -599,6 +605,18 @@ class SmsImportPipelineTests {
             expected,
             SmsImportPipeline.parseTimestamp("44171.00618055556", "06/12/2020 12:08:54 AM(UTC+3)", utc)
         )
+    }
+
+    @Test
+    fun excelSerialTimeFractionUsesTheWorkbookTimezoneNotTheDeviceDefault() {
+        val utc = TimeZone.getTimeZone("UTC")
+        val plusThree = TimeZone.getTimeZone("GMT+03:00")
+        val utcValue = SmsImportPipeline.parseTimestamp("44171", "12:08:54 AM", utc)
+        val plusThreeValue = SmsImportPipeline.parseTimestamp("44171", "12:08:54 AM", plusThree)
+
+        assertNotNull(utcValue)
+        assertNotNull(plusThreeValue)
+        assertEquals(3L * 60L * 60L * 1000L, utcValue!! - plusThreeValue!!)
     }
 
 }

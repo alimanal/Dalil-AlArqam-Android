@@ -2,6 +2,7 @@ package com.example.domain.sms
 
 import java.util.Locale
 import com.example.domain.normalization.PhoneNormalizer
+import com.example.domain.normalization.NormalizedPhoneResult
 import com.example.domain.normalization.ArabicNormalizer
 
 /**
@@ -11,6 +12,13 @@ import com.example.domain.normalization.ArabicNormalizer
  * remain importable so that personal conversations are never silently lost.
  */
 object SmsImportFilter {
+
+    // [مُعدل] تُهيّأ تعبيرات التطبيع قبل قوائم الأسماء التي تستدعي normalizeToken أثناء التهيئة.
+    private val MISSED_CALL_NUMBER_REGEX = Regex("""(?<!\d)\d{7,15}(?!\d)""")
+    private val YOU_MTN_NOTICE_REGEX = Regex("""^\d{7,15}\s+اتصل بك في\b""")
+    private val DIACRITICS_REGEX = Regex("""[\u064B-\u065F\u0670]""")
+    private val TOKEN_SEPARATOR_REGEX = Regex("""[\p{Punct}\p{Z}\s]+""")
+    private val WHITESPACE_REGEX = Regex("""\s+""")
 
     enum class Decision {
         KEEP,
@@ -99,10 +107,12 @@ object SmsImportFilter {
         peerPhone: String,
         body: String,
         peerIsSender: Boolean,
-        settings: Settings = Settings()
+        settings: Settings = Settings(),
+        validatedPeerPhone: NormalizedPhoneResult? = null
     ): Result {
-        val peer = PhoneNormalizer.normalize(peerPhone, "YE")
-        if (!peer.isValid) {
+        val peer = validatedPeerPhone ?: PhoneNormalizer.normalize(peerPhone, "YE")
+        val peerIsServiceSender = peerIsSender && !peer.isValid && isServiceSenderId(peerPhone)
+        if (!peer.isValid && !peerIsServiceSender) {
             return Result(
                 Decision.EXCLUDE,
                 Reason.NON_PERSONAL_ENDPOINT,
@@ -159,7 +169,12 @@ object SmsImportFilter {
         }
     }
 
-    fun classify(message: Message, settings: Settings = Settings()): Result {
+    fun classify(
+        message: Message,
+        settings: Settings = Settings(),
+        validatedSenderPhone: NormalizedPhoneResult? = null,
+        validatedReceiverPhone: NormalizedPhoneResult? = null
+    ): Result {
         val sender = normalizeToken(message.sender)
         val body = normalizeBody(message.body)
 
@@ -167,9 +182,15 @@ object SmsImportFilter {
             return Result(Decision.EXCLUDE, Reason.KNOWN_CARRIER_SENDER, "رسالة واردة من معرّف معروف لشركة اتصالات.")
         }
 
-        val senderPhone = PhoneNormalizer.normalize(message.sender, "YE")
-        val receiverPhone = PhoneNormalizer.normalize(message.receiver, "YE")
-        if (!senderPhone.isValid || !receiverPhone.isValid) {
+        // [مُعدل] يستقبل نتيجة التطبيع المحسوبة في مسار الصف بدلاً من تحليل الطرفين مرتين.
+        val senderPhone = validatedSenderPhone ?: PhoneNormalizer.normalize(message.sender, "YE")
+        val receiverPhone = validatedReceiverPhone ?: PhoneNormalizer.normalize(message.receiver, "YE")
+        // Direct exports may use a recognized service ID as the sender, but the receiver
+        // must still be a verified phone endpoint. Short arbitrary codes are not service IDs.
+        val senderIsServiceId = !senderPhone.isValid &&
+            receiverPhone.isValid &&
+            isServiceSenderId(message.sender)
+        if ((!senderPhone.isValid && !senderIsServiceId) || !receiverPhone.isValid) {
             return Result(
                 Decision.EXCLUDE,
                 Reason.NON_PERSONAL_ENDPOINT,
@@ -205,10 +226,7 @@ object SmsImportFilter {
 
         val strongSignals = promotionalSignals.count { it.containsMatchIn(body) }
         val hasWeakSignal = weakPromotionalSignals.any { it.containsMatchIn(body) }
-        val hasClearServiceNotice = clearServiceNoticePatterns.any { it.containsMatchIn(body) }
-        val senderIsAlphaId = !looksLikePhoneNumber(message.sender)
-
-        if (settings.excludeAdvertisements && (strongSignals >= 1 || (hasWeakSignal && senderIsAlphaId && hasClearServiceNotice))) {
+        if (settings.excludeAdvertisements && strongSignals >= 1) {
             return Result(Decision.EXCLUDE, Reason.CLEAR_ADVERTISEMENT, "محتوى ترويجي أو إشعار خدمة آلي واضح.")
         }
 
@@ -232,10 +250,10 @@ object SmsImportFilter {
         val normalized = normalizeBody(ArabicNormalizer.normalize(body))
         val hasMissedCallPhrase = MISSED_CALL_PHRASES.any(normalized::contains)
         val hasFromMarker = normalized.split(' ').contains("من")
-        val hasCallerNumber = Regex("""(?<!\d)\d{7,15}(?!\d)""")
+        val hasCallerNumber = MISSED_CALL_NUMBER_REGEX
             .containsMatchIn(ArabicNormalizer.normalizeDigitsToAscii(normalized))
         // [مُضاف] YOU / MTN Yemen uses a numeric sender and "اتصل بك في" followed by a call count.
-        val youMtnNotice = Regex("""^\d{7,15}\s+اتصل بك في\b""")
+        val youMtnNotice = YOU_MTN_NOTICE_REGEX
             .containsMatchIn(normalized) &&
             (normalized.contains("عددالمرات") || normalized.contains("عدد المرات"))
 
@@ -254,6 +272,15 @@ object SmsImportFilter {
         "مكالمات مفقودة"
     ).map(ArabicNormalizer::normalize).map(::normalizeBody)
 
+    private fun isServiceSenderId(value: String): Boolean {
+        val token = value.trim()
+        if (token.isEmpty()) return false
+        val compact = normalizeToken(token).filter(Char::isLetterOrDigit)
+        if (compact.any(Char::isLetter)) return compact.length in 4..32
+        val digits = ArabicNormalizer.normalizeDigitsToAscii(token).filter(Char::isDigit)
+        return digits.length in 4..6
+    }
+
     private fun isKnownCarrierSender(sender: String): Boolean =
         carrierSenderAliases.any { alias ->
             sender == alias || sender.startsWith("$alias ") || sender.endsWith(" $alias")
@@ -263,7 +290,7 @@ object SmsImportFilter {
         classify(message, settings).shouldImport
 
     private fun normalizeBody(value: String): String =
-        normalizeToken(value).replace(Regex("""\s+"""), " ")
+        normalizeToken(value).replace(WHITESPACE_REGEX, " ")
 
     private fun normalizeToken(value: String): String {
         val asciiDigits = value.map { ch ->
@@ -279,8 +306,8 @@ object SmsImportFilter {
             .replace('إ', 'ا')
             .replace('آ', 'ا')
             .replace('ى', 'ي')
-            .replace(Regex("""[\u064B-\u065F\u0670]"""), "")
-            .replace(Regex("""[\p{Punct}\p{Z}\s]+"""), " ")
+            .replace(DIACRITICS_REGEX, "")
+            .replace(TOKEN_SEPARATOR_REGEX, " ")
             .trim()
     }
 

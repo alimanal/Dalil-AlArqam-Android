@@ -25,6 +25,107 @@ class SmsRealWorldTemplatesTests {
     private fun classify(rows: List<SmsRawSpreadsheetRow>, fileName: String = "export.xlsx") =
         SheetContentClassifier.classifySmsSheet(rows.map { it.cells }, fileName)
 
+
+    @Test
+    fun detectsSixDirectSmsWorkbookModelsUsingTheirRealHeaderShapes() {
+        val samples = listOf(
+            listOf(
+                row("Model 1", 1, "", "رسائل فورية (16)"),
+                row("Model 1", 2, "#", "من", "إلى", "الاتجاه", "المضمون", "Message Type", "الختم الزمني-التاريخ", "الختم الزمني-الوقت"),
+                row("Model 1", 3, "1", "714996746 يوسف", "", "واردة", "رسالة شخصية", "SMS", "2020-05-22 22:57:15", "22/05/2020 10:57:15 PM(UTC+3)")
+            ),
+            listOf(
+                row("Model 2", 1, "#", "من", "إلى", "نسخة", "نسخة مختفية", "الأولوية", "الاتجاه", "الموضوع", "المضمون", "نوع الرسالة", "SMSC", "وصف الجهاز", "المجلد", "الموقع", "المصدر", "الختم الزمني-التاريخ", "الختم الزمني-الوقت"),
+                row("Model 2", 2, "1", "712698952", "", "", "", "", "واردة", "", "رسالة شخصية", "SMS", "", "", "Inbox", "", "", "2021-02-05 10:13:23", "05/02/2021 10:13:23 AM(UTC+3)")
+            ),
+            listOf(
+                row("Model 3", 1, "وقت الاستلام", "رقم المستقبل", "المرسل", "الحالة", "وقت الارسال", "الرسالة", "-", "-"),
+                row("Model 3", 2, "2020-02-14 17:07:45", "967736035954", "967735337009", "s-delivered", "2020-02-14 17:07:00", "رسالة شخصية", "Reciever", "064a0648")
+            ),
+            listOf(
+                row("Model 4", 1, "", "رسائل فورية (1087)"),
+                row("Model 4", 2, "#", "من", "إلى", "المضمون", "نوع الرسالة", "SMSC", "وصف الجهاز", "المجلد", "الموقع", "المصدر", "الختم الزمني-التاريخ", "الختم الزمني-الوقت"),
+                row("Model 4", 3, "1", "MYSAWA-AD", "", "رسالة خدمة", "SMS", "+966505051152", "", "Inbox", "", "Phone", "2021-05-28 22:36:43", "28/05/2021 10:36:43 PM(UTC+3)")
+            ),
+            listOf(
+                row("Model 6", 1, "SNo", "Name", "Phone", "Body", "Date", "Type"),
+                row("Model 6", 2, "1", "محرش", "+967716204445", "رسالة شخصية", "السبت ٢٠/٠٢/٢٠٢١ at ٠٩:٤٠:٤٩ م", "inbox")
+            ),
+            listOf(
+                row("Model 7", 1, "#", "من", "إلى", "الاتجاه", "المضمون", "Message Type", "المجلد", "الختم الزمني-التاريخ", "الختم الزمني-الوقت"),
+                row("Model 7", 2, "1", "+966551016947", "", "واردة", "رسالة شخصية", "SMS", "Inbox", "2018-04-30 19:37:08", "4/30/2018 7:37:08 PM")
+            )
+        )
+
+        samples.forEachIndexed { index, rows ->
+            val detection = SmsColumnDetector.detect(rows)
+            assertNotNull("Model ${index + 1} must have a usable mapping", detection.mapping)
+            assertEquals("Model ${index + 1} must classify as SMS", SheetContentType.SMS, classify(rows).type)
+            if (index == 2) {
+                assertEquals(6, detection.mapping?.directionColumn)
+                assertFalse(detection.requiresOwnerPhone)
+            }
+        }
+    }
+
+    @Test
+    fun usesRecieverAndSenderRowMarkersToChooseTheCorrectTimestampWithoutOwnerPhone() {
+        val rows = listOf(
+            row("Model 3", 1, "وقت الاستلام", "رقم المستقبل", "المرسل", "الحالة", "وقت الارسال", "الرسالة", "-", "-"),
+            row("Model 3", 2, "2020-02-14 17:07:45", "967736035954", "967735337009", "s-delivered", "2020-02-14 17:07:00", "رسالة واردة", "Reciever", "064a0648"),
+            row("Model 3", 3, "2020-02-14 17:23:46", "967735337009", "967736035954", "s-delivered", "2020-02-14 17:23:00", "118639102.0", "Sender", "118639102")
+        )
+        val detection = SmsColumnDetector.detect(rows)
+        val mapping = detection.mapping
+        assertNotNull(mapping)
+        assertEquals(6, mapping?.directionColumn)
+        assertFalse(detection.requiresOwnerPhone)
+
+        val incoming = SmsImportPipeline.mapRow(
+            rows[1], mapping!!, archiveId = 1, sourceFileId = 1,
+            timeZone = TimeZone.getTimeZone("UTC")
+        )
+        val outgoing = SmsImportPipeline.mapRow(
+            rows[2], mapping, archiveId = 1, sourceFileId = 1,
+            timeZone = TimeZone.getTimeZone("UTC")
+        )
+        assertNotNull(incoming.message)
+        assertNotNull(outgoing.message)
+        assertEquals(
+            SmsImportPipeline.parseTimestamp("2020-02-14 17:07:45", timeZone = TimeZone.getTimeZone("UTC")),
+            incoming.message?.timestampMs
+        )
+        assertEquals(
+            SmsImportPipeline.parseTimestamp("2020-02-14 17:23:00", timeZone = TimeZone.getTimeZone("UTC")),
+            outgoing.message?.timestampMs
+        )
+        assertEquals("118639102.0", outgoing.message?.body)
+    }
+
+    @Test
+    fun preservesAlphaAndShortCodeSendersWhenTheReceiverIsVerified() {
+        val mapping = SmsColumnMapping(
+            senderColumn = 0,
+            receiverColumn = 1,
+            bodyColumn = 2,
+            dateColumn = 3,
+            directionColumn = 4,
+            ownerPhone = "771234567"
+        )
+        listOf("Facebook", "111 111").forEach { serviceSender ->
+            val result = SmsImportPipeline.mapRow(
+                row("Service SMS", 2, serviceSender, "", "إشعار خدمة شخصي", "2026-12-20 10:15:00", ""),
+                mapping,
+                archiveId = 3,
+                sourceFileId = 9,
+                timeZone = TimeZone.getTimeZone("UTC")
+            )
+            assertNotNull("$serviceSender should be preserved as a sender ID", result.message)
+            assertEquals("", result.message?.senderNormalized)
+            assertEquals("+967771234567", result.message?.receiverNormalized)
+        }
+    }
+
     @Test
     fun detectsInstantMessagesModel16AfterTitlePreamble() {
         val rows = listOf(
@@ -91,28 +192,29 @@ class SmsRealWorldTemplatesTests {
             row("دردشة", 1, "دردشة (98)"),
             row(
                 "دردشة", 2,
-                "وقت البدء: التاريخ", "وقت البدء: الوقت", "من", "إلى", "المضمون",
-                "الختم الزمني-التاريخ", "الختم الزمني-الوقت", "نوع الرسالة", "المجلد"
+                "#", "دردشة #", "المعرف", "وقت البدء: التاريخ", "وقت البدء: الوقت",
+                "آخر نشاط: التاريخ", "آخر نشاط: الوقت", "الاسم", "الوصف", "المشاركون",
+                "عدد المرفقات", "المصدر", "رسالة فورية #", "من", "إلى",
+                "المضمون", "الحالة", "الختم الزمني: التاريخ", "الختم الزمني: الوقت",
+                "نوع الرسالة", "المجلد"
             ),
             row(
                 "دردشة", 3,
-                "2020-05-22", "10:00:00 PM", "Owner (المالك) غير معروف",
-                "714996746 يوسف سفياني", "مرحبا_x000d_بكم",
-                "22/05/2020", "10:57:15 PM(UTC+3)", "SMS", "Inbox"
+                "1", "1", "65", "2021-01-23 18:19:00", "23/01/2021 06:19:00 PM",
+                "2021-01-23 18:19:00", "23/01/2021 06:19:00 PM", "INFO", "وصف",
+                "INFO Owner (المالك)", "0", "Native Messages", "1", "INFO",
+                "Owner (المالك)", "SIGNAL: رمز تحقق", "مقروءة", "2021-01-23 18:19:00",
+                "23/01/2021 06:19:00 PM", "SMS", "Inbox"
             )
         )
         val detection = SmsColumnDetector.detect(rows)
         val mapping = detection.mapping
 
-        assertEquals(SheetContentType.SMS, classify(rows).type)
+        assertEquals(SheetContentType.UNCERTAIN, classify(rows).type)
         assertEquals(2L, detection.headerRowNumber)
-        assertNotNull(mapping)
-        assertEquals(5, mapping?.dateColumn)
-        assertEquals(6, mapping?.timeColumn)
-        assertEquals(8, mapping?.directionColumn)
-        assertNull(mapping?.receivedTimestampColumn)
+        assertNull(mapping)
+        assertTrue(detection.hasHeaderRow)
     }
-
     @Test
     fun prefersFullSendTimestampOverReceiveTimeOnlyAndSkipsHexPayload() {
         val hexPayload = "064a064806330641002006270644064506330641"
@@ -179,7 +281,27 @@ class SmsRealWorldTemplatesTests {
         assertEquals(SheetContentType.SMS, classify(rows).type)
         assertEquals(listOf(3), detection.receivedTimestampCandidates)
         assertEquals(listOf(4), detection.sentTimestampCandidates)
-        assertTrue(detection.requiresOwnerPhoneForTimestampSelection)
+        // [مُعدل] عمود المجلد يحدد الاتجاه صراحةً (Inbox)، لذلك لا نطلب رقم المالك
+        // للاختيار بين ختم الاستلام والإرسال؛ نتحقق من اختيار وقت الاستلام فعلياً.
+        val mapping = detection.mapping
+        assertNotNull(mapping)
+        assertEquals(6, mapping?.directionColumn)
+        assertFalse(detection.requiresOwnerPhoneForTimestampSelection)
+        val imported = SmsImportPipeline.mapRow(
+            rows[1],
+            mapping!!,
+            archiveId = 1,
+            sourceFileId = 1,
+            timeZone = TimeZone.getTimeZone("UTC")
+        )
+        assertNotNull(imported.message)
+        assertEquals(
+            SmsImportPipeline.parseTimestamp(
+                "2020-05-22 10:58:00",
+                timeZone = TimeZone.getTimeZone("UTC")
+            ),
+            imported.message?.timestampMs
+        )
     }
 
     @Test
