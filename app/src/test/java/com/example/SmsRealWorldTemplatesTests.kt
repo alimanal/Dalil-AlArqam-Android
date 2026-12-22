@@ -183,6 +183,34 @@ class SmsRealWorldTemplatesTests {
     }
 
     @Test
+    fun mapsSnoNamePhoneTemplateUsingArabicWeekdayTimestamp() {
+        val headers = row("SMS Backup", 1, "SNo", "Name", "Phone", "Body", "Date", "Type")
+        val data = row(
+            "SMS Backup", 2, "1", "يوسف سفياني", "714996746", "رسالة شخصية",
+            "السبت ٢٠/٠٢/٢٠٢١ at ٠٩:٤٠:٤٩ م", "inbox"
+        )
+        val detection = SmsColumnDetector.detect(listOf(headers, data))
+        val mapping = detection.mapping?.copy(ownerPhone = "+967771234567")
+
+        assertNotNull(mapping)
+        val result = SmsImportPipeline.mapRow(
+            data,
+            mapping!!,
+            archiveId = 1,
+            sourceFileId = 1,
+            timeZone = TimeZone.getTimeZone("UTC")
+        )
+        val expected = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+            clear()
+            set(2021, Calendar.FEBRUARY, 20, 21, 40, 49)
+        }.timeInMillis
+
+        assertNotNull(result.message)
+        assertEquals(expected, result.message?.timestampMs)
+        assertEquals("يوسف سفياني", result.message?.peerNameRaw)
+    }
+
+    @Test
     fun parsesArabicWeekdayTimestampWithArabicDigitsAndAtSeparator() {
         val utc = TimeZone.getTimeZone("UTC")
         val actual = SmsImportPipeline.parseTimestamp(
