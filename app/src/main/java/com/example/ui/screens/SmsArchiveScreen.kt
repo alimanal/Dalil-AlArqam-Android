@@ -539,7 +539,7 @@ fun SmsArchiveScreen(
                         if (state.files.isEmpty()) {
                             Text("لم تتم إضافة ملفات إلى هذا الأرشيف بعد.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        if (isOwner && state.selectedCollectionName.isNullOrBlank()) {
+                        if (isOwner) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
