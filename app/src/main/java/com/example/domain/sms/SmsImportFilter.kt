@@ -262,6 +262,7 @@ object SmsImportFilter {
     private val YOU_MTN_NOTICE_REGEX = Regex("""^\d{7,15}\s+اتصل بك في\b""")
     private val DIACRITICS_REGEX = Regex("""[\u064B-\u065F\u0670]""")
     private val TOKEN_SEPARATOR_REGEX = Regex("""[\p{Punct}\p{Z}\s]+""")
+    private val WHITESPACE_REGEX = Regex("""\\s+""")
 
     private val MISSED_CALL_PHRASES = listOf(
         "مكالمة فائتة",
@@ -287,7 +288,7 @@ object SmsImportFilter {
         classify(message, settings).shouldImport
 
     private fun normalizeBody(value: String): String =
-        normalizeToken(value).replace(Regex("""\s+"""), " ")
+        normalizeToken(value).replace(WHITESPACE_REGEX, " ")
 
     private fun normalizeToken(value: String): String {
         val asciiDigits = value.map { ch ->
