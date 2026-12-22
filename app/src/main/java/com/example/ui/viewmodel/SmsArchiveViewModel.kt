@@ -924,7 +924,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 ownerFolderKey = ownerFolderKey,
                 primaryPhoneFromFile = ownerSuggestion.primaryPhoneFromFile && ownerSuggestion.ownerPhone != null,
                 allowNameOnlyReuse = ownerFolderKey == null,
-                requiresOwnerName = resolvedOwnerName.isNullOrBlank() && resolvedOwnerPhone.isNullOrBlank(),
+                requiresOwnerName = resolvedOwnerName.isNullOrBlank(),
                 resolveOwnerArchiveIndependently = archiveId == null && collectionName.isNullOrBlank()
             )
         } catch (error: Exception) {
