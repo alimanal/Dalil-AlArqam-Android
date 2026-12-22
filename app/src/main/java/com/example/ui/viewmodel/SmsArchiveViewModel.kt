@@ -168,7 +168,9 @@ data class SmsArchiveImportPreview(
     val ownerFolderKey: String? = null,
     val primaryPhoneFromFile: Boolean = false,
     val allowNameOnlyReuse: Boolean = true,
-    val requiresOwnerName: Boolean = false
+    val requiresOwnerName: Boolean = false,
+    /** Root multi-file picks resolve each workbook to its own owner archive, not the prior queue item. */
+    val resolveOwnerArchiveIndependently: Boolean = false
 )
 
 data class SmsArchiveUiState(
@@ -917,7 +919,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 ownerFolderKey = ownerFolderKey,
                 primaryPhoneFromFile = ownerSuggestion.primaryPhoneFromFile && ownerSuggestion.ownerPhone != null,
                 allowNameOnlyReuse = ownerFolderKey == null,
-                requiresOwnerName = resolvedOwnerName.isNullOrBlank() && resolvedOwnerPhone.isNullOrBlank()
+                requiresOwnerName = resolvedOwnerName.isNullOrBlank() && resolvedOwnerPhone.isNullOrBlank(),
+                resolveOwnerArchiveIndependently = archiveId == null && collectionName.isNullOrBlank()
             )
         } catch (error: Exception) {
             staged.delete()
@@ -1166,7 +1169,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         primaryPhoneFromFile = preview.primaryPhoneFromFile,
                         allowNameOnlyReuse = preview.allowNameOnlyReuse
                     )
-                    selectedArchiveId != null -> selectedArchiveId
+                    selectedArchiveId != null && !preview.resolveOwnerArchiveIndependently -> selectedArchiveId
                     else -> {
                         val phone = ownerNormalized.normalizedPhone.takeIf { ownerNormalized.isValid }
                         val existing = repository.findExistingArchiveForOwner(
