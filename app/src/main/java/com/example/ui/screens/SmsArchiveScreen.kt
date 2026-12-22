@@ -972,7 +972,7 @@ private fun ImportPreviewCard(
             )
             if (requiresOwnerPhoneForTimestamp && preview.ownerPhone.isNullOrBlank()) {
                 Text(
-                    "يحتوي الملف على تاريخ إرسال وتاريخ استلام. عند غياب رقم صاحب الهاتف سيُستخدم تاريخ الاستلام وتُوسم الرسائل للمراجعة بدلاً من رفض الأرشفة."
+                    "يحتوي الملف على تاريخ إرسال وتاريخ استلام. عند غياب رقم صاحب الهاتف سيُستخدم تاريخ الاستلام وتُوسم الرسائل للمراجعة بدلاً من رفض الأرشفة.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary
                 )
