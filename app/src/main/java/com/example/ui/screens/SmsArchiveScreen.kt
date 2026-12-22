@@ -925,6 +925,11 @@ private fun ImportPreviewCard(
             }
         }.values.map { group -> group.first() to group.size }
     }
+    val requiresOwnerPhone = preview.sheets.any { it.include && it.requiresOwnerPhone }
+    val requiresOwnerPhoneForTimestamp = preview.sheets.any {
+        it.include && it.requiresOwnerPhoneForTimestampSelection &&
+            it.receivedTimestampColumn != null && it.sentTimestampColumn != null
+    }
     Card(
         Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
@@ -953,7 +958,11 @@ private fun ImportPreviewCard(
                 supportingText = {
                     Text(
                         if (preview.requiresOwnerName) {
-                            "لم يُستنتج اسم من الملف أو المجلد. أدخل الاسم قبل الاستيراد؛ رقم الهاتف اختياري."
+                            if (requiresOwnerPhone) {
+                                "لم يُستنتج اسم من الملف أو المجلد. أدخل الاسم ورقم الهاتف المطلوب لهذا النمط قبل الاستيراد."
+                            } else {
+                                "لم يُستنتج اسم من الملف أو المجلد. أدخل الاسم قبل الاستيراد؛ رقم الهاتف اختياري ما لم يتطلب تعيين الرسائل ذلك."
+                            }
                         } else {
                             "يُقرأ الاسم من اسم الملف أو المجلد إن وُجد، ويمكنك تصحيحه لهذا الملف فقط."
                         }
@@ -962,9 +971,7 @@ private fun ImportPreviewCard(
                 keyboardActions = rememberKeyboardDismissActions(),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
             )
-            if (preview.sheets.any { it.receivedTimestampColumn != null && it.sentTimestampColumn != null } &&
-                preview.ownerPhone.isNullOrBlank()
-            ) {
+            if (requiresOwnerPhoneForTimestamp && preview.ownerPhone.isNullOrBlank()) {
                 Text(
                     "يحتوي الملف على تاريخ إرسال وتاريخ استلام. أدخل رقم صاحب الهاتف لتحديد التاريخ الصحيح، أو غيّر تعيين عمود التاريخ يدوياً لاستخدام عمود واحد وتجاوز الحاجة إلى الرقم.",
                     style = MaterialTheme.typography.bodySmall,
@@ -988,8 +995,16 @@ private fun ImportPreviewCard(
                 onValueChange = { onOwnerIdentityChange(preview.ownerName.orEmpty(), it) },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                label = { Text("رقم صاحب الهاتف (اختياري إذا توفر الاسم)") },
-                supportingText = { Text("يُستخرج من اسم الملف إن وُجد. عند غيابه يمكن الربط بالاسم فقط؛ لن ينشئ التطبيق رقماً افتراضياً.") }
+                label = { Text(if (requiresOwnerPhone) "رقم صاحب الهاتف (مطلوب لهذا النمط)" else "رقم صاحب الهاتف (اختياري)") },
+                supportingText = {
+                    Text(
+                        if (requiresOwnerPhone) {
+                            "يحتاج تعيين المرسل/المستلم أو التاريخ إلى رقم صاحب الهاتف. عند الحاجة إلى التاريخ فقط، يمكنك اختيار عمود تاريخ واحد يدوياً لتجاوز هذا الشرط."
+                        } else {
+                            "يُستخرج من اسم الملف إن وُجد. عند غيابه يمكن الربط بالاسم فقط؛ لن ينشئ التطبيق رقماً افتراضياً."
+                        }
+                    )
+                }
             ,
                 keyboardActions = rememberKeyboardDismissActions(),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
@@ -1106,6 +1121,7 @@ private fun ImportPreviewCard(
                 onClick = onStartImport,
                 enabled = enabled &&
                     (!preview.requiresOwnerName || !preview.ownerName.isNullOrBlank()) &&
+                    (!requiresOwnerPhone || !preview.ownerPhone.isNullOrBlank()) &&
                     preview.sheets.any { it.include && it.isComplete },
                 modifier = Modifier.fillMaxWidth()
             ) {
