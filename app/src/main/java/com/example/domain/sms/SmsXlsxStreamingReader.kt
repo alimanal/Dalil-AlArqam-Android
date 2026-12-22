@@ -8,6 +8,7 @@ import org.xmlpull.v1.XmlPullParser
 import java.io.File
 import java.math.BigDecimal
 import java.util.TreeMap
+import java.util.LinkedHashMap
 import java.util.zip.ZipFile
 
 data class SmsWorkbookSheet(
@@ -28,6 +29,8 @@ class SmsXlsxStreamingReader(
     private val sharedStringsFile = File.createTempFile("sms-shared-strings-", ".db", cacheDirectory)
     private val sharedStringsDb = SQLiteDatabase.openOrCreateDatabase(sharedStringsFile.absolutePath, null)
     private val sharedStringLookup: SQLiteStatement
+    // [مُضاف] ذاكرة مؤقتة محدودة للنصوص المتكررة (رؤوس الأعمدة وحالات الرسائل).
+    private val sharedStringCache = LinkedHashMap<Long, String>(512, 0.75f, true)
 
     init {
         require(file.isFile) { "ملف Excel غير موجود." }
@@ -225,13 +228,22 @@ class SmsXlsxStreamingReader(
     private fun resolveCellValue(type: String, raw: String): String {
         val value = raw.trim()
         return when (type) {
-            "s" -> value.toLongOrNull()?.let { index ->
-                runCatching {
-                    sharedStringLookup.clearBindings()
-                    sharedStringLookup.bindLong(1, index)
-                    sharedStringLookup.simpleQueryForString()
-                }.getOrDefault("")
-            }.orEmpty()
+            "s" -> {
+                val index = value.toLongOrNull() ?: return ""
+                sharedStringCache[index] ?: run {
+                    val resolved = runCatching {
+                        sharedStringLookup.clearBindings()
+                        sharedStringLookup.bindLong(1, index)
+                        sharedStringLookup.simpleQueryForString()
+                    }.getOrDefault("")
+                    // [مُضاف] سقف ثابت للذاكرة حتى لا يتحول التسريع إلى تحميل جدول النصوص كاملاً.
+                    if (sharedStringCache.size >= MAX_SHARED_STRING_CACHE_ENTRIES) {
+                        sharedStringCache.remove(sharedStringCache.keys.first())
+                    }
+                    sharedStringCache[index] = resolved
+                    resolved
+                }
+            }
             "inlineStr", "str", "e" -> raw
             "b" -> if (value == "1") "true" else "false"
             else -> normalizeNumeric(value)
@@ -307,5 +319,6 @@ class SmsXlsxStreamingReader(
 
     companion object {
         private const val MAX_HEADER_PREAMBLE_ROWS = 200
+        private const val MAX_SHARED_STRING_CACHE_ENTRIES = 2048
     }
 }
