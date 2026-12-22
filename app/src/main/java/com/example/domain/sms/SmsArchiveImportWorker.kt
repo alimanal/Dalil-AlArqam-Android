@@ -118,10 +118,11 @@ class SmsArchiveImportWorker(
                     excludeMissedCallNotifications = task.excludeMissedCallNotifications
                 )
                 for (sheet in selectedSheets) {
-                    val mapping = mappings.getValue(sheet.name).toDomain()
+                    val sheetMapping = mappings.getValue(sheet.name)
+                    val mapping = sheetMapping.toDomain()
                     val normalizedOwnerPhone = PhoneNormalizer.normalize(mapping.ownerPhone.orEmpty(), "YE")
                     reader.forEachRow(sheet) { row ->
-                        if ((mapping.hasHeaderRow && row.rowNumber <= mapping.headerRowNumber) || SmsColumnDetector.isRepeatedHeaderRow(row.cells)) {
+                        if ((sheetMapping.hasHeaderRow && row.rowNumber <= sheetMapping.headerRowNumber) || SmsColumnDetector.isRepeatedHeaderRow(row.cells)) {
                             true
                         } else {
                             totalRows++
