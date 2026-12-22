@@ -840,7 +840,12 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     private suspend fun stageAndInspect(uri: Uri, archiveId: Long?, collectionName: String? = null, ownerFolderSegments: List<String>? = null, collectionId: String? = null): SmsArchiveImportPreview? {
         val name = queryDisplayName(uri) ?: "sms-export"
         val extension = name.substringAfterLast('.', "").lowercase()
-        if (name.endsWith(".zip", ignoreCase = true) || SheetContentClassifier.isExcludedSmsArchiveFileName(name) || (extension.isNotBlank() && !SmsStreamingReaderFactory.isSupportedExtension(name))) return null
+        // Filename labels are not proof of content type. Only the inspected worksheet structure
+        // decides whether a file is an SMS export; a workbook named "contacts.xlsx" may still
+        // contain a confirmed SMS sheet.
+        if (name.endsWith(".zip", ignoreCase = true) ||
+            (extension.isNotBlank() && !SmsStreamingReaderFactory.isSupportedExtension(name))
+        ) return null
         runCatching {
             app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }.fold(onSuccess = {}, onFailure = {})
