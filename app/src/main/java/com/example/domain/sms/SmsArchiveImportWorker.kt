@@ -15,6 +15,7 @@ import com.example.R
 import com.example.data.db.entity.SmsArchiveFileEntity
 import com.example.data.db.dao.insertMessagesDeduplicated
 import com.example.data.db.entity.SmsMessageEntity
+import com.example.domain.normalization.PhoneNormalizer
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
@@ -107,8 +108,18 @@ class SmsArchiveImportWorker(
                 val selectedSheets = sheets.filter { it.name in mappings.keys }
                 require(selectedSheets.isNotEmpty()) { "لم يتم اختيار أي ورقة لها تعيين أعمدة." }
 
+                // [مُعدل] إعدادات الفلترة وتحويل الأعمدة ورقم المالك ثابتة للملف؛
+                // لا نعيد إنشاء Sets أو تطبيع رقم المالك لكل رسالة.
+                val filterSettings = SmsImportFilter.Settings(
+                    allowedSenders = task.allowedSenders.toSet(),
+                    allowedPhrases = task.allowedPhrases.toSet(),
+                    excludeKnownCarriers = task.excludeKnownCarriers,
+                    excludeAdvertisements = task.excludeAdvertisements,
+                    excludeMissedCallNotifications = task.excludeMissedCallNotifications
+                )
                 for (sheet in selectedSheets) {
-                    val mapping = mappings.getValue(sheet.name)
+                    val mapping = mappings.getValue(sheet.name).toDomain()
+                    val normalizedOwnerPhone = PhoneNormalizer.normalize(mapping.ownerPhone.orEmpty(), "YE")
                     reader.forEachRow(sheet) { row ->
                         if ((mapping.hasHeaderRow && row.rowNumber <= mapping.headerRowNumber) || SmsColumnDetector.isRepeatedHeaderRow(row.cells)) {
                             true
@@ -116,17 +127,12 @@ class SmsArchiveImportWorker(
                             totalRows++
                             val result = SmsImportPipeline.mapRow(
                                 row = row,
-                                mapping = mapping.toDomain(),
+                                mapping = mapping,
                                 archiveId = task.archiveId,
                                 sourceFileId = resolvedSourceFileId,
                                 importedAt = importedAt,
-                                filterSettings = SmsImportFilter.Settings(
-                                    allowedSenders = task.allowedSenders.toSet(),
-                                    allowedPhrases = task.allowedPhrases.toSet(),
-                                    excludeKnownCarriers = task.excludeKnownCarriers,
-                                    excludeAdvertisements = task.excludeAdvertisements,
-                                    excludeMissedCallNotifications = task.excludeMissedCallNotifications
-                                )
+                                filterSettings = filterSettings,
+                                preNormalizedOwnerPhone = normalizedOwnerPhone
                             )
                             when {
                                 result.excluded -> excludedRows++
