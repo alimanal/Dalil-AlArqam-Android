@@ -137,4 +137,21 @@ class SmsArchiveFilenameParserTests {
             assertTrue("$name must remain eligible for content inspection", !SmsArchiveFilenameParser.isExcludedNonSmsFileName(name))
         }
     }
+    @Test
+    fun excludesExcelFilesWhenBlockedTermsAppearAnywhereInFilename() {
+        listOf(
+            "Old_Contacts_2026.xlsx",
+            "MyContactsBackup.xlsm",
+            "2020_Call Histo Export.xlsx",
+            "Call History - Ahmed.xls",
+            "Backup_أرقام_2024.xlsx",
+            "تحديث دليل الهاتف ديسمبر.xlsx"
+        ).forEach { name ->
+            assertTrue("$name must be excluded before staging", SmsArchiveFilenameParser.isExcludedNonSmsFileName(name))
+        }
+        listOf("SMS_Backup_Ahmed.xlsx", "Messages_Export_2026.xlsm", "أرشيف الرسائل.xlsx").forEach { name ->
+            assertTrue("$name must remain eligible", !SmsArchiveFilenameParser.isExcludedNonSmsFileName(name))
+        }
+    }
+
 }
