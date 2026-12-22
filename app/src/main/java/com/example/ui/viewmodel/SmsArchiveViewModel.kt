@@ -879,7 +879,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     result += SmsSheetMappingDraft(
                         sheetName = sheet.name,
                         headers = detected.headers,
-                        include = detected.hasHeaderRow && detected.mapping != null,
+                        include = true,
                         hasHeaderRow = detected.hasHeaderRow,
                         headerRowNumber = detected.headerRowNumber ?: sample.firstOrNull()?.rowNumber ?: 1L,
                         senderColumn = auto.senderColumn,

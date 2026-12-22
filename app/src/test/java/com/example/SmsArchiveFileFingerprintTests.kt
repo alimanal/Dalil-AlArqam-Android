@@ -5,11 +5,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
 import java.io.File
+import java.nio.file.Files
 
 class SmsArchiveFileFingerprintTests {
     @Test
     fun identicalBytesHaveSameHashRegardlessOfSourceFilename() {
-        val directory = createTempDir(prefix = "sms-fingerprint-")
+        val directory = Files.createTempDirectory("sms-fingerprint-").toFile()
         try {
             val originalName = File(directory, "Messages.xlsx")
             val renamedCopy = File(directory, "SMS_Export.xlsx")
@@ -27,8 +28,8 @@ class SmsArchiveFileFingerprintTests {
 
     @Test
     fun sameFilenameWithDifferentBytesHasDifferentContentHash() {
-        val firstDirectory = createTempDir(prefix = "sms-fingerprint-a-")
-        val secondDirectory = createTempDir(prefix = "sms-fingerprint-b-")
+        val firstDirectory = Files.createTempDirectory("sms-fingerprint-a-").toFile()
+        val secondDirectory = Files.createTempDirectory("sms-fingerprint-b-").toFile()
         try {
             val first = File(firstDirectory, "Messages.xlsx")
             val second = File(secondDirectory, "Messages.xlsx")
