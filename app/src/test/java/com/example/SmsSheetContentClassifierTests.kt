@@ -24,6 +24,14 @@ class SmsSheetContentClassifierTests {
         assertEquals(SheetContentType.SMS, result.type)
     }
 
+    @Test fun confirmedSmsContentIsAcceptedEvenWhenFilenameLooksLikeContactsExport() {
+        val result = SheetContentClassifier.classifySmsSheet(listOf(
+            listOf("Sender", "Receiver", "Message Body", "Date"),
+            listOf("771234567", "712345678", "رسالة نصية مؤكدة", "2022-01-01")
+        ), "contacts.xlsx")
+        assertEquals(SheetContentType.SMS, result.type)
+    }
+
     @Test fun rejectsContactsSheet() {
         val result = SheetContentClassifier.classifySmsSheet(listOf(
             listOf("SNo", "Full Name", "Mobile 1", "Mobile 2"),
