@@ -51,19 +51,20 @@ class SmsArchiveScreenUiTests {
     )
 
     @Test
-    fun ownerCanOpenFolderPickerAndCreateCollectionActions() {
+    fun ownerCanLaunchFileAndFolderImportAndCreateCollectionActions() {
+        var filePickerCalls = 0
         var folderPickerCalls = 0
         composeRule.setContent {
             DaleelTheme {
                 SmsArchiveScreen(
                     state = SmsArchiveUiState(),
                     isOwner = true,
-                    onPickArchiveFolder = { folderPickerCalls++ },
+                    onPickArchiveFolder = {},
                     onDeleteArchive = {},
                     onRenameArchive = { _, _ -> },
                     onSelectArchive = {},
-                    onPickExcel = {},
-                    onPickExcelFolder = {},
+                    onPickExcel = { filePickerCalls++ },
+                    onPickExcelFolder = { folderPickerCalls++ },
                     onStartImport = {},
                     onUpdateColumn = { _, _, _ -> },
                     onOwnerIdentityChange = { _, _ -> },
@@ -82,9 +83,11 @@ class SmsArchiveScreenUiTests {
             }
         }
 
-        composeRule.onNodeWithText("اختيار مجلد الهاتف").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("sms_archive_pick_files").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("sms_archive_pick_folder").assertIsDisplayed().performClick()
         composeRule.onNodeWithText("إنشاء مسار أرشيف").assertIsDisplayed()
         composeRule.onAllNodesWithText("إنشاء أرشيف هاتف يدوياً").assertCountEquals(0)
+        assertEquals(1, filePickerCalls)
         assertEquals(1, folderPickerCalls)
     }
 
