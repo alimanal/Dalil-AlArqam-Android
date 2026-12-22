@@ -251,21 +251,22 @@ private suspend fun readDelimitedRecords(
 
 private fun detectDelimiter(file: File): Char {
     if (file.extension.equals("tsv", ignoreCase = true)) return '\t'
-    val line = FileInputStream(file).use { input ->
-        val bytes = ByteArray(8192)
+    // Inspect a bounded prefix across multiple physical lines: exports may start
+    // with a title row before the actual delimited header.
+    val sample = FileInputStream(file).use { input ->
+        val bytes = ByteArray(64 * 1024)
         val count = input.read(bytes).coerceAtLeast(0)
-        String(bytes, 0, count, detectCharset(file)).lineSequence().firstOrNull().orEmpty()
+        String(bytes, 0, count, detectCharset(file))
     }
     val counts = linkedMapOf('\t' to 0, ',' to 0, ';' to 0)
     var quoted = false
     var index = 0
-    while (index < line.length) {
-        val ch = line[index]
-        if (ch == '"') {
-            if (quoted && index + 1 < line.length && line[index + 1] == '"') index++
-            else quoted = !quoted
-        } else if (!quoted && counts.containsKey(ch)) {
-            counts[ch] = counts.getValue(ch) + 1
+    while (index < sample.length) {
+        val ch = sample[index]
+        when {
+            ch == '"' && quoted && index + 1 < sample.length && sample[index + 1] == '"' -> index++
+            ch == '"' -> quoted = !quoted
+            !quoted && counts.containsKey(ch) -> counts[ch] = counts.getValue(ch) + 1
         }
         index++
     }
