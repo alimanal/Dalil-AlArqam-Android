@@ -234,7 +234,17 @@ object SmsImportFilter {
         val hasFromMarker = normalized.split(' ').contains("من")
         val hasCallerNumber = Regex("""(?<!\d)\d{7,15}(?!\d)""")
             .containsMatchIn(ArabicNormalizer.normalizeDigitsToAscii(normalized))
-        return hasMissedCallPhrase && hasFromMarker && hasCallerNumber
+        // [مُضاف] YOU / MTN Yemen uses a numeric sender and "اتصل بك في" followed by a call count.
+        val youMtnNotice = Regex("""^\\d{7,15}\\s+اتصل بك في\\b""")
+            .containsMatchIn(normalized) &&
+            (normalized.contains("عددالمرات") || normalized.contains("عدد المرات"))
+
+        // [مُضاف] Mawjood uses the English service signature rather than a caller number.
+        val mawjoodNotice = normalized.contains("missed call s") &&
+            normalized.contains("mawjood service")
+
+        return youMtnNotice || mawjoodNotice ||
+            (hasMissedCallPhrase && hasFromMarker && hasCallerNumber)
     }
 
     private val MISSED_CALL_PHRASES = listOf(
