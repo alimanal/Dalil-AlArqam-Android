@@ -102,8 +102,8 @@ class SmsArchiveScreenUiTests {
                     onDeleteArchive = {},
                     onRenameArchive = { _, _ -> },
                     onSelectArchive = {},
-                    onPickExcel = {},
-                    onPickExcelFolder = {},
+                    onPickExcel = { pickedFileCollection = state.value.selectedCollectionName },
+                    onPickExcelFolder = { pickedFolderCollection = state.value.selectedCollectionName },
                     onStartImport = {},
                     onUpdateColumn = { _, _, _ -> },
                     onOwnerIdentityChange = { _, _ -> },
@@ -390,7 +390,8 @@ class SmsArchiveScreenUiTests {
             messageCount = 12L,
             collectionName = "تفريغات عام 2020"
         )
-        var pickedCollection: String? = null
+        var pickedFileCollection: String? = null
+        var pickedFolderCollection: String? = null
         val state = mutableStateOf(SmsArchiveUiState(archives = listOf(archive)))
         composeRule.setContent {
             DaleelTheme {
@@ -417,7 +418,6 @@ class SmsArchiveScreenUiTests {
                     onLoadMoreMessages = {},
                     onCloseConversation = {},
                     onBackToArchives = { state.value = state.value.copy(selectedCollectionName = null) },
-                    onPickCollectionFiles = { name, _ -> pickedCollection = name },
                     onSelectCollection = { name, collectionId -> state.value = state.value.copy(selectedCollectionName = name, selectedCollectionId = collectionId) }
                 )
             }
@@ -428,9 +428,10 @@ class SmsArchiveScreenUiTests {
         composeRule.onNodeWithTag("sms_archive_collection_تفريغات عام 2020").performClick()
         composeRule.onNodeWithText("حسين حسن — +967771234567").assertIsDisplayed()
         composeRule.onNodeWithText("1.").assertExists()
-        composeRule.onNodeWithTag("sms_archive_add_dump_to_collection").assertIsDisplayed()
-        composeRule.onNodeWithText("إضافة تفريغ").performClick()
-        assertEquals("تفريغات عام 2020", pickedCollection)
+        composeRule.onNodeWithTag("sms_archive_add_dump_to_collection").assertIsDisplayed().performClick()
+        assertEquals("تفريغات عام 2020", pickedFileCollection)
+        composeRule.onNodeWithTag("sms_archive_add_folder_to_collection").assertIsDisplayed().performClick()
+        assertEquals("تفريغات عام 2020", pickedFolderCollection)
     }
 
     @Test
