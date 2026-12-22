@@ -38,7 +38,7 @@ object OwnerFolderNameResolver {
         "vcf", "vcard", "vcards", "contact export", "contacts export",
         "numbers", "number", "archive", "archives", "sim card", "device storage", "phone storage",
         "phone backup", "contact backup", "contacts backup",
-        "import", "imports", "temp", "tmp"
+        "import", "imports", "temp", "tmp", "misc", "other", "others", "unknown", "unnamed", "owner", "user", "users", "personal", "private", "temp files", "data files"
     )
     private val monthNames = setOf(
         "يناير", "فبراير", "مارس", "ابريل", "مايو", "يونيو", "يونيه", "يوليو",
@@ -208,7 +208,9 @@ object OwnerFolderNameResolver {
         if (name.isBlank()) return false
         val containsArabic = Regex("[\\u0600-\\u06FF]").containsMatchIn(name)
         val tokenCount = name.split(Regex("\\s+")).count(String::isNotBlank)
-        return containsArabic || tokenCount >= 2
+        // [مُعدل] اسم شخص لاتيني من كلمة واحدة مثل Ahmed أو John يُقبل أيضاً؛
+        // أسماء المجلدات التقنية الشائعة مستبعدة مسبقاً عبر isGenericFolder.
+        return containsArabic || tokenCount >= 2 || (name.length >= 3 && !isGenericFolder(name))
     }
 
     private fun cleanOwnerName(value: String): String =

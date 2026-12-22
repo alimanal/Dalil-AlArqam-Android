@@ -149,6 +149,17 @@ class SmsArchiveImportWorker(
                                 }
                                 else -> invalidRows++
                             }
+                            if (totalRows == 1L || totalRows % PROGRESS_INTERVAL == 0L) {
+                                setProgress(
+                                    workDataOf(
+                                        KEY_TOTAL_ROWS to totalRows,
+                                        KEY_EXCLUDED_ROWS to excludedRows,
+                                        KEY_INVALID_ROWS to invalidRows,
+                                        KEY_REVIEW_ROWS to reviewRows,
+                                        KEY_STAGE to "قراءة ورقة ${sheet.name} — تمت معالجة $totalRows صفاً"
+                                    )
+                                )
+                            }
                             true
                         }
                     }
@@ -281,6 +292,7 @@ class SmsArchiveImportWorker(
         private const val CHANNEL_ID = "sms_archive_import"
         private const val NOTIFICATION_ID = 4207
         private const val BATCH_SIZE = 40
+        private const val PROGRESS_INTERVAL = 25L
         private const val MAX_RETRIES = 4
     }
 }
