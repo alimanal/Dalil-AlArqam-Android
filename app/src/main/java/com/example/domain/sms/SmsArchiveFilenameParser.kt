@@ -1,6 +1,7 @@
 package com.example.domain.sms
 
 import com.example.domain.importer.OwnerFolderNameResolver
+import java.util.Locale
 import com.example.domain.normalization.PhoneNormalizer
 
 /** Optional owner identity inferred from a consistently named source workbook. */
@@ -19,14 +20,18 @@ object SmsArchiveFilenameParser {
     fun isExcludedNonSmsFileName(fileName: String): Boolean {
         val leaf = fileName.substringAfterLast('/').substringAfterLast('\\')
         val stem = leaf.substringBeforeLast('.', leaf)
-        val token = stem.lowercase().filter(Char::isLetterOrDigit)
-        return token.startsWith("callhisto") ||
-            token.startsWith("callhistory") ||
-            token.startsWith("calllog") ||
-            token.startsWith("callrecord") ||
-            token.startsWith("سجلالمكالمات") ||
-            token.startsWith("سجلمكالمات") ||
-            token.startsWith("تاريخالمكالمات")
+        // [مُعدل] استبعاد الملفات بالاسم الكامل قبل أي نسخ مرحلي أو فتح للمصنف.
+        // إزالة الفواصل توحّد Call Histo / Call_Histo / Call-Histo، وتوحيد العربية
+        // يلتقط «أرقام» و«دليل الهاتف» بصرف النظر عن المسافات والتشكيل.
+        val token = com.example.domain.normalization.ArabicNormalizer.normalize(stem)
+            .lowercase(Locale.ROOT)
+            .filter(Char::isLetterOrDigit)
+        val excludedMarkers = listOf(
+            "contacts", "callhisto", "ارقام", "دليلالهاتف",
+            "callhistory", "calllog", "callrecord",
+            "سجلالمكالمات", "سجلمكالمات", "تاريخالمكالمات"
+        )
+        return excludedMarkers.any(token::contains)
     }
 
     private val phoneCandidate = Regex(
