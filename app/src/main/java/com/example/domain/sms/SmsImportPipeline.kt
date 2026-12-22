@@ -63,7 +63,10 @@ object SmsImportPipeline {
         timeZone: TimeZone = TimeZone.getDefault(),
         filterSettings: SmsImportFilter.Settings = SmsImportFilter.Settings()
     ): SmsRowImportResult {
-        fun cell(index: Int): String = row.cells.getOrNull(index)?.trim().orEmpty()
+        fun cell(index: Int): String = row.cells.getOrNull(index).orEmpty()
+            .replace("_x000d_", " ", ignoreCase = true)
+            .replace("\u0000", "")
+            .trim()
 
         val body = cleanMessageBody(cell(mapping.bodyColumn))
         if (body.isBlank()) return SmsRowImportResult(null, false, false, null, "نص الرسالة فارغ.")
@@ -74,6 +77,13 @@ object SmsImportPipeline {
         val ownerPhone = PhoneNormalizer.normalize(ownerRaw, "YE")
         val ownerHasVerifiedPhone = ownerPhone.isValid
         val ownerEndpoint = if (ownerHasVerifiedPhone) ownerRaw else ownerLabel
+        var inferredPeerName = ""
+        fun endpointMatchesOwner(raw: String): Boolean {
+            if (!ownerHasVerifiedPhone) return false
+            val peer = extractOnePhone(raw) ?: return false
+            val normalized = PhoneNormalizer.normalize(peer, "YE")
+            return normalized.isValid && normalized.normalizedPhone == ownerPhone.normalizedPhone
+        }
         fun resolveEndpoint(raw: String): String {
             if (isOwnerMarker(raw)) return ownerEndpoint
             return extractOnePhone(raw) ?: raw.trim()
@@ -95,6 +105,7 @@ object SmsImportPipeline {
         var peerIsSenderForUnknownOwner: Boolean? = null
         if (mapping.peerPhoneColumn != null && mapping.directionColumn != null) {
             val peerCell = cell(mapping.peerPhoneColumn)
+            inferredPeerName = extractEmbeddedName(peerCell)
             val peerRaw = extractOnePhone(peerCell)
                 ?: return SmsRowImportResult(null, false, false, "INVALID_PEER_PHONE", "رقم جهة الاتصال في عمود Phone غير صالح.")
             when (directionKind(cell(mapping.directionColumn))) {
@@ -115,6 +126,13 @@ object SmsImportPipeline {
         } else {
             val senderCell = mapping.senderColumn?.let(::cell).orEmpty()
             val receiverCell = mapping.receiverColumn?.let(::cell).orEmpty()
+            val senderIsOwner = isOwnerMarker(senderCell) || endpointMatchesOwner(senderCell)
+            val receiverIsOwner = isOwnerMarker(receiverCell) || endpointMatchesOwner(receiverCell)
+            inferredPeerName = when {
+                senderIsOwner && !receiverIsOwner -> extractEmbeddedName(receiverCell)
+                receiverIsOwner && !senderIsOwner -> extractEmbeddedName(senderCell)
+                else -> extractEmbeddedName(receiverCell).ifBlank { extractEmbeddedName(senderCell) }
+            }
             // Preserve service IDs until the filter has had a chance to exclude carrier messages.
             var resolvedSender = resolveEndpoint(senderCell)
             var resolvedReceiver = resolveEndpoint(receiverCell)
@@ -239,7 +257,7 @@ object SmsImportPipeline {
                 importDecision = decision.decision.name,
                 decisionReason = storedDecisionReason,
                 importedAt = importedAt,
-                peerNameRaw = mapping.peerNameColumn?.let(::cell).orEmpty(),
+                peerNameRaw = mapping.peerNameColumn?.let(::cell).orEmpty().ifBlank { inferredPeerName },
                 messageIdRaw = mapping.messageIdColumn?.let(::cell).orEmpty(),
                 serviceCenterRaw = mapping.serviceCenterColumn?.let(::cell).orEmpty()
             ),
@@ -339,6 +357,22 @@ object SmsImportPipeline {
         .replace("&#0;", "")
         .replace("\u0000", "")
         .trim()
+
+    private fun extractEmbeddedName(value: String): String {
+        if (value.isBlank()) return ""
+        val withoutPhone = ArabicNormalizer.normalizeDigitsToAscii(value)
+            .replace(
+                Regex("""(?<![\\p{L}\\p{N}])\\+?[0-9][0-9\\s().,/-]*[0-9](?![\\p{L}\\p{N}])"""),
+                " "
+            )
+            .replace(Regex("""(?iu)\\b(?:رقم|هاتف|phone|number|mobile)\\b"""), " ")
+            .replace(Regex("""[|,;:()\\[\\]{}]+"""), " ")
+            .replace(Regex("""\\s+"""), " ")
+            .trim()
+        return withoutPhone.takeIf { name ->
+            name.length <= 120 && name.any(Char::isLetter) && name.none(Char::isDigit)
+        }.orEmpty()
+    }
 
     private fun isOwnerMarker(value: String): Boolean {
         val normalized = ArabicNormalizer.normalize(value).lowercase(Locale.ROOT)
