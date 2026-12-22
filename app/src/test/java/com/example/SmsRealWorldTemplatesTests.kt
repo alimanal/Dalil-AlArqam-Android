@@ -318,7 +318,7 @@ class SmsRealWorldTemplatesTests {
     fun excludesMawjoodMissedCallNotificationEvenWhenSenderIsPhoneNumber() {
         val result = SmsImportFilter.classify(
             SmsImportFilter.Message(
-                sender = "+966500000000",
+                sender = "+966501234567",
                 receiver = "777123456",
                 body = "You have (1) missed call(s), 27/05 17:27. This SMS is from Mawjood service."
             )
