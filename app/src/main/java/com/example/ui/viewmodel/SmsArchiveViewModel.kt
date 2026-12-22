@@ -79,7 +79,9 @@ data class SmsSheetMappingDraft(
     val sentTimestampColumn: Int? = null,
     val messageIdColumn: Int? = null,
     val serviceCenterColumn: Int? = null,
-    val requiresOwnerPhone: Boolean = false
+    val requiresOwnerPhone: Boolean = false,
+    val requiresOwnerPhoneForDirection: Boolean = false,
+    val requiresOwnerPhoneForTimestampSelection: Boolean = requiresOwnerPhone
 ) {
     val isComplete: Boolean
         get() {
@@ -121,7 +123,13 @@ data class SmsSheetMappingDraft(
         SmsColumnRole.DIRECTION -> copy(directionColumn = index)
         SmsColumnRole.PEER_NAME -> copy(peerNameColumn = index)
         SmsColumnRole.BODY -> copy(bodyColumn = index)
-        SmsColumnRole.DATE -> copy(dateColumn = index, receivedTimestampColumn = null, sentTimestampColumn = null, requiresOwnerPhone = false)
+        SmsColumnRole.DATE -> copy(
+            dateColumn = index,
+            receivedTimestampColumn = null,
+            sentTimestampColumn = null,
+            requiresOwnerPhoneForTimestampSelection = false,
+            requiresOwnerPhone = requiresOwnerPhoneForDirection
+        )
         SmsColumnRole.TIME -> copy(timeColumn = index)
     }
 }
@@ -880,7 +888,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         sentTimestampColumn = auto.sentTimestampColumn,
                         messageIdColumn = detected.messageIdCandidates.firstOrNull(),
                         serviceCenterColumn = detected.serviceCenterCandidates.firstOrNull(),
-                        requiresOwnerPhone = detected.requiresOwnerPhone
+                        requiresOwnerPhone = detected.requiresOwnerPhone,
+                        requiresOwnerPhoneForDirection = detected.requiresOwnerPhoneForDirection,
+                        requiresOwnerPhoneForTimestampSelection = detected.requiresOwnerPhoneForTimestampSelection
                     )
                 }
                 result
