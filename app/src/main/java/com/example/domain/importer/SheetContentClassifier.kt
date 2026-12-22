@@ -142,7 +142,7 @@ object SheetContentClassifier {
         val firstTemplate = setOf("sends", "receives", "datesend", "datereceive", "messages").all(headers::contains)
         val secondTemplate = setOf("calling number", "called number", "submit time", "message data").all(headers::contains)
         val hasFullName = "full name" in headers || "fullname" in headers
-        val hasMobile = headers.any { it.matches(Regex("mobile [1-4]")) }
+        val hasMobile = headers.any { it.matches(Regex("mobile\\s*[1-4]")) }
         val callMarkers = setOf(
             "duration", "duration sec kb", "call duration", "cell id", "cell name",
             "imei", "usage start time", "service type", "call type", "calling no", "called no"
