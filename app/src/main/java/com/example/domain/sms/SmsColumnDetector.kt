@@ -441,7 +441,7 @@ object SmsColumnDetector {
     private fun isDirectionValue(value: String): Boolean = directionKind(value) != null
 
     private fun isMessageFormatValue(value: String): Boolean {
-        val normalized = normalizeHeader(value)
+        val normalized = normalizeHeader(value).replace("/", "")
         return normalized in setOf("sms", "mms", "im", "rcs", "smsmms")
     }
 
