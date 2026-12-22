@@ -761,7 +761,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
 
     private suspend fun stageAndInspect(uri: Uri, archiveId: Long?, collectionName: String? = null, ownerFolderSegments: List<String>? = null, collectionId: String? = null): SmsArchiveImportPreview? {
         val name = queryDisplayName(uri) ?: "sms-export"
-        if (name.endsWith(".zip", ignoreCase = true) || SheetContentClassifier.isExcludedSmsArchiveFileName(name)) return null
+        val extension = name.substringAfterLast('.', "").lowercase()
+        if (name.endsWith(".zip", ignoreCase = true) || SheetContentClassifier.isExcludedSmsArchiveFileName(name) || (extension.isNotBlank() && !SmsStreamingReaderFactory.isSupportedExtension(name))) return null
         runCatching {
             app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }.fold(onSuccess = {}, onFailure = {})
@@ -812,7 +813,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 result
             }
-            require(drafts.isNotEmpty()) { "لم يُعثر على أي ورقة SMS مؤكدة داخل الملف: $name. تم تجاهل أوراق جهات الاتصال وسجلات المكالمات." }
+            if (drafts.isEmpty()) { staged.delete(); return null }
             return SmsArchiveImportPreview(
                 fileName = name,
                 stagedFilePath = staged.absolutePath,
