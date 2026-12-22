@@ -32,6 +32,12 @@ object OwnerFolderNameResolver {
         "backups", "backup", "exports", "export", "files", "storage", "internal storage",
         "external storage", "shared", "root", "dcim", "android", "media", "data",
         "sms export", "sms backup", "sms dump", "messages export", "messages backup", "message dump", "exported sms",
+        "contact to excel", "contacts to excel", "excel contacts", "vcf to excel",
+        "sms backup and restore", "super backup", "all backup", "export contacts",
+        "phone contacts", "sim contacts", "sim", "phone", "device", "whatsapp", "telegram", "viber",
+        "vcf", "vcard", "vcards", "contact export", "contacts export",
+        "numbers", "number", "archive", "archives", "sim card", "device storage", "phone storage",
+        "phone backup", "contact backup", "contacts backup",
         "import", "imports", "temp", "tmp"
     )
     private val monthNames = setOf(
@@ -94,9 +100,7 @@ object OwnerFolderNameResolver {
             if (segment.isBlank() || isGenericFolder(segment)) {
                 null
             } else {
-                parseIdentity(segment).takeIf {
-                    !it.ownerName.isNullOrBlank() || it.normalizedPhoneNumbers.isNotEmpty()
-                }
+                parseIdentity(segment).takeIf(::hasOwnerSignal)
             }
         }?.let { return it }
         return parseIdentity(fileName)
@@ -120,9 +124,13 @@ object OwnerFolderNameResolver {
     }
 
     fun resolve(pathSegments: List<String>, fileName: String): String {
+        // Search all ancestors, not only the first non-technical directory: intermediary
+        // labels such as "misc" or numeric subfolders are not owner identities.
         val folderOwner = pathSegments.asReversed()
-            .firstOrNull { it.isNotBlank() && !isGenericFolder(it) }
-            ?.let(::parseIdentity)
+            .asSequence()
+            .filter { it.isNotBlank() && !isGenericFolder(it) }
+            .map(::parseIdentity)
+            .firstOrNull { it.ownerName?.isNotBlank() == true && hasOwnerSignal(it) }
             ?.ownerName
             ?.takeIf(String::isNotBlank)
         if (folderOwner != null) return folderOwner
@@ -139,6 +147,14 @@ object OwnerFolderNameResolver {
         val token = normalizeToken(value)
         if (token.isBlank() || token in normalizedGeneric || token in normalizedMonths) return true
         val ascii = ArabicNormalizer.normalizeDigitsToAscii(token)
+        val technicalToken = ascii.replace(Regex("[^\\p{L}\\p{N}]"), "")
+        // Equivalent to .*to\\s*excel.* and .*backup.* / .*export.* after removing
+        // spacing and punctuation, so separators and suffixes cannot make app folders look personal.
+        if (technicalToken.contains("toexcel") ||
+            technicalToken.contains("backup") ||
+            technicalToken.contains("export") ||
+            listOf("whatsapp", "telegram", "viber").any(technicalToken::contains)
+        ) return true
         val year = Regex("20(1[5-9]|2[0-9]|30)")
         if (ascii.matches(year) ||
             ascii.matches(Regex("(0?[1-9]|1[0-2])")) ||
@@ -179,6 +195,20 @@ object OwnerFolderNameResolver {
         val leaf = fileName.substringAfterLast('/').substringAfterLast('\\')
         val stem = leaf.replace(Regex("""\.(xlsx|xlsm|xls|csv|tsv)$""", RegexOption.IGNORE_CASE), "")
         return cleanOwnerName(stem)
+    }
+
+    /**
+     * A folder is a person-owner candidate only when it contains a phone, Arabic name text,
+     * or a multi-token name. This prevents one-word technical path labels from hiding the
+     * actual owner folder above them.
+     */
+    private fun hasOwnerSignal(identity: OwnerFolderIdentity): Boolean {
+        if (identity.normalizedPhoneNumbers.isNotEmpty()) return true
+        val name = identity.ownerName?.trim().orEmpty()
+        if (name.isBlank()) return false
+        val containsArabic = Regex("[\\u0600-\\u06FF]").containsMatchIn(name)
+        val tokenCount = name.split(Regex("\\s+")).count(String::isNotBlank)
+        return containsArabic || tokenCount >= 2
     }
 
     private fun cleanOwnerName(value: String): String =

@@ -21,6 +21,8 @@ data class SmsColumnDetection(
     val receivedTimestampCandidates: List<Int> = emptyList(),
     val sentTimestampCandidates: List<Int> = emptyList(),
     val requiresOwnerPhone: Boolean = false,
+    val requiresOwnerPhoneForDirection: Boolean = false,
+    val requiresOwnerPhoneForTimestampSelection: Boolean = false,
     val messageIdCandidates: List<Int> = emptyList(),
     val serviceCenterCandidates: List<Int> = emptyList()
 )
@@ -198,8 +200,10 @@ object SmsColumnDetector {
             senderValue.isBlank() || receiverValue.isBlank() ||
                 isOwnerMarker(senderValue) || isOwnerMarker(receiverValue)
         }
-        val ownerRequired = usesPeerAndDirection || hasReceiveAndSendTimes ||
+        val ownerPhoneForDirection = usesPeerAndDirection ||
             (usesDirectEndpoints && missingDirectEndpoint)
+        val ownerPhoneForTimestamp = hasReceiveAndSendTimes
+        val ownerRequired = ownerPhoneForDirection || ownerPhoneForTimestamp
 
         val mapping = when {
             // Explicit sender/receiver columns take precedence over an additional contact column.
@@ -225,7 +229,7 @@ object SmsColumnDetector {
                 peerNameColumn = peerName,
                 receivedTimestampColumn = receivedCandidates.firstOrNull(),
                 sentTimestampColumn = sentCandidates.firstOrNull(),
-                ownerPhoneRequired = true,
+                ownerPhoneRequired = ownerRequired,
                 messageIdColumn = messageIdCandidates.firstOrNull(),
                 serviceCenterColumn = serviceCenterCandidates.firstOrNull()
             )
@@ -248,6 +252,8 @@ object SmsColumnDetector {
             receivedTimestampCandidates = receivedCandidates,
             sentTimestampCandidates = sentCandidates,
             requiresOwnerPhone = ownerRequired,
+            requiresOwnerPhoneForDirection = ownerPhoneForDirection,
+            requiresOwnerPhoneForTimestampSelection = ownerPhoneForTimestamp,
             messageIdCandidates = messageIdCandidates,
             serviceCenterCandidates = serviceCenterCandidates
         )

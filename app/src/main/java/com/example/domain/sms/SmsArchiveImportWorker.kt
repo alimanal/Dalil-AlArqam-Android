@@ -13,6 +13,7 @@ import androidx.work.workDataOf
 import com.example.DaleelApplication
 import com.example.R
 import com.example.data.db.entity.SmsArchiveFileEntity
+import com.example.data.db.dao.insertMessagesDeduplicated
 import com.example.data.db.entity.SmsMessageEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.decodeFromString
@@ -49,6 +50,22 @@ class SmsArchiveImportWorker(
         var sourceFileId = task.sourceFileId
         try {
             setForeground(getForegroundInfo())
+            // Recheck content identity at the durable worker boundary; the ViewModel precheck
+            // is a UX optimization, not the final protection against duplicate source imports.
+            if (sourceFileId == null &&
+                dao.findCompletedFileByHash(task.archiveId, task.contentHash) != null
+            ) {
+                sourceFile.delete()
+                journal.delete(taskId)
+                return Result.success(
+                    workDataOf(
+                        KEY_FILE_NAME to task.fileName,
+                        KEY_DUPLICATE_SOURCE to true,
+                        KEY_IMPORTED_ROWS to 0L,
+                        KEY_TOTAL_ROWS to 0L
+                    )
+                )
+            }
             val resolvedSourceFileId = sourceFileId ?: dao.insertArchiveFile(
                 SmsArchiveFileEntity(
                     archiveId = task.archiveId,
@@ -117,7 +134,7 @@ class SmsArchiveImportWorker(
                                     if (result.needsReview) reviewRows++
                                     batch.add(result.message)
                                     if (batch.size >= BATCH_SIZE) {
-                                        dao.insertMessages(batch)
+                                        dao.insertMessagesDeduplicated(batch)
                                         batch = ArrayList(BATCH_SIZE)
                                         setProgress(
                                             workDataOf(
@@ -137,7 +154,7 @@ class SmsArchiveImportWorker(
                     }
 
                     if (batch.isNotEmpty()) {
-                        dao.insertMessages(batch)
+                        dao.insertMessagesDeduplicated(batch)
                         batch = ArrayList(BATCH_SIZE)
                     }
                     val savedCount = dao.countMessagesForSourceFile(resolvedSourceFileId)
@@ -260,6 +277,7 @@ class SmsArchiveImportWorker(
         const val KEY_INVALID_ROWS = "sms_archive_invalid_rows"
         const val KEY_REVIEW_ROWS = "sms_archive_review_rows"
         const val KEY_FILE_NAME = "sms_archive_file_name"
+        const val KEY_DUPLICATE_SOURCE = "sms_archive_duplicate_source"
         private const val CHANNEL_ID = "sms_archive_import"
         private const val NOTIFICATION_ID = 4207
         private const val BATCH_SIZE = 40

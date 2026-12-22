@@ -30,7 +30,9 @@ object SmsArchiveFilenameParser {
             .filter(Char::isLetterOrDigit)
         val isAutomaticName = OwnerFolderNameResolver.isGenericFolder(stem) || listOf(
             "sms", "messages", "message", "export", "backup", "dump",
-            "file", "document", "contacts", "contact", "phonebook", "data"
+            "file", "document", "contacts", "contact", "phonebook", "data",
+            "رسائل", "الرسائل", "صادر", "صادرة", "وارد", "واردة", "تفريغ", "تفريغات",
+            "نسخة", "احتياطي", "تصدير"
         ).any(automaticNameToken::startsWith)
         val name = (if (match != null) stem.removeRange(match.range) else stem)
             .replace(Regex("""[ _-]+"""), " ")

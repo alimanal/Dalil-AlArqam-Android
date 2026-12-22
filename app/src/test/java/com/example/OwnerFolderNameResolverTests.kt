@@ -38,6 +38,62 @@ class OwnerFolderNameResolverTests {
         )
     }
 
+    @Test fun technicalContactToExcelFolderDoesNotOverrideHumanOwnerFolder() {
+        assertEquals(
+            "يحيى محمد قاسم اليمني",
+            OwnerFolderNameResolver.resolve(
+                listOf("تفريغات شهر 11", "يحيى محمد قاسم اليمني", "Contact To Excel"),
+                "file.xlsx"
+            )
+        )
+    }
+
+    @Test fun resolveIdentityPrefersHumanOwnerAboveContactToExcelFolder() {
+        val identity = OwnerFolderNameResolver.resolveIdentity(
+            listOf("تفريغات شهر 11", "يحيى محمد قاسم اليمني", "Contact To Excel"),
+            "contacts.xlsx"
+        )
+        assertEquals("يحيى محمد قاسم اليمني", identity.ownerName)
+        assertTrue(identity.normalizedPhoneNumbers.isEmpty())
+    }
+
+    @Test fun commonExportAndBackupApplicationFoldersAreGeneric() {
+        listOf(
+            "Contact To Excel", "Contacts To Excel", "Excel Contacts", "VCF To Excel",
+            "SMS Backup and Restore", "Super Backup", "All Backup", "Export Contacts",
+            "Phone Contacts", "SIM Contacts", "SIM", "Phone", "Device",
+            "WhatsApp", "WhatsApp Images", "Telegram", "Telegram Documents", "Viber", "Viber Media"
+        ).forEach { folder -> assertTrue("$folder should be treated as a technical folder", OwnerFolderNameResolver.isGenericFolder(folder)) }
+    }
+
+
+    @Test fun exportAndBackupPatternsAreGenericWithPrefixesAndSuffixes() {
+        listOf(
+            "My Contacts To Excel 2026", "VCF-to-Excel", "Contact.to.Excel",
+            "ContactsBackup", "Daily Backup Folder", "Exported Contacts 2025", "SMS Backup 2",
+            "WhatsApp Business Media", "Telegram Documents", "Viber Received Files"
+        ).forEach { folder ->
+            assertTrue("$folder should be treated as a technical folder", OwnerFolderNameResolver.isGenericFolder(folder))
+        }
+    }
+
+    @Test fun ownerResolverSkipsUnrecognizedIntermediateFoldersAndNumericLeaves() {
+        val path = listOf(
+            "تفريغات شهر 11",
+            "يحيى محمد قاسم اليمني 771234567",
+            "Contact To Excel",
+            "misc",
+            "123"
+        )
+        assertEquals(
+            "يحيى محمد قاسم اليمني",
+            OwnerFolderNameResolver.resolve(path, "contacts.xlsx")
+        )
+        val identity = OwnerFolderNameResolver.resolveIdentity(path, "contacts.xlsx")
+        assertEquals("يحيى محمد قاسم اليمني", identity.ownerName)
+        assertEquals(listOf("+967771234567"), identity.normalizedPhoneNumbers)
+    }
+
     @Test fun nearestPersonalFolderWinsOverGenericAndDateFolders() {
         assertEquals(
             "محمد صالح",

@@ -89,6 +89,17 @@ class SmsArchiveFilenameParserTests {
     }
 
     @Test
+    fun acceptsPersonNameFromTextOnlyFilenameAndLeavesGenericSmsNamesUnassigned() {
+        assertEquals("أحمد محمد", SmsArchiveFilenameParser.parse("أحمد_محمد.xlsx").ownerName)
+
+        listOf("MessagesBackup.xlsx", "رسائل_صادر.xlsx", "رسائل_وارد.xlsx").forEach { fileName ->
+            val result = SmsArchiveFilenameParser.parse(fileName)
+            assertNull(result.ownerName)
+            assertNull(result.ownerPhone)
+        }
+    }
+
+    @Test
     fun genericExportAndBackupStemsAreNotOwnerNames() {
         listOf("export.xlsx", "backup.xlsx", "messages.xlsx", "file_2020.xlsx").forEach { name ->
             val result = SmsArchiveFilenameParser.parse(name)

@@ -332,16 +332,28 @@ fun DaleelRootApp(
         var pendingPinAction by remember { mutableStateOf<PendingPinAction?>(null) }
         val smsFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
             uri?.let { selectedUri ->
-                if (smsVm.state.value.selectedArchiveId != null) {
-                    pendingPinAction = PendingPinAction(
-                        title = "تأكيد إضافة مجلد رسائل",
-                        subtitle = "أدخل رمز المالك لإضافة ملفات المجلد إلى الأرشيف الحالي"
-                    ) { smsVm.inspectImportTree(selectedUri) }
-                } else {
-                    pendingPinAction = PendingPinAction(
-                        title = "تأكيد إنشاء أرشيف رسائل",
-                        subtitle = "أدخل رمز المالك لاعتماد مجلد الهاتف كأرشيف مستقل"
-                    ) { smsVm.createArchiveFromFolder(selectedUri) }
+                val currentSmsState = smsVm.state.value
+                when {
+                    currentSmsState.selectedArchiveId != null -> {
+                        pendingPinAction = PendingPinAction(
+                            title = "تأكيد إضافة مجلد رسائل",
+                            subtitle = "أدخل رمز المالك لإضافة ملفات المجلد إلى الأرشيف الحالي"
+                        ) { smsVm.inspectImportTree(selectedUri) }
+                    }
+                    !currentSmsState.selectedCollectionName.isNullOrBlank() -> {
+                        val collectionName = currentSmsState.selectedCollectionName
+                        val collectionId = currentSmsState.selectedCollectionId
+                        pendingPinAction = PendingPinAction(
+                            title = "تأكيد إضافة مجلد إلى المسار",
+                            subtitle = "أدخل رمز المالك لفحص المجلد وإضافة ملفات SMS المكتشفة إلى المسار «$collectionName»"
+                        ) { smsVm.inspectCollectionImportTree(selectedUri, collectionName, collectionId) }
+                    }
+                    else -> {
+                        pendingPinAction = PendingPinAction(
+                            title = "تأكيد إنشاء أرشيف رسائل",
+                            subtitle = "أدخل رمز المالك لاعتماد مجلد الهاتف كأرشيف مستقل"
+                        ) { smsVm.createArchiveFromFolder(selectedUri) }
+                    }
                 }
             }
         }
@@ -890,9 +902,15 @@ fun DaleelRootApp(
                                     },
                                     onSelectArchive = { smsVm.selectArchive(it) },
                                     onPickExcel = {
-                                        if (isOwner) smsExcelPicker.launch(
-                                            arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.ms-excel", "application/vnd.ms-excel.sheet.macroEnabled.12", "text/csv", "text/tab-separated-values", "text/plain", "application/octet-stream", "*/*")
-                                        )
+                                        if (isOwner) {
+                                            val currentSmsState = smsVm.state.value
+                                            pendingSmsCollectionName = currentSmsState.selectedCollectionName
+                                                ?.trim()?.takeIf { currentSmsState.selectedArchiveId == null && it.isNotBlank() }
+                                            pendingSmsCollectionId = currentSmsState.selectedCollectionId
+                                            smsExcelPicker.launch(
+                                                arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.ms-excel", "application/vnd.ms-excel.sheet.macroEnabled.12", "text/csv", "text/tab-separated-values", "text/plain", "application/octet-stream", "*/*")
+                                            )
+                                        }
                                     },
                                     onPickCollectionFiles = { collectionName, collectionId ->
                                         if (isOwner && collectionName.isNotBlank()) {
