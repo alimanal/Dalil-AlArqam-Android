@@ -158,16 +158,35 @@ fun SmsArchiveScreen(
                             }
                         }
                     }
-                    if (isOwner && state.selectedArchiveId == null && state.selectedCollectionName.isNullOrBlank()) {
+                    if (isOwner && state.selectedArchiveId == null && state.preview == null &&
+                        state.selectedCollectionName.isNullOrBlank() && state.selectedMessageSearchHit == null) {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Button(
-                                onClick = onPickArchiveFolder,
-                                modifier = Modifier.fillMaxWidth().testTag("sms_archive_folder_button")
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("اختيار مجلد الهاتف")
+                                OutlinedButton(
+                                    onClick = onPickExcel,
+                                    enabled = !state.isImporting && !state.isInspectingFile,
+                                    modifier = Modifier.weight(1f).testTag("sms_archive_pick_files")
+                                ) {
+                                    Icon(Icons.Filled.UploadFile, contentDescription = null)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("اختيار ملفات")
+                                }
+                                Button(
+                                    onClick = onPickExcelFolder,
+                                    enabled = !state.isImporting && !state.isInspectingFile,
+                                    modifier = Modifier.weight(1f).testTag("sms_archive_pick_folder")
+                                ) {
+                                    Icon(Icons.Filled.Folder, contentDescription = null)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("استيراد مجلد")
+                                }
                             }
                             OutlinedButton(
                                 onClick = { showCreateCollectionDialog = true },
@@ -305,14 +324,29 @@ fun SmsArchiveScreen(
                     }
                     if (isOwner) {
                         item(key = "sms_archive_collection_add_dump") {
-                            OutlinedButton(
-                                onClick = { onPickCollectionFiles(state.selectedCollectionName, state.selectedCollectionId) },
-                                enabled = !state.isImporting && !state.isInspectingFile,
-                                modifier = Modifier.fillMaxWidth().testTag("sms_archive_add_dump_to_collection")
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Filled.UploadFile, contentDescription = null)
-                                Spacer(Modifier.width(8.dp))
-                                Text("إضافة تفريغ")
+                                OutlinedButton(
+                                    onClick = onPickExcel,
+                                    enabled = !state.isImporting && !state.isInspectingFile,
+                                    modifier = Modifier.weight(1f).testTag("sms_archive_add_dump_to_collection")
+                                ) {
+                                    Icon(Icons.Filled.UploadFile, contentDescription = null)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("اختيار ملفات")
+                                }
+                                Button(
+                                    onClick = onPickExcelFolder,
+                                    enabled = !state.isImporting && !state.isInspectingFile,
+                                    modifier = Modifier.weight(1f).testTag("sms_archive_add_folder_to_collection")
+                                ) {
+                                    Icon(Icons.Filled.Folder, contentDescription = null)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("استيراد مجلد")
+                                }
                             }
                         }
                     }
@@ -506,19 +540,29 @@ fun SmsArchiveScreen(
                             Text("لم تتم إضافة ملفات إلى هذا الأرشيف بعد.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if (isOwner && state.selectedCollectionName.isNullOrBlank()) {
-                            OutlinedButton(
-                                onClick = onPickExcel,
-                                enabled = !state.isImporting && !state.isInspectingFile,
-                                modifier = Modifier.fillMaxWidth().testTag("sms_archive_add_excel_button")
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Filled.UploadFile, null)
-                                Spacer(Modifier.width(8.dp))
-                                Text("إضافة ملف أو ملفات Excel")
-                            }
-                            OutlinedButton(onClick = onPickExcelFolder, modifier = Modifier.fillMaxWidth(), enabled = !state.isImporting && !state.isInspectingFile) {
-                                Icon(Icons.Filled.Folder, null)
-                                Spacer(Modifier.width(8.dp))
-                                Text("إضافة مجلد بكل ملفات Excel داخله")
+                                OutlinedButton(
+                                    onClick = onPickExcel,
+                                    enabled = !state.isImporting && !state.isInspectingFile,
+                                    modifier = Modifier.weight(1f).testTag("sms_archive_add_excel_button")
+                                ) {
+                                    Icon(Icons.Filled.UploadFile, contentDescription = null)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("اختيار ملفات")
+                                }
+                                Button(
+                                    onClick = onPickExcelFolder,
+                                    modifier = Modifier.weight(1f).testTag("sms_archive_add_excel_folder_button"),
+                                    enabled = !state.isImporting && !state.isInspectingFile
+                                ) {
+                                    Icon(Icons.Filled.Folder, contentDescription = null)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("استيراد مجلد")
+                                }
                             }
                         }
                     }
