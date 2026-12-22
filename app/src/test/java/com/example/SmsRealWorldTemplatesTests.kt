@@ -1,0 +1,302 @@
+package com.example
+
+import com.example.domain.importer.SheetContentClassifier
+import com.example.domain.importer.SheetContentType
+import com.example.domain.sms.SmsColumnDetector
+import com.example.domain.sms.SmsImportPipeline
+import com.example.domain.sms.SmsRawSpreadsheetRow
+import com.example.domain.sms.SmsColumnMapping
+import com.example.domain.sms.SmsImportFilter
+import com.example.domain.sms.SmsStreamingReaderFactory
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.Calendar
+import java.util.TimeZone
+
+class SmsRealWorldTemplatesTests {
+
+    private fun row(sheet: String, number: Long, vararg cells: String) =
+        SmsRawSpreadsheetRow(sheet, number, cells.toList())
+
+    private fun classify(rows: List<SmsRawSpreadsheetRow>, fileName: String = "export.xlsx") =
+        SheetContentClassifier.classifySmsSheet(rows.map { it.cells }, fileName)
+
+    @Test
+    fun detectsInstantMessagesModel16AfterTitlePreamble() {
+        val rows = listOf(
+            row("رسائل فورية", 1, "رسائل فورية (16)"),
+            row("رسائل فورية", 2, "SNo", "Name", "Phone", "Body", "Date", "Type"),
+            row("رسائل فورية", 3, "1", "يوسف سفياني", "714996746", "رسالة شخصية", "2020-05-22 10:57:15", "inbox")
+        )
+        val detection = SmsColumnDetector.detect(rows)
+
+        assertEquals(SheetContentType.SMS, classify(rows).type)
+        assertEquals(2L, detection.headerRowNumber)
+        assertEquals(2, detection.mapping?.peerPhoneColumn)
+        assertEquals(5, detection.mapping?.directionColumn)
+    }
+
+    @Test
+    fun detectsInstantMessagesModel1087WithDirectArabicEndpoints() {
+        val rows = listOf(
+            row("رسائل فورية", 1, "رسائل فورية (1087)"),
+            row("رسائل فورية", 2, "من", "إلى", "المضمون", "الختم الزمني: التاريخ"),
+            row("رسائل فورية", 3, "712345678", "777123456", "رسالة بين طرفين", "2020-05-22 10:57:15")
+        )
+        val detection = SmsColumnDetector.detect(rows)
+
+        assertEquals(SheetContentType.SMS, classify(rows).type)
+        assertEquals(1, detection.mapping?.receiverColumn)
+        assertEquals(2, detection.mapping?.bodyColumn)
+        assertEquals(3, detection.mapping?.dateColumn)
+    }
+
+    @Test
+    fun detectsBriefMessageExportAfterMultiplePreambleRows() {
+        val rows = listOf(
+            row("Messages", 1, "Brief Message Export"),
+            row("Messages", 2, "Exported by handset"),
+            row("Messages", 3, "Sends", "Receives", "DateSend", "DateReceive", "Messages"),
+            row("Messages", 4, "771234567", "712345678", "03/11/2022 01:32 PM", "03/11/2022 01:32 PM", "مرحبا")
+        )
+        val detection = SmsColumnDetector.detect(rows)
+
+        assertEquals(SheetContentType.SMS, classify(rows).type)
+        assertEquals(3L, detection.headerRowNumber)
+        assertEquals(4, detection.mapping?.bodyColumn)
+    }
+
+    @Test
+    fun detectsCallingNumberAndMessageDataTemplate() {
+        val rows = listOf(
+            row("Messages", 1, "Index", "MsgId", "ScNo", "Calling Number", "Called Number", "Submit Time", "Message Data"),
+            row("Messages", 2, "1", "MSG-123", "967700000001", "771234567", "712345678", "2022-04-03 20:03:15", "رسالة مختبر")
+        )
+        val detection = SmsColumnDetector.detect(rows)
+
+        assertEquals(SheetContentType.SMS, classify(rows).type)
+        assertEquals(3, detection.mapping?.senderColumn)
+        assertEquals(4, detection.mapping?.receiverColumn)
+        assertEquals(6, detection.mapping?.bodyColumn)
+        assertEquals(5, detection.mapping?.dateColumn)
+    }
+
+    @Test
+    fun detectsCellebriteChat98WithoutTreatingConversationStartAsCallLog() {
+        val rows = listOf(
+            row("دردشة", 1, "دردشة (98)"),
+            row(
+                "دردشة", 2,
+                "وقت البدء: التاريخ", "وقت البدء: الوقت", "من", "إلى", "المضمون",
+                "الختم الزمني-التاريخ", "الختم الزمني-الوقت", "نوع الرسالة", "المجلد"
+            ),
+            row(
+                "دردشة", 3,
+                "2020-05-22", "10:00:00 PM", "Owner (المالك) غير معروف",
+                "714996746 يوسف سفياني", "مرحبا_x000d_بكم",
+                "22/05/2020", "10:57:15 PM(UTC+3)", "SMS", "Inbox"
+            )
+        )
+        val detection = SmsColumnDetector.detect(rows)
+        val mapping = detection.mapping
+
+        assertEquals(SheetContentType.SMS, classify(rows).type)
+        assertEquals(2L, detection.headerRowNumber)
+        assertNotNull(mapping)
+        assertEquals(5, mapping?.dateColumn)
+        assertEquals(6, mapping?.timeColumn)
+        assertEquals(8, mapping?.directionColumn)
+        assertNull(mapping?.receivedTimestampColumn)
+    }
+
+    @Test
+    fun prefersFullSendTimestampOverReceiveTimeOnlyAndSkipsHexPayload() {
+        val hexPayload = "064a064806330641002006270644064506330641"
+        val rows = listOf(
+            row(
+                "Lab", 1,
+                "وقت الاستلام", "رقم المستقبل", "المرسل", "الحالة",
+                "وقت الارسال", "Message Data", "الرسالة"
+            ),
+            row(
+                "Lab", 2,
+                "20:32:07", "777123456", "711234567", "received",
+                "2020-01-06 20:32:00", hexPayload, "رسالة واضحة"
+            )
+        )
+        val detection = SmsColumnDetector.detect(rows)
+        val mapping = detection.mapping
+
+        assertEquals(SheetContentType.SMS, classify(rows).type)
+        assertNotNull(mapping)
+        assertEquals(4, mapping?.dateColumn)
+        assertEquals(6, mapping?.bodyColumn)
+        assertNull(mapping?.timeColumn)
+        assertTrue(detection.dateCandidates.contains(4))
+        assertFalse(detection.dateCandidates.contains(0))
+    }
+
+    @Test
+    fun distinguishesMessageFormatSmsMmsFromFolderDirection() {
+        val rows = listOf(
+            row(
+                "Cellebrite", 1,
+                "من", "إلى", "المضمون", "الختم الزمني-التاريخ",
+                "نوع الرسالة", "المجلد"
+            ),
+            row(
+                "Cellebrite", 2,
+                "712345678", "777123456", "رسالة", "2020-05-22 10:57:15",
+                "MMS", "Sent"
+            )
+        )
+        val detection = SmsColumnDetector.detect(rows)
+
+        assertEquals(SheetContentType.SMS, classify(rows).type)
+        assertEquals(5, detection.mapping?.directionColumn)
+    }
+
+    @Test
+    fun recognizesSentAndReadDateHeadersAsTimestampCandidates() {
+        val rows = listOf(
+            row(
+                "Cellebrite", 1,
+                "من", "إلى", "المضمون", "مقروءة-التاريخ",
+                "أرسل-التاريخ", "نوع الرسالة", "المجلد"
+            ),
+            row(
+                "Cellebrite", 2,
+                "712345678", "777123456", "رسالة",
+                "2020-05-22 10:58:00", "2020-05-22 10:57:15", "SMS", "Inbox"
+            )
+        )
+        val detection = SmsColumnDetector.detect(rows)
+
+        assertEquals(SheetContentType.SMS, classify(rows).type)
+        assertEquals(listOf(3), detection.receivedTimestampCandidates)
+        assertEquals(listOf(4), detection.sentTimestampCandidates)
+        assertTrue(detection.requiresOwnerPhoneForTimestampSelection)
+    }
+
+    @Test
+    fun parsesArabicWeekdayTimestampWithArabicDigitsAndAtSeparator() {
+        val utc = TimeZone.getTimeZone("UTC")
+        val actual = SmsImportPipeline.parseTimestamp(
+            "السبت ٢٠/٠٢/٢٠٢١ at ٠٩:٤٠:٤٩ م",
+            timeZone = utc
+        )
+        val expected = Calendar.getInstance(utc).apply {
+            clear()
+            set(2021, Calendar.FEBRUARY, 20, 21, 40, 49)
+        }.timeInMillis
+
+        assertEquals(expected, actual)
+    }
+
+    @Test
+    fun parsesCellebriteTimestampWithSeparateTimeAndUtcPlusThreeOffset() {
+        val actual = SmsImportPipeline.parseTimestamp(
+            dateValue = "22/05/2020",
+            timeValue = "10:57:15 PM(UTC+3)",
+            timeZone = TimeZone.getTimeZone("UTC")
+        )
+        val expected = Calendar.getInstance(TimeZone.getTimeZone("GMT+03:00")).apply {
+            clear()
+            set(2020, Calendar.MAY, 22, 22, 57, 15)
+        }.timeInMillis
+
+        assertEquals(expected, actual)
+    }
+
+    @Test
+    fun extractsPeerPhoneAndArabicNameFromOneMixedCellebriteEndpointCell() {
+        val result = SmsImportPipeline.mapRow(
+            row = SmsRawSpreadsheetRow(
+                "Cellebrite", 3,
+                listOf("Owner (المالك) غير معروف", "714996746 يوسف سفياني", "مرحبا_x000d_بكم", "22/05/2020", "10:57:15 PM(UTC+3)")
+            ),
+            mapping = SmsColumnMapping(
+                senderColumn = 0,
+                receiverColumn = 1,
+                bodyColumn = 2,
+                dateColumn = 3,
+                timeColumn = 4,
+                ownerName = "صاحب الهاتف"
+            ),
+            archiveId = 1,
+            sourceFileId = 1,
+            timeZone = TimeZone.getTimeZone("UTC")
+        )
+
+        assertNotNull(result.message)
+        assertEquals("صاحب الهاتف", result.message?.senderRaw)
+        assertEquals("+967714996746", result.message?.receiverNormalized)
+        assertEquals("يوسف سفياني", result.message?.peerNameRaw)
+        assertEquals("مرحبا\nبكم", result.message?.body)
+    }
+
+    @Test
+    fun extractsSaudiInternationalNumberAndPeerNameFromMixedEndpointCell() {
+        val result = SmsImportPipeline.mapRow(
+            row = SmsRawSpreadsheetRow(
+                "Cellebrite", 4,
+                listOf("777123456", "+966593244287 بلعيد عبدالله", "رسالة", "2020-05-22 10:57:15")
+            ),
+            mapping = SmsColumnMapping(
+                senderColumn = 0, receiverColumn = 1, bodyColumn = 2, dateColumn = 3
+            ),
+            archiveId = 1,
+            sourceFileId = 1,
+            timeZone = TimeZone.getTimeZone("UTC")
+        )
+
+        assertNotNull(result.message)
+        assertEquals("+966593244287", result.message?.receiverNormalized)
+        assertEquals("بلعيد عبدالله", result.message?.peerNameRaw)
+    }
+
+    @Test
+    fun ignoresZipFilesWithoutAttemptingToTreatThemAsSmsWorkbooks() {
+        assertTrue(SheetContentClassifier.isExcludedSmsArchiveFileName("sms-export.zip"))
+        assertFalse(SmsStreamingReaderFactory.isSupportedExtension("sms-export.zip"))
+        assertEquals(
+            SheetContentType.UNCERTAIN,
+            SheetContentClassifier.classifySmsSheet(
+                listOf(listOf("Sends", "Receives", "DateSend", "DateReceive", "Messages")),
+                "sms-export.zip"
+            ).type
+        )
+    }
+
+    @Test
+    fun excludesYouMtnArabicNumericMissedCallNotificationEvenWhenSenderIsPhoneNumber() {
+        val result = SmsImportFilter.classify(
+            SmsImportFilter.Message(
+                sender = "736035954",
+                receiver = "777123456",
+                body = "٧٣٦٠٣٥٩٥٤ إتصل بك في ٢٣\\٠٢\\٢٠٢٠ الساعة ٠٩:٤٦ ص عددالمرات ١"
+            )
+        )
+
+        assertEquals(SmsImportFilter.Decision.EXCLUDE, result.decision)
+        assertEquals(SmsImportFilter.Reason.MISSED_CALL_NOTIFICATION, result.reason)
+    }
+
+    @Test
+    fun excludesMawjoodMissedCallNotificationEvenWhenSenderIsPhoneNumber() {
+        val result = SmsImportFilter.classify(
+            SmsImportFilter.Message(
+                sender = "+966500000000",
+                receiver = "777123456",
+                body = "You have (1) missed call(s), 27/05 17:27. This SMS is from Mawjood service."
+            )
+        )
+
+        assertEquals(SmsImportFilter.Decision.EXCLUDE, result.decision)
+        assertEquals(SmsImportFilter.Reason.MISSED_CALL_NOTIFICATION, result.reason)
+    }
+}
