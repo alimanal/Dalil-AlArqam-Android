@@ -226,6 +226,7 @@ object SmsImportPipeline {
                 filterSettings,
                 validatedSenderPhone = senderPhone,
                 validatedReceiverPhone = receiverPhone
+            )
         }
         if (!decision.shouldImport) {
             return SmsRowImportResult(
@@ -325,7 +326,7 @@ object SmsImportPipeline {
         date = date.replace(AT_SEPARATOR_REGEX, " ").trim()
         date = normalizeArabicTime(date)
         val time = normalizeArabicTime(
-            ArabicNormalizer.normalizeDigitsToAscii(timeValue.trim().replace(offsetSuffix, "").trim())
+            ArabicNormalizer.normalizeDigitsToAscii(timeValue.trim().replace(OFFSET_SUFFIX_REGEX, "").trim())
         )
 
         // Excel's 1900 date system stores dates as day fractions. The 1899-12-30
