@@ -361,7 +361,7 @@ class SmsArchiveScreenUiTests {
                     onLoadMoreMessages = {},
                     onCloseConversation = {},
                     onBackToArchives = {},
-                    onPickCollectionFiles = { selectedCollection = it }
+                    onPickCollectionFiles = { collectionName, _ -> selectedCollection = collectionName }
                 )
             }
         }
