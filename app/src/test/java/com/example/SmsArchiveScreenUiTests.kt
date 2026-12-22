@@ -644,4 +644,48 @@ class SmsArchiveScreenUiTests {
             "لم يُستنتج اسم من الملف أو المجلد. أدخل الاسم قبل الاستيراد؛ رقم الهاتف اختياري."
         ).assertIsDisplayed()
     }
+
+    @Test
+    fun ownerCanImportFilesOrFoldersInsideAHandsetArchiveThatBelongsToACollection() {
+        var filePickerCalls = 0
+        var folderPickerCalls = 0
+        composeRule.setContent {
+            DaleelTheme {
+                SmsArchiveScreen(
+                    state = SmsArchiveUiState(
+                        selectedArchiveId = 42L,
+                        selectedArchiveName = "يحيى محمد",
+                        selectedCollectionName = "تفريغات عام 2026",
+                        selectedCollectionId = "collection-2026"
+                    ),
+                    isOwner = true,
+                    onPickArchiveFolder = {},
+                    onDeleteArchive = {},
+                    onRenameArchive = { _, _ -> },
+                    onSelectArchive = {},
+                    onPickExcel = { filePickerCalls++ },
+                    onPickExcelFolder = { folderPickerCalls++ },
+                    onStartImport = {},
+                    onUpdateColumn = { _, _, _ -> },
+                    onOwnerIdentityChange = { _, _ -> },
+                    onIncludeSheet = { _, _ -> },
+                    onExcludeCarriersChange = {},
+                    onExcludeAdvertisementsChange = {},
+                    onExcludeMissedCallNotificationsChange = {},
+                    onAllowedSendersChange = {},
+                    onAllowedPhrasesChange = {},
+                    onSearchPhone = {},
+                    onOpenConversation = {},
+                    onLoadMoreMessages = {},
+                    onCloseConversation = {},
+                    onBackToArchives = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("sms_archive_add_excel_button").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("sms_archive_add_excel_folder_button").assertIsDisplayed().performClick()
+        assertEquals(1, filePickerCalls)
+        assertEquals(1, folderPickerCalls)
+    }
 }
