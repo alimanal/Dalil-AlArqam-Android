@@ -2,6 +2,7 @@ package com.example.domain.sms
 
 import java.util.Locale
 import com.example.domain.normalization.PhoneNormalizer
+import com.example.domain.normalization.NormalizedPhoneResult
 import com.example.domain.normalization.ArabicNormalizer
 
 /**
@@ -99,9 +100,10 @@ object SmsImportFilter {
         peerPhone: String,
         body: String,
         peerIsSender: Boolean,
-        settings: Settings = Settings()
+        settings: Settings = Settings(),
+        validatedPeerPhone: NormalizedPhoneResult? = null
     ): Result {
-        val peer = PhoneNormalizer.normalize(peerPhone, "YE")
+        val peer = validatedPeerPhone ?: PhoneNormalizer.normalize(peerPhone, "YE")
         if (!peer.isValid) {
             return Result(
                 Decision.EXCLUDE,
@@ -159,7 +161,12 @@ object SmsImportFilter {
         }
     }
 
-    fun classify(message: Message, settings: Settings = Settings()): Result {
+    fun classify(
+        message: Message,
+        settings: Settings = Settings(),
+        validatedSenderPhone: NormalizedPhoneResult? = null,
+        validatedReceiverPhone: NormalizedPhoneResult? = null
+    ): Result {
         val sender = normalizeToken(message.sender)
         val body = normalizeBody(message.body)
 
@@ -167,8 +174,9 @@ object SmsImportFilter {
             return Result(Decision.EXCLUDE, Reason.KNOWN_CARRIER_SENDER, "رسالة واردة من معرّف معروف لشركة اتصالات.")
         }
 
-        val senderPhone = PhoneNormalizer.normalize(message.sender, "YE")
-        val receiverPhone = PhoneNormalizer.normalize(message.receiver, "YE")
+        // [مُعدل] يستقبل نتيجة التطبيع المحسوبة في مسار الصف بدلاً من تحليل الطرفين مرتين.
+        val senderPhone = validatedSenderPhone ?: PhoneNormalizer.normalize(message.sender, "YE")
+        val receiverPhone = validatedReceiverPhone ?: PhoneNormalizer.normalize(message.receiver, "YE")
         if (!senderPhone.isValid || !receiverPhone.isValid) {
             return Result(
                 Decision.EXCLUDE,
@@ -232,10 +240,10 @@ object SmsImportFilter {
         val normalized = normalizeBody(ArabicNormalizer.normalize(body))
         val hasMissedCallPhrase = MISSED_CALL_PHRASES.any(normalized::contains)
         val hasFromMarker = normalized.split(' ').contains("من")
-        val hasCallerNumber = Regex("""(?<!\d)\d{7,15}(?!\d)""")
+        val hasCallerNumber = MISSED_CALL_NUMBER_REGEX
             .containsMatchIn(ArabicNormalizer.normalizeDigitsToAscii(normalized))
         // [مُضاف] YOU / MTN Yemen uses a numeric sender and "اتصل بك في" followed by a call count.
-        val youMtnNotice = Regex("""^\d{7,15}\s+اتصل بك في\b""")
+        val youMtnNotice = YOU_MTN_NOTICE_REGEX
             .containsMatchIn(normalized) &&
             (normalized.contains("عددالمرات") || normalized.contains("عدد المرات"))
 
@@ -246,6 +254,12 @@ object SmsImportFilter {
         return youMtnNotice || mawjoodNotice ||
             (hasMissedCallPhrase && hasFromMarker && hasCallerNumber)
     }
+
+    // [مُضاف] أنماط ثابتة؛ لا تُنشأ Regex جديدة عند تصنيف كل رسالة.
+    private val MISSED_CALL_NUMBER_REGEX = Regex("""(?<!\d)\d{7,15}(?!\d)""")
+    private val YOU_MTN_NOTICE_REGEX = Regex("""^\d{7,15}\s+اتصل بك في\b""")
+    private val DIACRITICS_REGEX = Regex("""[\u064B-\u065F\u0670]""")
+    private val TOKEN_SEPARATOR_REGEX = Regex("""[\p{Punct}\p{Z}\s]+""")
 
     private val MISSED_CALL_PHRASES = listOf(
         "مكالمة فائتة",
@@ -279,8 +293,8 @@ object SmsImportFilter {
             .replace('إ', 'ا')
             .replace('آ', 'ا')
             .replace('ى', 'ي')
-            .replace(Regex("""[\u064B-\u065F\u0670]"""), "")
-            .replace(Regex("""[\p{Punct}\p{Z}\s]+"""), " ")
+            .replace(DIACRITICS_REGEX, "")
+            .replace(TOKEN_SEPARATOR_REGEX, " ")
             .trim()
     }
 
