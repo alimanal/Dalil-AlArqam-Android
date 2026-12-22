@@ -948,7 +948,12 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     skippedFiles += fileName
                     return@forEachIndexed
                 }
-                val ownerName = OwnerFolderNameResolver.resolve(discovered.pathSegments, fileName)
+                // Resolve each file against its complete relative folder path. Technical export
+                // app directories are skipped so the nearest real owner ancestor is retained.
+                val ownerName = OwnerFolderNameResolver.resolve(
+                    pathSegments = discovered.pathSegments,
+                    fileName = fileName
+                )
                 _sheetState.value = _sheetState.value.copy(
                     infoMessage = "تحليل الملف " + order + ": " + fileName
                 )
