@@ -601,4 +601,16 @@ class SmsImportPipelineTests {
         )
     }
 
+    @Test
+    fun excelSerialTimeFractionUsesTheWorkbookTimezoneNotTheDeviceDefault() {
+        val utc = TimeZone.getTimeZone("UTC")
+        val plusThree = TimeZone.getTimeZone("GMT+03:00")
+        val utcValue = SmsImportPipeline.parseTimestamp("44171", "12:08:54 AM", utc)
+        val plusThreeValue = SmsImportPipeline.parseTimestamp("44171", "12:08:54 AM", plusThree)
+
+        assertNotNull(utcValue)
+        assertNotNull(plusThreeValue)
+        assertEquals(3L * 60L * 60L * 1000L, utcValue!! - plusThreeValue!!)
+    }
+
 }
