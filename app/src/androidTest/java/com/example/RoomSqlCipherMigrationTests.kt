@@ -17,17 +17,17 @@ import java.io.File
 import java.security.SecureRandom
 
 /**
- * Verifies a real encrypted Room database at schema version 21 can be upgraded to 22.
+ * Verifies that a real encrypted Room database at schema version 21 upgrades to version 25.
  *
- * The test starts from a complete Room 22 database, removes only the version-22
- * sms_archives column/index, resets user_version to 21, then opens it through
- * the production migration chain using the SQLCipher SupportOpenHelperFactory.
+ * The test starts from the current Room schema, removes every SMS column and index introduced
+ * in versions 22-25, resets user_version to 21, then opens the file through the production
+ * SQLCipher-backed migration chain. This keeps the fixture faithful as new migrations are added.
  */
 @RunWith(AndroidJUnit4::class)
 class RoomSqlCipherMigrationTests {
 
     @Test
-    fun encryptedVersion21DatabaseMigratesTo22WithoutLosingSmsArchiveIdentity() = runBlocking {
+    fun encryptedVersion21DatabaseMigratesTo25WithoutLosingSmsArchiveIdentity() = runBlocking {
         System.loadLibrary("sqlcipher")
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val databaseName = "sqlcipher-room-migration-${System.nanoTime()}.db"
@@ -41,7 +41,7 @@ class RoomSqlCipherMigrationTests {
         var archiveId = 0L
 
         try {
-            // Create the full Room schema with SQLCipher and insert a row that must survive.
+            // Create the current Room schema with SQLCipher and insert a row that must survive.
             val current = Room.databaseBuilder(
                 context,
                 DaleelDatabase::class.java,
@@ -65,7 +65,7 @@ class RoomSqlCipherMigrationTests {
                 current.close()
             }
 
-            // Recreate the exact version-21 shape for the one table changed by 21 -> 22.
+            // Recreate the version-21 SMS schema, not merely its old collectionName column.
             CipherSQLiteDatabase.openDatabase(
                 databaseFile.absolutePath,
                 passphrase,
@@ -73,15 +73,20 @@ class RoomSqlCipherMigrationTests {
                 CipherSQLiteDatabase.OPEN_READWRITE,
                 null
             ).use { legacy ->
-                legacy.execSQL(
-                    "DROP INDEX IF EXISTS index_sms_archives_collectionName_ownerPhone"
-                )
+                legacy.execSQL("DROP INDEX IF EXISTS index_sms_archives_collectionName_ownerPhone")
+                legacy.execSQL("DROP INDEX IF EXISTS index_sms_archives_collectionId_ownerPhone")
+
+                legacy.execSQL("ALTER TABLE sms_archives DROP COLUMN ownerPhoneAliases")
+                legacy.execSQL("ALTER TABLE sms_archives DROP COLUMN collectionId")
                 legacy.execSQL("ALTER TABLE sms_archives DROP COLUMN collectionName")
+                legacy.execSQL("ALTER TABLE sms_messages DROP COLUMN serviceCenterRaw")
+                legacy.execSQL("ALTER TABLE sms_messages DROP COLUMN messageIdRaw")
+
                 legacy.version = 21
                 assertEquals("Fixture must represent schema version 21.", 21, legacy.version)
             }
 
-            // The production Room builder must execute MIGRATION_21_22 on this encrypted file.
+            // The production Room builder must execute the complete 21 -> 25 migration chain.
             val migrated = Room.databaseBuilder(
                 context,
                 DaleelDatabase::class.java,
@@ -102,6 +107,15 @@ class RoomSqlCipherMigrationTests {
                     "New collectionName column must default to null for legacy archives.",
                     restored?.collectionName
                 )
+                assertNull(
+                    "New collectionId column must default to null for legacy archives.",
+                    restored?.collectionId
+                )
+                assertEquals(
+                    "Migration 24 -> 25 must preserve the existing owner phone as an alias.",
+                    "|$ownerPhone|",
+                    restored?.ownerPhoneAliases
+                )
 
                 val schemaVersion = migrated.openHelper.writableDatabase.query(
                     "PRAGMA user_version"
@@ -109,16 +123,30 @@ class RoomSqlCipherMigrationTests {
                     check(cursor.moveToFirst()) { "Room did not return the database schema version." }
                     cursor.getInt(0)
                 }
-                assertEquals("Encrypted Room database must finish at schema version 22.", 22, schemaVersion)
+                assertEquals("Encrypted Room database must finish at schema version 25.", 25, schemaVersion)
 
                 val collectionIndexCount = migrated.openHelper.writableDatabase.query(
-                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' " +
-                        "AND name = 'index_sms_archives_collectionName_ownerPhone'"
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN (" +
+                        "'index_sms_archives_collectionName_ownerPhone'," +
+                        "'index_sms_archives_collectionId_ownerPhone')"
                 ).use { cursor ->
                     check(cursor.moveToFirst()) { "Index lookup returned no result." }
                     cursor.getInt(0)
                 }
-                assertEquals("Migration must recreate the collection/owner index.", 1, collectionIndexCount)
+                assertEquals("Migrations must create both collection/owner indexes.", 2, collectionIndexCount)
+
+                val messageColumns = mutableSetOf<String>()
+                migrated.openHelper.writableDatabase.query(
+                    "PRAGMA table_info(sms_messages)"
+                ).use { cursor ->
+                    val nameIndex = cursor.getColumnIndexOrThrow("name")
+                    while (cursor.moveToNext()) messageColumns += cursor.getString(nameIndex)
+                }
+                assertEquals(
+                    "Migration 23 -> 24 must add both source metadata columns.",
+                    setOf("messageIdRaw", "serviceCenterRaw"),
+                    messageColumns.intersect(setOf("messageIdRaw", "serviceCenterRaw"))
+                )
             } finally {
                 migrated.close()
             }
