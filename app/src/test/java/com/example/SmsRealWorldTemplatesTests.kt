@@ -61,7 +61,45 @@ class SmsRealWorldTemplatesTests {
             val detection = SmsColumnDetector.detect(rows)
             assertNotNull("Model ${index + 1} must have a usable mapping", detection.mapping)
             assertEquals("Model ${index + 1} must classify as SMS", SheetContentType.SMS, classify(rows).type)
+            if (index == 2) {
+                assertEquals(6, detection.mapping?.directionColumn)
+                assertFalse(detection.requiresOwnerPhone)
+            }
         }
+    }
+
+    @Test
+    fun usesRecieverAndSenderRowMarkersToChooseTheCorrectTimestampWithoutOwnerPhone() {
+        val rows = listOf(
+            row("Model 3", 1, "وقت الاستلام", "رقم المستقبل", "المرسل", "الحالة", "وقت الارسال", "الرسالة", "-", "-"),
+            row("Model 3", 2, "2020-02-14 17:07:45", "967736035954", "967735337009", "s-delivered", "2020-02-14 17:07:00", "رسالة واردة", "Reciever", "064a0648"),
+            row("Model 3", 3, "2020-02-14 17:23:46", "967735337009", "967736035954", "s-delivered", "2020-02-14 17:23:00", "118639102.0", "Sender", "118639102")
+        )
+        val detection = SmsColumnDetector.detect(rows)
+        val mapping = detection.mapping
+        assertNotNull(mapping)
+        assertEquals(6, mapping?.directionColumn)
+        assertFalse(detection.requiresOwnerPhone)
+
+        val incoming = SmsImportPipeline.mapRow(
+            rows[1], mapping!!, archiveId = 1, sourceFileId = 1,
+            timeZone = TimeZone.getTimeZone("UTC")
+        )
+        val outgoing = SmsImportPipeline.mapRow(
+            rows[2], mapping, archiveId = 1, sourceFileId = 1,
+            timeZone = TimeZone.getTimeZone("UTC")
+        )
+        assertNotNull(incoming.message)
+        assertNotNull(outgoing.message)
+        assertEquals(
+            SmsImportPipeline.parseTimestamp("2020-02-14 17:07:45", timeZone = TimeZone.getTimeZone("UTC")),
+            incoming.message?.timestampMs
+        )
+        assertEquals(
+            SmsImportPipeline.parseTimestamp("2020-02-14 17:23:00", timeZone = TimeZone.getTimeZone("UTC")),
+            outgoing.message?.timestampMs
+        )
+        assertEquals("118639102.0", outgoing.message?.body)
     }
 
     @Test
