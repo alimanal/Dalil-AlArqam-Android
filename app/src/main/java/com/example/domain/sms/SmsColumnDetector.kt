@@ -95,6 +95,26 @@ object SmsColumnDetector {
         // "Brief Message Export" are treated as preamble, not as column headers.
         val firstRow = ordered.firstOrNull()
         val boundedRows = ordered.take(200)
+        // [مُضاف] تصدير المحادثات يضم بيانات المحادثة ورسائلها المتداخلة في صف واحد؛
+        // لا يُعامل كجدول SMS مستقل حتى لا تتحول بيانات بداية المحادثة إلى تاريخ رسالة.
+        val conversationHeader = boundedRows.firstOrNull { isConversationLevelHeaderRow(it.cells) }
+        if (conversationHeader != null) {
+            val width = ordered.maxOf { it.cells.size }.coerceAtLeast(conversationHeader.cells.size)
+            val conversationHeaders = (0 until width).map { index ->
+                conversationHeader.cells.getOrNull(index)?.trim().orEmpty().ifBlank { "عمود ${index + 1}" }
+            }
+            return SmsColumnDetection(
+                headers = conversationHeaders,
+                hasHeaderRow = true,
+                mapping = null,
+                senderCandidates = emptyList(),
+                receiverCandidates = emptyList(),
+                bodyCandidates = emptyList(),
+                dateCandidates = emptyList(),
+                timeCandidates = emptyList(),
+                headerRowNumber = conversationHeader.rowNumber
+            )
+        }
         val headerRow = boundedRows.firstOrNull { isSmsHeaderRow(it.cells) }
             ?: boundedRows.firstOrNull { candidate ->
                 isLikelyGenericSmsHeaderRow(
@@ -290,6 +310,18 @@ object SmsColumnDetector {
             messageIdCandidates = messageIdCandidates,
             serviceCenterCandidates = serviceCenterCandidates
         )
+    }
+
+
+    internal fun isConversationLevelHeaderRow(cells: List<String>): Boolean {
+        val headers = cells.map(::normalizeHeader).toSet()
+        val chatId = normalizeHeader("دردشة #")
+        val participants = normalizeHeader("المشاركون")
+        val conversationStart = normalizeHeader("وقت البدء: التاريخ")
+        val lastActivity = normalizeHeader("آخر نشاط: التاريخ")
+        val messageId = normalizeHeader("رسالة فورية #")
+        return chatId in headers && participants in headers &&
+            conversationStart in headers && lastActivity in headers && messageId in headers
     }
 
     internal fun isTitleOrDescriptionRow(cells: List<String>): Boolean {
