@@ -1047,21 +1047,30 @@ jobs:
             cp "$RUNNER_TEMP/android15-startup-logcat.txt" \
               "$RUNNER_TEMP/android15-startup-logcat-attempt-$attempt.txt" || true
 
-            # Retry only when Android's emulator/system process itself died before the
-            # instrumentation test could start. Do not retry an app assertion or app crash.
+            # Retry only after a confirmed Android emulator/system-process failure.
+            # App assertions and app crashes remain non-retryable.
             retryable_infrastructure_failure="Can't find service: (package|activity)|Failed to get current user ID|DELETE_FAILED_INTERNAL_ERROR|DeadObjectException|DeadSystemException|FATAL EXCEPTION IN SYSTEM PROCESS|Failure calling service (package|activity): Broken pipe"
+            confirmed_system_server_crash=false
+            if grep -Eq 'Fatal signal [0-9]+ .*pid [0-9]+ \\(system_server\\)' \
+                 "$RUNNER_TEMP/android15-startup-logcat.txt" &&
+               grep -Fq 'Cmdline: system_server' "$RUNNER_TEMP/android15-startup-logcat.txt"; then
+              confirmed_system_server_crash=true
+              echo "::warning::Android 15 system_server suffered a confirmed native crash during instrumentation; allowing the single infrastructure-only retry."
+            fi
             if (( attempt >= 2 )) ||
-               ! grep -Eq "$retryable_infrastructure_failure" \
-                 "$RUNNER_TEMP/android15-startup-test.log" "$RUNNER_TEMP/android15-startup-logcat.txt" ||
-               grep -Eq 'started: .*Android15StartupSmokeTest' \
-                 "$RUNNER_TEMP/android15-startup-logcat.txt"; then
-              echo "::error::Android 15 startup smoke test failed with exit code $gradle_status; no retryable emulator-service failure was confirmed or the single retry was exhausted."
-              grep -E "I/TestRunner|E/TestRunner|FATAL EXCEPTION|AndroidRuntime|Process .* has died|INSTRUMENTATION_|Can't find service|Failed to get current user ID|DELETE_FAILED_INTERNAL_ERROR" \
+               { ! grep -Eq "$retryable_infrastructure_failure" \
+                   "$RUNNER_TEMP/android15-startup-test.log" "$RUNNER_TEMP/android15-startup-logcat.txt" &&
+                 [[ "$confirmed_system_server_crash" != true ]]; } ||
+               { grep -Eq 'started: .*Android15StartupSmokeTest' \
+                   "$RUNNER_TEMP/android15-startup-logcat.txt" &&
+                 [[ "$confirmed_system_server_crash" != true ]]; }; then
+              echo "::error::Android 15 startup smoke test failed with exit code $gradle_status; no retryable emulator failure was confirmed or the single retry was exhausted."
+              grep -E "I/TestRunner|E/TestRunner|FATAL EXCEPTION|AndroidRuntime|Process .* has died|INSTRUMENTATION_|Can't find service|Failed to get current user ID|DELETE_FAILED_INTERNAL_ERROR|Fatal signal .*system_server|Cmdline: system_server" \
                 "$RUNNER_TEMP/android15-startup-logcat.txt" | tail -n 240 || true
               exit "$gradle_status"
             fi
 
-            echo "::warning::Android 15 emulator lost PackageManager/ActivityManager before instrumentation; waiting for stable services before one infrastructure-only retry."
+            echo "::warning::Android 15 emulator system services failed; waiting for stable PackageManager/ActivityManager before one infrastructure-only retry."
             if ! wait_for_android15_stable_user; then
               echo "::error::Android 15 system services did not recover; preserving the original instrumentation failure."
               exit "$gradle_status"
