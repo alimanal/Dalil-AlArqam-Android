@@ -1148,16 +1148,24 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         allowNameOnlyReuse = preview.allowNameOnlyReuse
                     )
                     selectedArchiveId != null -> selectedArchiveId
-                    else -> repository.createArchive(
-                        name = SmsArchiveFilenameParser.archiveDisplayName(
+                    else -> {
+                        val phone = ownerNormalized.normalizedPhone.takeIf { ownerNormalized.isValid }
+                        val existing = repository.findExistingArchiveForOwner(
                             preview.ownerName,
-                            ownerNormalized.normalizedPhone.takeIf { ownerNormalized.isValid }
-                        ).takeUnless { preview.ownerName.isNullOrBlank() && !ownerNormalized.isValid }
-                            ?: preview.fallbackDisplayName,
-                        ownerName = preview.ownerName,
-                        ownerPhone = ownerNormalized.normalizedPhone.takeIf { ownerNormalized.isValid },
-                        ownerPhoneAliases = preview.ownerPhones
-                    )
+                            phone,
+                            preview.ownerPhones
+                        )
+                        existing?.id ?: repository.createArchive(
+                            name = SmsArchiveFilenameParser.archiveDisplayName(
+                                preview.ownerName,
+                                phone
+                            ).takeUnless { preview.ownerName.isNullOrBlank() && phone.isNullOrBlank() }
+                                ?: preview.fallbackDisplayName,
+                            ownerName = preview.ownerName,
+                            ownerPhone = phone,
+                            ownerPhoneAliases = preview.ownerPhones
+                        )
+                    }
                 }
                 if (repository.hasCompletedSourceFile(archiveId, preview.contentHash)) {
                     File(preview.stagedFilePath).delete()
