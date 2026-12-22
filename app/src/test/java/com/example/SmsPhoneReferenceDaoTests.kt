@@ -9,6 +9,7 @@ import com.example.data.db.entity.SmsArchiveFileEntity
 import com.example.data.db.entity.SmsMessageEntity
 import com.example.data.repository.SmsArchiveRepository
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -155,9 +156,7 @@ class SmsPhoneReferenceDaoTests {
 
         assertTrue(repository.hasCompletedSourceFile(archiveId, "sha256-content-a"))
         assertTrue(repository.hasCompletedSourceFile(archiveId, "sha256-content-b"))
-        assertEquals(2, repository.observeFiles(archiveId).let { flow ->
-            kotlinx.coroutines.flow.first(flow).size
-        })
+        assertEquals(2, repository.observeFiles(archiveId).first().size)
         assertEquals(false, repository.hasCompletedSourceFile(archiveId, "sha256-unseen-content"))
     }
 
