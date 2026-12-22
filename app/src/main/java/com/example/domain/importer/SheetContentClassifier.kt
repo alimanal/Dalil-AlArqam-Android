@@ -108,6 +108,59 @@ object SheetContentClassifier {
         return standardPhones.ifEmpty { sheet.detectedPhoneColumns }
     }
 
+    private val excludedSmsFileNameMarkers = setOf("contact", "phonebook", "callhistory", "calllog", "calldetail", "cdr", "networkrecord", "networkusage")
+
+    /** Filename deny hints; worksheet inclusion still requires SMS content validation. */
+    fun isExcludedSmsArchiveFileName(fileName: String): Boolean {
+        val name = fileName.substringAfterLast('/').substringAfterLast(92.toChar())
+            .lowercase(Locale.ROOT).filter(Char::isLetterOrDigit)
+        return name.endsWith("zip") || excludedSmsFileNameMarkers.any { marker -> name.contains(marker) }
+    }
+
+    /**
+     * Strict SMS-only classifier for the dedicated archive importer. Each worksheet is
+     * evaluated independently, allowing SMS sheets while suppressing contacts and CDR.
+     */
+    fun classifySmsSheet(rows: List<List<String>>, fileName: String? = null): SheetContentClassification {
+        if (rows.isEmpty()) return SheetContentClassification(SheetContentType.UNCERTAIN, 0, listOf("لا توجد صفوف للفحص."))
+        val titleHint = rows.take(5).flatten().any { normalize(it).contains("brief message export") }
+        val normalizedRows = rows.take(200).filter { row -> row.any(String::isNotBlank) }
+            .map { row -> row.map(::normalizeHeader).filter(String::isNotBlank).toSet() }
+        val headers = normalizedRows.firstOrNull { row ->
+            setOf("sends", "receives", "datesend", "datereceive", "messages").all(row::contains) ||
+                setOf("calling number", "called number", "submit time", "message data").all(row::contains)
+        } ?: normalizedRows.firstOrNull().orEmpty()
+        val firstTemplate = setOf("sends", "receives", "datesend", "datereceive", "messages").all(headers::contains)
+        val secondTemplate = setOf("calling number", "called number", "submit time", "message data").all(headers::contains)
+        val callMarkers = setOf("duration", "duration sec kb", "cell id", "cell name", "imei", "usage start time", "service type", "call type")
+            .intersect(headers)
+        val hasFullName = "full name" in headers || "fullname" in headers
+        val hasMobile = headers.any { it in mobileHeaders || it.matches(Regex("mobile\\s*[1-4]")) }
+        val hasSender = headers.any { it in setOf("sender", "from", "sends", "calling number", "المرسل", "رقم المرسل") }
+        val hasReceiver = headers.any { it in setOf("receiver", "recipient", "to", "receives", "called number", "المستلم", "المستقبل") }
+        val hasBody = headers.any { it in messageBodyHeaders || it in genericBodyHeaders || it in messageHeaders }
+        val hasDate = headers.any { it in dateHeaders || it in timeHeaders || it in setOf("submit time", "datesend", "datereceive") }
+
+        if (callMarkers.isNotEmpty() && !firstTemplate && !secondTemplate) {
+            return SheetContentClassification(SheetContentType.CALL_LOG, 100, listOf("ترويسات مكالمات/شبكة: " + callMarkers.sorted().joinToString("، ")))
+        }
+        if (firstTemplate || secondTemplate || hasSender && hasReceiver && hasBody && hasDate) {
+            return SheetContentClassification(SheetContentType.SMS, 100, listOf(
+                when {
+                    firstTemplate -> "قالب Sends/Receives/DateSend/DateReceive/Messages."
+                    secondTemplate -> "قالب Calling Number/Called Number/Submit Time/Message Data."
+                    titleHint -> "تطابقت بنية رسالة SMS مع عنوان Brief Message Export."
+                    else -> "تطابقت بنية أطراف الرسائل ونصها ووقتها."
+                }
+            ))
+        }
+        if (hasFullName && hasMobile || "sno" in headers && hasFullName && hasMobile) {
+            return SheetContentClassification(SheetContentType.CONTACTS, 100, listOf("ورقة دليل هاتف وليست تفريغ رسائل."))
+        }
+        if (callMarkers.isNotEmpty()) return SheetContentClassification(SheetContentType.CALL_LOG, 95, listOf("مؤشرات سجل مكالمات/شبكة."))
+        return SheetContentClassification(SheetContentType.UNCERTAIN, 0, listOf("لم تتأكد بنية SMS؛ لن تُدرج الورقة في معاينة الاستيراد."))
+    }
+
     fun classify(sheet: ParsedSheetTable, fileName: String? = null): SheetContentClassification {
         val sampleRows = distributedSample(sheet.rows, SAMPLE_LIMIT)
         val detected = ColumnDetector.detectColumns(buildList {

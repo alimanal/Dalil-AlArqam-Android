@@ -1,8 +1,10 @@
 package com.example
 
+import com.example.domain.importer.OwnerFolderIdentity
 import com.example.domain.sms.SmsArchiveFilenameParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SmsArchiveFilenameParserTests {
@@ -85,4 +87,27 @@ class SmsArchiveFilenameParserTests {
         assertEquals("حسين حسن", result.ownerName)
         assertEquals("+967771234567", result.ownerPhone)
     }
+
+    @Test
+    fun genericExportAndBackupStemsAreNotOwnerNames() {
+        listOf("export.xlsx", "backup.xlsx", "messages.xlsx", "file_2020.xlsx").forEach { name ->
+            val result = SmsArchiveFilenameParser.parse(name)
+            assertNull(result.ownerName)
+            assertNull(result.ownerPhone)
+        }
+    }
+
+    @Test
+    fun filenamePhoneIsPrimaryWhileFolderNumbersRemainAliases() {
+        val folder = OwnerFolderIdentity(
+            ownerName = "حسين حسن",
+            rawPhoneNumbers = listOf("771234567"),
+            normalizedPhoneNumbers = listOf("+967771234567")
+        )
+        val result = SmsArchiveFilenameParser.mergeFolderIdentity("حسين حسن 781234567.xlsx", folder)
+        assertEquals("+967781234567", result.ownerPhone)
+        assertTrue(result.primaryPhoneFromFile)
+        assertTrue(result.ownerPhones.contains("+967771234567"))
+    }
+
 }

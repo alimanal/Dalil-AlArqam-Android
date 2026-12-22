@@ -22,13 +22,15 @@ data class SmsColumnMapping(
     val ownerName: String? = null,
     val receivedTimestampColumn: Int? = null,
     val sentTimestampColumn: Int? = null,
-    val ownerPhoneRequired: Boolean = false
+    val ownerPhoneRequired: Boolean = false,
+    val messageIdColumn: Int? = null,
+    val serviceCenterColumn: Int? = null
 ) {
     init {
         val direct = senderColumn != null && receiverColumn != null
         val handsetDump = peerPhoneColumn != null && directionColumn != null
         require(direct || handsetDump) { "حدد طرفي الرسالة أو رقم الطرف الآخر والاتجاه ورقم صاحب الهاتف." }
-        require(listOfNotNull(senderColumn, receiverColumn, bodyColumn, dateColumn, timeColumn, peerPhoneColumn, directionColumn, peerNameColumn, receivedTimestampColumn, sentTimestampColumn).all { it >= 0 })
+        require(listOfNotNull(senderColumn, receiverColumn, bodyColumn, dateColumn, timeColumn, peerPhoneColumn, directionColumn, peerNameColumn, receivedTimestampColumn, sentTimestampColumn, messageIdColumn, serviceCenterColumn).all { it >= 0 })
     }
 }
 
@@ -237,7 +239,9 @@ object SmsImportPipeline {
                 importDecision = decision.decision.name,
                 decisionReason = storedDecisionReason,
                 importedAt = importedAt,
-                peerNameRaw = mapping.peerNameColumn?.let(::cell).orEmpty()
+                peerNameRaw = mapping.peerNameColumn?.let(::cell).orEmpty(),
+                messageIdRaw = mapping.messageIdColumn?.let(::cell).orEmpty(),
+                serviceCenterRaw = mapping.serviceCenterColumn?.let(::cell).orEmpty()
             ),
             excluded = false,
             needsReview = decision.decision == SmsImportFilter.Decision.REVIEW || timestampNeedsReview,

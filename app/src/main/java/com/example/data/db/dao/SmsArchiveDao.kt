@@ -21,7 +21,8 @@ data class SmsArchiveOverview(
     val ownerPhone: String?,
     val fileCount: Int,
     val messageCount: Long,
-    val collectionName: String? = null
+    val collectionName: String? = null,
+    val collectionId: String? = null
 )
 
 data class SmsConversationSummary(
@@ -80,7 +81,7 @@ data class SmsPhoneReferenceCandidate(
 interface SmsArchiveDao {
 
     @Query("""
-        SELECT a.id, a.name, a.folderUri, a.createdAt, a.updatedAt, a.ownerName, a.ownerPhone, a.collectionName,
+        SELECT a.id, a.name, a.folderUri, a.createdAt, a.updatedAt, a.ownerName, a.ownerPhone, a.collectionName, a.collectionId,
                (SELECT COUNT(*) FROM sms_archive_files f WHERE f.archiveId = a.id) AS fileCount,
                (SELECT COUNT(*) FROM sms_messages m WHERE m.archiveId = a.id) AS messageCount
         FROM sms_archives a
@@ -91,10 +92,25 @@ interface SmsArchiveDao {
     @Query("SELECT * FROM sms_archives WHERE id = :archiveId LIMIT 1")
     suspend fun getArchive(archiveId: Long): SmsArchiveEntity?
 
+    @Query("SELECT * FROM sms_archives WHERE ownerPhone = :ownerPhone OR instr('|' || ownerPhoneAliases || '|', '|' || :ownerPhone || '|') > 0 ORDER BY updatedAt DESC, id DESC LIMIT 1")
+    suspend fun findArchiveByOwnerPhone(ownerPhone: String): SmsArchiveEntity?
+
+    @Query("SELECT * FROM sms_archives WHERE ownerName = :ownerName AND (ownerPhone IS NULL OR TRIM(ownerPhone) = '') ORDER BY updatedAt DESC, id DESC LIMIT 1")
+    suspend fun findArchiveByNameOnly(ownerName: String): SmsArchiveEntity?
+
+    @Query("SELECT * FROM sms_archives WHERE ownerName = :ownerName ORDER BY updatedAt DESC, id DESC LIMIT 1")
+    suspend fun findArchiveByOwnerName(ownerName: String): SmsArchiveEntity?
+
     @Query("SELECT * FROM sms_archives WHERE folderUri = :folderUri LIMIT 1")
     suspend fun findArchiveByFolderUri(folderUri: String): SmsArchiveEntity?
 
-    @Query("SELECT * FROM sms_archives WHERE collectionName = :collectionName AND ownerPhone = :ownerPhone ORDER BY updatedAt DESC, id DESC LIMIT 1")
+    @Query("SELECT * FROM sms_archives WHERE collectionId = :collectionId AND (ownerPhone = :ownerPhone OR instr('|' || ownerPhoneAliases || '|', '|' || :ownerPhone || '|') > 0) ORDER BY updatedAt DESC, id DESC LIMIT 1")
+    suspend fun findArchiveByCollectionIdAndOwnerPhone(collectionId: String, ownerPhone: String): SmsArchiveEntity?
+
+    @Query("SELECT * FROM sms_archives WHERE collectionId = :collectionId AND ownerPhone IS NULL AND ownerName = :ownerName ORDER BY updatedAt DESC, id DESC LIMIT 1")
+    suspend fun findArchiveByCollectionIdAndOwnerName(collectionId: String, ownerName: String): SmsArchiveEntity?
+
+    @Query("SELECT * FROM sms_archives WHERE collectionName = :collectionName AND (ownerPhone = :ownerPhone OR instr('|' || ownerPhoneAliases || '|', '|' || :ownerPhone || '|') > 0) ORDER BY updatedAt DESC, id DESC LIMIT 1")
     suspend fun findArchiveByCollectionAndOwnerPhone(collectionName: String, ownerPhone: String): SmsArchiveEntity?
 
     @Query("SELECT * FROM sms_archives WHERE collectionName = :collectionName AND ownerPhone IS NULL AND ownerName = :ownerName ORDER BY updatedAt DESC, id DESC LIMIT 1")
@@ -123,6 +139,12 @@ interface SmsArchiveDao {
 
     @Query("UPDATE sms_archives SET ownerName = :ownerName, ownerPhone = :ownerPhone, updatedAt = :updatedAt WHERE id = :archiveId")
     suspend fun updateArchiveOwnerIdentity(archiveId: Long, ownerName: String?, ownerPhone: String?, updatedAt: Long)
+
+    @Query("UPDATE sms_archives SET ownerPhoneAliases = :aliases, updatedAt = :updatedAt WHERE id = :archiveId")
+    suspend fun updateArchiveOwnerPhoneAliases(archiveId: Long, aliases: String, updatedAt: Long)
+
+    @Query("UPDATE sms_archives SET collectionName = :collectionName, collectionId = :collectionId, updatedAt = :updatedAt WHERE id = :archiveId")
+    suspend fun updateArchiveCollection(archiveId: Long, collectionName: String?, collectionId: String?, updatedAt: Long)
 
     @Query("UPDATE sms_archives SET name = :name, updatedAt = :updatedAt WHERE id = :archiveId")
     suspend fun renameArchive(archiveId: Long, name: String, updatedAt: Long)

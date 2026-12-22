@@ -1,9 +1,27 @@
 package com.example.domain.importer
 
 import com.example.domain.normalization.ArabicNormalizer
+import com.example.domain.normalization.PhoneNormalizer
 import java.util.Locale
 
-/** Resolves a source owner from the nearest meaningful personal folder. */
+data class OwnerFolderIdentity(
+    val ownerName: String?,
+    val rawPhoneNumbers: List<String>,
+    val normalizedPhoneNumbers: List<String>
+) {
+    val primaryPhone: String? get() = normalizedPhoneNumbers.firstOrNull()
+}
+
+enum class FolderSelectionKind { PERSONAL_ARCHIVE, COLLECTION }
+
+data class FolderSelectionAnalysis(
+    val kind: FolderSelectionKind,
+    val folderName: String,
+    val owner: OwnerFolderIdentity,
+    val containsDifferentPersonalSubfolders: Boolean
+)
+
+/** Resolves a handset owner from the nearest meaningful folder and keeps every verified number. */
 object OwnerFolderNameResolver {
     private val genericNames = setOf(
         "تفريغ", "تفريغات", "عام", "سنة", "سنوات", "السنوات", "شهر", "اشهر", "الشهور",
@@ -13,6 +31,7 @@ object OwnerFolderNameResolver {
         "مجلد جديد", "new folder", "newfolder", "downloads", "download", "documents", "document",
         "backups", "backup", "exports", "export", "files", "storage", "internal storage",
         "external storage", "shared", "root", "dcim", "android", "media", "data",
+        "sms export", "sms backup", "sms dump", "messages export", "messages backup", "message dump", "exported sms",
         "import", "imports", "temp", "tmp"
     )
     private val monthNames = setOf(
@@ -20,15 +39,101 @@ object OwnerFolderNameResolver {
         "اغسطس", "سبتمبر", "اكتوبر", "نوفمبر", "ديسمبر",
         "january", "february", "march", "april", "may", "june", "july",
         "august", "september", "october", "november", "december",
-        "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "oct", "nov", "dec"
+        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"
     )
     private val normalizedGeneric = genericNames.map(::normalizeToken).toSet()
     private val normalizedMonths = monthNames.map(::normalizeToken).toSet()
+    private val phoneCandidate = Regex(
+        "(?<![\\p{L}\\p{N}])(?:\\+|00)?[0-9٠-٩۰-۹][0-9٠-٩۰-۹ .()]{5,}[0-9٠-٩۰-۹](?![\\p{L}\\p{N}])"
+    )
 
-    fun resolve(pathSegments: List<String>, fileName: String): String =
-        pathSegments.asReversed().firstOrNull { it.isNotBlank() && !isGenericFolder(it) }
-            ?.let { cleanOwnerName(it) }
+    fun parseIdentity(folderName: String): OwnerFolderIdentity {
+        val source = folderName.substringAfterLast('/').substringAfterLast('\\').trim()
+            .replace(Regex("""\.(xlsx|xlsm|xls|csv|tsv)$""", RegexOption.IGNORE_CASE), "")
+        val matches = phoneCandidate.findAll(source).toList()
+        val rawPhones = matches.map { it.value.trim() }.distinct()
+        val normalizedPhones = rawPhones.mapNotNull { raw ->
+            PhoneNormalizer.normalize(raw, "YE").takeIf { it.isValid }?.normalizedPhone
+        }.distinct()
+        val name = buildString {
+            var cursor = 0
+            matches.forEach { match ->
+                append(source.substring(cursor, match.range.first))
+                append(' ')
+                cursor = match.range.last + 1
+            }
+            append(source.substring(cursor))
+        }.replace(Regex("""[\s_.,،;|–—-]+"""), " ").trim()
+            .takeIf { candidate -> candidate.any(Char::isLetter) }
+            ?.takeUnless { isGenericFolder(it) }
+        return OwnerFolderIdentity(name, rawPhones, normalizedPhones)
+    }
+
+    fun analyzeSelection(selectedFolderName: String, childFolderNames: List<String>): FolderSelectionAnalysis {
+        val owner = parseIdentity(selectedFolderName)
+        val childIdentities = childFolderNames.filterNot(::isGenericFolder).map(::parseIdentity)
+        val differentChildren = childIdentities.any { child ->
+            val sameName = !owner.ownerName.isNullOrBlank() &&
+                child.ownerName?.equals(owner.ownerName, ignoreCase = true) == true
+            val samePhone = owner.normalizedPhoneNumbers.isNotEmpty() &&
+                child.normalizedPhoneNumbers.any(owner.normalizedPhoneNumbers::contains)
+            val phoneConflict = child.normalizedPhoneNumbers.isNotEmpty() && !samePhone
+            val hasIdentity = !child.ownerName.isNullOrBlank() || child.normalizedPhoneNumbers.isNotEmpty()
+            hasIdentity && (phoneConflict || (!sameName && !samePhone))
+        }
+        val kind = if (isGenericFolder(selectedFolderName) || differentChildren || owner.ownerName.isNullOrBlank()) {
+            FolderSelectionKind.COLLECTION
+        } else {
+            FolderSelectionKind.PERSONAL_ARCHIVE
+        }
+        return FolderSelectionAnalysis(kind, selectedFolderName, owner, differentChildren)
+    }
+
+    fun resolveIdentity(pathSegments: List<String>, fileName: String): OwnerFolderIdentity {
+        pathSegments.asReversed().firstNotNullOfOrNull { segment ->
+            if (segment.isBlank() || isGenericFolder(segment)) {
+                null
+            } else {
+                parseIdentity(segment).takeIf {
+                    !it.ownerName.isNullOrBlank() || it.normalizedPhoneNumbers.isNotEmpty()
+                }
+            }
+        }?.let { return it }
+        return parseIdentity(fileName)
+    }
+
+    /** Stable identity for a personal folder inside a collection when no verified phone exists. */
+    fun identityFolderKey(pathSegments: List<String>, collectionId: String?): String? {
+        if (pathSegments.isEmpty()) return null
+        val identities = pathSegments.map(::parseIdentity)
+        val nearestIndex = identities.indexOfLast { !it.ownerName.isNullOrBlank() }
+        if (nearestIndex < 0) return null
+        val stablePath = pathSegments.take(nearestIndex + 1)
+            .map { segment ->
+                ArabicNormalizer.normalizeDigitsToAscii(segment.trim().lowercase())
+                    .replace(Regex("\\s+"), " ")
+            }
+            .filter(String::isNotBlank)
+        if (stablePath.isEmpty()) return null
+        val scope = collectionId?.trim()?.takeIf(String::isNotBlank) ?: "collection"
+        return "sms-owner-folder:" + scope + ":" + stablePath.joinToString("/")
+    }
+
+    fun resolve(pathSegments: List<String>, fileName: String): String {
+        val folderOwner = pathSegments.asReversed()
+            .firstOrNull { it.isNotBlank() && !isGenericFolder(it) }
+            ?.let(::parseIdentity)
+            ?.ownerName
+            ?.takeIf(String::isNotBlank)
+        if (folderOwner != null) return folderOwner
+
+        // A filename is an owner identity only when it carries a verified phone number.
+        // Otherwise retain the clean filename as a source label (not a guessed person name).
+        val fileIdentity = parseIdentity(fileName)
+        return fileIdentity.ownerName
+            ?.takeIf { fileIdentity.normalizedPhoneNumbers.isNotEmpty() }
             ?: cleanFileName(fileName)
+    }
 
     fun isGenericFolder(value: String): Boolean {
         val token = normalizeToken(value)
@@ -39,18 +144,42 @@ object OwnerFolderNameResolver {
             ascii.matches(Regex("(0?[1-9]|1[0-2])")) ||
             ascii.matches(Regex("شهر(0?[1-9]|1[0-2])"))
         ) return true
-        if (ascii.matches(Regex("\\d{4}([_-]?\\d{2}){1,2}"))) return true
-        if (ascii.matches(Regex("\\d{1,2}[-_/]\\d{1,2}[-_/]20\\d{2}"))) return true
-        if (ascii.matches(Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"))) return true
-        val prefix = ascii.replace(Regex("^(تفريغات|تفريغ|السنوات|سنوات|سنه|عام)"), "")
-        if (prefix.matches(year)) return true
+        if (ascii.matches(Regex("""20(1[5-9]|2[0-9]|30)\d{2,4}"""))) return true
+        if (ascii.matches(Regex("""\d{1,2}[-_/]\d{1,2}[-_/]20\d{2}"""))) return true
+        if (ascii.matches(Regex("""[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"""))) return true
+
+        // Generic storage/export labels often carry a year, month, or date suffix.
+        val genericPrefixes = normalizedGeneric.sortedByDescending(String::length)
+        var suffix = ascii
+        while (true) {
+            val prefix = genericPrefixes.firstOrNull(suffix::startsWith) ?: break
+            suffix = suffix.removePrefix(prefix)
+        }
+        if (suffix.isNotBlank()) {
+            if (suffix in normalizedMonths ||
+                suffix.matches(year) ||
+                suffix.matches(Regex("""20(1[5-9]|2[0-9]|30)\d{2,4}""")) ||
+                suffix.matches(Regex("""(0?[1-9]|1[0-2])""")) ||
+                suffix.matches(Regex("""شهر(0?[1-9]|1[0-2])""")) ||
+                suffix.matches(Regex("""\d{1,2}(?:0[1-9]|1[0-2])20\d{2}"""))
+            ) return true
+            if (normalizedMonths.any { month ->
+                    suffix.startsWith(month) && suffix.removePrefix(month).matches(year)
+                }) return true
+            if (normalizedMonths.any { month ->
+                    Regex("""\d{1,2}${Regex.escape(month)}20\d{2}""").matches(suffix)
+                }) return true
+        }
         return normalizedMonths.any { month ->
             ascii.startsWith(month) && ascii.removePrefix(month).matches(year)
         }
     }
 
-    fun cleanFileName(fileName: String): String =
-        cleanOwnerName(fileName.substringBeforeLast('.', fileName))
+    fun cleanFileName(fileName: String): String {
+        val leaf = fileName.substringAfterLast('/').substringAfterLast('\\')
+        val stem = leaf.replace(Regex("""\.(xlsx|xlsm|xls|csv|tsv)$""", RegexOption.IGNORE_CASE), "")
+        return cleanOwnerName(stem)
+    }
 
     private fun cleanOwnerName(value: String): String =
         value.replace(Regex("[_]+"), " ").replace(Regex("\\s+"), " ").trim()

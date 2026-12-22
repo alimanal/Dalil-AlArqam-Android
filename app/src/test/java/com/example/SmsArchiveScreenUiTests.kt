@@ -68,6 +68,7 @@ class SmsArchiveScreenUiTests {
                     onIncludeSheet = { _, _ -> },
                     onExcludeCarriersChange = {},
                     onExcludeAdvertisementsChange = {},
+                    onExcludeMissedCallNotificationsChange = {},
                     onAllowedSendersChange = {},
                     onAllowedPhrasesChange = {},
                     onSearchPhone = {},
@@ -104,6 +105,7 @@ class SmsArchiveScreenUiTests {
                     onIncludeSheet = { _, _ -> },
                     onExcludeCarriersChange = {},
                     onExcludeAdvertisementsChange = {},
+                    onExcludeMissedCallNotificationsChange = {},
                     onAllowedSendersChange = {},
                     onAllowedPhrasesChange = {},
                     onSearchPhone = {},
@@ -142,6 +144,7 @@ class SmsArchiveScreenUiTests {
                     onIncludeSheet = { _, _ -> },
                     onExcludeCarriersChange = {},
                     onExcludeAdvertisementsChange = {},
+                    onExcludeMissedCallNotificationsChange = {},
                     onAllowedSendersChange = {},
                     onAllowedPhrasesChange = {},
                     onSearchPhone = {},
@@ -178,6 +181,7 @@ class SmsArchiveScreenUiTests {
                     onIncludeSheet = { _, _ -> },
                     onExcludeCarriersChange = {},
                     onExcludeAdvertisementsChange = {},
+                    onExcludeMissedCallNotificationsChange = {},
                     onAllowedSendersChange = {},
                     onAllowedPhrasesChange = {},
                     onSearchPhone = {},
@@ -232,6 +236,7 @@ class SmsArchiveScreenUiTests {
                     onIncludeSheet = { _, _ -> },
                     onExcludeCarriersChange = {},
                     onExcludeAdvertisementsChange = {},
+                    onExcludeMissedCallNotificationsChange = {},
                     onAllowedSendersChange = {},
                     onAllowedPhrasesChange = {},
                     onSearchPhone = {},
@@ -270,6 +275,7 @@ class SmsArchiveScreenUiTests {
                     onIncludeSheet = { _, _ -> },
                     onExcludeCarriersChange = {},
                     onExcludeAdvertisementsChange = {},
+                    onExcludeMissedCallNotificationsChange = {},
                     onAllowedSendersChange = {},
                     onAllowedPhrasesChange = {},
                     onSearchPhone = {},
@@ -311,6 +317,7 @@ class SmsArchiveScreenUiTests {
                     onIncludeSheet = { _, _ -> },
                     onExcludeCarriersChange = {},
                     onExcludeAdvertisementsChange = {},
+                    onExcludeMissedCallNotificationsChange = {},
                     onAllowedSendersChange = {},
                     onAllowedPhrasesChange = {},
                     onSearchPhone = {},
@@ -346,6 +353,7 @@ class SmsArchiveScreenUiTests {
                     onIncludeSheet = { _, _ -> },
                     onExcludeCarriersChange = {},
                     onExcludeAdvertisementsChange = {},
+                    onExcludeMissedCallNotificationsChange = {},
                     onAllowedSendersChange = {},
                     onAllowedPhrasesChange = {},
                     onSearchPhone = {},
@@ -353,7 +361,7 @@ class SmsArchiveScreenUiTests {
                     onLoadMoreMessages = {},
                     onCloseConversation = {},
                     onBackToArchives = {},
-                    onPickCollectionFiles = { selectedCollection = it }
+                    onPickCollectionFiles = { collectionName, _ -> selectedCollection = collectionName }
                 )
             }
         }
@@ -396,6 +404,7 @@ class SmsArchiveScreenUiTests {
                     onIncludeSheet = { _, _ -> },
                     onExcludeCarriersChange = {},
                     onExcludeAdvertisementsChange = {},
+                    onExcludeMissedCallNotificationsChange = {},
                     onAllowedSendersChange = {},
                     onAllowedPhrasesChange = {},
                     onSearchPhone = {},
@@ -403,8 +412,8 @@ class SmsArchiveScreenUiTests {
                     onLoadMoreMessages = {},
                     onCloseConversation = {},
                     onBackToArchives = { state.value = state.value.copy(selectedCollectionName = null) },
-                    onPickCollectionFiles = { pickedCollection = it },
-                    onSelectCollection = { name -> state.value = state.value.copy(selectedCollectionName = name) }
+                    onPickCollectionFiles = { name, _ -> pickedCollection = name },
+                    onSelectCollection = { name, collectionId -> state.value = state.value.copy(selectedCollectionName = name, selectedCollectionId = collectionId) }
                 )
             }
         }
@@ -430,6 +439,7 @@ class SmsArchiveScreenUiTests {
                     onSelectArchive = {}, onPickExcel = {}, onPickExcelFolder = {}, onStartImport = {},
                     onUpdateColumn = { _, _, _ -> }, onOwnerIdentityChange = { _, _ -> },
                     onIncludeSheet = { _, _ -> }, onExcludeCarriersChange = {}, onExcludeAdvertisementsChange = {},
+                    onExcludeMissedCallNotificationsChange = {},
                     onAllowedSendersChange = {}, onAllowedPhrasesChange = {}, onSearchPhone = {},
                     onOpenConversation = {}, onLoadMoreMessages = {}, onCloseConversation = {}, onBackToArchives = {}
                 )
@@ -452,6 +462,7 @@ class SmsArchiveScreenUiTests {
                     onSelectArchive = {}, onPickExcel = {}, onPickExcelFolder = {}, onStartImport = {},
                     onUpdateColumn = { _, _, _ -> }, onOwnerIdentityChange = { _, _ -> },
                     onIncludeSheet = { _, _ -> }, onExcludeCarriersChange = {}, onExcludeAdvertisementsChange = {},
+                    onExcludeMissedCallNotificationsChange = {},
                     onAllowedSendersChange = {}, onAllowedPhrasesChange = {}, onSearchPhone = {},
                     onOpenConversation = {}, onLoadMoreMessages = {}, onCloseConversation = {}, onBackToArchives = {}
                 )
@@ -480,6 +491,7 @@ class SmsArchiveScreenUiTests {
                     onSelectArchive = {}, onPickExcel = {}, onPickExcelFolder = {}, onStartImport = {},
                     onUpdateColumn = { _, _, _ -> }, onOwnerIdentityChange = { _, _ -> },
                     onIncludeSheet = { _, _ -> }, onExcludeCarriersChange = {}, onExcludeAdvertisementsChange = {},
+                    onExcludeMissedCallNotificationsChange = {},
                     onAllowedSendersChange = {}, onAllowedPhrasesChange = {}, onSearchPhone = {},
                     onOpenConversation = {}, onLoadMoreMessages = {}, onCloseConversation = {}, onBackToArchives = {},
                     onFilterMessageSearchConversationByDateRange = { start, end -> requestedStart = start; requestedEnd = end }

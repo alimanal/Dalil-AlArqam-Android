@@ -15,6 +15,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.automirrored.filled.Message
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sms
@@ -64,9 +65,11 @@ fun SmsArchiveScreen(
     onStartImport: () -> Unit,
     onUpdateColumn: (String, SmsColumnRole, Int?) -> Unit,
     onOwnerIdentityChange: (String, String) -> Unit,
+    onOwnerPhoneAliasesChange: (String) -> Unit = { _ -> },
     onIncludeSheet: (String, Boolean) -> Unit,
     onExcludeCarriersChange: (Boolean) -> Unit,
     onExcludeAdvertisementsChange: (Boolean) -> Unit,
+    onExcludeMissedCallNotificationsChange: (Boolean) -> Unit,
     onAllowedSendersChange: (String) -> Unit,
     onAllowedPhrasesChange: (String) -> Unit,
     onSearchPhone: (String) -> Unit,
@@ -79,13 +82,24 @@ fun SmsArchiveScreen(
     onLoadMoreMessageSearchMessages: () -> Unit = {},
     onCloseMessageSearchConversation: () -> Unit = {},
     onFilterMessageSearchConversationByDateRange: (Long?, Long?) -> Unit = { _, _ -> },
-    onPickCollectionFiles: (String) -> Unit = {},
-    onSelectCollection: (String) -> Unit = {}
+    onPickCollectionFiles: (String, String?) -> Unit = { _, _ -> },
+    onSelectCollection: (String, String?) -> Unit = { _, _ -> },
+    onAttachToExistingOwnerArchive: () -> Unit = {},
+    onCreateSeparateOwnerArchive: () -> Unit = {},
+    onDismissOwnerArchiveChoice: () -> Unit = {},
+    onImportPendingFolderAsNewCollection: (String) -> Unit = { _ -> },
+    onAttachPendingFolderToExistingCollection: (String, String) -> Unit = { _, _ -> },
+    onDismissPendingCollectionFolderChoice: () -> Unit = {},
+    onMoveArchiveToCollection: (Long, String, String) -> Unit = { _, _, _ -> },
+    onDetachArchiveFromCollection: (Long) -> Unit = {},
+    onSelectQueuedPreview: (Int) -> Unit = {}
 ) {
     var showCreateCollectionDialog by remember { mutableStateOf(false) }
     var collectionName by remember { mutableStateOf("") }
     var renameArchiveId by remember { mutableStateOf<Long?>(null) }
     var renameArchiveName by remember { mutableStateOf("") }
+    var manageArchiveId by remember { mutableStateOf<Long?>(null) }
+    var manageNewCollectionName by remember { mutableStateOf("") }
     var showMessageDateRangePicker by remember { mutableStateOf(false) }
     var showArchiveDateRangePicker by remember { mutableStateOf(false) }
     var archiveStartDateMillis by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -292,7 +306,7 @@ fun SmsArchiveScreen(
                     if (isOwner) {
                         item(key = "sms_archive_collection_add_dump") {
                             OutlinedButton(
-                                onClick = { onPickCollectionFiles(state.selectedCollectionName) },
+                                onClick = { onPickCollectionFiles(state.selectedCollectionName, state.selectedCollectionId) },
                                 enabled = !state.isImporting && !state.isInspectingFile,
                                 modifier = Modifier.fillMaxWidth().testTag("sms_archive_add_dump_to_collection")
                             ) {
@@ -302,8 +316,13 @@ fun SmsArchiveScreen(
                             }
                         }
                     }
-                    val groupArchives = archivesInDateRange.filter {
-                        it.collectionName?.trim() == state.selectedCollectionName.trim()
+                    val selectedCollectionId = state.selectedCollectionId.orEmpty()
+                    val groupArchives = archivesInDateRange.filter { archive ->
+                        if (selectedCollectionId.isNotBlank() && !selectedCollectionId.startsWith("legacy:")) {
+                            archive.collectionId == selectedCollectionId
+                        } else {
+                            archive.collectionName?.trim() == state.selectedCollectionName.trim()
+                        }
                     }
                     item(key = "sms_archive_collection_handsets_header") {
                         SectionHeading(
@@ -335,7 +354,8 @@ fun SmsArchiveScreen(
                                         {
                                             renameArchiveId = archive.id
                                             renameArchiveName = archive.name
-                                        }
+                                        },
+                                        { manageArchiveId = archive.id; manageNewCollectionName = "" }
                                     )
                                 }
                             }
@@ -374,9 +394,9 @@ fun SmsArchiveScreen(
                     item { SectionHeading("مسارات وأرشيفات SMS", "افتح المسار لإضافة تفريغات أخرى إلى المجموعة نفسها.") }
                     val namedGroups = archivesInDateRange
                         .filter { !it.collectionName.isNullOrBlank() }
-                        .groupBy { it.collectionName!!.trim() }
-                        .toList()
-                        .sortedByDescending { (_, group) -> group.maxOfOrNull { it.updatedAt } ?: 0L }
+                        .groupBy { it.collectionId?.takeIf(String::isNotBlank) ?: ("legacy:" + it.collectionName!!.trim()) }
+                        .map { (collectionId, group) -> Triple(collectionId, group.first().collectionName.orEmpty().trim(), group) }
+                        .sortedByDescending { (_, _, group) -> group.maxOfOrNull { it.updatedAt } ?: 0L }
                     if (namedGroups.isEmpty() && archivesInDateRange.isEmpty()) {
                         item {
                             EmptyArchiveCard(
@@ -385,7 +405,7 @@ fun SmsArchiveScreen(
                             )
                         }
                     }
-                    itemsIndexed(namedGroups, key = { _, pair -> "sms_collection_${pair.first}" }) { index, (groupName, groupArchives) ->
+                    itemsIndexed(namedGroups, key = { _, group -> "sms_collection_${group.first}" }) { index, (groupId, groupName, groupArchives) ->
                         Row(
                             Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -396,7 +416,7 @@ fun SmsArchiveScreen(
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onSelectCollection(groupName) }
+                                .clickable { onSelectCollection(groupName, groupId) }
                                 .testTag("sms_archive_collection_${groupName}"),
                             shape = RoundedCornerShape(16.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
@@ -439,7 +459,8 @@ fun SmsArchiveScreen(
                                         {
                                             renameArchiveId = archive.id
                                             renameArchiveName = archive.name
-                                        }
+                                        },
+                                        { manageArchiveId = archive.id; manageNewCollectionName = "" }
                                     )
                                 }
                             }
@@ -514,6 +535,38 @@ fun SmsArchiveScreen(
                     }
                 }
 
+                if (state.queuedPreviews.isNotEmpty()) {
+                    item(key = "sms_import_batch_review_header") {
+                        SectionHeading(
+                            "ملفات SMS في دفعة المراجعة",
+                            "${state.queuedPreviews.size + 1} ملفاً مكتشفاً • اختر أي ملف لتعديل هويته وأعمدته قبل الاستيراد."
+                        )
+                    }
+                    itemsIndexed(state.queuedPreviews, key = { index, item -> "${item.contentHash}_${item.fileName}_$index" }) { index, item ->
+                        Card(
+                            Modifier.fillMaxWidth().clickable { onSelectQueuedPreview(index) },
+                            shape = MaterialTheme.shapes.large,
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                        ) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(item.fileName, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    (item.ownerName?.takeIf(String::isNotBlank) ?: "اسم غير محدد") +
+                                        " • " + (item.ownerPhone?.takeIf(String::isNotBlank) ?: "رقم غير محدد"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    item.sheets.size.toString() + " أوراق SMS • " +
+                                        if (item.sheets.all { it.isComplete }) "التعيين مكتمل" else "يحتاج مراجعة",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (item.sheets.all { it.isComplete }) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    }
+                }
+
                 state.preview?.let { preview ->
                     item {
                         ImportPreviewCard(
@@ -521,13 +574,16 @@ fun SmsArchiveScreen(
                             queuedFileCount = state.queuedPreviews.size + 1,
                             excludeKnownCarriers = state.excludeKnownCarriers,
                             excludeAdvertisements = state.excludeAdvertisements,
+                            excludeMissedCallNotifications = state.excludeMissedCallNotifications,
                             allowedSendersText = state.allowedSendersText,
                             allowedPhrasesText = state.allowedPhrasesText,
                             onUpdateColumn = onUpdateColumn,
                             onOwnerIdentityChange = onOwnerIdentityChange,
+                            onOwnerPhoneAliasesChange = onOwnerPhoneAliasesChange,
                             onIncludeSheet = onIncludeSheet,
                             onExcludeCarriersChange = onExcludeCarriersChange,
                             onExcludeAdvertisementsChange = onExcludeAdvertisementsChange,
+                            onExcludeMissedCallNotificationsChange = onExcludeMissedCallNotificationsChange,
                             onAllowedSendersChange = onAllowedSendersChange,
                             onAllowedPhrasesChange = onAllowedPhrasesChange,
                             onStartImport = onStartImport,
@@ -544,6 +600,98 @@ fun SmsArchiveScreen(
             Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 1.dp)
         )
         }
+    }
+
+    if (state.pendingCollectionFolderName != null) {
+        val existingCollections = state.archives.filter { !it.collectionName.isNullOrBlank() }
+            .groupBy { it.collectionId?.takeIf(String::isNotBlank) ?: ("legacy:" + it.collectionName!!.trim()) }
+            .map { (id, archives) -> id to archives.first().collectionName.orEmpty().trim() }
+            .distinctBy { it.first }
+        AlertDialog(
+            onDismissRequest = onDismissPendingCollectionFolderChoice,
+            title = { Text("اختيار مسار مجلد التفريغات") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("المجلد المحدد: «" + state.pendingCollectionFolderName.orEmpty() + "»")
+                    Text("يمكنك اعتماد اسمه كمسار جديد، أو ضمه إلى مسار جماعي موجود.")
+                    OutlinedTextField(
+                        value = manageNewCollectionName.ifBlank { state.pendingCollectionFolderName.orEmpty() },
+                        onValueChange = { manageNewCollectionName = it },
+                        singleLine = true, label = { Text("اسم المسار") }, modifier = Modifier.fillMaxWidth()
+                    )
+                    if (existingCollections.isNotEmpty()) {
+                        Text("إلحاق بمسار موجود", style = MaterialTheme.typography.titleSmall)
+                        existingCollections.forEach { (id, name) ->
+                            TextButton(onClick = {
+                                onAttachPendingFolderToExistingCollection(name, id)
+                            }, modifier = Modifier.fillMaxWidth()) { Text(name) }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    // Name-based manual collection IDs are stable across sessions.
+                    onImportPendingFolderAsNewCollection(manageNewCollectionName.ifBlank { state.pendingCollectionFolderName.orEmpty() })
+                }) { Text("اعتماد المسار المحدد") }
+            },
+            dismissButton = { TextButton(onClick = onDismissPendingCollectionFolderChoice) { Text("إلغاء") } }
+        )
+    }
+
+    manageArchiveId?.let { archiveId ->
+        val existingCollections = state.archives.filter { !it.collectionName.isNullOrBlank() }
+            .groupBy { it.collectionId?.takeIf(String::isNotBlank) ?: ("legacy:" + it.collectionName!!.trim()) }
+            .map { (id, archives) -> id to archives.first().collectionName.orEmpty().trim() }
+            .distinctBy { it.first }
+        AlertDialog(
+            onDismissRequest = { manageArchiveId = null },
+            title = { Text("تنظيم ارتباط الأرشيف") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("يمكنك نقل هذا الأرشيف إلى مسار جماعي آخر، أو فصله ليصبح مستقلاً.")
+                    OutlinedTextField(value = manageNewCollectionName, onValueChange = { manageNewCollectionName = it },
+                        singleLine = true, label = { Text("اسم مسار جديد") }, modifier = Modifier.fillMaxWidth())
+                    existingCollections.forEach { (id, name) ->
+                        TextButton(onClick = { onMoveArchiveToCollection(archiveId, name, id); manageArchiveId = null },
+                            modifier = Modifier.fillMaxWidth()) { Text("نقل إلى: " + name) }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val name = manageNewCollectionName.trim()
+                    if (name.isNotBlank()) onMoveArchiveToCollection(archiveId, name, "manual:" + name.lowercase())
+                    manageArchiveId = null
+                }) { Text("إنشاء مسار ونقل الأرشيف") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { onDetachArchiveFromCollection(archiveId); manageArchiveId = null }) { Text("فصل المسار") }
+                    TextButton(onClick = { manageArchiveId = null }) { Text("إغلاق") }
+                }
+            }
+        )
+    }
+    if (state.pendingMatchingArchiveId != null) {
+        AlertDialog(
+            onDismissRequest = onDismissOwnerArchiveChoice,
+            title = { Text("عُثر على أرشيف سابق لصاحب الهاتف") },
+            text = {
+                Text(
+                    "الأرشيف «${state.pendingMatchingArchiveName.orEmpty()}» يطابق رقم الهاتف أو الاسم الكامل المستخرج من المجلد. اختر إلحاق التفريغات به أو إنشاء أرشيف مستقل."
+                )
+            },
+            confirmButton = {
+                Column(horizontalAlignment = Alignment.End) {
+                    TextButton(onClick = onAttachToExistingOwnerArchive) { Text("إلحاق بالأرشيف الموجود") }
+                    TextButton(onClick = onCreateSeparateOwnerArchive) { Text("إنشاء أرشيف مستقل") }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissOwnerArchiveChoice) { Text("إلغاء") }
+            }
+        )
     }
 
     renameArchiveId?.let { archiveId ->
@@ -582,7 +730,7 @@ fun SmsArchiveScreen(
 )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TextButton(onClick = { showCreateCollectionDialog = false; collectionName = "" }, modifier = Modifier.weight(1f)) { Text("إلغاء") }
-                    Button(enabled = collectionName.isNotBlank(), onClick = { onPickCollectionFiles(collectionName.trim()); collectionName = ""; showCreateCollectionDialog = false }, modifier = Modifier.weight(1f)) { Text("اختيار ملفات متعددة") }
+                    Button(enabled = collectionName.isNotBlank(), onClick = { onPickCollectionFiles(collectionName.trim(), "manual:" + collectionName.trim().lowercase()); collectionName = ""; showCreateCollectionDialog = false }, modifier = Modifier.weight(1f)) { Text("اختيار ملفات متعددة") }
                 }
             }
         }
@@ -656,7 +804,7 @@ private fun EmptyArchiveCard(title: String, subtitle: String) {
 }
 
 @Composable
-private fun ArchiveCard(archive: SmsArchiveOverview, isOwner: Boolean, onOpen: () -> Unit, onDelete: () -> Unit, onRename: () -> Unit) {
+private fun ArchiveCard(archive: SmsArchiveOverview, isOwner: Boolean, onOpen: () -> Unit, onDelete: () -> Unit, onRename: () -> Unit, onManage: () -> Unit) {
     Card(
         Modifier.fillMaxWidth().clickable(onClick = onOpen),
         shape = MaterialTheme.shapes.extraLarge,
@@ -674,6 +822,7 @@ private fun ArchiveCard(archive: SmsArchiveOverview, isOwner: Boolean, onOpen: (
                 Text(archive.fileCount.toString() + " ملف • " + archive.messageCount + " رسالة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (isOwner) {
+                IconButton(onClick = onManage) { Icon(Icons.Filled.MoreVert, "نقل الأرشيف أو فصله عن المسار") }
                 IconButton(onClick = onRename) { Icon(Icons.Filled.Edit, "إعادة تسمية") }
                 IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, "حذف", tint = MaterialTheme.colorScheme.error) }
             }
@@ -709,13 +858,16 @@ private fun ImportPreviewCard(
     queuedFileCount: Int,
     excludeKnownCarriers: Boolean,
     excludeAdvertisements: Boolean,
+    excludeMissedCallNotifications: Boolean,
     allowedSendersText: String,
     allowedPhrasesText: String,
     onUpdateColumn: (String, SmsColumnRole, Int?) -> Unit,
     onOwnerIdentityChange: (String, String) -> Unit,
+    onOwnerPhoneAliasesChange: (String) -> Unit,
     onIncludeSheet: (String, Boolean) -> Unit,
     onExcludeCarriersChange: (Boolean) -> Unit,
     onExcludeAdvertisementsChange: (Boolean) -> Unit,
+    onExcludeMissedCallNotificationsChange: (Boolean) -> Unit,
     onAllowedSendersChange: (String) -> Unit,
     onAllowedPhrasesChange: (String) -> Unit,
     onStartImport: () -> Unit,
@@ -754,6 +906,17 @@ private fun ImportPreviewCard(
 )
             OutlinedTextField(
                 shape = DaleelShapes.large,
+                value = preview.ownerPhoneAliasesText,
+                onValueChange = onOwnerPhoneAliasesChange,
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("أرقام صاحب الهاتف الأخرى (اختياري)") },
+                supportingText = { Text("الأرقام البديلة المستخرجة من المجلد. افصل بينها بفاصلة أو شرطة، ويمكنك تعديلها أو حذفها.") },
+                keyboardActions = rememberKeyboardDismissActions(),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
+            )
+            OutlinedTextField(
+                shape = DaleelShapes.large,
                 value = preview.ownerPhone.orEmpty(),
                 onValueChange = { onOwnerIdentityChange(preview.ownerName.orEmpty(), it) },
                 modifier = Modifier.fillMaxWidth(),
@@ -777,6 +940,13 @@ private fun ImportPreviewCard(
                 Column(Modifier.weight(1f)) {
                     Text("استبعاد الإعلانات والعروض الواضحة")
                     Text("الرسائل الملتبسة تبقى محفوظة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = excludeMissedCallNotifications, onCheckedChange = onExcludeMissedCallNotificationsChange)
+                Column(Modifier.weight(1f)) {
+                    Text("استبعاد إشعارات المكالمات الفائتة")
+                    Text("مثل إشعارات سبأفون ويمن موبايل التي يظهر فيها رقم المتصل كمرسل.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             OutlinedTextField(

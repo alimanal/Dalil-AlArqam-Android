@@ -5,7 +5,6 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteStatement
 import android.util.Xml
 import org.xmlpull.v1.XmlPullParser
-import java.io.Closeable
 import java.io.File
 import java.math.BigDecimal
 import java.util.TreeMap
@@ -23,7 +22,7 @@ data class SmsWorkbookSheet(
 class SmsXlsxStreamingReader(
     private val file: File,
     cacheDirectory: File
-) : Closeable {
+) : SmsStreamingSpreadsheetReader {
 
     private val zip = ZipFile(file)
     private val sharedStringsFile = File.createTempFile("sms-shared-strings-", ".db", cacheDirectory)
@@ -41,7 +40,7 @@ class SmsXlsxStreamingReader(
         spoolSharedStrings()
     }
 
-    fun sheets(): List<SmsWorkbookSheet> {
+    override fun sheets(): List<SmsWorkbookSheet> {
         val relationships = readWorkbookRelationships()
         val result = ArrayList<SmsWorkbookSheet>()
         val entry = zip.getEntry("xl/workbook.xml") ?: return result
@@ -72,28 +71,16 @@ class SmsXlsxStreamingReader(
         return result
     }
 
-    suspend fun readSampleRows(sheet: SmsWorkbookSheet, maxRows: Int = 30): List<SmsRawSpreadsheetRow> {
-        // Normally the headers are on row 1: collect that row and only a small data sample.
-        // If row 1 is a title/description, keep looking for the first recognizable table header.
+    override suspend fun readSampleRows(sheet: SmsWorkbookSheet, maxRows: Int): List<SmsRawSpreadsheetRow> {
         val dataSampleLimit = maxRows.coerceAtLeast(1)
-        val sample = ArrayList<SmsRawSpreadsheetRow>(dataSampleLimit + 8)
+        val sample = ArrayList<SmsRawSpreadsheetRow>(MAX_HEADER_PREAMBLE_ROWS + dataSampleLimit)
         var detectedHeaderRow: Long? = null
-        var firstPhysicalRowSeen = false
         var rowsAfterHeader = 0
-
         forEachRow(sheet) { row ->
             sample += row
-            if (!firstPhysicalRowSeen) {
-                firstPhysicalRowSeen = true
-                if (!SmsColumnDetector.isTitleOrDescriptionRow(row.cells)) {
-                    // Row 1 is the header by default, even if its particular column labels
-                    // are unfamiliar; the detector can still infer roles from the data values.
-                    detectedHeaderRow = row.rowNumber
-                }
-            } else if (detectedHeaderRow == null && SmsColumnDetector.isSmsHeaderRow(row.cells)) {
+            if (detectedHeaderRow == null && SmsColumnDetector.isSmsHeaderRow(row.cells)) {
                 detectedHeaderRow = row.rowNumber
             }
-
             val headerRow = detectedHeaderRow
             if (headerRow != null) {
                 if (row.rowNumber > headerRow) rowsAfterHeader++
@@ -106,7 +93,7 @@ class SmsXlsxStreamingReader(
     }
 
     /** Returns the number of non-empty worksheet rows delivered to the callback. */
-    suspend fun forEachRow(
+    override suspend fun forEachRow(
         sheet: SmsWorkbookSheet,
         onRow: suspend (SmsRawSpreadsheetRow) -> Boolean
     ): Long {

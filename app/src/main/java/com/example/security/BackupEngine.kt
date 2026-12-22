@@ -215,11 +215,11 @@ data class BackupCompactOriginDto(val sourceId: Long, val nameId: Long)
 data class BackupCompactPhoneOriginDto(val sourceId: Long, val phoneKey: String, val rawPhone: String)
 
 @Serializable
-data class BackupSmsArchiveDto(val id: Long, val name: String, val folderUri: String?, val ownerName: String?, val ownerPhone: String?, val createdAt: Long, val updatedAt: Long, val collectionName: String? = null)
+data class BackupSmsArchiveDto(val id: Long, val name: String, val folderUri: String?, val ownerName: String?, val ownerPhone: String?, val createdAt: Long, val updatedAt: Long, val collectionName: String? = null, val collectionId: String? = null, val ownerPhoneAliases: String = "")
 @Serializable
 data class BackupSmsArchiveFileDto(val id: Long, val archiveId: Long, val fileName: String, val contentHash: String, val importedAt: Long, val totalRows: Long, val importedRows: Long, val excludedRows: Long, val invalidRows: Long, val reviewRows: Long, val status: String)
 @Serializable
-data class BackupSmsMessageDto(val id: Long, val archiveId: Long, val sourceFileId: Long, val sheetName: String, val rowNumber: Long, val senderRaw: String, val receiverRaw: String, val senderNormalized: String, val receiverNormalized: String, val body: String, val timestampMs: Long, val importDecision: String, val decisionReason: String, val importedAt: Long, val peerNameRaw: String)
+data class BackupSmsMessageDto(val id: Long, val archiveId: Long, val sourceFileId: Long, val sheetName: String, val rowNumber: Long, val senderRaw: String, val receiverRaw: String, val senderNormalized: String, val receiverNormalized: String, val body: String, val timestampMs: Long, val importDecision: String, val decisionReason: String, val importedAt: Long, val peerNameRaw: String, val messageIdRaw: String = "", val serviceCenterRaw: String = "")
 
 @Serializable
 data class BackupPayload(
@@ -2244,7 +2244,9 @@ class BackupEngine(
     }
 
     private fun SmsArchiveEntity.toBackupDto() = BackupSmsArchiveDto(
-        id, name, folderUri, ownerName, ownerPhone, createdAt, updatedAt, collectionName
+        id = id, name = name, folderUri = folderUri, ownerName = ownerName, ownerPhone = ownerPhone,
+        createdAt = createdAt, updatedAt = updatedAt, collectionName = collectionName,
+        collectionId = collectionId, ownerPhoneAliases = ownerPhoneAliases
     )
     private fun SmsArchiveFileEntity.toBackupDto() = BackupSmsArchiveFileDto(
         id, archiveId, fileName, contentHash, importedAt, totalRows, importedRows,
@@ -2253,10 +2255,12 @@ class BackupEngine(
     private fun SmsMessageEntity.toBackupDto() = BackupSmsMessageDto(
         id, archiveId, sourceFileId, sheetName, rowNumber, senderRaw, receiverRaw,
         senderNormalized, receiverNormalized, body, timestampMs, importDecision,
-        decisionReason, importedAt, peerNameRaw
+        decisionReason, importedAt, peerNameRaw, messageIdRaw, serviceCenterRaw
     )
     private fun BackupSmsArchiveDto.toEntity() = SmsArchiveEntity(
-        id, name, folderUri, ownerName, ownerPhone, createdAt, updatedAt, collectionName
+        id = id, name = name, folderUri = folderUri, ownerName = ownerName, ownerPhone = ownerPhone,
+        createdAt = createdAt, updatedAt = updatedAt, collectionName = collectionName,
+        collectionId = collectionId, ownerPhoneAliases = ownerPhoneAliases
     )
     private fun BackupSmsArchiveFileDto.toEntity() = SmsArchiveFileEntity(
         id, archiveId, fileName, contentHash, importedAt, totalRows, importedRows,
@@ -2265,7 +2269,7 @@ class BackupEngine(
     private fun BackupSmsMessageDto.toEntity() = SmsMessageEntity(
         id, archiveId, sourceFileId, sheetName, rowNumber, senderRaw, receiverRaw,
         senderNormalized, receiverNormalized, body, timestampMs, importDecision,
-        decisionReason, importedAt, peerNameRaw
+        decisionReason, importedAt, peerNameRaw, messageIdRaw, serviceCenterRaw
     )
 
     private fun InternalDirectoryPhoneEntity.toBackupDto() = BackupCompactPhoneDto(

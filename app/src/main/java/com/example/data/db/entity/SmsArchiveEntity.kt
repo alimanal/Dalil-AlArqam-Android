@@ -1,12 +1,13 @@
 package com.example.data.db.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
 @Entity(
     tableName = "sms_archives",
-    indices = [Index(value = ["name"]), Index(value = ["collectionName", "ownerPhone"])]
+    indices = [Index(value = ["name"]), Index(value = ["collectionName", "ownerPhone"]), Index(value = ["collectionId", "ownerPhone"])]
 )
 data class SmsArchiveEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -19,5 +20,9 @@ data class SmsArchiveEntity(
     val createdAt: Long,
     val updatedAt: Long,
     /** Optional in-app archive collection, e.g. "تفريغات عام 2020". */
-    val collectionName: String? = null
+    val collectionName: String? = null,
+    /** Stable identity of the selected SAF root, independent from its editable display name. */
+    val collectionId: String? = null,
+    /** All verified phone aliases belonging to this handset, pipe-delimited and normalized. */
+    @ColumnInfo(defaultValue = "''") val ownerPhoneAliases: String = ""
 )

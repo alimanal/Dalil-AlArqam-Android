@@ -20,7 +20,9 @@ data class SmsColumnDetection(
     val headerRowNumber: Long? = null,
     val receivedTimestampCandidates: List<Int> = emptyList(),
     val sentTimestampCandidates: List<Int> = emptyList(),
-    val requiresOwnerPhone: Boolean = false
+    val requiresOwnerPhone: Boolean = false,
+    val messageIdCandidates: List<Int> = emptyList(),
+    val serviceCenterCandidates: List<Int> = emptyList()
 )
 
 /**
@@ -32,24 +34,24 @@ data class SmsColumnDetection(
 object SmsColumnDetector {
     private val senderHeaders = listOf(
         "المرسل", "رقم المرسل", "اسم المرسل", "رقم المتصل", "من",
-        "sender", "sender phone", "sender number", "from", "from number",
+        "sender", "sender phone", "sender number", "from", "from number", "sends", "calling number",
         "originator", "originating address"
     )
     private val receiverHeaders = listOf(
         "المستقبل", "المستلم", "رقم المستقبل", "رقم المستلم", "الى", "إلى",
-        "to", "to number", "receiver", "receiver phone", "recipient", "recipient phone", "destination"
+        "to", "to number", "receiver", "receiver phone", "recipient", "recipient phone", "destination", "receives", "called number"
     )
     private val bodyHeaders = listOf(
         "المضمون", "نص الرسالة", "محتوى الرسالة", "محتوى نص الرسالة", "الرسالة", "نص",
-        "message body", "message text", "sms text", "message content", "message", "body", "content", "text"
+        "message body", "message text", "sms text", "message content", "message data", "messages", "message", "body", "content", "text"
     )
     private val dateHeaders = listOf(
         "الختم الزمني", "التاريخ والوقت", "تاريخ ووقت الرسالة", "تاريخ الرسالة", "تاريخ",
         "التاريخ", "وقت الرسالة", "message date", "received date", "sent date",
-        "date time", "date/time", "timestamp", "datetime", "date", "sent at"
+        "date time", "date/time", "timestamp", "datetime", "submit time", "date", "sent at"
     )
-    private val receivedTimestampHeaders = listOf("وقت الاستلام", "تاريخ الاستلام", "received at", "received date", "received time", "received timestamp")
-    private val sentTimestampHeaders = listOf("وقت الارسال", "وقت الإرسال", "تاريخ الإرسال", "sent date", "sent time", "sent timestamp", "sent at")
+    private val receivedTimestampHeaders = listOf("وقت الاستلام", "تاريخ الاستلام", "received at", "received date", "received time", "received timestamp", "datereceive")
+    private val sentTimestampHeaders = listOf("وقت الارسال", "وقت الإرسال", "تاريخ الإرسال", "sent date", "sent time", "sent timestamp", "sent at", "datesend")
     private val peerPhoneHeaders = listOf(
         "phone", "رقم الهاتف", "الهاتف", "phone number", "phone no",
         "peer phone", "contact phone", "contact number", "رقم جهة الاتصال", "رقم الطرف الآخر"
@@ -62,6 +64,8 @@ object SmsColumnDetector {
         "اسم الطرف", "اسم جهة الاتصال", "جهة الاتصال", "جهات الاتصال",
         "contact name", "contact", "contacts", "peer name", "name", "الاسم"
     )
+    private val messageIdHeaders = listOf("msg id", "msgid", "message id", "معرف الرسالة", "رقم الرسالة")
+    private val serviceCenterHeaders = listOf("scno", "sc no", "service centre number", "service center number", "smsc", "رقم مركز الرسائل")
     private val timeHeaders = listOf("وقت فقط", "وقت الرسالة", "الساعة", "time", "sent time")
 
     fun detect(sampleRows: List<SmsRawSpreadsheetRow>): SmsColumnDetection {
@@ -76,11 +80,9 @@ object SmsColumnDetector {
         // Row 1 is the default header row. The only normal exception is a title/description
         // row (usually one populated cell) before the actual table header.
         val firstRow = ordered.firstOrNull()
-        val headerRow = when {
-            firstRow == null -> null
-            !isTitleOrDescriptionRow(firstRow.cells) -> firstRow
-            else -> ordered.drop(1).firstOrNull { isSmsHeaderRow(it.cells) }
-        }
+        // Search the full bounded preamble, not only the row immediately after the title.
+        val headerRow = ordered.take(200).firstOrNull { isSmsHeaderRow(it.cells) }
+            ?: firstRow?.takeIf { !isTitleOrDescriptionRow(it.cells) }
         val maxColumns = ordered.maxOf { it.cells.size }.coerceAtLeast(1)
         val headers = (0 until maxColumns).map { index ->
             if (headerRow != null) {
@@ -106,6 +108,8 @@ object SmsColumnDetector {
         ).distinct().filter { column -> directionCoverage(dataRows, column) > 0.0 }
         val peerPhoneCandidates = rankedHeaderCandidates(headers, peerPhoneHeaders)
         val peerNameCandidates = rankedHeaderCandidates(headers, peerNameHeaders)
+        val messageIdCandidates = rankedHeaderCandidates(headers, messageIdHeaders)
+        val serviceCenterCandidates = rankedHeaderCandidates(headers, serviceCenterHeaders)
 
         val phoneColumnsByContent = (0 until maxColumns).mapNotNull { column ->
             val values = dataRows.mapNotNull { row ->
@@ -144,17 +148,25 @@ object SmsColumnDetector {
         val dateCandidates = (0 until maxColumns).mapNotNull { column ->
             val header = headers.getOrNull(column).orEmpty()
             val headerPriority = dateHeaderPriority(header)
-            val hasDateHeader = headerPriority > 0 ||
-                matchesAny(header, receivedTimestampHeaders + sentTimestampHeaders)
+            val isReceiveHeader = matchesAny(header, receivedTimestampHeaders)
+            val isSendHeader = matchesAny(header, sentTimestampHeaders)
+            val hasDateHeader = headerPriority > 0 || isReceiveHeader || isSendHeader ||
+                matchesAny(header, dateHeaders)
             val values = dataRows.mapNotNull { it.cells.getOrNull(column)?.trim()?.takeIf(String::isNotEmpty) }
             val validRatio = if (values.isEmpty()) 0.0 else
                 values.count { isTimestampCell(it) }.toDouble() / values.size
             if (hasDateHeader || validRatio >= 0.5) {
                 val explicitOffsetRatio = if (values.isEmpty()) 0.0 else
                     values.count(::hasExplicitUtcOffset).toDouble() / values.size
-                // Prefer the companion textual timestamp when it carries an explicit export zone;
-                // the adjacent Excel serial does not encode that zone by itself.
-                column to (headerPriority + validRatio * 30.0 + explicitOffsetRatio * 40.0)
+                // A named timestamp column must outrank numeric IDs such as Index which can
+                // resemble Excel date serials when the sample is small.
+                val semanticHeaderPriority = when {
+                    isReceiveHeader -> 160.0
+                    isSendHeader -> 150.0
+                    hasDateHeader -> 120.0
+                    else -> 0.0
+                }
+                column to (semanticHeaderPriority + headerPriority + validRatio * 30.0 + explicitOffsetRatio * 40.0)
             } else null
         }.sortedByDescending { it.second }.map { it.first }
 
@@ -200,7 +212,9 @@ object SmsColumnDetector {
                 directionColumn = direction,
                 receivedTimestampColumn = receivedCandidates.firstOrNull(),
                 sentTimestampColumn = sentCandidates.firstOrNull(),
-                ownerPhoneRequired = ownerRequired
+                ownerPhoneRequired = ownerRequired,
+                messageIdColumn = messageIdCandidates.firstOrNull(),
+                serviceCenterColumn = serviceCenterCandidates.firstOrNull()
             )
             usesPeerAndDirection -> SmsColumnMapping(
                 bodyColumn = body,
@@ -211,7 +225,9 @@ object SmsColumnDetector {
                 peerNameColumn = peerName,
                 receivedTimestampColumn = receivedCandidates.firstOrNull(),
                 sentTimestampColumn = sentCandidates.firstOrNull(),
-                ownerPhoneRequired = true
+                ownerPhoneRequired = true,
+                messageIdColumn = messageIdCandidates.firstOrNull(),
+                serviceCenterColumn = serviceCenterCandidates.firstOrNull()
             )
             else -> null
         }
@@ -231,7 +247,9 @@ object SmsColumnDetector {
             headerRowNumber = headerRow?.rowNumber,
             receivedTimestampCandidates = receivedCandidates,
             sentTimestampCandidates = sentCandidates,
-            requiresOwnerPhone = ownerRequired
+            requiresOwnerPhone = ownerRequired,
+            messageIdCandidates = messageIdCandidates,
+            serviceCenterCandidates = serviceCenterCandidates
         )
     }
 
@@ -244,10 +262,11 @@ object SmsColumnDetector {
         // A valid phone/date, direction value, or compact table-heading term is not a preamble.
         if (looksLikePhoneCell(value) || isTimestampCell(value) || isDirectionValue(value)) return false
         val normalized = normalizeHeader(value)
-        if (matches(normalized, senderHeaders + receiverHeaders + bodyHeaders + dateHeaders +
-                receivedTimestampHeaders + sentTimestampHeaders + peerPhoneHeaders + directionHeaders)) {
-            return false
-        }
+        val knownHeaderTokens = (senderHeaders + receiverHeaders + bodyHeaders + dateHeaders +
+            receivedTimestampHeaders + sentTimestampHeaders + peerPhoneHeaders + directionHeaders)
+            .map(::normalizeHeader)
+            .toSet()
+        if (normalized in knownHeaderTokens) return false
         return value.any(Char::isLetter)
     }
 
@@ -263,6 +282,8 @@ object SmsColumnDetector {
         }
         return hasBody && hasDate && ((hasSender && hasReceiver) || (hasPeerPhone && hasDirection))
     }
+
+    fun isRepeatedHeaderRow(cells: List<String>): Boolean = isSmsHeaderRow(cells)
 
     private fun rankedHeaderCandidates(headers: List<String>, keywords: List<String>): List<Int> =
         headers.mapIndexedNotNull { index, value ->
@@ -370,7 +391,9 @@ object SmsColumnDetector {
             normalized.contains(normalizeHeader("الختم الزمني")) || normalized.contains("timestamp") -> 120
             normalized.contains(normalizeHeader("وقت الاستلام")) -> 115
             normalized.contains(normalizeHeader("وقت الإرسال")) ||
-                normalized.contains(normalizeHeader("وقت الارسال")) -> 110
+                normalized.contains(normalizeHeader("وقت الارسال")) ||
+                normalized.contains("datesend") -> 110
+            normalized.contains("datereceive") || normalized.contains("submittime") -> 115
             normalized.contains(normalizeHeader("تاريخ الرسالة")) -> 100
             normalized.contains(normalizeHeader("تاريخ ووقت الرسالة")) ||
                 normalized.contains(normalizeHeader("التاريخ والوقت")) ||

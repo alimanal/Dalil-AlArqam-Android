@@ -25,7 +25,7 @@ class SmsArchiveRepository(
 
     fun observeFiles(archiveId: Long) = smsDao.observeFiles(archiveId)
 
-    suspend fun createArchive(name: String, folderUri: String? = null, collectionName: String? = null): Long {
+    suspend fun createArchive(name: String, folderUri: String? = null, collectionName: String? = null, collectionId: String? = null, ownerName: String? = null, ownerPhone: String? = null, ownerPhoneAliases: List<String> = emptyList()): Long {
         val cleanName = name.trim()
         require(cleanName.isNotEmpty()) { "اسم الأرشيف مطلوب." }
         if (!folderUri.isNullOrBlank()) {
@@ -37,24 +37,59 @@ class SmsArchiveRepository(
                 name = cleanName,
                 folderUri = folderUri,
                 collectionName = collectionName?.trim()?.takeIf(String::isNotBlank),
+                collectionId = collectionId?.trim()?.takeIf(String::isNotBlank),
+                ownerName = ownerName?.trim()?.takeIf(String::isNotBlank),
+                ownerPhone = ownerPhone?.trim()?.takeIf(String::isNotBlank),
+                ownerPhoneAliases = encodeOwnerPhoneAliases(ownerPhone, ownerPhoneAliases),
                 createdAt = now,
                 updatedAt = now
             )
         )
     }
 
+    private fun encodeOwnerPhoneAliases(primaryPhone: String?, aliases: List<String>): String {
+        val values = (listOfNotNull(primaryPhone) + aliases.flatMap { it.split('|') })
+            .mapNotNull { raw -> PhoneNormalizer.normalize(raw, "YE").takeIf { it.isValid }?.normalizedPhone }
+            .distinct()
+        return if (values.isEmpty()) "" else values.joinToString("|", prefix = "|", postfix = "|")
+    }
+
     suspend fun getArchive(archiveId: Long): SmsArchiveEntity? = smsDao.getArchive(archiveId)
+    /** Finds an existing handset archive regardless of its current collection. */
+    suspend fun findExistingArchiveForOwner(ownerName: String?, ownerPhone: String?, ownerPhoneAliases: List<String> = emptyList()): SmsArchiveEntity? {
+        val suppliedPhones = (listOfNotNull(ownerPhone) + ownerPhoneAliases).map { it.trim() }.filter(String::isNotBlank)
+        val normalizedPhones = suppliedPhones.mapNotNull { raw ->
+            PhoneNormalizer.normalize(raw, "YE").takeIf { it.isValid }?.normalizedPhone
+        }.distinct()
+        normalizedPhones.forEach { phone -> smsDao.findArchiveByOwnerPhone(phone)?.let { return it } }
+        val cleanName = ownerName?.trim()?.takeIf(String::isNotBlank) ?: return null
+        return smsDao.findArchiveByOwnerName(cleanName)
+    }
+
 
     /**
      * Reuses an archive by verified phone, or by exact owner name when no phone is
      * available. A filename-only dump gets its own archive so unknown handsets are
      * never silently merged.
      */
+    /**
+     * Reuses by verified phone. Without a phone, reuse is limited to the same physical
+     * personal-folder key; a matching display name alone is not identity.
+     */
+    /**
+     * Reuses by verified phone. Without a phone, a resolved physical folder key is preferred.
+     * Exact-name reuse is reserved for imports without a known folder path.
+     */
     suspend fun getOrCreateArchiveForCollection(
         collectionName: String,
         ownerName: String?,
         ownerPhone: String?,
-        fallbackDisplayName: String
+        fallbackDisplayName: String,
+        collectionId: String? = null,
+        ownerPhoneAliases: List<String> = emptyList(),
+        ownerFolderKey: String? = null,
+        primaryPhoneFromFile: Boolean = false,
+        allowNameOnlyReuse: Boolean = true
     ): Long {
         val cleanCollection = collectionName.trim()
         require(cleanCollection.isNotEmpty()) { "اسم مسار الأرشفة مطلوب." }
@@ -62,19 +97,40 @@ class SmsArchiveRepository(
         val suppliedPhone = ownerPhone?.trim().orEmpty()
         val normalized = suppliedPhone.takeIf(String::isNotBlank)?.let { PhoneNormalizer.normalize(it, "YE") }
         require(normalized == null || normalized.isValid) {
-            "رقم الهاتف المدخل غير صالح؛ صححه أو اتركه فارغاً للربط بالاسم فقط."
+            "رقم الهاتف المدخل غير صالح؛ صححه أو اتركه فارغاً للربط بهوية المجلد فقط."
         }
         val cleanPhone = normalized?.normalizedPhone?.takeIf(String::isNotBlank)
         val cleanName = ownerName?.trim()?.takeIf(String::isNotBlank)
-
         val cleanFallbackName = fallbackDisplayName.trim().ifBlank { "تفريغ رسائل SMS" }
-        val existing = when {
-            cleanPhone != null -> smsDao.findArchiveByCollectionAndOwnerPhone(cleanCollection, cleanPhone)
-            cleanName != null -> smsDao.findArchiveByCollectionAndOwnerName(cleanCollection, cleanName)
-            // An automatic filename is not a handset identity; never merge unknown phones by title.
-            else -> null
+        val allOwnerPhones = (listOfNotNull(cleanPhone) + ownerPhoneAliases)
+            .mapNotNull { raw -> PhoneNormalizer.normalize(raw, "YE").takeIf { it.isValid }?.normalizedPhone }
+            .distinct()
+        val matchPhones = if (primaryPhoneFromFile && cleanPhone != null) listOf(cleanPhone) else allOwnerPhones
+        val existingByPhone = matchPhones.firstNotNullOfOrNull { phone ->
+            if (!collectionId.isNullOrBlank()) {
+                smsDao.findArchiveByCollectionIdAndOwnerPhone(collectionId, phone)
+            } else {
+                smsDao.findArchiveByCollectionAndOwnerPhone(cleanCollection, phone)
+            }
         }
+        val existingByFolder = if (matchPhones.isEmpty()) {
+            ownerFolderKey?.trim()?.takeIf(String::isNotBlank)?.let { key -> smsDao.findArchiveByFolderUri(key) }
+        } else null
+        val existingByName = if (matchPhones.isEmpty() && ownerFolderKey.isNullOrBlank() && allowNameOnlyReuse) {
+            cleanName?.let { name ->
+                if (!collectionId.isNullOrBlank()) {
+                    smsDao.findArchiveByCollectionIdAndOwnerName(collectionId, name)
+                } else {
+                    smsDao.findArchiveByCollectionAndOwnerName(cleanCollection, name)
+                }
+            }
+        } else null
+        val existing = existingByPhone ?: existingByFolder ?: existingByName
         if (existing != null) {
+            val aliases = encodeOwnerPhoneAliases(existing.ownerPhone, listOf(existing.ownerPhoneAliases) + allOwnerPhones)
+            if (aliases != existing.ownerPhoneAliases) {
+                smsDao.updateArchiveOwnerPhoneAliases(existing.id, aliases, System.currentTimeMillis())
+            }
             if ((existing.ownerName.isNullOrBlank() && cleanName != null) ||
                 (existing.ownerPhone.isNullOrBlank() && cleanPhone != null)
             ) {
@@ -99,7 +155,10 @@ class SmsArchiveRepository(
                 ownerPhone = cleanPhone,
                 createdAt = now,
                 updatedAt = now,
-                collectionName = cleanCollection
+                collectionName = cleanCollection,
+                collectionId = collectionId?.trim()?.takeIf(String::isNotBlank),
+                ownerPhoneAliases = encodeOwnerPhoneAliases(cleanPhone, allOwnerPhones),
+                folderUri = ownerFolderKey?.takeIf { matchPhones.isEmpty() }
             )
         )
     }
@@ -119,6 +178,19 @@ class SmsArchiveRepository(
             normalizedPhone?.normalizedPhone?.takeIf(String::isNotBlank),
             System.currentTimeMillis()
         )
+    }
+
+    suspend fun mergeArchiveOwnerPhoneAliases(archiveId: Long, aliases: List<String>) {
+        val archive = smsDao.getArchive(archiveId) ?: throw IllegalArgumentException("الأرشيف المحدد غير موجود.")
+        val merged = encodeOwnerPhoneAliases(archive.ownerPhone, listOf(archive.ownerPhoneAliases) + aliases)
+        if (merged != archive.ownerPhoneAliases) smsDao.updateArchiveOwnerPhoneAliases(archiveId, merged, System.currentTimeMillis())
+    }
+
+    suspend fun updateArchiveCollection(archiveId: Long, collectionName: String?, collectionId: String?) {
+        require(smsDao.getArchive(archiveId) != null) { "الأرشيف المحدد غير موجود." }
+        val cleanName = collectionName?.trim()?.takeIf(String::isNotBlank)
+        require(cleanName == null || !collectionId.isNullOrBlank()) { "معرّف المسار مطلوب عند ربط الأرشيف بمسار جماعي." }
+        smsDao.updateArchiveCollection(archiveId, cleanName, if (cleanName == null) null else collectionId?.trim(), System.currentTimeMillis())
     }
 
     suspend fun renameArchive(archiveId: Long, rawName: String) {
