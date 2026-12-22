@@ -1053,7 +1053,10 @@ jobs:
             confirmed_system_server_crash=false
             if grep -Eq 'Fatal signal [0-9]+ .*pid [0-9]+ \(system_server\)' \
                  "$RUNNER_TEMP/android15-startup-logcat.txt" &&
-               grep -Fq 'Cmdline: system_server' "$RUNNER_TEMP/android15-startup-logcat.txt"; then
+               grep -Fq 'Cmdline: system_server' "$RUNNER_TEMP/android15-startup-logcat.txt" &&
+               grep -Eq 'started: .*Android15StartupSmokeTest' \
+                 "$RUNNER_TEMP/android15-startup-logcat.txt" &&
+               ! grep -Eq 'run finished:' "$RUNNER_TEMP/android15-startup-logcat.txt"; then
               confirmed_system_server_crash=true
               echo "::warning::Android 15 system_server suffered a confirmed native crash during instrumentation; allowing the single infrastructure-only retry."
             fi
