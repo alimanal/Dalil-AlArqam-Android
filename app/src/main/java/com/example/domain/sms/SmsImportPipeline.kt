@@ -422,10 +422,7 @@ object SmsImportPipeline {
         if (value.isBlank()) return ""
         val withoutPhone = ArabicNormalizer.normalizeDigitsToAscii(value)
             .replace("_x000d_", " ", ignoreCase = true)
-            .replace(
-                """(?<![\p{L}\p{N}])\+?[0-9][0-9\s().,/-]*[0-9](?![\p{L}\p{N}])"""),
-                " "
-            )
+            .replace(EMBEDDED_PHONE_REGEX, " ")
             .replace(EMBEDDED_LABEL_REGEX, " ")
             .replace(EMBEDDED_PUNCTUATION_REGEX, " ")
             .replace(WHITESPACE_REGEX, " ")
