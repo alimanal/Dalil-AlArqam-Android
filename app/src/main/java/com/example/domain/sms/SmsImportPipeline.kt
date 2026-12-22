@@ -123,8 +123,8 @@ object SmsImportPipeline {
             val normalized = ArabicNormalizer.normalize(raw).lowercase(Locale.ROOT)
                 .replace(DIRECTION_SEPARATOR_REGEX, "")
             return when (normalized) {
-                "inbox", "incoming", "received", "receive", "in", "وارد", "واردة", "وارده", "استلام" -> "IN"
-                "sent", "outbox", "outgoing", "send", "out", "صادر", "صادرة", "صادره", "ارسال" -> "OUT"
+                "inbox", "incoming", "received", "receive", "in", "reciever", "receiver", "وارد", "واردة", "وارده", "استلام" -> "IN"
+                "sent", "outbox", "outgoing", "send", "out", "sender", "صادر", "صادرة", "صادره", "ارسال" -> "OUT"
                 else -> null
             }
         }
@@ -280,6 +280,8 @@ object SmsImportPipeline {
             when {
                 owner.isValid && senderNormalized.isValid && senderNormalized.normalizedPhone == owner.normalizedPhone -> cell(sentColumn)
                 owner.isValid && receiverNormalized.isValid && receiverNormalized.normalizedPhone == owner.normalizedPhone -> cell(receivedColumn)
+                directionKind(mapping.directionColumn?.let(::cell).orEmpty()) == "IN" -> cell(receivedColumn)
+                directionKind(mapping.directionColumn?.let(::cell).orEmpty()) == "OUT" -> cell(sentColumn)
                 else -> {
                     timestampNeedsReview = true
                     cell(receivedColumn)
