@@ -130,7 +130,7 @@ object OwnerFolderNameResolver {
             .asSequence()
             .filter { it.isNotBlank() && !isGenericFolder(it) }
             .map(::parseIdentity)
-            .firstOrNull(::hasOwnerSignal)
+            .firstOrNull { it.ownerName?.isNotBlank() == true && hasOwnerSignal(it) }
             ?.ownerName
             ?.takeIf(String::isNotBlank)
         if (folderOwner != null) return folderOwner
@@ -147,12 +147,13 @@ object OwnerFolderNameResolver {
         val token = normalizeToken(value)
         if (token.isBlank() || token in normalizedGeneric || token in normalizedMonths) return true
         val ascii = ArabicNormalizer.normalizeDigitsToAscii(token)
-        // Export utilities and backup applications are technical path containers, not owner names.
-        // normalizeToken removes whitespace, so "to\\s*excel" accepts spaced and compact variants.
-        if (ascii.contains("toexcel") ||
-            ascii.contains("backup") ||
-            ascii.contains("export") ||
-            listOf("whatsapp", "telegram", "viber").any(ascii::contains)
+        val technicalToken = ascii.replace(Regex("[^\\p{L}\\p{N}]"), "")
+        // Equivalent to .*to\\s*excel.* and .*backup.* / .*export.* after removing
+        // spacing and punctuation, so separators and suffixes cannot make app folders look personal.
+        if (technicalToken.contains("toexcel") ||
+            technicalToken.contains("backup") ||
+            technicalToken.contains("export") ||
+            listOf("whatsapp", "telegram", "viber").any(technicalToken::contains)
         ) return true
         val year = Regex("20(1[5-9]|2[0-9]|30)")
         if (ascii.matches(year) ||
