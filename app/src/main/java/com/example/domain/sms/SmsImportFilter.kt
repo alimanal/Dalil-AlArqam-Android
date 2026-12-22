@@ -240,10 +240,10 @@ object SmsImportFilter {
         val normalized = normalizeBody(ArabicNormalizer.normalize(body))
         val hasMissedCallPhrase = MISSED_CALL_PHRASES.any(normalized::contains)
         val hasFromMarker = normalized.split(' ').contains("من")
-        val hasCallerNumber = Regex("""(?<!\d)\d{7,15}(?!\d)""")
+        val hasCallerNumber = MISSED_CALL_NUMBER_REGEX
             .containsMatchIn(ArabicNormalizer.normalizeDigitsToAscii(normalized))
         // [مُضاف] YOU / MTN Yemen uses a numeric sender and "اتصل بك في" followed by a call count.
-        val youMtnNotice = Regex("""^\d{7,15}\s+اتصل بك في\b""")
+        val youMtnNotice = YOU_MTN_NOTICE_REGEX
             .containsMatchIn(normalized) &&
             (normalized.contains("عددالمرات") || normalized.contains("عدد المرات"))
 
@@ -254,6 +254,12 @@ object SmsImportFilter {
         return youMtnNotice || mawjoodNotice ||
             (hasMissedCallPhrase && hasFromMarker && hasCallerNumber)
     }
+
+    // [مُضاف] أنماط ثابتة؛ لا تُنشأ Regex جديدة عند تصنيف كل رسالة.
+    private val MISSED_CALL_NUMBER_REGEX = Regex("""(?<!\d)\d{7,15}(?!\d)""")
+    private val YOU_MTN_NOTICE_REGEX = Regex("""^\d{7,15}\s+اتصل بك في\b""")
+    private val DIACRITICS_REGEX = Regex("""[\u064B-\u065F\u0670]""")
+    private val TOKEN_SEPARATOR_REGEX = Regex("""[\p{Punct}\p{Z}\s]+""")
 
     private val MISSED_CALL_PHRASES = listOf(
         "مكالمة فائتة",
@@ -287,8 +293,8 @@ object SmsImportFilter {
             .replace('إ', 'ا')
             .replace('آ', 'ا')
             .replace('ى', 'ي')
-            .replace(Regex("""[\u064B-\u065F\u0670]"""), "")
-            .replace(Regex("""[\p{Punct}\p{Z}\s]+"""), " ")
+            .replace(DIACRITICS_REGEX, "")
+            .replace(TOKEN_SEPARATOR_REGEX, " ")
             .trim()
     }
 
