@@ -1049,7 +1049,7 @@ jobs:
 
             # Retry only when Android's emulator/system process itself died before the
             # instrumentation test could start. Do not retry an app assertion or app crash.
-            retryable_infrastructure_failure='Can't find service: (package|activity)|Failed to get current user ID|DELETE_FAILED_INTERNAL_ERROR|DeadObjectException|DeadSystemException|FATAL EXCEPTION IN SYSTEM PROCESS|Failure calling service (package|activity): Broken pipe'
+            retryable_infrastructure_failure="Can't find service: (package|activity)|Failed to get current user ID|DELETE_FAILED_INTERNAL_ERROR|DeadObjectException|DeadSystemException|FATAL EXCEPTION IN SYSTEM PROCESS|Failure calling service (package|activity): Broken pipe"
             if (( attempt >= 2 )) ||
                ! grep -Eq "$retryable_infrastructure_failure" \
                  "$RUNNER_TEMP/android15-startup-test.log" "$RUNNER_TEMP/android15-startup-logcat.txt" ||
