@@ -1,9 +1,15 @@
 package com.example.domain.sms
 
+import com.example.domain.importer.OwnerFolderNameResolver
 import com.example.domain.normalization.PhoneNormalizer
 
 /** Optional owner identity inferred from a consistently named source workbook. */
-data class SmsArchiveOwnerSuggestion(val ownerName: String?, val ownerPhone: String?, val ownerPhones: List<String> = listOfNotNull(ownerPhone))
+data class SmsArchiveOwnerSuggestion(
+    val ownerName: String?,
+    val ownerPhone: String?,
+    val ownerPhones: List<String> = listOfNotNull(ownerPhone),
+    val primaryPhoneFromFile: Boolean = false
+)
 
 object SmsArchiveFilenameParser {
     private val phoneCandidate = Regex(
@@ -22,18 +28,15 @@ object SmsArchiveFilenameParser {
         val phone = parsed?.normalizedPhone?.takeIf { parsed.isValid && it.isNotBlank() }
         val automaticNameToken = stem.lowercase()
             .filter(Char::isLetterOrDigit)
-        val isAutomaticName = listOf(
-            "sms",
-            "messagesbackup",
-            "messagesexport",
-            "messagedump",
-            "exportedsms"
+        val isAutomaticName = OwnerFolderNameResolver.isGenericFolder(stem) || listOf(
+            "sms", "messages", "message", "export", "backup", "dump",
+            "file", "document", "contacts", "contact", "phonebook", "data"
         ).any(automaticNameToken::startsWith)
         val name = (if (match != null) stem.removeRange(match.range) else stem)
             .replace(Regex("""[ _-]+"""), " ")
             .trim()
             .takeIf { candidate -> !isAutomaticName && candidate.any(Char::isLetter) }
-        return SmsArchiveOwnerSuggestion(name, phone)
+        return SmsArchiveOwnerSuggestion(name, phone, primaryPhoneFromFile = phone != null)
     }
 
     fun mergeFolderIdentity(fileName: String, folder: com.example.domain.importer.OwnerFolderIdentity): SmsArchiveOwnerSuggestion {
@@ -41,7 +44,8 @@ object SmsArchiveFilenameParser {
         return SmsArchiveOwnerSuggestion(
             ownerName = folder.ownerName ?: fromFile.ownerName,
             ownerPhone = fromFile.ownerPhone ?: folder.normalizedPhoneNumbers.firstOrNull(),
-            ownerPhones = (listOfNotNull(fromFile.ownerPhone) + folder.normalizedPhoneNumbers).distinct()
+            ownerPhones = (listOfNotNull(fromFile.ownerPhone) + folder.normalizedPhoneNumbers).distinct(),
+            primaryPhoneFromFile = fromFile.ownerPhone != null
         )
     }
 

@@ -124,4 +124,34 @@ class OwnerFolderNameResolverTests {
         assertTrue(OwnerFolderNameResolver.isGenericFolder("Contacts_١٣-يونيو-٢٠٢٢"))
         assertTrue(OwnerFolderNameResolver.isGenericFolder("Backup_2026-12"))
     }
+
+    @Test fun nestedDifferentOwnerUnderYearTurnsPersonRootIntoCollection() {
+        val result = OwnerFolderNameResolver.analyzeSelection(
+            "محمد حسن 734567890",
+            listOf("2020", "شهر 6", "أحمد علي 771234567")
+        )
+        assertEquals(FolderSelectionKind.COLLECTION, result.kind)
+    }
+
+    @Test fun resolveIdentityUsesNearestPersonalFolderForSameNameSubfolder() {
+        val result = OwnerFolderNameResolver.resolveIdentity(
+            listOf("محمد حسن 734567890", "2020", "محمد حسن 771234567"),
+            "SMS_2020.xlsx"
+        )
+        assertEquals("محمد حسن", result.ownerName)
+        assertEquals(listOf("+967771234567"), result.normalizedPhoneNumbers)
+    }
+
+    @Test fun folderIdentityKeyIsStableAcrossDatedChildrenButScopedByCollectionPath() {
+        val personRoot2020 = OwnerFolderNameResolver.identityFolderKey(listOf("أحمد علي", "2020", "يونيو"), "collection-a")
+        val personRoot2021 = OwnerFolderNameResolver.identityFolderKey(listOf("أحمد علي", "2021", "يوليو"), "collection-a")
+        val yearRoot2020 = OwnerFolderNameResolver.identityFolderKey(listOf("2020", "أحمد علي"), "collection-a")
+        val yearRoot2021 = OwnerFolderNameResolver.identityFolderKey(listOf("2021", "أحمد علي"), "collection-a")
+        val nestedSameName = OwnerFolderNameResolver.identityFolderKey(listOf("أحمد علي", "2020", "أحمد علي"), "collection-a")
+        val rootOwner = OwnerFolderNameResolver.identityFolderKey(listOf("أحمد علي"), "collection-a")
+        assertEquals(personRoot2020, personRoot2021)
+        assertTrue(yearRoot2020 != yearRoot2021)
+        assertTrue(nestedSameName != rootOwner)
+    }
+
 }

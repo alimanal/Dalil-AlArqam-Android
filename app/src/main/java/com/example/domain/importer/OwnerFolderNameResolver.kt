@@ -92,6 +92,20 @@ object OwnerFolderNameResolver {
         return parseIdentity(fileName)
     }
 
+    /** Stable identity for a personal folder inside a collection when no verified phone exists. */
+    fun identityFolderKey(pathSegments: List<String>, collectionId: String?): String? {
+        if (pathSegments.isEmpty()) return null
+        val identities = pathSegments.map(::parseIdentity)
+        val nearestIndex = identities.indexOfLast { !it.ownerName.isNullOrBlank() }
+        if (nearestIndex < 0) return null
+        val stablePath = pathSegments.take(nearestIndex + 1)
+            .map(::normalizeToken)
+            .filter(String::isNotBlank)
+        if (stablePath.isEmpty()) return null
+        val scope = collectionId?.trim()?.takeIf(String::isNotBlank) ?: "collection"
+        return "sms-owner-folder:" + scope + ":" + stablePath.joinToString("/")
+    }
+
     fun resolve(pathSegments: List<String>, fileName: String): String {
         val folderOwner = pathSegments.asReversed()
             .firstOrNull { it.isNotBlank() && !isGenericFolder(it) }
@@ -121,8 +135,7 @@ object OwnerFolderNameResolver {
         if (ascii.matches(Regex("""\d{1,2}[-_/]\d{1,2}[-_/]20\d{2}"""))) return true
         if (ascii.matches(Regex("""[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"""))) return true
 
-        // Generic storage/export labels often carry a year or date suffix, for example
-        // "Contacts 2020", "Backup_2026-12", or "تفريغات عام 2020".
+        // Generic storage/export labels often carry a year, month, or date suffix.
         val genericPrefixes = normalizedGeneric.sortedByDescending(String::length)
         var suffix = ascii
         while (true) {
@@ -130,16 +143,18 @@ object OwnerFolderNameResolver {
             suffix = suffix.removePrefix(prefix)
         }
         if (suffix.isNotBlank()) {
-            if (suffix.matches(year) ||
+            if (suffix in normalizedMonths ||
+                suffix.matches(year) ||
                 suffix.matches(Regex("""20(1[5-9]|2[0-9]|30)\d{2,4}""")) ||
                 suffix.matches(Regex("""(0?[1-9]|1[0-2])""")) ||
-                suffix.matches(Regex("""شهر(0?[1-9]|1[0-2])"""))
+                suffix.matches(Regex("""شهر(0?[1-9]|1[0-2])""")) ||
+                suffix.matches(Regex("""\d{1,2}(?:0[1-9]|1[0-2])20\d{2}"""))
             ) return true
             if (normalizedMonths.any { month ->
                     suffix.startsWith(month) && suffix.removePrefix(month).matches(year)
                 }) return true
             if (normalizedMonths.any { month ->
-                    Regex("""\d{1,2}\${Regex.escape(month)}20\d{2}""").matches(suffix)
+                    Regex("""\d{1,2}${Regex.escape(month)}20\d{2}""").matches(suffix)
                 }) return true
         }
         return normalizedMonths.any { month ->

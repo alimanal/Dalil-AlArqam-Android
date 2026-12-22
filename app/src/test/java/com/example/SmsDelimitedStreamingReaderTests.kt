@@ -56,4 +56,31 @@ class SmsDelimitedStreamingReaderTests {
         assertTrue(SmsStreamingReaderFactory.looksLikeSupportedExtensionlessFile(sms))
         assertTrue(!SmsStreamingReaderFactory.looksLikeSupportedExtensionlessFile(contacts))
     }
+
+    @Test fun factoryRejectsExtensionlessTextWithoutSmsSignature() {
+        val file = File.createTempFile("sms-unknown", "")
+        try {
+            file.writeText("ordinary notes without a recognized spreadsheet or SMS header")
+            val failure = runCatching { SmsStreamingReaderFactory.open(file, file.parentFile!!) }.exceptionOrNull()
+            assertTrue(failure is IllegalArgumentException)
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test fun factoryAcceptsExtensionlessCsvWithRecognizedSmsHeader() {
+        val file = File.createTempFile("sms-export", "")
+        try {
+            file.writeText(
+                "Sends,Receives,DateSend,DateReceive,Messages\n" +
+                    "771234567,712345678,2022-04-03 10:00,2022-04-03 10:01,مرحبا"
+            )
+            SmsStreamingReaderFactory.open(file, file.parentFile!!).use { reader ->
+                assertEquals(1, reader.sheets().size)
+            }
+        } finally {
+            file.delete()
+        }
+    }
+
 }

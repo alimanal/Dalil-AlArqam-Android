@@ -126,6 +126,9 @@ data class SmsSheetMappingDraft(
     }
 }
 
+private const val MAX_SMS_FOLDER_SCAN_DIRECTORIES = 5_000
+private const val MAX_SMS_FOLDER_SCAN_FILES = 20_000
+
 data class SmsFolderImportFile(val uri: Uri, val folderSegments: List<String>)
 
 private data class SmsPendingFolderImport(
@@ -153,7 +156,9 @@ data class SmsArchiveImportPreview(
     val fallbackDisplayName: String = "",
     /** Non-null for a batch that routes each workbook to its own handset archive. */
     val collectionName: String? = null,
-    val collectionId: String? = null
+    val collectionId: String? = null,
+    val ownerFolderKey: String? = null,
+    val primaryPhoneFromFile: Boolean = false
 )
 
 data class SmsArchiveUiState(
@@ -432,7 +437,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 val rootName = files.firstOrNull()?.folderSegments?.firstOrNull()
                     ?: queryDocumentName(uri, rootDocumentId)
                     ?: rootDocumentId.substringAfterLast(':').ifBlank { "تفريغات" }
-                val childNames = files.mapNotNull { it.folderSegments.getOrNull(1) }.distinct()
+                val childNames = files.flatMap { it.folderSegments.drop(1) }.distinct()
                 val selection = OwnerFolderNameResolver.analyzeSelection(rootName, childNames)
                 if (selection.kind == FolderSelectionKind.PERSONAL_ARCHIVE) {
                     val owner = selection.owner
@@ -599,12 +604,13 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             ?: rootDocumentId.substringAfterLast('/').substringAfterLast(':').ifBlank { "تفريغات" }
         val pending = ArrayDeque<Pair<String, List<String>>>()
         val visited = HashSet<String>()
+        var directoryLimitReached = false
         pending.addLast(rootDocumentId to listOf(rootName))
-        while (pending.isNotEmpty() && visited.size < 5000) {
+        while (pending.isNotEmpty() && visited.size < MAX_SMS_FOLDER_SCAN_DIRECTORIES) {
             val (parentId, parentSegments) = pending.removeFirst()
             if (!visited.add(parentId)) continue
             val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId)
-            app.contentResolver.query(
+            val cursor = app.contentResolver.query(
                 childrenUri,
                 arrayOf(
                     DocumentsContract.Document.COLUMN_DOCUMENT_ID,
@@ -613,7 +619,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     DocumentsContract.Document.COLUMN_SIZE
                 ),
                 null, null, null
-            )?.use { cursor ->
+            ) ?: throw IllegalStateException("تعذر قراءة محتويات أحد المجلدات؛ لم يكتمل فحص التفريغات.")
+            cursor.use {
                 val idIndex = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
                 val nameIndex = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
                 val mimeIndex = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
@@ -624,30 +631,43 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     val mime = cursor.getString(mimeIndex).orEmpty()
                     val sizeBytes = if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) cursor.getLong(sizeIndex) else -1L
                     if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                        if (visited.size + pending.size < 5000) pending.addLast(id to (parentSegments + name))
+                        if (visited.size + pending.size < MAX_SMS_FOLDER_SCAN_DIRECTORIES) {
+                            pending.addLast(id to (parentSegments + name))
+                        } else {
+                            directoryLimitReached = true
+                        }
                     } else if (SmsStreamingReaderFactory.isSupportedExtension(name)) {
                         if (SmsStreamingReaderFactory.shouldSkipLegacyXls(name, ByteArray(0), sizeBytes)) continue
-                        result += SmsFolderImportFile(
-                            DocumentsContract.buildDocumentUriUsingTree(treeUri, id),
-                            parentSegments
-                        )
+                        if (result.size >= MAX_SMS_FOLDER_SCAN_FILES) {
+                            throw IllegalStateException("تجاوز المجلد حد 20,000 ملف؛ اختر مجلداً فرعياً أصغر حتى لا تُستورد بيانات ناقصة.")
+                        }
+                        result += SmsFolderImportFile(DocumentsContract.buildDocumentUriUsingTree(treeUri, id), parentSegments)
                     } else if (name.substringAfterLast('.', "").isBlank() && name.isNotBlank()) {
                         val fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
-                        val prefix = runCatching {
-                            app.contentResolver.openInputStream(fileUri)?.use { input ->
-                                val bytes = ByteArray(512)
-                                val count = input.read(bytes).coerceAtLeast(0)
-                                bytes.copyOf(count)
+                        val prefix = app.contentResolver.openInputStream(fileUri)?.use { input ->
+                            val bytes = ByteArray(SmsStreamingReaderFactory.MAX_SIGNATURE_SNIFF_BYTES)
+                            var count = 0
+                            while (count < bytes.size) {
+                                val read = input.read(bytes, count, bytes.size - count)
+                                if (read <= 0) break
+                                count += read
                             }
-                        }.getOrNull()
+                            bytes.copyOf(count)
+                        } ?: throw IllegalStateException("تعذر فحص الملف بلا امتداد: $name")
                         if (prefix != null && SmsStreamingReaderFactory.looksLikeSupportedExtensionlessFile(prefix) &&
                             !SmsStreamingReaderFactory.shouldSkipLegacyXls(name, prefix, sizeBytes)
                         ) {
+                            if (result.size >= MAX_SMS_FOLDER_SCAN_FILES) {
+                                throw IllegalStateException("تجاوز المجلد حد 20,000 ملف؛ اختر مجلداً فرعياً أصغر حتى لا تُستورد بيانات ناقصة.")
+                            }
                             result += SmsFolderImportFile(fileUri, parentSegments)
                         }
                     }
                 }
             }
+        }
+        if (pending.isNotEmpty() || directoryLimitReached) {
+            throw IllegalStateException("تجاوز المجلد حد 5,000 مجلد فرعي؛ اختر مستوى أعمق حتى لا تُهمل ملفات بصمت.")
         }
         return result
     }
@@ -788,6 +808,10 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             throw error
         }
         try {
+            if (extension.isBlank() && !SmsStreamingReaderFactory.looksLikeSupportedExtensionlessFile(SmsStreamingReaderFactory.readPrefix(staged))) {
+                staged.delete()
+                return null
+            }
             val hash = sha256(staged)
             val ownerSuggestion = if (ownerFolderSegments.isNullOrEmpty()) SmsArchiveFilenameParser.parse(name) else SmsArchiveFilenameParser.mergeFolderIdentity(name, OwnerFolderNameResolver.resolveIdentity(ownerFolderSegments, name))
             val archive = archiveId?.let { repository.getArchive(it) }
@@ -832,10 +856,14 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 sheets = drafts,
                 ownerName = ownerSuggestion.ownerName ?: archive?.ownerName,
                 ownerPhone = ownerSuggestion.ownerPhone ?: archive?.ownerPhone,
-                ownerPhones = ownerSuggestion.ownerPhones,
+                ownerPhones = (ownerSuggestion.ownerPhones + listOfNotNull(archive?.ownerPhone)).distinct(),
                 fallbackDisplayName = SmsArchiveFilenameParser.fallbackDisplayName(name),
                 collectionName = collectionName?.takeIf(String::isNotBlank),
-                collectionId = collectionId?.takeIf(String::isNotBlank)
+                collectionId = collectionId?.takeIf(String::isNotBlank),
+                ownerFolderKey = collectionName?.takeIf(String::isNotBlank)?.let { scope ->
+                    OwnerFolderNameResolver.identityFolderKey(ownerFolderSegments.orEmpty(), collectionId?.takeIf(String::isNotBlank) ?: scope)
+                },
+                primaryPhoneFromFile = ownerSuggestion.primaryPhoneFromFile && ownerSuggestion.ownerPhone != null
             )
         } catch (error: Exception) {
             staged.delete()
@@ -868,7 +896,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     ownerName = name,
                     ownerPhone = phone,
                     ownerPhones = updatedPhones,
-                    ownerPhoneAliasesText = updatedAliasText
+                    ownerPhoneAliasesText = updatedAliasText,
+                    primaryPhoneFromFile = if (changedPrimary) false else preview.primaryPhoneFromFile
                 ),
                 // In a multi-handset collection, a manual fix must never leak into other files.
                 queuedPreviews = if (perFileIdentity) current.queuedPreviews else current.queuedPreviews.map { queued ->
@@ -1063,7 +1092,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         ownerPhone = ownerNormalized.normalizedPhone.takeIf { ownerNormalized.isValid },
                         fallbackDisplayName = preview.fallbackDisplayName,
                         collectionId = collectionId,
-                        ownerPhoneAliases = preview.ownerPhones
+                        ownerPhoneAliases = preview.ownerPhones,
+                        ownerFolderKey = preview.ownerFolderKey,
+                        primaryPhoneFromFile = preview.primaryPhoneFromFile
                     )
                 } else {
                     selectedArchiveId ?: throw IllegalStateException("الأرشيف المحدد غير موجود.")
@@ -1585,9 +1616,16 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         clearSelectedArchive()
         clearOwnerOnlySearch()
         clearAssociationSearch()
+        pendingFolderImport = null
+        clearArchiveScreenWhenIdle = false
         _state.update {
             it.copy(
                 selectedCollectionName = null,
+                selectedCollectionId = null,
+                pendingMatchingArchiveId = null,
+                pendingMatchingArchiveName = null,
+                pendingCollectionFolderName = null,
+                pendingCollectionFolderId = null,
                 selectedArchiveCollectionName = null,
                 selectedArchiveId = null,
                 selectedArchiveName = null,

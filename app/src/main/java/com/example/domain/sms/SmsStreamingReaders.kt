@@ -24,14 +24,32 @@ object SmsStreamingReaderFactory {
     private val zipSignature = byteArrayOf(0x50, 0x4b, 0x03, 0x04)
     private val oleSignature = byteArrayOf(0xd0.toByte(), 0xcf.toByte(), 0x11, 0xe0.toByte(), 0xa1.toByte(), 0xb1.toByte(), 0x1a, 0xe1.toByte())
 
+    fun readPrefix(file: File, maxBytes: Int = MAX_SIGNATURE_SNIFF_BYTES): ByteArray {
+        require(maxBytes > 0) { "حد قراءة التوقيع يجب أن يكون موجباً." }
+        val buffer = ByteArray(maxBytes)
+        var total = 0
+        FileInputStream(file).use { input ->
+            while (total < buffer.size) {
+                val count = input.read(buffer, total, buffer.size - total)
+                if (count <= 0) break
+                total += count
+            }
+        }
+        return buffer.copyOf(total)
+    }
+
     fun open(file: File, cacheDirectory: File): SmsStreamingSpreadsheetReader {
         require(file.isFile && file.length() > 0L) { "ملف التفريغ فارغ أو غير موجود." }
         val extension = file.extension.lowercase(Locale.ROOT)
         require(extension != "zip") { "ملفات ZIP المضغوطة ليست ملفات تفريغ SMS مباشرة." }
-        val signature = ByteArray(8)
-        val count = FileInputStream(file).use { it.read(signature) }
-        val isZip = count >= 4 && signature.copyOfRange(0, 4).contentEquals(zipSignature)
-        val isOle = count >= 8 && signature.contentEquals(oleSignature)
+        val prefix = readPrefix(file)
+        val isZip = prefix.size >= 4 && prefix.copyOfRange(0, 4).contentEquals(zipSignature)
+        val isOle = prefix.size >= 8 && prefix.copyOfRange(0, 8).contentEquals(oleSignature)
+        if (extension.isBlank()) {
+            require(looksLikeSupportedExtensionlessFile(prefix)) {
+                "الملف بلا امتداد ولا يحمل توقيع تفريغ SMS أو مصنف Excel معروفاً."
+            }
+        }
         return when {
             isZip -> {
                 val isOoxmlWorkbook = ZipFile(file).use { zip -> zip.getEntry("xl/workbook.xml") != null }
@@ -71,6 +89,8 @@ object SmsStreamingReaderFactory {
         }.lowercase(Locale.ROOT)
         val smsSignatures = listOf(
             "sends", "receives", "datesend", "datereceive", "messages",
+            "sender", "receiver", "recipient", "from number", "to number",
+            "message body", "message text", "timestamp", "date/time", "body",
             "calling number", "called number", "submit time", "message data",
             "brief message export", "رقم المرسل", "المرسل", "المستقبل", "نص الرسالة", "نص الرساله"
         )
@@ -84,6 +104,7 @@ object SmsStreamingReaderFactory {
     }
 
     const val MAX_XLS_BYTES = 15L * 1024L * 1024L
+    const val MAX_SIGNATURE_SNIFF_BYTES = 64 * 1024
 }
 
 private class SmsDelimitedStreamingReader(private val file: File) : SmsStreamingSpreadsheetReader {

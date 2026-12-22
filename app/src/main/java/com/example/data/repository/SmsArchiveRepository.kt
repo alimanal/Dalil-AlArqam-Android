@@ -72,13 +72,19 @@ class SmsArchiveRepository(
      * available. A filename-only dump gets its own archive so unknown handsets are
      * never silently merged.
      */
+    /**
+     * Reuses by verified phone. Without a phone, reuse is limited to the same physical
+     * personal-folder key; a matching display name alone is not identity.
+     */
     suspend fun getOrCreateArchiveForCollection(
         collectionName: String,
         ownerName: String?,
         ownerPhone: String?,
         fallbackDisplayName: String,
         collectionId: String? = null,
-        ownerPhoneAliases: List<String> = emptyList()
+        ownerPhoneAliases: List<String> = emptyList(),
+        ownerFolderKey: String? = null,
+        primaryPhoneFromFile: Boolean = false
     ): Long {
         val cleanCollection = collectionName.trim()
         require(cleanCollection.isNotEmpty()) { "اسم مسار الأرشفة مطلوب." }
@@ -86,29 +92,28 @@ class SmsArchiveRepository(
         val suppliedPhone = ownerPhone?.trim().orEmpty()
         val normalized = suppliedPhone.takeIf(String::isNotBlank)?.let { PhoneNormalizer.normalize(it, "YE") }
         require(normalized == null || normalized.isValid) {
-            "رقم الهاتف المدخل غير صالح؛ صححه أو اتركه فارغاً للربط بالاسم فقط."
+            "رقم الهاتف المدخل غير صالح؛ صححه أو اتركه فارغاً للربط بهوية المجلد فقط."
         }
         val cleanPhone = normalized?.normalizedPhone?.takeIf(String::isNotBlank)
         val cleanName = ownerName?.trim()?.takeIf(String::isNotBlank)
-
         val cleanFallbackName = fallbackDisplayName.trim().ifBlank { "تفريغ رسائل SMS" }
-        val candidatePhones = (listOfNotNull(cleanPhone) + ownerPhoneAliases)
+        val allOwnerPhones = (listOfNotNull(cleanPhone) + ownerPhoneAliases)
             .mapNotNull { raw -> PhoneNormalizer.normalize(raw, "YE").takeIf { it.isValid }?.normalizedPhone }
             .distinct()
-        val existingByPhone = candidatePhones.firstNotNullOfOrNull { phone ->
-            when {
-                !collectionId.isNullOrBlank() -> smsDao.findArchiveByCollectionIdAndOwnerPhone(collectionId, phone)
-                else -> smsDao.findArchiveByCollectionAndOwnerPhone(cleanCollection, phone)
+        val matchPhones = if (primaryPhoneFromFile && cleanPhone != null) listOf(cleanPhone) else allOwnerPhones
+        val existingByPhone = matchPhones.firstNotNullOfOrNull { phone ->
+            if (!collectionId.isNullOrBlank()) {
+                smsDao.findArchiveByCollectionIdAndOwnerPhone(collectionId, phone)
+            } else {
+                smsDao.findArchiveByCollectionAndOwnerPhone(cleanCollection, phone)
             }
         }
-        val existing = existingByPhone ?: cleanName?.let { name ->
-            when {
-                !collectionId.isNullOrBlank() -> smsDao.findArchiveByCollectionIdAndOwnerName(collectionId, name)
-                else -> smsDao.findArchiveByCollectionAndOwnerName(cleanCollection, name)
-            }
-        }
+        val existingByFolder = if (matchPhones.isEmpty()) {
+            ownerFolderKey?.trim()?.takeIf(String::isNotBlank)?.let { key -> smsDao.findArchiveByFolderUri(key) }
+        } else null
+        val existing = existingByPhone ?: existingByFolder
         if (existing != null) {
-            val aliases = encodeOwnerPhoneAliases(existing.ownerPhone, listOf(existing.ownerPhoneAliases) + ownerPhoneAliases)
+            val aliases = encodeOwnerPhoneAliases(existing.ownerPhone, listOf(existing.ownerPhoneAliases) + allOwnerPhones)
             if (aliases != existing.ownerPhoneAliases) {
                 smsDao.updateArchiveOwnerPhoneAliases(existing.id, aliases, System.currentTimeMillis())
             }
@@ -138,7 +143,8 @@ class SmsArchiveRepository(
                 updatedAt = now,
                 collectionName = cleanCollection,
                 collectionId = collectionId?.trim()?.takeIf(String::isNotBlank),
-                ownerPhoneAliases = encodeOwnerPhoneAliases(cleanPhone, ownerPhoneAliases)
+                ownerPhoneAliases = encodeOwnerPhoneAliases(cleanPhone, allOwnerPhones),
+                folderUri = ownerFolderKey?.takeIf { matchPhones.isEmpty() }
             )
         )
     }
