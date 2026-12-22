@@ -79,7 +79,8 @@ object SmsImportPipeline {
         sourceFileId: Long,
         importedAt: Long = System.currentTimeMillis(),
         timeZone: TimeZone = TimeZone.getDefault(),
-        filterSettings: SmsImportFilter.Settings = SmsImportFilter.Settings()
+        filterSettings: SmsImportFilter.Settings = SmsImportFilter.Settings(),
+        preNormalizedOwnerPhone: NormalizedPhoneResult? = null
     ): SmsRowImportResult {
         fun cell(index: Int): String = row.cells.getOrNull(index).orEmpty()
             .replace("\u0000", "")
@@ -99,7 +100,7 @@ object SmsImportPipeline {
             normalizedPhoneCache.getOrPut(raw) { PhoneNormalizer.normalize(raw, "YE") }
         val ownerRaw = mapping.ownerPhone.orEmpty().trim()
         val ownerLabel = mapping.ownerName.orEmpty().trim().ifBlank { "صاحب الهاتف غير محدد" }
-        val ownerPhone = normalizePhone(ownerRaw)
+        val ownerPhone = preNormalizedOwnerPhone ?: normalizePhone(ownerRaw)
         val ownerHasVerifiedPhone = ownerPhone.isValid
         val ownerEndpoint = if (ownerHasVerifiedPhone) ownerRaw else ownerLabel
         var inferredPeerName = ""
