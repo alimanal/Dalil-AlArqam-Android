@@ -773,7 +773,6 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         val archiveId = archiveIdOverride ?: _state.value.selectedArchiveId
-        val collectionImport = !collectionName.isNullOrBlank()
         if (uris.isEmpty()) {
             _state.update { it.copy(errorMessage = "حدد ملف SMS واحداً على الأقل.") }
             return
