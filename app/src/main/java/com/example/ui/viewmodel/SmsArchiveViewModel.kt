@@ -421,6 +421,12 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             runCatching {
                 app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 val files = findSmsFilesInTree(uri)
+                if (files.isEmpty()) {
+                    return@runCatching SmsPendingFolderImport(
+                        rootUri = uri, files = emptyList(), ownerName = null, ownerPhone = null,
+                        ownerPhones = emptyList(), existingArchiveId = null, existingArchiveName = null
+                    )
+                }
                 val rootDocumentId = DocumentsContract.getTreeDocumentId(uri)
                 val rootName = files.firstOrNull()?.folderSegments?.firstOrNull()
                     ?: queryDocumentName(uri, rootDocumentId)
@@ -430,15 +436,19 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 if (selection.kind == FolderSelectionKind.PERSONAL_ARCHIVE) {
                     val owner = selection.owner
                     val existing = repository.findExistingArchiveForOwner(owner.ownerName, owner.primaryPhone, owner.normalizedPhoneNumbers)
-                    if (existing != null && existing.folderUri != uri.toString()) {
-                        SmsPendingFolderImport(uri, files, owner.ownerName, owner.primaryPhone, owner.normalizedPhoneNumbers, existing.id, existing.name)
-                    } else {
-                        val archiveId = repository.createArchive(
-                            name = SmsArchiveFilenameParser.archiveDisplayName(owner.ownerName, owner.primaryPhone),
-                            folderUri = uri.toString(), ownerName = owner.ownerName, ownerPhone = owner.primaryPhone,
-                            ownerPhoneAliases = owner.normalizedPhoneNumbers
-                        )
-                        SmsPendingFolderImport(uri, files, owner.ownerName, owner.primaryPhone, owner.normalizedPhoneNumbers, archiveId, null)
+                    when {
+                        existing != null && existing.folderUri != uri.toString() ->
+                            SmsPendingFolderImport(uri, files, owner.ownerName, owner.primaryPhone, owner.normalizedPhoneNumbers, existing.id, existing.name)
+                        existing != null ->
+                            SmsPendingFolderImport(uri, files, owner.ownerName, owner.primaryPhone, owner.normalizedPhoneNumbers, existing.id, null)
+                        else -> {
+                            val archiveId = repository.createArchive(
+                                name = SmsArchiveFilenameParser.archiveDisplayName(owner.ownerName, owner.primaryPhone),
+                                folderUri = uri.toString(), ownerName = owner.ownerName, ownerPhone = owner.primaryPhone,
+                                ownerPhoneAliases = owner.normalizedPhoneNumbers
+                            )
+                            SmsPendingFolderImport(uri, files, owner.ownerName, owner.primaryPhone, owner.normalizedPhoneNumbers, archiveId, null)
+                        }
                     }
                 } else {
                     SmsPendingFolderImport(
