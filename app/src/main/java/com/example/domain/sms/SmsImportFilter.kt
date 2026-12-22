@@ -185,8 +185,9 @@ object SmsImportFilter {
         // [مُعدل] يستقبل نتيجة التطبيع المحسوبة في مسار الصف بدلاً من تحليل الطرفين مرتين.
         val senderPhone = validatedSenderPhone ?: PhoneNormalizer.normalize(message.sender, "YE")
         val receiverPhone = validatedReceiverPhone ?: PhoneNormalizer.normalize(message.receiver, "YE")
-        val senderIsServiceId = !senderPhone.isValid && isServiceSenderId(message.sender)
-        if ((!senderPhone.isValid && !senderIsServiceId) || !receiverPhone.isValid) {
+        // Direct sender/receiver exports require two verified phone endpoints.
+        // Carrier aliases are handled above; a service ID is not a personal phone.
+        if (!senderPhone.isValid || !receiverPhone.isValid) {
             return Result(
                 Decision.EXCLUDE,
                 Reason.NON_PERSONAL_ENDPOINT,
@@ -223,9 +224,7 @@ object SmsImportFilter {
         val strongSignals = promotionalSignals.count { it.containsMatchIn(body) }
         val hasWeakSignal = weakPromotionalSignals.any { it.containsMatchIn(body) }
         val hasClearServiceNotice = clearServiceNoticePatterns.any { it.containsMatchIn(body) }
-        val senderIsAlphaId = senderIsServiceId
-
-        if (settings.excludeAdvertisements && (strongSignals >= 1 || (hasWeakSignal && senderIsAlphaId && hasClearServiceNotice))) {
+        if (settings.excludeAdvertisements && strongSignals >= 1) {
             return Result(Decision.EXCLUDE, Reason.CLEAR_ADVERTISEMENT, "محتوى ترويجي أو إشعار خدمة آلي واضح.")
         }
 
