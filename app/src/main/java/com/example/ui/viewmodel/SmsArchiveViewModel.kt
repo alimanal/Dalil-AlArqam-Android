@@ -930,7 +930,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
 
     fun updateOwnerIdentity(name: String, phone: String) {
         _state.update { current ->
-            val perFileIdentity = current.preview?.collectionName != null
+            val perFileIdentity = current.preview?.collectionName != null ||
+                current.preview?.resolveOwnerArchiveIndependently == true
             val preview = current.preview
             val changedPrimary = preview != null && phone.trim() != preview.ownerPhone.orEmpty()
             val normalizedPhone = PhoneNormalizer.normalize(phone, "YE")
