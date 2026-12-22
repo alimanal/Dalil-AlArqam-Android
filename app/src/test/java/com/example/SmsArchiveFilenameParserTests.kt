@@ -137,4 +137,20 @@ class SmsArchiveFilenameParserTests {
             assertTrue("$name must remain eligible for content inspection", !SmsArchiveFilenameParser.isExcludedNonSmsFileName(name))
         }
     }
+    @Test
+    fun excludesRequestedFilenameMarkersAnywhereBeforeSmsStaging() {
+        listOf(
+            "Old_Contacts_2026.xlsx",
+            "2020_Call Histo Export.xlsx",
+            "Backup_أرقام_2024.xlsx",
+            "تحديث دليل الهاتف ديسمبر.xlsx",
+            "SMS_Contacts_Backup.xlsx"
+        ).forEach { name ->
+            assertTrue("$name must be excluded", SmsArchiveFilenameParser.isExcludedNonSmsFileName(name))
+        }
+        listOf("SMS_Backup_Ahmed.xlsx", "Messages_Export_2026.xlsm", "أرشيف الرسائل.xlsx").forEach { name ->
+            assertTrue("$name must remain eligible", !SmsArchiveFilenameParser.isExcludedNonSmsFileName(name))
+        }
+    }
+
 }
