@@ -76,6 +76,10 @@ class SmsArchiveRepository(
      * Reuses by verified phone. Without a phone, reuse is limited to the same physical
      * personal-folder key; a matching display name alone is not identity.
      */
+    /**
+     * Reuses by verified phone. Without a phone, a resolved physical folder key is preferred.
+     * Exact-name reuse is reserved for imports without a known folder path.
+     */
     suspend fun getOrCreateArchiveForCollection(
         collectionName: String,
         ownerName: String?,
@@ -84,7 +88,8 @@ class SmsArchiveRepository(
         collectionId: String? = null,
         ownerPhoneAliases: List<String> = emptyList(),
         ownerFolderKey: String? = null,
-        primaryPhoneFromFile: Boolean = false
+        primaryPhoneFromFile: Boolean = false,
+        allowNameOnlyReuse: Boolean = true
     ): Long {
         val cleanCollection = collectionName.trim()
         require(cleanCollection.isNotEmpty()) { "اسم مسار الأرشفة مطلوب." }
@@ -111,7 +116,16 @@ class SmsArchiveRepository(
         val existingByFolder = if (matchPhones.isEmpty()) {
             ownerFolderKey?.trim()?.takeIf(String::isNotBlank)?.let { key -> smsDao.findArchiveByFolderUri(key) }
         } else null
-        val existing = existingByPhone ?: existingByFolder
+        val existingByName = if (matchPhones.isEmpty() && ownerFolderKey.isNullOrBlank() && allowNameOnlyReuse) {
+            cleanName?.let { name ->
+                if (!collectionId.isNullOrBlank()) {
+                    smsDao.findArchiveByCollectionIdAndOwnerName(collectionId, name)
+                } else {
+                    smsDao.findArchiveByCollectionAndOwnerName(cleanCollection, name)
+                }
+            }
+        } else null
+        val existing = existingByPhone ?: existingByFolder ?: existingByName
         if (existing != null) {
             val aliases = encodeOwnerPhoneAliases(existing.ownerPhone, listOf(existing.ownerPhoneAliases) + allOwnerPhones)
             if (aliases != existing.ownerPhoneAliases) {

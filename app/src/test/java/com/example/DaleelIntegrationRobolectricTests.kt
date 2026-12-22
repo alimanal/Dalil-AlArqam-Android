@@ -1001,6 +1001,46 @@ class DaleelIntegrationRobolectricTests {
         )
         assertEquals("Name-only identity should reuse only the exact owner name.", nameOnlyArchive, sameNameOnlyArchive)
 
+        val sameNameFolderA = repository.getOrCreateArchiveForCollection(
+            collectionName = collection,
+            ownerName = "صاحب بلا رقم",
+            ownerPhone = null,
+            fallbackDisplayName = "folder-a",
+            ownerFolderKey = "sms-owner-folder:collection-a:owner-a"
+        )
+        val sameNameFolderB = repository.getOrCreateArchiveForCollection(
+            collectionName = collection,
+            ownerName = "صاحب بلا رقم",
+            ownerPhone = null,
+            fallbackDisplayName = "folder-b",
+            ownerFolderKey = "sms-owner-folder:collection-a:owner-b"
+        )
+        val sameNameFolderAAgain = repository.getOrCreateArchiveForCollection(
+            collectionName = collection,
+            ownerName = "صاحب بلا رقم",
+            ownerPhone = null,
+            fallbackDisplayName = "folder-a-again",
+            ownerFolderKey = "sms-owner-folder:collection-a:owner-a"
+        )
+        assertTrue("Same-name owners in different physical folders must remain separate.", sameNameFolderA != sameNameFolderB)
+        assertEquals("The same no-phone physical folder should reuse its own archive.", sameNameFolderA, sameNameFolderAAgain)
+
+        val folderPathNameOnlyOne = repository.getOrCreateArchiveForCollection(
+            collectionName = collection,
+            ownerName = "صاحب بلا رقم",
+            ownerPhone = null,
+            fallbackDisplayName = "year-folder-one",
+            allowNameOnlyReuse = false
+        )
+        val folderPathNameOnlyTwo = repository.getOrCreateArchiveForCollection(
+            collectionName = collection,
+            ownerName = "صاحب بلا رقم",
+            ownerPhone = null,
+            fallbackDisplayName = "year-folder-two",
+            allowNameOnlyReuse = false
+        )
+        assertTrue("Folder-based name-only imports without a personal folder must not merge by name.", folderPathNameOnlyOne != folderPathNameOnlyTwo)
+
         val unknownArchiveOne = repository.getOrCreateArchiveForCollection(
             collectionName = collection,
             ownerName = null,

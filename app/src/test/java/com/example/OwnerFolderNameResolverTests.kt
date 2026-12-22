@@ -2,6 +2,7 @@ package com.example
 
 import com.example.domain.importer.OwnerFolderNameResolver
 import com.example.domain.importer.FolderSelectionKind
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -149,9 +150,29 @@ class OwnerFolderNameResolverTests {
         val yearRoot2021 = OwnerFolderNameResolver.identityFolderKey(listOf("2021", "أحمد علي"), "collection-a")
         val nestedSameName = OwnerFolderNameResolver.identityFolderKey(listOf("أحمد علي", "2020", "أحمد علي"), "collection-a")
         val rootOwner = OwnerFolderNameResolver.identityFolderKey(listOf("أحمد علي"), "collection-a")
+        val punctuatedOwner = OwnerFolderNameResolver.identityFolderKey(listOf("أحمد+علي"), "collection-a")
         assertEquals(personRoot2020, personRoot2021)
         assertTrue(yearRoot2020 != yearRoot2021)
         assertTrue(nestedSameName != rootOwner)
+        assertTrue(punctuatedOwner != rootOwner)
+    }
+
+
+    @Test fun phoneOnlyChildWithDifferentNumberMakesPersonRootACollection() {
+        val result = OwnerFolderNameResolver.analyzeSelection(
+            "محمد حسن",
+            listOf("2020", "771234567")
+        )
+        assertEquals(FolderSelectionKind.COLLECTION, result.kind)
+    }
+
+    @Test fun nearestPhoneOnlyFolderIsUsedWhenItHasNoOwnerName() {
+        val result = OwnerFolderNameResolver.resolveIdentity(
+            listOf("محمد حسن 734567890", "2020", "771234567"),
+            "SMS.xlsx"
+        )
+        assertNull(result.ownerName)
+        assertEquals(listOf("+967771234567"), result.normalizedPhoneNumbers)
     }
 
 }

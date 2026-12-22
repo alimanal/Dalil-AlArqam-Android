@@ -71,11 +71,15 @@ object OwnerFolderNameResolver {
 
     fun analyzeSelection(selectedFolderName: String, childFolderNames: List<String>): FolderSelectionAnalysis {
         val owner = parseIdentity(selectedFolderName)
-        val personalChildren = childFolderNames.mapNotNull { child ->
-            if (isGenericFolder(child)) null else parseIdentity(child).ownerName
-        }.filter(String::isNotBlank)
-        val differentChildren = personalChildren.any { child ->
-            owner.ownerName.isNullOrBlank() || !child.equals(owner.ownerName, ignoreCase = true)
+        val childIdentities = childFolderNames.filterNot(::isGenericFolder).map(::parseIdentity)
+        val differentChildren = childIdentities.any { child ->
+            val sameName = !owner.ownerName.isNullOrBlank() &&
+                child.ownerName?.equals(owner.ownerName, ignoreCase = true) == true
+            val samePhone = owner.normalizedPhoneNumbers.isNotEmpty() &&
+                child.normalizedPhoneNumbers.any(owner.normalizedPhoneNumbers::contains)
+            val phoneConflict = child.normalizedPhoneNumbers.isNotEmpty() && !samePhone
+            val hasIdentity = !child.ownerName.isNullOrBlank() || child.normalizedPhoneNumbers.isNotEmpty()
+            hasIdentity && (phoneConflict || (!sameName && !samePhone))
         }
         val kind = if (isGenericFolder(selectedFolderName) || differentChildren || owner.ownerName.isNullOrBlank()) {
             FolderSelectionKind.COLLECTION
@@ -86,9 +90,15 @@ object OwnerFolderNameResolver {
     }
 
     fun resolveIdentity(pathSegments: List<String>, fileName: String): OwnerFolderIdentity {
-        pathSegments.asReversed().firstOrNull { it.isNotBlank() && !isGenericFolder(it) }
-            ?.let { folder -> parseIdentity(folder).takeIf { !it.ownerName.isNullOrBlank() } }
-            ?.let { return it }
+        pathSegments.asReversed().firstNotNullOfOrNull { segment ->
+            if (segment.isBlank() || isGenericFolder(segment)) {
+                null
+            } else {
+                parseIdentity(segment).takeIf {
+                    !it.ownerName.isNullOrBlank() || it.normalizedPhoneNumbers.isNotEmpty()
+                }
+            }
+        }?.let { return it }
         return parseIdentity(fileName)
     }
 
@@ -99,7 +109,10 @@ object OwnerFolderNameResolver {
         val nearestIndex = identities.indexOfLast { !it.ownerName.isNullOrBlank() }
         if (nearestIndex < 0) return null
         val stablePath = pathSegments.take(nearestIndex + 1)
-            .map(::normalizeToken)
+            .map { segment ->
+                ArabicNormalizer.normalizeDigitsToAscii(segment.trim().lowercase())
+                    .replace(Regex("\\s+"), " ")
+            }
             .filter(String::isNotBlank)
         if (stablePath.isEmpty()) return null
         val scope = collectionId?.trim()?.takeIf(String::isNotBlank) ?: "collection"

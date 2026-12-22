@@ -158,7 +158,8 @@ data class SmsArchiveImportPreview(
     val collectionName: String? = null,
     val collectionId: String? = null,
     val ownerFolderKey: String? = null,
-    val primaryPhoneFromFile: Boolean = false
+    val primaryPhoneFromFile: Boolean = false,
+    val allowNameOnlyReuse: Boolean = true
 )
 
 data class SmsArchiveUiState(
@@ -654,7 +655,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             }
                             bytes.copyOf(count)
                         } ?: throw IllegalStateException("تعذر فحص الملف بلا امتداد: $name")
-                        if (prefix != null && SmsStreamingReaderFactory.looksLikeSupportedExtensionlessFile(prefix) &&
+                        if (SmsStreamingReaderFactory.looksLikeSupportedExtensionlessFile(prefix) &&
                             !SmsStreamingReaderFactory.shouldSkipLegacyXls(name, prefix, sizeBytes)
                         ) {
                             if (result.size >= MAX_SMS_FOLDER_SCAN_FILES) {
@@ -860,10 +861,13 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 fallbackDisplayName = SmsArchiveFilenameParser.fallbackDisplayName(name),
                 collectionName = collectionName?.takeIf(String::isNotBlank),
                 collectionId = collectionId?.takeIf(String::isNotBlank),
-                ownerFolderKey = collectionName?.takeIf(String::isNotBlank)?.let { scope ->
-                    OwnerFolderNameResolver.identityFolderKey(ownerFolderSegments.orEmpty(), collectionId?.takeIf(String::isNotBlank) ?: scope)
+                ownerFolderKey = collectionName?.takeIf(String::isNotBlank)?.let {
+                    collectionId?.takeIf(String::isNotBlank)?.let { id ->
+                        OwnerFolderNameResolver.identityFolderKey(ownerFolderSegments.orEmpty(), id)
+                    }
                 },
-                primaryPhoneFromFile = ownerSuggestion.primaryPhoneFromFile && ownerSuggestion.ownerPhone != null
+                primaryPhoneFromFile = ownerSuggestion.primaryPhoneFromFile && ownerSuggestion.ownerPhone != null,
+                allowNameOnlyReuse = ownerFolderSegments.isNullOrEmpty()
             )
         } catch (error: Exception) {
             staged.delete()
@@ -1094,7 +1098,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         collectionId = collectionId,
                         ownerPhoneAliases = preview.ownerPhones,
                         ownerFolderKey = preview.ownerFolderKey,
-                        primaryPhoneFromFile = preview.primaryPhoneFromFile
+                        primaryPhoneFromFile = preview.primaryPhoneFromFile,
+                        allowNameOnlyReuse = preview.allowNameOnlyReuse
                     )
                 } else {
                     selectedArchiveId ?: throw IllegalStateException("الأرشيف المحدد غير موجود.")
