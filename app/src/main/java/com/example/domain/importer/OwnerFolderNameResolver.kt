@@ -31,6 +31,7 @@ object OwnerFolderNameResolver {
         "مجلد جديد", "new folder", "newfolder", "downloads", "download", "documents", "document",
         "backups", "backup", "exports", "export", "files", "storage", "internal storage",
         "external storage", "shared", "root", "dcim", "android", "media", "data",
+        "sms export", "sms backup", "sms dump", "messages export", "messages backup", "message dump", "exported sms",
         "import", "imports", "temp", "tmp"
     )
     private val monthNames = setOf(
@@ -91,8 +92,21 @@ object OwnerFolderNameResolver {
         return parseIdentity(fileName)
     }
 
-    fun resolve(pathSegments: List<String>, fileName: String): String =
-        resolveIdentity(pathSegments, fileName).ownerName ?: cleanFileName(fileName)
+    fun resolve(pathSegments: List<String>, fileName: String): String {
+        val folderOwner = pathSegments.asReversed()
+            .firstOrNull { it.isNotBlank() && !isGenericFolder(it) }
+            ?.let(::parseIdentity)
+            ?.ownerName
+            ?.takeIf(String::isNotBlank)
+        if (folderOwner != null) return folderOwner
+
+        // A filename is an owner identity only when it carries a verified phone number.
+        // Otherwise retain the clean filename as a source label (not a guessed person name).
+        val fileIdentity = parseIdentity(fileName)
+        return fileIdentity.ownerName
+            ?.takeIf { fileIdentity.normalizedPhoneNumbers.isNotEmpty() }
+            ?: cleanFileName(fileName)
+    }
 
     fun isGenericFolder(value: String): Boolean {
         val token = normalizeToken(value)
@@ -108,6 +122,9 @@ object OwnerFolderNameResolver {
         if (ascii.matches(Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"))) return true
         val prefix = ascii.replace(Regex("^(تفريغات|تفريغ|السنوات|سنوات|سنه|عام)"), "")
         if (prefix.matches(year) || prefix.matches(Regex("شهر(0?[1-9]|1[0-2])"))) return true
+        if (prefix in normalizedMonths ||
+            (prefix.startsWith("شهر") && prefix.removePrefix("شهر") in normalizedMonths)
+        ) return true
         return normalizedMonths.any { month ->
             ascii.startsWith(month) && ascii.removePrefix(month).matches(year)
         }

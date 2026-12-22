@@ -91,4 +91,31 @@ class OwnerFolderNameResolverTests {
             ).kind)
     }
 
+    @Test fun fallsBackToTheCleanSourceFilenameWhenNoOwnerFolderOrPhoneExists() {
+        assertEquals(
+            "contacts ١٣-يونيو-٢٠٢٢",
+            OwnerFolderNameResolver.resolve(
+                listOf("تفريغات ٢٠٢٠", "شهر ٦"),
+                "contacts_١٣-يونيو-٢٠٢٢.xlsx"
+            )
+        )
+    }
+
+    @Test fun parsesPhoneFromAutomaticSmsFilenameWithoutInventingAnOwnerName() {
+        val identity = OwnerFolderNameResolver.parseIdentity("SMS_771234567.xlsx")
+        assertEquals(null, identity.ownerName)
+        assertEquals(listOf("+967771234567"), identity.normalizedPhoneNumbers)
+    }
+
+    @Test fun arabicNamedMonthFoldersAreCollections() {
+        assertEquals(
+            FolderSelectionKind.COLLECTION,
+            OwnerFolderNameResolver.analyzeSelection("تفريغات مايو", listOf("يحيى محمد 771234567")).kind
+        )
+        assertEquals(
+            FolderSelectionKind.COLLECTION,
+            OwnerFolderNameResolver.analyzeSelection("تفريغات شهر مايو", listOf("يحيى محمد 771234567")).kind
+        )
+    }
+
 }
