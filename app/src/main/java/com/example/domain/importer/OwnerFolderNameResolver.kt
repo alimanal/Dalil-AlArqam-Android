@@ -48,6 +48,7 @@ object OwnerFolderNameResolver {
 
     fun parseIdentity(folderName: String): OwnerFolderIdentity {
         val source = folderName.substringAfterLast('/').substringAfterLast('\\').trim()
+            .replace(Regex("""\.(xlsx|xlsm|xls|csv|tsv)$""", RegexOption.IGNORE_CASE), "")
         val matches = phoneCandidate.findAll(source).toList()
         val rawPhones = matches.map { it.value.trim() }.distinct()
         val normalizedPhones = rawPhones.mapNotNull { raw ->
