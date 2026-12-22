@@ -1043,9 +1043,16 @@ jobs:
               gradle_status=1
             fi
 
+            # Preserve each attempt's logcat before a retry clears the device buffer.
+            cp "$RUNNER_TEMP/android15-startup-logcat.txt" \
+              "$RUNNER_TEMP/android15-startup-logcat-attempt-$attempt.txt" || true
+
+            # Retry only when Android's emulator/system process itself died before the
+            # instrumentation test could start. Do not retry an app assertion or app crash.
+            retryable_infrastructure_failure='Can't find service: (package|activity)|Failed to get current user ID|DELETE_FAILED_INTERNAL_ERROR|DeadObjectException|DeadSystemException|FATAL EXCEPTION IN SYSTEM PROCESS|Failure calling service (package|activity): Broken pipe'
             if (( attempt >= 2 )) ||
-               ! grep -Eq "Can't find service: (package|activity)|Failed to get current user ID|DELETE_FAILED_INTERNAL_ERROR" \
-                 "$RUNNER_TEMP/android15-startup-test.log" ||
+               ! grep -Eq "$retryable_infrastructure_failure" \
+                 "$RUNNER_TEMP/android15-startup-test.log" "$RUNNER_TEMP/android15-startup-logcat.txt" ||
                grep -Eq 'started: .*Android15StartupSmokeTest' \
                  "$RUNNER_TEMP/android15-startup-logcat.txt"; then
               echo "::error::Android 15 startup smoke test failed with exit code $gradle_status; no retryable emulator-service failure was confirmed or the single retry was exhausted."
