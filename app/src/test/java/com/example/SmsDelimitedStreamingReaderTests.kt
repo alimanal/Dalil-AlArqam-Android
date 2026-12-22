@@ -29,6 +29,27 @@ class SmsDelimitedStreamingReaderTests {
         }
     }
 
+    @Test fun detectsSemicolonDelimiterAfterBriefMessageTitleRow() = runBlocking {
+        val file = File.createTempFile("sms-title-export", ".csv")
+        try {
+            file.writeText(listOf(
+                "Brief Message Export",
+                "Sends;Receives;DateSend;DateReceive;Messages",
+                "771234567;712345678;2022-04-03 10:00;2022-04-03 10:01;مرحبا"
+            ).joinToString("\n"))
+            SmsStreamingReaderFactory.open(file, file.parentFile!!).use { reader ->
+                val sheet = reader.sheets().single()
+                val rows = reader.readSampleRows(sheet, 10)
+                assertEquals(listOf("Brief Message Export"), rows[0].cells)
+                assertEquals("Sends", rows[1].cells[0])
+                assertEquals("Messages", rows[1].cells[4])
+                assertEquals("مرحبا", rows[2].cells[4])
+            }
+        } finally {
+            file.delete()
+        }
+    }
+
     @Test fun extensionlessSniffRequiresSmsHeaderSignature() {
         val sms = "Sends,Receives,DateSend,DateReceive,Messages".toByteArray()
         val contacts = "SNo,Full Name,Mobile 1".toByteArray()
