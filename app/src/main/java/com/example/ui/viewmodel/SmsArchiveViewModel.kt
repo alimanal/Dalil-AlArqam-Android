@@ -1114,6 +1114,16 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         }
         val included = preview.sheets.filter { it.include }
         val ownerNormalized = PhoneNormalizer.normalize(preview.ownerPhone.orEmpty(), "YE")
+        if (included.any { it.requiresOwnerPhone } && preview.ownerPhone.isNullOrBlank()) {
+            _state.update {
+                it.copy(
+                    isImporting = false,
+                    importStage = null,
+                    errorMessage = "يلزم رقم صاحب الهاتف لهذا النمط لتحديد جهة الرسالة أو التاريخ. يمكنك تجاوز شرط التاريخ باختيار عمود تاريخ واحد يدوياً."
+                )
+            }
+            return
+        }
         val existingOwnerNormalized = if (collectionName == null) PhoneNormalizer.normalize(current.archiveOwnerPhone, "YE") else null
         val previewVerifiedPhones = preview.ownerPhones.mapNotNull { raw ->
             PhoneNormalizer.normalize(raw, "YE").takeIf { it.isValid }?.normalizedPhone
