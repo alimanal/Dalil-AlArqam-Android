@@ -60,10 +60,7 @@ object SmsImportPipeline {
     private val WEEKDAY_PREFIX_REGEX = Regex("""^\s*[\p{L}]+\s+""")
     private val AT_SEPARATOR_REGEX = Regex("""\s+at\s+""", RegexOption.IGNORE_CASE)
     private val EXPLICIT_UTC_OFFSET_REGEX = Regex("""\(UTC([+-])(\d{1,2})(?::?(\d{2}))?\)""", RegexOption.IGNORE_CASE)
-    private val DIRECTION_SEPARATOR_REGEX = Regex("""[\s_\-]+""")
-    private val EMBEDDED_PHONE_REGEX = """(?<![\p{L}\p{N}])\+?[0-9][0-9\s().,/-]*[0-9](?![\p{L}\p{N}])""")
-    private val EMBEDDED_LABEL_REGEX = EMBEDDED_LABEL_REGEX
-    private val EMBEDDED_PUNCTUATION_REGEX = EMBEDDED_PUNCTUATION_REGEX
+            .replace(EMBEDDED_PHONE_REGEX, " ")
     private val WHITESPACE_REGEX = WHITESPACE_REGEX
     private val FORMATTERS = ThreadLocal.withInitial { HashMap<String, SimpleDateFormat>() }
 
