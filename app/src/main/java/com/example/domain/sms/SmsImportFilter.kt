@@ -185,9 +185,12 @@ object SmsImportFilter {
         // [مُعدل] يستقبل نتيجة التطبيع المحسوبة في مسار الصف بدلاً من تحليل الطرفين مرتين.
         val senderPhone = validatedSenderPhone ?: PhoneNormalizer.normalize(message.sender, "YE")
         val receiverPhone = validatedReceiverPhone ?: PhoneNormalizer.normalize(message.receiver, "YE")
-        // Direct sender/receiver exports require two verified phone endpoints.
-        // Carrier aliases are handled above; a service ID is not a personal phone.
-        if (!senderPhone.isValid || !receiverPhone.isValid) {
+        // Direct exports may use a recognized service ID as the sender, but the receiver
+        // must still be a verified phone endpoint. Short arbitrary codes are not service IDs.
+        val senderIsServiceId = !senderPhone.isValid &&
+            receiverPhone.isValid &&
+            isServiceSenderId(message.sender)
+        if ((!senderPhone.isValid && !senderIsServiceId) || !receiverPhone.isValid) {
             return Result(
                 Decision.EXCLUDE,
                 Reason.NON_PERSONAL_ENDPOINT,
@@ -223,7 +226,6 @@ object SmsImportFilter {
 
         val strongSignals = promotionalSignals.count { it.containsMatchIn(body) }
         val hasWeakSignal = weakPromotionalSignals.any { it.containsMatchIn(body) }
-        val hasClearServiceNotice = clearServiceNoticePatterns.any { it.containsMatchIn(body) }
         if (settings.excludeAdvertisements && strongSignals >= 1) {
             return Result(Decision.EXCLUDE, Reason.CLEAR_ADVERTISEMENT, "محتوى ترويجي أو إشعار خدمة آلي واضح.")
         }
@@ -273,9 +275,10 @@ object SmsImportFilter {
     private fun isServiceSenderId(value: String): Boolean {
         val token = value.trim()
         if (token.isEmpty()) return false
-        if (token.any(Char::isLetter)) return true
+        val compact = normalizeToken(token).filter(Char::isLetterOrDigit)
+        if (compact.any(Char::isLetter)) return compact.length in 4..32
         val digits = ArabicNormalizer.normalizeDigitsToAscii(token).filter(Char::isDigit)
-        return digits.length in 3..6
+        return digits.length in 4..6
     }
 
     private fun isKnownCarrierSender(sender: String): Boolean =
