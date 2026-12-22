@@ -288,6 +288,19 @@ class SmsRealWorldTemplatesTests {
     }
 
     @Test
+    fun rejectsCompactMobileHeadersInContactsWithCreatedDate() {
+        val result = SheetContentClassifier.classifySmsSheet(
+            listOf(
+                listOf("SNo", "FullName", "Mobile1", "Mobile2", "Created Date"),
+                listOf("1", "أحمد", "771234567", "712345678", "2020-01-01")
+            ),
+            "contacts.xlsx"
+        )
+
+        assertEquals(SheetContentType.CONTACTS, result.type)
+    }
+
+    @Test
     fun ignoresZipFilesWithoutAttemptingToTreatThemAsSmsWorkbooks() {
         assertTrue(SheetContentClassifier.isExcludedSmsArchiveFileName("sms-export.zip"))
         assertFalse(SmsStreamingReaderFactory.isSupportedExtension("sms-export.zip"))
