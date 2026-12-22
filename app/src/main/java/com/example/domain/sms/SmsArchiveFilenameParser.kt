@@ -12,6 +12,23 @@ data class SmsArchiveOwnerSuggestion(
 )
 
 object SmsArchiveFilenameParser {
+    /**
+     * Filenames are only an early exclusion hint; workbook contents are still classified
+     * independently. Call-history exports are never SMS sources and should not be staged.
+     */
+    fun isExcludedNonSmsFileName(fileName: String): Boolean {
+        val leaf = fileName.substringAfterLast('/').substringAfterLast('\\')
+        val stem = leaf.substringBeforeLast('.', leaf)
+        val token = stem.lowercase().filter(Char::isLetterOrDigit)
+        return token.startsWith("callhisto") ||
+            token.startsWith("callhistory") ||
+            token.startsWith("calllog") ||
+            token.startsWith("callrecord") ||
+            token.startsWith("سجلالمكالمات") ||
+            token.startsWith("سجلمكالمات") ||
+            token.startsWith("تاريخالمكالمات")
+    }
+
     private val phoneCandidate = Regex(
         "(?<![\\p{L}\\p{N}])(?:\\+|00)?[0-9٠-٩۰-۹](?:[0-9٠-٩۰-۹\\s().-]{4,}[0-9٠-٩۰-۹])?(?![\\p{L}\\p{N}])"
     )

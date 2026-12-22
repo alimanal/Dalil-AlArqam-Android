@@ -121,4 +121,20 @@ class SmsArchiveFilenameParserTests {
         assertTrue(result.ownerPhones.contains("+967771234567"))
     }
 
+    @Test
+    fun excludesCallHistoryWorkbookNamesBeforeSmsStaging() {
+        listOf(
+            "Call Histo.xlsx",
+            "Call History.xlsx",
+            "CallLog_2020.xls",
+            "Call Records.csv",
+            "سجل المكالمات.xlsx",
+            "تاريخ المكالمات.csv"
+        ).forEach { name ->
+            assertTrue("$name must be excluded from SMS folder import", SmsArchiveFilenameParser.isExcludedNonSmsFileName(name))
+        }
+        listOf("SMS_Backup.xlsx", "Messages_Export.xlsx", "أرشيف أحمد.xlsx").forEach { name ->
+            assertTrue("$name must remain eligible for content inspection", !SmsArchiveFilenameParser.isExcludedNonSmsFileName(name))
+        }
+    }
 }

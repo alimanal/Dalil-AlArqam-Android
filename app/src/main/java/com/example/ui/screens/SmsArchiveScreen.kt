@@ -214,11 +214,15 @@ fun SmsArchiveScreen(
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(state.importStage ?: if (state.isInspectingFile) "جارٍ تحليل ملف Excel…" else "جارٍ استيراد الرسائل…")
-                            if (state.isImporting && state.importProgressTotal > 0L) {
+                            if ((state.isImporting || state.isInspectingFile) && state.importProgressTotal > 0L) {
                                 val progress = (state.importProgressDone.toFloat() / state.importProgressTotal.toFloat()).coerceIn(0f, 1f)
                                 LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
                                 Text(
-                                    "تمت معالجة ${state.importProgressDone} من ${state.importProgressTotal} صفاً (${(progress * 100).toInt()}٪)",
+                                    if (state.isInspectingFile) {
+                                        "تم فحص ${state.importProgressDone} من ${state.importProgressTotal} ملفاً (${(progress * 100).toInt()}٪)"
+                                    } else {
+                                        "تمت معالجة ${state.importProgressDone} من ${state.importProgressTotal} صفاً (${(progress * 100).toInt()}٪)"
+                                    },
                                     style = MaterialTheme.typography.bodySmall
                                 )
                             } else {
@@ -925,7 +929,6 @@ private fun ImportPreviewCard(
             }
         }.values.map { group -> group.first() to group.size }
     }
-    val requiresOwnerPhone = preview.sheets.any { it.include && it.requiresOwnerPhone }
     val requiresOwnerPhoneForTimestamp = preview.sheets.any {
         it.include && it.requiresOwnerPhoneForTimestampSelection &&
             it.receivedTimestampColumn != null && it.sentTimestampColumn != null
@@ -939,7 +942,7 @@ private fun ImportPreviewCard(
             Text(if (preview.collectionName != null) "مراجعة ملف ضمن مسار جماعي" else "مراجعة ملف الاستيراد", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Text(preview.fileName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             preview.collectionName?.let { collection ->
-                Text("المسار: $collection • سيُنشأ أو يُستخدم أرشيف مستقل لهذا الرقم.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                Text("المسار: $collection • سيُنشأ أو يُستخدم أرشيف مستقل لصاحب التفريغ.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
             }
             if (queuedFileCount > 1) {
                 Text(
@@ -958,11 +961,7 @@ private fun ImportPreviewCard(
                 supportingText = {
                     Text(
                         if (preview.requiresOwnerName) {
-                            if (requiresOwnerPhone) {
-                                "لم يُستنتج اسم من الملف أو المجلد. أدخل الاسم ورقم الهاتف المطلوب لهذا النمط قبل الاستيراد."
-                            } else {
-                                "لم يُستنتج اسم من الملف أو المجلد. أدخل الاسم قبل الاستيراد؛ رقم الهاتف اختياري ما لم يتطلب تعيين الرسائل ذلك."
-                            }
+                            "لم يُستنتج اسم من الملف أو المجلد. أدخل الاسم قبل الاستيراد؛ رقم الهاتف اختياري ولن يُنشأ رقم افتراضي."
                         } else {
                             "يُقرأ الاسم من اسم الملف أو المجلد إن وُجد، ويمكنك تصحيحه لهذا الملف فقط."
                         }
@@ -973,7 +972,7 @@ private fun ImportPreviewCard(
             )
             if (requiresOwnerPhoneForTimestamp && preview.ownerPhone.isNullOrBlank()) {
                 Text(
-                    "يحتوي الملف على تاريخ إرسال وتاريخ استلام. أدخل رقم صاحب الهاتف لتحديد التاريخ الصحيح، أو غيّر تعيين عمود التاريخ يدوياً لاستخدام عمود واحد وتجاوز الحاجة إلى الرقم.",
+                    "يحتوي الملف على تاريخ إرسال وتاريخ استلام. عند غياب رقم صاحب الهاتف سيُستخدم تاريخ الاستلام وتُوسم الرسائل للمراجعة بدلاً من رفض الأرشفة."
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -995,14 +994,10 @@ private fun ImportPreviewCard(
                 onValueChange = { onOwnerIdentityChange(preview.ownerName.orEmpty(), it) },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                label = { Text(if (requiresOwnerPhone) "رقم صاحب الهاتف (مطلوب لهذا النمط)" else "رقم صاحب الهاتف (اختياري)") },
+                label = { Text("رقم صاحب الهاتف (اختياري)") },
                 supportingText = {
                     Text(
-                        if (requiresOwnerPhone) {
-                            "يحتاج تعيين المرسل/المستلم أو التاريخ إلى رقم صاحب الهاتف. عند الحاجة إلى التاريخ فقط، يمكنك اختيار عمود تاريخ واحد يدوياً لتجاوز هذا الشرط."
-                        } else {
-                            "يُستخرج من اسم الملف إن وُجد. عند غيابه يمكن الربط بالاسم فقط؛ لن ينشئ التطبيق رقماً افتراضياً."
-                        }
+                        "يُستخرج من اسم الملف أو المجلد إن وُجد. عند غيابه يمكن إنشاء الأرشيف بالاسم فقط؛ لن ينشئ التطبيق رقماً افتراضياً."
                     )
                 }
             ,
@@ -1121,7 +1116,6 @@ private fun ImportPreviewCard(
                 onClick = onStartImport,
                 enabled = enabled &&
                     (!preview.requiresOwnerName || !preview.ownerName.isNullOrBlank()) &&
-                    (!requiresOwnerPhone || !preview.ownerPhone.isNullOrBlank()) &&
                     preview.sheets.any { it.include && it.isComplete },
                 modifier = Modifier.fillMaxWidth()
             ) {

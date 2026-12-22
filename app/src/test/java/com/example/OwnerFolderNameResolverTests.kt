@@ -231,4 +231,22 @@ class OwnerFolderNameResolverTests {
         assertEquals(listOf("+967771234567"), result.normalizedPhoneNumbers)
     }
 
+    @Test fun resolvesSingleTokenLatinOwnerFolderWithoutPhone() {
+        val identity = OwnerFolderNameResolver.resolveIdentity(
+            listOf("Downloads", "Ahmed", "2026"),
+            "SMS_Backup.xlsx"
+        )
+        assertEquals("Ahmed", identity.ownerName)
+        assertTrue(identity.normalizedPhoneNumbers.isEmpty())
+        assertEquals(
+            "Ahmed",
+            OwnerFolderNameResolver.resolve(listOf("Downloads", "Ahmed", "2026"), "SMS_Backup.xlsx")
+        )
+    }
+
+    @Test fun technicalIntermediateFolderNamesAreNotMistakenForOwners() {
+        listOf("misc", "other", "unknown", "owner", "user").forEach { folder ->
+            assertTrue(OwnerFolderNameResolver.isGenericFolder(folder))
+        }
+    }
 }

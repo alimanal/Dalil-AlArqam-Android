@@ -435,10 +435,13 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             _state.update { it.copy(errorMessage = "إنشاء الأرشيف متاح للمالك فقط.") }
             return
         }
+        _state.update { it.copy(isInspectingFile = true, importProgressDone = 0, importProgressTotal = 0, importStage = "جاري فحص المجلد ومجلداته الفرعية…", errorMessage = null, infoMessage = null) }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                val files = findSmsFilesInTree(uri)
+                val files = findSmsFilesInTree(uri) { stage ->
+                    _state.update { state -> state.copy(importStage = stage) }
+                }
                 if (files.isEmpty()) {
                     return@runCatching SmsPendingFolderImport(
                         rootUri = uri, files = emptyList(), ownerName = null, ownerPhone = null,
@@ -480,10 +483,11 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 when {
                     pending.files.isEmpty() -> {
                         pendingFolderImport = null
-                        _state.update { it.copy(infoMessage = "لم يُعثر على ملفات SMS مدعومة. تم تجاهل الصور والملفات غير المدعومة.") }
+                        _state.update { it.copy(isInspectingFile = false, importStage = null, importProgressDone = 0, importProgressTotal = 0, infoMessage = "لم يُعثر على ملفات SMS مدعومة. تم تجاهل الصور والملفات غير المدعومة.") }
                     }
                     pending.isCollection -> {
                         _state.update { it.copy(
+                            isInspectingFile = false, importStage = null, importProgressDone = 0, importProgressTotal = 0,
                             selectedArchiveId = null, selectedArchiveName = null,
                             selectedCollectionName = pending.collectionName, selectedCollectionId = pending.collectionId,
                             pendingCollectionFolderName = pending.collectionName, pendingCollectionFolderId = pending.collectionId,
@@ -492,6 +496,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     }
                     pending.existingArchiveName != null -> {
                         _state.update { it.copy(
+                            isInspectingFile = false, importStage = null, importProgressDone = 0, importProgressTotal = 0,
                             selectedArchiveId = null, selectedArchiveName = null,
                             pendingMatchingArchiveId = pending.existingArchiveId, pendingMatchingArchiveName = pending.existingArchiveName,
                             infoMessage = "عُثر على أرشيف سابق لهذا الهاتف. اختر إلحاق هذه التفريغات به أو إنشاء أرشيف مستقل."
@@ -501,7 +506,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 }
             }.onFailure { error ->
                 pendingFolderImport = null
-                _state.update { it.copy(errorMessage = error.message ?: "تعذر تحليل مجلد تفريغات SMS.") }
+                _state.update { it.copy(isInspectingFile = false, importStage = null, importProgressDone = 0, importProgressTotal = 0, errorMessage = error.message ?: "تعذر تحليل مجلد تفريغات SMS.") }
             }
         }
     }
@@ -513,7 +518,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         }
         repository.mergeArchiveOwnerPhoneAliases(archiveId, pending.ownerPhones)
         pendingFolderImport = null
-        _state.update { it.copy(pendingMatchingArchiveId = null, pendingMatchingArchiveName = null) }
+        _state.update { it.copy(pendingMatchingArchiveId = null, pendingMatchingArchiveName = null, isInspectingFile = false, importStage = null, importProgressDone = 0, importProgressTotal = 0) }
         selectArchive(archiveId)
         inspectImportsInternal(
             uris = pending.files.map { it.uri },
@@ -569,7 +574,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
 
     private fun openPendingCollectionFolder(pending: SmsPendingFolderImport, collectionName: String, collectionId: String) {
         pendingFolderImport = null
-        _state.update { it.copy(pendingCollectionFolderName = null, pendingCollectionFolderId = null) }
+        _state.update { it.copy(pendingCollectionFolderName = null, pendingCollectionFolderId = null, isInspectingFile = false, importStage = null, importProgressDone = 0, importProgressTotal = 0) }
         inspectImportsInternal(
             uris = pending.files.map { it.uri }, archiveIdOverride = null, collectionName = collectionName,
             collectionId = collectionId,
@@ -589,22 +594,28 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             _state.update { it.copy(errorMessage = "اختر أرشيفاً أولاً لإضافة محتويات المجلد إليه.") }
             return
         }
+        _state.update { it.copy(isInspectingFile = true, importProgressDone = 0, importProgressTotal = 0, importStage = "جاري فحص المجلد ومجلداته الفرعية…", errorMessage = null, infoMessage = null) }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 app.contentResolver.takePersistableUriPermission(
                     uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
-                findSmsFilesInTree(uri)
+                findSmsFilesInTree(uri) { stage ->
+                    _state.update { state -> state.copy(importStage = stage) }
+                }
             }.onSuccess { files ->
-                if (files.isEmpty()) _state.update { it.copy(errorMessage = "لم يُعثر على ملفات SMS مدعومة في المجلد المحدد.") }
-                else inspectImportsInternal(
+                if (files.isEmpty()) _state.update { it.copy(isInspectingFile = false, importStage = null, errorMessage = "لم يُعثر على ملفات SMS مدعومة في المجلد المحدد.") }
+                else {
+                    _state.update { it.copy(isInspectingFile = false, importStage = null, importProgressDone = 0, importProgressTotal = 0) }
+                    inspectImportsInternal(
                     uris = files.map { it.uri },
                     archiveIdOverride = archiveId,
                     collectionName = null,
                     folderSegmentsByUri = files.associate { it.uri.toString() to it.folderSegments }
-                )
+                    )
+                }
             }.onFailure { error ->
-                _state.update { it.copy(errorMessage = error.message ?: "تعذر قراءة محتويات المجلد.") }
+                _state.update { it.copy(isInspectingFile = false, importStage = null, errorMessage = error.message ?: "تعذر قراءة محتويات المجلد.") }
             }
         }
     }
@@ -621,16 +632,20 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             _state.update { it.copy(errorMessage = "انتظر اكتمال المهمة الحالية قبل إضافة مجلد آخر.") }
             return
         }
+        _state.update { it.copy(isInspectingFile = true, importProgressDone = 0, importProgressTotal = 0, importStage = "جاري فحص المجلد ومجلداته الفرعية…", errorMessage = null, infoMessage = null) }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 app.contentResolver.takePersistableUriPermission(
                     uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
-                findSmsFilesInTree(uri)
+                findSmsFilesInTree(uri) { stage ->
+                    _state.update { state -> state.copy(importStage = stage) }
+                }
             }.onSuccess { files ->
                 if (files.isEmpty()) {
-                    _state.update { it.copy(errorMessage = "لم يُعثر على ملفات SMS مدعومة في المجلد المحدد.") }
+                    _state.update { it.copy(isInspectingFile = false, importStage = null, errorMessage = "لم يُعثر على ملفات SMS مدعومة في المجلد المحدد.") }
                 } else {
+                    _state.update { it.copy(isInspectingFile = false, importStage = null, importProgressDone = 0, importProgressTotal = 0) }
                     inspectImportsInternal(
                         uris = files.map { it.uri },
                         archiveIdOverride = null,
@@ -640,12 +655,15 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     )
                 }
             }.onFailure { error ->
-                _state.update { it.copy(errorMessage = error.message ?: "تعذر قراءة محتويات المجلد.") }
+                _state.update { it.copy(isInspectingFile = false, importStage = null, errorMessage = error.message ?: "تعذر قراءة محتويات المجلد.") }
             }
         }
     }
 
-    private fun findSmsFilesInTree(treeUri: Uri): List<SmsFolderImportFile> {
+    private fun findSmsFilesInTree(
+        treeUri: Uri,
+        onProgress: (String) -> Unit = {}
+    ): List<SmsFolderImportFile> {
         val result = ArrayList<SmsFolderImportFile>()
         val rootDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
         val rootName = queryDocumentName(treeUri, rootDocumentId)
@@ -657,6 +675,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         while (pending.isNotEmpty() && visited.size < MAX_SMS_FOLDER_SCAN_DIRECTORIES) {
             val (parentId, parentSegments) = pending.removeFirst()
             if (!visited.add(parentId)) continue
+            if (visited.size == 1 || visited.size % 4 == 0) {
+                onProgress("فحص المجلدات: ${visited.size} مجلد — اكتُشف ${result.size} ملف مرشح…")
+            }
             val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId)
             val cursor = app.contentResolver.query(
                 childrenUri,
@@ -684,13 +705,19 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         } else {
                             directoryLimitReached = true
                         }
+                    } else if (SmsArchiveFilenameParser.isExcludedNonSmsFileName(name)) {
+                        // [مُضاف] استبعاد ملفات سجل المكالمات من المصدر قبل نسخها أو تحليلها.
+                        continue
                     } else if (SmsStreamingReaderFactory.isSupportedExtension(name)) {
                         if (SmsStreamingReaderFactory.shouldSkipLegacyXls(name, ByteArray(0), sizeBytes)) continue
                         if (result.size >= MAX_SMS_FOLDER_SCAN_FILES) {
                             throw IllegalStateException("تجاوز المجلد حد 20,000 ملف؛ اختر مجلداً فرعياً أصغر حتى لا تُستورد بيانات ناقصة.")
                         }
                         result += SmsFolderImportFile(DocumentsContract.buildDocumentUriUsingTree(treeUri, id), parentSegments)
-                    } else if (name.substringAfterLast('.', "").isBlank() && name.isNotBlank()) {
+                        onProgress("فحص المجلدات: ${visited.size} — اكتُشف ${result.size} ملف مرشح…")
+                    } else if (name.substringAfterLast('.', "").isBlank() && name.isNotBlank() &&
+                        !SmsArchiveFilenameParser.isExcludedNonSmsFileName(name)
+                    ) {
                         val fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
                         val prefix = app.contentResolver.openInputStream(fileUri)?.use { input ->
                             val bytes = ByteArray(SmsStreamingReaderFactory.MAX_SIGNATURE_SNIFF_BYTES)
@@ -709,6 +736,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                                 throw IllegalStateException("تجاوز المجلد حد 20,000 ملف؛ اختر مجلداً فرعياً أصغر حتى لا تُستورد بيانات ناقصة.")
                             }
                             result += SmsFolderImportFile(fileUri, parentSegments)
+                            onProgress("فحص المجلدات: ${visited.size} — اكتُشف ${result.size} ملف مرشح…")
                         }
                     }
                 }
@@ -802,8 +830,27 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 )
             }
             try {
+                val distinctUris = uris.distinct()
                 withContext(Dispatchers.IO) {
-                    for (uri in uris.distinct()) stageAndInspect(uri, archiveId, collectionName, folderSegmentsByUri[uri.toString()], collectionId)?.let(stagedPreviews::add)
+                    for ((index, uri) in distinctUris.withIndex()) {
+                        val displayName = queryDisplayName(uri) ?: "ملف ${index + 1}"
+                        _state.update { state ->
+                            state.copy(
+                                importProgressDone = index.toLong(),
+                                importProgressTotal = distinctUris.size.toLong(),
+                                importStage = "تحليل الملف ${index + 1} من ${distinctUris.size}: $displayName"
+                            )
+                        }
+                        stageAndInspect(uri, archiveId, collectionName, folderSegmentsByUri[uri.toString()], collectionId)
+                            ?.let(stagedPreviews::add)
+                        _state.update { state ->
+                            state.copy(
+                                importProgressDone = (index + 1).toLong(),
+                                importProgressTotal = distinctUris.size.toLong(),
+                                importStage = "اكتمل فحص ${index + 1} من ${distinctUris.size}: $displayName"
+                            )
+                        }
+                    }
                 }
                 _state.update {
                     it.copy(
@@ -843,7 +890,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         // Filename labels are not proof of content type. Only the inspected worksheet structure
         // decides whether a file is an SMS export; a workbook named "contacts.xlsx" may still
         // contain a confirmed SMS sheet.
-        if (name.endsWith(".zip", ignoreCase = true) ||
+        if (SmsArchiveFilenameParser.isExcludedNonSmsFileName(name) ||
+            name.endsWith(".zip", ignoreCase = true) ||
             (extension.isNotBlank() && !SmsStreamingReaderFactory.isSupportedExtension(name))
         ) return null
         runCatching {
@@ -1125,16 +1173,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         val ownerNormalized = PhoneNormalizer.normalize(preview.ownerPhone.orEmpty(), "YE")
         val importingIntoSelectedArchive = selectedArchiveId != null &&
             !preview.resolveOwnerArchiveIndependently && collectionName == null
-        if (included.any { it.requiresOwnerPhone } && preview.ownerPhone.isNullOrBlank()) {
-            _state.update {
-                it.copy(
-                    isImporting = false,
-                    importStage = null,
-                    errorMessage = "يلزم رقم صاحب الهاتف لهذا النمط لتحديد جهة الرسالة أو التاريخ. يمكنك تجاوز شرط التاريخ باختيار عمود تاريخ واحد يدوياً."
-                )
-            }
-            return
-        }
+        // [معدل] رقم صاحب الهاتف اختياري للأرشفة بالاسم؛ تدعم طبقة التحويل طرفاً مجهول الرقم
+        // وتوسم اختيار التاريخ الافتراضي للمراجعة بدلاً من رفض الأرشيف كله.
         val existingOwnerNormalized = if (importingIntoSelectedArchive) PhoneNormalizer.normalize(current.archiveOwnerPhone, "YE") else null
         val previewVerifiedPhones = preview.ownerPhones.mapNotNull { raw ->
             PhoneNormalizer.normalize(raw, "YE").takeIf { it.isValid }?.normalizedPhone
@@ -1306,16 +1346,15 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         val live = workManager.getWorkInfoByIdLiveData(id)
         val observer = Observer<WorkInfo?> { info ->
             if (info == null) return@Observer
-            val imported = info.progress.getLong(SmsArchiveImportWorker.KEY_IMPORTED_ROWS, 0L)
-            val total = info.progress.getLong(SmsArchiveImportWorker.KEY_TOTAL_ROWS, 0L)
+            val processed = info.progress.getLong(SmsArchiveImportWorker.KEY_TOTAL_ROWS, 0L)
             val stage = info.progress.getString(SmsArchiveImportWorker.KEY_STAGE)
             if (!info.state.isFinished) {
                 _state.update {
                     it.copy(
                         isImporting = true,
-                        importProgressDone = imported,
-                        importProgressTotal = total,
-                        importStage = stage ?: it.importStage
+                        importProgressDone = processed,
+                        importProgressTotal = 0L,
+                        importStage = stage ?: if (processed > 0L) "تمت معالجة $processed صفاً…" else it.importStage
                     )
                 }
             }

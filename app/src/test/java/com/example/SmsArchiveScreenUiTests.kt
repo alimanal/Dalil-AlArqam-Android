@@ -297,6 +297,32 @@ class SmsArchiveScreenUiTests {
     }
 
     @Test
+    fun folderInspectionProgressShowsFileCountAndCurrentStage() {
+        composeRule.setContent {
+            DaleelTheme {
+                SmsArchiveScreen(
+                    state = SmsArchiveUiState(
+                        isInspectingFile = true,
+                        importProgressDone = 2L,
+                        importProgressTotal = 5L,
+                        importStage = "تحليل الملف 3 من 5: Messages.xlsx"
+                    ),
+                    isOwner = true,
+                    onPickArchiveFolder = {}, onDeleteArchive = {}, onRenameArchive = { _, _ -> },
+                    onSelectArchive = {}, onPickExcel = {}, onPickExcelFolder = {}, onStartImport = {},
+                    onUpdateColumn = { _, _, _ -> }, onOwnerIdentityChange = { _, _ -> },
+                    onIncludeSheet = { _, _ -> }, onExcludeCarriersChange = {}, onExcludeAdvertisementsChange = {},
+                    onExcludeMissedCallNotificationsChange = {},
+                    onAllowedSendersChange = {}, onAllowedPhrasesChange = {}, onSearchPhone = {},
+                    onOpenConversation = {}, onLoadMoreMessages = {}, onCloseConversation = {}, onBackToArchives = {}
+                )
+            }
+        }
+        composeRule.onNodeWithText("تحليل الملف 3 من 5: Messages.xlsx").assertIsDisplayed()
+        composeRule.onNodeWithText("تم فحص 2 من 5 ملفاً (40٪)").assertIsDisplayed()
+    }
+
+    @Test
     fun backgroundImportProgressIsVisibleAndUsesProcessedRowCount() {
         composeRule.setContent {
             DaleelTheme {
@@ -608,7 +634,9 @@ class SmsArchiveScreenUiTests {
                     receiverColumn = 1,
                     bodyColumn = 2,
                     dateColumn = 3,
-                    timeColumn = null
+                    timeColumn = null,
+                    requiresOwnerPhone = true,
+                    requiresOwnerPhoneForDirection = true
                 )
             ),
             requiresOwnerName = true
@@ -644,8 +672,9 @@ class SmsArchiveScreenUiTests {
 
         composeRule.onNodeWithTag("sms_archive_owner_name").assertIsDisplayed()
         composeRule.onNodeWithText("اسم صاحب التفريغ (مطلوب)").assertIsDisplayed()
+        composeRule.onNodeWithText("رقم صاحب الهاتف (اختياري)").assertIsDisplayed()
         composeRule.onNodeWithText(
-            "لم يُستنتج اسم من الملف أو المجلد. أدخل الاسم قبل الاستيراد؛ رقم الهاتف اختياري ما لم يتطلب تعيين الرسائل ذلك."
+            "لم يُستنتج اسم من الملف أو المجلد. أدخل الاسم قبل الاستيراد؛ رقم الهاتف اختياري ولن يُنشأ رقم افتراضي."
         ).assertIsDisplayed()
     }
 
