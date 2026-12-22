@@ -943,11 +943,34 @@ private fun ImportPreviewCard(
                     color = MaterialTheme.colorScheme.primary
                 )
             }
-            OutlinedTextField(shape = DaleelShapes.large, value = preview.ownerName.orEmpty(), onValueChange = { onOwnerIdentityChange(it, preview.ownerPhone.orEmpty()) }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("اسم صاحب الهاتف (اختياري)") },
-                supportingText = { Text("يُقرأ الاسم من اسم الملف إن وُجد، ويمكنك تصحيحه لهذا الملف فقط.") },
+            OutlinedTextField(
+                shape = DaleelShapes.large,
+                value = preview.ownerName.orEmpty(),
+                onValueChange = { onOwnerIdentityChange(it, preview.ownerPhone.orEmpty()) },
+                modifier = Modifier.fillMaxWidth().testTag("sms_archive_owner_name"),
+                singleLine = true,
+                label = { Text(if (preview.requiresOwnerName) "اسم صاحب التفريغ (مطلوب)" else "اسم صاحب التفريغ (اختياري)") },
+                supportingText = {
+                    Text(
+                        if (preview.requiresOwnerName) {
+                            "لم يُستنتج اسم من الملف أو المجلد. أدخل الاسم قبل الاستيراد؛ رقم الهاتف اختياري."
+                        } else {
+                            "يُقرأ الاسم من اسم الملف أو المجلد إن وُجد، ويمكنك تصحيحه لهذا الملف فقط."
+                        }
+                    )
+                },
                 keyboardActions = rememberKeyboardDismissActions(),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
-)
+            )
+            if (preview.sheets.any { it.receivedTimestampColumn != null && it.sentTimestampColumn != null } &&
+                preview.ownerPhone.isNullOrBlank()
+            ) {
+                Text(
+                    "يحتوي الملف على تاريخ إرسال وتاريخ استلام. أدخل رقم صاحب الهاتف لتحديد التاريخ الصحيح، أو غيّر تعيين عمود التاريخ يدوياً لاستخدام عمود واحد وتجاوز الحاجة إلى الرقم.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
             OutlinedTextField(
                 shape = DaleelShapes.large,
                 value = preview.ownerPhoneAliasesText,
@@ -1079,7 +1102,13 @@ private fun ImportPreviewCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Button(onClick = onStartImport, enabled = enabled && preview.sheets.any { it.include && it.isComplete }, modifier = Modifier.fillMaxWidth()) {
+            Button(
+                onClick = onStartImport,
+                enabled = enabled &&
+                    (!preview.requiresOwnerName || !preview.ownerName.isNullOrBlank()) &&
+                    preview.sheets.any { it.include && it.isComplete },
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Text(if (preview.collectionName != null) "أرشفة هذا الملف ومتابعة الدفعة" else "بدء الاستيراد في الخلفية")
             }
         }
