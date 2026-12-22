@@ -6,6 +6,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.RawQuery
 import androidx.sqlite.db.SupportSQLiteQuery
+import androidx.sqlite.db.SimpleSQLiteQuery
 import com.example.data.db.entity.SmsArchiveEntity
 import com.example.data.db.entity.SmsArchiveFileEntity
 import com.example.data.db.entity.SmsMessageEntity
@@ -75,6 +76,14 @@ data class SmsPhoneReferenceCandidate(
     val peerNameRaw: String,
     val ownerName: String?,
     val ownerPhone: String?
+)
+
+/** Canonical message identity used to avoid importing the same SMS from multiple exports. */
+data class SmsMessageDuplicateKey(
+    val senderNormalized: String,
+    val receiverNormalized: String,
+    val timestampMs: Long,
+    val body: String
 )
 
 @Dao
@@ -180,7 +189,10 @@ interface SmsArchiveDao {
         status: String
     )
 
-    /** No DISTINCT/REPLACE: repeated source rows are deliberately retained as separate messages. */
+    @RawQuery(observedEntities = [SmsMessageEntity::class])
+    suspend fun findExistingMessageDuplicateKeys(query: SupportSQLiteQuery): List<SmsMessageDuplicateKey>
+
+    /** Source-row uniqueness remains a second safety net; cross-source duplicate detection is explicit. */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertMessages(messages: List<SmsMessageEntity>): List<Long>
 
@@ -398,4 +410,55 @@ interface SmsArchiveDao {
 
     @Query("SELECT COUNT(*) FROM sms_messages WHERE archiveId = :archiveId")
     suspend fun countArchiveMessages(archiveId: Long): Long
+}
+
+/**
+ * Deduplicates exact SMS content within one archive across different source files.
+ * The uniqueness key is directional endpoints + timestamp + message body; source row/file
+ * metadata is intentionally excluded so a repeated export cannot duplicate an existing SMS.
+ */
+suspend fun SmsArchiveDao.insertMessagesDeduplicated(
+    messages: List<SmsMessageEntity>
+): List<Long> {
+    if (messages.isEmpty()) return emptyList()
+    val archiveId = messages.first().archiveId
+    require(messages.all { it.archiveId == archiveId }) {
+        "لا يجوز خلط رسائل أرشيفات مختلفة."
+    }
+
+    val candidates = LinkedHashMap<SmsMessageDuplicateKey, SmsMessageEntity>()
+    messages.forEach { message ->
+        val key = SmsMessageDuplicateKey(
+            senderNormalized = message.senderNormalized.ifBlank { message.senderRaw.trim() },
+            receiverNormalized = message.receiverNormalized.ifBlank { message.receiverRaw.trim() },
+            timestampMs = message.timestampMs,
+            body = message.body
+        )
+        candidates.putIfAbsent(key, message)
+    }
+    if (candidates.isEmpty()) return emptyList()
+
+    val args = ArrayList<Any>(1 + candidates.size * 4)
+    args += archiveId
+    val predicates = candidates.keys.joinToString(" OR ") {
+        args += it.senderNormalized
+        args += it.receiverNormalized
+        args += it.timestampMs
+        args += it.body
+        "(senderNormalized = ? AND receiverNormalized = ? AND timestampMs = ? AND body = ?)"
+    }
+    val query = SimpleSQLiteQuery(
+        """
+        SELECT senderNormalized, receiverNormalized, timestampMs, body
+        FROM sms_messages
+        WHERE archiveId = ? AND ($predicates)
+        """.trimIndent(),
+        args.toTypedArray()
+    )
+    val existing = findExistingMessageDuplicateKeys(query).toHashSet()
+    val newMessages = candidates
+        .filterKeys { it !in existing }
+        .values
+        .toList()
+    return if (newMessages.isEmpty()) emptyList() else insertMessages(newMessages)
 }
