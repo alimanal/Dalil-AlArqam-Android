@@ -64,7 +64,6 @@ object SmsImportPipeline {
         filterSettings: SmsImportFilter.Settings = SmsImportFilter.Settings()
     ): SmsRowImportResult {
         fun cell(index: Int): String = row.cells.getOrNull(index).orEmpty()
-            .replace("_x000d_", " ", ignoreCase = true)
             .replace("\u0000", "")
             .trim()
 
@@ -154,6 +153,18 @@ object SmsImportPipeline {
                 val senderMissing = senderCell.isBlank() || isOwnerMarker(senderCell)
                 val receiverMissing = receiverCell.isBlank() || isOwnerMarker(receiverCell)
                 when {
+                    // [مُضاف] An explicit Cellebrite owner marker is authoritative even when
+                    // the export has no separate direction column.
+                    isOwnerMarker(senderCell) && !receiverMissing -> {
+                        resolvedSender = ownerLabel
+                        unknownOwnerIsSender = true
+                        peerIsSenderForUnknownOwner = false
+                    }
+                    isOwnerMarker(receiverCell) && !senderMissing -> {
+                        resolvedReceiver = ownerLabel
+                        unknownOwnerIsReceiver = true
+                        peerIsSenderForUnknownOwner = true
+                    }
                     senderMissing && !receiverMissing && direction == "OUT" -> {
                         resolvedSender = ownerLabel
                         unknownOwnerIsSender = true
@@ -361,6 +372,7 @@ object SmsImportPipeline {
     private fun extractEmbeddedName(value: String): String {
         if (value.isBlank()) return ""
         val withoutPhone = ArabicNormalizer.normalizeDigitsToAscii(value)
+            .replace("_x000d_", " ", ignoreCase = true)
             .replace(
                 Regex("""(?<![\p{L}\p{N}])\+?[0-9][0-9\s().,/-]*[0-9](?![\p{L}\p{N}])"""),
                 " "
