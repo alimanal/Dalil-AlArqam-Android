@@ -412,8 +412,8 @@ class SmsArchiveScreenUiTests {
                     onLoadMoreMessages = {},
                     onCloseConversation = {},
                     onBackToArchives = { state.value = state.value.copy(selectedCollectionName = null) },
-                    onPickCollectionFiles = { pickedCollection = it },
-                    onSelectCollection = { name -> state.value = state.value.copy(selectedCollectionName = name) }
+                    onPickCollectionFiles = { name, _ -> pickedCollection = name },
+                    onSelectCollection = { name, collectionId -> state.value = state.value.copy(selectedCollectionName = name, selectedCollectionId = collectionId) }
                 )
             }
         }
