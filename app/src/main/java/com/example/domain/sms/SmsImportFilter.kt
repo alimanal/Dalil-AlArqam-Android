@@ -235,7 +235,7 @@ object SmsImportFilter {
         val hasCallerNumber = Regex("""(?<!\d)\d{7,15}(?!\d)""")
             .containsMatchIn(ArabicNormalizer.normalizeDigitsToAscii(normalized))
         // [مُضاف] YOU / MTN Yemen uses a numeric sender and "اتصل بك في" followed by a call count.
-        val youMtnNotice = Regex("""^\\d{7,15}\\s+اتصل بك في\\b""")
+        val youMtnNotice = Regex("""^\d{7,15}\s+اتصل بك في\b""")
             .containsMatchIn(normalized) &&
             (normalized.contains("عددالمرات") || normalized.contains("عدد المرات"))
 
