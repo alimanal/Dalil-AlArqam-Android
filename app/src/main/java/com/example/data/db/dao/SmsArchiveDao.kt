@@ -434,7 +434,7 @@ suspend fun SmsArchiveDao.insertMessagesDeduplicated(
             timestampMs = message.timestampMs,
             body = message.body
         )
-        candidates.putIfAbsent(key, message)
+        if (!candidates.containsKey(key)) candidates[key] = message
     }
     if (candidates.isEmpty()) return emptyList()
 
