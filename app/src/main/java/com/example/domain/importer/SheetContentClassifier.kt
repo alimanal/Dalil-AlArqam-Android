@@ -148,28 +148,34 @@ object SheetContentClassifier {
             "imei", "usage start time", "service type", "call type", "calling no", "called no"
         ).intersect(headers)
 
-        // [مُضاف] A valid mapping is decisive SMS evidence. Conversation-level fields such
-        // as "Start Time: Date/Time" are not CDR evidence when message endpoints, body and
-        // a message timestamp are also mapped successfully.
-        if (detection.hasHeaderRow && detection.mapping != null) {
-            return SheetContentClassification(
-                SheetContentType.SMS,
-                100,
-                listOf("نجح كاشف أعمدة الرسائل في تحديد الأطراف أو الطرف والاتجاه، والنص، والتاريخ.")
-            )
-        }
-        if (callMarkers.isNotEmpty()) {
+        val explicitSmsHeader = SmsColumnDetector.isSmsHeaderRow(detection.headers)
+
+        // [مُعدل] Keep explicit Contacts/CDR signatures ahead of heuristic mappings.
+        // A successful SMS-shaped header overrides conversation metadata, but generic
+        // contact tables must not become SMS merely because names, phones and dates exist.
+        if (callMarkers.isNotEmpty() && !explicitSmsHeader) {
             return SheetContentClassification(
                 SheetContentType.CALL_LOG,
                 100,
                 listOf("ترويسات سجل مكالمات/شبكة صريحة: " + callMarkers.sorted().joinToString("، "))
             )
         }
-        if (hasFullName && hasMobile) {
+        if (hasFullName && hasMobile && !explicitSmsHeader) {
             return SheetContentClassification(
                 SheetContentType.CONTACTS,
                 100,
                 listOf("ورقة دليل هاتف صريحة تحتوي الاسم وأعمدة الهاتف.")
+            )
+        }
+
+        // [مُضاف] A valid mapping is decisive when no explicit Contacts/CDR schema matched.
+        // Conversation-level fields such as "Start Time: Date/Time" do not override
+        // message endpoints, message body and a separate message timestamp.
+        if (detection.hasHeaderRow && detection.mapping != null) {
+            return SheetContentClassification(
+                SheetContentType.SMS,
+                100,
+                listOf("نجح كاشف أعمدة الرسائل في تحديد الأطراف أو الطرف والاتجاه، والنص، والتاريخ.")
             )
         }
         if (firstTemplate || secondTemplate) {
