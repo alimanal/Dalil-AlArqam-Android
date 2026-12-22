@@ -253,9 +253,10 @@ object SmsColumnDetector {
             senderValue.isBlank() || receiverValue.isBlank() ||
                 isOwnerMarker(senderValue) || isOwnerMarker(receiverValue)
         }
-        val ownerPhoneForDirection = usesPeerAndDirection ||
-            (usesDirectEndpoints && missingDirectEndpoint)
-        val ownerPhoneForTimestamp = hasReceiveAndSendTimes
+        // [مُعدل] الاتجاه الصريح يحدد الطرف المحلي دون اشتراط رقم المالك.
+        // يُطلب رقم المالك فقط عندما يغيب الاتجاه أو يلزم الاختيار بين ختمي الاستلام والإرسال.
+        val ownerPhoneForDirection = usesDirectEndpoints && missingDirectEndpoint && direction == null
+        val ownerPhoneForTimestamp = hasReceiveAndSendTimes && direction == null
         val ownerRequired = ownerPhoneForDirection || ownerPhoneForTimestamp
 
         val mapping = when {
@@ -463,8 +464,8 @@ object SmsColumnDetector {
         return when (normalized) {
             "inbox", "incoming", "received", "receive", "in",
             normalizeHeader("وارد"), normalizeHeader("واردة"), normalizeHeader("وارده"),
-            normalizeHeader("استلام") -> "IN"
-            "outbox", "outgoing", "sent", "send", "out",
+            normalizeHeader("استلام"), "reciever", "receiver" -> "IN"
+            "outbox", "outgoing", "sent", "send", "out", "sender",
             normalizeHeader("صادر"), normalizeHeader("صادرة"), normalizeHeader("صادره"),
             normalizeHeader("إرسال"), normalizeHeader("ارسال") -> "OUT"
             else -> null
