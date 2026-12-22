@@ -149,6 +149,7 @@ data class SmsArchiveImportPreview(
     val ownerName: String? = null,
     val ownerPhone: String? = null,
     val ownerPhones: List<String> = listOfNotNull(ownerPhone),
+    val ownerPhoneAliasesText: String = ownerPhones.filterNot { it == ownerPhone }.joinToString(" - "),
     val fallbackDisplayName: String = "",
     /** Non-null for a batch that routes each workbook to its own handset archive. */
     val collectionName: String? = null,
@@ -845,8 +846,30 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     fun updateOwnerIdentity(name: String, phone: String) {
         _state.update { current ->
             val perFileIdentity = current.preview?.collectionName != null
+            val preview = current.preview
+            val changedPrimary = preview != null && phone.trim() != preview.ownerPhone.orEmpty()
+            val normalizedPhone = PhoneNormalizer.normalize(phone, "YE")
+                .takeIf { it.isValid }?.normalizedPhone
+            val updatedPhones = when {
+                preview == null -> emptyList()
+                normalizedPhone != null -> (listOf(normalizedPhone) + preview.ownerPhones).distinct()
+                else -> preview.ownerPhones
+            }
+            val updatedAliasText = when {
+                preview == null -> ""
+                normalizedPhone != null && changedPrimary ->
+                    updatedPhones.filterNot { it == normalizedPhone }.joinToString(" - ")
+                phone.isBlank() && changedPrimary ->
+                    updatedPhones.joinToString(" - ")
+                else -> preview.ownerPhoneAliasesText
+            }
             current.copy(
-                preview = current.preview?.copy(ownerName = name, ownerPhone = phone),
+                preview = preview?.copy(
+                    ownerName = name,
+                    ownerPhone = phone,
+                    ownerPhones = updatedPhones,
+                    ownerPhoneAliasesText = updatedAliasText
+                ),
                 // In a multi-handset collection, a manual fix must never leak into other files.
                 queuedPreviews = if (perFileIdentity) current.queuedPreviews else current.queuedPreviews.map { queued ->
                     queued.copy(
@@ -855,6 +878,26 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     )
                 }
             )
+        }
+    }
+
+    fun updateOwnerPhoneAliases(value: String) {
+        _state.update { current ->
+            val preview = current.preview ?: return@update current
+            val primary = PhoneNormalizer.normalize(preview.ownerPhone.orEmpty(), "YE")
+                .takeIf { it.isValid }?.normalizedPhone
+            val aliases = value.split(Regex("""[,;،|\\n]|\\s*-\\s*"""))
+                .map(String::trim)
+                .filter(String::isNotBlank)
+                .mapNotNull { raw ->
+                    PhoneNormalizer.normalize(raw, "YE").takeIf { it.isValid }?.normalizedPhone
+                }
+                .filterNot { it == primary }
+                .distinct()
+            current.copy(preview = preview.copy(
+                ownerPhoneAliasesText = value,
+                ownerPhones = (listOfNotNull(primary) + aliases).distinct()
+            ))
         }
     }
 
@@ -1029,6 +1072,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 val archive = repository.getArchive(archiveId)
                     ?: throw IllegalStateException("تعذر العثور على أرشيف الهاتف المستهدف.")
+                repository.mergeArchiveOwnerPhoneAliases(archiveId, preview.ownerPhones)
                 val taskId = UUID.randomUUID().toString()
                 val persistedName = preview.ownerName?.trim()?.takeIf(String::isNotBlank)
                     ?: archive.ownerName?.takeIf(String::isNotBlank)

@@ -65,6 +65,7 @@ fun SmsArchiveScreen(
     onStartImport: () -> Unit,
     onUpdateColumn: (String, SmsColumnRole, Int?) -> Unit,
     onOwnerIdentityChange: (String, String) -> Unit,
+    onOwnerPhoneAliasesChange: (String) -> Unit = { _ -> },
     onIncludeSheet: (String, Boolean) -> Unit,
     onExcludeCarriersChange: (Boolean) -> Unit,
     onExcludeAdvertisementsChange: (Boolean) -> Unit,
@@ -315,8 +316,13 @@ fun SmsArchiveScreen(
                             }
                         }
                     }
-                    val groupArchives = archivesInDateRange.filter {
-                        if (!state.selectedCollectionId.isNullOrBlank()) it.collectionId == state.selectedCollectionId else it.collectionName?.trim() == state.selectedCollectionName.trim()
+                    val selectedCollectionId = state.selectedCollectionId.orEmpty()
+                    val groupArchives = archivesInDateRange.filter { archive ->
+                        if (selectedCollectionId.isNotBlank() && !selectedCollectionId.startsWith("legacy:")) {
+                            archive.collectionId == selectedCollectionId
+                        } else {
+                            archive.collectionName?.trim() == state.selectedCollectionName.trim()
+                        }
                     }
                     item(key = "sms_archive_collection_handsets_header") {
                         SectionHeading(
@@ -573,6 +579,7 @@ fun SmsArchiveScreen(
                             allowedPhrasesText = state.allowedPhrasesText,
                             onUpdateColumn = onUpdateColumn,
                             onOwnerIdentityChange = onOwnerIdentityChange,
+                            onOwnerPhoneAliasesChange = onOwnerPhoneAliasesChange,
                             onIncludeSheet = onIncludeSheet,
                             onExcludeCarriersChange = onExcludeCarriersChange,
                             onExcludeAdvertisementsChange = onExcludeAdvertisementsChange,
@@ -856,6 +863,7 @@ private fun ImportPreviewCard(
     allowedPhrasesText: String,
     onUpdateColumn: (String, SmsColumnRole, Int?) -> Unit,
     onOwnerIdentityChange: (String, String) -> Unit,
+    onOwnerPhoneAliasesChange: (String) -> Unit,
     onIncludeSheet: (String, Boolean) -> Unit,
     onExcludeCarriersChange: (Boolean) -> Unit,
     onExcludeAdvertisementsChange: (Boolean) -> Unit,
@@ -896,13 +904,17 @@ private fun ImportPreviewCard(
                 keyboardActions = rememberKeyboardDismissActions(),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
 )
-            if (preview.ownerPhones.size > 1) {
-                Text(
-                    "أرقام مستخرجة من اسم المجلد: " + preview.ownerPhones.joinToString(" • "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            OutlinedTextField(
+                shape = DaleelShapes.large,
+                value = preview.ownerPhoneAliasesText,
+                onValueChange = onOwnerPhoneAliasesChange,
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("أرقام صاحب الهاتف الأخرى (اختياري)") },
+                supportingText = { Text("الأرقام البديلة المستخرجة من المجلد. افصل بينها بفاصلة أو شرطة، ويمكنك تعديلها أو حذفها.") },
+                keyboardActions = rememberKeyboardDismissActions(),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
+            )
             OutlinedTextField(
                 shape = DaleelShapes.large,
                 value = preview.ownerPhone.orEmpty(),

@@ -38,4 +38,19 @@ class SmsYemeniTemplateDetectionTests {
         assertEquals(2, result.mapping?.serviceCenterColumn)
         assertTrue(SmsColumnDetector.isRepeatedHeaderRow(header))
     }
+    @Test fun searchesPastMultiplePreambleRowsForTheRealSmsHeader() {
+        val result = SmsColumnDetector.detect(listOf(
+            SmsRawSpreadsheetRow("Messages", 1, listOf("Brief Message Export")),
+            SmsRawSpreadsheetRow("Messages", 2, listOf("Exported by handset")),
+            SmsRawSpreadsheetRow("Messages", 3, listOf("Sends", "Receives", "DateSend", "DateReceive", "Messages")),
+            SmsRawSpreadsheetRow("Messages", 4, listOf("771234567", "712345678", "2022-04-03", "2022-04-03", "مرحبا"))
+        ))
+        assertTrue(result.hasHeaderRow)
+        assertEquals(3L, result.headerRowNumber)
+        assertEquals(0, result.mapping?.senderColumn)
+        assertEquals(1, result.mapping?.receiverColumn)
+        assertEquals(2, result.mapping?.sentTimestampColumn)
+        assertEquals(3, result.mapping?.receivedTimestampColumn)
+    }
+
 }
