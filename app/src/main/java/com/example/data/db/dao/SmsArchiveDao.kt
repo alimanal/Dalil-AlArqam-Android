@@ -429,8 +429,8 @@ suspend fun SmsArchiveDao.insertMessagesDeduplicated(
     val candidates = LinkedHashMap<SmsMessageDuplicateKey, SmsMessageEntity>()
     messages.forEach { message ->
         val key = SmsMessageDuplicateKey(
-            senderNormalized = message.senderNormalized.ifBlank { message.senderRaw.trim() },
-            receiverNormalized = message.receiverNormalized.ifBlank { message.receiverRaw.trim() },
+            senderNormalized = message.senderNormalized,
+            receiverNormalized = message.receiverNormalized,
             timestampMs = message.timestampMs,
             body = message.body
         )
@@ -445,15 +445,11 @@ suspend fun SmsArchiveDao.insertMessagesDeduplicated(
         args += it.receiverNormalized
         args += it.timestampMs
         args += it.body
-        "(COALESCE(NULLIF(senderNormalized, ''), senderRaw) = ? AND COALESCE(NULLIF(receiverNormalized, ''), receiverRaw) = ? AND timestampMs = ? AND body = ?)"
+        "(senderNormalized = ? AND receiverNormalized = ? AND timestampMs = ? AND body = ?)"
     }
     val query = SimpleSQLiteQuery(
         """
-        SELECT
-            COALESCE(NULLIF(senderNormalized, ''), senderRaw) AS senderNormalized,
-            COALESCE(NULLIF(receiverNormalized, ''), receiverRaw) AS receiverNormalized,
-            timestampMs,
-            body
+        SELECT senderNormalized, receiverNormalized, timestampMs, body
         FROM sms_messages
         WHERE archiveId = ? AND ($predicates)
         """.trimIndent(),
