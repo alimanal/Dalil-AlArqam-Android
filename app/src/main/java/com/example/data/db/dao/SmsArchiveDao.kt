@@ -445,11 +445,15 @@ suspend fun SmsArchiveDao.insertMessagesDeduplicated(
         args += it.receiverNormalized
         args += it.timestampMs
         args += it.body
-        "(senderNormalized = ? AND receiverNormalized = ? AND timestampMs = ? AND body = ?)"
+        "(COALESCE(NULLIF(senderNormalized, ''), senderRaw) = ? AND COALESCE(NULLIF(receiverNormalized, ''), receiverRaw) = ? AND timestampMs = ? AND body = ?)"
     }
     val query = SimpleSQLiteQuery(
         """
-        SELECT senderNormalized, receiverNormalized, timestampMs, body
+        SELECT
+            COALESCE(NULLIF(senderNormalized, ''), senderRaw) AS senderNormalized,
+            COALESCE(NULLIF(receiverNormalized, ''), receiverRaw) AS receiverNormalized,
+            timestampMs,
+            body
         FROM sms_messages
         WHERE archiveId = ? AND ($predicates)
         """.trimIndent(),
