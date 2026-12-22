@@ -1,6 +1,8 @@
 package com.example.domain.importer
 
 import com.example.domain.normalization.ArabicNormalizer
+import com.example.domain.sms.SmsColumnDetector
+import com.example.domain.sms.SmsRawSpreadsheetRow
 import java.util.Locale
 
 enum class SheetContentType { CONTACTS, SMS, CALL_LOG, UNCERTAIN }
@@ -122,43 +124,66 @@ object SheetContentClassifier {
      * evaluated independently, allowing SMS sheets while suppressing contacts and CDR.
      */
     fun classifySmsSheet(rows: List<List<String>>, fileName: String? = null): SheetContentClassification {
-        if (rows.isEmpty()) return SheetContentClassification(SheetContentType.UNCERTAIN, 0, listOf("لا توجد صفوف للفحص."))
-        val titleHint = rows.take(5).flatten().any { normalize(it).contains("brief message export") }
-        val normalizedRows = rows.take(200).filter { row -> row.any(String::isNotBlank) }
-            .map { row -> row.map(::normalizeHeader).filter(String::isNotBlank).toSet() }
-        val headers = normalizedRows.firstOrNull { row ->
-            setOf("sends", "receives", "datesend", "datereceive", "messages").all(row::contains) ||
-                setOf("calling number", "called number", "submit time", "message data").all(row::contains)
-        } ?: normalizedRows.firstOrNull().orEmpty()
+        if (rows.isEmpty()) {
+            return SheetContentClassification(SheetContentType.UNCERTAIN, 0, listOf("لا توجد صفوف للفحص."))
+        }
+        if (fileName?.substringAfterLast('/')?.endsWith(".zip", ignoreCase = true) == true) {
+            return SheetContentClassification(SheetContentType.UNCERTAIN, 0, listOf("ملفات ZIP مستبعدة من استيراد SMS."))
+        }
+
+        // [مُعدل] Use the same detector as the preview/import pipeline. It searches the
+        // first 200 physical rows and skips report titles before resolving the table header.
+        val sample = rows.take(200).mapIndexed { index, cells ->
+            SmsRawSpreadsheetRow("SMS", index + 1L, cells)
+        }
+        val detection = SmsColumnDetector.detect(sample)
+        val headers = detection.headers.map(::normalizeHeader).filter(String::isNotBlank).toSet()
+
         val firstTemplate = setOf("sends", "receives", "datesend", "datereceive", "messages").all(headers::contains)
         val secondTemplate = setOf("calling number", "called number", "submit time", "message data").all(headers::contains)
-        val callMarkers = setOf("duration", "duration sec kb", "cell id", "cell name", "imei", "usage start time", "service type", "call type")
-            .intersect(headers)
         val hasFullName = "full name" in headers || "fullname" in headers
-        val hasMobile = headers.any { it in mobileHeaders || it.matches(Regex("mobile\\s*[1-4]")) }
-        val hasSender = headers.any { it in setOf("sender", "from", "sends", "calling number", "المرسل", "رقم المرسل") }
-        val hasReceiver = headers.any { it in setOf("receiver", "recipient", "to", "receives", "called number", "المستلم", "المستقبل") }
-        val hasBody = headers.any { it in messageBodyHeaders || it in genericBodyHeaders || it in messageHeaders }
-        val hasDate = headers.any { it in dateHeaders || it in timeHeaders || it in setOf("submit time", "datesend", "datereceive") }
+        val hasMobile = headers.any { it.matches(Regex("mobile [1-4]")) }
+        val callMarkers = setOf(
+            "duration", "duration sec kb", "call duration", "cell id", "cell name",
+            "imei", "usage start time", "service type", "call type", "calling no", "called no"
+        ).intersect(headers)
 
-        if (callMarkers.isNotEmpty() && !firstTemplate && !secondTemplate) {
-            return SheetContentClassification(SheetContentType.CALL_LOG, 100, listOf("ترويسات مكالمات/شبكة: " + callMarkers.sorted().joinToString("، ")))
+        // [مُضاف] A valid mapping is decisive SMS evidence. Conversation-level fields such
+        // as "Start Time: Date/Time" are not CDR evidence when message endpoints, body and
+        // a message timestamp are also mapped successfully.
+        if (detection.hasHeaderRow && detection.mapping != null) {
+            return SheetContentClassification(
+                SheetContentType.SMS,
+                100,
+                listOf("نجح كاشف أعمدة الرسائل في تحديد الأطراف أو الطرف والاتجاه، والنص، والتاريخ.")
+            )
         }
-        if (firstTemplate || secondTemplate || hasSender && hasReceiver && hasBody && hasDate) {
-            return SheetContentClassification(SheetContentType.SMS, 100, listOf(
-                when {
-                    firstTemplate -> "قالب Sends/Receives/DateSend/DateReceive/Messages."
-                    secondTemplate -> "قالب Calling Number/Called Number/Submit Time/Message Data."
-                    titleHint -> "تطابقت بنية رسالة SMS مع عنوان Brief Message Export."
-                    else -> "تطابقت بنية أطراف الرسائل ونصها ووقتها."
-                }
-            ))
+        if (callMarkers.isNotEmpty()) {
+            return SheetContentClassification(
+                SheetContentType.CALL_LOG,
+                100,
+                listOf("ترويسات سجل مكالمات/شبكة صريحة: " + callMarkers.sorted().joinToString("، "))
+            )
         }
-        if (hasFullName && hasMobile || "sno" in headers && hasFullName && hasMobile) {
-            return SheetContentClassification(SheetContentType.CONTACTS, 100, listOf("ورقة دليل هاتف وليست تفريغ رسائل."))
+        if (hasFullName && hasMobile) {
+            return SheetContentClassification(
+                SheetContentType.CONTACTS,
+                100,
+                listOf("ورقة دليل هاتف صريحة تحتوي الاسم وأعمدة الهاتف.")
+            )
         }
-        if (callMarkers.isNotEmpty()) return SheetContentClassification(SheetContentType.CALL_LOG, 95, listOf("مؤشرات سجل مكالمات/شبكة."))
-        return SheetContentClassification(SheetContentType.UNCERTAIN, 0, listOf("لم تتأكد بنية SMS؛ لن تُدرج الورقة في معاينة الاستيراد."))
+        if (firstTemplate || secondTemplate) {
+            return SheetContentClassification(
+                SheetContentType.SMS,
+                100,
+                listOf("تطابق قالب تفريغ SMS معروف.")
+            )
+        }
+        return SheetContentClassification(
+            SheetContentType.UNCERTAIN,
+            0,
+            listOf("لم ينجح كاشف أعمدة الرسائل ولم تظهر بصمة قالب SMS مؤكدة.")
+        )
     }
 
     fun classify(sheet: ParsedSheetTable, fileName: String? = null): SheetContentClassification {
