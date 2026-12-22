@@ -48,10 +48,11 @@ object SmsColumnDetector {
         "message body", "message text", "sms text", "message content", "message data", "messages", "message", "body", "content", "text"
     )
     private val dateHeaders = listOf(
-        "الختم الزمني-التاريخ", "التاريخ والوقت", "تاريخ ووقت الرسالة", "تاريخ الرسالة", "تاريخ",
+        "الختم الزمني-التاريخ", "الختم الزمني-الوقت", "التاريخ والوقت",
+        "تاريخ ووقت الرسالة", "تاريخ الرسالة", "تاريخ",
         "التاريخ", "message date", "read date", "مقروءة-التاريخ",
-        "date time", "date/time", "timestamp date", "datetime", "submit time", "date", "sent at",
-        "أرسل-التاريخ"
+        "date time", "date/time", "timestamp date", "timestamp time",
+        "datetime", "submit time", "date", "sent at", "أرسل-التاريخ"
     )
     private val receivedTimestampHeaders = listOf(
         "وقت الاستلام", "تاريخ الاستلام", "received at", "received date", "received time",
@@ -449,6 +450,11 @@ object SmsColumnDetector {
         val normalized = normalizeHeader(value)
         if (isNonMessageTimestampHeader(value)) return 0
         return when {
+            // [مُضاف] Some Cellebrite exports put a complete date+time value in the
+            // timestamp-time column. Prefer it over a date-only Excel serial column;
+            // pure HH:mm:ss values are still filtered out by the data-based time-only guard.
+            normalized.contains(normalizeHeader("الختم الزمني-الوقت")) ||
+                normalized.contains("timestamptime") -> 175
             normalized.contains(normalizeHeader("الختم الزمني-التاريخ")) ||
                 normalized.contains("timestampdate") -> 165
             normalized.contains(normalizeHeader("أرسل-التاريخ")) ||
