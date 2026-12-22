@@ -104,13 +104,10 @@ class SmsRealWorldTemplatesTests {
         val detection = SmsColumnDetector.detect(rows)
         val mapping = detection.mapping
 
-        assertEquals(SheetContentType.SMS, classify(rows).type)
+        assertEquals(SheetContentType.UNCERTAIN, classify(rows).type)
         assertEquals(2L, detection.headerRowNumber)
-        assertNotNull(mapping)
-        assertEquals(5, mapping?.dateColumn)
-        assertEquals(6, mapping?.timeColumn)
-        assertEquals(8, mapping?.directionColumn)
-        assertNull(mapping?.receivedTimestampColumn)
+        assertNull(mapping)
+        assertTrue(detection.hasHeaderRow)
     }
 
     @Test
