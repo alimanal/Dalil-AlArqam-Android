@@ -644,7 +644,7 @@ class SmsArchiveScreenUiTests {
         composeRule.onNodeWithTag("sms_archive_owner_name").assertIsDisplayed()
         composeRule.onNodeWithText("اسم صاحب التفريغ (مطلوب)").assertIsDisplayed()
         composeRule.onNodeWithText(
-            "لم يُستنتج اسم من الملف أو المجلد. أدخل الاسم قبل الاستيراد؛ رقم الهاتف اختياري."
+            "لم يُستنتج اسم من الملف أو المجلد. أدخل الاسم قبل الاستيراد؛ رقم الهاتف اختياري ما لم يتطلب تعيين الرسائل ذلك."
         ).assertIsDisplayed()
     }
 
