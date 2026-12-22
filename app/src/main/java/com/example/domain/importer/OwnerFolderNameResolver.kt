@@ -145,7 +145,7 @@ object OwnerFolderNameResolver {
         val ascii = ArabicNormalizer.normalizeDigitsToAscii(token)
         // Export utilities and backup applications are technical path containers, not owner names.
         // normalizeToken removes whitespace, so "to\\s*excel" accepts spaced and compact variants.
-        if (Regex(""".*to\\s*excel.*""").matches(ascii) ||
+        if (ascii.contains("toexcel") ||
             ascii.contains("backup") ||
             ascii.contains("export")
         ) return true
