@@ -1051,7 +1051,7 @@ jobs:
             # App assertions and app crashes remain non-retryable.
             retryable_infrastructure_failure="Can't find service: (package|activity)|Failed to get current user ID|DELETE_FAILED_INTERNAL_ERROR|DeadObjectException|DeadSystemException|FATAL EXCEPTION IN SYSTEM PROCESS|Failure calling service (package|activity): Broken pipe"
             confirmed_system_server_crash=false
-            if grep -Eq 'Fatal signal [0-9]+ .*pid [0-9]+ \\(system_server\\)' \
+            if grep -Eq 'Fatal signal [0-9]+ .*pid [0-9]+ \(system_server\)' \
                  "$RUNNER_TEMP/android15-startup-logcat.txt" &&
                grep -Fq 'Cmdline: system_server' "$RUNNER_TEMP/android15-startup-logcat.txt"; then
               confirmed_system_server_crash=true
