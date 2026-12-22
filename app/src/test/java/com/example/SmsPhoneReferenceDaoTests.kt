@@ -126,6 +126,81 @@ class SmsPhoneReferenceDaoTests {
     }
 
     @Test
+    fun sameFilenameWithDifferentContentHashesCanBeRegisteredInOneArchive() = runBlocking {
+        val archiveId = database.smsArchiveDao().insertArchive(
+            SmsArchiveEntity(
+                name = "أرشيف تكرار أسماء الملفات",
+                createdAt = 1_700_000_000_000L,
+                updatedAt = 1_700_000_000_000L
+            )
+        )
+        database.smsArchiveDao().insertArchiveFile(
+            SmsArchiveFileEntity(
+                archiveId = archiveId,
+                fileName = "Messages.xlsx",
+                contentHash = "sha256-content-a",
+                importedAt = 1_700_000_000_001L,
+                status = "COMPLETED"
+            )
+        )
+        database.smsArchiveDao().insertArchiveFile(
+            SmsArchiveFileEntity(
+                archiveId = archiveId,
+                fileName = "Messages.xlsx",
+                contentHash = "sha256-content-b",
+                importedAt = 1_700_000_000_002L,
+                status = "COMPLETED"
+            )
+        )
+
+        assertTrue(repository.hasCompletedSourceFile(archiveId, "sha256-content-a"))
+        assertTrue(repository.hasCompletedSourceFile(archiveId, "sha256-content-b"))
+        assertEquals(2, repository.observeFiles(archiveId).let { flow ->
+            kotlinx.coroutines.flow.first(flow).size
+        })
+        assertEquals(false, repository.hasCompletedSourceFile(archiveId, "sha256-unseen-content"))
+    }
+
+    @Test
+    fun identicalMessagesFromDifferentSourceFilesAreStoredOnlyOncePerArchive() = runBlocking {
+        val archiveId = database.smsArchiveDao().insertArchive(
+            SmsArchiveEntity(
+                name = "أرشيف إزالة تكرار الرسائل",
+                createdAt = 1_700_000_000_000L,
+                updatedAt = 1_700_000_000_000L
+            )
+        )
+        val firstSourceId = database.smsArchiveDao().insertArchiveFile(
+            SmsArchiveFileEntity(archiveId = archiveId, fileName = "Messages.xlsx", contentHash = "source-a", importedAt = 1_700_000_000_001L)
+        )
+        val secondSourceId = database.smsArchiveDao().insertArchiveFile(
+            SmsArchiveFileEntity(archiveId = archiveId, fileName = "Messages.xlsx", contentHash = "source-b", importedAt = 1_700_000_000_002L)
+        )
+        val original = message(
+            archiveId, firstSourceId, 1,
+            "+967771234567", "+967700000001", "موعد الاجتماع غداً الساعة العاشرة"
+        )
+        val identicalInSecondExport = original.copy(
+            sourceFileId = secondSourceId,
+            rowNumber = 7,
+            importedAt = original.importedAt + 1
+        )
+        val distinctInSecondExport = original.copy(
+            sourceFileId = secondSourceId,
+            rowNumber = 8,
+            body = "رسالة مختلفة من ملف التفريغ الثاني"
+        )
+
+        assertEquals(1L, repository.insertMessageBatches(archiveId, sequenceOf(original)))
+        assertEquals(
+            1L,
+            repository.insertMessageBatches(archiveId, sequenceOf(identicalInSecondExport, distinctInSecondExport))
+        )
+        assertEquals(1L, database.smsArchiveDao().countMessagesForSourceFile(firstSourceId))
+        assertEquals(1L, database.smsArchiveDao().countMessagesForSourceFile(secondSourceId))
+    }
+
+    @Test
     fun unrelatedPhoneDoesNotCreateAnSmsArchiveAssociation() = runBlocking {
         val archiveId = database.smsArchiveDao().insertArchive(
             SmsArchiveEntity(
