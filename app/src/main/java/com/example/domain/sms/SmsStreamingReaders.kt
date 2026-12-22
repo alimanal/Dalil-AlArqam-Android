@@ -1,6 +1,7 @@
 package com.example.domain.sms
 
 import jxl.Workbook
+import android.util.Log
 import java.io.BufferedReader
 import java.io.Closeable
 import java.io.File
@@ -121,10 +122,12 @@ private class SmsDelimitedStreamingReader(private val file: File) : SmsStreaming
             sample += row
             if (headerRow == null && SmsColumnDetector.isSmsHeaderRow(row.cells)) {
                 headerRow = row.rowNumber
-            } else if (headerRow != null && row.rowNumber > headerRow!!) {
+            }
+            val currentHeaderRow = headerRow
+            if (currentHeaderRow != null && row.rowNumber > currentHeaderRow) {
                 rowsAfterHeader++
             }
-            if (headerRow != null) rowsAfterHeader < maxRows.coerceAtLeast(1)
+            if (currentHeaderRow != null) rowsAfterHeader < maxRows.coerceAtLeast(1)
             else sample.size < MAX_HEADER_PREAMBLE_ROWS
         }
         return sample
@@ -169,10 +172,12 @@ private class SmsLegacyXlsStreamingReader(file: File) : SmsStreamingSpreadsheetR
             sample += row
             if (headerRow == null && SmsColumnDetector.isSmsHeaderRow(row.cells)) {
                 headerRow = row.rowNumber
-            } else if (headerRow != null && row.rowNumber > headerRow!!) {
+            }
+            val currentHeaderRow = headerRow
+            if (currentHeaderRow != null && row.rowNumber > currentHeaderRow) {
                 rowsAfterHeader++
             }
-            if (headerRow != null) rowsAfterHeader < maxRows.coerceAtLeast(1)
+            if (currentHeaderRow != null) rowsAfterHeader < maxRows.coerceAtLeast(1)
             else sample.size < MAX_HEADER_PREAMBLE_ROWS
         }
         return sample
@@ -197,7 +202,12 @@ private class SmsLegacyXlsStreamingReader(file: File) : SmsStreamingSpreadsheetR
         return delivered
     }
 
-    override fun close() { runCatching { workbook.close() } }
+    override fun close() {
+        // [مُضاف] Preserve best-effort close behavior while consuming runCatching's result.
+        runCatching { workbook.close() }.onFailure { error ->
+            Log.w("SmsStreaming", "تعذر إغلاق مصنف XLS بعد القراءة.", error)
+        }
+    }
 
     companion object {
         private const val MAX_HEADER_PREAMBLE_ROWS = 200

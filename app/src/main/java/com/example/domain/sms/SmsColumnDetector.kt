@@ -48,19 +48,27 @@ object SmsColumnDetector {
         "message body", "message text", "sms text", "message content", "message data", "messages", "message", "body", "content", "text"
     )
     private val dateHeaders = listOf(
-        "الختم الزمني", "التاريخ والوقت", "تاريخ ووقت الرسالة", "تاريخ الرسالة", "تاريخ",
-        "التاريخ", "وقت الرسالة", "message date", "received date", "sent date",
-        "date time", "date/time", "timestamp", "datetime", "submit time", "date", "sent at"
+        "الختم الزمني-التاريخ", "الختم الزمني-الوقت", "التاريخ والوقت",
+        "تاريخ ووقت الرسالة", "تاريخ الرسالة", "تاريخ",
+        "التاريخ", "message date", "read date", "مقروءة-التاريخ",
+        "date time", "date/time", "timestamp date", "timestamp time",
+        "datetime", "submit time", "date", "sent at", "أرسل-التاريخ"
     )
-    private val receivedTimestampHeaders = listOf("وقت الاستلام", "تاريخ الاستلام", "received at", "received date", "received time", "received timestamp", "datereceive")
-    private val sentTimestampHeaders = listOf("وقت الارسال", "وقت الإرسال", "تاريخ الإرسال", "sent date", "sent time", "sent timestamp", "sent at", "datesend")
+    private val receivedTimestampHeaders = listOf(
+        "وقت الاستلام", "تاريخ الاستلام", "received at", "received date", "received time",
+        "received timestamp", "datereceive", "مقروءة-التاريخ", "read date"
+    )
+    private val sentTimestampHeaders = listOf(
+        "وقت الارسال", "وقت الإرسال", "تاريخ الإرسال", "sent date", "sent time",
+        "sent timestamp", "sent at", "datesend", "أرسل-التاريخ"
+    )
     private val peerPhoneHeaders = listOf(
         "phone", "رقم الهاتف", "الهاتف", "phone number", "phone no",
         "peer phone", "contact phone", "contact number", "رقم جهة الاتصال", "رقم الطرف الآخر"
     )
     private val directionHeaders = listOf(
         "الاتجاه", "صادر وارد", "المجلد", "folder", "direction",
-        "type", "نوع", "حالة الرسالة", "message direction"
+        "type", "status", "الحالة", "حالة الرسالة", "message direction"
     )
     private val peerNameHeaders = listOf(
         "اسم الطرف", "اسم جهة الاتصال", "جهة الاتصال", "جهات الاتصال",
@@ -68,7 +76,10 @@ object SmsColumnDetector {
     )
     private val messageIdHeaders = listOf("msg id", "msgid", "message id", "معرف الرسالة", "رقم الرسالة")
     private val serviceCenterHeaders = listOf("scno", "sc no", "service centre number", "service center number", "smsc", "رقم مركز الرسائل")
-    private val timeHeaders = listOf("وقت فقط", "وقت الرسالة", "الساعة", "time", "sent time")
+    private val timeHeaders = listOf(
+        "وقت فقط", "وقت الرسالة", "الساعة", "time", "sent time",
+        "الختم الزمني-الوقت", "timestamp time", "وقت الاستلام", "وقت الارسال"
+    )
 
     fun detect(sampleRows: List<SmsRawSpreadsheetRow>): SmsColumnDetection {
         if (sampleRows.isEmpty()) {
@@ -79,11 +90,18 @@ object SmsColumnDetector {
         }
 
         val ordered = sampleRows.sortedBy { it.rowNumber }
-        // Row 1 is the default header row. The only normal exception is a title/description
-        // row (usually one populated cell) before the actual table header.
+        // [مُعدل] Search for a semantic SMS header before considering a generic header.
+        // Report titles and labels such as "رسائل فورية (16)", "دردشة (98)" and
+        // "Brief Message Export" are treated as preamble, not as column headers.
         val firstRow = ordered.firstOrNull()
-        // Search the full bounded preamble, not only the row immediately after the title.
-        val headerRow = ordered.take(200).firstOrNull { isSmsHeaderRow(it.cells) }
+        val boundedRows = ordered.take(200)
+        val headerRow = boundedRows.firstOrNull { isSmsHeaderRow(it.cells) }
+            ?: boundedRows.firstOrNull { candidate ->
+                isLikelyGenericSmsHeaderRow(
+                    candidate,
+                    boundedRows.filter { it.rowNumber > candidate.rowNumber }.take(12)
+                )
+            }
             ?: firstRow?.takeIf { !isTitleOrDescriptionRow(it.cells) }
         val maxColumns = ordered.maxOf { it.cells.size }.coerceAtLeast(1)
         val headers = (0 until maxColumns).map { index ->
@@ -99,8 +117,6 @@ object SmsColumnDetector {
         val senderCandidates = rankedHeaderCandidates(headers, senderHeaders)
         val receiverCandidates = rankedHeaderCandidates(headers, receiverHeaders)
         val bodyCandidates = rankedHeaderCandidates(headers, bodyHeaders)
-        val receivedCandidates = rankedHeaderCandidates(headers, receivedTimestampHeaders)
-        val sentCandidates = rankedHeaderCandidates(headers, sentTimestampHeaders)
 
         val directionColumnsByContent = (0 until maxColumns).filter { column ->
             directionCoverage(dataRows, column) >= 0.5
@@ -130,14 +146,19 @@ object SmsColumnDetector {
             if (values.isEmpty()) return@mapNotNull null
             val ratio = values.count { value ->
                 value.length >= 3 && value.any(Char::isLetter) && !looksLikePhoneCell(value) &&
-                    !isDirectionValue(value) && !isMessageFormatValue(value)
+                    !isDirectionValue(value) && !isMessageFormatValue(value) && !isEncodedHexPayload(value)
             }.toDouble() / values.size
             if (ratio >= 0.45) column to ratio else null
         }.sortedByDescending { it.second }.map { it.first }
 
         val sender = senderCandidates.firstOrNull() ?: phoneColumnsByContent.getOrNull(0)
         val receiver = receiverCandidates.firstOrNull() ?: phoneColumnsByContent.firstOrNull { it != sender }
-        val body = bodyCandidates.firstOrNull()
+        val usableBodyCandidates = bodyCandidates.filter { column ->
+            val values = dataRows.mapNotNull { it.cells.getOrNull(column)?.trim()?.takeIf(String::isNotEmpty) }
+            values.isNotEmpty() &&
+                values.count { !isEncodedHexPayload(it) && !isMessageFormatValue(it) }.toDouble() / values.size >= 0.4
+        }
+        val body = usableBodyCandidates.firstOrNull()
             ?: textColumnsByContent.firstOrNull { it != sender && it != receiver }
 
         // Prefer the direction/folder column that agrees with which endpoint is missing.
@@ -147,8 +168,9 @@ object SmsColumnDetector {
                 .thenByDescending { directionHeaderPriority(headers[it]) }
         )
 
-        val dateCandidates = (0 until maxColumns).mapNotNull { column ->
+        val dateScores = (0 until maxColumns).mapNotNull { column ->
             val header = headers.getOrNull(column).orEmpty()
+            if (isNonMessageTimestampHeader(header)) return@mapNotNull null
             val headerPriority = dateHeaderPriority(header)
             val isReceiveHeader = matchesAny(header, receivedTimestampHeaders)
             val isSendHeader = matchesAny(header, sentTimestampHeaders)
@@ -157,28 +179,39 @@ object SmsColumnDetector {
             val values = dataRows.mapNotNull { it.cells.getOrNull(column)?.trim()?.takeIf(String::isNotEmpty) }
             val validRatio = if (values.isEmpty()) 0.0 else
                 values.count { isTimestampCell(it) }.toDouble() / values.size
-            if (hasDateHeader || validRatio >= 0.5) {
+            val timeOnlyRatio = if (values.isEmpty()) 0.0 else
+                values.count(::isPureTimeCell).toDouble() / values.size
+            // A "receive time" column containing only HH:mm:ss is not a message date.
+            if ((hasDateHeader || validRatio >= 0.5) && !(timeOnlyRatio >= 0.5 && validRatio < 0.5)) {
                 val explicitOffsetRatio = if (values.isEmpty()) 0.0 else
                     values.count(::hasExplicitUtcOffset).toDouble() / values.size
-                // A named timestamp column must outrank numeric IDs such as Index which can
-                // resemble Excel date serials when the sample is small.
                 val semanticHeaderPriority = when {
-                    isReceiveHeader -> 160.0
-                    isSendHeader -> 150.0
-                    hasDateHeader -> 120.0
+                    isReceiveHeader && validRatio >= 0.4 -> 165.0
+                    isSendHeader && validRatio >= 0.4 -> 160.0
+                    hasDateHeader -> 100.0
                     else -> 0.0
                 }
-                column to (semanticHeaderPriority + headerPriority + validRatio * 30.0 + explicitOffsetRatio * 40.0)
+                column to (semanticHeaderPriority + headerPriority + validRatio * 100.0 + explicitOffsetRatio * 50.0)
             } else null
-        }.sortedByDescending { it.second }.map { it.first }
-
-        // Prefer explicit receive/send timestamps for the handset-oriented export template.
-        val date = receivedCandidates.firstOrNull()
-            ?: dateCandidates.firstOrNull()
-            ?: sentCandidates.firstOrNull()
+        }.sortedByDescending { it.second }
+        val dateCandidates = dateScores.map { it.first }
+        val validDateColumns = dateCandidates.toSet()
+        // Only complete timestamps participate in receive-vs-send owner disambiguation.
+        val receivedCandidates = rankedHeaderCandidates(headers, receivedTimestampHeaders)
+            .filter { it in validDateColumns }
+        val sentCandidates = rankedHeaderCandidates(headers, sentTimestampHeaders)
+            .filter { it in validDateColumns }
         val pureTimeCandidates = rankedHeaderCandidates(headers, timeHeaders)
-            .filter { column -> pureTimeCoverage(dataRows, column) >= 0.5 }
-        val time = pureTimeCandidates.firstOrNull()?.takeIf { it != date }
+            .filter { column ->
+                !isNonMessageTimestampHeader(headers[column]) && pureTimeCoverage(dataRows, column) >= 0.5
+            }
+            .sortedByDescending { timeHeaderPriority(headers[it]) }
+        val date = dateCandidates.firstOrNull()
+        val dateContainsTime = date?.let { column ->
+            val values = dataRows.mapNotNull { it.cells.getOrNull(column)?.trim()?.takeIf(String::isNotEmpty) }
+            values.isNotEmpty() && values.count(::isFullDateTimeCell).toDouble() / values.size >= 0.5
+        } == true
+        val time = pureTimeCandidates.firstOrNull()?.takeIf { it != date && !dateContainsTime }
 
         val peerPhone = peerPhoneCandidates.firstOrNull { phoneColumnCoverage(dataRows, it) >= 0.4 }
             ?: phoneColumnsByContent.firstOrNull()
@@ -262,18 +295,39 @@ object SmsColumnDetector {
     internal fun isTitleOrDescriptionRow(cells: List<String>): Boolean {
         val populated = cells.map(String::trim).filter(String::isNotEmpty)
         if (populated.isEmpty()) return true
-        if (populated.size != 1) return false
+        val normalizedText = populated.joinToString(" ") { normalizeHeader(it) }
+        val hasKnownHeader = (senderHeaders + receiverHeaders + bodyHeaders + dateHeaders +
+            receivedTimestampHeaders + sentTimestampHeaders + peerPhoneHeaders + directionHeaders + timeHeaders)
+            .any { normalizeHeader(it).let(normalizedText::contains) }
+        if (hasKnownHeader) return false
+        if (populated.size == 1) {
+            val value = populated.single()
+            if (looksLikePhoneCell(value) || isTimestampCell(value) || isDirectionValue(value)) return false
+            return value.any(Char::isLetter)
+        }
+        return normalizedText.contains(normalizeHeader("رسائل فورية")) ||
+            normalizedText.contains(normalizeHeader("دردشة")) ||
+            normalizedText.contains("brief message export") ||
+            normalizedText.contains(normalizeHeader("تقرير تفريغ"))
+    }
 
-        val value = populated.single()
-        // A valid phone/date, direction value, or compact table-heading term is not a preamble.
-        if (looksLikePhoneCell(value) || isTimestampCell(value) || isDirectionValue(value)) return false
-        val normalized = normalizeHeader(value)
-        val knownHeaderTokens = (senderHeaders + receiverHeaders + bodyHeaders + dateHeaders +
-            receivedTimestampHeaders + sentTimestampHeaders + peerPhoneHeaders + directionHeaders)
-            .map(::normalizeHeader)
-            .toSet()
-        if (normalized in knownHeaderTokens) return false
-        return value.any(Char::isLetter)
+    private fun isLikelyGenericSmsHeaderRow(
+        candidate: SmsRawSpreadsheetRow,
+        followingRows: List<SmsRawSpreadsheetRow>
+    ): Boolean {
+        val cells = candidate.cells.map(String::trim)
+        val populated = cells.filter(String::isNotEmpty)
+        if (populated.size < 3 || isTitleOrDescriptionRow(cells)) return false
+        val headerTextCount = populated.count { value ->
+            value.any(Char::isLetter) && !looksLikePhoneCell(value) && !isTimestampCell(value)
+        }
+        if (headerTextCount < 3 || followingRows.isEmpty()) return false
+        val rowsWithPhones = followingRows.count { row -> row.cells.count(::looksLikePhoneCell) >= 1 }
+        val rowsWithMessageText = followingRows.count { row ->
+            row.cells.any { it.length >= 3 && it.any(Char::isLetter) && !isEncodedHexPayload(it) }
+        }
+        val rowsWithDates = followingRows.count { row -> row.cells.any(::isTimestampCell) }
+        return rowsWithPhones > 0 && rowsWithMessageText > 0 && rowsWithDates > 0
     }
 
     internal fun isSmsHeaderRow(cells: List<String>): Boolean {
@@ -320,9 +374,10 @@ object SmsColumnDetector {
     private fun directionHeaderPriority(value: String): Int {
         val normalized = normalizeHeader(value)
         return when {
-            normalized.contains(normalizeHeader("الاتجاه")) -> 100
-            normalized.contains(normalizeHeader("المجلد")) || normalized.contains("folder") -> 90
-            normalized == "type" || normalized == normalizeHeader("نوع") -> 70
+            normalized.contains(normalizeHeader("الاتجاه")) -> 120
+            normalized.contains(normalizeHeader("المجلد")) || normalized.contains("folder") -> 110
+            normalized == "status" || normalized == normalizeHeader("الحالة") -> 100
+            normalized == "type" -> 80
             else -> 20
         }
     }
@@ -387,27 +442,73 @@ object SmsColumnDetector {
     private fun isDirectionValue(value: String): Boolean = directionKind(value) != null
 
     private fun isMessageFormatValue(value: String): Boolean {
-        val normalized = normalizeHeader(value)
+        val normalized = normalizeHeader(value).replace("/", "")
         return normalized in setOf("sms", "mms", "im", "rcs", "smsmms")
     }
 
     private fun dateHeaderPriority(value: String): Int {
         val normalized = normalizeHeader(value)
+        if (isNonMessageTimestampHeader(value)) return 0
         return when {
-            normalized.contains(normalizeHeader("الختم الزمني")) || normalized.contains("timestamp") -> 120
-            normalized.contains(normalizeHeader("وقت الاستلام")) -> 115
+            // [مُضاف] Some Cellebrite exports put a complete date+time value in the
+            // timestamp-time column. Prefer it over a date-only Excel serial column;
+            // pure HH:mm:ss values are still filtered out by the data-based time-only guard.
+            normalized.contains(normalizeHeader("الختم الزمني-الوقت")) ||
+                normalized.contains("timestamptime") -> 175
+            normalized.contains(normalizeHeader("الختم الزمني-التاريخ")) ||
+                normalized.contains("timestampdate") -> 165
+            normalized.contains(normalizeHeader("أرسل-التاريخ")) ||
+                normalized.contains("datesend") -> 155
+            normalized.contains(normalizeHeader("مقروءة-التاريخ")) ||
+                normalized.contains("readdate") -> 150
+            normalized.contains(normalizeHeader("وقت الاستلام")) -> 125
             normalized.contains(normalizeHeader("وقت الإرسال")) ||
-                normalized.contains(normalizeHeader("وقت الارسال")) ||
-                normalized.contains("datesend") -> 110
-            normalized.contains("datereceive") || normalized.contains("submittime") -> 115
-            normalized.contains(normalizeHeader("تاريخ الرسالة")) -> 100
+                normalized.contains(normalizeHeader("وقت الارسال")) -> 120
+            normalized.contains("datereceive") || normalized.contains("submittime") -> 120
+            normalized.contains(normalizeHeader("تاريخ الرسالة")) -> 110
             normalized.contains(normalizeHeader("تاريخ ووقت الرسالة")) ||
                 normalized.contains(normalizeHeader("التاريخ والوقت")) ||
-                normalized == "datetime" || normalized == "date/time" -> 95
-            normalized == "date" || normalized == normalizeHeader("التاريخ") -> 70
-            normalized.contains(normalizeHeader("التاريخ")) -> 65
+                normalized == "datetime" || normalized == "date/time" -> 105
+            normalized == "date" || normalized == normalizeHeader("التاريخ") -> 80
+            normalized.contains(normalizeHeader("التاريخ")) || normalized.contains("timestamp") -> 70
             else -> 0
         }
+    }
+
+    private fun timeHeaderPriority(value: String): Int {
+        val normalized = normalizeHeader(value)
+        return when {
+            normalized.contains(normalizeHeader("الختم الزمني-الوقت")) ||
+                normalized.contains("timestamptime") -> 150
+            normalized.contains(normalizeHeader("وقت الرسالة")) -> 110
+            normalized.contains(normalizeHeader("وقت فقط")) -> 105
+            normalized.contains(normalizeHeader("وقت الاستلام")) ||
+                normalized.contains(normalizeHeader("وقت الارسال")) -> 90
+            else -> 50
+        }
+    }
+
+    private fun isNonMessageTimestampHeader(value: String): Boolean {
+        val normalized = normalizeHeader(value)
+        return normalized.contains(normalizeHeader("وقت البدء")) ||
+            normalized.contains("starttime") ||
+            normalized.contains(normalizeHeader("تاريخ البدء"))
+    }
+
+    private fun isFullDateTimeCell(value: String): Boolean {
+        val normalized = ArabicNormalizer.normalizeDigitsToAscii(value)
+            .replace(Regex("""\s*\(UTC[+-]\d{1,2}(?::?\d{2})?\)\s*$""", RegexOption.IGNORE_CASE), "")
+        return Regex(
+            """(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})\s+\d{1,2}:\d{2}""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(normalized)
+    }
+
+    private fun isEncodedHexPayload(value: String): Boolean {
+        val compact = value.filterNot(Char::isWhitespace)
+        return compact.length >= 16 && compact.length % 2 == 0 &&
+            compact.any { it in 'a'..'f' || it in 'A'..'F' } &&
+            compact.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
     }
 
     private fun pureTimeCoverage(rows: List<SmsRawSpreadsheetRow>, column: Int): Double {
@@ -417,7 +518,7 @@ object SmsColumnDetector {
     }
 
     private fun isPureTimeCell(value: String): Boolean =
-        Regex("""^\s*\d{1,2}:\d{2}(:\d{2})?\s*([AP]M|ص|م)?\s*$""", RegexOption.IGNORE_CASE)
+        Regex("""^\s*\d{1,2}:\d{2}(:\d{2})?\s*([AP]M|ص|م)?\s*(\(UTC[+-]\d{1,2}(:?\d{2})?\))?\s*$""", RegexOption.IGNORE_CASE)
             .matches(ArabicNormalizer.normalizeDigitsToAscii(value))
 
     private fun hasExplicitUtcOffset(value: String): Boolean =
