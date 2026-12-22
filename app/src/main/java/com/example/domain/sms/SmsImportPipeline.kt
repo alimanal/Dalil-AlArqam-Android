@@ -356,7 +356,7 @@ object SmsImportPipeline {
             if (embeddedTime > 0.0000001) return millis
             if (time.isBlank()) return millis
             parseCompleteDateTime(time, effectiveTimeZone)?.let { return it }
-            val explicitTime = parseTimeFraction(time) ?: return null
+            val explicitTime = parseTimeFraction(time, effectiveTimeZone) ?: return null
             return millis + explicitTime
         }
 
@@ -438,15 +438,15 @@ object SmsImportPipeline {
         return normalized.contains("المالك") || normalized.contains("owner")
     }
 
-    private fun parseTimeFraction(value: String): Long? {
+    private fun parseTimeFraction(value: String, timeZone: TimeZone): Long? {
         if (value.isBlank()) return 0L
         val formats = listOf("H:mm:ss", "H:mm", "h:mm:ss a", "hh:mm:ss a", "h:mm a", "hh:mm a")
         for (pattern in formats) {
-            val dateFormatter = formatter(pattern, TimeZone.getDefault())
+            val dateFormatter = formatter(pattern, timeZone)
             val position = ParsePosition(0)
             val parsed = dateFormatter.parse(value, position)
             if (parsed != null && position.index == value.length) {
-                val calendar = java.util.Calendar.getInstance().apply { time = parsed }
+                val calendar = java.util.Calendar.getInstance(timeZone).apply { time = parsed }
                 return ((calendar.get(java.util.Calendar.HOUR_OF_DAY) * 3600L +
                     calendar.get(java.util.Calendar.MINUTE) * 60L +
                     calendar.get(java.util.Calendar.SECOND)) * 1000L)
