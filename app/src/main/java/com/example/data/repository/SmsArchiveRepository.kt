@@ -1,6 +1,7 @@
 package com.example.data.repository
 
 import com.example.data.db.dao.SmsArchiveDao
+import com.example.data.db.dao.insertMessagesDeduplicated
 import com.example.data.db.dao.SmsArchiveOverview
 import com.example.data.db.dao.SmsConversationSummary
 import com.example.data.db.dao.SmsArchiveAssociation
@@ -220,8 +221,8 @@ class SmsArchiveRepository(
     }
 
     /**
-     * Inserts bounded chunks without deduplicating. Repeated Excel rows remain distinct messages
-     * with their own source row provenance.
+     * Inserts bounded chunks and skips exact message duplicates already present in this archive,
+     * even when they originate from a different workbook. Non-identical rows remain distinct.
      */
     suspend fun insertMessageBatches(
         archiveId: Long,
@@ -236,13 +237,13 @@ class SmsArchiveRepository(
             require(message.archiveId == archiveId) { "لا يجوز خلط رسائل أرشيفات مختلفة." }
             batch.add(message)
             if (batch.size >= batchSize) {
-                inserted += smsDao.insertMessages(batch.toList()).count { it != -1L }
+                inserted += smsDao.insertMessagesDeduplicated(batch.toList()).count { it != -1L }
                 batch.clear()
                 onBatchCommitted(inserted)
             }
         }
         if (batch.isNotEmpty()) {
-            inserted += smsDao.insertMessages(batch.toList()).count { it != -1L }
+            inserted += smsDao.insertMessagesDeduplicated(batch.toList()).count { it != -1L }
             onBatchCommitted(inserted)
         }
         smsDao.touchArchive(archiveId, System.currentTimeMillis())
