@@ -886,7 +886,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             val preview = current.preview ?: return@update current
             val primary = PhoneNormalizer.normalize(preview.ownerPhone.orEmpty(), "YE")
                 .takeIf { it.isValid }?.normalizedPhone
-            val aliases = value.split(Regex("""[,;،|\\n]|\\s*-\\s*"""))
+            val aliases = value.split(Regex("""[,;،|\n]|\s*-\s*"""))
                 .map(String::trim)
                 .filter(String::isNotBlank)
                 .mapNotNull { raw ->
@@ -1010,6 +1010,18 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             _state.update { it.copy(isImporting = false, importStage = null,
                 autoImportQueue = it.autoImportQueue && !clearArchiveScreenWhenIdle,
                 errorMessage = "اختر أرشيفاً أو أنشئ مساراً جديداً، ثم حدد ملف Excel.") }
+            return
+        }
+        val aliasTokens = preview.ownerPhoneAliasesText
+            .split(Regex("""[,;،|\n]|\s*-\s*"""))
+            .map(String::trim)
+            .filter(String::isNotBlank)
+        if (aliasTokens.any { !PhoneNormalizer.normalize(it, "YE").isValid }) {
+            _state.update { it.copy(
+                isImporting = false,
+                importStage = null,
+                errorMessage = "أحد أرقام المالك البديلة غير صالح. صححه أو احذفه قبل الاستيراد."
+            ) }
             return
         }
         val included = preview.sheets.filter { it.include }

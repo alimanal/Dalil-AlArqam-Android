@@ -114,7 +114,7 @@ object OwnerFolderNameResolver {
 
     fun cleanFileName(fileName: String): String {
         val leaf = fileName.substringAfterLast('/').substringAfterLast('\\')
-        val stem = leaf.replace(Regex("""\\.(xlsx|xlsm|xls|csv|tsv)$""", RegexOption.IGNORE_CASE), "")
+        val stem = leaf.replace(Regex("""\.(xlsx|xlsm|xls|csv|tsv)$""", RegexOption.IGNORE_CASE), "")
         return cleanOwnerName(stem)
     }
 

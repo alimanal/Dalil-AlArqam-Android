@@ -228,15 +228,21 @@ object SmsImportFilter {
     }
 
     internal fun isMissedCallNotification(body: String): Boolean {
-        val normalized = normalizeBody(ArabicNormalizer.normalizeDigitsToAscii(ArabicNormalizer.normalize(body)))
-        return MISSED_CALL_PATTERNS.any { it.containsMatchIn(normalized) }
+        // Normalize first: ArabicNormalizer maps ة to ه and converts both Arabic digit sets.
+        val normalized = normalizeBody(ArabicNormalizer.normalize(body))
+        val hasMissedCallPhrase = MISSED_CALL_PHRASES.any(normalized::contains)
+        val hasFromMarker = normalized.split(' ').contains("من")
+        val hasCallerNumber = Regex("""(?<!\d)\d{7,15}(?!\d)""")
+            .containsMatchIn(ArabicNormalizer.normalizeDigitsToAscii(normalized))
+        return hasMissedCallPhrase && hasFromMarker && hasCallerNumber
     }
 
-    private val MISSED_CALL_PATTERNS = listOf(
-        Regex("""لديك\s*(?:\d+\s*)?مكالم(?:ة|ات)\s*(?:فائتة|فائته|مفقودة|مفقوده)"""),
-        Regex("""(?:مكالمة|مكالمات)\s*(?:فائتة|فائته|مفقودة|مفقوده)\s*من\s*[+0-9]"""),
-        Regex("""(?:missed|miss)\s*call(?:s)?\s*(?:from)?\s*[+0-9]""")
-    )
+    private val MISSED_CALL_PHRASES = listOf(
+        "مكالمة فائتة",
+        "مكالمة مفقودة",
+        "مكالمات فائتة",
+        "مكالمات مفقودة"
+    ).map(ArabicNormalizer::normalize).map(::normalizeBody)
 
     private fun isKnownCarrierSender(sender: String): Boolean =
         carrierSenderAliases.any { alias ->
