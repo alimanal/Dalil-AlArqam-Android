@@ -69,8 +69,8 @@ class OwnerFolderNameResolverTests {
 
     @Test fun exportAndBackupPatternsAreGenericWithPrefixesAndSuffixes() {
         listOf(
-            "My Contacts To Excel 2026", "VCF-to-Excel", "ContactsBackup",
-            "Daily Backup Folder", "Exported Contacts 2025", "SMS Backup 2",
+            "My Contacts To Excel 2026", "VCF-to-Excel", "Contact.to.Excel",
+            "ContactsBackup", "Daily Backup Folder", "Exported Contacts 2025", "SMS Backup 2",
             "WhatsApp Business Media", "Telegram Documents", "Viber Received Files"
         ).forEach { folder ->
             assertTrue("$folder should be treated as a technical folder", OwnerFolderNameResolver.isGenericFolder(folder))
