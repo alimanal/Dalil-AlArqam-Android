@@ -1088,6 +1088,7 @@ jobs:
             ${{ runner.temp }}/android15-emulator.log
             ${{ runner.temp }}/android15-startup-test.log
             ${{ runner.temp }}/android15-startup-logcat.txt
+            ${{ runner.temp }}/android15-startup-logcat-attempt-*.txt
             ${{ runner.temp }}/android15-diagnostics/**
             app/build/outputs/androidTest-results/connected/debug/**
             app/build/reports/androidTests/connected/debug/**
