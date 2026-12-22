@@ -899,7 +899,7 @@ fun DaleelRootApp(
                                             pendingSmsCollectionName = collectionName
                                             pendingSmsCollectionId = collectionId
                                             smsExcelPicker.launch(
-                                                arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                                                arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.ms-excel", "application/vnd.ms-excel.sheet.macroEnabled.12", "text/csv", "text/tab-separated-values", "text/plain", "application/octet-stream", "*/*")
                                             )
                                         }
                                     },
