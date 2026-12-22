@@ -13,6 +13,13 @@ import com.example.domain.normalization.ArabicNormalizer
  */
 object SmsImportFilter {
 
+    // [مُعدل] تُهيّأ تعبيرات التطبيع قبل قوائم الأسماء التي تستدعي normalizeToken أثناء التهيئة.
+    private val MISSED_CALL_NUMBER_REGEX = Regex("""(?<!\d)\d{7,15}(?!\d)""")
+    private val YOU_MTN_NOTICE_REGEX = Regex("""^\d{7,15}\s+اتصل بك في\b""")
+    private val DIACRITICS_REGEX = Regex("""[\u064B-\u065F\u0670]""")
+    private val TOKEN_SEPARATOR_REGEX = Regex("""[\p{Punct}\p{Z}\s]+""")
+    private val WHITESPACE_REGEX = Regex("""\s+""")
+
     enum class Decision {
         KEEP,
         EXCLUDE,
@@ -256,13 +263,6 @@ object SmsImportFilter {
         return youMtnNotice || mawjoodNotice ||
             (hasMissedCallPhrase && hasFromMarker && hasCallerNumber)
     }
-
-    // [مُضاف] أنماط ثابتة؛ لا تُنشأ Regex جديدة عند تصنيف كل رسالة.
-    private val MISSED_CALL_NUMBER_REGEX = Regex("""(?<!\d)\d{7,15}(?!\d)""")
-    private val YOU_MTN_NOTICE_REGEX = Regex("""^\d{7,15}\s+اتصل بك في\b""")
-    private val DIACRITICS_REGEX = Regex("""[\u064B-\u065F\u0670]""")
-    private val TOKEN_SEPARATOR_REGEX = Regex("""[\p{Punct}\p{Z}\s]+""")
-    private val WHITESPACE_REGEX = Regex("""\s+""")
 
     private val MISSED_CALL_PHRASES = listOf(
         "مكالمة فائتة",
