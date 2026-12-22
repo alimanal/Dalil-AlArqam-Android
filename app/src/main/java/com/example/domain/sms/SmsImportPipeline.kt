@@ -407,9 +407,10 @@ object SmsImportPipeline {
     private fun isServiceSenderId(value: String): Boolean {
         val token = value.trim()
         if (token.isEmpty()) return false
-        if (token.any(Char::isLetter)) return true
+        val compact = ArabicNormalizer.normalize(token).filter(Char::isLetterOrDigit)
+        if (compact.any(Char::isLetter)) return compact.length in 4..32
         val digits = ArabicNormalizer.normalizeDigitsToAscii(token).filter(Char::isDigit)
-        return digits.length in 3..6
+        return digits.length in 4..6
     }
 
     private fun cleanMessageBody(value: String): String = value
