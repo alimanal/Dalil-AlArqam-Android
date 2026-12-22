@@ -4,6 +4,7 @@ import com.example.data.db.entity.SmsMessageEntity
 import com.example.domain.importer.PhoneCellValueExtractor
 import com.example.domain.normalization.ArabicNormalizer
 import com.example.domain.normalization.PhoneNormalizer
+import com.example.domain.normalization.NormalizedPhoneResult
 import java.text.ParsePosition
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -54,6 +55,28 @@ data class SmsRowImportResult(
  */
 object SmsImportPipeline {
 
+    // [مُضاف] إعادة استخدام Regex وSimpleDateFormat بدلاً من إنشائها لكل رسالة.
+    private val OFFSET_SUFFIX_REGEX = Regex("""\s*\(UTC[+-]\d{1,2}(?::?\d{2})?\)\s*$""", RegexOption.IGNORE_CASE)
+    private val WEEKDAY_PREFIX_REGEX = Regex("""^\s*[\p{L}]+\s+""")
+    private val AT_SEPARATOR_REGEX = Regex("""\s+at\s+""", RegexOption.IGNORE_CASE)
+    private val EXPLICIT_UTC_OFFSET_REGEX = Regex("""\(UTC([+-])(\d{1,2})(?::?(\d{2}))?\)""", RegexOption.IGNORE_CASE)
+    private val DIRECTION_SEPARATOR_REGEX = Regex("""[\s_\-]+""")
+    private val EMBEDDED_PHONE_REGEX = Regex("""(?<![\p{L}\p{N}])\+?[0-9][0-9\s().,/-]*[0-9](?![\p{L}\p{N}])""")
+    private val EMBEDDED_LABEL_REGEX = Regex("""(?iu)\b(?:رقم|هاتف|phone|number|mobile)\b""")
+    private val EMBEDDED_PUNCTUATION_REGEX = Regex("""[|,;:()\[\]{}]+""")
+    private val WHITESPACE_REGEX = Regex("""\s+""")
+    private val FORMATTERS = ThreadLocal.withInitial { HashMap<String, SimpleDateFormat>() }
+
+    private fun formatter(pattern: String, timeZone: TimeZone): SimpleDateFormat {
+        val key = timeZone.id + "|" + pattern
+        return FORMATTERS.get().getOrPut(key) {
+            SimpleDateFormat(pattern, Locale.US).apply {
+                isLenient = false
+                this.timeZone = timeZone
+            }
+        }
+    }
+
     fun mapRow(
         row: SmsRawSpreadsheetRow,
         mapping: SmsColumnMapping,
@@ -61,7 +84,8 @@ object SmsImportPipeline {
         sourceFileId: Long,
         importedAt: Long = System.currentTimeMillis(),
         timeZone: TimeZone = TimeZone.getDefault(),
-        filterSettings: SmsImportFilter.Settings = SmsImportFilter.Settings()
+        filterSettings: SmsImportFilter.Settings = SmsImportFilter.Settings(),
+        preNormalizedOwnerPhone: NormalizedPhoneResult? = null
     ): SmsRowImportResult {
         fun cell(index: Int): String = row.cells.getOrNull(index).orEmpty()
             .replace("\u0000", "")
@@ -69,18 +93,26 @@ object SmsImportPipeline {
 
         val body = cleanMessageBody(cell(mapping.bodyColumn))
         if (body.isBlank()) return SmsRowImportResult(null, false, false, null, "نص الرسالة فارغ.")
-        fun extractOnePhone(raw: String): String? =
-            PhoneCellValueExtractor.extractDistinctValid(raw, "YE").singleOrNull()
+        // [مُعدل] تجنب إعادة استخراج الرقم نفسه وتطبيعه داخل صف الرسالة.
+        val extractedPhoneCache = HashMap<String, String?>()
+        fun extractOnePhone(raw: String): String? {
+            if (extractedPhoneCache.containsKey(raw)) return extractedPhoneCache[raw]
+            return PhoneCellValueExtractor.extractDistinctValid(raw, "YE").singleOrNull()
+                .also { extractedPhoneCache[raw] = it }
+        }
+        val normalizedPhoneCache = HashMap<String, NormalizedPhoneResult>()
+        fun normalizePhone(raw: String): NormalizedPhoneResult =
+            normalizedPhoneCache.getOrPut(raw) { PhoneNormalizer.normalize(raw, "YE") }
         val ownerRaw = mapping.ownerPhone.orEmpty().trim()
         val ownerLabel = mapping.ownerName.orEmpty().trim().ifBlank { "صاحب الهاتف غير محدد" }
-        val ownerPhone = PhoneNormalizer.normalize(ownerRaw, "YE")
+        val ownerPhone = preNormalizedOwnerPhone ?: normalizePhone(ownerRaw)
         val ownerHasVerifiedPhone = ownerPhone.isValid
         val ownerEndpoint = if (ownerHasVerifiedPhone) ownerRaw else ownerLabel
         var inferredPeerName = ""
         fun endpointMatchesOwner(raw: String): Boolean {
             if (!ownerHasVerifiedPhone) return false
             val peer = extractOnePhone(raw) ?: return false
-            val normalized = PhoneNormalizer.normalize(peer, "YE")
+            val normalized = normalizePhone(peer)
             return normalized.isValid && normalized.normalizedPhone == ownerPhone.normalizedPhone
         }
         fun resolveEndpoint(raw: String): String {
@@ -89,7 +121,7 @@ object SmsImportPipeline {
         }
         fun directionKind(raw: String): String? {
             val normalized = ArabicNormalizer.normalize(raw).lowercase(Locale.ROOT)
-                .replace(Regex("[\\s_\\-]+"), "")
+                .replace(DIRECTION_SEPARATOR_REGEX, "")
             return when (normalized) {
                 "inbox", "incoming", "received", "receive", "in", "وارد", "واردة", "وارده", "استلام" -> "IN"
                 "sent", "outbox", "outgoing", "send", "out", "صادر", "صادرة", "صادره", "ارسال" -> "OUT"
@@ -182,8 +214,8 @@ object SmsImportPipeline {
             receiver = resolvedReceiver
         }
         if (sender.isBlank() || receiver.isBlank()) return SmsRowImportResult(null, false, false, null, "رقم المرسل أو المستقبل فارغ.")
-        val senderPhone = PhoneNormalizer.normalize(sender, "YE")
-        val receiverPhone = PhoneNormalizer.normalize(receiver, "YE")
+        val senderPhone = normalizePhone(sender)
+        val receiverPhone = normalizePhone(receiver)
         val hasUnknownOwnerEndpoint = unknownOwnerIsSender || unknownOwnerIsReceiver
         val decision = if (hasUnknownOwnerEndpoint && peerIsSenderForUnknownOwner != null) {
             val peerRaw = if (peerIsSenderForUnknownOwner == true) sender else receiver
@@ -191,10 +223,16 @@ object SmsImportPipeline {
                 peerPhone = peerRaw,
                 body = body,
                 peerIsSender = peerIsSenderForUnknownOwner == true,
-                settings = filterSettings
+                settings = filterSettings,
+                validatedPeerPhone = if (peerIsSenderForUnknownOwner == true) senderPhone else receiverPhone
             )
         } else {
-            SmsImportFilter.classify(SmsImportFilter.Message(sender, receiver, body), filterSettings)
+            SmsImportFilter.classify(
+                SmsImportFilter.Message(sender, receiver, body),
+                filterSettings,
+                validatedSenderPhone = senderPhone,
+                validatedReceiverPhone = receiverPhone
+            )
         }
         if (!decision.shouldImport) {
             return SmsRowImportResult(
@@ -229,9 +267,10 @@ object SmsImportPipeline {
         val receivedColumn = mapping.receivedTimestampColumn
         val sentColumn = mapping.sentTimestampColumn
         val selectedDateValue = if (receivedColumn != null && sentColumn != null) {
-            val owner = PhoneNormalizer.normalize(ownerRaw, "YE")
-            val senderNormalized = PhoneNormalizer.normalize(sender, "YE")
-            val receiverNormalized = PhoneNormalizer.normalize(receiver, "YE")
+            // [مُعدل] استخدم نتائج التطبيع المحسوبة لهذا الصف بدلاً من تكرارها.
+            val owner = ownerPhone
+            val senderNormalized = senderPhone
+            val receiverNormalized = receiverPhone
             when {
                 owner.isValid && senderNormalized.isValid && senderNormalized.normalizedPhone == owner.normalizedPhone -> cell(sentColumn)
                 owner.isValid && receiverNormalized.isValid && receiverNormalized.normalizedPhone == owner.normalizedPhone -> cell(receivedColumn)
@@ -286,16 +325,15 @@ object SmsImportPipeline {
         val effectiveTimeZone = explicitUtcOffsetTimeZone(dateValue)
             ?: explicitUtcOffsetTimeZone(timeValue)
             ?: timeZone
-        val offsetSuffix = Regex("""\s*\(UTC[+-]\d{1,2}(?::?\d{2})?\)\s*$""", RegexOption.IGNORE_CASE)
         var date = ArabicNormalizer.normalizeDigitsToAscii(dateValue.trim())
-        date = date.replace(offsetSuffix, "").trim()
+        date = date.replace(OFFSET_SUFFIX_REGEX, "").trim()
         if (date.isEmpty()) return null
         // SMS Backup: "الأحد ٣١/١٠/٢٠٢١ at ٠٩:٥٩:٣٥ ص".
-        date = date.replace(Regex("""^\s*[\p{L}]+\s+"""), "")
-        date = date.replace(Regex("""\s+at\s+""", RegexOption.IGNORE_CASE), " ").trim()
+        date = date.replace(WEEKDAY_PREFIX_REGEX, "")
+        date = date.replace(AT_SEPARATOR_REGEX, " ").trim()
         date = normalizeArabicTime(date)
         val time = normalizeArabicTime(
-            ArabicNormalizer.normalizeDigitsToAscii(timeValue.trim().replace(offsetSuffix, "").trim())
+            ArabicNormalizer.normalizeDigitsToAscii(timeValue.trim().replace(OFFSET_SUFFIX_REGEX, "").trim())
         )
 
         // Excel's 1900 date system stores dates as day fractions. The 1899-12-30
@@ -319,12 +357,9 @@ object SmsImportPipeline {
         val combined = if (time.isBlank()) date else "$date $time"
         val patterns = if (time.isBlank()) DATE_ONLY_OR_TIME_PATTERNS else DATE_AND_TIME_PATTERNS
         for (pattern in patterns) {
-            val formatter = SimpleDateFormat(pattern, Locale.US).apply {
-                isLenient = false
-                this.timeZone = effectiveTimeZone
-            }
+            val dateFormatter = formatter(pattern, effectiveTimeZone)
             val position = ParsePosition(0)
-            val parsed = formatter.parse(combined, position)
+            val parsed = dateFormatter.parse(combined, position)
             if (parsed != null && position.index == combined.length) return parsed.time
         }
         return null
@@ -336,8 +371,7 @@ object SmsImportPipeline {
             .replace("ص", "AM").replace("م", "PM").trim()
 
     private fun explicitUtcOffsetTimeZone(value: String): TimeZone? {
-        val match = Regex("""\(UTC([+-])(\d{1,2})(?::?(\d{2}))?\)""", RegexOption.IGNORE_CASE)
-            .find(value) ?: return null
+        val match = EXPLICIT_UTC_OFFSET_REGEX.find(value) ?: return null
         val hours = match.groupValues[2].toIntOrNull() ?: return null
         val minutes = match.groupValues[3].takeIf(String::isNotBlank)?.toIntOrNull() ?: 0
         if (hours > 14 || minutes > 59) return null
@@ -348,16 +382,13 @@ object SmsImportPipeline {
 
     private fun parseCompleteDateTime(value: String, timeZone: TimeZone): Long? {
         val cleaned = ArabicNormalizer.normalizeDigitsToAscii(value.trim())
-            .replace(Regex("""\s*\(UTC[+-]\d{1,2}(?::?\d{2})?\)\s*$""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""\s+at\s+""", RegexOption.IGNORE_CASE), " ")
+            .replace(OFFSET_SUFFIX_REGEX, "")
+            .replace(AT_SEPARATOR_REGEX, " ")
         val normalized = normalizeArabicTime(cleaned)
         for (pattern in DATE_AND_TIME_PATTERNS + DATE_ONLY_OR_TIME_PATTERNS) {
-            val formatter = SimpleDateFormat(pattern, Locale.US).apply {
-                isLenient = false
-                this.timeZone = timeZone
-            }
+            val dateFormatter = formatter(pattern, timeZone)
             val position = ParsePosition(0)
-            val parsed = formatter.parse(normalized, position)
+            val parsed = dateFormatter.parse(normalized, position)
             if (parsed != null && position.index == normalized.length) return parsed.time
         }
         return null
@@ -395,9 +426,9 @@ object SmsImportPipeline {
         if (value.isBlank()) return 0L
         val formats = listOf("H:mm:ss", "H:mm", "h:mm:ss a", "hh:mm:ss a", "h:mm a", "hh:mm a")
         for (pattern in formats) {
-            val formatter = SimpleDateFormat(pattern, Locale.US).apply { isLenient = false }
+            val dateFormatter = formatter(pattern, TimeZone.getDefault())
             val position = ParsePosition(0)
-            val parsed = formatter.parse(value, position)
+            val parsed = dateFormatter.parse(value, position)
             if (parsed != null && position.index == value.length) {
                 val calendar = java.util.Calendar.getInstance().apply { time = parsed }
                 return ((calendar.get(java.util.Calendar.HOUR_OF_DAY) * 3600L +
