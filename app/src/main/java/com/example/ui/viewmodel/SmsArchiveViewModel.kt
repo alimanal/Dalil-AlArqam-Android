@@ -671,7 +671,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             pendingFolderOwnerGroups = emptyList(),
             selectedPendingFolderOwnerKey = null,
             pendingCollectionFolderName = null,
-            pendingCollectionFolderId = null
+            pendingCollectionFolderId = null,
+            pendingFolderDisplayName = null,
+            pendingFolderTargetCollectionName = null
         ) }
     }
 
@@ -747,6 +749,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         _state.update { it.copy(
             pendingCollectionFolderName = null,
             pendingCollectionFolderId = null,
+            pendingFolderDisplayName = null,
+            pendingFolderTargetCollectionName = null,
             pendingFolderOwnerGroups = emptyList(),
             selectedPendingFolderOwnerKey = null,
             pendingFolderOwnerLevel = 0

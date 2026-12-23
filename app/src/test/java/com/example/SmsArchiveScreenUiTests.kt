@@ -91,6 +91,64 @@ class SmsArchiveScreenUiTests {
         assertEquals(1, folderPickerCalls)
     }
 
+
+    @Test
+    fun pendingFolderShowsOwnerLevelOptionsAndEditableGroup() {
+        var selectedLevel = -1
+        var selectedGroup = ""
+        composeRule.setContent {
+            DaleelTheme {
+                SmsArchiveScreen(
+                    state = SmsArchiveUiState(
+                        pendingCollectionFolderName = "تفريغات شهر 3",
+                        pendingFolderDisplayName = "تفريغات شهر 3",
+                        pendingFolderTargetCollectionName = "تفريغات شهر 3",
+                        pendingFolderOwnerGroups = listOf(
+                            com.example.domain.importer.FolderOwnerGroupPreview(
+                                key = "تفريغات شهر 3/أحمد صالح",
+                                folderName = "أحمد صالح",
+                                ownerName = "أحمد صالح",
+                                fileCount = 2
+                            )
+                        ),
+                        selectedPendingFolderOwnerKey = "تفريغات شهر 3/أحمد صالح"
+                    ),
+                    isOwner = true,
+                    onPickArchiveFolder = {},
+                    onDeleteArchive = {},
+                    onRenameArchive = { _, _ -> },
+                    onSelectArchive = {},
+                    onPickExcel = {},
+                    onPickExcelFolder = {},
+                    onStartImport = {},
+                    onUpdateColumn = { _, _, _ -> },
+                    onOwnerIdentityChange = { _, _ -> },
+                    onIncludeSheet = { _, _ -> },
+                    onExcludeCarriersChange = {},
+                    onExcludeAdvertisementsChange = {},
+                    onExcludeMissedCallNotificationsChange = {},
+                    onAllowedSendersChange = {},
+                    onAllowedPhrasesChange = {},
+                    onSearchPhone = {},
+                    onOpenConversation = {},
+                    onLoadMoreMessages = {},
+                    onCloseConversation = {},
+                    onBackToArchives = {},
+                    onPendingFolderOwnerLevelChange = { selectedLevel = it },
+                    onSelectPendingFolderOwnerGroup = { selectedGroup = it }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("sms_folder_owner_level_0").assertIsDisplayed()
+        composeRule.onNodeWithTag("sms_folder_owner_level_1").performClick()
+        assertEquals(1, selectedLevel)
+        composeRule.onNodeWithTag("sms_folder_owner_group_${"تفريغات شهر 3/أحمد صالح".hashCode()}")
+            .performClick()
+        assertEquals("تفريغات شهر 3/أحمد صالح", selectedGroup)
+        composeRule.onNodeWithTag("sms_folder_owner_group_name").assertIsDisplayed()
+    }
+
     @Test
     fun standardUserSeesArchiveEmptyStateWithoutOwnerImportControls() {
         composeRule.setContent {
