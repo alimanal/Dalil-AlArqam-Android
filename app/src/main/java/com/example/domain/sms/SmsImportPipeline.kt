@@ -202,6 +202,18 @@ object SmsImportPipeline {
                     else -> Unit
                 }
             }
+            val mappedPeerName = when {
+                senderIsOwner && !receiverIsOwner ->
+                    receiverNameRaw.ifBlank { extractEmbeddedName(receiverCell) }
+                receiverIsOwner && !senderIsOwner ->
+                    senderNameRaw.ifBlank { extractEmbeddedName(senderCell) }
+                direction == "IN" ->
+                    senderNameRaw
+                direction == "OUT" ->
+                    receiverNameRaw
+                else -> ""
+            }
+            if (mappedPeerName.isNotBlank()) inferredPeerName = mappedPeerName
             sender = resolvedSender
             receiver = resolvedReceiver
         }
