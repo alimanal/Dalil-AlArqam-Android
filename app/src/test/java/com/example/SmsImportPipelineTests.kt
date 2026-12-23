@@ -17,6 +17,37 @@ import java.util.TimeZone
 class SmsImportPipelineTests {
 
     @Test
+    fun thousandRowWorkerBatchesPreserveEveryMappedMessageAndFilteringDecision() {
+        assertEquals(1_000, com.example.domain.sms.SmsArchiveImportWorker.BATCH_SIZE)
+        assertEquals(1_000, com.example.domain.importer.ImportEngine.SQLITE_IMPORT_BATCH_SIZE)
+
+        val kept = ArrayList<Long>()
+        val excluded = ArrayList<Long>()
+        for (rowNumber in 1L..1_001L) {
+            val result = SmsImportPipeline.mapRow(
+                row = SmsRawSpreadsheetRow(
+                    sheetName = "Messages",
+                    rowNumber = rowNumber,
+                    cells = listOf(
+                        "777123456",
+                        "711234567",
+                        "رسالة شخصية رقم $rowNumber",
+                        "2026-12-05",
+                        "14:35"
+                    )
+                ),
+                mapping = SmsColumnMapping(0, 1, 2, 3, 4),
+                archiveId = 90,
+                sourceFileId = 91
+            )
+            if (result.excluded) excluded += rowNumber
+            else if (result.message != null) kept += result.message.rowNumber
+        }
+        assertTrue(excluded.isEmpty())
+        assertEquals((1L..1_001L).toList(), kept)
+    }
+
+    @Test
     fun mapsPersonalMessageAndKeepsOriginalRowProvenance() {
         val result = SmsImportPipeline.mapRow(
             row = SmsRawSpreadsheetRow(

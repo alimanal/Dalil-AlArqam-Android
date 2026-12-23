@@ -97,6 +97,38 @@ class SmsXlsxStreamingReaderTests {
         }
     }
 
+    @Test
+    fun fullImportLoadsSmallSharedStringsInMemoryWithoutTemporarySqlite() = runBlocking {
+        val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-full-shared-memory").toFile()
+        val file = File(directory, "messages.xlsx")
+        try {
+            ZipOutputStream(file.outputStream()).use { zip ->
+                addEntry(zip, "xl/workbook.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>""")
+                addEntry(zip, "xl/_rels/workbook.xml.rels",
+                    """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>""")
+                addEntry(zip, "xl/sharedStrings.xml",
+                    """<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>Sender</t></si><si><t>Receiver</t></si><si><t>Message</t></si><si><t>Date</t></si><si><t>712345678</t></si><si><t>771234567</t></si><si><t>مرحبا من الدفعة</t></si><si><t>2026-12-01</t></si></sst>""")
+                addEntry(zip, "xl/worksheets/sheet1.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c><c r="D1" t="s"><v>3</v></c></row><row r="2"><c r="A2" t="s"><v>4</v></c><c r="B2" t="s"><v>5</v></c><c r="C2" t="s"><v>6</v></c><c r="D2" t="s"><v>7</v></c></row></sheetData></worksheet>""")
+            }
+            val reader = SmsStreamingReaderFactory.open(file, directory)
+            try {
+                val sample = reader.readSampleRows(reader.sheets().single(), 10)
+                assertEquals(listOf("Sender", "Receiver", "Message", "Date"), sample.first().cells)
+                assertEquals(listOf("712345678", "771234567", "مرحبا من الدفعة", "2026-12-01"), sample[1].cells)
+                assertTrue(
+                    "Small sharedStrings.xml must bypass the temporary SQLite database.",
+                    directory.listFiles()?.none { it.name.startsWith("sms-shared-strings-") } == true
+                )
+            } finally {
+                reader.close()
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     private fun addEntry(zip: ZipOutputStream, name: String, content: String) {
         zip.putNextEntry(ZipEntry(name))
         zip.write(content.toByteArray(Charsets.UTF_8))

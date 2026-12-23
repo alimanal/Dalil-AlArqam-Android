@@ -1110,7 +1110,7 @@ class ImportEngine(
     companion object {
         private const val DUPLICATE_LOOKUP_BATCH_SIZE = 250
 
-        private const val SQLITE_IMPORT_BATCH_SIZE = 1_000
+        internal const val SQLITE_IMPORT_BATCH_SIZE = 1_000
         private const val MIN_ESTIMATED_IMPORT_BYTES_PER_ENTRY = 768L
         private const val IMPORT_ENTRY_FIXED_OVERHEAD_BYTES = 256L
         private const val IMPORT_NAME_STORAGE_MULTIPLIER = 6L

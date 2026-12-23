@@ -231,18 +231,26 @@ class SmsArchiveImportWorker(
                 val visibleStage = if (task.batchId != null) {
                     "ملف ${task.batchIndex} من ${task.batchCount} • $stage"
                 } else stage
-                setProgress(
+                val progressData = if (task.batchId != null) {
                     workDataOf(
-                        KEY_BATCH_INDEX to task.batchIndex.takeIf { task.batchId != null },
-                        KEY_BATCH_COUNT to task.batchCount.takeIf { task.batchId != null },
+                        KEY_BATCH_INDEX to task.batchIndex,
+                        KEY_BATCH_COUNT to task.batchCount,
                         KEY_TOTAL_ROWS to totalRows,
-                        KEY_IMPORTED_ROWS to batch.size.toLong(),
                         KEY_EXCLUDED_ROWS to excludedRows,
                         KEY_INVALID_ROWS to invalidRows,
                         KEY_REVIEW_ROWS to reviewRows,
                         KEY_STAGE to visibleStage
                     )
-                )
+                } else {
+                    workDataOf(
+                        KEY_TOTAL_ROWS to totalRows,
+                        KEY_EXCLUDED_ROWS to excludedRows,
+                        KEY_INVALID_ROWS to invalidRows,
+                        KEY_REVIEW_ROWS to reviewRows,
+                        KEY_STAGE to visibleStage
+                    )
+                }
+                setProgress(progressData)
                 setForeground(createForegroundInfo(visibleStage))
                 lastProgressRows = totalRows
                 lastProgressAtMs = SystemClock.elapsedRealtime()
@@ -457,7 +465,7 @@ class SmsArchiveImportWorker(
         const val KEY_DUPLICATE_SOURCE = "sms_archive_duplicate_source"
         private const val CHANNEL_ID = "sms_archive_import"
         private const val NOTIFICATION_ID = 4207
-        private const val BATCH_SIZE = 1_000
+        internal const val BATCH_SIZE = 1_000
         private const val PROGRESS_INTERVAL = 500L
         private const val PROGRESS_INTERVAL_MS = 350L
         private const val MAX_RETRIES = 4

@@ -1,5 +1,6 @@
 package com.example
 
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertIsDisplayed
@@ -50,6 +51,46 @@ class SmsArchiveScreenUiTests {
         timestampMs = 1_700_000_000_000L,
         peerNameRaw = "جهة الاختبار"
     )
+
+    @Test
+    fun skippedFileDetailsAreHiddenWhileBackgroundImportIsRunning() {
+        composeRule.setContent {
+            DaleelTheme {
+                SmsArchiveScreen(
+                    state = SmsArchiveUiState(
+                        isImporting = true,
+                        importStage = "ملف 2 من 4 • جاري الاستيراد",
+                        skippedFileCount = 3,
+                        skippedFileIssues = listOf("ملف قديم.xlsx: خطأ معاينة سابق")
+                    ),
+                    isOwner = true,
+                    onPickArchiveFolder = {},
+                    onDeleteArchive = {},
+                    onRenameArchive = { _, _ -> },
+                    onSelectArchive = {},
+                    onPickExcel = {},
+                    onPickExcelFolder = {},
+                    onStartImport = {},
+                    onUpdateColumn = { _, _, _ -> },
+                    onOwnerIdentityChange = { _, _ -> },
+                    onIncludeSheet = { _, _ -> },
+                    onExcludeCarriersChange = {},
+                    onExcludeAdvertisementsChange = {},
+                    onExcludeMissedCallNotificationsChange = {},
+                    onAllowedSendersChange = {},
+                    onAllowedPhrasesChange = {},
+                    onSearchPhone = {},
+                    onOpenConversation = {},
+                    onLoadMoreMessages = {},
+                    onCloseConversation = {},
+                    onBackToArchives = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("sms_archive_skipped_files").assertDoesNotExist()
+        composeRule.onNodeWithText("ملف قديم.xlsx: خطأ معاينة سابق").assertDoesNotExist()
+    }
 
     @Test
     fun ownerSeesTheThreePrimaryArchiveActionsAndCanCreatePathOrChooseFilesPeriod() {
