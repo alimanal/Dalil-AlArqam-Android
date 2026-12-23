@@ -19,6 +19,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.IOException
 
 /**
  * Durable, row-streaming XLSX archive importer. The WorkManager payload contains only a
@@ -227,6 +228,17 @@ class SmsArchiveImportWorker(
             journal.delete(taskId)
             return Result.failure(workDataOf(KEY_ERROR to (error.message ?: "تعذر قراءة تعيين أعمدة الرسائل.")))
         } catch (error: Exception) {
+            if (isPermanentWorkbookReadFailure(error)) {
+                sourceFileId?.let { failedFileId ->
+                    runCatching {
+                        dao.deleteMessagesForSourceFile(failedFileId)
+                        dao.updateFileStats(failedFileId, 0, 0, 0, 0, 0, "FAILED")
+                    }.fold(onSuccess = {}, onFailure = {})
+                }
+                sourceFile.delete()
+                journal.delete(taskId)
+                return Result.failure(workDataOf(KEY_ERROR to (error.message ?: "ملف Excel تالف أو محمي ولا يمكن قراءته.")))
+            }
             if (runAttemptCount < MAX_RETRIES) {
                 sourceFileId?.let { retryFileId ->
                     runCatching {
@@ -276,6 +288,21 @@ class SmsArchiveImportWorker(
         } else {
             ForegroundInfo(NOTIFICATION_ID, notification)
         }
+    }
+
+    private fun isPermanentWorkbookReadFailure(error: Throwable): Boolean {
+        var current: Throwable? = error
+        repeat(8) {
+            val cause = current ?: return false
+            if (cause is IOException || cause.javaClass.simpleName in setOf(
+                    "EncryptedDocumentException",
+                    "InvalidFormatException",
+                    "NotOfficeXmlFileException"
+                )
+            ) return true
+            current = cause.cause
+        }
+        return false
     }
 
     companion object {

@@ -1,12 +1,19 @@
 package com.example
 
 import com.example.domain.importer.ImportWorker
+import com.example.domain.importer.ImportSourceType
+import com.example.domain.importer.ResilientFileBatchProcessor
+import com.example.domain.importer.SpreadsheetImporter
 import com.example.domain.importer.ParsedSheetTable
 import com.example.domain.importer.SheetColumnMapping
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.coroutines.runBlocking
+import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -41,6 +48,57 @@ class ImportWorkerSheetSafetyTests {
         detectedNameColumn = null,
         detectedPhoneColumns = emptyList()
     )
+
+    @Test
+    fun folderBatchContinuesAfterCorruptedExcelAndReportsItsNameAndReason() = runBlocking {
+        val directory = java.nio.file.Files.createTempDirectory("resilient-import-batch").toFile()
+        val good = File(directory, "good.xlsx")
+        val damaged = File(directory, "damaged.xlsx")
+        val imported = mutableListOf<String>()
+        try {
+            ZipOutputStream(good.outputStream()).use { zip ->
+                fun add(name: String, xml: String) {
+                    zip.putNextEntry(ZipEntry(name))
+                    zip.write(xml.toByteArray(Charsets.UTF_8))
+                    zip.closeEntry()
+                }
+                add(
+                    "xl/workbook.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Contacts" sheetId="1" r:id="rId1"/></sheets></workbook>"""
+                )
+                add(
+                    "xl/_rels/workbook.xml.rels",
+                    """<?xml version="1.0" encoding="UTF-8"?><Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"""
+                )
+                add(
+                    "xl/worksheets/sheet1.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Name</t></is></c><c r="B1" t="inlineStr"><is><t>Phone Number</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Ahmed</t></is></c><c r="B2" t="inlineStr"><is><t>967716150618</t></is></c></row></sheetData></worksheet>"""
+                )
+            }
+            damaged.writeText("not a ZIP/XLSX workbook")
+            val summary = ResilientFileBatchProcessor.process(
+                sources = listOf(good, damaged),
+                fileName = { it.name },
+                parse = { file ->
+                    SpreadsheetImporter.parseFile(file, ImportSourceType.XLSX)
+                        .also { require(it.isNotEmpty()) { "Workbook contains no readable sheets" } }
+                },
+                consume = { file, sheets ->
+                    assertTrue(sheets.isNotEmpty())
+                    imported += file.name
+                    true
+                }
+            )
+
+            assertEquals(listOf("good.xlsx"), imported)
+            assertEquals(1, summary.importedCount)
+            assertEquals(1, summary.skippedFiles.size)
+            assertEquals("damaged.xlsx", summary.skippedFiles.single().fileName)
+            assertTrue(summary.skippedFiles.single().reason.isNotBlank())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
 
     @Test fun workerAlwaysRejectsSmsAndCallLogSheets() {
         val sheets = listOf(contacts, sms, calls, uncertain)

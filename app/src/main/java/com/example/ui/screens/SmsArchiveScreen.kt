@@ -219,6 +219,27 @@ fun SmsArchiveScreen(
             state.infoMessage?.let { message ->
                 item(key = "sms_archive_info") { NoticeCard(message, false) }
             }
+            if (state.skippedFileIssues.isNotEmpty()) {
+                item(key = "sms_archive_skipped_files") {
+                    Card(
+                        Modifier.fillMaxWidth().testTag("sms_archive_skipped_files"),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                    ) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                "تفاصيل الملفات أو المجلدات المتعذرة — عدد الملفات المتخطاة: ${state.skippedFileCount}",
+                                fontWeight = FontWeight.Bold
+                            )
+                            state.skippedFileIssues.take(30).forEach { issue ->
+                                Text("• " + issue, style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (state.skippedFileIssues.size > 30) {
+                                Text("وتوجد تفاصيل إضافية غير معروضة.", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+            }
 
             if (state.isInspectingFile || state.isImporting) {
                 item {

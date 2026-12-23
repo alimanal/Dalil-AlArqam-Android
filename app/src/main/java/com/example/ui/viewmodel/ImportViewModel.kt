@@ -302,11 +302,42 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                         invalidPhonesCount = output.getInt(ImportWorker.KEY_RESULT_INVALID_COUNT, 0),
                         nameOnlyCount = output.getInt(ImportWorker.KEY_RESULT_NAME_ONLY_COUNT, 0)
                     )
-                    _dbState.value = DatabaseImportUiState(
+                    val importedFiles = output.getInt(ImportWorker.KEY_IMPORTED_FILES_COUNT, 0)
+                    val skippedFiles = output.getInt(ImportWorker.KEY_SKIPPED_FILES_COUNT, 0)
+                    val skippedIssues = output.getString(ImportWorker.KEY_SKIPPED_FILE_ISSUES)
+                        ?.lines()?.filter(String::isNotBlank).orEmpty()
+                    val completedMessage = buildString {
+                        if (result.sourceId == 0L && importedFiles == 0) {
+                            append("لم يتم استيراد أي ملف قابل للقراءة.")
+                        } else {
+                            append("اكتمل الاستيراد في الخلفية: ")
+                            append(importedFiles)
+                            append(" ملفاً ناجحاً، ")
+                            append(result.insertedCount)
+                            append(" سجل محفوظاً.")
+                        }
+                        if (skippedFiles > 0) {
+                            append(" تم تخطي ")
+                            append(skippedFiles)
+                            append(" ملفاً معطوباً؛ راجع أسماء الملفات وأسباب التخطي أدناه.")
+                        }
+                    }
+                    _sheetState.value = SpreadsheetImportUiState(
                         executionResult = result,
-                        infoMessage = "اكتمل الاستيراد في الخلفية: ${result.insertedCount} سجل."
+                        excludedFilesCount = skippedFiles,
+                        folderScanIssues = skippedIssues,
+                        infoMessage = completedMessage
                     )
-                    finishSqliteWorkOwnership(deleteStagedInput = false)
+                    spreadsheetImportTaskJournal.get(workId)?.let { entry ->
+                        viewModelScope.launch(Dispatchers.IO) {
+                            runCatching { File(entry.directoryPath).deleteRecursively() }
+                                .fold(onSuccess = {}, onFailure = {})
+                        }
+                    }
+                    spreadsheetImportTaskJournal.delete(workId.toString())
+                    activeSpreadsheetWorkId = null
+                    clearSpreadsheetScreenIfIdle()
+                    clearSpreadsheetWorkObservation()
                 }
                 WorkInfo.State.FAILED -> {
                     val error = info.outputData.getString(ImportWorker.KEY_ERROR) ?: "فشل الاستيراد بعد محاولات إعادة التنفيذ."

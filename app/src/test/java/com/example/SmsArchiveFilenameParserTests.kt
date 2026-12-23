@@ -126,6 +126,28 @@ class SmsArchiveFilenameParserTests {
     }
 
     @Test
+    fun extractsAttachedPhoneAndRemovesDashParenthesizedCopySuffix() {
+        val result = SmsArchiveFilenameParser.parse("محمد احمد علي حمود967716150618- (3).xlsx")
+        assertEquals("محمد احمد علي حمود", result.ownerName)
+        assertEquals("+967716150618", result.ownerPhone)
+        assertEquals("محمد احمد علي حمود967716150618", SmsArchiveFilenameParser.fallbackDisplayName("محمد احمد علي حمود967716150618- (3).xlsx"))
+    }
+
+    @Test
+    fun extractsPhoneAndRemovesRepeatedDashParenthesizedCopySuffix() {
+        val result = SmsArchiveFilenameParser.parse("سيف علي عيضه صبحان 967716333084---- (2).xlsx")
+        assertEquals("سيف علي عيضه صبحان", result.ownerName)
+        assertEquals("+967716333084", result.ownerPhone)
+    }
+
+    @Test
+    fun stripsOtherNumberedDuplicateSuffixForms() {
+        assertEquals("تفريغ", SmsArchiveFilenameParser.fallbackDisplayName("تفريغ_1.xlsx"))
+        assertEquals("تفريغ", SmsArchiveFilenameParser.fallbackDisplayName("تفريغ (1).xlsx"))
+        assertEquals("تفريغ", SmsArchiveFilenameParser.fallbackDisplayName("تفريغ--.xlsx"))
+    }
+
+    @Test
     fun excludesCallHistoryWorkbookNamesBeforeSmsStaging() {
         listOf(
             "Call Histo.xlsx",
