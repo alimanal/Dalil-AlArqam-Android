@@ -151,20 +151,20 @@ object SmsImportPipeline {
                 when {
                     senderMissing && !receiverMissing -> {
                         resolvedSender = ownerRaw
-                        senderNameRaw = mapping.senderNameColumn?.let(::cell).orEmpty().ifBlank { ownerLabel }
+                        senderNameRaw = mapping.senderNameColumn?.let(::cell).orEmpty().ifBlank { mapping.ownerName.orEmpty().trim() }
                     }
                     receiverMissing && !senderMissing -> {
                         resolvedReceiver = ownerRaw
-                        receiverNameRaw = mapping.receiverNameColumn?.let(::cell).orEmpty().ifBlank { ownerLabel }
+                        receiverNameRaw = mapping.receiverNameColumn?.let(::cell).orEmpty().ifBlank { mapping.ownerName.orEmpty().trim() }
                     }
                     else -> {
                         if (resolvedReceiver.isBlank() && direction == "IN") {
                             resolvedReceiver = ownerRaw
-                            receiverNameRaw = mapping.receiverNameColumn?.let(::cell).orEmpty().ifBlank { ownerLabel }
+                            receiverNameRaw = mapping.receiverNameColumn?.let(::cell).orEmpty().ifBlank { mapping.ownerName.orEmpty().trim() }
                         }
                         if (resolvedSender.isBlank() && direction == "OUT") {
                             resolvedSender = ownerRaw
-                            senderNameRaw = mapping.senderNameColumn?.let(::cell).orEmpty().ifBlank { ownerLabel }
+                            senderNameRaw = mapping.senderNameColumn?.let(::cell).orEmpty().ifBlank { mapping.ownerName.orEmpty().trim() }
                         }
                     }
                 }
@@ -177,25 +177,25 @@ object SmsImportPipeline {
                     // the export has no separate direction column.
                     isOwnerMarker(senderCell) && !receiverMissing -> {
                         resolvedSender = ownerLabel
-                        senderNameRaw = mapping.senderNameColumn?.let(::cell).orEmpty().ifBlank { ownerLabel }
+                        senderNameRaw = mapping.senderNameColumn?.let(::cell).orEmpty().ifBlank { mapping.ownerName.orEmpty().trim() }
                         unknownOwnerIsSender = true
                         peerIsSenderForUnknownOwner = false
                     }
                     isOwnerMarker(receiverCell) && !senderMissing -> {
                         resolvedReceiver = ownerLabel
-                        receiverNameRaw = mapping.receiverNameColumn?.let(::cell).orEmpty().ifBlank { ownerLabel }
+                        receiverNameRaw = mapping.receiverNameColumn?.let(::cell).orEmpty().ifBlank { mapping.ownerName.orEmpty().trim() }
                         unknownOwnerIsReceiver = true
                         peerIsSenderForUnknownOwner = true
                     }
                     senderMissing && !receiverMissing && direction == "OUT" -> {
                         resolvedSender = ownerLabel
-                        senderNameRaw = mapping.senderNameColumn?.let(::cell).orEmpty().ifBlank { ownerLabel }
+                        senderNameRaw = mapping.senderNameColumn?.let(::cell).orEmpty().ifBlank { mapping.ownerName.orEmpty().trim() }
                         unknownOwnerIsSender = true
                         peerIsSenderForUnknownOwner = false
                     }
                     receiverMissing && !senderMissing && direction == "IN" -> {
                         resolvedReceiver = ownerLabel
-                        receiverNameRaw = mapping.receiverNameColumn?.let(::cell).orEmpty().ifBlank { ownerLabel }
+                        receiverNameRaw = mapping.receiverNameColumn?.let(::cell).orEmpty().ifBlank { mapping.ownerName.orEmpty().trim() }
                         unknownOwnerIsReceiver = true
                         peerIsSenderForUnknownOwner = true
                     }
