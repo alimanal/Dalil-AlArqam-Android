@@ -54,6 +54,8 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.ArrayDeque
 import java.io.FileOutputStream
+import java.security.DigestOutputStream
+import java.security.MessageDigest
 import java.util.UUID
 import java.util.Calendar
 import java.util.TimeZone
@@ -876,23 +878,34 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         }.fold(onSuccess = {}, onFailure = {})
         val stagingDirectory = File(app.filesDir, "sms-archive-staging").apply { mkdirs() }
         val staged = File(stagingDirectory, "${UUID.randomUUID()}-${safeFileName(name)}")
+        val digest = MessageDigest.getInstance("SHA-256")
         try {
             app.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(staged).use { output -> input.copyTo(output, 64 * 1024) }
+                FileOutputStream(staged).use { fileOutput ->
+                    DigestOutputStream(fileOutput, digest).use { output ->
+                        input.copyTo(output, 64 * 1024)
+                    }
+                }
             } ?: throw IllegalArgumentException("تعذر فتح ملف Excel المحدد: $name")
         } catch (error: Exception) {
             staged.delete()
             throw error
         }
         try {
-            val hash = SmsArchiveFileFingerprint.sha256(staged)
+            // Hash the exact staged bytes in the same streaming copy pass; no second full read.
+            val hash = digest.digest().joinToString("") { byte -> "%02x".format(byte) }
+            val fallbackDisplayName = SmsArchiveFilenameParser.fallbackDisplayName(name)
             val ownerSuggestion = if (ownerFolderSegments.isNullOrEmpty()) SmsArchiveFilenameParser.parse(name) else SmsArchiveFilenameParser.mergeFolderIdentity(name, OwnerFolderNameResolver.resolveIdentity(ownerFolderSegments, name))
             val archive = archiveId?.let { repository.getArchive(it) }
-            val drafts = SmsStreamingReaderFactory.open(staged, app.cacheDir).use { reader ->
+            val drafts = SmsStreamingReaderFactory.open(staged, app.cacheDir, previewMode = true).use { reader ->
                 val result = ArrayList<SmsSheetMappingDraft>()
                 for (sheet in reader.sheets()) {
-                    val sample = reader.readSampleRows(sheet, 40)
-                    val classification = SheetContentClassifier.classifySmsSheet(sample.map { it.cells }, name)
+                    val sample = reader.readSampleRows(sheet, 30)
+                    val classification = SheetContentClassifier.classifySmsSheet(
+                        sample.map { it.cells },
+                        fileName = name,
+                        sheetName = sheet.name
+                    )
                     if (classification.type != SheetContentType.SMS) continue
                     val detected = SmsColumnDetector.detect(sample)
                     if (!detected.hasHeaderRow || detected.mapping == null) continue
@@ -924,7 +937,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 result
             }
             if (drafts.isEmpty()) { staged.delete(); return null }
-            val resolvedOwnerName = ownerSuggestion.ownerName ?: archive?.ownerName
+            // A generic filename is a valid editable display-name suggestion, not a reason
+            // to block import. Owner phone remains optional and is never fabricated.
+            val resolvedOwnerName = ownerSuggestion.ownerName ?: archive?.ownerName ?: fallbackDisplayName
             val resolvedOwnerPhone = ownerSuggestion.ownerPhone ?: archive?.ownerPhone
             val ownerFolderKey = collectionName?.takeIf(String::isNotBlank)?.let {
                 collectionId?.takeIf(String::isNotBlank)?.let { id ->
@@ -939,13 +954,13 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 ownerName = resolvedOwnerName,
                 ownerPhone = resolvedOwnerPhone,
                 ownerPhones = (ownerSuggestion.ownerPhones + listOfNotNull(archive?.ownerPhone)).distinct(),
-                fallbackDisplayName = SmsArchiveFilenameParser.fallbackDisplayName(name),
+                fallbackDisplayName = fallbackDisplayName,
                 collectionName = collectionName?.takeIf(String::isNotBlank),
                 collectionId = collectionId?.takeIf(String::isNotBlank),
                 ownerFolderKey = ownerFolderKey,
                 primaryPhoneFromFile = ownerSuggestion.primaryPhoneFromFile && ownerSuggestion.ownerPhone != null,
                 allowNameOnlyReuse = ownerFolderKey == null,
-                requiresOwnerName = resolvedOwnerName.isNullOrBlank(),
+                requiresOwnerName = false,
                 resolveOwnerArchiveIndependently = archiveId == null && collectionName.isNullOrBlank()
             )
         } catch (error: Exception) {
