@@ -721,7 +721,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             pendingCollectionFolderName = null,
             pendingCollectionFolderId = null,
             pendingFolderDisplayName = null,
-            pendingFolderTargetCollectionName = null
+            pendingFolderTargetCollectionName = null,
+            pendingFolderOwnerOverrides = emptyMap(),
+            pendingFolderOwnerLevel = 0
         ) }
     }
 
