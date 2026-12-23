@@ -83,11 +83,25 @@ class SmsXlsxStreamingReader(
     }
 
     override suspend fun readSampleRows(sheet: SmsWorkbookSheet, maxRows: Int): List<SmsRawSpreadsheetRow> {
+        val dataSampleLimit = maxRows.coerceAtLeast(1)
         if (previewMode) {
             previewSharedStringIndexes.clear()
             previewSharedStrings.clear()
+            // Shared-string-backed headers cannot be recognized until their requested values
+            // are resolved. Read a bounded preamble plus the requested sample, then trim.
+            val rawSample = ArrayList<SmsRawSpreadsheetRow>(MAX_HEADER_PREAMBLE_ROWS + dataSampleLimit)
+            forEachRow(sheet) { row ->
+                rawSample += row
+                rawSample.size < MAX_HEADER_PREAMBLE_ROWS + dataSampleLimit
+            }
+            val resolved = resolvePreviewSharedStrings(rawSample)
+            val headerIndex = resolved.indexOfFirst { SmsColumnDetector.isSmsHeaderRow(it.cells) }
+            return if (headerIndex >= 0) {
+                resolved.take((headerIndex + 1 + dataSampleLimit).coerceAtMost(resolved.size))
+            } else {
+                resolved.take(MAX_HEADER_PREAMBLE_ROWS)
+            }
         }
-        val dataSampleLimit = maxRows.coerceAtLeast(1)
         val sample = ArrayList<SmsRawSpreadsheetRow>(MAX_HEADER_PREAMBLE_ROWS + dataSampleLimit)
         var detectedHeaderRow: Long? = null
         var rowsAfterHeader = 0
@@ -104,7 +118,7 @@ class SmsXlsxStreamingReader(
                 sample.size < MAX_HEADER_PREAMBLE_ROWS
             }
         }
-        return if (previewMode) resolvePreviewSharedStrings(sample) else sample
+        return sample
     }
 
     /**
