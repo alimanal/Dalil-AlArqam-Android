@@ -1190,14 +1190,16 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         }
         val groups = sources.groupBy { source -> selections.getValue(source.order).key }
             .map { (key, groupedSources) ->
-                val selection = selections.getValue(groupedSources.first().order)
+                val firstSource = groupedSources.first()
+                val selection = selections.getValue(firstSource.order)
                 FolderOwnerGroupPreview(
                     key = key,
                     folderName = selection.folderName,
                     ownerName = overrides[key]?.trim()?.takeIf(String::isNotBlank) ?: selection.ownerName,
                     fileCount = groupedSources.size,
-                    contextLabel = (selection.folderSegments.ifEmpty { source.pathSegments + source.fileName })
-                        .joinToString(" / ")
+                    contextLabel = (selection.folderSegments.ifEmpty {
+                        firstSource.pathSegments + firstSource.fileName
+                    }).joinToString(" / ")
                 )
             }
         val names = groups.associate { it.key to it.ownerName }
