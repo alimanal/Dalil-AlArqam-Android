@@ -549,6 +549,7 @@ class SmsImportPipelineTests {
         assertNotNull(result.message)
         assertEquals("يوسف", result.message?.senderNameRaw)
         assertEquals("محمد", result.message?.receiverNameRaw)
+        assertEquals("يوسف", result.message?.peerNameRaw)
     }
 
     @Test
