@@ -1335,7 +1335,7 @@ private fun FolderBatchCard(
                     month = month,
                     onMonthChange = {
                         month = it
-                        onPeriodChange(yearText.toIntOrNull(), it)
+                        onPeriodChange(item.targetYear, it)
                     },
                     tagPrefix = "sms_folder_${index + 1}"
                 )
