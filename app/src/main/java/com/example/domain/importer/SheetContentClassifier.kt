@@ -134,21 +134,27 @@ object SheetContentClassifier {
 
         val names = listOfNotNull(fileName, sheetName)
         val excludedName = names.firstOrNull(::isExplicitNonSmsArchiveName)
-        if (excludedName != null) {
-            val compact = normalizeNameSignal(excludedName)
-            val type = if (compact.contains("call") || compact.contains("مكالم")) {
+        val excludedNameType = excludedName?.let { value ->
+            val compact = normalizeNameSignal(value)
+            if (compact.contains("call") || compact.contains("مكالم")) {
                 SheetContentType.CALL_LOG
             } else {
                 SheetContentType.CONTACTS
             }
-            return SheetContentClassification(type, 100, listOf("اسم الملف أو الورقة يحدد مصدراً غير SMS صراحةً."))
+        }
+        // A filename explicitly describing call history is a hard exclusion. Contact-like
+        // filenames remain hints because mixed workbooks may contain a genuine SMS sheet.
+        if (excludedNameType == SheetContentType.CALL_LOG) {
+            return SheetContentClassification(SheetContentType.CALL_LOG, 100, listOf("اسم الملف أو الورقة يحدد سجل مكالمات صراحةً."))
         }
         val explicitName = names.firstOrNull(::hasExplicitSmsName)
         if (rows.isEmpty()) {
-            return if (explicitName != null) {
-                SheetContentClassification(SheetContentType.SMS, 100, listOf("اسم الملف أو الورقة يتضمن تسمية SMS صريحة: $explicitName"))
-            } else {
-                SheetContentClassification(SheetContentType.UNCERTAIN, 0, listOf("لا توجد صفوف للفحص."))
+            return when {
+                explicitName != null && excludedNameType == null ->
+                    SheetContentClassification(SheetContentType.SMS, 100, listOf("اسم الملف أو الورقة يتضمن تسمية SMS صريحة: $explicitName"))
+                excludedNameType != null ->
+                    SheetContentClassification(excludedNameType, 100, listOf("اسم الملف أو الورقة يشير إلى دفتر جهات اتصال."))
+                else -> SheetContentClassification(SheetContentType.UNCERTAIN, 0, listOf("لا توجد صفوف للفحص."))
             }
         }
 
@@ -189,14 +195,16 @@ object SheetContentClassifier {
             )
         }
 
-        // A strong SMS filename/sheet label is accepted after explicit contact/CDR
-        // signatures have had priority, so "Messages.xlsx" cannot turn a phonebook into SMS.
-        if (explicitName != null) {
+        // Confirmed SMS worksheet content wins over a merely suggestive contact filename.
+        if (explicitName != null && excludedNameType == null || explicitName != null && detection.mapping != null) {
             return SheetContentClassification(
                 SheetContentType.SMS,
                 100,
                 listOf("اسم الملف أو الورقة يتضمن تسمية SMS صريحة: $explicitName")
             )
+        }
+        if (excludedNameType == SheetContentType.CONTACTS) {
+            return SheetContentClassification(SheetContentType.CONTACTS, 100, listOf("اسم الملف أو الورقة يشير إلى دفتر جهات اتصال."))
         }
 
         // [مُضاف] A valid mapping is decisive when no explicit Contacts/CDR schema matched.
