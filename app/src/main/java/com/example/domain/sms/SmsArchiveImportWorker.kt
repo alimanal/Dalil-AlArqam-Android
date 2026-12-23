@@ -5,9 +5,11 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
+import androidx.work.ListenableWorker
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.example.DaleelApplication
@@ -31,8 +33,112 @@ class SmsArchiveImportWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        val taskId = inputData.getString(KEY_TASK_ID) ?: return Result.failure()
         val journal = SmsArchiveImportTaskJournal(applicationContext)
+        val batchId = inputData.getString(KEY_BATCH_ID)
+        return if (batchId != null) {
+            processBatch(batchId, journal)
+        } else {
+            val taskId = inputData.getString(KEY_TASK_ID) ?: return Result.failure()
+            processTask(taskId, journal)
+        }
+    }
+
+    /**
+     * One durable WorkManager request owns the whole staged queue. Completed journal entries
+     * are deleted by processTask; if Android stops this worker, the retry sees only remaining
+     * tasks and resumes in their original order without consulting a ViewModel.
+     */
+    private suspend fun processBatch(
+        batchId: String,
+        journal: SmsArchiveImportTaskJournal
+    ): Result {
+        val tasks = journal.getBatch(batchId)
+        if (tasks.isEmpty()) {
+            return Result.success(
+                workDataOf(KEY_IMPORTED_FILES_COUNT to 0, KEY_SKIPPED_FILES_COUNT to 0)
+            )
+        }
+        val batchCount = tasks.maxOfOrNull { it.batchCount } ?: tasks.size
+        var importedFiles = 0
+        var skippedFiles = 0
+        var duplicateFiles = 0
+        var importedRows = 0L
+        var totalRows = 0L
+        var excludedRows = 0L
+        var invalidRows = 0L
+        var reviewRows = 0L
+        var lastFileName = ""
+        val skippedIssues = ArrayList<String>()
+
+        for (task in tasks) {
+            val position = task.batchIndex.coerceAtLeast(1)
+            val fileLabel = "ملف $position من $batchCount • ${task.fileName}"
+            val stage = "جارٍ تجهيز $fileLabel"
+            setProgress(
+                workDataOf(
+                    KEY_BATCH_INDEX to position,
+                    KEY_BATCH_COUNT to batchCount,
+                    KEY_STAGE to stage
+                )
+            )
+            setForeground(createForegroundInfo("جارٍ استيراد $fileLabel"))
+
+            val result = processTask(task.taskId, journal)
+            if (result !is ListenableWorker.Result.Success) return result
+
+            val output = result.outputData
+            lastFileName = output.getString(KEY_FILE_NAME) ?: task.fileName
+            totalRows += output.getLong(KEY_TOTAL_ROWS, 0L)
+            importedRows += output.getLong(KEY_IMPORTED_ROWS, 0L)
+            excludedRows += output.getLong(KEY_EXCLUDED_ROWS, 0L)
+            invalidRows += output.getLong(KEY_INVALID_ROWS, 0L)
+            reviewRows += output.getLong(KEY_REVIEW_ROWS, 0L)
+            when {
+                output.getBoolean(KEY_SKIP_FILE, false) -> {
+                    skippedFiles++
+                    val reason = output.getString(KEY_ERROR).orEmpty()
+                    skippedIssues += "${task.fileName}: $reason"
+                }
+                output.getBoolean(KEY_DUPLICATE_SOURCE, false) -> duplicateFiles++
+                else -> importedFiles++
+            }
+            setProgress(
+                workDataOf(
+                    KEY_BATCH_INDEX to position,
+                    KEY_BATCH_COUNT to batchCount,
+                    KEY_TOTAL_ROWS to totalRows,
+                    KEY_IMPORTED_ROWS to importedRows,
+                    KEY_STAGE to "اكتمل $fileLabel"
+                )
+            )
+        }
+
+        val displayedIssues = skippedIssues.take(12).map { it.take(120) }.toMutableList()
+        if (skippedIssues.size > displayedIssues.size) {
+            displayedIssues += "وتوجد ${skippedIssues.size - displayedIssues.size} ملفات أخرى متخطاة."
+        }
+        return Result.success(
+            workDataOf(
+                KEY_IMPORTED_FILES_COUNT to importedFiles,
+                KEY_SKIPPED_FILES_COUNT to skippedFiles,
+                KEY_DUPLICATE_FILES_COUNT to duplicateFiles,
+                KEY_SKIPPED_FILE_ISSUES to displayedIssues.joinToString("\n"),
+                KEY_IMPORTED_ROWS to importedRows,
+                KEY_TOTAL_ROWS to totalRows,
+                KEY_EXCLUDED_ROWS to excludedRows,
+                KEY_INVALID_ROWS to invalidRows,
+                KEY_REVIEW_ROWS to reviewRows,
+                KEY_FILE_NAME to lastFileName,
+                KEY_BATCH_INDEX to batchCount,
+                KEY_BATCH_COUNT to batchCount
+            )
+        )
+    }
+
+    private suspend fun processTask(
+        taskId: String,
+        journal: SmsArchiveImportTaskJournal
+    ): Result {
         val task = journal.get(taskId)
             ?: return Result.failure(workDataOf(KEY_ERROR to "بيانات مهمة أرشيف الرسائل غير موجودة."))
         val sourceFile = File(task.stagedFilePath)
@@ -59,7 +165,10 @@ class SmsArchiveImportWorker(
             }
         }
         try {
-            setForeground(getForegroundInfo())
+            val taskLabel = if (task.batchId != null) {
+                "ملف ${task.batchIndex} من ${task.batchCount} • ${task.fileName}"
+            } else task.fileName
+            setForeground(createForegroundInfo("جارٍ استيراد $taskLabel"))
             // Recheck content identity at the durable worker boundary; the ViewModel precheck
             // is a UX optimization, not the final protection against duplicate source imports.
             if (sourceFileId == null &&
@@ -115,6 +224,23 @@ class SmsArchiveImportWorker(
             var reviewRows = 0L
             var batch = ArrayList<SmsMessageEntity>(BATCH_SIZE)
             val importedAt = System.currentTimeMillis()
+            var lastProgressRows = 0L
+            var lastProgressAtMs = SystemClock.elapsedRealtime()
+
+            suspend fun publishRowProgress(stage: String) {
+                setProgress(
+                    workDataOf(
+                        KEY_TOTAL_ROWS to totalRows,
+                        KEY_EXCLUDED_ROWS to excludedRows,
+                        KEY_INVALID_ROWS to invalidRows,
+                        KEY_REVIEW_ROWS to reviewRows,
+                        KEY_STAGE to stage
+                    )
+                )
+                setForeground(createForegroundInfo(stage))
+                lastProgressRows = totalRows
+                lastProgressAtMs = SystemClock.elapsedRealtime()
+            }
 
             val openedReader = try {
                 SmsStreamingReaderFactory.open(sourceFile, applicationContext.cacheDir)
@@ -161,29 +287,17 @@ class SmsArchiveImportWorker(
                                         if (batch.size >= BATCH_SIZE) {
                                             withPersistenceFailure { dao.insertMessagesDeduplicated(batch) }
                                             batch = ArrayList(BATCH_SIZE)
-                                            setProgress(
-                                                workDataOf(
-                                                    KEY_TOTAL_ROWS to totalRows,
-                                                    KEY_EXCLUDED_ROWS to excludedRows,
-                                                    KEY_INVALID_ROWS to invalidRows,
-                                                    KEY_REVIEW_ROWS to reviewRows,
-                                                    KEY_STAGE to "جاري حفظ رسائل Excel..."
-                                                )
-                                            )
                                         }
                                     }
                                     else -> invalidRows++
                                 }
-                                if (totalRows == 1L || totalRows % PROGRESS_INTERVAL == 0L) {
-                                    setProgress(
-                                        workDataOf(
-                                            KEY_TOTAL_ROWS to totalRows,
-                                            KEY_EXCLUDED_ROWS to excludedRows,
-                                            KEY_INVALID_ROWS to invalidRows,
-                                            KEY_REVIEW_ROWS to reviewRows,
-                                            KEY_STAGE to "قراءة ورقة ${sheet.name} — تمت معالجة $totalRows صفاً"
-                                        )
-                                    )
+                                val nowMs = SystemClock.elapsedRealtime()
+                                if (
+                                    totalRows == 1L ||
+                                    totalRows - lastProgressRows >= PROGRESS_INTERVAL ||
+                                    nowMs - lastProgressAtMs >= PROGRESS_INTERVAL_MS
+                                ) {
+                                    publishRowProgress("قراءة ورقة ${sheet.name} — تمت معالجة $totalRows صفاً")
                                 }
                                 true
                             }
@@ -209,16 +323,7 @@ class SmsArchiveImportWorker(
                         status = "IMPORTING"
                         )
                     }
-                    setProgress(
-                        workDataOf(
-                            KEY_TOTAL_ROWS to totalRows,
-                            KEY_IMPORTED_ROWS to savedCount,
-                            KEY_EXCLUDED_ROWS to excludedRows,
-                            KEY_INVALID_ROWS to invalidRows,
-                            KEY_REVIEW_ROWS to reviewRows,
-                            KEY_STAGE to "اكتملت ورقة ${sheet.name}"
-                        )
-                    )
+                    publishRowProgress("اكتملت ورقة ${sheet.name} • تم حفظ $savedCount رسالة")
                 }
             }
 
@@ -259,7 +364,15 @@ class SmsArchiveImportWorker(
                 }
                 sourceFile.delete()
                 journal.delete(taskId)
-                return Result.failure(workDataOf(KEY_ERROR to (error.message ?: "ملف Excel تالف أو محمي ولا يمكن قراءته."), KEY_SKIP_FILE to true))
+                return Result.success(
+                    workDataOf(
+                        KEY_ERROR to (error.message ?: "ملف Excel تالف أو محمي ولا يمكن قراءته."),
+                        KEY_SKIP_FILE to true,
+                        KEY_FILE_NAME to task.fileName,
+                        KEY_IMPORTED_ROWS to 0L,
+                        KEY_TOTAL_ROWS to 0L
+                    )
+                )
             }
             if (runAttemptCount < MAX_RETRIES) {
                 sourceFileId?.let { retryFileId ->
@@ -290,7 +403,10 @@ class SmsArchiveImportWorker(
         }
     }
 
-    override suspend fun getForegroundInfo(): ForegroundInfo {
+    override suspend fun getForegroundInfo(): ForegroundInfo =
+        createForegroundInfo("جاري استيراد أرشيف رسائل SMS...")
+
+    private fun createForegroundInfo(contentText: String): ForegroundInfo {
         val manager = applicationContext.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             manager.getNotificationChannel(CHANNEL_ID) == null
@@ -302,7 +418,7 @@ class SmsArchiveImportWorker(
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(applicationContext.getString(R.string.app_name))
-            .setContentText("جاري استيراد أرشيف رسائل SMS...")
+            .setContentText(contentText)
             .setOngoing(true)
             .build()
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -315,6 +431,14 @@ class SmsArchiveImportWorker(
 
     companion object {
         const val KEY_TASK_ID = "sms_archive_task_id"
+        const val KEY_BATCH_ID = "sms_archive_batch_id"
+        const val KEY_BATCH_INDEX = "sms_archive_batch_index"
+        const val KEY_BATCH_COUNT = "sms_archive_batch_count"
+        const val KEY_IMPORTED_FILES_COUNT = "sms_archive_imported_files_count"
+        const val KEY_SKIPPED_FILES_COUNT = "sms_archive_skipped_files_count"
+        const val KEY_DUPLICATE_FILES_COUNT = "sms_archive_duplicate_files_count"
+        const val KEY_SKIPPED_FILE_ISSUES = "sms_archive_skipped_file_issues"
+        const val TAG = "sms_archive_import"
         const val KEY_ERROR = "sms_archive_error"
         const val KEY_SKIP_FILE = "sms_skip_corrupt_file"
         const val KEY_STAGE = "sms_archive_stage"
@@ -327,8 +451,9 @@ class SmsArchiveImportWorker(
         const val KEY_DUPLICATE_SOURCE = "sms_archive_duplicate_source"
         private const val CHANNEL_ID = "sms_archive_import"
         private const val NOTIFICATION_ID = 4207
-        private const val BATCH_SIZE = 40
-        private const val PROGRESS_INTERVAL = 25L
+        private const val BATCH_SIZE = 1_000
+        private const val PROGRESS_INTERVAL = 500L
+        private const val PROGRESS_INTERVAL_MS = 350L
         private const val MAX_RETRIES = 4
     }
 }
