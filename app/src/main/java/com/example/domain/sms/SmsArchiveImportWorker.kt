@@ -226,9 +226,9 @@ class SmsArchiveImportWorker(
             }
             sourceFile.delete()
             journal.delete(taskId)
-            return Result.failure(workDataOf(KEY_ERROR to (error.message ?: "تعذر قراءة تعيين أعمدة الرسائل.")))
+            return Result.failure(workDataOf(KEY_ERROR to (error.message ?: "تعذر قراءة تعيين أعمدة الرسائل."), KEY_SKIP_FILE to true))
         } catch (error: Exception) {
-            if (isPermanentWorkbookReadFailure(error)) {
+            if (SmsArchiveImportFailurePolicy.isPermanentReadFailure(error)) {
                 sourceFileId?.let { failedFileId ->
                     runCatching {
                         dao.deleteMessagesForSourceFile(failedFileId)
@@ -237,7 +237,7 @@ class SmsArchiveImportWorker(
                 }
                 sourceFile.delete()
                 journal.delete(taskId)
-                return Result.failure(workDataOf(KEY_ERROR to (error.message ?: "ملف Excel تالف أو محمي ولا يمكن قراءته.")))
+                return Result.failure(workDataOf(KEY_ERROR to (error.message ?: "ملف Excel تالف أو محمي ولا يمكن قراءته."), KEY_SKIP_FILE to true))
             }
             if (runAttemptCount < MAX_RETRIES) {
                 sourceFileId?.let { retryFileId ->
@@ -290,24 +290,11 @@ class SmsArchiveImportWorker(
         }
     }
 
-    private fun isPermanentWorkbookReadFailure(error: Throwable): Boolean {
-        var current: Throwable? = error
-        repeat(8) {
-            val cause = current ?: return false
-            if (cause is IOException || cause.javaClass.simpleName in setOf(
-                    "EncryptedDocumentException",
-                    "InvalidFormatException",
-                    "NotOfficeXmlFileException"
-                )
-            ) return true
-            current = cause.cause
-        }
-        return false
-    }
 
     companion object {
         const val KEY_TASK_ID = "sms_archive_task_id"
         const val KEY_ERROR = "sms_archive_error"
+        const val KEY_SKIP_FILE = "sms_skip_corrupt_file"
         const val KEY_STAGE = "sms_archive_stage"
         const val KEY_TOTAL_ROWS = "sms_archive_total_rows"
         const val KEY_IMPORTED_ROWS = "sms_archive_imported_rows"

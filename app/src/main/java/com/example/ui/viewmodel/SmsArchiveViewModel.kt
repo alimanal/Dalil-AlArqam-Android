@@ -1787,32 +1787,47 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         }
                     }
                     WorkInfo.State.FAILED -> {
-                        _state.update { state ->
-                            val failedName = state.preview?.fileName ?: "ملف SMS"
-                            val reason = info.outputData.getString(SmsArchiveImportWorker.KEY_ERROR)
-                                ?: "تعذر استيراد الملف بعد محاولات القراءة."
-                            val nextPreview = state.queuedPreviews.firstOrNull()
-                            val skippedCount = state.skippedFileCount + 1
-                            val issues = (state.skippedFileIssues + "$failedName: $reason").distinct().take(100)
-                            val continueQueue = state.autoImportQueue && nextPreview != null
-                            val message = if (continueQueue) {
-                                "تم تخطي الملف المعطوب «$failedName»، وسيستمر استيراد بقية الملفات السليمة."
-                            } else {
-                                "انتهت محاولة الاستيراد: نجح ${state.importedFileCount} ملفاً، وتم تخطي ${skippedCount} ملفاً. راجع أسباب التخطي أدناه."
+                        val skipCorruptFile = info.outputData.getBoolean(SmsArchiveImportWorker.KEY_SKIP_FILE, false)
+                        val reason = info.outputData.getString(SmsArchiveImportWorker.KEY_ERROR)
+                            ?: "تعذر استيراد الملف بعد محاولات القراءة."
+                        if (!skipCorruptFile) {
+                            _state.update { state ->
+                                state.copy(
+                                    isImporting = false,
+                                    autoImportQueue = false,
+                                    importStage = null,
+                                    errorMessage = reason,
+                                    infoMessage = "توقفت الدفعة بسبب خطأ تشغيلي أو في قاعدة البيانات، ولم يتم تصنيف الملف على أنه تالف. بقيت الملفات الأخرى في القائمة دون تخطيها."
+                                )
                             }
-                            state.copy(
-                                isImporting = false,
-                                preview = nextPreview,
-                                queuedPreviews = state.queuedPreviews.drop(1),
-                                autoImportQueue = continueQueue,
-                                importStage = null,
-                                skippedFileCount = skippedCount,
-                                skippedFileIssues = issues,
-                                errorMessage = null,
-                                infoMessage = message
-                            )
+                        } else {
+                            _state.update { state ->
+                                val failedName = state.preview?.fileName ?: "ملف SMS"
+                                val nextPreview = state.queuedPreviews.firstOrNull()
+                                val skippedCount = state.skippedFileCount + 1
+                                val issues = (state.skippedFileIssues + "$failedName: $reason").distinct().take(100)
+                                val continueQueue = state.autoImportQueue && nextPreview != null
+                                val message = if (continueQueue) {
+                                    "تم تخطي الملف المعطوب «$failedName»، وسيستمر استيراد بقية الملفات السليمة."
+                                } else {
+                                    "اكتمل مسار الاستيراد: نجح ${state.importedFileCount} ملفاً، وتم تخطي ${skippedCount} ملفاً. راجع أسباب التخطي أدناه."
+                                }
+                                state.copy(
+                                    isImporting = false,
+                                    preview = nextPreview,
+                                    queuedPreviews = state.queuedPreviews.drop(1),
+                                    autoImportQueue = continueQueue,
+                                    importStage = null,
+                                    skippedFileCount = skippedCount,
+                                    skippedFileIssues = issues,
+                                    errorMessage = null,
+                                    infoMessage = message
+                                )
+                            }
                         }
-                        if (_state.value.autoImportQueue && _state.value.preview != null) {
+                        if (info.outputData.getBoolean(SmsArchiveImportWorker.KEY_SKIP_FILE, false) &&
+                            _state.value.autoImportQueue && _state.value.preview != null
+                        ) {
                             startImport()
                         }
                     }
