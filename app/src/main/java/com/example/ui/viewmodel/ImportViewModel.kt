@@ -1109,8 +1109,8 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             val (resolvedStagedSources, folderOwnerGroups) = if (isFolderImport) {
                 buildFolderOwnerGroups(
                     stagedSources,
-                    previousState.folderOwnerLevel,
-                    previousState.folderOwnerOverrides
+                    folderOwnerLevel,
+                    folderOwnerOverrides
                 )
             } else {
                 stagedSources to emptyList()
