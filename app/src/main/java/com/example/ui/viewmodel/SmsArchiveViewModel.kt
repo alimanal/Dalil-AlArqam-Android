@@ -762,8 +762,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         val collectionNames = LinkedHashMap<String, String?>()
         val collectionIds = LinkedHashMap<String, String?>()
         val targetPeriods = LinkedHashMap<String, Pair<Int?, Int?>>()
+        val batchFolderNumbers = LinkedHashMap<String, Pair<Int, Int>>()
         val scanIssues = ArrayList<String>()
-        batch.forEach { entry ->
+        batch.forEachIndexed { folderIndex, entry ->
             val prepared = preparePendingFolderOwnerSelection(
                 entry.pending,
                 entry.ownerLevel,
@@ -779,6 +780,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 collectionNames[key] = itemCollectionName
                 collectionIds[key] = itemCollectionId
                 targetPeriods[key] = entry.route.targetYear to entry.route.targetMonth
+                batchFolderNumbers[key] = (folderIndex + 1) to batch.size
             }
             scanIssues += prepared.scanIssues
         }
@@ -805,7 +807,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             preSkippedFileIssues = scanIssues,
             collectionNamesByUri = collectionNames,
             collectionIdsByUri = collectionIds,
-            targetPeriodsByUri = targetPeriods
+            targetPeriodsByUri = targetPeriods,
+            batchFolderNumbersByUri = batchFolderNumbers
         )
     }
 
@@ -1493,7 +1496,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         preSkippedFileIssues: List<String> = emptyList(),
         collectionNamesByUri: Map<String, String?> = emptyMap(),
         collectionIdsByUri: Map<String, String?> = emptyMap(),
-        targetPeriodsByUri: Map<String, Pair<Int?, Int?>> = emptyMap()
+        targetPeriodsByUri: Map<String, Pair<Int?, Int?>> = emptyMap(),
+        batchFolderNumbersByUri: Map<String, Pair<Int, Int>> = emptyMap()
     ) {
         if (_state.value.isImporting || _state.value.isInspectingFile) {
             _state.update { it.copy(errorMessage = "انتظر اكتمال الاستيراد الحالي قبل إضافة ملفات جديدة.") }
@@ -1552,7 +1556,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                                 perUriCollectionId,
                                 ownerOverridesByUri[key],
                                 targetPeriod?.first ?: _state.value.targetArchiveYear,
-                                targetPeriod?.second ?: _state.value.targetArchiveMonth
+                                targetPeriod?.second ?: _state.value.targetArchiveMonth,
+                                batchFolderNumbersByUri[key]?.first,
+                                batchFolderNumbersByUri[key]?.second
                             )
                         }
                         val failure = attempt.exceptionOrNull()
@@ -1627,7 +1633,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         collectionId: String? = null,
         ownerOverride: Pair<String?, String?>? = null,
         archiveYear: Int? = null,
-        archiveMonth: Int? = null
+        archiveMonth: Int? = null,
+        batchFolderNumber: Int? = null,
+        batchFolderCount: Int? = null
     ): SmsArchiveImportPreview? {
         val name = queryDisplayName(uri) ?: "sms-export"
         // Reject explicit call-history names early. SMS names are positive evidence in the
@@ -1732,7 +1740,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 requiresOwnerName = false,
                 resolveOwnerArchiveIndependently = archiveId == null && collectionName.isNullOrBlank(),
                 archiveYear = archiveYear,
-                archiveMonth = archiveMonth
+                archiveMonth = archiveMonth,
+                batchFolderNumber = batchFolderNumber,
+                batchFolderCount = batchFolderCount
             )
         } catch (error: Exception) {
             staged.delete()
@@ -2120,7 +2130,10 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         isImporting = true,
                         importProgressDone = processed,
                         importProgressTotal = 0L,
-                        importStage = stage ?: if (processed > 0L) "تمت معالجة $processed صفاً…" else it.importStage
+                        importStage = if (it.preview?.batchFolderNumber != null && it.preview.batchFolderCount != null) {
+                            "مجلد ${it.preview.batchFolderNumber} من ${it.preview.batchFolderCount} • " +
+                                (stage ?: if (processed > 0L) "تمت معالجة $processed صفاً…" else "جارٍ استيراد ملفات المجلد…")
+                        } else stage ?: if (processed > 0L) "تمت معالجة $processed صفاً…" else it.importStage
                     )
                 }
             }
