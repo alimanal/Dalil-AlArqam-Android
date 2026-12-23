@@ -1,8 +1,8 @@
 package com.example.domain.sms
 
-import com.example.data.db.dao.SmsArchiveOverview
 import java.util.Calendar
 import java.util.Locale
+import com.example.domain.normalization.ArabicNormalizer
 
 data class SmsArchivePeriodSelection(
     val year: Int?,
@@ -16,26 +16,6 @@ data class SmsFolderBatchRoute(
     val suggestedMonth: Int?,
     val targetYear: Int?,
     val targetMonth: Int?
-)
-
-data class SmsArchiveMonthGroup(
-    val year: Int,
-    val month: Int?,
-    val archives: List<SmsArchiveOverview>,
-    val archiveCount: Int,
-    val messageCount: Long
-)
-
-data class SmsArchiveYearGroup(
-    val year: Int,
-    val months: List<SmsArchiveMonthGroup>,
-    val archiveCount: Int,
-    val messageCount: Long
-)
-
-data class SmsArchiveHierarchy(
-    val years: List<SmsArchiveYearGroup>,
-    val generalArchives: List<SmsArchiveOverview>
 )
 
 /** Pure period parsing and hierarchy projection; no archive records are mutated here. */
@@ -72,7 +52,7 @@ object SmsArchivePeriod {
     }
 
     fun suggestFromFolderName(folderName: String, fallbackYear: Int = Calendar.getInstance().get(Calendar.YEAR)): SmsArchivePeriodSelection {
-        val normalized = folderName.lowercase(Locale.ROOT)
+        val normalized = ArabicNormalizer.normalizeDigitsToAscii(folderName).lowercase(Locale.ROOT)
         val year = Regex("(?<!\\d)(?:19|20|21)\\d{2}(?!\\d)")
             .find(normalized)?.value?.toIntOrNull()
         val namedMonth = monthAliases.indexOfFirst { aliases ->
@@ -102,34 +82,3 @@ object SmsArchivePeriod {
     }
 }
 
-object SmsArchiveHierarchyBuilder {
-    fun build(archives: List<SmsArchiveOverview>): SmsArchiveHierarchy {
-        val general = archives.filter { it.archiveYear == null && !it.isPeriodContainer }
-            .sortedWith(compareByDescending<SmsArchiveOverview> { it.updatedAt }.thenByDescending { it.id })
-        val years = archives.filter { it.archiveYear != null }
-            .groupBy { requireNotNull(it.archiveYear) }
-            .map { (year, yearArchives) ->
-                val months = yearArchives.groupBy { it.archiveMonth }
-                    .map { (month, entries) ->
-                        val people = entries.filterNot { it.isPeriodContainer }
-                            .sortedWith(compareBy<SmsArchiveOverview> { it.ownerName.orEmpty() }.thenBy { it.name })
-                        SmsArchiveMonthGroup(
-                            year = year,
-                            month = month,
-                            archives = people,
-                            archiveCount = people.size,
-                            messageCount = people.sumOf { it.messageCount }
-                        )
-                    }
-                    .sortedWith(compareBy<SmsArchiveMonthGroup> { it.month == null }.thenBy { it.month ?: 0 })
-                SmsArchiveYearGroup(
-                    year = year,
-                    months = months,
-                    archiveCount = months.sumOf { it.archiveCount },
-                    messageCount = months.sumOf { it.messageCount }
-                )
-            }
-            .sortedByDescending { it.year }
-        return SmsArchiveHierarchy(years = years, generalArchives = general)
-    }
-}

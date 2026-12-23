@@ -1,7 +1,7 @@
 package com.example
 
 import com.example.data.db.dao.SmsArchiveOverview
-import com.example.domain.sms.SmsArchiveHierarchyBuilder
+import com.example.ui.viewmodel.SmsArchiveHierarchyBuilder
 import com.example.domain.sms.SmsArchivePeriod
 import com.example.domain.sms.SmsFolderBatchRoute
 import org.junit.Assert.assertEquals
