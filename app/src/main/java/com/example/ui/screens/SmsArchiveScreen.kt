@@ -1084,8 +1084,10 @@ private fun ImportPreviewCard(
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        ColumnIndexField("المرسل", sheet.senderColumn, sheet.headers.size, true) { onUpdateColumn(sheet.sheetName, SmsColumnRole.SENDER, it) }
-                        ColumnIndexField("المستقبل", sheet.receiverColumn, sheet.headers.size, true) { onUpdateColumn(sheet.sheetName, SmsColumnRole.RECEIVER, it) }
+                        ColumnIndexField("رقم المرسل", sheet.senderColumn, sheet.headers.size, true) { onUpdateColumn(sheet.sheetName, SmsColumnRole.SENDER, it) }
+                        ColumnIndexField("اسم المرسل", sheet.senderNameColumn, sheet.headers.size, true) { onUpdateColumn(sheet.sheetName, SmsColumnRole.SENDER_NAME, it) }
+                        ColumnIndexField("رقم المستقبل", sheet.receiverColumn, sheet.headers.size, true) { onUpdateColumn(sheet.sheetName, SmsColumnRole.RECEIVER, it) }
+                        ColumnIndexField("اسم المستقبل", sheet.receiverNameColumn, sheet.headers.size, true) { onUpdateColumn(sheet.sheetName, SmsColumnRole.RECEIVER_NAME, it) }
                         ColumnIndexField("رقم الطرف", sheet.peerPhoneColumn, sheet.headers.size, true) { onUpdateColumn(sheet.sheetName, SmsColumnRole.PEER_PHONE, it) }
                     }
                     FlowRow(
