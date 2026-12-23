@@ -275,7 +275,7 @@ class SmsXlsxStreamingReader(
                                 if (pending >= 1000) {
                                     database.setTransactionSuccessful()
                                     database.endTransaction()
-                                    sharedStringsDb.beginTransaction()
+                                    database.beginTransaction()
                                     pending = 0
                                 }
                             }
@@ -283,9 +283,9 @@ class SmsXlsxStreamingReader(
                     }
                     event = parser.next()
                 }
-                sharedStringsDb.setTransactionSuccessful()
+                database.setTransactionSuccessful()
             } finally {
-                sharedStringsDb.endTransaction()
+                database.endTransaction()
             }
         }
     }
