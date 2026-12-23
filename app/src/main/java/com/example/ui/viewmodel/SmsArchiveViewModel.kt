@@ -32,6 +32,8 @@ import com.example.domain.importer.FolderOwnerGroupPreview
 import com.example.domain.sms.SmsArchiveImportTask
 import com.example.domain.sms.SmsArchiveFilenameParser
 import com.example.domain.sms.SmsArchiveImportTaskJournal
+import com.example.domain.sms.SmsArchivePeriod
+import com.example.domain.sms.SmsFolderBatchRoute
 import com.example.domain.sms.SmsArchiveImportWorker
 import com.example.domain.sms.SmsImportFilter
 import com.example.domain.sms.SmsColumnDetector
@@ -158,6 +160,25 @@ data class SmsFolderImportFile(
     val ownerPhoneOverride: String? = null
 )
 
+data class SmsFolderBatchItemUi(
+    val id: String,
+    val displayName: String,
+    val fileCount: Int,
+    val targetYear: Int?,
+    val targetMonth: Int?,
+    val ownerLevel: Int,
+    val personalArchive: Boolean
+)
+
+private data class SmsFolderBatchEntry(
+    val id: String,
+    val displayName: String,
+    val pending: SmsPendingFolderImport,
+    val route: SmsFolderBatchRoute,
+    val ownerLevel: Int,
+    val ownerGroups: List<FolderOwnerGroupPreview>
+)
+
 private data class SmsPendingFolderImport(
     val rootUri: Uri,
     val files: List<SmsFolderImportFile>,
@@ -190,7 +211,11 @@ data class SmsArchiveImportPreview(
     val allowNameOnlyReuse: Boolean = true,
     val requiresOwnerName: Boolean = false,
     /** Root multi-file picks resolve each workbook to its own owner archive, not the prior queue item. */
-    val resolveOwnerArchiveIndependently: Boolean = false
+    val resolveOwnerArchiveIndependently: Boolean = false,
+    val archiveYear: Int? = null,
+    val archiveMonth: Int? = null,
+    val batchFolderNumber: Int? = null,
+    val batchFolderCount: Int? = null
 )
 
 data class SmsArchiveUiState(
@@ -251,7 +276,17 @@ data class SmsArchiveUiState(
     val infoMessage: String? = null,
     val skippedFileIssues: List<String> = emptyList(),
     val skippedFileCount: Int = 0,
-    val importedFileCount: Int = 0
+    val importedFileCount: Int = 0,
+    val archiveBrowseLevel: Int = 0,
+    val archiveBrowseYear: Int? = null,
+    val archiveBrowseMonth: Int? = null,
+    val targetArchiveYear: Int? = null,
+    val targetArchiveMonth: Int? = null,
+    val isFolderBatchPreparing: Boolean = false,
+    val folderBatchItems: List<SmsFolderBatchItemUi> = emptyList(),
+    val folderBatchUseCommonPeriod: Boolean = false,
+    val folderBatchCommonYear: Int? = null,
+    val folderBatchCommonMonth: Int? = null
 )
 
 class SmsArchiveViewModel(application: Application) : AndroidViewModel(application) {
@@ -269,6 +304,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     private var messageSearchJob: Job? = null
     private var associationJob: Job? = null
     private var pendingFolderImport: SmsPendingFolderImport? = null
+    private val pendingFolderBatch = mutableListOf<SmsFolderBatchEntry>()
     private var clearArchiveScreenWhenIdle = false
 
     init {
@@ -458,6 +494,319 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 .onFailure { error -> _state.update { it.copy(errorMessage = error.message ?: "تعذر إنشاء الأرشيف.") } }
         }
+    }
+
+
+    fun createArchivePath(year: Int, month: Int?, note: String?) {
+        if (!userAccounts.isAllowed(OwnerPermission.IMPORT_DATA)) {
+            _state.update { it.copy(errorMessage = "إنشاء مسار الأرشيف متاح للمالك فقط.") }
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repository.createArchivePath(year, month, note) }
+                .onSuccess {
+                    _state.update { state -> state.copy(
+                        archiveBrowseLevel = 0,
+                        archiveBrowseYear = null,
+                        archiveBrowseMonth = null,
+                        infoMessage = "تم إنشاء مسار ${SmsArchivePeriod.periodLabel(year, month)}."
+                    ) }
+                }
+                .onFailure { error -> _state.update { it.copy(errorMessage = error.message ?: "تعذر إنشاء مسار الأرشيف.") } }
+        }
+    }
+
+    fun assignArchivePeriod(archiveId: Long, year: Int?, month: Int?) {
+        if (!userAccounts.isAllowed(OwnerPermission.IMPORT_DATA)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repository.updateArchivePeriod(archiveId, year, month) }
+                .onSuccess { _state.update { it.copy(infoMessage = "تم تحديث تصنيف الأرشيف الزمني.") } }
+                .onFailure { error -> _state.update { it.copy(errorMessage = error.message ?: "تعذر تحديث تصنيف الأرشيف.") } }
+        }
+    }
+
+    fun openArchiveYear(year: Int) {
+        _state.update { it.copy(
+            archiveBrowseLevel = 1,
+            archiveBrowseYear = year,
+            archiveBrowseMonth = null,
+            targetArchiveYear = year,
+            targetArchiveMonth = null
+        ) }
+    }
+
+    fun openArchiveMonth(year: Int, month: Int?) {
+        _state.update { it.copy(
+            archiveBrowseLevel = 2,
+            archiveBrowseYear = year,
+            archiveBrowseMonth = month,
+            targetArchiveYear = year,
+            targetArchiveMonth = month
+        ) }
+    }
+
+    fun backArchivePeriod() {
+        _state.update { current ->
+            when (current.archiveBrowseLevel) {
+                2 -> current.copy(archiveBrowseLevel = 1, archiveBrowseMonth = null)
+                1 -> current.copy(archiveBrowseLevel = 0, archiveBrowseYear = null, archiveBrowseMonth = null)
+                else -> current
+            }
+        }
+    }
+
+    fun setTargetArchivePeriod(year: Int?, month: Int?) {
+        _state.update { it.copy(targetArchiveYear = year, targetArchiveMonth = month) }
+    }
+
+    /** Starts a staging-only queue. The PIN is requested once, later, when the reviewed batch is committed. */
+    fun beginFolderBatch(year: Int? = null, month: Int? = null) {
+        if (!userAccounts.isAllowed(OwnerPermission.IMPORT_DATA)) return
+        if (_state.value.isImporting || _state.value.isInspectingFile) {
+            _state.update { it.copy(errorMessage = "انتظر اكتمال المهمة الحالية قبل تجهيز دفعة مجلدات جديدة.") }
+            return
+        }
+        pendingFolderBatch.clear()
+        _state.update { it.copy(
+            isFolderBatchPreparing = true,
+            folderBatchItems = emptyList(),
+            folderBatchUseCommonPeriod = year != null,
+            folderBatchCommonYear = year,
+            folderBatchCommonMonth = month,
+            targetArchiveYear = year,
+            targetArchiveMonth = month,
+            errorMessage = null,
+            infoMessage = "أضف مجلداً واحداً أو عدة مجلدات، ثم راجع التوجيه قبل تجهيز الاستيراد."
+        ) }
+    }
+
+    fun addFolderToBatch(uri: Uri) {
+        if (!_state.value.isFolderBatchPreparing) beginFolderBatch()
+        if (_state.value.isInspectingFile || _state.value.isImporting) return
+        val uriKey = uri.toString()
+        if (pendingFolderBatch.any { it.id == uriKey }) {
+            _state.update { it.copy(errorMessage = "هذا المجلد موجود بالفعل في قائمة الدفعة.") }
+            return
+        }
+        _state.update { it.copy(
+            isInspectingFile = true,
+            importStage = "فحص المجلد المضاف إلى الدفعة…",
+            importProgressDone = 0,
+            importProgressTotal = 0,
+            errorMessage = null
+        ) }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                val scan = findSmsFilesInTree(uri) { stage ->
+                    _state.update { it.copy(importStage = stage) }
+                }
+                val rootDocumentId = DocumentsContract.getTreeDocumentId(uri)
+                val rootName = scan.files.firstOrNull()?.folderSegments?.firstOrNull()
+                    ?: queryDocumentName(uri, rootDocumentId)
+                    ?: rootDocumentId.substringAfterLast(':').ifBlank { "تفريغات" }
+                val childNames = scan.files.flatMap { it.folderSegments.drop(1) }.distinct()
+                val selection = OwnerFolderNameResolver.analyzeSelection(rootName, childNames)
+                val pending = if (selection.kind == FolderSelectionKind.PERSONAL_ARCHIVE) {
+                    val owner = selection.owner
+                    val existing = repository.findExistingArchiveForOwner(
+                        owner.ownerName, owner.primaryPhone, owner.normalizedPhoneNumbers
+                    )
+                    SmsPendingFolderImport(
+                        rootUri = uri,
+                        files = scan.files,
+                        ownerName = owner.ownerName,
+                        ownerPhone = owner.primaryPhone,
+                        ownerPhones = owner.normalizedPhoneNumbers,
+                        existingArchiveId = existing?.id,
+                        existingArchiveName = existing?.name,
+                        scanIssues = scan.issues
+                    )
+                } else {
+                    SmsPendingFolderImport(
+                        rootUri = uri,
+                        files = scan.files,
+                        ownerName = rootName,
+                        ownerPhone = null,
+                        ownerPhones = emptyList(),
+                        existingArchiveId = null,
+                        existingArchiveName = null,
+                        isCollection = true,
+                        collectionName = rootName,
+                        collectionId = uri.toString(),
+                        scanIssues = scan.issues
+                    )
+                }
+                val suggested = SmsArchivePeriod.suggestFromFolderName(rootName)
+                val current = _state.value
+                val useCommon = current.folderBatchUseCommonPeriod
+                val route = SmsFolderBatchRoute(
+                    id = uriKey,
+                    folderName = rootName,
+                    suggestedYear = suggested.year,
+                    suggestedMonth = suggested.month,
+                    targetYear = if (useCommon) current.folderBatchCommonYear else suggested.year,
+                    targetMonth = if (useCommon) current.folderBatchCommonMonth else suggested.month
+                )
+                val groups = buildPendingFolderOwnerGroups(scan.files, level = 0)
+                SmsFolderBatchEntry(
+                    id = uriKey,
+                    displayName = rootName,
+                    pending = pending,
+                    route = route,
+                    ownerLevel = 0,
+                    ownerGroups = groups
+                )
+            }.onSuccess { entry ->
+                if (entry.pending.files.isEmpty()) {
+                    _state.update { it.copy(
+                        isInspectingFile = false,
+                        importStage = null,
+                        errorMessage = "لم يُعثر على ملفات Excel قابلة للاستيراد داخل «${entry.displayName}»."
+                    ) }
+                    return@onSuccess
+                }
+                pendingFolderBatch += entry
+                publishFolderBatch()
+                _state.update { it.copy(
+                    isInspectingFile = false,
+                    importStage = null,
+                    infoMessage = "أُضيف «${entry.displayName}» إلى الدفعة (${pendingFolderBatch.size} مجلد)."
+                ) }
+            }.onFailure { error ->
+                _state.update { it.copy(isInspectingFile = false, importStage = null, errorMessage = error.message ?: "تعذر إضافة المجلد إلى الدفعة.") }
+            }
+        }
+    }
+
+    private fun publishFolderBatch() {
+        _state.update { current -> current.copy(folderBatchItems = pendingFolderBatch.map { entry ->
+            SmsFolderBatchItemUi(
+                id = entry.id,
+                displayName = entry.displayName,
+                fileCount = entry.pending.files.size,
+                targetYear = entry.route.targetYear,
+                targetMonth = entry.route.targetMonth,
+                ownerLevel = entry.ownerLevel,
+                personalArchive = !entry.pending.isCollection
+            )
+        }) }
+    }
+
+    fun updateFolderBatchRouting(useCommonPeriod: Boolean, year: Int?, month: Int?) {
+        val currentRoutes = pendingFolderBatch.map { it.route }
+        val routed = SmsArchivePeriod.applyFolderRouting(currentRoutes, useCommonPeriod, year, month)
+            .associateBy { it.id }
+        pendingFolderBatch.indices.forEach { index ->
+            val entry = pendingFolderBatch[index]
+            pendingFolderBatch[index] = entry.copy(route = routed[entry.id] ?: entry.route)
+        }
+        _state.update { it.copy(
+            folderBatchUseCommonPeriod = useCommonPeriod,
+            folderBatchCommonYear = year,
+            folderBatchCommonMonth = month
+        ) }
+        publishFolderBatch()
+    }
+
+    fun updateFolderBatchPeriod(id: String, year: Int?, month: Int?) {
+        val index = pendingFolderBatch.indexOfFirst { it.id == id }
+        if (index < 0 || _state.value.folderBatchUseCommonPeriod) return
+        val entry = pendingFolderBatch[index]
+        pendingFolderBatch[index] = entry.copy(route = entry.route.copy(targetYear = year, targetMonth = month))
+        publishFolderBatch()
+    }
+
+    fun updateFolderBatchOwnerLevel(id: String, level: Int) {
+        if (level !in 0..2) return
+        val index = pendingFolderBatch.indexOfFirst { it.id == id }
+        if (index < 0) return
+        val entry = pendingFolderBatch[index]
+        pendingFolderBatch[index] = entry.copy(
+            ownerLevel = level,
+            ownerGroups = buildPendingFolderOwnerGroups(entry.pending.files, level)
+        )
+        publishFolderBatch()
+    }
+
+    fun removeFolderFromBatch(id: String) {
+        pendingFolderBatch.removeAll { it.id == id }
+        publishFolderBatch()
+        if (pendingFolderBatch.isEmpty()) {
+            _state.update { it.copy(infoMessage = "قائمة الدفعة فارغة؛ أضف مجلداً للمتابعة.") }
+        }
+    }
+
+    fun cancelFolderBatch() {
+        pendingFolderBatch.clear()
+        _state.update { it.copy(
+            isFolderBatchPreparing = false,
+            folderBatchItems = emptyList(),
+            folderBatchUseCommonPeriod = false,
+            folderBatchCommonYear = null,
+            folderBatchCommonMonth = null,
+            importStage = null,
+            infoMessage = "تم إلغاء تجهيز دفعة المجلدات."
+        ) }
+    }
+
+    fun prepareFolderBatchImport() {
+        val batch = pendingFolderBatch.toList()
+        if (batch.isEmpty()) {
+            _state.update { it.copy(errorMessage = "أضف مجلداً واحداً على الأقل قبل تجهيز الدفعة.") }
+            return
+        }
+        val uris = ArrayList<Uri>()
+        val folderSegments = LinkedHashMap<String, List<String>>()
+        val ownerOverrides = LinkedHashMap<String, Pair<String?, String?>>()
+        val collectionNames = LinkedHashMap<String, String?>()
+        val collectionIds = LinkedHashMap<String, String?>()
+        val targetPeriods = LinkedHashMap<String, Pair<Int?, Int?>>()
+        val scanIssues = ArrayList<String>()
+        batch.forEach { entry ->
+            val prepared = preparePendingFolderOwnerSelection(
+                entry.pending,
+                entry.ownerLevel,
+                entry.ownerGroups
+            )
+            val itemCollectionName = prepared.collectionName.takeIf { prepared.isCollection }
+            val itemCollectionId = prepared.collectionId.takeIf { prepared.isCollection }
+            prepared.files.forEach { file ->
+                val key = file.uri.toString()
+                uris += file.uri
+                folderSegments[key] = file.folderSegments
+                ownerOverrides[key] = file.ownerNameOverride to file.ownerPhoneOverride
+                collectionNames[key] = itemCollectionName
+                collectionIds[key] = itemCollectionId
+                targetPeriods[key] = entry.route.targetYear to entry.route.targetMonth
+            }
+            scanIssues += prepared.scanIssues
+        }
+        pendingFolderBatch.clear()
+        _state.update { it.copy(
+            isFolderBatchPreparing = false,
+            folderBatchItems = emptyList(),
+            folderBatchUseCommonPeriod = false,
+            folderBatchCommonYear = null,
+            folderBatchCommonMonth = null,
+            selectedArchiveId = null,
+            selectedCollectionName = null,
+            selectedCollectionId = null,
+            archiveBrowseLevel = 0,
+            archiveBrowseYear = null,
+            archiveBrowseMonth = null
+        ) }
+        inspectImportsInternal(
+            uris = uris.distinct(),
+            archiveIdOverride = null,
+            collectionName = null,
+            folderSegmentsByUri = folderSegments,
+            ownerOverridesByUri = ownerOverrides,
+            preSkippedFileIssues = scanIssues,
+            collectionNamesByUri = collectionNames,
+            collectionIdsByUri = collectionIds,
+            targetPeriodsByUri = targetPeriods
+        )
     }
 
     fun createArchiveFromFolder(uri: Uri) {
@@ -1141,7 +1490,10 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         collectionId: String? = null,
         folderSegmentsByUri: Map<String, List<String>> = emptyMap(),
         ownerOverridesByUri: Map<String, Pair<String?, String?>> = emptyMap(),
-        preSkippedFileIssues: List<String> = emptyList()
+        preSkippedFileIssues: List<String> = emptyList(),
+        collectionNamesByUri: Map<String, String?> = emptyMap(),
+        collectionIdsByUri: Map<String, String?> = emptyMap(),
+        targetPeriodsByUri: Map<String, Pair<Int?, Int?>> = emptyMap()
     ) {
         if (_state.value.isImporting || _state.value.isInspectingFile) {
             _state.update { it.copy(errorMessage = "انتظر اكتمال الاستيراد الحالي قبل إضافة ملفات جديدة.") }
@@ -1188,13 +1540,19 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             )
                         }
                         val attempt = runCatching {
+                            val key = uri.toString()
+                            val perUriCollectionName = if (collectionNamesByUri.containsKey(key)) collectionNamesByUri[key] else collectionName
+                            val perUriCollectionId = if (collectionIdsByUri.containsKey(key)) collectionIdsByUri[key] else collectionId
+                            val targetPeriod = targetPeriodsByUri[key]
                             stageAndInspect(
                                 uri,
                                 archiveId,
-                                collectionName,
-                                folderSegmentsByUri[uri.toString()],
-                                collectionId,
-                                ownerOverridesByUri[uri.toString()]
+                                perUriCollectionName,
+                                folderSegmentsByUri[key],
+                                perUriCollectionId,
+                                ownerOverridesByUri[key],
+                                targetPeriod?.first ?: _state.value.targetArchiveYear,
+                                targetPeriod?.second ?: _state.value.targetArchiveMonth
                             )
                         }
                         val failure = attempt.exceptionOrNull()
@@ -1267,7 +1625,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         collectionName: String? = null,
         ownerFolderSegments: List<String>? = null,
         collectionId: String? = null,
-        ownerOverride: Pair<String?, String?>? = null
+        ownerOverride: Pair<String?, String?>? = null,
+        archiveYear: Int? = null,
+        archiveMonth: Int? = null
     ): SmsArchiveImportPreview? {
         val name = queryDisplayName(uri) ?: "sms-export"
         // Reject explicit call-history names early. SMS names are positive evidence in the
@@ -1370,7 +1730,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 primaryPhoneFromFile = ownerSuggestion.primaryPhoneFromFile && ownerSuggestion.ownerPhone != null,
                 allowNameOnlyReuse = ownerFolderKey == null,
                 requiresOwnerName = false,
-                resolveOwnerArchiveIndependently = archiveId == null && collectionName.isNullOrBlank()
+                resolveOwnerArchiveIndependently = archiveId == null && collectionName.isNullOrBlank(),
+                archiveYear = archiveYear,
+                archiveMonth = archiveMonth
             )
         } catch (error: Exception) {
             staged.delete()
@@ -1612,7 +1974,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         ownerPhoneAliases = preview.ownerPhones,
                         ownerFolderKey = preview.ownerFolderKey,
                         primaryPhoneFromFile = preview.primaryPhoneFromFile,
-                        allowNameOnlyReuse = preview.allowNameOnlyReuse
+                        allowNameOnlyReuse = preview.allowNameOnlyReuse,
+                        archiveYear = preview.archiveYear,
+                        archiveMonth = preview.archiveMonth
                     )
                     selectedArchiveId != null && !preview.resolveOwnerArchiveIndependently -> selectedArchiveId
                     else -> {
@@ -1630,8 +1994,10 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                                 ?: preview.fallbackDisplayName,
                             ownerName = preview.ownerName,
                             ownerPhone = phone,
-                            ownerPhoneAliases = preview.ownerPhones
-                        )
+                            ownerPhoneAliases = preview.ownerPhones,
+                            archiveYear = preview.archiveYear,
+                            archiveMonth = preview.archiveMonth
+                        ).also { createdId -> if (existing != null && preview.archiveYear != null) repository.updateArchivePeriod(createdId, preview.archiveYear, preview.archiveMonth) }
                     }
                 }
                 if (repository.hasCompletedSourceFile(archiveId, preview.contentHash)) {
@@ -1651,6 +2017,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 val archive = repository.getArchive(archiveId)
                     ?: throw IllegalStateException("تعذر العثور على أرشيف الهاتف المستهدف.")
                 repository.mergeArchiveOwnerPhoneAliases(archiveId, preview.ownerPhones)
+                if (preview.archiveYear != null) {
+                    repository.updateArchivePeriod(archiveId, preview.archiveYear, preview.archiveMonth)
+                }
                 val taskId = UUID.randomUUID().toString()
                 val persistedName = preview.ownerName?.trim()?.takeIf(String::isNotBlank)
                     ?: archive.ownerName?.takeIf(String::isNotBlank)
@@ -1717,7 +2086,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         isImporting = true,
                         importProgressDone = 0,
                         importProgressTotal = 0,
-                        importStage = if (collectionName != null) "تمت جدولة أرشفة ${preview.fileName} ضمن المسار: $collectionName" else "تمت جدولة الاستيراد في الخلفية.",
+                        importStage = if (collectionName != null) "تمت جدولة أرشفة ${preview.fileName} ضمن المسار: $collectionName" else if (preview.batchFolderNumber != null && preview.batchFolderCount != null) "مجلد ${preview.batchFolderNumber} من ${preview.batchFolderCount}: تمت جدولة ${preview.fileName}" else "تمت جدولة الاستيراد في الخلفية.",
                         errorMessage = null,
                         infoMessage = null
                     )
@@ -2201,6 +2570,11 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 pendingMatchingArchiveName = null,
                 pendingCollectionFolderName = null,
                 pendingCollectionFolderId = null,
+                isFolderBatchPreparing = false,
+                folderBatchItems = emptyList(),
+                archiveBrowseLevel = 0,
+                archiveBrowseYear = null,
+                archiveBrowseMonth = null,
                 selectedArchiveCollectionName = null,
                 selectedArchiveId = null,
                 selectedArchiveName = null,
@@ -2286,6 +2660,10 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
 
     fun clearSelectedArchive() {
         val currentState = _state.value
+        if (currentState.archiveBrowseLevel > 0) {
+            backArchivePeriod()
+            return
+        }
         cleanupPendingPreviews(currentState)
         filesJob?.cancel()
         val returnToCollection = !currentState.selectedCollectionName.isNullOrBlank() &&
