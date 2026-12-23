@@ -2003,11 +2003,21 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     selectedArchiveId != null && !preview.resolveOwnerArchiveIndependently -> selectedArchiveId
                     else -> {
                         val phone = ownerNormalized.normalizedPhone.takeIf { ownerNormalized.isValid }
-                        val existing = repository.findExistingArchiveForOwner(
-                            preview.ownerName,
-                            phone,
-                            preview.ownerPhones
-                        )
+                        val existing = if (preview.archiveYear != null) {
+                            repository.findExistingArchiveForOwnerInPeriod(
+                                ownerName = preview.ownerName,
+                                ownerPhone = phone,
+                                ownerPhoneAliases = preview.ownerPhones,
+                                year = preview.archiveYear,
+                                month = preview.archiveMonth
+                            )
+                        } else {
+                            repository.findExistingArchiveForOwner(
+                                preview.ownerName,
+                                phone,
+                                preview.ownerPhones
+                            )
+                        }
                         existing?.id ?: repository.createArchive(
                             name = SmsArchiveFilenameParser.archiveDisplayName(
                                 preview.ownerName,

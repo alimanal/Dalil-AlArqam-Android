@@ -107,6 +107,26 @@ class SmsArchiveRepository(
         return smsDao.findArchiveByOwnerName(cleanName)
     }
 
+    /** Reuses one handset archive only inside the selected year/month, keeping different months distinct. */
+    suspend fun findExistingArchiveForOwnerInPeriod(
+        ownerName: String?,
+        ownerPhone: String?,
+        ownerPhoneAliases: List<String> = emptyList(),
+        year: Int,
+        month: Int?
+    ): SmsArchiveEntity? {
+        validateArchivePeriod(year, month)
+        val suppliedPhones = (listOfNotNull(ownerPhone) + ownerPhoneAliases).map { it.trim() }.filter(String::isNotBlank)
+        val normalizedPhones = suppliedPhones.mapNotNull { raw ->
+            PhoneNormalizer.normalize(raw, "YE").takeIf { it.isValid }?.normalizedPhone
+        }.distinct()
+        normalizedPhones.forEach { phone ->
+            smsDao.findArchiveByOwnerPhoneAndPeriod(phone, year, month)?.let { return it }
+        }
+        val cleanName = ownerName?.trim()?.takeIf(String::isNotBlank) ?: return null
+        return smsDao.findArchiveByOwnerNameAndPeriod(cleanName, year, month)
+    }
+
 
     /**
      * Reuses an archive by verified phone, or by exact owner name when no phone is
