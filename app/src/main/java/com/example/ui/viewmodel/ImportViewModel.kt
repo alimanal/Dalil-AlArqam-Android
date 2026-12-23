@@ -912,6 +912,8 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         val previousStaging = previousState.stagedDirectoryPath?.let(::File)
         val canAppend = appendToExisting && previousState.isFolderImport &&
             (previousStaging == null || previousStaging.isDirectory)
+        val folderOwnerLevel = if (canAppend) previousState.folderOwnerLevel else 0
+        val folderOwnerOverrides = if (canAppend) previousState.folderOwnerOverrides else emptyMap()
         if (!canAppend) {
             previousState.stagedDirectoryPath?.let { path ->
                 runCatching { File(path).deleteRecursively() }.fold(onSuccess = {}, onFailure = {})
@@ -959,9 +961,9 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     val selectedOwner = OwnerFolderNameResolver.resolveAtLevel(
                         discovered.pathSegments,
                         fileName,
-                        previousState.folderOwnerLevel
+                        folderOwnerLevel
                     )
-                    previousState.folderOwnerOverrides[selectedOwner.key]
+                    folderOwnerOverrides[selectedOwner.key]
                         ?.trim()?.takeIf(String::isNotBlank) ?: selectedOwner.ownerName
                 } else {
                     OwnerFolderNameResolver.resolve(
@@ -1136,12 +1138,12 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 folderScanIssues = folderIssues.distinct().take(MAX_FOLDER_ISSUES),
                 hasMoreFolderFiles = hasMore,
                 isFolderImport = isFolderImport,
-                folderOwnerLevel = previousState.folderOwnerLevel,
+                folderOwnerLevel = folderOwnerLevel,
                 folderOwnerGroups = folderOwnerGroups,
                 selectedFolderOwnerKey = previousState.selectedFolderOwnerKey
-                    ?.takeIf { key -> folderOwnerGroups.any { it.key == key } }
+                    ?.takeIf { key -> canAppend && folderOwnerGroups.any { it.key == key } }
                     ?: folderOwnerGroups.firstOrNull()?.key,
-                folderOwnerOverrides = previousState.folderOwnerOverrides,
+                folderOwnerOverrides = folderOwnerOverrides,
                 infoMessage = buildList {
                     add(summary)
                     if (folderBatch != null) {

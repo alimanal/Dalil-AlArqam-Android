@@ -107,6 +107,8 @@ class SmartFolderImportScreenUiTests {
                 )
             }
         }
+        composeRule.onNodeWithTag("spreadsheet_import_screen")
+            .performScrollToNode(hasTestTag("folder_owner_level_0"))
         composeRule.onNodeWithTag("folder_owner_level_0").assertIsDisplayed()
         composeRule.onNodeWithTag("folder_owner_level_1").assertIsDisplayed()
         composeRule.onNodeWithTag("folder_owner_level_2").assertIsDisplayed()

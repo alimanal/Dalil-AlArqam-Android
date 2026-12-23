@@ -846,7 +846,22 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             _state.update { it.copy(errorMessage = "انتظر اكتمال المهمة الحالية قبل إضافة مجلد آخر.") }
             return
         }
-        _state.update { it.copy(isInspectingFile = true, importProgressDone = 0, importProgressTotal = 0, importStage = "جاري فحص المجلد ومجلداته الفرعية…", errorMessage = null, infoMessage = null) }
+        pendingFolderImport = null
+        _state.update { it.copy(
+            isInspectingFile = true,
+            importProgressDone = 0,
+            importProgressTotal = 0,
+            importStage = "جاري فحص المجلد ومجلداته الفرعية…",
+            errorMessage = null,
+            infoMessage = null,
+            pendingCollectionFolderName = null,
+            pendingCollectionFolderId = null,
+            pendingFolderDisplayName = null,
+            pendingFolderTargetCollectionName = null,
+            pendingFolderOwnerGroups = emptyList(),
+            selectedPendingFolderOwnerKey = null,
+            pendingFolderOwnerLevel = 0
+        ) }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
