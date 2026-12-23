@@ -33,6 +33,17 @@ class SmsArchivePeriodTests {
         assertEquals(1, january.month)
         assertEquals(2020, february.year)
         assertEquals(2, february.month)
+
+        val routed = SmsArchivePeriod.applyFolderRouting(
+            listOf(
+                SmsFolderBatchRoute("jan", "تفريغات شهر 1", january.year, january.month, january.year, january.month),
+                SmsFolderBatchRoute("feb", "تفريغات شهر 2", february.year, february.month, february.year, february.month)
+            ),
+            useCommonPeriod = false,
+            commonYear = null,
+            commonMonth = null
+        )
+        assertEquals(listOf(1, 2), routed.map { it.targetMonth })
     }
 
     @Test

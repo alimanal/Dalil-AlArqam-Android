@@ -51,9 +51,10 @@ class SmsArchiveScreenUiTests {
     )
 
     @Test
-    fun ownerCanLaunchFileAndFolderImportAndCreateCollectionActions() {
-        var filePickerCalls = 0
+    fun ownerSeesTheThreePrimaryArchiveActionsAndCanCreatePathOrChooseFilesPeriod() {
         var folderPickerCalls = 0
+        var periodFilePickerCalls = 0
+        var createdPath: Triple<Int, Int?, String?>? = null
         composeRule.setContent {
             DaleelTheme {
                 SmsArchiveScreen(
@@ -63,7 +64,7 @@ class SmsArchiveScreenUiTests {
                     onDeleteArchive = {},
                     onRenameArchive = { _, _ -> },
                     onSelectArchive = {},
-                    onPickExcel = { filePickerCalls++ },
+                    onPickExcel = {},
                     onPickExcelFolder = { folderPickerCalls++ },
                     onStartImport = {},
                     onUpdateColumn = { _, _, _ -> },
@@ -78,19 +79,134 @@ class SmsArchiveScreenUiTests {
                     onOpenConversation = {},
                     onLoadMoreMessages = {},
                     onCloseConversation = {},
-                    onBackToArchives = {}
+                    onBackToArchives = {},
+                    onCreateArchivePath = { year, month, note -> createdPath = Triple(year, month, note) },
+                    onPickFilesForPeriod = { _, _ -> periodFilePickerCalls++ }
                 )
             }
         }
 
-        composeRule.onNodeWithTag("sms_archive_pick_files").assertIsDisplayed().performClick()
-        composeRule.onNodeWithTag("sms_archive_pick_folder").assertIsDisplayed().performClick()
-        composeRule.onNodeWithText("إنشاء مسار أرشيف").assertIsDisplayed()
-        composeRule.onAllNodesWithText("إنشاء أرشيف هاتف يدوياً").assertCountEquals(0)
-        assertEquals(1, filePickerCalls)
+        composeRule.onNodeWithTag("sms_archive_create_path").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("sms_archive_create_path_confirm").assertIsDisplayed().performClick()
+        assertEquals(Triple(2020, null, null), createdPath)
+        composeRule.onNodeWithTag("sms_archive_import_folders").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("sms_archive_import_files").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("sms_archive_files_target_confirm").assertIsDisplayed().performClick()
         assertEquals(1, folderPickerCalls)
+        assertEquals(1, periodFilePickerCalls)
     }
 
+
+    @Test
+    fun ownerCanAddMultipleFoldersToBatchAndChooseCommonPeriodBeforeImport() {
+        var addFolderCalls = 0
+        var prepareCalls = 0
+        var selectedCommonPeriod = Triple(false, null as Int?, null as Int?)
+        composeRule.setContent {
+            DaleelTheme {
+                SmsArchiveScreen(
+                    state = SmsArchiveUiState(
+                        isFolderBatchPreparing = true,
+                        folderBatchUseCommonPeriod = true,
+                        folderBatchCommonYear = 2020,
+                        folderBatchCommonMonth = 4,
+                        folderBatchItems = listOf(
+                            com.example.ui.viewmodel.SmsFolderBatchItemUi(
+                                id = "a", displayName = "أحمد", fileCount = 2,
+                                targetYear = 2020, targetMonth = 4, ownerLevel = 0, personalArchive = true
+                            ),
+                            com.example.ui.viewmodel.SmsFolderBatchItemUi(
+                                id = "b", displayName = "محمد", fileCount = 1,
+                                targetYear = 2020, targetMonth = 4, ownerLevel = 1, personalArchive = true
+                            )
+                        )
+                    ),
+                    isOwner = true,
+                    onPickArchiveFolder = {},
+                    onDeleteArchive = {},
+                    onRenameArchive = { _, _ -> },
+                    onSelectArchive = {},
+                    onPickExcel = {},
+                    onPickExcelFolder = { addFolderCalls++ },
+                    onStartImport = {},
+                    onUpdateColumn = { _, _, _ -> },
+                    onOwnerIdentityChange = { _, _ -> },
+                    onIncludeSheet = { _, _ -> },
+                    onExcludeCarriersChange = {},
+                    onExcludeAdvertisementsChange = {},
+                    onExcludeMissedCallNotificationsChange = {},
+                    onAllowedSendersChange = {},
+                    onAllowedPhrasesChange = {},
+                    onSearchPhone = {},
+                    onOpenConversation = {},
+                    onLoadMoreMessages = {},
+                    onCloseConversation = {},
+                    onBackToArchives = {},
+                    onUpdateFolderBatchRouting = { common, year, month -> selectedCommonPeriod = Triple(common, year, month) },
+                    onPrepareFolderBatch = { prepareCalls++ }
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("مجلد 1: أحمد").assertIsDisplayed()
+        composeRule.onNodeWithText("مجلد 2: محمد").assertIsDisplayed()
+        composeRule.onNodeWithTag("sms_folder_batch_add_another").performClick()
+        composeRule.onNodeWithTag("sms_folder_batch_prepare_import").assertIsDisplayed().performClick()
+        assertEquals(1, addFolderCalls)
+        assertEquals(1, prepareCalls)
+        assertEquals(Triple(false, null, null), selectedCommonPeriod)
+    }
+
+    @Test
+    fun hierarchyShowsLegacyArchivesAndNavigatesYearThenMonthToPeople() {
+        val oldArchive = SmsArchiveOverview(
+            id = 1, name = "أرشيف قديم", folderUri = null, createdAt = 1, updatedAt = 1,
+            ownerName = "صاحب قديم", ownerPhone = null, fileCount = 1, messageCount = 5
+        )
+        val monthlyArchive = SmsArchiveOverview(
+            id = 2, name = "أحمد", folderUri = null, createdAt = 2, updatedAt = 2,
+            ownerName = "أحمد", ownerPhone = null, fileCount = 2, messageCount = 13,
+            archiveYear = 2020, archiveMonth = 4
+        )
+        val screenState = mutableStateOf(SmsArchiveUiState(archives = listOf(oldArchive, monthlyArchive)))
+        composeRule.setContent {
+            DaleelTheme {
+                SmsArchiveScreen(
+                    state = screenState.value,
+                    isOwner = true,
+                    onPickArchiveFolder = {},
+                    onDeleteArchive = {},
+                    onRenameArchive = { _, _ -> },
+                    onSelectArchive = {},
+                    onPickExcel = {},
+                    onPickExcelFolder = {},
+                    onStartImport = {},
+                    onUpdateColumn = { _, _, _ -> },
+                    onOwnerIdentityChange = { _, _ -> },
+                    onIncludeSheet = { _, _ -> },
+                    onExcludeCarriersChange = {},
+                    onExcludeAdvertisementsChange = {},
+                    onExcludeMissedCallNotificationsChange = {},
+                    onAllowedSendersChange = {},
+                    onAllowedPhrasesChange = {},
+                    onSearchPhone = {},
+                    onOpenConversation = {},
+                    onLoadMoreMessages = {},
+                    onCloseConversation = {},
+                    onBackToArchives = {},
+                    onOpenArchiveYear = { year -> screenState.value = screenState.value.copy(archiveBrowseLevel = 1, archiveBrowseYear = year) },
+                    onOpenArchiveMonth = { year, month -> screenState.value = screenState.value.copy(archiveBrowseLevel = 2, archiveBrowseYear = year, archiveBrowseMonth = month) },
+                    onBackArchivePeriod = { screenState.value = screenState.value.copy(archiveBrowseLevel = (screenState.value.archiveBrowseLevel - 1).coerceAtLeast(0)) }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("sms_archive_year_2020").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("sms_archive_month_2020_4").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("sms_month_import_folders").assertIsDisplayed()
+        composeRule.onNodeWithTag("sms_month_import_files").assertIsDisplayed()
+        composeRule.onNodeWithText("أحمد").assertIsDisplayed()
+    }
 
     @Test
     fun pendingFolderShowsOwnerLevelOptionsAndEditableGroup() {
