@@ -45,8 +45,8 @@ data class SmsMessageEntity(
     val decisionReason: String = "PERSONAL_OR_UNCLASSIFIED",
     val importedAt: Long,
     @ColumnInfo(defaultValue = "''") val peerNameRaw: String = "",
-    @ColumnInfo(defaultValue = "''") val senderNameRaw: String = "",
-    @ColumnInfo(defaultValue = "''") val receiverNameRaw: String = "",
     @ColumnInfo(defaultValue = "''") val messageIdRaw: String = "",
-    @ColumnInfo(defaultValue = "''") val serviceCenterRaw: String = ""
+    @ColumnInfo(defaultValue = "''") val serviceCenterRaw: String = "",
+    @ColumnInfo(defaultValue = "''") val senderNameRaw: String = "",
+    @ColumnInfo(defaultValue = "''") val receiverNameRaw: String = ""
 )
