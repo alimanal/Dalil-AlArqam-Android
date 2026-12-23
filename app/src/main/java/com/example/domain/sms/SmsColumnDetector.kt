@@ -269,6 +269,8 @@ object SmsColumnDetector {
             usesDirectEndpoints -> SmsColumnMapping(
                 senderColumn = sender,
                 receiverColumn = receiver,
+                senderNameColumn = senderNameCandidates.firstOrNull(),
+                receiverNameColumn = receiverNameCandidates.firstOrNull(),
                 bodyColumn = body,
                 dateColumn = date,
                 timeColumn = time,
