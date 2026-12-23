@@ -1,6 +1,6 @@
 package com.example.domain.normalization
 
-import android.util.LruCache
+import androidx.collection.LruCache
 
 import com.google.i18n.phonenumbers.NumberParseException
 import com.google.i18n.phonenumbers.PhoneNumberUtil
