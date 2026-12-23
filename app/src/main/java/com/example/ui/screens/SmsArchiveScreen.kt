@@ -1213,6 +1213,144 @@ fun SmsArchiveScreen(
 }
 
 @Composable
+private fun ArchiveYearMonthSelector(
+    yearText: String,
+    onYearTextChange: (String) -> Unit,
+    month: Int?,
+    onMonthChange: (Int?) -> Unit,
+    tagPrefix: String
+) {
+    var yearMenuExpanded by remember { mutableStateOf(false) }
+    var monthMenuExpanded by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            value = yearText,
+            onValueChange = onYearTextChange,
+            modifier = Modifier.fillMaxWidth().testTag("${tagPrefix}_year"),
+            singleLine = true,
+            label = { Text("السنة") },
+            supportingText = { Text("اختر سنة من 2020 إلى 2030 أو أدخل سنة مخصصة.") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+            keyboardActions = rememberKeyboardDismissActions()
+        )
+        Box {
+            OutlinedButton(
+                onClick = { yearMenuExpanded = true },
+                modifier = Modifier.fillMaxWidth().testTag("${tagPrefix}_year_presets")
+            ) {
+                Text("السنوات المقترحة 2020–2030")
+            }
+            DropdownMenu(expanded = yearMenuExpanded, onDismissRequest = { yearMenuExpanded = false }) {
+                (2020..2030).forEach { year ->
+                    DropdownMenuItem(
+                        text = { Text(year.toString()) },
+                        onClick = {
+                            onYearTextChange(year.toString())
+                            yearMenuExpanded = false
+                        }
+                    )
+                }
+            }
+        }
+        Box {
+            OutlinedButton(
+                onClick = { monthMenuExpanded = true },
+                modifier = Modifier.fillMaxWidth().testTag("${tagPrefix}_month")
+            ) {
+                Text(month?.let { "%02d - %s".format(Locale.ROOT, it, SmsArchivePeriod.monthNames[it - 1]) }
+                    ?: "بدون شهر — أرشيف سنوي عام")
+            }
+            DropdownMenu(expanded = monthMenuExpanded, onDismissRequest = { monthMenuExpanded = false }) {
+                DropdownMenuItem(
+                    text = { Text("بدون شهر — أرشيف سنوي عام") },
+                    onClick = {
+                        onMonthChange(null)
+                        monthMenuExpanded = false
+                    }
+                )
+                SmsArchivePeriod.monthNames.forEachIndexed { index, name ->
+                    DropdownMenuItem(
+                        text = { Text("%02d - %s".format(Locale.ROOT, index + 1, name)) },
+                        onClick = {
+                            onMonthChange(index + 1)
+                            monthMenuExpanded = false
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FolderBatchCard(
+    item: SmsFolderBatchItemUi,
+    index: Int,
+    commonPeriod: Boolean,
+    onPeriodChange: (Int?, Int?) -> Unit,
+    onOwnerLevelChange: (Int) -> Unit,
+    onRemove: () -> Unit
+) {
+    var yearText by remember(item.id, item.targetYear) {
+        mutableStateOf(item.targetYear?.toString().orEmpty())
+    }
+    var month by remember(item.id, item.targetMonth) { mutableStateOf(item.targetMonth) }
+    Card(
+        modifier = Modifier.fillMaxWidth().testTag("sms_folder_batch_item_${index + 1}"),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("مجلد ${index + 1}: ${item.displayName}", fontWeight = FontWeight.Bold)
+                    Text(
+                        "${item.fileCount} ملف Excel • " +
+                            if (item.personalArchive) "مجلد شخصي" else "مجلد تفريغات",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = onRemove, modifier = Modifier.testTag("sms_folder_batch_remove_${index + 1}")) {
+                    Icon(Icons.Filled.Delete, contentDescription = "إزالة المجلد", tint = MaterialTheme.colorScheme.error)
+                }
+            }
+            if (commonPeriod) {
+                Text(
+                    "التوجيه الموحد: ${item.targetYear ?: "—"} • ${SmsArchivePeriod.monthLabel(item.targetMonth)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            } else {
+                ArchiveYearMonthSelector(
+                    yearText = yearText,
+                    onYearTextChange = { raw ->
+                        yearText = raw
+                        onPeriodChange(raw.toIntOrNull(), month)
+                    },
+                    month = month,
+                    onMonthChange = {
+                        month = it
+                        onPeriodChange(yearText.toIntOrNull(), it)
+                    },
+                    tagPrefix = "sms_folder_${index + 1}"
+                )
+            }
+            Text("مستوى مجلدات أصحاب الأرشيفات")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(0 to "تلقائي", 1 to "المستوى 1", 2 to "المستوى 2").forEach { (level, label) ->
+                    FilterChip(
+                        selected = item.ownerLevel == level,
+                        onClick = { onOwnerLevelChange(level) },
+                        label = { Text(label) },
+                        modifier = Modifier.testTag("sms_folder_batch_owner_level_${index + 1}_$level")
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SectionHeading(title: String, subtitle: String) {
     DaleelSectionHeader(
         title = title,
