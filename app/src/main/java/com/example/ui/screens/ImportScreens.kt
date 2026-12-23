@@ -92,6 +92,9 @@ fun ImportSpreadsheetScreen(
     onCancelImport: () -> Unit,
     onReset: () -> Unit,
     onUpdateFolderSource: (Int, String?, Boolean?) -> Unit = { _, _, _ -> },
+    onFolderOwnerLevelChange: (Int) -> Unit = {},
+    onSelectFolderOwnerGroup: (String) -> Unit = {},
+    onUpdateFolderOwnerGroup: (String, String) -> Unit = { _, _ -> },
     onContinueFolderScan: () -> Unit = {}
 ) {
     val filesPickerLauncher = rememberLauncherForActivityResult(
@@ -219,6 +222,48 @@ fun ImportSpreadsheetScreen(
                         Text("ملفات قابلة للاستيراد: ${state.stagedSources.size}")
                         Text("أوراق دليل الهاتف: $accepted — للمراجعة: $uncertain — رسائل/مكالمات مستبعدة: $rejected")
                         Text("ملفات متعذرة أو غير مدعومة: ${state.excludedFilesCount}")
+                        if (state.isFolderImport && state.folderOwnerGroups.isNotEmpty()) {
+                            Text("مستوى استخراج اسم صاحب التفريغ", fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(top = 8.dp))
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                listOf(
+                                    0 to "تلقائي ذكي",
+                                    1 to "المجلدات المباشرة (1)",
+                                    2 to "المستوى الثاني (2)"
+                                ).forEach { (level, label) ->
+                                    FilterChip(
+                                        selected = state.folderOwnerLevel == level,
+                                        onClick = { onFolderOwnerLevelChange(level) },
+                                        label = { Text(label) },
+                                        modifier = Modifier.testTag("folder_owner_level_$level")
+                                    )
+                                }
+                            }
+                            Text("الأسماء التي ستُعتمد — اضغط اسماً لتعديله وتطبيقه على كل ملفاته:",
+                                style = MaterialTheme.typography.bodySmall)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                state.folderOwnerGroups.forEach { group ->
+                                    FilterChip(
+                                        selected = state.selectedFolderOwnerKey == group.key,
+                                        onClick = { onSelectFolderOwnerGroup(group.key) },
+                                        label = { Text("${group.ownerName} • ${group.fileCount}") },
+                                        modifier = Modifier.testTag("folder_owner_group_${group.key.hashCode()}")
+                                    )
+                                }
+                            }
+                            state.folderOwnerGroups.firstOrNull { it.key == state.selectedFolderOwnerKey }?.let { group ->
+                                OutlinedTextField(
+                                    value = group.ownerName,
+                                    onValueChange = { onUpdateFolderOwnerGroup(group.key, it) },
+                                    singleLine = true,
+                                    label = { Text("اسم الأرشيف المعتمد") },
+                                    supportingText = { Text("سيُطبّق الاسم على جميع الملفات داخل «${group.folderName}» وتفرعاته.") },
+                                    modifier = Modifier.fillMaxWidth().testTag("folder_owner_group_name")
+                                )
+                            }
+                        }
                         if (state.hasMoreFolderFiles) {
                             Text("لم يكتمل مسح المجلد بعد؛ تابع الدفعة التالية قبل تنفيذ الاستيراد.")
                         }

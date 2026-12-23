@@ -853,6 +853,9 @@ fun DaleelRootApp(
                                     onUpdateFolderSource = { order, owner, included ->
                                         importVm.updateFolderSource(order, owner, included)
                                     },
+                                    onFolderOwnerLevelChange = { importVm.setFolderOwnerLevel(it) },
+                                    onSelectFolderOwnerGroup = { importVm.selectFolderOwnerGroup(it) },
+                                    onUpdateFolderOwnerGroup = { key, name -> importVm.updateFolderOwnerGroup(key, name) },
                                     onContinueFolderScan = { importVm.continueFolderTreeScan() },
                                     onGeneratePreview = { importVm.generateSpreadsheetPreview() },
                                     onCommitImportWithPin = {
