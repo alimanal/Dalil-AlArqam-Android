@@ -9,6 +9,14 @@ import org.junit.Test
 class PhoneNormalizerInternationalTests {
 
     @Test
+    fun repeatedNormalizationOfSameInputReturnsStableResult() {
+        val first = PhoneNormalizer.normalize("0771234567", "YE")
+        val second = PhoneNormalizer.normalize("0771234567", "YE")
+        assertEquals(first, second)
+        assertEquals("+967771234567", second.normalizedPhone)
+    }
+
+    @Test
     fun resolvesSaudiCallingCodeAndArabicCountryName() {
         val normalized = PhoneNormalizer.normalize("+966501234567", "YE")
 
