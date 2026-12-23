@@ -337,7 +337,7 @@ class SmsImportPipelineTests {
         assertEquals(4, d1.mapping?.bodyColumn)
         assertEquals(7, d1.mapping?.dateColumn)
         assertEquals(3, d1.mapping?.directionColumn)
-        assertTrue(d1.requiresOwnerPhone)
+        assertFalse(d1.requiresOwnerPhone)
 
         val m2Headers = MutableList(17) { "" }
         m2Headers[1] = "من"; m2Headers[2] = "إلى"; m2Headers[6] = "الاتجاه"
@@ -355,14 +355,14 @@ class SmsImportPipelineTests {
 
         val d3 = SmsColumnDetector.detect(
             listOf(
-                row("نموذج٣", 1, listOf("وقت الاستلام", "رقم المستقبل", "المرسل", "الحالة", "وقت الإرسال", "الرسالة")),
-                row("نموذج٣", 2, listOf("45200.25", "771234567", "712345678", "delivered", "45200.5", "رسالة"))
+                row("نموذج٣", 1, listOf("وقت الاستلام", "رقم المستقبل", "المرسل", "الحالة", "وقت الإرسال", "الرسالة", "-", "")),
+                row("نموذج٣", 2, listOf("2020-01-06 20:31:00", "771234567", "712345678", "delivered", "2020-01-06 20:32:00", "رسالة", "Reciever", "064a064806280"))
             )
         )
         assertEquals(5, d3.mapping?.bodyColumn)
-        assertEquals(0, d3.mapping?.receivedTimestampColumn)
-        assertEquals(4, d3.mapping?.sentTimestampColumn)
-        assertTrue(d3.requiresOwnerPhone)
+        assertEquals(4, d3.mapping?.dateColumn)
+        assertEquals(6, d3.mapping?.directionColumn)
+        assertFalse(d3.requiresOwnerPhone)
 
         val m4Title = listOf("", "رسائل فورية (1087)")
         val m4Headers = listOf("#", "من", "إلى", "المضمون", "نوع الرسالة", "SMSC", "وصف الجهاز", "المجلد", "الموقع", "المصدر", "الختم الزمني-التاريخ", "الختم الزمني-الوقت")
@@ -372,7 +372,7 @@ class SmsImportPipelineTests {
         assertEquals(3, d4.mapping?.bodyColumn)
         assertEquals(11, d4.mapping?.dateColumn)
         assertEquals(7, d4.mapping?.directionColumn)
-        assertTrue(d4.requiresOwnerPhone)
+        assertFalse(d4.requiresOwnerPhone)
 
         val m5Headers = MutableList(42) { "" }
         m5Headers[18] = "من"; m5Headers[19] = "إلى"; m5Headers[25] = "المضمون"
@@ -387,7 +387,7 @@ class SmsImportPipelineTests {
         assertEquals(25, d5.mapping?.bodyColumn)
         assertEquals(31, d5.mapping?.dateColumn)
         assertNull(d5.mapping?.peerNameColumn)
-        assertTrue(d5.requiresOwnerPhone)
+        assertFalse(d5.requiresOwnerPhone)
 
         val d6 = SmsColumnDetector.detect(
             listOf(
@@ -399,7 +399,7 @@ class SmsImportPipelineTests {
         assertEquals(1, d6.mapping?.peerNameColumn)
         assertEquals(3, d6.mapping?.bodyColumn)
         assertEquals(5, d6.mapping?.directionColumn)
-        assertTrue(d6.requiresOwnerPhone)
+        assertFalse(d6.requiresOwnerPhone)
 
         val d7 = SmsColumnDetector.detect(
             listOf(
