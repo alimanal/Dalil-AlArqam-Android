@@ -32,6 +32,53 @@ class SmsSheetContentClassifierTests {
         assertEquals(SheetContentType.SMS, result.type)
     }
 
+    @Test fun acceptsExplicitSmsFilenamesAndWorksheetNamesWithoutGuessingTheSchema() {
+        val explicitNames = listOf(
+            "SMS.xlsx", "Message.xlsx", "Messages.xlsx",
+            "رسائل.xlsx", "الرسائل.xlsx", "نصية.xlsx", "رسائل فورية.xlsx", "دردشة.xlsx"
+        )
+        explicitNames.forEach { name ->
+            val result = SheetContentClassifier.classifySmsSheet(
+                rows = listOf(
+                    listOf(""),
+                    listOf("عنوان غير معروف", "عمود إضافي"),
+                    listOf("712345678", "رسالة تجريبية")
+                ),
+                fileName = name,
+                sheetName = "Export"
+            )
+            assertEquals("$name must be treated as an explicit SMS source", SheetContentType.SMS, result.type)
+        }
+        val sheetNameResult = SheetContentClassifier.classifySmsSheet(
+            rows = listOf(listOf("غير معروف"), listOf("رسالة")),
+            fileName = "export.xlsx",
+            sheetName = "رسائل فورية"
+        )
+        assertEquals(SheetContentType.SMS, sheetNameResult.type)
+    }
+
+    @Test fun explicitContactsOrCallLogNamesOverrideSmsNames() {
+        val contacts = SheetContentClassifier.classifySmsSheet(
+            rows = listOf(
+                listOf("Full Name", "Mobile 1", "Mobile 2"),
+                listOf("Ahmed", "771234567", "712345678")
+            ),
+            fileName = "Messages.xlsx",
+            sheetName = "Contacts"
+        )
+        assertEquals(SheetContentType.CONTACTS, contacts.type)
+
+        val calls = SheetContentClassifier.classifySmsSheet(
+            rows = listOf(
+                listOf("Date", "Calling No", "Called No", "Duration Sec KB", "Cell ID", "IMEI"),
+                listOf("2022-01-01", "771234567", "712345678", "10", "123", "123456")
+            ),
+            fileName = "Messages.xlsx",
+            sheetName = "Call History"
+        )
+        assertEquals(SheetContentType.CALL_LOG, calls.type)
+    }
+
     @Test fun rejectsContactsSheet() {
         val result = SheetContentClassifier.classifySmsSheet(listOf(
             listOf("SNo", "Full Name", "Mobile 1", "Mobile 2"),
