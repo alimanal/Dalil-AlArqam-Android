@@ -83,6 +83,10 @@ class SmsXlsxStreamingReader(
     }
 
     override suspend fun readSampleRows(sheet: SmsWorkbookSheet, maxRows: Int): List<SmsRawSpreadsheetRow> {
+        if (previewMode) {
+            previewSharedStringIndexes.clear()
+            previewSharedStrings.clear()
+        }
         val dataSampleLimit = maxRows.coerceAtLeast(1)
         val sample = ArrayList<SmsRawSpreadsheetRow>(MAX_HEADER_PREAMBLE_ROWS + dataSampleLimit)
         var detectedHeaderRow: Long? = null
