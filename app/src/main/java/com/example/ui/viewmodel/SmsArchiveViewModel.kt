@@ -1578,6 +1578,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             val key = uri.toString()
                             val perUriCollectionName = if (collectionNamesByUri.containsKey(key)) collectionNamesByUri[key] else collectionName
                             val perUriCollectionId = if (collectionIdsByUri.containsKey(key)) collectionIdsByUri[key] else collectionId
+                            val hasExplicitTargetPeriod = targetPeriodsByUri.containsKey(key)
                             val targetPeriod = targetPeriodsByUri[key]
                             stageAndInspect(
                                 uri,
@@ -1586,8 +1587,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                                 folderSegmentsByUri[key],
                                 perUriCollectionId,
                                 ownerOverridesByUri[key],
-                                targetPeriod?.first ?: _state.value.targetArchiveYear,
-                                targetPeriod?.second ?: _state.value.targetArchiveMonth,
+                                if (hasExplicitTargetPeriod) targetPeriod?.first else _state.value.targetArchiveYear,
+                                if (hasExplicitTargetPeriod) targetPeriod?.second else _state.value.targetArchiveMonth,
                                 batchFolderNumbersByUri[key]?.first,
                                 batchFolderNumbersByUri[key]?.second
                             )
