@@ -419,7 +419,7 @@ class SmsImportPipelineTests {
         fun row(number: Long, cells: List<String>) = SmsRawSpreadsheetRow("Lab Messages", number, cells)
         val rows = listOf(
             row(1, listOf("وقت الاستلام", "رقم المستقبل", "المرسل", "الحالة", "وقت الإرسال", "الرسالة", "-", "")),
-            row(2, listOf("2020-01-06 20:31:00", "771234567", "712345678", "delivered", "2020-01-06 20:32:00", "رسالة واردة", "Reciever", "064a064806280"));
+            row(2, listOf("2020-01-06 20:31:00", "771234567", "712345678", "delivered", "2020-01-06 20:32:00", "رسالة واردة", "Reciever", "064a064806280")),
             row(3, listOf("2020-01-06 20:33:00", "771234567", "712345678", "sent", "2020-01-06 20:34:00", "رسالة صادرة", "Sender", "064a064806280"))
         )
         val detection = SmsColumnDetector.detect(rows)
