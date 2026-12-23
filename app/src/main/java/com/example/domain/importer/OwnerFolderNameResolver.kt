@@ -12,6 +12,24 @@ data class OwnerFolderIdentity(
     val primaryPhone: String? get() = normalizedPhoneNumbers.firstOrNull()
 }
 
+data class FolderOwnerSelection(
+    val key: String,
+    val folderName: String,
+    val ownerName: String,
+    val rawPhoneNumbers: List<String>,
+    val normalizedPhoneNumbers: List<String>,
+    val folderSegments: List<String>,
+    /** Index in the selected tree path; null means the filename is the only available identity. */
+    val folderDepth: Int?
+)
+
+data class FolderOwnerGroupPreview(
+    val key: String,
+    val folderName: String,
+    val ownerName: String,
+    val fileCount: Int
+)
+
 enum class FolderSelectionKind { PERSONAL_ARCHIVE, COLLECTION }
 
 data class FolderSelectionAnalysis(
@@ -95,6 +113,66 @@ object OwnerFolderNameResolver {
         return FolderSelectionAnalysis(kind, selectedFolderName, owner, differentChildren)
     }
 
+
+    /**
+     * Resolves a folder owner using an explicit, user-selected depth.
+     * Level 1 is the directory immediately below the selected root; level 2 is its child.
+     * Auto mode chooses the nearest meaningful owner folder and skips technical/device folders.
+     */
+    fun resolveAtLevel(
+        pathSegments: List<String>,
+        fileName: String,
+        level: Int
+    ): FolderOwnerSelection {
+        val folderIndex = when (level) {
+            1 -> 1.takeIf { pathSegments.size > it }
+            2 -> 2.takeIf { pathSegments.size > it }
+            else -> pathSegments.indices.reversed().firstOrNull { index ->
+                val segment = pathSegments[index]
+                segment.isNotBlank() && !isGenericFolder(segment) &&
+                    hasOwnerSignal(parseIdentity(segment))
+            }
+        }
+        if (folderIndex != null) {
+            val folderName = pathSegments[folderIndex].trim()
+            val identity = parseIdentity(folderName)
+            val ownerName = identity.ownerName?.takeIf(String::isNotBlank) ?: folderName
+            val prefix = pathSegments.take(folderIndex + 1)
+            return FolderOwnerSelection(
+                key = stableFolderKey(prefix),
+                folderName = folderName,
+                ownerName = ownerName,
+                rawPhoneNumbers = identity.rawPhoneNumbers,
+                normalizedPhoneNumbers = identity.normalizedPhoneNumbers,
+                folderSegments = prefix,
+                folderDepth = folderIndex
+            )
+        }
+
+        val fileIdentity = parseIdentity(fileName)
+        val ownerName = fileIdentity.ownerName
+            ?.takeIf { fileIdentity.normalizedPhoneNumbers.isNotEmpty() }
+            ?: cleanFileName(fileName)
+        val fileKey = ArabicNormalizer.normalizeDigitsToAscii(fileName.trim().lowercase(Locale.ROOT))
+            .replace(Regex("\\s+"), " ")
+        return FolderOwnerSelection(
+            key = "file:" + fileKey,
+            folderName = cleanFileName(fileName),
+            ownerName = ownerName,
+            rawPhoneNumbers = fileIdentity.rawPhoneNumbers,
+            normalizedPhoneNumbers = fileIdentity.normalizedPhoneNumbers,
+            folderSegments = emptyList(),
+            folderDepth = null
+        )
+    }
+
+    /** Creates a path key that distinguishes same-named owners under different parent folders. */
+    private fun stableFolderKey(segments: List<String>): String =
+        segments.joinToString("/") { segment ->
+            ArabicNormalizer.normalizeDigitsToAscii(segment.trim().lowercase(Locale.ROOT))
+                .replace(Regex("\\s+"), " ")
+        }
+
     fun resolveIdentity(pathSegments: List<String>, fileName: String): OwnerFolderIdentity {
         pathSegments.asReversed().firstNotNullOfOrNull { segment ->
             if (segment.isBlank() || isGenericFolder(segment)) {
@@ -110,7 +188,7 @@ object OwnerFolderNameResolver {
     fun identityFolderKey(pathSegments: List<String>, collectionId: String?): String? {
         if (pathSegments.isEmpty()) return null
         val identities = pathSegments.map(::parseIdentity)
-        val nearestIndex = identities.indexOfLast { !it.ownerName.isNullOrBlank() }
+        val nearestIndex = identities.indexOfLast { hasOwnerSignal(it) }
         if (nearestIndex < 0) return null
         val stablePath = pathSegments.take(nearestIndex + 1)
             .map { segment ->
@@ -150,7 +228,8 @@ object OwnerFolderNameResolver {
         val technicalToken = ascii.replace(Regex("[^\\p{L}\\p{N}]"), "")
         // Equivalent to .*to\\s*excel.* and .*backup.* / .*export.* after removing
         // spacing and punctuation, so separators and suffixes cannot make app folders look personal.
-        if (technicalToken.contains("toexcel") ||
+        if (technicalToken.matches(Regex("(?:phone|mobile|device|handset|جوال|هاتف|موبايل)\\d*")) ||
+            technicalToken.contains("toexcel") ||
             technicalToken.contains("backup") ||
             technicalToken.contains("export") ||
             listOf("whatsapp", "telegram", "viber").any(technicalToken::contains)
