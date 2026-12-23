@@ -31,7 +31,6 @@ import com.example.domain.importer.OwnerFolderNameResolver
 import com.example.domain.sms.SmsArchiveImportTask
 import com.example.domain.sms.SmsArchiveFilenameParser
 import com.example.domain.sms.SmsArchiveImportTaskJournal
-import com.example.domain.sms.SmsArchiveFileFingerprint
 import com.example.domain.sms.SmsArchiveImportWorker
 import com.example.domain.sms.SmsImportFilter
 import com.example.domain.sms.SmsColumnDetector
