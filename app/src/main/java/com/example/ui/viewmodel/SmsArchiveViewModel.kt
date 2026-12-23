@@ -664,6 +664,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             pendingCollectionFolderId = null,
             pendingFolderDisplayName = null,
             pendingFolderTargetCollectionName = null,
+            pendingFolderOwnerOverrides = emptyMap(),
             pendingFolderOwnerGroups = emptyList(),
             selectedPendingFolderOwnerKey = null,
             isInspectingFile = false,
@@ -790,6 +791,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             pendingCollectionFolderId = null,
             pendingFolderDisplayName = null,
             pendingFolderTargetCollectionName = null,
+            pendingFolderOwnerOverrides = emptyMap(),
             pendingFolderOwnerGroups = emptyList(),
             selectedPendingFolderOwnerKey = null,
             pendingFolderOwnerLevel = 0,
@@ -814,6 +816,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             pendingCollectionFolderId = null,
             pendingFolderDisplayName = null,
             pendingFolderTargetCollectionName = null,
+            pendingFolderOwnerOverrides = emptyMap(),
             pendingFolderOwnerGroups = emptyList(),
             selectedPendingFolderOwnerKey = null,
             pendingFolderOwnerLevel = 0
@@ -876,6 +879,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             pendingCollectionFolderId = null,
             pendingFolderDisplayName = null,
             pendingFolderTargetCollectionName = null,
+            pendingFolderOwnerOverrides = emptyMap(),
             pendingFolderOwnerGroups = emptyList(),
             selectedPendingFolderOwnerKey = null,
             pendingFolderOwnerLevel = 0
