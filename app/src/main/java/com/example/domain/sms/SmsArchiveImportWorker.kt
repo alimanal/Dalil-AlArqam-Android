@@ -50,12 +50,20 @@ class SmsArchiveImportWorker(
 
         var sourceFileId = task.sourceFileId
         var persistenceFailure: Throwable? = null
+        suspend fun <T> withPersistenceFailure(block: suspend () -> T): T {
+            return try {
+                block()
+            } catch (error: Exception) {
+                persistenceFailure = error
+                throw error
+            }
+        }
         try {
             setForeground(getForegroundInfo())
             // Recheck content identity at the durable worker boundary; the ViewModel precheck
             // is a UX optimization, not the final protection against duplicate source imports.
             if (sourceFileId == null &&
-                dao.findCompletedFileByHash(task.archiveId, task.contentHash) != null
+                withPersistenceFailure { dao.findCompletedFileByHash(task.archiveId, task.contentHash) } != null
             ) {
                 sourceFile.delete()
                 journal.delete(taskId)
@@ -68,7 +76,8 @@ class SmsArchiveImportWorker(
                     )
                 )
             }
-            val resolvedSourceFileId = sourceFileId ?: dao.insertArchiveFile(
+            val resolvedSourceFileId = sourceFileId ?: withPersistenceFailure {
+                dao.insertArchiveFile(
                 SmsArchiveFileEntity(
                     archiveId = task.archiveId,
                     fileName = task.fileName,
@@ -76,21 +85,24 @@ class SmsArchiveImportWorker(
                     importedAt = System.currentTimeMillis(),
                     status = "IMPORTING"
                 )
-            ).also {
+                )
+            }.also {
                 sourceFileId = it
                 journal.save(task.copy(sourceFileId = it))
             }
 
             if (task.sourceFileId != null) {
-                dao.updateFileStats(
+                withPersistenceFailure {
+                    dao.updateFileStats(
                     fileId = resolvedSourceFileId,
                     totalRows = 0,
-                    importedRows = dao.countMessagesForSourceFile(resolvedSourceFileId),
+                    importedRows = withPersistenceFailure { dao.countMessagesForSourceFile(resolvedSourceFileId) },
                     excludedRows = 0,
                     invalidRows = 0,
                     reviewRows = 0,
                     status = "IMPORTING"
-                )
+                    )
+                }
             }
 
             val mappings = Json.decodeFromString<List<SmsSheetImportMapping>>(task.mappingsJson)
@@ -147,12 +159,7 @@ class SmsArchiveImportWorker(
                                         if (result.needsReview) reviewRows++
                                         batch.add(result.message)
                                         if (batch.size >= BATCH_SIZE) {
-                                            try {
-                                                dao.insertMessagesDeduplicated(batch)
-                                            } catch (error: Exception) {
-                                                persistenceFailure = error
-                                                throw error
-                                            }
+                                            withPersistenceFailure { dao.insertMessagesDeduplicated(batch) }
                                             batch = ArrayList(BATCH_SIZE)
                                             setProgress(
                                                 workDataOf(
@@ -187,11 +194,12 @@ class SmsArchiveImportWorker(
                         throw IOException(error.message ?: "بنية صفوف ملف SMS غير صالحة.", error)
                     }
                     if (batch.isNotEmpty()) {
-                        dao.insertMessagesDeduplicated(batch)
+                        withPersistenceFailure { dao.insertMessagesDeduplicated(batch) }
                         batch = ArrayList(BATCH_SIZE)
                     }
-                    val savedCount = dao.countMessagesForSourceFile(resolvedSourceFileId)
-                    dao.updateFileStats(
+                    val savedCount = withPersistenceFailure { dao.countMessagesForSourceFile(resolvedSourceFileId) }
+                    withPersistenceFailure {
+                        dao.updateFileStats(
                         fileId = resolvedSourceFileId,
                         totalRows = totalRows,
                         importedRows = savedCount,
@@ -199,7 +207,8 @@ class SmsArchiveImportWorker(
                         invalidRows = invalidRows,
                         reviewRows = reviewRows,
                         status = "IMPORTING"
-                    )
+                        )
+                    }
                     setProgress(
                         workDataOf(
                             KEY_TOTAL_ROWS to totalRows,
@@ -213,8 +222,9 @@ class SmsArchiveImportWorker(
                 }
             }
 
-            val savedCount = dao.countMessagesForSourceFile(resolvedSourceFileId)
-            dao.updateFileStats(
+            val savedCount = withPersistenceFailure { dao.countMessagesForSourceFile(resolvedSourceFileId) }
+            withPersistenceFailure {
+                dao.updateFileStats(
                 fileId = resolvedSourceFileId,
                 totalRows = totalRows,
                 importedRows = savedCount,
@@ -222,8 +232,9 @@ class SmsArchiveImportWorker(
                 invalidRows = invalidRows,
                 reviewRows = reviewRows,
                 status = "COMPLETED"
-            )
-            dao.touchArchive(task.archiveId, System.currentTimeMillis())
+                )
+            }
+            withPersistenceFailure { dao.touchArchive(task.archiveId, System.currentTimeMillis()) }
             sourceFile.delete()
             journal.delete(taskId)
             return Result.success(
