@@ -510,7 +510,7 @@ fun SmsArchiveScreen(
                                         },
                                         month = state.folderBatchCommonMonth,
                                         onMonthChange = { month ->
-                                            onUpdateFolderBatchRouting(true, state.folderBatchCommonYear ?: 2020, month)
+                                            onUpdateFolderBatchRouting(true, state.folderBatchCommonYear, month)
                                         },
                                         tagPrefix = "sms_batch_common"
                                     )
