@@ -870,10 +870,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
 
     private suspend fun stageAndInspect(uri: Uri, archiveId: Long?, collectionName: String? = null, ownerFolderSegments: List<String>? = null, collectionId: String? = null): SmsArchiveImportPreview? {
         val name = queryDisplayName(uri) ?: "sms-export"
-        val extension = name.substringAfterLast('.', "").lowercase()
-        // Filename labels are not proof of content type. Only the inspected worksheet structure
-        // decides whether a file is an SMS export; a workbook named "contacts.xlsx" may still
-        // contain a confirmed SMS sheet.
+        // Reject explicit call-history names early. SMS names are positive evidence in the
+        // worksheet classifier, while ambiguous workbook names still require content checks.
         // [معدل] لا تمر إلى الفحص أو النسخ المرحلي إلا ملفات Excel ذات الامتداد الصريح.
         if (SmsArchiveFilenameParser.isExcludedNonSmsFileName(name) ||
             !SmsStreamingReaderFactory.isSupportedExtension(name)
