@@ -2696,10 +2696,6 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
 
     fun clearSelectedArchive() {
         val currentState = _state.value
-        if (currentState.archiveBrowseLevel > 0) {
-            backArchivePeriod()
-            return
-        }
         cleanupPendingPreviews(currentState)
         filesJob?.cancel()
         val returnToCollection = !currentState.selectedCollectionName.isNullOrBlank() &&
