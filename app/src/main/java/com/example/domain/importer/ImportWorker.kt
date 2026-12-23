@@ -200,7 +200,12 @@ class ImportWorker(
                         }
                     )
                     val skippedIssues = batchSummary.skippedFiles.map { it.displayText }
-                    val skippedPayload = skippedIssues.take(25).joinToString("\n") { it.take(350) }
+                    val displayedSkippedIssues = skippedIssues.take(12).map { it.take(120) }.toMutableList()
+                    if (skippedIssues.size > displayedSkippedIssues.size) {
+                        displayedSkippedIssues += "وتوجد ${skippedIssues.size - displayedSkippedIssues.size} ملفات أخرى متخطاة."
+                    }
+                    // WorkManager Data is limited to 10 KB; keep UTF-8 output comfortably below it.
+                    val skippedPayload = displayedSkippedIssues.joinToString("\n")
 
                     if (batchSummary.importedCount == 0) {
                         return Result.success(workDataOf(

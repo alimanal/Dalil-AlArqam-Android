@@ -75,7 +75,7 @@ object OwnerFolderNameResolver {
         """(?<![\p{N}])(?:\+|00)?[0-9٠-٩۰-۹](?:[0-9٠-٩۰-۹\s().]*[0-9٠-٩۰-۹])?(?![\p{L}\p{N}])"""
     )
     private val copySuffix = Regex(
-        """(?:\s*[-_]*\s*\(\s*\d+\s*\)|\s*_\s*\d+|\s*--+)+\s*$"""
+        """(?:\s*[-_]*\s*\(\s*\d{1,3}\s*\)|\s*_\s*\d{1,3}|\s*--+)+\s*$"""
     )
 
     private fun removeCopySuffix(value: String): String {

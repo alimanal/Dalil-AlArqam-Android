@@ -77,7 +77,7 @@ class ImportWorkerSheetSafetyTests {
             }
             damaged.writeText("not a ZIP/XLSX workbook")
             val summary = ResilientFileBatchProcessor.process(
-                sources = listOf(good, damaged),
+                sources = listOf(damaged, good),
                 fileName = { it.name },
                 parse = { file ->
                     SpreadsheetImporter.parseFile(file, ImportSourceType.XLSX)
