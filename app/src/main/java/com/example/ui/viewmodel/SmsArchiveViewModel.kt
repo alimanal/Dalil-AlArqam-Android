@@ -1971,6 +1971,16 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private suspend fun restoreSmsImportWork() {
+        val completeBatchIds = journal.getBatchIds().toSet()
+        journal.getAllTasks()
+            .filter { it.batchId != null && it.batchId !in completeBatchIds }
+            .forEach { orphan ->
+                runCatching { File(orphan.stagedFilePath).delete() }.fold(onSuccess = {}, onFailure = {})
+                journal.delete(orphan.taskId)
+            }
+        val activeBatchTask = journal.getBatchIds().firstOrNull()
+            ?.let(journal::getBatch)
+            ?.firstOrNull()
         val active = runCatching {
             workManager.getWorkInfosForUniqueWork(SMS_IMPORT_UNIQUE_WORK_NAME).get()
         }.getOrDefault(emptyList()).firstOrNull { !it.state.isFinished }
@@ -1978,8 +1988,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             withContext(Dispatchers.Main.immediate) {
                 _state.update {
                     it.copy(
-                        selectedArchiveId = journal.getAllTasks().firstOrNull { task -> task.batchId != null }?.archiveId
-                            ?: it.selectedArchiveId,
+                        selectedArchiveId = activeBatchTask?.archiveId ?: it.selectedArchiveId,
                         preview = null,
                         queuedPreviews = emptyList(),
                         autoImportQueue = false,
@@ -1997,15 +2006,11 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
 
-        val pendingBatch = journal.getAllTasks()
-            .filter { it.batchId != null }
-            .groupBy { it.batchId }
-            .entries
-            .maxByOrNull { (_, tasks) -> tasks.minOfOrNull { it.batchIndex } ?: Int.MAX_VALUE }
-        if (pendingBatch != null) {
-            val batchId = requireNotNull(pendingBatch.key)
-            val workId = enqueueSmsBatchWork(batchId)
-            val firstTask = pendingBatch.value.minByOrNull { it.batchIndex }
+        val pendingBatchId = journal.getBatchIds().firstOrNull()
+        if (pendingBatchId != null) {
+            val pendingTasks = journal.getBatch(pendingBatchId)
+            val workId = enqueueSmsBatchWork(pendingBatchId)
+            val firstTask = pendingTasks.minByOrNull { it.batchIndex }
             withContext(Dispatchers.Main.immediate) {
                 _state.update {
                     it.copy(
@@ -2104,7 +2109,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
 
         viewModelScope.launch(Dispatchers.IO) {
             var batchId: String? = null
-            var preparedTaskCount = 0
+            val preparedTasks = ArrayList<SmsArchiveImportTask>(previews.size)
             var duplicateCount = 0
             var firstArchiveId: Long? = null
             var firstArchiveName: String? = null
@@ -2219,8 +2224,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         batchIndex = index + 1,
                         batchCount = previews.size
                     )
-                    journal.save(task)
-                    preparedTaskCount++
+                    preparedTasks += task
                     if (firstArchiveId == null) {
                         firstArchiveId = archiveId
                         firstArchiveName = archive.name
@@ -2231,7 +2235,20 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                                 selectedArchiveId = firstArchiveId,
                                 selectedArchiveName = firstArchiveName,
                                 importProgressDone = (index + 1).toLong(),
-                                importStage = "تم تثبيت مهام الملف ${index + 1} من ${previews.size} في السجل الدائم."
+                                importStage = "تم تجهيز بيانات الملف ${index + 1} من ${previews.size} للدفعة الخلفية."
+                            )
+                        }
+                    }
+                }
+
+                val preparedTaskCount = preparedTasks.size
+                if (preparedTaskCount > 0) {
+                    journal.saveBatch(preparedTasks)
+                    withContext(Dispatchers.Main.immediate) {
+                        _state.update {
+                            it.copy(
+                                importProgressDone = previews.size.toLong(),
+                                importStage = "تم حفظ الدفعة كاملة في السجل الدائم؛ جارٍ إرسالها إلى WorkManager."
                             )
                         }
                     }
@@ -2290,8 +2307,12 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     observeWork(activeWorkId)
                 }
             } catch (error: Exception) {
-                // Keep staged inputs and journal entries. If enqueueing failed after journaling,
-                // the next ViewModel instance will recover the same batch from the durable journal.
+                // If the atomic manifest was not published, discard partial journal records
+                // but retain the user-selected staged files so the same preview can be retried.
+                if (batchId != null && batchId !in journal.getBatchIds()) {
+                    preparedTasks.forEach { task -> journal.delete(task.taskId) }
+                }
+                // A published manifest remains owned by WorkManager and is recovered on restart.
                 withContext(Dispatchers.Main.immediate) {
                     _state.update {
                         it.copy(
@@ -2883,12 +2904,13 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private fun cleanupPendingPreviews(state: SmsArchiveUiState) {
-        // Once WorkManager owns the task journal, every staged file belongs to the worker.
         if (state.isImporting) return
+        val durableTaskPaths = journal.getAllTasks().map { it.stagedFilePath }.toSet()
         (listOfNotNull(state.preview) + state.queuedPreviews)
             .asSequence()
             .map { it.stagedFilePath }
             .distinct()
+            .filterNot { it in durableTaskPaths }
             .forEach { path -> runCatching { File(path).delete() }.fold(onSuccess = {}, onFailure = {}) }
     }
 
