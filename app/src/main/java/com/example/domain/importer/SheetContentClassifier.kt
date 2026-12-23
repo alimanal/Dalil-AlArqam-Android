@@ -196,7 +196,7 @@ object SheetContentClassifier {
         }
 
         // Confirmed SMS worksheet content wins over a merely suggestive contact filename.
-        if (explicitName != null && excludedNameType == null || explicitName != null && detection.mapping != null) {
+        if (explicitName != null && (excludedNameType == null || detection.mapping != null)) {
             return SheetContentClassification(
                 SheetContentType.SMS,
                 100,
