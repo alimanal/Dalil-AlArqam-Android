@@ -54,6 +54,9 @@ class SmsArchiveImportWorker(
     ): Result {
         val tasks = journal.getBatch(batchId)
         if (tasks.isEmpty()) {
+            // The manifest can outlive the final task only if the process stopped after
+            // the last journal deletion but before the worker returned success.
+            journal.deleteBatch(batchId)
             return Result.success(
                 workDataOf(KEY_IMPORTED_FILES_COUNT to 0, KEY_SKIPPED_FILES_COUNT to 0)
             )
@@ -113,6 +116,7 @@ class SmsArchiveImportWorker(
             )
         }
 
+        journal.deleteBatch(batchId)
         val displayedIssues = skippedIssues.take(12).map { it.take(120) }.toMutableList()
         if (skippedIssues.size > displayedIssues.size) {
             displayedIssues += "وتوجد ${skippedIssues.size - displayedIssues.size} ملفات أخرى متخطاة."
