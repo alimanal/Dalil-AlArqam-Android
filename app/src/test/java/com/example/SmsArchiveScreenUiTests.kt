@@ -150,6 +150,10 @@ class SmsArchiveScreenUiTests {
 
         composeRule.onNodeWithText("مجلد 1: أحمد").assertIsDisplayed()
         composeRule.onNodeWithText("مجلد 2: محمد").assertIsDisplayed()
+        composeRule.onNodeWithTag("sms_folder_batch_common_period").performClick()
+        assertEquals(Triple(true, 2020, 4), selectedCommonPeriod)
+        composeRule.onNodeWithTag("sms_folder_batch_independent_period").performClick()
+        assertEquals(Triple(false, null, null), selectedCommonPeriod)
         composeRule.onNodeWithTag("sms_folder_batch_add_another").performClick()
         composeRule.onNodeWithTag("sms_folder_batch_prepare_import").assertIsDisplayed().performClick()
         assertEquals(1, addFolderCalls)
@@ -201,6 +205,8 @@ class SmsArchiveScreenUiTests {
             }
         }
 
+        composeRule.onNodeWithText("أرشيفات عامة / بدون سنة").assertIsDisplayed()
+        composeRule.onNodeWithText("أرشيف قديم").assertIsDisplayed()
         composeRule.onNodeWithTag("sms_archive_year_2020").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("sms_archive_month_2020_4").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("sms_month_import_folders").assertIsDisplayed()

@@ -50,6 +50,14 @@ class SmsArchivePeriodTests {
     }
 
     @Test
+    fun folderRoutingSupportsAnnualPeriodAndRejectsNoYearAtPreparationBoundary() {
+        val annual = SmsArchivePeriod.suggestFromFolderName("تفريغات سنوية عام 2020")
+        assertEquals(2020, annual.year)
+        assertEquals(null, annual.month)
+        assertEquals("سنة كاملة / بدون شهر", SmsArchivePeriod.monthLabel(null))
+    }
+
+    @Test
     fun hierarchyKeepsLegacyArchivesInGeneralAndGroupsPeopleByYearAndMonth() {
         val archives = listOf(
             archive(1, "قديم", null, null, 0, 9),

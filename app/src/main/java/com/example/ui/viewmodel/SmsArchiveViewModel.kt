@@ -531,7 +531,11 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             archiveBrowseYear = year,
             archiveBrowseMonth = null,
             targetArchiveYear = year,
-            targetArchiveMonth = null
+            targetArchiveMonth = null,
+            messageSearchQuery = "",
+            messageSearchResults = emptyList(),
+            selectedMessageSearchHit = null,
+            isSearchingMessageText = false
         ) }
     }
 
@@ -541,7 +545,11 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             archiveBrowseYear = year,
             archiveBrowseMonth = month,
             targetArchiveYear = year,
-            targetArchiveMonth = month
+            targetArchiveMonth = month,
+            messageSearchQuery = "",
+            messageSearchResults = emptyList(),
+            selectedMessageSearchHit = null,
+            isSearchingMessageText = false
         ) }
     }
 
@@ -766,6 +774,17 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         val batch = pendingFolderBatch.toList()
         if (batch.isEmpty()) {
             _state.update { it.copy(errorMessage = "أضف مجلداً واحداً على الأقل قبل تجهيز الدفعة.") }
+            return
+        }
+        val invalidRoute = batch.firstOrNull { entry ->
+            val year = entry.route.targetYear
+            val month = entry.route.targetMonth
+            year == null || year !in 1900..2200 || (month != null && month !in 1..12)
+        }
+        if (invalidRoute != null) {
+            _state.update {
+                it.copy(errorMessage = "حدد سنة صحيحة بين 1900 و2200 وشهراً من 1 إلى 12 أو «بدون شهر» للمجلد «${invalidRoute.displayName}».")
+            }
             return
         }
         val uris = ArrayList<Uri>()
