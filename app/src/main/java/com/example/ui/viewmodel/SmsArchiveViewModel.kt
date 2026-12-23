@@ -198,6 +198,8 @@ data class SmsArchiveUiState(
     val pendingCollectionFolderName: String? = null,
     val pendingCollectionFolderId: String? = null,
     val pendingFolderIsPersonalArchive: Boolean = false,
+    val pendingFolderDisplayName: String? = null,
+    val pendingFolderTargetCollectionName: String? = null,
     val pendingFolderOwnerLevel: Int = 0,
     val pendingFolderOwnerGroups: List<FolderOwnerGroupPreview> = emptyList(),
     val selectedPendingFolderOwnerKey: String? = null,
@@ -524,6 +526,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         pendingCollectionFolderName = folderName,
                         pendingCollectionFolderId = pending.collectionId ?: uri.toString(),
                         pendingFolderIsPersonalArchive = !pending.isCollection,
+                        pendingFolderDisplayName = pending.files.firstOrNull()?.folderSegments?.firstOrNull() ?: folderName,
+                        pendingFolderTargetCollectionName = pending.collectionName ?: folderName,
                         pendingFolderOwnerLevel = 0,
                         pendingFolderOwnerGroups = groups,
                         selectedPendingFolderOwnerKey = groups.firstOrNull()?.key,
@@ -781,7 +785,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    /** Scans a selected folder recursively and routes all confirmed SMS workbooks into the open collection. */
+    /** Scans a selected folder and lets the user confirm owner levels before adding it to a collection. */
     fun inspectCollectionImportTree(uri: Uri, collectionName: String, collectionId: String?) {
         if (!userAccounts.isAllowed(OwnerPermission.IMPORT_DATA)) return
         val cleanName = collectionName.trim()
@@ -796,9 +800,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         _state.update { it.copy(isInspectingFile = true, importProgressDone = 0, importProgressTotal = 0, importStage = "جاري فحص المجلد ومجلداته الفرعية…", errorMessage = null, infoMessage = null) }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
-                app.contentResolver.takePersistableUriPermission(
-                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
+                app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 findSmsFilesInTree(uri) { stage ->
                     _state.update { state -> state.copy(importStage = stage) }
                 }
@@ -806,14 +808,38 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 if (files.isEmpty()) {
                     _state.update { it.copy(isInspectingFile = false, importStage = null, errorMessage = "لم يُعثر على ملفات SMS مدعومة في المجلد المحدد.") }
                 } else {
-                    _state.update { it.copy(isInspectingFile = false, importStage = null, importProgressDone = 0, importProgressTotal = 0) }
-                    inspectImportsInternal(
-                        uris = files.map { it.uri },
-                        archiveIdOverride = null,
+                    val pending = SmsPendingFolderImport(
+                        rootUri = uri,
+                        files = files,
+                        ownerName = null,
+                        ownerPhone = null,
+                        ownerPhones = emptyList(),
+                        existingArchiveId = null,
+                        existingArchiveName = null,
+                        isCollection = true,
                         collectionName = cleanName,
-                        collectionId = collectionId,
-                        folderSegmentsByUri = files.associate { it.uri.toString() to it.folderSegments }
+                        collectionId = collectionId ?: uri.toString()
                     )
+                    pendingFolderImport = pending
+                    val groups = buildPendingFolderOwnerGroups(files, level = 0)
+                    val folderRootName = files.firstOrNull()?.folderSegments?.firstOrNull()
+                        ?: queryDocumentName(uri, DocumentsContract.getTreeDocumentId(uri))
+                        ?: "المجلد المحدد"
+                    _state.update { it.copy(
+                        isInspectingFile = false,
+                        importStage = null,
+                        importProgressDone = 0,
+                        importProgressTotal = 0,
+                        pendingCollectionFolderName = folderRootName,
+                        pendingCollectionFolderId = pending.collectionId,
+                        pendingFolderIsPersonalArchive = false,
+                        pendingFolderDisplayName = folderRootName,
+                        pendingFolderTargetCollectionName = cleanName,
+                        pendingFolderOwnerLevel = 0,
+                        pendingFolderOwnerGroups = groups,
+                        selectedPendingFolderOwnerKey = groups.firstOrNull()?.key,
+                        infoMessage = "راجع أسماء أصحاب التفريغات ومستوى المجلد قبل إلحاق الملفات بالمسار المحدد."
+                    ) }
                 }
             }.onFailure { error ->
                 _state.update { it.copy(isInspectingFile = false, importStage = null, errorMessage = error.message ?: "تعذر قراءة محتويات المجلد.") }

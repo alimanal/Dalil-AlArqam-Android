@@ -673,7 +673,7 @@ fun SmsArchiveScreen(
                     modifier = Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("المجلد المحدد: «" + state.pendingCollectionFolderName.orEmpty() + "»")
+                    Text("المجلد المحدد: «" + (state.pendingFolderDisplayName ?: state.pendingCollectionFolderName).orEmpty() + "»")
                     Text(
                         "اختر من أين يؤخذ اسم صاحب الأرشيف. كل ملف داخل المجلد المحدد وتفرعاته يرث الاسم المختار."
                     )
@@ -719,7 +719,9 @@ fun SmsArchiveScreen(
                     if (needsCollection) {
                         Text("يمكنك اعتماد اسم المجلد كمسار جديد، أو ضمه إلى مسار جماعي موجود.")
                         OutlinedTextField(
-                            value = manageNewCollectionName.ifBlank { state.pendingCollectionFolderName.orEmpty() },
+                            value = manageNewCollectionName.ifBlank {
+                                state.pendingFolderTargetCollectionName ?: state.pendingCollectionFolderName.orEmpty()
+                            },
                             onValueChange = { manageNewCollectionName = it },
                             singleLine = true,
                             label = { Text("اسم المسار الجماعي") },

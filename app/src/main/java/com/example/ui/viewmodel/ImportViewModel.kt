@@ -37,6 +37,7 @@ import com.example.domain.importer.SqliteJoinMode
 import com.example.domain.importer.SqliteTableInfo
 import com.example.domain.importer.ImportWorker
 import com.example.domain.importer.OwnerFolderNameResolver
+import com.example.domain.importer.FolderOwnerGroupPreview
 import com.example.domain.importer.SheetContentClassifier
 import com.example.domain.importer.SheetContentType
 import com.example.domain.importer.SqliteImportSecretStore
@@ -954,7 +955,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 // Resolve each file against its complete relative folder path. Technical export
                 // app directories are skipped so the nearest real owner ancestor is retained.
-                val ownerName = if (folderBatch != null || previousState.isFolderImport) {
+                val ownerName = if (folderBatch != null || canAppend) {
                     val selectedOwner = OwnerFolderNameResolver.resolveAtLevel(
                         discovered.pathSegments,
                         fileName,
