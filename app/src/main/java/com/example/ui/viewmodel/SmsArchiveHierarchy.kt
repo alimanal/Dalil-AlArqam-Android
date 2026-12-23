@@ -7,7 +7,8 @@ data class SmsArchiveMonthGroup(
     val month: Int?,
     val archives: List<SmsArchiveOverview>,
     val archiveCount: Int,
-    val messageCount: Long
+    val messageCount: Long,
+    val archiveNote: String? = null
 )
 
 data class SmsArchiveYearGroup(
@@ -39,7 +40,8 @@ object SmsArchiveHierarchyBuilder {
                             month = month,
                             archives = people,
                             archiveCount = people.size,
-                            messageCount = people.sumOf { it.messageCount }
+                            messageCount = people.sumOf { it.messageCount },
+                            archiveNote = entries.firstOrNull { it.isPeriodContainer }?.archiveNote
                         )
                     }
                     .sortedWith(compareBy<SmsArchiveMonthGroup> { it.month == null }.thenBy { it.month ?: 0 })

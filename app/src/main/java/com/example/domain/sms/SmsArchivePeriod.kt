@@ -18,7 +18,7 @@ data class SmsFolderBatchRoute(
     val targetMonth: Int?
 )
 
-/** Pure period parsing and hierarchy projection; no archive records are mutated here. */
+/** Pure period parsing and folder routing rules; no archive records are mutated here. */
 object SmsArchivePeriod {
     val monthNames = listOf(
         "يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو",
@@ -47,7 +47,7 @@ object SmsArchivePeriod {
     fun periodLabel(year: Int?, month: Int?): String = when {
         year == null -> "أرشيفات عامة / بدون سنة"
         month == null -> "أرشيف عام $year"
-        month in 1..12 -> "شهر ${monthLabel(month)} $year"
+        month != null && month in 1..12 -> "شهر ${monthLabel(month)} $year"
         else -> "أرشيف عام $year"
     }
 

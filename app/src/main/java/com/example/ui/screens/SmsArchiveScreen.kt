@@ -617,6 +617,9 @@ fun SmsArchiveScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                    month.archiveNote?.takeIf(String::isNotBlank)?.let { note ->
+                                        Text(note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                    }
                                 }
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "فتح الشهر")
                             }

@@ -20,7 +20,7 @@ import java.security.SecureRandom
  * Verifies that a real encrypted Room database at schema version 21 upgrades to version 27.
  *
  * The test starts from the current Room schema, removes every SMS column and index introduced
- * in versions 22-26, resets user_version to 21, then opens the file through the production
+ * in versions 22-27, resets user_version to 21, then opens the file through the production
  * SQLCipher-backed migration chain. This keeps the fixture faithful as new migrations are added.
  */
 @RunWith(AndroidJUnit4::class)

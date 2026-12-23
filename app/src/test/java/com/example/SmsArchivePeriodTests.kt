@@ -29,10 +29,13 @@ class SmsArchivePeriodTests {
     fun folderNamesSuggestDifferentMonthsIndependently() {
         val january = SmsArchivePeriod.suggestFromFolderName("تفريغات شهر 1 لعام 2020")
         val february = SmsArchivePeriod.suggestFromFolderName("تفريغات شهر 2 لعام 2020")
+        val arabicDigits = SmsArchivePeriod.suggestFromFolderName("تفريغات شهر ٢ لعام ٢٠٢٠")
         assertEquals(2020, january.year)
         assertEquals(1, january.month)
         assertEquals(2020, february.year)
         assertEquals(2, february.month)
+        assertEquals(2020, arabicDigits.year)
+        assertEquals(2, arabicDigits.month)
 
         val routed = SmsArchivePeriod.applyFolderRouting(
             listOf(
