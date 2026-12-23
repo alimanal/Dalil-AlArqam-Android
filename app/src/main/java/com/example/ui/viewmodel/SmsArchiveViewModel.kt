@@ -61,7 +61,7 @@ import java.util.Calendar
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
-enum class SmsColumnRole { SENDER, RECEIVER, PEER_PHONE, DIRECTION, PEER_NAME, BODY, DATE, TIME }
+enum class SmsColumnRole { SENDER, RECEIVER, SENDER_NAME, RECEIVER_NAME, PEER_PHONE, DIRECTION, PEER_NAME, BODY, DATE, TIME }
 
 data class SmsSheetMappingDraft(
     val sheetName: String,
@@ -71,6 +71,8 @@ data class SmsSheetMappingDraft(
     val headerRowNumber: Long,
     val senderColumn: Int?,
     val receiverColumn: Int?,
+    val senderNameColumn: Int? = null,
+    val receiverNameColumn: Int? = null,
     val bodyColumn: Int?,
     val dateColumn: Int?,
     val timeColumn: Int?,
@@ -87,7 +89,7 @@ data class SmsSheetMappingDraft(
 ) {
     val isComplete: Boolean
         get() {
-            val coreColumns = listOfNotNull(senderColumn, receiverColumn, peerPhoneColumn, directionColumn, peerNameColumn, bodyColumn, dateColumn, timeColumn)
+            val coreColumns = listOfNotNull(senderColumn, receiverColumn, senderNameColumn, receiverNameColumn, peerPhoneColumn, directionColumn, peerNameColumn, bodyColumn, dateColumn, timeColumn)
             val allColumns = coreColumns + listOfNotNull(messageIdColumn, serviceCenterColumn)
             return bodyColumn != null && dateColumn != null &&
                 ((senderColumn != null && receiverColumn != null) || (peerPhoneColumn != null && directionColumn != null)) &&
@@ -100,6 +102,8 @@ data class SmsSheetMappingDraft(
             sheetName = sheetName,
             senderColumn = senderColumn,
             receiverColumn = receiverColumn,
+            senderNameColumn = senderNameColumn,
+            receiverNameColumn = receiverNameColumn,
             bodyColumn = bodyColumn!!,
             dateColumn = dateColumn!!,
             timeColumn = timeColumn,
@@ -121,6 +125,8 @@ data class SmsSheetMappingDraft(
     fun withColumn(role: SmsColumnRole, index: Int?): SmsSheetMappingDraft = when (role) {
         SmsColumnRole.SENDER -> copy(senderColumn = index)
         SmsColumnRole.RECEIVER -> copy(receiverColumn = index)
+        SmsColumnRole.SENDER_NAME -> copy(senderNameColumn = index)
+        SmsColumnRole.RECEIVER_NAME -> copy(receiverNameColumn = index)
         SmsColumnRole.PEER_PHONE -> copy(peerPhoneColumn = index)
         SmsColumnRole.DIRECTION -> copy(directionColumn = index)
         SmsColumnRole.PEER_NAME -> copy(peerNameColumn = index)
@@ -908,7 +914,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     )
                     if (classification.type != SheetContentType.SMS) continue
                     val detected = SmsColumnDetector.detect(sample)
-                    if (!detected.hasHeaderRow || detected.mapping == null) continue
+                    // An explicit SMS filename/sheet label confirms the workbook even when
+                    // its vendor-specific header needs manual mapping. Do not discard it.
                     val auto = detected.mapping
                     result += SmsSheetMappingDraft(
                         sheetName = sheet.name,
@@ -916,17 +923,18 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         include = true,
                         hasHeaderRow = detected.hasHeaderRow,
                         headerRowNumber = detected.headerRowNumber ?: sample.firstOrNull()?.rowNumber ?: 1L,
-                        senderColumn = auto.senderColumn,
-                        receiverColumn = auto.receiverColumn,
-                        bodyColumn = auto.bodyColumn,
-                        dateColumn = auto.dateColumn,
-                        timeColumn = auto.timeColumn,
-                        peerPhoneColumn = auto.peerPhoneColumn,
-                        directionColumn = auto.directionColumn,
-                        // Contact display names are not archived message content.
-                        peerNameColumn = auto.peerNameColumn,
-                        receivedTimestampColumn = auto.receivedTimestampColumn,
-                        sentTimestampColumn = auto.sentTimestampColumn,
+                        senderColumn = auto?.senderColumn,
+                        receiverColumn = auto?.receiverColumn,
+                        senderNameColumn = auto?.senderNameColumn,
+                        receiverNameColumn = auto?.receiverNameColumn,
+                        bodyColumn = auto?.bodyColumn,
+                        dateColumn = auto?.dateColumn,
+                        timeColumn = auto?.timeColumn,
+                        peerPhoneColumn = auto?.peerPhoneColumn,
+                        directionColumn = auto?.directionColumn,
+                        peerNameColumn = auto?.peerNameColumn,
+                        receivedTimestampColumn = auto?.receivedTimestampColumn,
+                        sentTimestampColumn = auto?.sentTimestampColumn,
                         messageIdColumn = detected.messageIdCandidates.firstOrNull(),
                         serviceCenterColumn = detected.serviceCenterCandidates.firstOrNull(),
                         requiresOwnerPhone = detected.requiresOwnerPhone,
