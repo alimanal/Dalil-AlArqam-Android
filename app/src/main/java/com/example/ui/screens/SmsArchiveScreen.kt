@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 
 import com.example.ui.components.rememberKeyboardDismissActions
 
@@ -44,6 +45,9 @@ import com.example.ui.viewmodel.SmsArchiveImportPreview
 import com.example.ui.viewmodel.SmsArchiveUiState
 import com.example.ui.viewmodel.SmsColumnRole
 import com.example.ui.viewmodel.SmsSheetMappingDraft
+import com.example.ui.viewmodel.SmsFolderBatchItemUi
+import com.example.domain.sms.SmsArchiveHierarchyBuilder
+import com.example.domain.sms.SmsArchivePeriod
 import com.example.ui.components.DaleelSectionHeader
 import com.example.ui.components.DaleelLazyListScrollbar
 import com.example.ui.theme.DaleelShapes
@@ -97,10 +101,30 @@ fun SmsArchiveScreen(
     onDismissPendingCollectionFolderChoice: () -> Unit = {},
     onMoveArchiveToCollection: (Long, String, String) -> Unit = { _, _, _ -> },
     onDetachArchiveFromCollection: (Long) -> Unit = {},
-    onSelectQueuedPreview: (Int) -> Unit = {}
+    onSelectQueuedPreview: (Int) -> Unit = {},
+    onCreateArchivePath: (Int, Int?, String?) -> Unit = { _, _, _ -> },
+    onSetTargetArchivePeriod: (Int?, Int?) -> Unit = { _, _ -> },
+    onPickFilesForPeriod: (Int?, Int?) -> Unit = { _, _ -> },
+    onAssignArchivePeriod: (Long, Int?, Int?) -> Unit = { _, _, _ -> },
+    onOpenArchiveYear: (Int) -> Unit = {},
+    onOpenArchiveMonth: (Int, Int?) -> Unit = { _, _ -> },
+    onBackArchivePeriod: () -> Unit = {},
+    onUpdateFolderBatchRouting: (Boolean, Int?, Int?) -> Unit = { _, _, _ -> },
+    onUpdateFolderBatchPeriod: (String, Int?, Int?) -> Unit = { _, _, _ -> },
+    onUpdateFolderBatchOwnerLevel: (String, Int) -> Unit = { _, _ -> },
+    onRemoveFolderFromBatch: (String) -> Unit = {},
+    onPrepareFolderBatch: () -> Unit = {},
+    onCancelFolderBatch: () -> Unit = {}
 ) {
-    var showCreateCollectionDialog by remember { mutableStateOf(false) }
-    var collectionName by remember { mutableStateOf("") }
+    var showCreateArchivePathDialog by rememberSaveable { mutableStateOf(false) }
+    var showFilesPeriodDialog by rememberSaveable { mutableStateOf(false) }
+    var archivePathYear by rememberSaveable { mutableStateOf("2020") }
+    var archivePathMonth by rememberSaveable { mutableStateOf<Int?>(null) }
+    var archivePathNote by rememberSaveable { mutableStateOf("") }
+    var filesTargetYear by rememberSaveable { mutableStateOf("2020") }
+    var filesTargetMonth by rememberSaveable { mutableStateOf<Int?>(null) }
+    var manageArchiveYear by rememberSaveable { mutableStateOf("") }
+    var manageArchiveMonth by rememberSaveable { mutableStateOf<Int?>(null) }
     var renameArchiveId by remember { mutableStateOf<Long?>(null) }
     var renameArchiveName by remember { mutableStateOf("") }
     var manageArchiveId by remember { mutableStateOf<Long?>(null) }
@@ -121,6 +145,10 @@ fun SmsArchiveScreen(
         state.archives.filter { archive ->
             (start == null || archive.createdAt >= start) && (end == null || archive.createdAt <= end)
         }
+    }
+
+    val archiveHierarchy = remember(archivesInDateRange) {
+        SmsArchiveHierarchyBuilder.build(archivesInDateRange)
     }
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -169,44 +197,45 @@ fun SmsArchiveScreen(
                             }
                         }
                     }
-                    if (isOwner && state.selectedArchiveId == null && state.preview == null &&
-                        state.selectedCollectionName.isNullOrBlank() && state.selectedMessageSearchHit == null) {
+                    if (isOwner && state.archiveBrowseLevel == 0 &&
+                        state.selectedArchiveId == null && state.preview == null &&
+                        state.selectedCollectionName.isNullOrBlank() && state.selectedMessageSearchHit == null &&
+                        !state.isFolderBatchPreparing
+                    ) {
                         Column(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().testTag("sms_archive_primary_actions"),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                            Button(
+                                onClick = { showCreateArchivePathDialog = true },
+                                enabled = !state.isImporting && !state.isInspectingFile,
+                                modifier = Modifier.fillMaxWidth().testTag("sms_archive_create_path")
                             ) {
-                                OutlinedButton(
-                                    onClick = onPickExcel,
-                                    enabled = !state.isImporting && !state.isInspectingFile,
-                                    modifier = Modifier.weight(1f).testTag("sms_archive_pick_files")
-                                ) {
-                                    Icon(Icons.Filled.UploadFile, contentDescription = null)
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("اختيار ملفات")
-                                }
-                                Button(
-                                    onClick = onPickExcelFolder,
-                                    enabled = !state.isImporting && !state.isInspectingFile,
-                                    modifier = Modifier.weight(1f).testTag("sms_archive_pick_folder")
-                                ) {
-                                    Icon(Icons.Filled.Folder, contentDescription = null)
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("استيراد مجلد")
-                                }
+                                Icon(Icons.Filled.Folder, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("إنشاء مسار أرشيف")
                             }
                             OutlinedButton(
-                                onClick = { showCreateCollectionDialog = true },
+                                onClick = onPickExcelFolder,
                                 enabled = !state.isImporting && !state.isInspectingFile,
-                                modifier = Modifier.fillMaxWidth().testTag("sms_archive_batch_button")
+                                modifier = Modifier.fillMaxWidth().testTag("sms_archive_import_folders")
+                            ) {
+                                Icon(Icons.Filled.Folder, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("استيراد مجلدات")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    filesTargetYear = state.targetArchiveYear?.toString() ?: "2020"
+                                    filesTargetMonth = state.targetArchiveMonth
+                                    showFilesPeriodDialog = true
+                                },
+                                enabled = !state.isImporting && !state.isInspectingFile,
+                                modifier = Modifier.fillMaxWidth().testTag("sms_archive_import_files")
                             ) {
                                 Icon(Icons.Filled.UploadFile, contentDescription = null)
                                 Spacer(Modifier.width(8.dp))
-                                Text("إنشاء مسار أرشيف")
+                                Text("استيراد ملفات")
                             }
                         }
                     }
@@ -425,9 +454,103 @@ fun SmsArchiveScreen(
                                             renameArchiveId = archive.id
                                             renameArchiveName = archive.name
                                         },
-                                        { manageArchiveId = archive.id; manageNewCollectionName = "" }
+                                        {
+                                            manageArchiveId = archive.id
+                                            manageNewCollectionName = ""
+                                            manageArchiveYear = archive.archiveYear?.toString().orEmpty()
+                                            manageArchiveMonth = archive.archiveMonth
+                                        }
                                     )
                                 }
+                            }
+                        }
+                    }
+                } else if (state.isFolderBatchPreparing) {
+                    item(key = "sms_folder_batch_header") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("تجهيز دفعة المجلدات", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            Text(
+                                "يمكن إضافة مجلدات متعددة بالتتابع. لن يبدأ الاستيراد أو يُطلب رمز المالك حتى تضغط تجهيز الدفعة.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("عدد المجلدات: ${state.folderBatchItems.size}", modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                                TextButton(onClick = onCancelFolderBatch, modifier = Modifier.testTag("sms_folder_batch_cancel")) { Text("إلغاء الدفعة") }
+                            }
+                        }
+                    }
+                    item(key = "sms_folder_batch_routing") {
+                        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("توجيه المجلدات", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    RadioButton(
+                                        selected = state.folderBatchUseCommonPeriod,
+                                        onClick = {
+                                            onUpdateFolderBatchRouting(true, state.folderBatchCommonYear ?: 2020, state.folderBatchCommonMonth)
+                                        },
+                                        modifier = Modifier.testTag("sms_folder_batch_common_period")
+                                    )
+                                    Text("توجيه جميع المجلدات المحددة إلى نفس السنة والشهر")
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    RadioButton(
+                                        selected = !state.folderBatchUseCommonPeriod,
+                                        onClick = { onUpdateFolderBatchRouting(false, null, null) },
+                                        modifier = Modifier.testTag("sms_folder_batch_independent_period")
+                                    )
+                                    Text("تحديد السنة والشهر لكل مجلد بشكل مستقل")
+                                }
+                                if (state.folderBatchUseCommonPeriod) {
+                                    ArchiveYearMonthSelector(
+                                        yearText = state.folderBatchCommonYear?.toString() ?: "2020",
+                                        onYearTextChange = { raw ->
+                                            onUpdateFolderBatchRouting(true, raw.toIntOrNull(), state.folderBatchCommonMonth)
+                                        },
+                                        month = state.folderBatchCommonMonth,
+                                        onMonthChange = { month ->
+                                            onUpdateFolderBatchRouting(true, state.folderBatchCommonYear ?: 2020, month)
+                                        },
+                                        tagPrefix = "sms_batch_common"
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (state.folderBatchItems.isEmpty()) {
+                        item(key = "sms_folder_batch_empty") {
+                            EmptyArchiveCard("قائمة الدفعة فارغة", "اضغط إضافة مجلد آخر لاختيار أول مجلد، ثم كرر ذلك لإضافة بقية المجلدات.")
+                        }
+                    } else {
+                        itemsIndexed(state.folderBatchItems, key = { _, item -> item.id }) { index, folder ->
+                            FolderBatchCard(
+                                item = folder,
+                                index = index,
+                                commonPeriod = state.folderBatchUseCommonPeriod,
+                                onPeriodChange = { year, month -> onUpdateFolderBatchPeriod(folder.id, year, month) },
+                                onOwnerLevelChange = { level -> onUpdateFolderBatchOwnerLevel(folder.id, level) },
+                                onRemove = { onRemoveFolderFromBatch(folder.id) }
+                            )
+                        }
+                    }
+                    item(key = "sms_folder_batch_actions") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = onPickExcelFolder,
+                                enabled = !state.isInspectingFile && !state.isImporting,
+                                modifier = Modifier.fillMaxWidth().testTag("sms_folder_batch_add_another")
+                            ) {
+                                Icon(Icons.Filled.Folder, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("+ إضافة مجلد آخر إلى القائمة")
+                            }
+                            Button(
+                                onClick = onPrepareFolderBatch,
+                                enabled = state.folderBatchItems.isNotEmpty() && !state.isInspectingFile,
+                                modifier = Modifier.fillMaxWidth().testTag("sms_folder_batch_prepare_import")
+                            ) {
+                                Text("تجهيز استيراد جميع المجلدات (${state.folderBatchItems.size})")
                             }
                         }
                     }
@@ -460,82 +583,197 @@ fun SmsArchiveScreen(
                             }
                         }
                     }
-                } else {
-                    item { SectionHeading("مسارات وأرشيفات SMS", "افتح المسار لإضافة تفريغات أخرى إلى المجموعة نفسها.") }
-                    val namedGroups = archivesInDateRange
-                        .filter { !it.collectionName.isNullOrBlank() }
-                        .groupBy { it.collectionId?.takeIf(String::isNotBlank) ?: ("legacy:" + it.collectionName!!.trim()) }
-                        .map { (collectionId, group) -> Triple(collectionId, group.first().collectionName.orEmpty().trim(), group) }
-                        .sortedByDescending { (_, _, group) -> group.maxOfOrNull { it.updatedAt } ?: 0L }
-                    if (namedGroups.isEmpty() && archivesInDateRange.isEmpty()) {
-                        item {
-                            EmptyArchiveCard(
-                                "لا توجد أرشيفات بعد",
-                                if (isOwner) "أنشئ مساراً مثل «تفريغات عام 2020» ثم أضف ملفات التفريغ إليه." else "لم يشارك المالك أي أرشيف رسائل بعد."
+                } else if (state.archiveBrowseLevel == 1) {
+                    val yearGroup = archiveHierarchy.years.firstOrNull { it.year == state.archiveBrowseYear }
+                    item(key = "sms_archive_year_header") {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TextButton(onClick = onBackArchivePeriod, modifier = Modifier.testTag("sms_archive_back_to_years")) {
+                                Text("‹ السنوات")
+                            }
+                            Text("أرشيفات عام ${state.archiveBrowseYear}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            Text(
+                                "${yearGroup?.archiveCount ?: 0} أرشيف شخص • ${yearGroup?.messageCount ?: 0} رسالة",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
-                    itemsIndexed(namedGroups, key = { _, group -> "sms_collection_${group.first}" }) { index, (groupId, groupName, groupArchives) ->
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                        Text("${index + 1}.", style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                    val months = yearGroup?.months.orEmpty()
+                    if (months.isEmpty()) item {
+                        EmptyArchiveCard("لا توجد أشهر مصنفة", "يمكنك إضافة ملفات أو مجلدات إلى هذه السنة.")
+                    }
+                    itemsIndexed(months, key = { _, month -> "sms_month_${month.year}_${month.month ?: 0}" }) { index, month ->
                         Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onSelectCollection(groupName, groupId) }
-                                .testTag("sms_archive_collection_${groupName}"),
-                            shape = RoundedCornerShape(16.dp),
+                            Modifier.fillMaxWidth().clickable { onOpenArchiveMonth(month.year, month.month) }
+                                .testTag("sms_archive_month_${month.year}_${month.month ?: 0}"),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Icon(Icons.Filled.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Text(groupName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("${index + 1}.", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(SmsArchivePeriod.monthLabel(month.month), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                                     Text(
-                                        "${groupArchives.size} أرشيف هاتف • ${groupArchives.sumOf { it.fileCount }} ملف تفريغ • ${groupArchives.sumOf { it.messageCount }} رسالة",
+                                        "${month.archiveCount} أرشيف شخص • ${month.messageCount} رسالة",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "فتح المسار")
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "فتح الشهر")
                             }
                         }
+                    }
+                } else if (state.archiveBrowseLevel == 2) {
+                    val monthGroup = archiveHierarchy.years.firstOrNull { it.year == state.archiveBrowseYear }
+                        ?.months?.firstOrNull { it.month == state.archiveBrowseMonth }
+                    item(key = "sms_archive_month_detail_header") {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TextButton(onClick = onBackArchivePeriod, modifier = Modifier.testTag("sms_archive_back_to_months")) {
+                                Text("‹ ${state.archiveBrowseYear}")
+                            }
+                            Text(
+                                "${SmsArchivePeriod.monthLabel(state.archiveBrowseMonth)} ${state.archiveBrowseYear}",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                "${monthGroup?.archiveCount ?: 0} أرشيف شخص • ${monthGroup?.messageCount ?: 0} رسالة",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
-                    val standaloneArchives = archivesInDateRange.filter { it.collectionName.isNullOrBlank() }
-                    if (standaloneArchives.isNotEmpty()) {
-                        item { SectionHeading("أرشيفات مستقلة", "هذه الأرشيفات غير مرتبطة بمسار جماعي.") }
-                        itemsIndexed(standaloneArchives, key = { _, archive -> archive.id }) { index, archive ->
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text("${index + 1}.", style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                                Box(Modifier.weight(1f)) {
-                                    ArchiveCard(
-                                        archive, isOwner,
-                                        { onSelectArchive(archive.id) },
-                                        { onDeleteArchive(archive.id) },
-                                        {
-                                            renameArchiveId = archive.id
-                                            renameArchiveName = archive.name
-                                        },
-                                        { manageArchiveId = archive.id; manageNewCollectionName = "" }
-                                    )
+                    if (isOwner) {
+                        item(key = "sms_archive_month_quick_import") {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = onPickExcelFolder,
+                                    enabled = !state.isImporting && !state.isInspectingFile,
+                                    modifier = Modifier.fillMaxWidth().testTag("sms_month_import_folders")
+                                ) {
+                                    Icon(Icons.Filled.Folder, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("+ استيراد مجلدات إلى هذا الشهر")
+                                }
+                                OutlinedButton(
+                                    onClick = { onPickFilesForPeriod(state.archiveBrowseYear, state.archiveBrowseMonth) },
+                                    enabled = !state.isImporting && !state.isInspectingFile,
+                                    modifier = Modifier.fillMaxWidth().testTag("sms_month_import_files")
+                                ) {
+                                    Icon(Icons.Filled.UploadFile, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("+ استيراد ملفات إلى هذا الشهر")
                                 }
                             }
                         }
                     }
+                    val monthArchives = monthGroup?.archives.orEmpty().filterNot { it.isPeriodContainer }
+                    if (monthArchives.isEmpty()) item {
+                        EmptyArchiveCard("لا توجد أرشيفات أشخاص في هذا الشهر بعد", "أضف مجلداً أو ملفات Excel لإنشاء أرشيفات الأشخاص.")
+                    }
+                    itemsIndexed(monthArchives, key = { _, archive -> archive.id }) { index, archive ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("${index + 1}.", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                            Box(Modifier.weight(1f)) {
+                                ArchiveCard(
+                                    archive, isOwner,
+                                    { onSelectArchive(archive.id) },
+                                    { onDeleteArchive(archive.id) },
+                                    { renameArchiveId = archive.id; renameArchiveName = archive.name },
+                                    {
+                                        manageArchiveId = archive.id
+                                        manageNewCollectionName = ""
+                                        manageArchiveYear = archive.archiveYear?.toString().orEmpty()
+                                        manageArchiveMonth = archive.archiveMonth
+                                    }
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    item { SectionHeading("الأرشيف الزمني", "اختر السنة ثم الشهر لعرض أرشيفات الأشخاص ورسائلهم.") }
+                    if (archiveHierarchy.years.isEmpty() && archiveHierarchy.generalArchives.isEmpty()) {
+                        item {
+                            EmptyArchiveCard(
+                                "لا توجد أرشيفات بعد",
+                                if (isOwner) "أنشئ مساراً زمنياً أو استورد ملفات ومجلدات لتبدأ الأرشفة." else "لم يشارك المالك أي أرشيف رسائل بعد."
+                            )
+                        }
+                    }
+                    itemsIndexed(archiveHierarchy.years, key = { _, year -> "sms_archive_year_${year.year}" }) { index, year ->
+                        Card(
+                            Modifier.fillMaxWidth().clickable { onOpenArchiveYear(year.year) }
+                                .testTag("sms_archive_year_${year.year}"),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                        ) {
+                            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("${index + 1}.", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(year.year.toString(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        "${year.archiveCount} أرشيف شخص • ${year.messageCount} رسالة • ${year.months.size} شهر",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "فتح السنة")
+                            }
+                        }
+                    }
+                    if (archiveHierarchy.generalArchives.isNotEmpty()) {
+                        item(key = "sms_archive_general_header") {
+                            SectionHeading(
+                                "أرشيفات عامة / بدون سنة",
+                                "أرشيفات قديمة أو غير مصنفة زمنياً؛ ستبقى ظاهرة هنا حتى تعيّن لها سنة وشهراً."
+                            )
+                        }
+                        val generalCollections = archiveHierarchy.generalArchives
+                            .filter { !it.collectionName.isNullOrBlank() }
+                            .groupBy { it.collectionId?.takeIf(String::isNotBlank) ?: ("legacy:" + it.collectionName!!.trim()) }
+                            .map { (id, archives) -> Triple(id, archives.first().collectionName.orEmpty().trim(), archives) }
+                        itemsIndexed(generalCollections, key = { _, group -> "sms_general_collection_${group.first}" }) { index, (groupId, groupName, groupArchives) ->
+                            Card(
+                                Modifier.fillMaxWidth().clickable { onSelectCollection(groupName, groupId) }
+                                    .testTag("sms_archive_collection_${groupName}"),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                            ) {
+                                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("${index + 1}. ${groupName}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        "${groupArchives.size} أرشيف هاتف • ${groupArchives.sumOf { it.messageCount }} رسالة",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                        val groupedIds = generalCollections.flatMap { it.third }.map { it.id }.toSet()
+                        val ungrouped = archiveHierarchy.generalArchives.filter { it.id !in groupedIds }
+                        if (ungrouped.isNotEmpty()) {
+                            itemsIndexed(ungrouped, key = { _, archive -> archive.id }) { index, archive ->
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("${index + 1}.", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                    Box(Modifier.weight(1f)) {
+                                        ArchiveCard(
+                                            archive, isOwner,
+                                            { onSelectArchive(archive.id) },
+                                            { onDeleteArchive(archive.id) },
+                                            { renameArchiveId = archive.id; renameArchiveName = archive.name },
+                                            {
+                                                manageArchiveId = archive.id
+                                                manageNewCollectionName = ""
+                                                manageArchiveYear = archive.archiveYear?.toString().orEmpty()
+                                                manageArchiveMonth = archive.archiveMonth
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                item {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically)
                 }
             } else {
                 item {
@@ -798,6 +1036,24 @@ fun SmsArchiveScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("يمكنك نقل هذا الأرشيف إلى مسار جماعي آخر، أو فصله ليصبح مستقلاً.")
+                    Text("تعيين السنة والشهر للأرشيف:")
+                    ArchiveYearMonthSelector(
+                        yearText = manageArchiveYear,
+                        onYearTextChange = { manageArchiveYear = it },
+                        month = manageArchiveMonth,
+                        onMonthChange = { manageArchiveMonth = it },
+                        tagPrefix = "sms_manage_archive"
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = {
+                            onAssignArchivePeriod(archiveId, manageArchiveYear.toIntOrNull(), manageArchiveMonth)
+                            manageArchiveId = null
+                        }, modifier = Modifier.weight(1f).testTag("sms_archive_assign_period")) { Text("حفظ التصنيف") }
+                        TextButton(onClick = {
+                            onAssignArchivePeriod(archiveId, null, null)
+                            manageArchiveId = null
+                        }, modifier = Modifier.weight(1f).testTag("sms_archive_clear_period")) { Text("إلى الأرشيف العام") }
+                    }
                     OutlinedTextField(value = manageNewCollectionName, onValueChange = { manageNewCollectionName = it },
                         singleLine = true, label = { Text("اسم مسار جديد") }, modifier = Modifier.fillMaxWidth())
                     existingCollections.forEach { (id, name) ->
@@ -863,27 +1119,76 @@ fun SmsArchiveScreen(
         }
     }
 
-    if (showCreateCollectionDialog) {
+    if (showCreateArchivePathDialog) {
         ModalBottomSheet(
-            onDismissRequest = { showCreateCollectionDialog = false; collectionName = "" },
+            onDismissRequest = { showCreateArchivePathDialog = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             dragHandle = { BottomSheetDefaults.DragHandle() }
         ) {
             Column(Modifier.fillMaxWidth().imePadding().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("إنشاء مسار أرشيف", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                OutlinedTextField(shape = DaleelShapes.large, value = collectionName, onValueChange = { collectionName = it }, modifier = Modifier.fillMaxWidth().testTag("sms_archive_collection_name"), singleLine = true, label = { Text("اسم المسار") }, placeholder = { Text("مثلاً: تفريغات عام 2020") }, supportingText = { Text("يُستخدم الاسم والرقم إن وُجدا، ويُسمح بالاستيراد باسم الملف عند عدم توافر هوية.") },
-                    keyboardActions = rememberKeyboardDismissActions(),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
-)
+                ArchiveYearMonthSelector(
+                    yearText = archivePathYear,
+                    onYearTextChange = { archivePathYear = it },
+                    month = archivePathMonth,
+                    onMonthChange = { archivePathMonth = it },
+                    tagPrefix = "sms_create_path"
+                )
+                OutlinedTextField(
+                    value = archivePathNote,
+                    onValueChange = { archivePathNote = it },
+                    modifier = Modifier.fillMaxWidth().testTag("sms_archive_path_note"),
+                    label = { Text("ملاحظة اختيارية") },
+                    minLines = 2
+                )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TextButton(onClick = { showCreateCollectionDialog = false; collectionName = "" }, modifier = Modifier.weight(1f)) { Text("إلغاء") }
-                    Button(enabled = collectionName.isNotBlank(), onClick = { onPickCollectionFiles(collectionName.trim(), "manual:" + collectionName.trim().lowercase()); collectionName = ""; showCreateCollectionDialog = false }, modifier = Modifier.weight(1f)) { Text("اختيار ملفات متعددة") }
+                    TextButton(onClick = { showCreateArchivePathDialog = false }, modifier = Modifier.weight(1f)) { Text("إلغاء") }
+                    Button(
+                        enabled = archivePathYear.toIntOrNull() in 1900..2200,
+                        onClick = {
+                            onCreateArchivePath(archivePathYear.toInt(), archivePathMonth, archivePathNote.trim().takeIf(String::isNotBlank))
+                            showCreateArchivePathDialog = false
+                        },
+                        modifier = Modifier.weight(1f).testTag("sms_archive_create_path_confirm")
+                    ) { Text("إنشاء المسار") }
                 }
             }
         }
     }
-
+    if (showFilesPeriodDialog) {
+        ModalBottomSheet(
+            onDismissRequest = { showFilesPeriodDialog = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            dragHandle = { BottomSheetDefaults.DragHandle() }
+        ) {
+            Column(Modifier.fillMaxWidth().imePadding().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("توجيه ملفات SMS المستوردة", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("اختر السنة والشهر اللذين ستُصنّف تحتهما أرشيفات الأشخاص الناتجة عن الملفات.")
+                ArchiveYearMonthSelector(
+                    yearText = filesTargetYear,
+                    onYearTextChange = { filesTargetYear = it },
+                    month = filesTargetMonth,
+                    onMonthChange = { filesTargetMonth = it },
+                    tagPrefix = "sms_files_target"
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TextButton(onClick = { showFilesPeriodDialog = false }, modifier = Modifier.weight(1f)) { Text("إلغاء") }
+                    Button(
+                        enabled = filesTargetYear.toIntOrNull() in 1900..2200,
+                        onClick = {
+                            val year = filesTargetYear.toInt()
+                            onSetTargetArchivePeriod(year, filesTargetMonth)
+                            onPickFilesForPeriod(year, filesTargetMonth)
+                            showFilesPeriodDialog = false
+                        },
+                        modifier = Modifier.weight(1f).testTag("sms_archive_files_target_confirm")
+                    ) { Text("اختيار الملفات") }
+                }
+            }
+        }
+    }
     if (showMessageDateRangePicker) {
         DateRangePickerDialog(initialStartDateMillis = state.messageSearchStartDateMs, initialEndDateMillis = state.messageSearchEndDateMs,
             onDismiss = { showMessageDateRangePicker = false },
