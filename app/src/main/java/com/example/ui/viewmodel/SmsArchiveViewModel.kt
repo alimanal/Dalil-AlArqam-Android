@@ -340,29 +340,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 _state.update { it.copy(archives = archives) }
             }
         }
-        // Reattach to a durable WorkManager task after process recreation.
+        // Reattach the single durable batch worker after process recreation.
         viewModelScope.launch(Dispatchers.IO) {
-            val task = journal.getAllTasks().firstOrNull() ?: return@launch
-            val id = runCatching { UUID.fromString(task.taskId) }.getOrNull() ?: return@launch
-            val existing = runCatching { workManager.getWorkInfoById(id).get() }.getOrNull()
-            if (existing == null) {
-                val request = OneTimeWorkRequestBuilder<SmsArchiveImportWorker>()
-                    .setId(id)
-                    .setInputData(workDataOf(SmsArchiveImportWorker.KEY_TASK_ID to task.taskId))
-                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
-                    .build()
-                workManager.enqueueUniqueWork("sms-archive-${task.taskId}", ExistingWorkPolicy.KEEP, request)
-            }
-            withContext(Dispatchers.Main.immediate) {
-                _state.update {
-                    it.copy(
-                        selectedArchiveId = task.archiveId,
-                        isImporting = true,
-                        importStage = "استعادة متابعة استيراد الرسائل في الخلفية…"
-                    )
-                }
-                observeWork(id)
-            }
+            restoreSmsImportWork()
         }
     }
 
@@ -1930,228 +1910,398 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         _state.update { it.copy(preview = selected, queuedPreviews = queued) }
     }
 
+    private fun validatePreviewForImport(
+        preview: SmsArchiveImportPreview,
+        current: SmsArchiveUiState
+    ): String? {
+        if (preview.requiresOwnerName && preview.ownerName.isNullOrBlank()) {
+            return "اسم صاحب التفريغ مطلوب للملف «${preview.fileName}»."
+        }
+        val aliasTokens = preview.ownerPhoneAliasesText
+            .split(Regex("""[,;،|\\n]|\\s*-\\s*"""))
+            .map(String::trim)
+            .filter(String::isNotBlank)
+        if (aliasTokens.any { !PhoneNormalizer.normalize(it, "YE").isValid }) {
+            return "يوجد رقم بديل غير صالح في الملف «${preview.fileName}»."
+        }
+        val ownerNormalized = PhoneNormalizer.normalize(preview.ownerPhone.orEmpty(), "YE")
+        val importingIntoSelectedArchive = current.selectedArchiveId != null &&
+            !preview.resolveOwnerArchiveIndependently &&
+            preview.collectionName.isNullOrBlank()
+        val existingOwnerNormalized = if (importingIntoSelectedArchive) {
+            PhoneNormalizer.normalize(current.archiveOwnerPhone, "YE")
+        } else null
+        val verifiedPhones = preview.ownerPhones.mapNotNull { raw ->
+            PhoneNormalizer.normalize(raw, "YE").takeIf { it.isValid }?.normalizedPhone
+        }.toSet()
+        if (
+            existingOwnerNormalized?.isValid == true &&
+            ownerNormalized.isValid &&
+            existingOwnerNormalized.normalizedPhone != ownerNormalized.normalizedPhone &&
+            existingOwnerNormalized.normalizedPhone !in verifiedPhones
+        ) {
+            return "رقم صاحب الهاتف في الملف «${preview.fileName}» يختلف عن رقم الأرشيف الحالي."
+        }
+        if (!preview.ownerPhone.isNullOrBlank() && !ownerNormalized.isValid) {
+            return "رقم صاحب الهاتف غير صالح في الملف «${preview.fileName}»."
+        }
+        val included = preview.sheets.filter { it.include }
+        if (included.isEmpty() || included.any { !it.isComplete }) {
+            return "أكمل تعيين أعمدة الرسائل في الملف «${preview.fileName}» قبل الاستيراد."
+        }
+        return null
+    }
+
+    private suspend fun enqueueSmsBatchWork(batchId: String): UUID {
+        val existing = workManager.getWorkInfosForUniqueWork(SMS_IMPORT_UNIQUE_WORK_NAME).get()
+        if (existing.any { !it.state.isFinished }) {
+            return requireNotNull(existing.first { !it.state.isFinished }.id)
+        }
+        val request = OneTimeWorkRequestBuilder<SmsArchiveImportWorker>()
+            .setInputData(workDataOf(SmsArchiveImportWorker.KEY_BATCH_ID to batchId))
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+            .addTag(SmsArchiveImportWorker.TAG)
+            .build()
+        workManager.enqueueUniqueWork(
+            SMS_IMPORT_UNIQUE_WORK_NAME,
+            ExistingWorkPolicy.KEEP,
+            request
+        ).result.get()
+        return request.id
+    }
+
+    private suspend fun restoreSmsImportWork() {
+        val active = runCatching {
+            workManager.getWorkInfosForUniqueWork(SMS_IMPORT_UNIQUE_WORK_NAME).get()
+        }.getOrDefault(emptyList()).firstOrNull { !it.state.isFinished }
+        if (active != null) {
+            withContext(Dispatchers.Main.immediate) {
+                _state.update {
+                    it.copy(
+                        selectedArchiveId = journal.getAllTasks().firstOrNull { task -> task.batchId != null }?.archiveId
+                            ?: it.selectedArchiveId,
+                        preview = null,
+                        queuedPreviews = emptyList(),
+                        autoImportQueue = false,
+                        isImporting = true,
+                        skippedFileIssues = emptyList(),
+                        skippedFileCount = 0,
+                        importProgressDone = active.progress.getLong(SmsArchiveImportWorker.KEY_TOTAL_ROWS, 0L),
+                        importProgressTotal = 0L,
+                        importStage = active.progress.getString(SmsArchiveImportWorker.KEY_STAGE)
+                            ?: "تستمر معالجة دفعة رسائل SMS في الخلفية."
+                    )
+                }
+                observeWork(active.id)
+            }
+            return
+        }
+
+        val pendingBatch = journal.getAllTasks()
+            .filter { it.batchId != null }
+            .groupBy { it.batchId }
+            .entries
+            .maxByOrNull { (_, tasks) -> tasks.minOfOrNull { it.batchIndex } ?: Int.MAX_VALUE }
+        if (pendingBatch != null) {
+            val batchId = requireNotNull(pendingBatch.key)
+            val workId = enqueueSmsBatchWork(batchId)
+            val firstTask = pendingBatch.value.minByOrNull { it.batchIndex }
+            withContext(Dispatchers.Main.immediate) {
+                _state.update {
+                    it.copy(
+                        selectedArchiveId = firstTask?.archiveId ?: it.selectedArchiveId,
+                        preview = null,
+                        queuedPreviews = emptyList(),
+                        autoImportQueue = false,
+                        isImporting = true,
+                        skippedFileIssues = emptyList(),
+                        skippedFileCount = 0,
+                        importStage = "استعادة دفعة SMS المحفوظة؛ ستستمر دون الحاجة إلى الشاشة."
+                    )
+                }
+                observeWork(workId)
+            }
+            return
+        }
+
+        // Compatibility: recover tasks written by the previous single-file worker.
+        val legacyTask = journal.getAllTasks().firstOrNull { it.batchId == null } ?: return
+        val legacyId = runCatching { UUID.fromString(legacyTask.taskId) }.getOrNull() ?: return
+        val existing = runCatching { workManager.getWorkInfoById(legacyId).get() }.getOrNull()
+        if (existing == null) {
+            val request = OneTimeWorkRequestBuilder<SmsArchiveImportWorker>()
+                .setId(legacyId)
+                .setInputData(workDataOf(SmsArchiveImportWorker.KEY_TASK_ID to legacyTask.taskId))
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                .addTag(SmsArchiveImportWorker.TAG)
+                .build()
+            workManager.enqueueUniqueWork("sms-archive-${legacyTask.taskId}", ExistingWorkPolicy.KEEP, request)
+        }
+        withContext(Dispatchers.Main.immediate) {
+            _state.update {
+                it.copy(
+                    selectedArchiveId = legacyTask.archiveId,
+                    isImporting = true,
+                    skippedFileIssues = emptyList(),
+                    skippedFileCount = 0,
+                    importStage = "استعادة متابعة استيراد رسائل SMS في الخلفية…"
+                )
+            }
+            observeWork(legacyId)
+        }
+    }
+
     fun startImport() {
         if (!userAccounts.isAllowed(OwnerPermission.IMPORT_DATA)) {
             _state.update {
                 it.copy(
                     isImporting = false,
                     importStage = null,
-                    autoImportQueue = it.autoImportQueue && !clearArchiveScreenWhenIdle,
                     errorMessage = "تنفيذ الاستيراد متاح للمالك فقط."
                 )
             }
             return
         }
         val current = _state.value
-        val selectedArchiveId = current.selectedArchiveId
-        val preview = current.preview
-        val collectionName = preview?.collectionName?.trim()?.takeIf(String::isNotBlank)
-        val collectionId = preview?.collectionId?.trim()?.takeIf(String::isNotBlank)
-        if (preview == null) {
-            _state.update { it.copy(isImporting = false, importStage = null,
-                autoImportQueue = it.autoImportQueue && !clearArchiveScreenWhenIdle,
-                errorMessage = "حدد ملف SMS ثم راجع بيانات صاحب التفريغ قبل الاستيراد.") }
-            return
-        }
-        if (preview.requiresOwnerName && preview.ownerName.isNullOrBlank()) {
-            _state.update { it.copy(isImporting = false, importStage = null,
-                errorMessage = "اسم صاحب التفريغ مطلوب لهذا الملف. أدخل الاسم في بطاقة المراجعة؛ رقم الهاتف اختياري.") }
-            return
-        }
-        val aliasTokens = preview.ownerPhoneAliasesText
-            .split(Regex("""[,;،|\n]|\s*-\s*"""))
-            .map(String::trim)
-            .filter(String::isNotBlank)
-        if (aliasTokens.any { !PhoneNormalizer.normalize(it, "YE").isValid }) {
-            _state.update { it.copy(
-                isImporting = false,
-                importStage = null,
-                errorMessage = "أحد أرقام المالك البديلة غير صالح. صححه أو احذفه قبل الاستيراد."
-            ) }
-            return
-        }
-        val included = preview.sheets.filter { it.include }
-        val ownerNormalized = PhoneNormalizer.normalize(preview.ownerPhone.orEmpty(), "YE")
-        val importingIntoSelectedArchive = selectedArchiveId != null &&
-            !preview.resolveOwnerArchiveIndependently && collectionName == null
-        // [معدل] رقم صاحب الهاتف اختياري للأرشفة بالاسم؛ تدعم طبقة التحويل طرفاً مجهول الرقم
-        // وتوسم اختيار التاريخ الافتراضي للمراجعة بدلاً من رفض الأرشيف كله.
-        val existingOwnerNormalized = if (importingIntoSelectedArchive) PhoneNormalizer.normalize(current.archiveOwnerPhone, "YE") else null
-        val previewVerifiedPhones = preview.ownerPhones.mapNotNull { raw ->
-            PhoneNormalizer.normalize(raw, "YE").takeIf { it.isValid }?.normalizedPhone
-        }.toSet()
-        if (existingOwnerNormalized?.isValid == true && ownerNormalized.isValid &&
-            existingOwnerNormalized.normalizedPhone != ownerNormalized.normalizedPhone &&
-            existingOwnerNormalized.normalizedPhone !in previewVerifiedPhones
-        ) {
-            _state.update { it.copy(isImporting = false, importStage = null,
-                autoImportQueue = it.autoImportQueue && !clearArchiveScreenWhenIdle,
-                errorMessage = "رقم صاحب الهاتف في هذا الملف يختلف عن رقم الأرشيف الحالي؛ لن نخلط تفريغ هاتف آخر في الأرشيف نفسه.") }
-            return
-        }
-        if (!preview.ownerPhone.isNullOrBlank() && !ownerNormalized.isValid) {
+        if (current.isImporting) return
+        val previews = listOfNotNull(current.preview) + current.queuedPreviews
+        if (previews.isEmpty()) {
             _state.update {
-                it.copy(isImporting = false, importStage = null,
-                    autoImportQueue = it.autoImportQueue && !clearArchiveScreenWhenIdle,
-                    errorMessage = "رقم صاحب الهاتف غير صالح. صححه أو امسحه للمتابعة بالاسم فقط دون إنشاء رقم افتراضي.")
+                it.copy(
+                    isImporting = false,
+                    importStage = null,
+                    errorMessage = "حدد ملف SMS ثم راجع بيانات صاحب التفريغ قبل الاستيراد."
+                )
             }
             return
         }
-        if (included.isEmpty() || included.any { !it.isComplete }) {
-            _state.update { it.copy(isImporting = false, importStage = null,
-                autoImportQueue = it.autoImportQueue && !clearArchiveScreenWhenIdle,
-                errorMessage = "أكمل تعيين المرسل والمستقبل ونص الرسالة والتاريخ لكل ورقة محددة.") }
+        val validationError = previews.firstNotNullOfOrNull { validatePreviewForImport(it, current) }
+        if (validationError != null) {
+            _state.update {
+                it.copy(
+                    isImporting = false,
+                    importStage = null,
+                    errorMessage = validationError
+                )
+            }
             return
         }
 
+        // Hide preflight skip details at the instant the new import session starts.
+        _state.update {
+            it.copy(
+                isImporting = true,
+                skippedFileIssues = emptyList(),
+                skippedFileCount = 0,
+                importedFileCount = 0,
+                importProgressDone = 0L,
+                importProgressTotal = previews.size.toLong(),
+                importStage = "جارٍ تثبيت مهام دفعة الاستيراد في سجل المهام الخلفي…",
+                errorMessage = null,
+                infoMessage = null
+            )
+        }
+
         viewModelScope.launch(Dispatchers.IO) {
+            var batchId: String? = null
+            var preparedTaskCount = 0
+            var duplicateCount = 0
+            var firstArchiveId: Long? = null
+            var firstArchiveName: String? = null
             try {
-                val archiveId = when {
-                    collectionName != null -> repository.getOrCreateArchiveForCollection(
-                        collectionName = collectionName,
-                        ownerName = preview.ownerName,
-                        ownerPhone = ownerNormalized.normalizedPhone.takeIf { ownerNormalized.isValid },
-                        fallbackDisplayName = preview.fallbackDisplayName,
-                        collectionId = collectionId,
-                        ownerPhoneAliases = preview.ownerPhones,
-                        ownerFolderKey = preview.ownerFolderKey,
-                        primaryPhoneFromFile = preview.primaryPhoneFromFile,
-                        allowNameOnlyReuse = preview.allowNameOnlyReuse,
-                        archiveYear = preview.archiveYear,
-                        archiveMonth = preview.archiveMonth
-                    )
-                    selectedArchiveId != null && !preview.resolveOwnerArchiveIndependently -> selectedArchiveId
-                    else -> {
-                        val phone = ownerNormalized.normalizedPhone.takeIf { ownerNormalized.isValid }
-                        val existing = if (preview.archiveYear != null) {
-                            repository.findExistingArchiveForOwnerInPeriod(
+                val existingWork = workManager.getWorkInfosForUniqueWork(SMS_IMPORT_UNIQUE_WORK_NAME).get()
+                if (existingWork.any { !it.state.isFinished }) {
+                    throw IllegalStateException("توجد دفعة SMS أخرى قيد التنفيذ بالفعل.")
+                }
+                batchId = UUID.randomUUID().toString()
+                previews.forEachIndexed { index, preview ->
+                    val collectionName = preview.collectionName?.trim()?.takeIf(String::isNotBlank)
+                    val collectionId = preview.collectionId?.trim()?.takeIf(String::isNotBlank)
+                    val ownerNormalized = PhoneNormalizer.normalize(preview.ownerPhone.orEmpty(), "YE")
+                    val phone = ownerNormalized.normalizedPhone.takeIf { ownerNormalized.isValid }
+                    val importingIntoSelectedArchive = current.selectedArchiveId != null &&
+                        !preview.resolveOwnerArchiveIndependently &&
+                        collectionName == null
+
+                    val archiveId = when {
+                        collectionName != null -> repository.getOrCreateArchiveForCollection(
+                            collectionName = collectionName,
+                            ownerName = preview.ownerName,
+                            ownerPhone = phone,
+                            fallbackDisplayName = preview.fallbackDisplayName,
+                            collectionId = collectionId,
+                            ownerPhoneAliases = preview.ownerPhones,
+                            ownerFolderKey = preview.ownerFolderKey,
+                            primaryPhoneFromFile = preview.primaryPhoneFromFile,
+                            allowNameOnlyReuse = preview.allowNameOnlyReuse,
+                            archiveYear = preview.archiveYear,
+                            archiveMonth = preview.archiveMonth
+                        )
+                        current.selectedArchiveId != null && !preview.resolveOwnerArchiveIndependently ->
+                            current.selectedArchiveId
+                        else -> {
+                            val existing = if (preview.archiveYear != null) {
+                                repository.findExistingArchiveForOwnerInPeriod(
+                                    ownerName = preview.ownerName,
+                                    ownerPhone = phone,
+                                    ownerPhoneAliases = preview.ownerPhones,
+                                    year = preview.archiveYear,
+                                    month = preview.archiveMonth
+                                )
+                            } else {
+                                repository.findExistingArchiveForOwner(
+                                    preview.ownerName,
+                                    phone,
+                                    preview.ownerPhones
+                                )
+                            }
+                            existing?.id ?: repository.createArchive(
+                                name = SmsArchiveFilenameParser.archiveDisplayName(
+                                    preview.ownerName,
+                                    phone
+                                ).takeUnless { preview.ownerName.isNullOrBlank() && phone.isNullOrBlank() }
+                                    ?: preview.fallbackDisplayName,
                                 ownerName = preview.ownerName,
                                 ownerPhone = phone,
                                 ownerPhoneAliases = preview.ownerPhones,
-                                year = preview.archiveYear,
-                                month = preview.archiveMonth
-                            )
-                        } else {
-                            repository.findExistingArchiveForOwner(
-                                preview.ownerName,
-                                phone,
-                                preview.ownerPhones
+                                archiveYear = preview.archiveYear,
+                                archiveMonth = preview.archiveMonth
                             )
                         }
-                        existing?.id ?: repository.createArchive(
-                            name = SmsArchiveFilenameParser.archiveDisplayName(
-                                preview.ownerName,
-                                phone
-                            ).takeUnless { preview.ownerName.isNullOrBlank() && phone.isNullOrBlank() }
-                                ?: preview.fallbackDisplayName,
-                            ownerName = preview.ownerName,
-                            ownerPhone = phone,
-                            ownerPhoneAliases = preview.ownerPhones,
-                            archiveYear = preview.archiveYear,
-                            archiveMonth = preview.archiveMonth
-                        ).also { createdId -> if (existing != null && preview.archiveYear != null) repository.updateArchivePeriod(createdId, preview.archiveYear, preview.archiveMonth) }
                     }
-                }
-                if (repository.hasCompletedSourceFile(archiveId, preview.contentHash)) {
-                    File(preview.stagedFilePath).delete()
-                    _state.update { state ->
-                        val next = state.queuedPreviews.firstOrNull()
-                        state.copy(
-                            preview = next,
-                            queuedPreviews = state.queuedPreviews.drop(1),
-                            autoImportQueue = state.autoImportQueue && next != null,
-                            infoMessage = "تم تخطي الملف ${preview.fileName} لأنه سبق استيراده إلى أرشيف هذا الهاتف."
+
+                    if (repository.hasCompletedSourceFile(archiveId, preview.contentHash)) {
+                        File(preview.stagedFilePath).delete()
+                        duplicateCount++
+                        _state.update {
+                            it.copy(
+                                importProgressDone = (index + 1).toLong(),
+                                importStage = "تم التحقق من الملف ${index + 1} من ${previews.size}؛ سبق استيراده."
+                            )
+                        }
+                        return@forEachIndexed
+                    }
+
+                    val archive = repository.getArchive(archiveId)
+                        ?: throw IllegalStateException("تعذر العثور على أرشيف الهاتف المستهدف.")
+                    repository.mergeArchiveOwnerPhoneAliases(archiveId, preview.ownerPhones)
+                    if (preview.archiveYear != null) {
+                        repository.updateArchivePeriod(archiveId, preview.archiveYear, preview.archiveMonth)
+                    }
+                    val persistedName = preview.ownerName?.trim()?.takeIf(String::isNotBlank)
+                        ?: archive.ownerName?.takeIf(String::isNotBlank)
+                        ?: current.archiveOwnerName.takeIf { importingIntoSelectedArchive && it.isNotBlank() }
+                    val persistedPhone = phone
+                        ?: archive.ownerPhone?.takeIf(String::isNotBlank)
+                        ?: current.archiveOwnerPhone.takeIf { importingIntoSelectedArchive && it.isNotBlank() }
+                    val mappings = preview.sheets.filter { it.include }.mapNotNull {
+                        it.toSerializable(
+                            persistedPhone,
+                            persistedName ?: preview.fallbackDisplayName
                         )
                     }
-                    if (_state.value.autoImportQueue && _state.value.preview != null) startImport()
-                    return@launch
-                }
-                val archive = repository.getArchive(archiveId)
-                    ?: throw IllegalStateException("تعذر العثور على أرشيف الهاتف المستهدف.")
-                repository.mergeArchiveOwnerPhoneAliases(archiveId, preview.ownerPhones)
-                if (preview.archiveYear != null) {
-                    repository.updateArchivePeriod(archiveId, preview.archiveYear, preview.archiveMonth)
-                }
-                val taskId = UUID.randomUUID().toString()
-                val persistedName = preview.ownerName?.trim()?.takeIf(String::isNotBlank)
-                    ?: archive.ownerName?.takeIf(String::isNotBlank)
-                    ?: current.archiveOwnerName.takeIf { importingIntoSelectedArchive && it.isNotBlank() }
-                val persistedPhone = ownerNormalized.normalizedPhone.takeIf { ownerNormalized.isValid }
-                    ?: archive.ownerPhone?.takeIf(String::isNotBlank)
-                    ?: current.archiveOwnerPhone.takeIf { importingIntoSelectedArchive && it.isNotBlank() }
-                val mappings = included.mapNotNull {
-                    it.toSerializable(
-                        persistedPhone,
-                        persistedName ?: preview.fallbackDisplayName
-                    )
-                }
-                repository.updateArchiveOwnerIdentity(archiveId, persistedName, persistedPhone)
+                    repository.updateArchiveOwnerIdentity(archiveId, persistedName, persistedPhone)
 
-                _state.update { state ->
-                    state.copy(
-                        selectedArchiveId = archiveId,
-                        selectedArchiveName = archive.name,
-                        selectedArchiveCollectionName = archive.collectionName,
-                        selectedCollectionName = collectionName ?: archive.collectionName,
-                        archiveOwnerName = persistedName.orEmpty(),
-                        archiveOwnerPhone = persistedPhone.orEmpty(),
-                        files = if (state.selectedArchiveId == archiveId) state.files else emptyList(),
-                        queuedPreviews = if (collectionName == null) state.queuedPreviews.map { queued ->
-                            queued.copy(
-                                ownerName = queued.ownerName ?: preview.ownerName,
-                                ownerPhone = queued.ownerPhone ?: preview.ownerPhone
-                            )
-                        } else state.queuedPreviews
+                    val taskId = UUID.randomUUID().toString()
+                    val task = SmsArchiveImportTask(
+                        taskId = taskId,
+                        archiveId = archiveId,
+                        fileName = preview.fileName,
+                        stagedFilePath = preview.stagedFilePath,
+                        contentHash = preview.contentHash,
+                        mappingsJson = Json.encodeToString(mappings),
+                        excludeKnownCarriers = current.excludeKnownCarriers,
+                        excludeAdvertisements = current.excludeAdvertisements,
+                        excludeMissedCallNotifications = current.excludeMissedCallNotifications,
+                        allowedSenders = splitFilterList(current.allowedSendersText),
+                        allowedPhrases = splitFilterList(current.allowedPhrasesText),
+                        batchId = batchId,
+                        batchIndex = index + 1,
+                        batchCount = previews.size
                     )
-                }
-                if (current.selectedArchiveId != archiveId) {
-                    filesJob?.cancel()
-                    filesJob = viewModelScope.launch {
-                        repository.observeFiles(archiveId).collect { list ->
-                            _state.update { state -> if (state.selectedArchiveId == archiveId) state.copy(files = list) else state }
+                    journal.save(task)
+                    preparedTaskCount++
+                    if (firstArchiveId == null) {
+                        firstArchiveId = archiveId
+                        firstArchiveName = archive.name
+                    }
+                    withContext(Dispatchers.Main.immediate) {
+                        _state.update {
+                            it.copy(
+                                selectedArchiveId = firstArchiveId,
+                                selectedArchiveName = firstArchiveName,
+                                importProgressDone = (index + 1).toLong(),
+                                importStage = "تم تثبيت مهام الملف ${index + 1} من ${previews.size} في السجل الدائم."
+                            )
                         }
                     }
                 }
 
-                val task = SmsArchiveImportTask(
-                    taskId = taskId,
-                    archiveId = archiveId,
-                    fileName = preview.fileName,
-                    stagedFilePath = preview.stagedFilePath,
-                    contentHash = preview.contentHash,
-                    mappingsJson = Json.encodeToString(mappings),
-                    excludeKnownCarriers = current.excludeKnownCarriers,
-                    excludeAdvertisements = current.excludeAdvertisements,
-                    excludeMissedCallNotifications = current.excludeMissedCallNotifications,
-                    allowedSenders = splitFilterList(current.allowedSendersText),
-                    allowedPhrases = splitFilterList(current.allowedPhrasesText)
-                )
-                journal.save(task)
-                val request = OneTimeWorkRequestBuilder<SmsArchiveImportWorker>()
-                    .setId(UUID.fromString(taskId))
-                    .setInputData(workDataOf(SmsArchiveImportWorker.KEY_TASK_ID to taskId))
-                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
-                    .build()
-                workManager.enqueueUniqueWork("sms-archive-$taskId", ExistingWorkPolicy.KEEP, request)
-                _state.update {
-                    it.copy(
-                        isImporting = true,
-                        importProgressDone = 0,
-                        importProgressTotal = 0,
-                        importStage = if (collectionName != null) "تمت جدولة أرشفة ${preview.fileName} ضمن المسار: $collectionName" else if (preview.batchFolderNumber != null && preview.batchFolderCount != null) "مجلد ${preview.batchFolderNumber} من ${preview.batchFolderCount}: تمت جدولة ${preview.fileName}" else "تمت جدولة الاستيراد في الخلفية.",
-                        errorMessage = null,
-                        infoMessage = null
-                    )
+                if (preparedTaskCount == 0) {
+                    withContext(Dispatchers.Main.immediate) {
+                        _state.update {
+                            it.copy(
+                                isImporting = false,
+                                preview = null,
+                                queuedPreviews = emptyList(),
+                                autoImportQueue = false,
+                                importProgressDone = 0L,
+                                importProgressTotal = 0L,
+                                importStage = null,
+                                skippedFileIssues = emptyList(),
+                                skippedFileCount = 0,
+                                infoMessage = "لم تُجدول ملفات جديدة؛ كانت الملفات المحددة مستوردة مسبقاً ($duplicateCount ملفاً)."
+                            )
+                        }
+                    }
+                    return@launch
                 }
-                withContext(Dispatchers.Main.immediate) { observeWork(request.id) }
+
+                val activeWorkId = enqueueSmsBatchWork(requireNotNull(batchId))
+                withContext(Dispatchers.Main.immediate) {
+                    _state.update {
+                        it.copy(
+                            selectedArchiveId = firstArchiveId ?: it.selectedArchiveId,
+                            selectedArchiveName = firstArchiveName ?: it.selectedArchiveName,
+                            preview = null,
+                            queuedPreviews = emptyList(),
+                            autoImportQueue = false,
+                            isImporting = true,
+                            importProgressDone = 0L,
+                            importProgressTotal = previews.size.toLong(),
+                            skippedFileIssues = emptyList(),
+                            skippedFileCount = 0,
+                            importStage = "بدأت الدفعة الخلفية؛ يجري استيراد الملفات بالتتابع دون الاعتماد على الشاشة.",
+                            errorMessage = null,
+                            infoMessage = null
+                        )
+                    }
+                    if (firstArchiveId != null && current.selectedArchiveId != firstArchiveId) {
+                        filesJob?.cancel()
+                        val observedArchiveId = requireNotNull(firstArchiveId)
+                        filesJob = viewModelScope.launch {
+                            repository.observeFiles(observedArchiveId).collect { list ->
+                                _state.update { state ->
+                                    if (state.selectedArchiveId == observedArchiveId) state.copy(files = list) else state
+                                }
+                            }
+                        }
+                    }
+                    observeWork(activeWorkId)
+                }
             } catch (error: Exception) {
-                _state.update {
-                    it.copy(
-                        isImporting = false,
-                        importStage = null,
-                        autoImportQueue = it.autoImportQueue && !clearArchiveScreenWhenIdle,
-                        errorMessage = error.message ?: "تعذر جدولة استيراد الرسائل."
-                    )
+                // Keep staged inputs and journal entries. If enqueueing failed after journaling,
+                // the next ViewModel instance will recover the same batch from the durable journal.
+                withContext(Dispatchers.Main.immediate) {
+                    _state.update {
+                        it.copy(
+                            isImporting = false,
+                            importStage = null,
+                            skippedFileIssues = emptyList(),
+                            skippedFileCount = 0,
+                            errorMessage = error.message ?: "تعذر جدولة دفعة استيراد الرسائل."
+                        )
+                    }
                 }
             }
         }
@@ -2166,16 +2316,15 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             if (info == null) return@Observer
             val processed = info.progress.getLong(SmsArchiveImportWorker.KEY_TOTAL_ROWS, 0L)
             val stage = info.progress.getString(SmsArchiveImportWorker.KEY_STAGE)
+            val batchIndex = info.progress.getInt(SmsArchiveImportWorker.KEY_BATCH_INDEX, 0)
+            val batchCount = info.progress.getInt(SmsArchiveImportWorker.KEY_BATCH_COUNT, 0)
             if (!info.state.isFinished) {
                 _state.update {
                     it.copy(
                         isImporting = true,
-                        importProgressDone = processed,
-                        importProgressTotal = 0L,
-                        importStage = if (it.preview?.batchFolderNumber != null && it.preview.batchFolderCount != null) {
-                            "مجلد ${it.preview.batchFolderNumber} من ${it.preview.batchFolderCount} • " +
-                                (stage ?: if (processed > 0L) "تمت معالجة $processed صفاً…" else "جارٍ استيراد ملفات المجلد…")
-                        } else stage ?: if (processed > 0L) "تمت معالجة $processed صفاً…" else it.importStage
+                        importProgressDone = if (batchIndex > 0) batchIndex.toLong() else processed,
+                        importProgressTotal = if (batchCount > 0) batchCount.toLong() else it.importProgressTotal,
+                        importStage = stage ?: if (processed > 0L) "تمت معالجة $processed صفاً…" else it.importStage
                     )
                 }
             }
@@ -2186,76 +2335,57 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 when (info.state) {
                     WorkInfo.State.SUCCEEDED -> {
                         val output = info.outputData
-                        _state.update { state ->
-                            val nextPreview = state.queuedPreviews.firstOrNull()
-                            val importedCount = state.importedFileCount + 1
-                            val perFileMessage = "اكتمل استيراد ${output.getString(SmsArchiveImportWorker.KEY_FILE_NAME).orEmpty()}: ${output.getLong(SmsArchiveImportWorker.KEY_IMPORTED_ROWS, 0L)} رسالة محفوظة، ${output.getLong(SmsArchiveImportWorker.KEY_EXCLUDED_ROWS, 0L)} مستبعدة، ${output.getLong(SmsArchiveImportWorker.KEY_INVALID_ROWS, 0L)} غير صالحة، ${output.getLong(SmsArchiveImportWorker.KEY_REVIEW_ROWS, 0L)} للمراجعة."
-                            val completedMessage = if (nextPreview == null) {
-                                "اكتمل استيراد المجموعة: نجح ${importedCount} ملفاً، وتم تخطي ${state.skippedFileCount} ملفاً. " +
-                                    (if (state.skippedFileIssues.isNotEmpty()) "راجع أسماء الملفات وأسباب التخطي أدناه." else "")
-                            } else perFileMessage
-                            state.copy(
+                        val importedCount = output.getInt(
+                            SmsArchiveImportWorker.KEY_IMPORTED_FILES_COUNT,
+                            if (output.getLong(SmsArchiveImportWorker.KEY_IMPORTED_ROWS, 0L) > 0L) 1 else 0
+                        )
+                        val skippedCount = output.getInt(SmsArchiveImportWorker.KEY_SKIPPED_FILES_COUNT, 0)
+                        val duplicateCount = output.getInt(SmsArchiveImportWorker.KEY_DUPLICATE_FILES_COUNT, 0)
+                        val issues = output.getString(SmsArchiveImportWorker.KEY_SKIPPED_FILE_ISSUES)
+                            ?.lines()?.filter(String::isNotBlank).orEmpty()
+                        _state.update {
+                            it.copy(
                                 isImporting = false,
-                                preview = nextPreview,
-                                queuedPreviews = state.queuedPreviews.drop(1),
-                                autoImportQueue = state.autoImportQueue && nextPreview != null,
-                                importProgressDone = if (nextPreview == null) 0L else state.importProgressDone,
-                                importProgressTotal = if (nextPreview == null) 0L else state.importProgressTotal,
+                                preview = null,
+                                queuedPreviews = emptyList(),
+                                autoImportQueue = false,
+                                importProgressDone = 0L,
+                                importProgressTotal = 0L,
                                 importStage = null,
                                 importedFileCount = importedCount,
-                                infoMessage = completedMessage
+                                skippedFileCount = skippedCount,
+                                skippedFileIssues = issues,
+                                errorMessage = null,
+                                infoMessage = buildString {
+                                    append("اكتمل استيراد دفعة SMS: نجح $importedCount ملفاً")
+                                    if (duplicateCount > 0) append("، وتجاوزنا $duplicateCount ملفاً مكرراً")
+                                    if (skippedCount > 0) append("، وتم تخطي $skippedCount ملفاً تالفاً؛ راجع تفاصيلها أدناه")
+                                    append(".")
+                                }
                             )
-                        }
-                        if (_state.value.autoImportQueue && _state.value.preview != null) {
-                            startImport()
                         }
                     }
                     WorkInfo.State.FAILED -> {
-                        val skipCorruptFile = info.outputData.getBoolean(SmsArchiveImportWorker.KEY_SKIP_FILE, false)
                         val reason = info.outputData.getString(SmsArchiveImportWorker.KEY_ERROR)
-                            ?: "تعذر استيراد الملف بعد محاولات القراءة."
-                        if (!skipCorruptFile) {
-                            _state.update { state ->
-                                state.copy(
-                                    isImporting = false,
-                                    autoImportQueue = false,
-                                    importStage = null,
-                                    errorMessage = reason,
-                                    infoMessage = "توقفت الدفعة بسبب خطأ تشغيلي أو في قاعدة البيانات، ولم يتم تصنيف الملف على أنه تالف. بقيت الملفات الأخرى في القائمة دون تخطيها."
-                                )
-                            }
-                        } else {
-                            _state.update { state ->
-                                val failedName = state.preview?.fileName ?: "ملف SMS"
-                                val nextPreview = state.queuedPreviews.firstOrNull()
-                                val skippedCount = state.skippedFileCount + 1
-                                val issues = (state.skippedFileIssues + "$failedName: $reason").distinct().take(100)
-                                val continueQueue = state.autoImportQueue && nextPreview != null
-                                val message = if (continueQueue) {
-                                    "تم تخطي الملف المعطوب «$failedName»، وسيستمر استيراد بقية الملفات السليمة."
-                                } else {
-                                    "اكتمل مسار الاستيراد: نجح ${state.importedFileCount} ملفاً، وتم تخطي ${skippedCount} ملفاً. راجع أسباب التخطي أدناه."
-                                }
-                                state.copy(
-                                    isImporting = false,
-                                    preview = nextPreview,
-                                    queuedPreviews = state.queuedPreviews.drop(1),
-                                    autoImportQueue = continueQueue,
-                                    importStage = null,
-                                    skippedFileCount = skippedCount,
-                                    skippedFileIssues = issues,
-                                    errorMessage = null,
-                                    infoMessage = message
-                                )
-                            }
-                        }
-                        if (info.outputData.getBoolean(SmsArchiveImportWorker.KEY_SKIP_FILE, false) &&
-                            _state.value.autoImportQueue && _state.value.preview != null
-                        ) {
-                            startImport()
+                            ?: "فشلت دفعة استيراد رسائل SMS بعد محاولات الاستعادة."
+                        _state.update {
+                            it.copy(
+                                isImporting = false,
+                                importStage = null,
+                                errorMessage = reason,
+                                infoMessage = "توقفت الدفعة عند خطأ تشغيلي؛ لم تُصنّف الملفات الأخرى على أنها تالفة."
+                            )
                         }
                     }
-                    WorkInfo.State.CANCELLED -> _state.update { it.copy(isImporting = false, autoImportQueue = false, importStage = null, infoMessage = "تم إلغاء مهمة استيراد الرسائل.") }
+                    WorkInfo.State.CANCELLED -> {
+                        _state.update {
+                            it.copy(
+                                isImporting = false,
+                                importStage = null,
+                                infoMessage = "أُلغي عامل استيراد رسائل SMS؛ لم يُلغَ تلقائياً عند مغادرة الشاشة."
+                            )
+                        }
+                    }
                     else -> Unit
                 }
             }
@@ -2265,7 +2395,6 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         live.observeForever(observer)
     }
 
-    /** Manager-only literal text/phrase search over every archived SMS file. */
     fun searchMessagesAcrossArchives(value: String) {
         if (!userAccounts.isAllowed(OwnerPermission.SEARCH_SMS_ARCHIVES)) {
             messageSearchJob?.cancel()
@@ -2754,7 +2883,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private fun cleanupPendingPreviews(state: SmsArchiveUiState) {
-        val activePath = state.preview?.stagedFilePath.takeIf { state.isImporting }
+        if (state.isImporting) return
+        val activePath: String? = null
         (listOfNotNull(state.preview) + state.queuedPreviews)
             .asSequence()
             .map { it.stagedFilePath }
@@ -2779,6 +2909,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     companion object {
+        private const val SMS_IMPORT_UNIQUE_WORK_NAME = "sms_archive_import_batch"
         private const val MESSAGE_PAGE_SIZE = 1000
         private const val FILTER_PREFS = "sms_archive_filter_preferences"
         private const val KEY_EXCLUDE_CARRIERS = "exclude_carrier_messages"
