@@ -743,7 +743,9 @@ fun SmsArchiveScreen(
             confirmButton = {
                 TextButton(onClick = {
                     onImportPendingFolderAsNewCollection(
-                        manageNewCollectionName.ifBlank { state.pendingCollectionFolderName.orEmpty() }
+                        manageNewCollectionName.ifBlank {
+                            state.pendingFolderTargetCollectionName ?: state.pendingCollectionFolderName.orEmpty()
+                        }
                     )
                 }) {
                     Text(if (needsCollection) "اعتماد المسار والأسماء" else "اعتماد الاسم والمتابعة")

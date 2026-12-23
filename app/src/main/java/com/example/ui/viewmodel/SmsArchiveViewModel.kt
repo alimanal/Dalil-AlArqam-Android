@@ -455,7 +455,21 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             _state.update { it.copy(errorMessage = "إنشاء الأرشيف متاح للمالك فقط.") }
             return
         }
-        _state.update { it.copy(isInspectingFile = true, importProgressDone = 0, importProgressTotal = 0, importStage = "جاري فحص المجلد ومجلداته الفرعية…", errorMessage = null, infoMessage = null) }
+        pendingFolderImport = null
+        _state.update { it.copy(
+            isInspectingFile = true,
+            importProgressDone = 0,
+            importProgressTotal = 0,
+            importStage = "جاري فحص المجلد ومجلداته الفرعية…",
+            errorMessage = null,
+            infoMessage = null,
+            pendingCollectionFolderName = null,
+            pendingCollectionFolderId = null,
+            pendingFolderDisplayName = null,
+            pendingFolderTargetCollectionName = null,
+            pendingFolderOwnerGroups = emptyList(),
+            selectedPendingFolderOwnerKey = null
+        ) }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -504,6 +518,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         importProgressTotal = 0,
                         pendingCollectionFolderName = null,
                         pendingCollectionFolderId = null,
+                        pendingFolderDisplayName = null,
+                        pendingFolderTargetCollectionName = null,
                         pendingFolderOwnerGroups = emptyList(),
                         selectedPendingFolderOwnerKey = null,
                         infoMessage = "لم يُعثر على ملفات SMS مدعومة. تم تجاهل الصور والملفات غير المدعومة."
@@ -623,7 +639,21 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         }
         repository.mergeArchiveOwnerPhoneAliases(archiveId, pending.ownerPhones)
         pendingFolderImport = null
-        _state.update { it.copy(pendingMatchingArchiveId = null, pendingMatchingArchiveName = null, isInspectingFile = false, importStage = null, importProgressDone = 0, importProgressTotal = 0) }
+        _state.update { it.copy(
+            pendingMatchingArchiveId = null,
+            pendingMatchingArchiveName = null,
+            pendingFolderOwnerLevel = 0,
+            pendingCollectionFolderName = null,
+            pendingCollectionFolderId = null,
+            pendingFolderDisplayName = null,
+            pendingFolderTargetCollectionName = null,
+            pendingFolderOwnerGroups = emptyList(),
+            selectedPendingFolderOwnerKey = null,
+            isInspectingFile = false,
+            importStage = null,
+            importProgressDone = 0,
+            importProgressTotal = 0
+        ) }
         selectArchive(archiveId)
         inspectImportsInternal(
             uris = pending.files.map { it.uri },
@@ -691,8 +721,11 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         _state.update { it.copy(
             pendingCollectionFolderName = null,
             pendingCollectionFolderId = null,
+            pendingFolderDisplayName = null,
+            pendingFolderTargetCollectionName = null,
             pendingFolderOwnerGroups = emptyList(),
-            selectedPendingFolderOwnerKey = null
+            selectedPendingFolderOwnerKey = null,
+            pendingFolderOwnerLevel = 0
         ) }
 
         if (level == 0 && !pending.isCollection) {
@@ -734,7 +767,19 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
 
     private fun openPendingCollectionFolder(pending: SmsPendingFolderImport, collectionName: String, collectionId: String) {
         pendingFolderImport = null
-        _state.update { it.copy(pendingCollectionFolderName = null, pendingCollectionFolderId = null, isInspectingFile = false, importStage = null, importProgressDone = 0, importProgressTotal = 0) }
+        _state.update { it.copy(
+            pendingCollectionFolderName = null,
+            pendingCollectionFolderId = null,
+            pendingFolderDisplayName = null,
+            pendingFolderTargetCollectionName = null,
+            pendingFolderOwnerGroups = emptyList(),
+            selectedPendingFolderOwnerKey = null,
+            pendingFolderOwnerLevel = 0,
+            isInspectingFile = false,
+            importStage = null,
+            importProgressDone = 0,
+            importProgressTotal = 0
+        ) }
         inspectImportsInternal(
             uris = pending.files.map { it.uri }, archiveIdOverride = null, collectionName = collectionName,
             collectionId = collectionId,

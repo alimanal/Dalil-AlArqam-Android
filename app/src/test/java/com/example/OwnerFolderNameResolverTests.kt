@@ -272,6 +272,23 @@ class OwnerFolderNameResolverTests {
         assertEquals(2, result.folderDepth)
     }
 
+
+    @Test fun explicitLevelsKeepDifferentDirectChildFoldersAsSeparateOwners() {
+        val first = OwnerFolderNameResolver.resolveAtLevel(
+            listOf("تفريغات 2023", "أحمد صالح", "جوال 1", "SMS"),
+            "a.xlsx",
+            1
+        )
+        val second = OwnerFolderNameResolver.resolveAtLevel(
+            listOf("تفريغات 2023", "محمد علي", "جوال 1", "SMS"),
+            "b.xlsx",
+            1
+        )
+        assertEquals("أحمد صالح", first.ownerName)
+        assertEquals("محمد علي", second.ownerName)
+        assertTrue(first.key != second.key)
+    }
+
     @Test fun autoLevelSkipsDeviceAndMessageFoldersAndUsesPersonAncestor() {
         val result = OwnerFolderNameResolver.resolveAtLevel(
             listOf("تفريغات شهر 3", "أحمد صالح محمد", "جوال 1", "رسائل"),
