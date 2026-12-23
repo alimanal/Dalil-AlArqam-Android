@@ -27,7 +27,9 @@ data class FolderOwnerGroupPreview(
     val key: String,
     val folderName: String,
     val ownerName: String,
-    val fileCount: Int
+    val fileCount: Int,
+    /** Full selected-root-relative path, shown only when equal owner labels would be ambiguous. */
+    val contextLabel: String = ""
 )
 
 enum class FolderSelectionKind { PERSONAL_ARCHIVE, COLLECTION }

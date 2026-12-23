@@ -693,13 +693,18 @@ fun SmsArchiveScreen(
                         }
                     }
                     Text("الأسماء التي ستُعتمد — اضغط اسماً لتعديله:")
+                    val ownerNameCounts = state.pendingFolderOwnerGroups.groupingBy { it.ownerName.trim() }.eachCount()
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         state.pendingFolderOwnerGroups.forEach { group ->
+                            val duplicateName = (ownerNameCounts[group.ownerName.trim()] ?: 0) > 1
+                            val label = if (duplicateName) {
+                                "${group.ownerName} • ${group.contextLabel} • ${group.fileCount}"
+                            } else "${group.ownerName} • ${group.fileCount}"
                             FilterChip(
                                 selected = state.selectedPendingFolderOwnerKey == group.key,
                                 onClick = { onSelectPendingFolderOwnerGroup(group.key) },
-                                label = { Text("${group.ownerName} • ${group.fileCount}") },
+                                label = { Text(label) },
                                 modifier = Modifier.testTag("sms_folder_owner_group_${group.key.hashCode()}")
                             )
                         }

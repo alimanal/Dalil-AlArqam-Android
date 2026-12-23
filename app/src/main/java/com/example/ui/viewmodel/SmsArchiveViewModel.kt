@@ -571,7 +571,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 key = key,
                 folderName = selection.folderName,
                 ownerName = selection.ownerName,
-                fileCount = groupedFiles.size
+                fileCount = groupedFiles.size,
+                contextLabel = selection.folderSegments.joinToString(" / ")
             )
         }
     }

@@ -1195,7 +1195,8 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     key = key,
                     folderName = selection.folderName,
                     ownerName = overrides[key]?.trim()?.takeIf(String::isNotBlank) ?: selection.ownerName,
-                    fileCount = groupedSources.size
+                    fileCount = groupedSources.size,
+                    contextLabel = selection.folderSegments.joinToString(" / ")
                 )
             }
         val names = groups.associate { it.key to it.ownerName }

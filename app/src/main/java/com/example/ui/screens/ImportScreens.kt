@@ -242,13 +242,18 @@ fun ImportSpreadsheetScreen(
                             }
                             Text("الأسماء التي ستُعتمد — اضغط اسماً لتعديله وتطبيقه على كل ملفاته:",
                                 style = MaterialTheme.typography.bodySmall)
+                            val ownerNameCounts = state.folderOwnerGroups.groupingBy { it.ownerName.trim() }.eachCount()
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 state.folderOwnerGroups.forEach { group ->
+                                    val duplicateName = (ownerNameCounts[group.ownerName.trim()] ?: 0) > 1
+                                    val label = if (duplicateName) {
+                                        "${group.ownerName} • ${group.contextLabel} • ${group.fileCount}"
+                                    } else "${group.ownerName} • ${group.fileCount}"
                                     FilterChip(
                                         selected = state.selectedFolderOwnerKey == group.key,
                                         onClick = { onSelectFolderOwnerGroup(group.key) },
-                                        label = { Text("${group.ownerName} • ${group.fileCount}") },
+                                        label = { Text(label) },
                                         modifier = Modifier.testTag("folder_owner_group_${group.key.hashCode()}")
                                     )
                                 }
