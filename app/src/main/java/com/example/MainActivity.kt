@@ -334,6 +334,9 @@ fun DaleelRootApp(
             uri?.let { selectedUri ->
                 val currentSmsState = smsVm.state.value
                 when {
+                    currentSmsState.isFolderBatchPreparing -> {
+                        smsVm.addFolderToBatch(selectedUri)
+                    }
                     currentSmsState.selectedArchiveId != null -> {
                         pendingPinAction = PendingPinAction(
                             title = "تأكيد إضافة مجلد رسائل",
@@ -937,7 +940,55 @@ fun DaleelRootApp(
                                     onMoveArchiveToCollection = { id, name, collectionId -> smsVm.moveArchiveToCollection(id, name, collectionId) },
                                     onDetachArchiveFromCollection = { smsVm.detachArchiveFromCollection(it) },
                                     onSelectQueuedPreview = { smsVm.selectQueuedPreview(it) },
-                                    onPickExcelFolder = { if (isOwner) smsFolderPicker.launch(null) },
+                                    onPickExcelFolder = {
+                                        if (isOwner) {
+                                            val current = smsVm.state.value
+                                            val year = current.archiveBrowseYear.takeIf { current.archiveBrowseLevel > 0 }
+                                            val month = current.archiveBrowseMonth.takeIf { current.archiveBrowseLevel > 1 }
+                                            smsVm.beginFolderBatch(year, month)
+                                            smsFolderPicker.launch(null)
+                                        }
+                                    },
+                                    onCreateArchivePath = { year, month, note ->
+                                        pendingPinAction = PendingPinAction(
+                                            title = "تأكيد إنشاء مسار أرشيف SMS",
+                                            subtitle = "أدخل رمز المالك لإنشاء ${com.example.domain.sms.SmsArchivePeriod.periodLabel(year, month)}"
+                                        ) { smsVm.createArchivePath(year, month, note) }
+                                    },
+                                    onSetTargetArchivePeriod = { year, month ->
+                                        smsVm.setTargetArchivePeriod(year, month)
+                                    },
+                                    onPickFilesForPeriod = { year, month ->
+                                        if (isOwner) {
+                                            smsVm.setTargetArchivePeriod(year, month)
+                                            pendingSmsCollectionName = null
+                                            pendingSmsCollectionId = null
+                                            smsExcelPicker.launch(
+                                                arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.ms-excel", "application/vnd.ms-excel.sheet.macroEnabled.12")
+                                            )
+                                        }
+                                    },
+                                    onAssignArchivePeriod = { archiveId, year, month ->
+                                        pendingPinAction = PendingPinAction(
+                                            title = "تأكيد تنظيم أرشيف SMS",
+                                            subtitle = "أدخل رمز المالك لتعيين السنة والشهر لهذا الأرشيف"
+                                        ) { smsVm.assignArchivePeriod(archiveId, year, month) }
+                                    },
+                                    onOpenArchiveYear = { smsVm.openArchiveYear(it) },
+                                    onOpenArchiveMonth = { year, month -> smsVm.openArchiveMonth(year, month) },
+                                    onBackArchivePeriod = { smsVm.backArchivePeriod() },
+                                    onUpdateFolderBatchRouting = { common, year, month ->
+                                        smsVm.updateFolderBatchRouting(common, year, month)
+                                    },
+                                    onUpdateFolderBatchPeriod = { id, year, month ->
+                                        smsVm.updateFolderBatchPeriod(id, year, month)
+                                    },
+                                    onUpdateFolderBatchOwnerLevel = { id, level ->
+                                        smsVm.updateFolderBatchOwnerLevel(id, level)
+                                    },
+                                    onRemoveFolderFromBatch = { smsVm.removeFolderFromBatch(it) },
+                                    onPrepareFolderBatch = { smsVm.prepareFolderBatchImport() },
+                                    onCancelFolderBatch = { smsVm.cancelFolderBatch() },
                                     onStartImport = {
                                         pendingPinAction = PendingPinAction(
                                             title = "تأكيد استيراد رسائل SMS",
