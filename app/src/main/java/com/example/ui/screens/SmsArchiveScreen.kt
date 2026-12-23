@@ -476,7 +476,7 @@ fun SmsArchiveScreen(
                             )
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("عدد المجلدات: ${state.folderBatchItems.size}", modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-                                TextButton(onClick = onCancelFolderBatch, modifier = Modifier.testTag("sms_folder_batch_cancel")) { Text("إلغاء الدفعة") }
+                                TextButton(onClick = onCancelFolderBatch, enabled = !state.isInspectingFile, modifier = Modifier.testTag("sms_folder_batch_cancel")) { Text("إلغاء الدفعة") }
                             }
                         }
                     }
@@ -1145,7 +1145,7 @@ fun SmsArchiveScreen(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TextButton(onClick = { showCreateArchivePathDialog = false }, modifier = Modifier.weight(1f)) { Text("إلغاء") }
                     Button(
-                        enabled = archivePathYear.toIntOrNull() in 1900..2200,
+                        enabled = (archivePathYear.toIntOrNull() ?: 0) in 1900..2200,
                         onClick = {
                             onCreateArchivePath(archivePathYear.toInt(), archivePathMonth, archivePathNote.trim().takeIf(String::isNotBlank))
                             showCreateArchivePathDialog = false
@@ -1176,7 +1176,7 @@ fun SmsArchiveScreen(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TextButton(onClick = { showFilesPeriodDialog = false }, modifier = Modifier.weight(1f)) { Text("إلغاء") }
                     Button(
-                        enabled = filesTargetYear.toIntOrNull() in 1900..2200,
+                        enabled = (filesTargetYear.toIntOrNull() ?: 0) in 1900..2200,
                         onClick = {
                             val year = filesTargetYear.toInt()
                             onSetTargetArchivePeriod(year, filesTargetMonth)

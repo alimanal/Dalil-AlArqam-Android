@@ -93,7 +93,7 @@ class RoomSqlCipherMigrationTests {
                 assertEquals("Fixture must represent schema version 21.", 21, legacy.version)
             }
 
-            // The production Room builder must execute the complete 21 -> 26 migration chain.
+            // The production Room builder must execute the complete 21 -> 27 migration chain.
             val migrated = Room.databaseBuilder(
                 context,
                 DaleelDatabase::class.java,

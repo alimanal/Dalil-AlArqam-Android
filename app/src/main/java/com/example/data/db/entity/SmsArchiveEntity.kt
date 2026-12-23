@@ -2,7 +2,6 @@ package com.example.data.db.entity
 
 import androidx.room.ColumnInfo
 import androidx.room.Entity
-import androidx.room.ColumnInfo
 import androidx.room.Index
 import androidx.room.PrimaryKey
 

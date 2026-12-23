@@ -658,6 +658,13 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     ownerGroups = groups
                 )
             }.onSuccess { entry ->
+                if (clearArchiveScreenWhenIdle) {
+                    _state.update { it.copy(isInspectingFile = false, importStage = null) }
+                    pendingFolderBatch.clear()
+                    clearArchiveScreenWhenIdle = false
+                    clearArchiveScreenStateOnExit()
+                    return@onSuccess
+                }
                 if (entry.pending.files.isEmpty()) {
                     _state.update { it.copy(
                         isInspectingFile = false,
@@ -675,6 +682,11 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 ) }
             }.onFailure { error ->
                 _state.update { it.copy(isInspectingFile = false, importStage = null, errorMessage = error.message ?: "تعذر إضافة المجلد إلى الدفعة.") }
+                if (clearArchiveScreenWhenIdle) {
+                    pendingFolderBatch.clear()
+                    clearArchiveScreenWhenIdle = false
+                    clearArchiveScreenStateOnExit()
+                }
             }
         }
     }
@@ -2571,6 +2583,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         clearSelectedArchive()
+        pendingFolderBatch.clear()
         clearOwnerOnlySearch()
         clearAssociationSearch()
         pendingFolderImport = null
