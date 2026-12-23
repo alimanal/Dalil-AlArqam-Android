@@ -354,6 +354,7 @@ class SmsImportPipelineTests {
         assertEquals(16, d2.mapping?.timeColumn)
         assertEquals(6, d2.mapping?.directionColumn)
         assertNotEquals(9, d2.mapping?.directionColumn)
+        assertFalse(d2.requiresOwnerPhone)
 
         val d3 = SmsColumnDetector.detect(
             listOf(
@@ -416,6 +417,7 @@ class SmsImportPipelineTests {
         assertEquals(6, d7.mapping?.directionColumn)
         assertEquals(7, d7.mapping?.dateColumn)
         assertEquals(8, d7.mapping?.timeColumn)
+        assertFalse(d7.requiresOwnerPhone)
     }
 
 
