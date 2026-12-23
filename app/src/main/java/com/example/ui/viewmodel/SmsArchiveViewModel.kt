@@ -896,7 +896,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         }
         try {
             // Hash the exact staged bytes in the same streaming copy pass; no second full read.
-            val hash = digest.digest().joinToString("") { byte -> "%02x".format(byte) }
+            val hash = digest.digest().joinToString("") { byte ->
+                (byte.toInt() and 0xff).toString(16).padStart(2, '0')
+            }
             val fallbackDisplayName = SmsArchiveFilenameParser.fallbackDisplayName(name)
             val ownerSuggestion = if (ownerFolderSegments.isNullOrEmpty()) SmsArchiveFilenameParser.parse(name) else SmsArchiveFilenameParser.mergeFolderIdentity(name, OwnerFolderNameResolver.resolveIdentity(ownerFolderSegments, name))
             val archive = archiveId?.let { repository.getArchive(it) }
