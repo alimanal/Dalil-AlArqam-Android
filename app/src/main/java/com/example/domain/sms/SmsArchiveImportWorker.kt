@@ -103,8 +103,19 @@ class SmsArchiveImportWorker(
             var batch = ArrayList<SmsMessageEntity>(BATCH_SIZE)
             val importedAt = System.currentTimeMillis()
 
-            SmsStreamingReaderFactory.open(sourceFile, applicationContext.cacheDir).use { reader ->
-                val sheets = reader.sheets()
+            val reader = try {
+                SmsStreamingReaderFactory.open(sourceFile, applicationContext.cacheDir)
+            } catch (error: IllegalArgumentException) {
+                // Signature, extension and package validation belongs to this source boundary.
+                // Mapping/Room IllegalArgumentException elsewhere must never skip a valid file.
+                throw IOException(error.message ?: "بنية ملف SMS غير صالحة.", error)
+            }
+            reader.use { reader ->
+                val sheets = try {
+                    reader.sheets()
+                } catch (error: IllegalArgumentException) {
+                    throw IOException(error.message ?: "تعذر قراءة بنية أوراق ملف SMS.", error)
+                }
                 val selectedSheets = sheets.filter { it.name in mappings.keys }
                 require(selectedSheets.isNotEmpty()) { "لم يتم اختيار أي ورقة لها تعيين أعمدة." }
 
@@ -217,16 +228,6 @@ class SmsArchiveImportWorker(
             )
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (error: IllegalArgumentException) {
-            sourceFileId?.let { failedFileId ->
-                runCatching {
-                    dao.deleteMessagesForSourceFile(failedFileId)
-                    dao.updateFileStats(failedFileId, 0, 0, 0, 0, 0, "FAILED")
-                }.fold(onSuccess = {}, onFailure = {})
-            }
-            sourceFile.delete()
-            journal.delete(taskId)
-            return Result.failure(workDataOf(KEY_ERROR to (error.message ?: "تعذر قراءة تعيين أعمدة الرسائل."), KEY_SKIP_FILE to true))
         } catch (error: Exception) {
             if (SmsArchiveImportFailurePolicy.isPermanentReadFailure(error)) {
                 sourceFileId?.let { failedFileId ->

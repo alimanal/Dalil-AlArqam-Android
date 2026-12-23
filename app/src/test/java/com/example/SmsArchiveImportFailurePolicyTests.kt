@@ -15,6 +15,11 @@ class SmsArchiveImportFailurePolicyTests {
     }
 
     @Test
+    fun mappingValidationErrorsAreNotClassifiedAsCorruptSourceFiles() {
+        assertFalse(SmsArchiveImportFailurePolicy.isPermanentReadFailure(IllegalArgumentException("missing sheet mapping")))
+    }
+
+    @Test
     fun operationalDatabaseErrorsAreNotClassifiedAsSkippableSourceReadErrors() {
         assertFalse(SmsArchiveImportFailurePolicy.isPermanentReadFailure(IllegalStateException("database transaction failed")))
     }
