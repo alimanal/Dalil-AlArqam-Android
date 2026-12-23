@@ -504,7 +504,7 @@ fun SmsArchiveScreen(
                                 }
                                 if (state.folderBatchUseCommonPeriod) {
                                     ArchiveYearMonthSelector(
-                                        yearText = state.folderBatchCommonYear?.toString() ?: "2020",
+                                        yearText = state.folderBatchCommonYear?.toString().orEmpty(),
                                         onYearTextChange = { raw ->
                                             onUpdateFolderBatchRouting(true, raw.toIntOrNull(), state.folderBatchCommonMonth)
                                         },
@@ -1221,10 +1221,19 @@ private fun ArchiveYearMonthSelector(
 ) {
     var yearMenuExpanded by remember { mutableStateOf(false) }
     var monthMenuExpanded by remember { mutableStateOf(false) }
+    var localYearText by remember(tagPrefix) { mutableStateOf(yearText) }
+    LaunchedEffect(tagPrefix, yearText) {
+        if (yearText.toIntOrNull() != null && yearText != localYearText) {
+            localYearText = yearText
+        }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
-            value = yearText,
-            onValueChange = onYearTextChange,
+            value = localYearText,
+            onValueChange = { raw ->
+                localYearText = raw
+                onYearTextChange(raw)
+            },
             modifier = Modifier.fillMaxWidth().testTag("${tagPrefix}_year"),
             singleLine = true,
             label = { Text("السنة") },
@@ -1244,6 +1253,7 @@ private fun ArchiveYearMonthSelector(
                     DropdownMenuItem(
                         text = { Text(year.toString()) },
                         onClick = {
+                            localYearText = year.toString()
                             onYearTextChange(year.toString())
                             yearMenuExpanded = false
                         }
@@ -1290,9 +1300,6 @@ private fun FolderBatchCard(
     onOwnerLevelChange: (Int) -> Unit,
     onRemove: () -> Unit
 ) {
-    var yearText by remember(item.id, item.targetYear) {
-        mutableStateOf(item.targetYear?.toString().orEmpty())
-    }
     var month by remember(item.id, item.targetMonth) { mutableStateOf(item.targetMonth) }
     Card(
         modifier = Modifier.fillMaxWidth().testTag("sms_folder_batch_item_${index + 1}"),
@@ -1321,9 +1328,8 @@ private fun FolderBatchCard(
                 )
             } else {
                 ArchiveYearMonthSelector(
-                    yearText = yearText,
+                    yearText = item.targetYear?.toString().orEmpty(),
                     onYearTextChange = { raw ->
-                        yearText = raw
                         onPeriodChange(raw.toIntOrNull(), month)
                     },
                     month = month,
