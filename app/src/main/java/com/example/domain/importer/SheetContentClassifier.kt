@@ -144,15 +144,12 @@ object SheetContentClassifier {
             return SheetContentClassification(type, 100, listOf("اسم الملف أو الورقة يحدد مصدراً غير SMS صراحةً."))
         }
         val explicitName = names.firstOrNull(::hasExplicitSmsName)
-        if (explicitName != null) {
-            return SheetContentClassification(
-                SheetContentType.SMS,
-                100,
-                listOf("اسم الملف أو الورقة يتضمن تسمية SMS صريحة: $explicitName")
-            )
-        }
         if (rows.isEmpty()) {
-            return SheetContentClassification(SheetContentType.UNCERTAIN, 0, listOf("لا توجد صفوف للفحص."))
+            return if (explicitName != null) {
+                SheetContentClassification(SheetContentType.SMS, 100, listOf("اسم الملف أو الورقة يتضمن تسمية SMS صريحة: $explicitName"))
+            } else {
+                SheetContentClassification(SheetContentType.UNCERTAIN, 0, listOf("لا توجد صفوف للفحص."))
+            }
         }
 
         // Use the same detector as the preview/import pipeline. It searches the
@@ -189,6 +186,16 @@ object SheetContentClassifier {
                 SheetContentType.CONTACTS,
                 100,
                 listOf("ورقة دليل هاتف صريحة تحتوي الاسم وأعمدة الهاتف.")
+            )
+        }
+
+        // A strong SMS filename/sheet label is accepted after explicit contact/CDR
+        // signatures have had priority, so "Messages.xlsx" cannot turn a phonebook into SMS.
+        if (explicitName != null) {
+            return SheetContentClassification(
+                SheetContentType.SMS,
+                100,
+                listOf("اسم الملف أو الورقة يتضمن تسمية SMS صريحة: $explicitName")
             )
         }
 
