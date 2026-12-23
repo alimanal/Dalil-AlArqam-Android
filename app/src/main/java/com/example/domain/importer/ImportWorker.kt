@@ -27,6 +27,13 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Durable owner of staged import files. SQLite inputs are read directly in bounded batches;
  * spreadsheet imports retain their existing parser until their streaming parser refactor.
  */
+private data class ParsedSpreadsheetSource(
+    val sourceFile: File,
+    val sourceType: ImportSourceType,
+    val sheets: List<ParsedSheetTable>,
+    val logicalHash: String
+)
+
 class ImportWorker(
     appContext: Context,
     params: WorkerParameters
@@ -89,13 +96,6 @@ class ImportWorker(
                     }
                     val selectedSources = selectIncludedSources(manifestSources)
                     require(selectedSources.isNotEmpty()) { "لم يتم تحديد أي ملف للاستيراد." }
-                    val safeSources = selectedSources.map { source ->
-                        val sourceFile = File(source.filePath).canonicalFile
-                        require(sourceFile.parentFile == manifestRoot) { "مسار ملف داخل بيان الاستيراد خارج مجلد المهمة." }
-                        require(sourceFile.isFile) { "ملف مصدر مفقود: ${source.fileName}" }
-                        additionalCleanupFiles.add(sourceFile)
-                        source to sourceFile
-                    }
                     val mappingsProvided = !mappingsJson.isNullOrBlank()
                     val mappings = if (mappingsProvided) {
                         Json.decodeFromString<List<SerializableSheetMapping>>(requireNotNull(mappingsJson)).map {
@@ -107,91 +107,133 @@ class ImportWorker(
                     var totalInvalid = 0
                     var totalNameOnly = 0
                     var lastSourceId = 0L
-                    var importedFilesCount = 0
-                    safeSources.forEachIndexed { fileIndex, (source, sourceFile) ->
-                        currentCoroutineContext().ensureActive()
-                        val actualType = ImportSourceType.valueOf(source.sourceType)
-                        setProgress(workDataOf(
-                            KEY_PROGRESS_DONE to fileIndex, KEY_PROGRESS_TOTAL to safeSources.size,
-                            KEY_STAGE to "جاري استيراد: ${source.ownerName} — ${source.fileName}"
-                        ))
-                        val actualStagedHash = ImportEngine.sha256(sourceFile)
-                        require(stagedFileMatchesFingerprint(source.stagedFileHash, actualStagedHash)) {
-                            "تغير محتوى الملف المرحلي بعد المعاينة: ${source.fileName}. أعد اختيار المجلد."
-                        }
-                        val parsed = SpreadsheetImporter.parseFile(sourceFile, actualType)
-                        require(parsed.isNotEmpty()) { "الملف ${source.fileName} لا يحتوي على بيانات." }
-                        val actualLogicalHash = SpreadsheetImporter.computeContentHash(parsed)
-                        require(stagedFileMatchesFingerprint(source.contentHash, actualLogicalHash)) {
-                            "تغير محتوى جداول الملف بعد المعاينة: ${source.fileName}. أعد اختيار المجلد."
-                        }
-                        val sheets = parsed.map { sheet ->
-                            sheet.copy(name = "${source.order} • ${source.fileName} • ${sheet.name}")
-                        }
-                        // Missing mappings are a legacy-task compatibility case only.
-                        // Even legacy tasks must pass the classifier: SMS/call-log sheets
-                        // are never importable, while UNCERTAIN requires explicit user choice.
-                        val requestedMappings = resolveSourceMappings(
-                            sheets = sheets,
-                            mappings = mappings,
-                            mappingsProvided = mappingsProvided,
-                            sourcePrefix = "${source.order} • ${source.fileName} •"
-                        )
-                        val sourceMappings = filterSafeSheetMappings(
-                            sheets = sheets,
-                            mappings = requestedMappings,
-                            mappingsProvided = mappingsProvided,
-                            fileName = source.fileName
-                        )
-                        if (sourceMappings.isEmpty()) {
+
+                    val batchSummary = ResilientFileBatchProcessor.process(
+                        sources = selectedSources,
+                        fileName = { it.fileName },
+                        onStarted = { source, index, total ->
                             setProgress(workDataOf(
-                                KEY_PROGRESS_DONE to (fileIndex + 1),
-                                KEY_PROGRESS_TOTAL to safeSources.size,
-                                KEY_STAGE to "تم تخطي الملف المستبعد: ${source.ownerName} — ${source.fileName}"
+                                KEY_PROGRESS_DONE to index,
+                                KEY_PROGRESS_TOTAL to total,
+                                KEY_STAGE to "جاري فحص واستيراد: ${source.ownerName} — ${source.fileName}"
                             ))
-                            return@forEachIndexed
-                        }
-                        currentCoroutineContext().ensureActive()
-                        val logicalHash = actualLogicalHash
-                        val result = app.container.importEngine.commitParsedSpreadsheetSource(
-                            fileName = source.ownerName,
-                            fileUriHash = source.fileUriHash.ifBlank { ImportEngine.sha256(sourceFile) },
-                            contentHash = logicalHash,
-                            sourceType = actualType,
-                            sheets = sheets,
-                            mappings = sourceMappings,
-                            defaultRegion = defaultRegion,
-                            onProgress = { done, total ->
-                                setProgressAsync(workDataOf(
-                                    KEY_ROW_PROGRESS_DONE to done.toLong(), KEY_ROW_PROGRESS_TOTAL to total.toLong(),
-                                    KEY_STAGE to "جاري حفظ ${source.ownerName}: $done من $total"
-                                ))
+                        },
+                        parse = { source ->
+                            currentCoroutineContext().ensureActive()
+                            val sourceFile = File(source.filePath).canonicalFile
+                            require(sourceFile.parentFile == manifestRoot) {
+                                "مسار ملف داخل بيان الاستيراد خارج مجلد المهمة."
                             }
-                        )
-                        lastSourceId = result.sourceId
-                        importedFilesCount++
-                        totalInserted += result.insertedCount
-                        totalValid += result.validPhonesCount
-                        totalInvalid += result.invalidPhonesCount
-                        totalNameOnly += result.nameOnlyCount
-                        setProgress(workDataOf(
-                            KEY_PROGRESS_DONE to (fileIndex + 1), KEY_PROGRESS_TOTAL to safeSources.size,
-                            KEY_STAGE to "اكتمل ملف ${source.ownerName} — ${source.fileName}"
-                        ))
+                            require(sourceFile.isFile) { "ملف مصدر مفقود: ${source.fileName}" }
+                            additionalCleanupFiles.add(sourceFile)
+                            val actualType = ImportSourceType.valueOf(source.sourceType)
+                            val actualStagedHash = ImportEngine.sha256(sourceFile)
+                            require(stagedFileMatchesFingerprint(source.stagedFileHash, actualStagedHash)) {
+                                "تغير محتوى الملف المرحلي بعد المعاينة: ${source.fileName}. أعد اختيار المجلد."
+                            }
+                            val parsed = SpreadsheetImporter.parseFile(sourceFile, actualType)
+                            require(parsed.isNotEmpty()) { "الملف ${source.fileName} لا يحتوي على بيانات قابلة للقراءة." }
+                            val logicalHash = SpreadsheetImporter.computeContentHash(parsed)
+                            require(stagedFileMatchesFingerprint(source.contentHash, logicalHash)) {
+                                "تغير محتوى جداول الملف بعد المعاينة: ${source.fileName}. أعد اختيار المجلد."
+                            }
+                            ParsedSpreadsheetSource(
+                                sourceFile = sourceFile,
+                                sourceType = actualType,
+                                sheets = parsed,
+                                logicalHash = logicalHash
+                            )
+                        },
+                        consume = { source, parsedSource ->
+                            val sheets = parsedSource.sheets.map { sheet ->
+                                sheet.copy(name = "${source.order} • ${source.fileName} • ${sheet.name}")
+                            }
+                            // Missing mappings are a legacy-task compatibility case only.
+                            // Even legacy tasks must pass the classifier: SMS/call-log sheets
+                            // are never importable, while UNCERTAIN requires explicit user choice.
+                            val requestedMappings = resolveSourceMappings(
+                                sheets = sheets,
+                                mappings = mappings,
+                                mappingsProvided = mappingsProvided,
+                                sourcePrefix = "${source.order} • ${source.fileName} •"
+                            )
+                            val sourceMappings = filterSafeSheetMappings(
+                                sheets = sheets,
+                                mappings = requestedMappings,
+                                mappingsProvided = mappingsProvided,
+                                fileName = source.fileName
+                            )
+                            if (sourceMappings.isEmpty()) {
+                                false
+                            } else {
+                                currentCoroutineContext().ensureActive()
+                                val result = app.container.importEngine.commitParsedSpreadsheetSource(
+                                    fileName = source.ownerName,
+                                    fileUriHash = source.fileUriHash.ifBlank { ImportEngine.sha256(parsedSource.sourceFile) },
+                                    contentHash = parsedSource.logicalHash,
+                                    sourceType = parsedSource.sourceType,
+                                    sheets = sheets,
+                                    mappings = sourceMappings,
+                                    defaultRegion = defaultRegion,
+                                    onProgress = { done, total ->
+                                        setProgressAsync(workDataOf(
+                                            KEY_ROW_PROGRESS_DONE to done.toLong(),
+                                            KEY_ROW_PROGRESS_TOTAL to total.toLong(),
+                                            KEY_STAGE to "جاري حفظ ${source.ownerName}: $done من $total"
+                                        ))
+                                    }
+                                )
+                                lastSourceId = result.sourceId
+                                totalInserted += result.insertedCount
+                                totalValid += result.validPhonesCount
+                                totalInvalid += result.invalidPhonesCount
+                                totalNameOnly += result.nameOnlyCount
+                                true
+                            }
+                        },
+                        onSkipped = { source, error, index, total ->
+                            setProgress(workDataOf(
+                                KEY_PROGRESS_DONE to (index + 1),
+                                KEY_PROGRESS_TOTAL to total,
+                                KEY_STAGE to "تم تخطي الملف المعطوب ${source.fileName}: ${error.message ?: error.javaClass.simpleName}"
+                            ))
+                        }
+                    )
+                    val skippedIssues = batchSummary.skippedFiles.map { it.displayText }
+                    val displayedSkippedIssues = skippedIssues.take(12).map { it.take(120) }.toMutableList()
+                    if (skippedIssues.size > displayedSkippedIssues.size) {
+                        displayedSkippedIssues += "وتوجد ${skippedIssues.size - displayedSkippedIssues.size} ملفات أخرى متخطاة."
                     }
-                    if (importedFilesCount == 0) {
+                    // WorkManager Data is limited to 10 KB; keep UTF-8 output comfortably below it.
+                    val skippedPayload = displayedSkippedIssues.joinToString("\n")
+
+                    if (batchSummary.importedCount == 0) {
                         return Result.success(workDataOf(
                             KEY_RESULT_COUNT to 0,
                             KEY_RESULT_SOURCE_ID to 0L,
                             KEY_FILE_NAME to fileName,
-                            KEY_STAGE to "لم يتم الاستيراد لأن المستخدم استبعد جميع أوراق الملفات المحددة."
+                            KEY_IMPORTED_FILES_COUNT to 0,
+                            KEY_SKIPPED_FILES_COUNT to batchSummary.skippedFiles.size,
+                            KEY_SKIPPED_FILE_ISSUES to skippedPayload,
+                            KEY_STAGE to if (skippedIssues.isEmpty()) {
+                                "لم يتم الاستيراد لأن جميع أوراق الملفات المحددة مستبعدة."
+                            } else {
+                                "لم ينجح أي ملف قابل للاستيراد؛ تم تخطي ${skippedIssues.size} ملفاً معطوباً."
+                            }
                         ))
                     }
                     Result.success(workDataOf(
-                        KEY_RESULT_COUNT to totalInserted, KEY_RESULT_SOURCE_ID to lastSourceId,
-                        KEY_RESULT_VALID_COUNT to totalValid, KEY_RESULT_INVALID_COUNT to totalInvalid,
-                        KEY_RESULT_NAME_ONLY_COUNT to totalNameOnly, KEY_FILE_NAME to fileName
+                        KEY_RESULT_COUNT to totalInserted,
+                        KEY_RESULT_SOURCE_ID to lastSourceId,
+                        KEY_RESULT_VALID_COUNT to totalValid,
+                        KEY_RESULT_INVALID_COUNT to totalInvalid,
+                        KEY_RESULT_NAME_ONLY_COUNT to totalNameOnly,
+                        KEY_FILE_NAME to fileName,
+                        KEY_IMPORTED_FILES_COUNT to batchSummary.importedCount,
+                        KEY_SKIPPED_FILES_COUNT to batchSummary.skippedFiles.size,
+                        KEY_SKIPPED_FILE_ISSUES to skippedPayload
                     ))
+
                 }
             }
         } catch (error: ImportInsufficientStorageException) {
@@ -469,6 +511,9 @@ class ImportWorker(
         const val KEY_RESULT_VALID_COUNT = "result_valid_count"
         const val KEY_RESULT_INVALID_COUNT = "result_invalid_count"
         const val KEY_RESULT_NAME_ONLY_COUNT = "result_name_only_count"
+        const val KEY_IMPORTED_FILES_COUNT = "imported_files_count"
+        const val KEY_SKIPPED_FILES_COUNT = "skipped_files_count"
+        const val KEY_SKIPPED_FILE_ISSUES = "skipped_file_issues"
         const val KEY_ERROR = "error"
 
         fun encodeMappings(mappings: List<SheetColumnMapping>): String =

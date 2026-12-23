@@ -72,13 +72,31 @@ object OwnerFolderNameResolver {
     private val normalizedGeneric = genericNames.map(::normalizeToken).toSet()
     private val normalizedMonths = monthNames.map(::normalizeToken).toSet()
     private val phoneCandidate = Regex(
-        "(?<![\\p{L}\\p{N}])(?:\\+|00)?[0-9٠-٩۰-۹][0-9٠-٩۰-۹ .()]{5,}[0-9٠-٩۰-۹](?![\\p{L}\\p{N}])"
+        """(?<![\p{N}])(?:\+|00)?[0-9٠-٩۰-۹](?:[0-9٠-٩۰-۹\s().]*[0-9٠-٩۰-۹])?(?![\p{L}\p{N}])"""
+    )
+    private val copySuffix = Regex(
+        """(?:\s*[-_]*\s*\(\s*\d{1,3}\s*\)|\s*_\s*\d{1,3}|\s*--+)+\s*$"""
     )
 
+    private fun removeCopySuffix(value: String): String {
+        var cleaned = value.trim()
+        while (true) {
+            val next = copySuffix.replace(cleaned, "").trim()
+            if (next == cleaned) return cleaned
+            cleaned = next
+        }
+    }
+
     fun parseIdentity(folderName: String): OwnerFolderIdentity {
-        val source = folderName.substringAfterLast('/').substringAfterLast('\\').trim()
-            .replace(Regex("""\.(xlsx|xlsm|xls|csv|tsv)$""", RegexOption.IGNORE_CASE), "")
-        val matches = phoneCandidate.findAll(source).toList()
+        val source = removeCopySuffix(
+            folderName.substringAfterLast('/').substringAfterLast('\\')
+                .replace(Regex("""\.(xlsx|xlsm|xls|csv|tsv)$""", RegexOption.IGNORE_CASE), "")
+                .trim()
+        )
+        val matches = phoneCandidate.findAll(source).filter { match ->
+            val digitCount = match.value.count(Char::isDigit)
+            digitCount in 9..15 && PhoneNormalizer.normalize(match.value.trim(), "YE").isValid
+        }.toList()
         val rawPhones = matches.map { it.value.trim() }.distinct()
         val normalizedPhones = rawPhones.mapNotNull { raw ->
             PhoneNormalizer.normalize(raw, "YE").takeIf { it.isValid }?.normalizedPhone
@@ -296,7 +314,7 @@ object OwnerFolderNameResolver {
     }
 
     private fun cleanOwnerName(value: String): String =
-        value.replace(Regex("[_]+"), " ").replace(Regex("\\s+"), " ").trim()
+        removeCopySuffix(value).replace(Regex("[_]+"), " ").replace(Regex("""\s+"""), " ").trim()
             .ifBlank { "مصدر مستورد" }
 
     private fun normalizeToken(value: String): String =

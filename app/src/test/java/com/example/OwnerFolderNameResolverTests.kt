@@ -245,6 +245,16 @@ class OwnerFolderNameResolverTests {
     }
 
 
+    @Test fun extractsAttachedPhoneAndIgnoresRepeatedCopySuffixInFolderNames() {
+        val first = OwnerFolderNameResolver.parseIdentity("محمد احمد علي حمود967716150618- (3)")
+        assertEquals("محمد احمد علي حمود", first.ownerName)
+        assertEquals(listOf("+967716150618"), first.normalizedPhoneNumbers)
+
+        val second = OwnerFolderNameResolver.parseIdentity("سيف علي عيضه صبحان 967716333084---- (2)")
+        assertEquals("سيف علي عيضه صبحان", second.ownerName)
+        assertEquals(listOf("+967716333084"), second.normalizedPhoneNumbers)
+    }
+
     @Test fun explicitLevelOneUsesTheDirectChildForEveryNestedFile() {
         val first = OwnerFolderNameResolver.resolveAtLevel(
             listOf("تفريغات شهر 3", "أحمد صالح محمد", "جوال 1", "رسائل"),

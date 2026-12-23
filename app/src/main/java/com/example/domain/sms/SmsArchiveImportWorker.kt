@@ -19,6 +19,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.IOException
 
 /**
  * Durable, row-streaming XLSX archive importer. The WorkManager payload contains only a
@@ -48,12 +49,21 @@ class SmsArchiveImportWorker(
         val dao = app.container.databaseManager.getDatabase().smsArchiveDao()
 
         var sourceFileId = task.sourceFileId
+        var persistenceFailure: Throwable? = null
+        suspend fun <T> withPersistenceFailure(block: suspend () -> T): T {
+            return try {
+                block()
+            } catch (error: Exception) {
+                persistenceFailure = error
+                throw error
+            }
+        }
         try {
             setForeground(getForegroundInfo())
             // Recheck content identity at the durable worker boundary; the ViewModel precheck
             // is a UX optimization, not the final protection against duplicate source imports.
             if (sourceFileId == null &&
-                dao.findCompletedFileByHash(task.archiveId, task.contentHash) != null
+                withPersistenceFailure { dao.findCompletedFileByHash(task.archiveId, task.contentHash) } != null
             ) {
                 sourceFile.delete()
                 journal.delete(taskId)
@@ -66,7 +76,8 @@ class SmsArchiveImportWorker(
                     )
                 )
             }
-            val resolvedSourceFileId = sourceFileId ?: dao.insertArchiveFile(
+            val resolvedSourceFileId = sourceFileId ?: withPersistenceFailure {
+                dao.insertArchiveFile(
                 SmsArchiveFileEntity(
                     archiveId = task.archiveId,
                     fileName = task.fileName,
@@ -74,21 +85,24 @@ class SmsArchiveImportWorker(
                     importedAt = System.currentTimeMillis(),
                     status = "IMPORTING"
                 )
-            ).also {
+                )
+            }.also {
                 sourceFileId = it
                 journal.save(task.copy(sourceFileId = it))
             }
 
             if (task.sourceFileId != null) {
-                dao.updateFileStats(
+                withPersistenceFailure {
+                    dao.updateFileStats(
                     fileId = resolvedSourceFileId,
                     totalRows = 0,
-                    importedRows = dao.countMessagesForSourceFile(resolvedSourceFileId),
+                    importedRows = withPersistenceFailure { dao.countMessagesForSourceFile(resolvedSourceFileId) },
                     excludedRows = 0,
                     invalidRows = 0,
                     reviewRows = 0,
                     status = "IMPORTING"
-                )
+                    )
+                }
             }
 
             val mappings = Json.decodeFromString<List<SmsSheetImportMapping>>(task.mappingsJson)
@@ -102,74 +116,90 @@ class SmsArchiveImportWorker(
             var batch = ArrayList<SmsMessageEntity>(BATCH_SIZE)
             val importedAt = System.currentTimeMillis()
 
-            SmsStreamingReaderFactory.open(sourceFile, applicationContext.cacheDir).use { reader ->
-                val sheets = reader.sheets()
+            val openedReader = try {
+                SmsStreamingReaderFactory.open(sourceFile, applicationContext.cacheDir)
+            } catch (error: IllegalArgumentException) {
+                // Signature, extension and package validation belongs to this source boundary.
+                // Mapping/Room IllegalArgumentException elsewhere must never skip a valid file.
+                throw IOException(error.message ?: "بنية ملف SMS غير صالحة.", error)
+            }
+            openedReader.use { reader ->
+                val sheets = try {
+                    reader.sheets()
+                } catch (error: IllegalArgumentException) {
+                    throw IOException(error.message ?: "تعذر قراءة بنية أوراق ملف SMS.", error)
+                }
                 val selectedSheets = sheets.filter { it.name in mappings.keys }
                 require(selectedSheets.isNotEmpty()) { "لم يتم اختيار أي ورقة لها تعيين أعمدة." }
-
                 for (sheet in selectedSheets) {
                     val mapping = mappings.getValue(sheet.name)
-                    reader.forEachRow(sheet) { row ->
-                        if ((mapping.hasHeaderRow && row.rowNumber <= mapping.headerRowNumber) || SmsColumnDetector.isRepeatedHeaderRow(row.cells)) {
-                            true
-                        } else {
-                            totalRows++
-                            val result = SmsImportPipeline.mapRow(
-                                row = row,
-                                mapping = mapping.toDomain(),
-                                archiveId = task.archiveId,
-                                sourceFileId = resolvedSourceFileId,
-                                importedAt = importedAt,
-                                filterSettings = SmsImportFilter.Settings(
-                                    allowedSenders = task.allowedSenders.toSet(),
-                                    allowedPhrases = task.allowedPhrases.toSet(),
-                                    excludeKnownCarriers = task.excludeKnownCarriers,
-                                    excludeAdvertisements = task.excludeAdvertisements,
-                                    excludeMissedCallNotifications = task.excludeMissedCallNotifications
-                                )
-                            )
-                            when {
-                                result.excluded -> excludedRows++
-                                result.message != null -> {
-                                    if (result.needsReview) reviewRows++
-                                    batch.add(result.message)
-                                    if (batch.size >= BATCH_SIZE) {
-                                        dao.insertMessagesDeduplicated(batch)
-                                        batch = ArrayList(BATCH_SIZE)
-                                        setProgress(
-                                            workDataOf(
-                                                KEY_TOTAL_ROWS to totalRows,
-                                                KEY_EXCLUDED_ROWS to excludedRows,
-                                                KEY_INVALID_ROWS to invalidRows,
-                                                KEY_REVIEW_ROWS to reviewRows,
-                                                KEY_STAGE to "جاري حفظ رسائل Excel..."
-                                            )
-                                        )
-                                    }
-                                }
-                                else -> invalidRows++
-                            }
-                            if (totalRows == 1L || totalRows % PROGRESS_INTERVAL == 0L) {
-                                setProgress(
-                                    workDataOf(
-                                        KEY_TOTAL_ROWS to totalRows,
-                                        KEY_EXCLUDED_ROWS to excludedRows,
-                                        KEY_INVALID_ROWS to invalidRows,
-                                        KEY_REVIEW_ROWS to reviewRows,
-                                        KEY_STAGE to "قراءة ورقة ${sheet.name} — تمت معالجة $totalRows صفاً"
+                    try {
+                        reader.forEachRow(sheet) { row ->
+                            if ((mapping.hasHeaderRow && row.rowNumber <= mapping.headerRowNumber) || SmsColumnDetector.isRepeatedHeaderRow(row.cells)) {
+                                true
+                            } else {
+                                totalRows++
+                                val result = SmsImportPipeline.mapRow(
+                                    row = row,
+                                    mapping = mapping.toDomain(),
+                                    archiveId = task.archiveId,
+                                    sourceFileId = resolvedSourceFileId,
+                                    importedAt = importedAt,
+                                    filterSettings = SmsImportFilter.Settings(
+                                        allowedSenders = task.allowedSenders.toSet(),
+                                        allowedPhrases = task.allowedPhrases.toSet(),
+                                        excludeKnownCarriers = task.excludeKnownCarriers,
+                                        excludeAdvertisements = task.excludeAdvertisements,
+                                        excludeMissedCallNotifications = task.excludeMissedCallNotifications
                                     )
                                 )
+                                when {
+                                    result.excluded -> excludedRows++
+                                    result.message != null -> {
+                                        if (result.needsReview) reviewRows++
+                                        batch.add(result.message)
+                                        if (batch.size >= BATCH_SIZE) {
+                                            withPersistenceFailure { dao.insertMessagesDeduplicated(batch) }
+                                            batch = ArrayList(BATCH_SIZE)
+                                            setProgress(
+                                                workDataOf(
+                                                    KEY_TOTAL_ROWS to totalRows,
+                                                    KEY_EXCLUDED_ROWS to excludedRows,
+                                                    KEY_INVALID_ROWS to invalidRows,
+                                                    KEY_REVIEW_ROWS to reviewRows,
+                                                    KEY_STAGE to "جاري حفظ رسائل Excel..."
+                                                )
+                                            )
+                                        }
+                                    }
+                                    else -> invalidRows++
+                                }
+                                if (totalRows == 1L || totalRows % PROGRESS_INTERVAL == 0L) {
+                                    setProgress(
+                                        workDataOf(
+                                            KEY_TOTAL_ROWS to totalRows,
+                                            KEY_EXCLUDED_ROWS to excludedRows,
+                                            KEY_INVALID_ROWS to invalidRows,
+                                            KEY_REVIEW_ROWS to reviewRows,
+                                            KEY_STAGE to "قراءة ورقة ${sheet.name} — تمت معالجة $totalRows صفاً"
+                                        )
+                                    )
+                                }
+                                true
                             }
-                            true
                         }
+    
+                    } catch (error: IllegalArgumentException) {
+                        if (error === persistenceFailure) throw error
+                        throw IOException(error.message ?: "بنية صفوف ملف SMS غير صالحة.", error)
                     }
-
                     if (batch.isNotEmpty()) {
-                        dao.insertMessagesDeduplicated(batch)
+                        withPersistenceFailure { dao.insertMessagesDeduplicated(batch) }
                         batch = ArrayList(BATCH_SIZE)
                     }
-                    val savedCount = dao.countMessagesForSourceFile(resolvedSourceFileId)
-                    dao.updateFileStats(
+                    val savedCount = withPersistenceFailure { dao.countMessagesForSourceFile(resolvedSourceFileId) }
+                    withPersistenceFailure {
+                        dao.updateFileStats(
                         fileId = resolvedSourceFileId,
                         totalRows = totalRows,
                         importedRows = savedCount,
@@ -177,7 +207,8 @@ class SmsArchiveImportWorker(
                         invalidRows = invalidRows,
                         reviewRows = reviewRows,
                         status = "IMPORTING"
-                    )
+                        )
+                    }
                     setProgress(
                         workDataOf(
                             KEY_TOTAL_ROWS to totalRows,
@@ -191,8 +222,9 @@ class SmsArchiveImportWorker(
                 }
             }
 
-            val savedCount = dao.countMessagesForSourceFile(resolvedSourceFileId)
-            dao.updateFileStats(
+            val savedCount = withPersistenceFailure { dao.countMessagesForSourceFile(resolvedSourceFileId) }
+            withPersistenceFailure {
+                dao.updateFileStats(
                 fileId = resolvedSourceFileId,
                 totalRows = totalRows,
                 importedRows = savedCount,
@@ -200,8 +232,9 @@ class SmsArchiveImportWorker(
                 invalidRows = invalidRows,
                 reviewRows = reviewRows,
                 status = "COMPLETED"
-            )
-            dao.touchArchive(task.archiveId, System.currentTimeMillis())
+                )
+            }
+            withPersistenceFailure { dao.touchArchive(task.archiveId, System.currentTimeMillis()) }
             sourceFile.delete()
             journal.delete(taskId)
             return Result.success(
@@ -216,17 +249,18 @@ class SmsArchiveImportWorker(
             )
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (error: IllegalArgumentException) {
-            sourceFileId?.let { failedFileId ->
-                runCatching {
-                    dao.deleteMessagesForSourceFile(failedFileId)
-                    dao.updateFileStats(failedFileId, 0, 0, 0, 0, 0, "FAILED")
-                }.fold(onSuccess = {}, onFailure = {})
-            }
-            sourceFile.delete()
-            journal.delete(taskId)
-            return Result.failure(workDataOf(KEY_ERROR to (error.message ?: "تعذر قراءة تعيين أعمدة الرسائل.")))
         } catch (error: Exception) {
+            if (error !== persistenceFailure && SmsArchiveImportFailurePolicy.isPermanentReadFailure(error)) {
+                sourceFileId?.let { failedFileId ->
+                    runCatching {
+                        dao.deleteMessagesForSourceFile(failedFileId)
+                        dao.updateFileStats(failedFileId, 0, 0, 0, 0, 0, "FAILED")
+                    }.fold(onSuccess = {}, onFailure = {})
+                }
+                sourceFile.delete()
+                journal.delete(taskId)
+                return Result.failure(workDataOf(KEY_ERROR to (error.message ?: "ملف Excel تالف أو محمي ولا يمكن قراءته."), KEY_SKIP_FILE to true))
+            }
             if (runAttemptCount < MAX_RETRIES) {
                 sourceFileId?.let { retryFileId ->
                     runCatching {
@@ -278,9 +312,11 @@ class SmsArchiveImportWorker(
         }
     }
 
+
     companion object {
         const val KEY_TASK_ID = "sms_archive_task_id"
         const val KEY_ERROR = "sms_archive_error"
+        const val KEY_SKIP_FILE = "sms_skip_corrupt_file"
         const val KEY_STAGE = "sms_archive_stage"
         const val KEY_TOTAL_ROWS = "sms_archive_total_rows"
         const val KEY_IMPORTED_ROWS = "sms_archive_imported_rows"
