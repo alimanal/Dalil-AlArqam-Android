@@ -86,7 +86,7 @@ class SmsXlsxStreamingReader(
         val dataSampleLimit = maxRows.coerceAtLeast(1)
         if (previewMode) {
             previewSharedStringIndexes.clear()
-            previewSharedStrings.clear()
+            // Keep already resolved values across worksheets in the same preview session.
             // Shared-string-backed headers cannot be recognized until their requested values
             // are resolved. Preview is deliberately capped at the first 30 physical rows.
             val rawSample = ArrayList<SmsRawSpreadsheetRow>(dataSampleLimit)
@@ -125,7 +125,16 @@ class SmsXlsxStreamingReader(
     ): List<SmsRawSpreadsheetRow> {
         if (previewSharedStringIndexes.isEmpty()) return sample
         val entry = zip.getEntry("xl/sharedStrings.xml") ?: return sample
-        val requested = previewSharedStringIndexes.toSet()
+        val requested = previewSharedStringIndexes.filterNot(previewSharedStrings::containsKey).toSet()
+        if (requested.isEmpty()) {
+            return sample.map { row ->
+                row.copy(cells = row.cells.map { cell ->
+                    if (!cell.startsWith(PREVIEW_SHARED_STRING_PREFIX)) cell
+                    else cell.removePrefix(PREVIEW_SHARED_STRING_PREFIX).toLongOrNull()
+                        ?.let(previewSharedStrings::get).orEmpty()
+                })
+            }
+        }
         val parser = Xml.newPullParser()
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
         zip.getInputStream(entry).use { input ->
@@ -135,7 +144,7 @@ class SmsXlsxStreamingReader(
             var insideString = false
             var insideText = false
             val value = StringBuilder()
-            while (event != XmlPullParser.END_DOCUMENT && previewSharedStrings.size < requested.size) {
+            while (event != XmlPullParser.END_DOCUMENT && requested.any { it !in previewSharedStrings }) {
                 when (event) {
                     XmlPullParser.START_TAG -> when (parser.name) {
                         "si" -> {
