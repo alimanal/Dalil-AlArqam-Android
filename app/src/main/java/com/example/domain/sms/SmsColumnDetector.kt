@@ -224,7 +224,9 @@ object SmsColumnDetector {
             }
             .sortedByDescending { timeHeaderPriority(headers[it]) }
         val labRoleColumn = (0 until maxColumns).firstOrNull { column ->
-            val values = dataRows.mapNotNull { it.cells.getOrNull(column)?.trim()?.takeIf(String::isNotEmpty) }
+            val header = headers.getOrNull(column).orEmpty().trim()
+            if (header.isNotEmpty() && header != "-") return@firstOrNull false
+            val values = dataRows.take(20).mapNotNull { it.cells.getOrNull(column)?.trim()?.takeIf(String::isNotEmpty) }
             values.isNotEmpty() && values.count { labDirectionKind(it) != null }.toDouble() / values.size >= 0.5
         }
         val labTemplate = receivedCandidates.isNotEmpty() && sentCandidates.isNotEmpty() &&
@@ -386,6 +388,8 @@ object SmsColumnDetector {
             labStatus != null && labSent != null && labBody != null
         ) {
             val roleColumn = (0 until headers.size).firstOrNull { column ->
+                val roleHeader = headers[column].trim()
+                if (roleHeader.isNotEmpty() && roleHeader != "-") return@firstOrNull false
                 val values = dataRows.take(20).mapNotNull {
                     it.cells.getOrNull(column)?.trim()?.takeIf(String::isNotEmpty)
                 }
