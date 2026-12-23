@@ -53,7 +53,7 @@ import com.example.data.db.entity.SmsMessageEntity
         SmsArchiveFileEntity::class,
         SmsMessageEntity::class
     ],
-    version = 25,
+    version = 26,
     exportSchema = true
 )
 abstract class DaleelDatabase : RoomDatabase() {
@@ -504,6 +504,13 @@ abstract class DaleelDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_25_26 = object : Migration(25, 26) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE sms_messages ADD COLUMN senderNameRaw TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE sms_messages ADD COLUMN receiverNameRaw TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -528,7 +535,8 @@ abstract class DaleelDatabase : RoomDatabase() {
             MIGRATION_21_22,
             MIGRATION_22_23,
             MIGRATION_23_24,
-            MIGRATION_24_25
+            MIGRATION_24_25,
+            MIGRATION_25_26
         )
 
         private fun createSqliteImportStagingTables(db: SupportSQLiteDatabase) {
