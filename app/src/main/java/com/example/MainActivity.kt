@@ -943,9 +943,14 @@ fun DaleelRootApp(
                                     onPickExcelFolder = {
                                         if (isOwner) {
                                             val current = smsVm.state.value
-                                            val year = current.archiveBrowseYear.takeIf { current.archiveBrowseLevel > 0 }
-                                            val month = current.archiveBrowseMonth.takeIf { current.archiveBrowseLevel > 1 }
-                                            smsVm.beginFolderBatch(year, month)
+                                            if (!current.isFolderBatchPreparing &&
+                                                current.selectedArchiveId == null &&
+                                                current.selectedCollectionName.isNullOrBlank()
+                                            ) {
+                                                val year = current.archiveBrowseYear.takeIf { current.archiveBrowseLevel > 0 }
+                                                val month = current.archiveBrowseMonth.takeIf { current.archiveBrowseLevel > 1 }
+                                                smsVm.beginFolderBatch(year, month)
+                                            }
                                             smsFolderPicker.launch(null)
                                         }
                                     },
