@@ -21,23 +21,34 @@ data class SmsWorkbookSheet(
  */
 class SmsXlsxStreamingReader(
     private val file: File,
-    cacheDirectory: File
+    cacheDirectory: File,
+    private val previewMode: Boolean = false
 ) : SmsStreamingSpreadsheetReader {
 
     private val zip = ZipFile(file)
-    private val sharedStringsFile = File.createTempFile("sms-shared-strings-", ".db", cacheDirectory)
-    private val sharedStringsDb = SQLiteDatabase.openOrCreateDatabase(sharedStringsFile.absolutePath, null)
-    private val sharedStringLookup: SQLiteStatement
+    private var sharedStringsFile: File? = null
+    private var sharedStringsDb: SQLiteDatabase? = null
+    private var sharedStringLookup: SQLiteStatement? = null
+    private val previewSharedStringIndexes = LinkedHashSet<Long>()
+    private val previewSharedStrings = HashMap<Long, String>()
 
     init {
         require(file.isFile) { "ملف Excel غير موجود." }
-        sharedStringsDb.execSQL(
-            "CREATE TABLE shared_strings (stringIndex INTEGER PRIMARY KEY NOT NULL, value TEXT NOT NULL)"
-        )
-        sharedStringLookup = sharedStringsDb.compileStatement(
-            "SELECT value FROM shared_strings WHERE stringIndex = ?"
-        )
-        spoolSharedStrings()
+        // Preview only resolves shared-string indices referenced by the sampled rows.
+        // The full SQLite spool is reserved for the background import reader.
+        if (!previewMode) {
+            val databaseFile = File.createTempFile("sms-shared-strings-", ".db", cacheDirectory)
+            val database = SQLiteDatabase.openOrCreateDatabase(databaseFile.absolutePath, null)
+            database.execSQL(
+                "CREATE TABLE shared_strings (stringIndex INTEGER PRIMARY KEY NOT NULL, value TEXT NOT NULL)"
+            )
+            sharedStringsFile = databaseFile
+            sharedStringsDb = database
+            sharedStringLookup = database.compileStatement(
+                "SELECT value FROM shared_strings WHERE stringIndex = ?"
+            )
+            spoolSharedStrings()
+        }
     }
 
     override fun sheets(): List<SmsWorkbookSheet> {
@@ -73,6 +84,18 @@ class SmsXlsxStreamingReader(
 
     override suspend fun readSampleRows(sheet: SmsWorkbookSheet, maxRows: Int): List<SmsRawSpreadsheetRow> {
         val dataSampleLimit = maxRows.coerceAtLeast(1)
+        if (previewMode) {
+            previewSharedStringIndexes.clear()
+            // Keep already resolved values across worksheets in the same preview session.
+            // Shared-string-backed headers cannot be recognized until their requested values
+            // are resolved. Preview is deliberately capped at the first 30 physical rows.
+            val rawSample = ArrayList<SmsRawSpreadsheetRow>(dataSampleLimit)
+            forEachRow(sheet) { row ->
+                rawSample += row
+                rawSample.size < dataSampleLimit
+            }
+            return resolvePreviewSharedStrings(rawSample)
+        }
         val sample = ArrayList<SmsRawSpreadsheetRow>(MAX_HEADER_PREAMBLE_ROWS + dataSampleLimit)
         var detectedHeaderRow: Long? = null
         var rowsAfterHeader = 0
@@ -90,6 +113,71 @@ class SmsXlsxStreamingReader(
             }
         }
         return sample
+    }
+
+    /**
+     * Resolves only the shared-string indices referenced by the preview sample.
+     * It streams sharedStrings.xml in index order, retains requested values in memory,
+     * and stops as soon as every requested index has been found.
+     */
+    private fun resolvePreviewSharedStrings(
+        sample: List<SmsRawSpreadsheetRow>
+    ): List<SmsRawSpreadsheetRow> {
+        if (previewSharedStringIndexes.isEmpty()) return sample
+        val entry = zip.getEntry("xl/sharedStrings.xml") ?: return sample
+        val requested = previewSharedStringIndexes.filterNot(previewSharedStrings::containsKey).toSet()
+        if (requested.isEmpty()) {
+            return sample.map { row ->
+                row.copy(cells = row.cells.map { cell ->
+                    if (!cell.startsWith(PREVIEW_SHARED_STRING_PREFIX)) cell
+                    else cell.removePrefix(PREVIEW_SHARED_STRING_PREFIX).toLongOrNull()
+                        ?.let(previewSharedStrings::get).orEmpty()
+                })
+            }
+        }
+        val parser = Xml.newPullParser()
+        parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+        zip.getInputStream(entry).use { input ->
+            parser.setInput(input, "UTF-8")
+            var event = parser.eventType
+            var stringIndex = 0L
+            var insideString = false
+            var insideText = false
+            val value = StringBuilder()
+            while (event != XmlPullParser.END_DOCUMENT && requested.any { it !in previewSharedStrings }) {
+                when (event) {
+                    XmlPullParser.START_TAG -> when (parser.name) {
+                        "si" -> {
+                            insideString = true
+                            value.setLength(0)
+                        }
+                        "t" -> if (insideString) insideText = true
+                    }
+                    XmlPullParser.TEXT -> if (insideString && insideText) {
+                        value.append(parser.text.orEmpty())
+                    }
+                    XmlPullParser.END_TAG -> when (parser.name) {
+                        "t" -> insideText = false
+                        "si" -> if (insideString) {
+                            if (stringIndex in requested) previewSharedStrings[stringIndex] = value.toString()
+                            stringIndex++
+                            insideString = false
+                        }
+                    }
+                }
+                event = parser.next()
+            }
+        }
+        return sample.map { row ->
+            row.copy(cells = row.cells.map { cell ->
+                if (!cell.startsWith(PREVIEW_SHARED_STRING_PREFIX)) {
+                    cell
+                } else {
+                    cell.removePrefix(PREVIEW_SHARED_STRING_PREFIX).toLongOrNull()
+                        ?.let(previewSharedStrings::get).orEmpty()
+                }
+            })
+        }
     }
 
     /** Returns the number of non-empty worksheet rows delivered to the callback. */
@@ -170,6 +258,7 @@ class SmsXlsxStreamingReader(
     }
 
     private fun spoolSharedStrings() {
+        val database = sharedStringsDb ?: return
         val entry = zip.getEntry("xl/sharedStrings.xml") ?: return
         val parser = Xml.newPullParser()
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
@@ -181,7 +270,7 @@ class SmsXlsxStreamingReader(
             var stringIndex = 0L
             var pending = 0
             val value = StringBuilder()
-            sharedStringsDb.beginTransaction()
+            database.beginTransaction()
             try {
                 while (event != XmlPullParser.END_DOCUMENT) {
                     when (event) {
@@ -200,14 +289,14 @@ class SmsXlsxStreamingReader(
                                     put("stringIndex", stringIndex)
                                     put("value", value.toString())
                                 }
-                                sharedStringsDb.insertOrThrow("shared_strings", null, values)
+                                database.insertOrThrow("shared_strings", null, values)
                                 stringIndex++
                                 pending++
                                 inString = false
                                 if (pending >= 1000) {
-                                    sharedStringsDb.setTransactionSuccessful()
-                                    sharedStringsDb.endTransaction()
-                                    sharedStringsDb.beginTransaction()
+                                    database.setTransactionSuccessful()
+                                    database.endTransaction()
+                                    database.beginTransaction()
                                     pending = 0
                                 }
                             }
@@ -215,9 +304,9 @@ class SmsXlsxStreamingReader(
                     }
                     event = parser.next()
                 }
-                sharedStringsDb.setTransactionSuccessful()
+                database.setTransactionSuccessful()
             } finally {
-                sharedStringsDb.endTransaction()
+                database.endTransaction()
             }
         }
     }
@@ -226,11 +315,17 @@ class SmsXlsxStreamingReader(
         val value = raw.trim()
         return when (type) {
             "s" -> value.toLongOrNull()?.let { index ->
-                runCatching {
-                    sharedStringLookup.clearBindings()
-                    sharedStringLookup.bindLong(1, index)
-                    sharedStringLookup.simpleQueryForString()
-                }.getOrDefault("")
+                if (previewMode) {
+                    previewSharedStringIndexes += index
+                    "$PREVIEW_SHARED_STRING_PREFIX$index"
+                } else {
+                    runCatching {
+                        val lookup = sharedStringLookup ?: return@runCatching ""
+                        lookup.clearBindings()
+                        lookup.bindLong(1, index)
+                        lookup.simpleQueryForString()
+                    }.getOrDefault("")
+                }
             }.orEmpty()
             "inlineStr", "str", "e" -> raw
             "b" -> if (value == "1") "true" else "false"
@@ -298,14 +393,17 @@ class SmsXlsxStreamingReader(
         if (isEmpty()) null else lastKey()
 
     override fun close() {
-        runCatching { sharedStringLookup.close() }.fold(onSuccess = {}, onFailure = {})
-        runCatching { sharedStringsDb.close() }.fold(onSuccess = {}, onFailure = {})
+        runCatching { sharedStringLookup?.close() }.fold(onSuccess = {}, onFailure = {})
+        runCatching { sharedStringsDb?.close() }.fold(onSuccess = {}, onFailure = {})
         runCatching { zip.close() }.fold(onSuccess = {}, onFailure = {})
-        runCatching { sharedStringsFile.delete() }.fold(onSuccess = {}, onFailure = {})
-        runCatching { File(sharedStringsFile.absolutePath + "-journal").delete() }.fold(onSuccess = {}, onFailure = {})
+        sharedStringsFile?.let { databaseFile ->
+            runCatching { databaseFile.delete() }.fold(onSuccess = {}, onFailure = {})
+            runCatching { File(databaseFile.absolutePath + "-journal").delete() }.fold(onSuccess = {}, onFailure = {})
+        }
     }
 
     companion object {
         private const val MAX_HEADER_PREAMBLE_ROWS = 200
+        private const val PREVIEW_SHARED_STRING_PREFIX = "\\u0001SMS_SHARED:"
     }
 }

@@ -24,13 +24,15 @@ data class SmsColumnMapping(
     val sentTimestampColumn: Int? = null,
     val ownerPhoneRequired: Boolean = false,
     val messageIdColumn: Int? = null,
-    val serviceCenterColumn: Int? = null
+    val serviceCenterColumn: Int? = null,
+    val senderNameColumn: Int? = null,
+    val receiverNameColumn: Int? = null
 ) {
     init {
         val direct = senderColumn != null && receiverColumn != null
         val handsetDump = peerPhoneColumn != null && directionColumn != null
         require(direct || handsetDump) { "حدد طرفي الرسالة أو رقم الطرف الآخر والاتجاه ورقم صاحب الهاتف." }
-        require(listOfNotNull(senderColumn, receiverColumn, bodyColumn, dateColumn, timeColumn, peerPhoneColumn, directionColumn, peerNameColumn, receivedTimestampColumn, sentTimestampColumn, messageIdColumn, serviceCenterColumn).all { it >= 0 })
+        require(listOfNotNull(senderColumn, receiverColumn, senderNameColumn, receiverNameColumn, bodyColumn, dateColumn, timeColumn, peerPhoneColumn, directionColumn, peerNameColumn, receivedTimestampColumn, sentTimestampColumn, messageIdColumn, serviceCenterColumn).all { it >= 0 })
     }
 }
 
@@ -77,6 +79,8 @@ object SmsImportPipeline {
         val ownerHasVerifiedPhone = ownerPhone.isValid
         val ownerEndpoint = if (ownerHasVerifiedPhone) ownerRaw else ownerLabel
         var inferredPeerName = ""
+        var senderNameRaw = ""
+        var receiverNameRaw = ""
         fun endpointMatchesOwner(raw: String): Boolean {
             if (!ownerHasVerifiedPhone) return false
             val peer = extractOnePhone(raw) ?: return false
@@ -91,8 +95,8 @@ object SmsImportPipeline {
             val normalized = ArabicNormalizer.normalize(raw).lowercase(Locale.ROOT)
                 .replace(Regex("[\\s_\\-]+"), "")
             return when (normalized) {
-                "inbox", "incoming", "received", "receive", "in", "وارد", "واردة", "وارده", "استلام" -> "IN"
-                "sent", "outbox", "outgoing", "send", "out", "صادر", "صادرة", "صادره", "ارسال" -> "OUT"
+                "inbox", "incoming", "received", "receive", "reciever", "receiver", "in", "وارد", "واردة", "وارده", "استلام" -> "IN"
+                "sent", "outbox", "outgoing", "send", "sender", "out", "صادر", "صادرة", "صادره", "ارسال" -> "OUT"
                 else -> null
             }
         }
@@ -104,7 +108,7 @@ object SmsImportPipeline {
         var peerIsSenderForUnknownOwner: Boolean? = null
         if (mapping.peerPhoneColumn != null && mapping.directionColumn != null) {
             val peerCell = cell(mapping.peerPhoneColumn)
-            inferredPeerName = extractEmbeddedName(peerCell)
+            inferredPeerName = mapping.peerNameColumn?.let(::cell).orEmpty().ifBlank { extractEmbeddedName(peerCell) }
             val peerRaw = extractOnePhone(peerCell)
                 ?: return SmsRowImportResult(null, false, false, "INVALID_PEER_PHONE", "رقم جهة الاتصال في عمود Phone غير صالح.")
             when (directionKind(cell(mapping.directionColumn))) {
@@ -113,18 +117,22 @@ object SmsImportPipeline {
                     receiver = ownerEndpoint
                     unknownOwnerIsReceiver = !ownerHasVerifiedPhone
                     peerIsSenderForUnknownOwner = true
+                    senderNameRaw = inferredPeerName
                 }
                 "OUT" -> {
                     sender = ownerEndpoint
                     receiver = peerRaw
                     unknownOwnerIsSender = !ownerHasVerifiedPhone
                     peerIsSenderForUnknownOwner = false
+                    receiverNameRaw = inferredPeerName
                 }
                 else -> return SmsRowImportResult(null, false, false, "UNKNOWN_MESSAGE_DIRECTION", "قيمة اتجاه الرسالة غير معروفة؛ لم يتم تخمين اتجاهها.")
             }
         } else {
             val senderCell = mapping.senderColumn?.let(::cell).orEmpty()
             val receiverCell = mapping.receiverColumn?.let(::cell).orEmpty()
+            senderNameRaw = mapping.senderNameColumn?.let(::cell).orEmpty().ifBlank { extractEmbeddedName(senderCell) }
+            receiverNameRaw = mapping.receiverNameColumn?.let(::cell).orEmpty().ifBlank { extractEmbeddedName(receiverCell) }
             val senderIsOwner = isOwnerMarker(senderCell) || endpointMatchesOwner(senderCell)
             val receiverIsOwner = isOwnerMarker(receiverCell) || endpointMatchesOwner(receiverCell)
             inferredPeerName = when {
@@ -141,11 +149,23 @@ object SmsImportPipeline {
                 val senderMissing = senderCell.isBlank() || isOwnerMarker(senderCell)
                 val receiverMissing = receiverCell.isBlank() || isOwnerMarker(receiverCell)
                 when {
-                    senderMissing && !receiverMissing -> resolvedSender = ownerRaw
-                    receiverMissing && !senderMissing -> resolvedReceiver = ownerRaw
+                    senderMissing && !receiverMissing -> {
+                        resolvedSender = ownerRaw
+                        senderNameRaw = mapping.senderNameColumn?.let(::cell).orEmpty().ifBlank { mapping.ownerName.orEmpty().trim() }
+                    }
+                    receiverMissing && !senderMissing -> {
+                        resolvedReceiver = ownerRaw
+                        receiverNameRaw = mapping.receiverNameColumn?.let(::cell).orEmpty().ifBlank { mapping.ownerName.orEmpty().trim() }
+                    }
                     else -> {
-                        if (resolvedReceiver.isBlank() && direction == "IN") resolvedReceiver = ownerRaw
-                        if (resolvedSender.isBlank() && direction == "OUT") resolvedSender = ownerRaw
+                        if (resolvedReceiver.isBlank() && direction == "IN") {
+                            resolvedReceiver = ownerRaw
+                            receiverNameRaw = mapping.receiverNameColumn?.let(::cell).orEmpty().ifBlank { mapping.ownerName.orEmpty().trim() }
+                        }
+                        if (resolvedSender.isBlank() && direction == "OUT") {
+                            resolvedSender = ownerRaw
+                            senderNameRaw = mapping.senderNameColumn?.let(::cell).orEmpty().ifBlank { mapping.ownerName.orEmpty().trim() }
+                        }
                     }
                 }
             } else {
@@ -157,27 +177,43 @@ object SmsImportPipeline {
                     // the export has no separate direction column.
                     isOwnerMarker(senderCell) && !receiverMissing -> {
                         resolvedSender = ownerLabel
+                        senderNameRaw = mapping.senderNameColumn?.let(::cell).orEmpty().ifBlank { mapping.ownerName.orEmpty().trim() }
                         unknownOwnerIsSender = true
                         peerIsSenderForUnknownOwner = false
                     }
                     isOwnerMarker(receiverCell) && !senderMissing -> {
                         resolvedReceiver = ownerLabel
+                        receiverNameRaw = mapping.receiverNameColumn?.let(::cell).orEmpty().ifBlank { mapping.ownerName.orEmpty().trim() }
                         unknownOwnerIsReceiver = true
                         peerIsSenderForUnknownOwner = true
                     }
                     senderMissing && !receiverMissing && direction == "OUT" -> {
                         resolvedSender = ownerLabel
+                        senderNameRaw = mapping.senderNameColumn?.let(::cell).orEmpty().ifBlank { mapping.ownerName.orEmpty().trim() }
                         unknownOwnerIsSender = true
                         peerIsSenderForUnknownOwner = false
                     }
                     receiverMissing && !senderMissing && direction == "IN" -> {
                         resolvedReceiver = ownerLabel
+                        receiverNameRaw = mapping.receiverNameColumn?.let(::cell).orEmpty().ifBlank { mapping.ownerName.orEmpty().trim() }
                         unknownOwnerIsReceiver = true
                         peerIsSenderForUnknownOwner = true
                     }
                     else -> Unit
                 }
             }
+            val mappedPeerName = when {
+                senderIsOwner && !receiverIsOwner ->
+                    receiverNameRaw.ifBlank { extractEmbeddedName(receiverCell) }
+                receiverIsOwner && !senderIsOwner ->
+                    senderNameRaw.ifBlank { extractEmbeddedName(senderCell) }
+                direction == "IN" ->
+                    senderNameRaw
+                direction == "OUT" ->
+                    receiverNameRaw
+                else -> ""
+            }
+            if (mappedPeerName.isNotBlank()) inferredPeerName = mappedPeerName
             sender = resolvedSender
             receiver = resolvedReceiver
         }
@@ -261,6 +297,8 @@ object SmsImportPipeline {
                 rowNumber = row.rowNumber,
                 senderRaw = sender,
                 receiverRaw = receiver,
+                senderNameRaw = senderNameRaw,
+                receiverNameRaw = receiverNameRaw,
                 senderNormalized = senderPhone.normalizedPhone.takeIf { senderPhone.isValid }.orEmpty(),
                 receiverNormalized = receiverPhone.normalizedPhone.takeIf { receiverPhone.isValid }.orEmpty(),
                 body = body,

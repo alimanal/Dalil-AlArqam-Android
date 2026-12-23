@@ -54,6 +54,10 @@ class SmsArchiveFilenameParserTests {
             SmsArchiveFilenameParser.fallbackDisplayName("SMS_٢٤-نوفمبر-٢٠٢١-١٢_٣٤.xlsx")
         )
         assertEquals("تفريغ رسائل SMS", SmsArchiveFilenameParser.fallbackDisplayName(".xlsx"))
+        assertEquals("Messages", SmsArchiveFilenameParser.fallbackDisplayName("Messages.xlsx"))
+        val generic = SmsArchiveFilenameParser.parse("Messages.xlsx")
+        assertNull(generic.ownerName)
+        assertNull(generic.ownerPhone)
     }
 
     @Test

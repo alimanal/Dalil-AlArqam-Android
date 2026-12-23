@@ -219,7 +219,7 @@ data class BackupSmsArchiveDto(val id: Long, val name: String, val folderUri: St
 @Serializable
 data class BackupSmsArchiveFileDto(val id: Long, val archiveId: Long, val fileName: String, val contentHash: String, val importedAt: Long, val totalRows: Long, val importedRows: Long, val excludedRows: Long, val invalidRows: Long, val reviewRows: Long, val status: String)
 @Serializable
-data class BackupSmsMessageDto(val id: Long, val archiveId: Long, val sourceFileId: Long, val sheetName: String, val rowNumber: Long, val senderRaw: String, val receiverRaw: String, val senderNormalized: String, val receiverNormalized: String, val body: String, val timestampMs: Long, val importDecision: String, val decisionReason: String, val importedAt: Long, val peerNameRaw: String, val messageIdRaw: String = "", val serviceCenterRaw: String = "")
+data class BackupSmsMessageDto(val id: Long, val archiveId: Long, val sourceFileId: Long, val sheetName: String, val rowNumber: Long, val senderRaw: String, val receiverRaw: String, val senderNormalized: String, val receiverNormalized: String, val body: String, val timestampMs: Long, val importDecision: String, val decisionReason: String, val importedAt: Long, val peerNameRaw: String, val messageIdRaw: String = "", val serviceCenterRaw: String = "", val senderNameRaw: String = "", val receiverNameRaw: String = "")
 
 @Serializable
 data class BackupPayload(
@@ -2255,7 +2255,8 @@ class BackupEngine(
     private fun SmsMessageEntity.toBackupDto() = BackupSmsMessageDto(
         id, archiveId, sourceFileId, sheetName, rowNumber, senderRaw, receiverRaw,
         senderNormalized, receiverNormalized, body, timestampMs, importDecision,
-        decisionReason, importedAt, peerNameRaw, messageIdRaw, serviceCenterRaw
+        decisionReason, importedAt, peerNameRaw, messageIdRaw, serviceCenterRaw,
+        senderNameRaw, receiverNameRaw
     )
     private fun BackupSmsArchiveDto.toEntity() = SmsArchiveEntity(
         id = id, name = name, folderUri = folderUri, ownerName = ownerName, ownerPhone = ownerPhone,
@@ -2269,7 +2270,8 @@ class BackupEngine(
     private fun BackupSmsMessageDto.toEntity() = SmsMessageEntity(
         id, archiveId, sourceFileId, sheetName, rowNumber, senderRaw, receiverRaw,
         senderNormalized, receiverNormalized, body, timestampMs, importDecision,
-        decisionReason, importedAt, peerNameRaw, messageIdRaw, serviceCenterRaw
+        decisionReason, importedAt, peerNameRaw, messageIdRaw, serviceCenterRaw,
+        senderNameRaw, receiverNameRaw
     )
 
     private fun InternalDirectoryPhoneEntity.toBackupDto() = BackupCompactPhoneDto(

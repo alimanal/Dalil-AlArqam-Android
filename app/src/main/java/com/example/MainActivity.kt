@@ -853,6 +853,9 @@ fun DaleelRootApp(
                                     onUpdateFolderSource = { order, owner, included ->
                                         importVm.updateFolderSource(order, owner, included)
                                     },
+                                    onFolderOwnerLevelChange = { importVm.setFolderOwnerLevel(it) },
+                                    onSelectFolderOwnerGroup = { importVm.selectFolderOwnerGroup(it) },
+                                    onUpdateFolderOwnerGroup = { key, name -> importVm.updateFolderOwnerGroup(key, name) },
                                     onContinueFolderScan = { importVm.continueFolderTreeScan() },
                                     onGeneratePreview = { importVm.generateSpreadsheetPreview() },
                                     onCommitImportWithPin = {
@@ -927,6 +930,9 @@ fun DaleelRootApp(
                                     onDismissOwnerArchiveChoice = { smsVm.dismissPendingFolderArchiveChoice() },
                                     onImportPendingFolderAsNewCollection = { smsVm.importPendingFolderAsNewCollection(it) },
                                     onAttachPendingFolderToExistingCollection = { name, id -> smsVm.attachPendingFolderToExistingCollection(name, id) },
+                                    onPendingFolderOwnerLevelChange = { smsVm.setPendingFolderOwnerLevel(it) },
+                                    onSelectPendingFolderOwnerGroup = { smsVm.selectPendingFolderOwnerGroup(it) },
+                                    onUpdatePendingFolderOwnerGroup = { key, name -> smsVm.updatePendingFolderOwnerGroup(key, name) },
                                     onDismissPendingCollectionFolderChoice = { smsVm.dismissPendingCollectionFolderChoice() },
                                     onMoveArchiveToCollection = { id, name, collectionId -> smsVm.moveArchiveToCollection(id, name, collectionId) },
                                     onDetachArchiveFromCollection = { smsVm.detachArchiveFromCollection(it) },

@@ -5,6 +5,8 @@ import androidx.compose.ui.text.input.ImeAction
 import com.example.ui.components.rememberKeyboardDismissActions
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -89,6 +91,9 @@ fun SmsArchiveScreen(
     onDismissOwnerArchiveChoice: () -> Unit = {},
     onImportPendingFolderAsNewCollection: (String) -> Unit = { _ -> },
     onAttachPendingFolderToExistingCollection: (String, String) -> Unit = { _, _ -> },
+    onPendingFolderOwnerLevelChange: (Int) -> Unit = {},
+    onSelectPendingFolderOwnerGroup: (String) -> Unit = {},
+    onUpdatePendingFolderOwnerGroup: (String, String) -> Unit = { _, _ -> },
     onDismissPendingCollectionFolderChoice: () -> Unit = {},
     onMoveArchiveToCollection: (Long, String, String) -> Unit = { _, _, _ -> },
     onDetachArchiveFromCollection: (Long) -> Unit = {},
@@ -100,6 +105,12 @@ fun SmsArchiveScreen(
     var renameArchiveName by remember { mutableStateOf("") }
     var manageArchiveId by remember { mutableStateOf<Long?>(null) }
     var manageNewCollectionName by remember { mutableStateOf("") }
+    LaunchedEffect(state.pendingCollectionFolderName, state.pendingFolderTargetCollectionName) {
+        if (state.pendingCollectionFolderName != null) {
+            manageNewCollectionName = state.pendingFolderTargetCollectionName
+                ?: state.pendingCollectionFolderName.orEmpty()
+        }
+    }
     var showMessageDateRangePicker by remember { mutableStateOf(false) }
     var showArchiveDateRangePicker by remember { mutableStateOf(false) }
     var archiveStartDateMillis by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -650,38 +661,106 @@ fun SmsArchiveScreen(
         }
     }
 
+
     if (state.pendingCollectionFolderName != null) {
         val existingCollections = state.archives.filter { !it.collectionName.isNullOrBlank() }
             .groupBy { it.collectionId?.takeIf(String::isNotBlank) ?: ("legacy:" + it.collectionName!!.trim()) }
             .map { (id, archives) -> id to archives.first().collectionName.orEmpty().trim() }
             .distinctBy { it.first }
+        val selectedOwnerGroup = state.pendingFolderOwnerGroups.firstOrNull {
+            it.key == state.selectedPendingFolderOwnerKey
+        }
+        val needsCollection = !state.pendingFolderIsPersonalArchive || state.pendingFolderOwnerLevel > 0
         AlertDialog(
             onDismissRequest = onDismissPendingCollectionFolderChoice,
-            title = { Text("اختيار مسار مجلد التفريغات") },
+            title = { Text("تحديد أسماء أصحاب التفريغات") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("المجلد المحدد: «" + state.pendingCollectionFolderName.orEmpty() + "»")
-                    Text("يمكنك اعتماد اسمه كمسار جديد، أو ضمه إلى مسار جماعي موجود.")
-                    OutlinedTextField(
-                        value = manageNewCollectionName.ifBlank { state.pendingCollectionFolderName.orEmpty() },
-                        onValueChange = { manageNewCollectionName = it },
-                        singleLine = true, label = { Text("اسم المسار") }, modifier = Modifier.fillMaxWidth()
+                Column(
+                    modifier = Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("المجلد المحدد: «" + (state.pendingFolderDisplayName ?: state.pendingCollectionFolderName).orEmpty() + "»")
+                    Text(
+                        "اختر من أين يؤخذ اسم صاحب الأرشيف. كل ملف داخل المجلد المحدد وتفرعاته يرث الاسم المختار."
                     )
-                    if (existingCollections.isNotEmpty()) {
-                        Text("إلحاق بمسار موجود", style = MaterialTheme.typography.titleSmall)
-                        existingCollections.forEach { (id, name) ->
-                            TextButton(onClick = {
-                                onAttachPendingFolderToExistingCollection(name, id)
-                            }, modifier = Modifier.fillMaxWidth()) { Text(name) }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf(
+                            0 to "تلقائي ذكي",
+                            1 to "المجلدات المباشرة (1)",
+                            2 to "المستوى الثاني (2)"
+                        ).forEach { (level, label) ->
+                            FilterChip(
+                                selected = state.pendingFolderOwnerLevel == level,
+                                onClick = { onPendingFolderOwnerLevelChange(level) },
+                                label = { Text(label) },
+                                modifier = Modifier.testTag("sms_folder_owner_level_$level")
+                            )
                         }
+                    }
+                    Text("الأسماء التي ستُعتمد — اضغط اسماً لتعديله:")
+                    val ownerNameCounts = state.pendingFolderOwnerGroups.groupingBy { it.ownerName.trim() }.eachCount()
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        state.pendingFolderOwnerGroups.forEach { group ->
+                            val duplicateName = (ownerNameCounts[group.ownerName.trim()] ?: 0) > 1
+                            val label = if (duplicateName) {
+                                "${group.ownerName} • ${group.contextLabel} • ${group.fileCount}"
+                            } else "${group.ownerName} • ${group.fileCount}"
+                            FilterChip(
+                                selected = state.selectedPendingFolderOwnerKey == group.key,
+                                onClick = { onSelectPendingFolderOwnerGroup(group.key) },
+                                label = { Text(label) },
+                                modifier = Modifier.testTag("sms_folder_owner_group_${group.key.hashCode()}")
+                            )
+                        }
+                    }
+                    selectedOwnerGroup?.let { group ->
+                        OutlinedTextField(
+                            value = group.ownerName,
+                            onValueChange = { onUpdatePendingFolderOwnerGroup(group.key, it) },
+                            singleLine = true,
+                            label = { Text("اسم أرشيف صاحب التفريغ") },
+                            supportingText = {
+                                Text("سيُستخدم الاسم «${group.ownerName}» لكل ${group.fileCount} ملفاً ضمن «${group.folderName}» وتفرعاته.")
+                            },
+                            modifier = Modifier.fillMaxWidth().testTag("sms_folder_owner_group_name")
+                        )
+                    }
+                    if (needsCollection) {
+                        Text("يمكنك اعتماد اسم المجلد كمسار جديد، أو ضمه إلى مسار جماعي موجود.")
+                        OutlinedTextField(
+                            value = manageNewCollectionName.ifBlank {
+                                state.pendingFolderTargetCollectionName ?: state.pendingCollectionFolderName.orEmpty()
+                            },
+                            onValueChange = { manageNewCollectionName = it },
+                            singleLine = true,
+                            label = { Text("اسم المسار الجماعي") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (existingCollections.isNotEmpty()) {
+                            Text("إلحاق بمسار موجود", style = MaterialTheme.typography.titleSmall)
+                            existingCollections.forEach { (id, name) ->
+                                TextButton(onClick = {
+                                    onAttachPendingFolderToExistingCollection(name, id)
+                                }, modifier = Modifier.fillMaxWidth()) { Text(name) }
+                            }
+                        }
+                    } else {
+                        Text("سيُنشأ أو يُستخدم أرشيف مستقل بالاسم المعروض أعلاه. رقم الهاتف يبقى اختيارياً.")
                     }
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    // Name-based manual collection IDs are stable across sessions.
-                    onImportPendingFolderAsNewCollection(manageNewCollectionName.ifBlank { state.pendingCollectionFolderName.orEmpty() })
-                }) { Text("اعتماد المسار المحدد") }
+                    onImportPendingFolderAsNewCollection(
+                        manageNewCollectionName.ifBlank {
+                            state.pendingFolderTargetCollectionName ?: state.pendingCollectionFolderName.orEmpty()
+                        }
+                    )
+                }) {
+                    Text(if (needsCollection) "اعتماد المسار والأسماء" else "اعتماد الاسم والمتابعة")
+                }
             },
             dismissButton = { TextButton(onClick = onDismissPendingCollectionFolderChoice) { Text("إلغاء") } }
         )
@@ -1084,8 +1163,10 @@ private fun ImportPreviewCard(
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        ColumnIndexField("المرسل", sheet.senderColumn, sheet.headers.size, true) { onUpdateColumn(sheet.sheetName, SmsColumnRole.SENDER, it) }
-                        ColumnIndexField("المستقبل", sheet.receiverColumn, sheet.headers.size, true) { onUpdateColumn(sheet.sheetName, SmsColumnRole.RECEIVER, it) }
+                        ColumnIndexField("رقم المرسل", sheet.senderColumn, sheet.headers.size, true) { onUpdateColumn(sheet.sheetName, SmsColumnRole.SENDER, it) }
+                        ColumnIndexField("اسم المرسل", sheet.senderNameColumn, sheet.headers.size, true) { onUpdateColumn(sheet.sheetName, SmsColumnRole.SENDER_NAME, it) }
+                        ColumnIndexField("رقم المستقبل", sheet.receiverColumn, sheet.headers.size, true) { onUpdateColumn(sheet.sheetName, SmsColumnRole.RECEIVER, it) }
+                        ColumnIndexField("اسم المستقبل", sheet.receiverNameColumn, sheet.headers.size, true) { onUpdateColumn(sheet.sheetName, SmsColumnRole.RECEIVER_NAME, it) }
                         ColumnIndexField("رقم الطرف", sheet.peerPhoneColumn, sheet.headers.size, true) { onUpdateColumn(sheet.sheetName, SmsColumnRole.PEER_PHONE, it) }
                     }
                     FlowRow(

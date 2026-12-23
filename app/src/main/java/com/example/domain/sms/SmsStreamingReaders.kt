@@ -40,7 +40,11 @@ object SmsStreamingReaderFactory {
         return buffer.copyOf(total)
     }
 
-    fun open(file: File, cacheDirectory: File): SmsStreamingSpreadsheetReader {
+    fun open(
+        file: File,
+        cacheDirectory: File,
+        previewMode: Boolean = false
+    ): SmsStreamingSpreadsheetReader {
         require(file.isFile && file.length() > 0L) { "ملف التفريغ فارغ أو غير موجود." }
         val extension = file.extension.lowercase(Locale.ROOT)
         require(extension in extensions) {
@@ -54,7 +58,7 @@ object SmsStreamingReaderFactory {
                 require(isZip) { "محتوى XLSX/XLSM غير صالح أو لا يطابق توقيع مصنف Excel." }
                 val isOoxmlWorkbook = ZipFile(file).use { zip -> zip.getEntry("xl/workbook.xml") != null }
                 require(isOoxmlWorkbook) { "الملف المضغوط المحدد ليس مصنف Excel صالحاً؛ تم استبعاده من استيراد SMS." }
-                SmsXlsxStreamingReader(file, cacheDirectory)
+                SmsXlsxStreamingReader(file, cacheDirectory, previewMode)
             }
             "xls" -> {
                 require(isOle) { "محتوى XLS غير صالح أو لا يطابق توقيع مصنف Excel الثنائي." }

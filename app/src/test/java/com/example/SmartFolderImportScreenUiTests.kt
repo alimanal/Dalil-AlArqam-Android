@@ -64,6 +64,59 @@ class SmartFolderImportScreenUiTests {
         composeRule.onNodeWithText("ملفات متعذرة أو غير مدعومة: 2").assertIsDisplayed()
     }
 
+
+    @Test
+    fun showsOwnerFolderDepthOptionsAndEditableGroupPreview() {
+        val source = ImportWorker.SerializableSpreadsheetSource(
+            order = 1,
+            fileName = "contacts.xlsx",
+            sourceType = "XLSX",
+            filePath = "/tmp/contacts.xlsx",
+            ownerName = "أحمد صالح",
+            pathSegments = listOf("تفريغات شهر 3", "أحمد صالح", "جوال 1"),
+            recordCount = 10
+        )
+        composeRule.setContent {
+            DaleelTheme {
+                ImportSpreadsheetScreen(
+                    state = SpreadsheetImportUiState(
+                        fileName = "مجموعة ملفات (1)",
+                        isFolderImport = true,
+                        stagedSources = listOf(source),
+                        folderOwnerGroups = listOf(
+                            com.example.domain.importer.FolderOwnerGroupPreview(
+                                key = "تفريغات شهر 3/أحمد صالح",
+                                folderName = "أحمد صالح",
+                                ownerName = "أحمد صالح",
+                                fileCount = 1
+                            )
+                        ),
+                        selectedFolderOwnerKey = "تفريغات شهر 3/أحمد صالح"
+                    ),
+                    onFilesPicked = {},
+                    onFolderPicked = {},
+                    onUpdateMapping = {},
+                    onGeneratePreview = {},
+                    onCommitImportWithPin = {},
+                    onApplyReimportWithPin = { _, _, _ -> },
+                    onCancelImport = {},
+                    onReset = {},
+                    onFolderOwnerLevelChange = {},
+                    onSelectFolderOwnerGroup = {},
+                    onUpdateFolderOwnerGroup = { _, _ -> }
+                )
+            }
+        }
+        composeRule.onNodeWithTag("spreadsheet_import_screen")
+            .performScrollToNode(hasTestTag("folder_owner_level_0"))
+        composeRule.onNodeWithTag("folder_owner_level_0").assertIsDisplayed()
+        composeRule.onNodeWithTag("folder_owner_level_1").assertIsDisplayed()
+        composeRule.onNodeWithTag("folder_owner_level_2").assertIsDisplayed()
+        composeRule.onNodeWithTag("spreadsheet_import_screen")
+            .performScrollToNode(hasTestTag("folder_owner_group_name"))
+        composeRule.onNodeWithTag("folder_owner_group_name").assertIsDisplayed()
+    }
+
     @Test
     fun doesNotRenderRejectedSheetRowsOrEvidenceInPreview() {
         composeRule.setContent {

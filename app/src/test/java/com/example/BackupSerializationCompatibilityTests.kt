@@ -7,6 +7,7 @@ import com.example.security.BackupExternalSqliteChunkDto
 import com.example.security.BackupManifest
 import com.example.security.BackupPayload
 import com.example.security.BackupSmsArchiveDto
+import com.example.security.BackupSmsMessageDto
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -110,6 +111,59 @@ class BackupSerializationCompatibilityTests {
         val decoded = backupJson.decodeFromString<BackupSmsArchiveDto>(encoded)
 
         assertEquals(current, decoded)
+    }
+
+    @Test
+    fun decodesLegacySmsMessageWithoutSeparatePartyNameFields() {
+        val legacyMessage = """
+            {
+              "id": 1,
+              "archiveId": 2,
+              "sourceFileId": 3,
+              "sheetName": "Messages",
+              "rowNumber": 4,
+              "senderRaw": "771234567",
+              "receiverRaw": "712345678",
+              "senderNormalized": "+967771234567",
+              "receiverNormalized": "+967712345678",
+              "body": "hello",
+              "timestampMs": 1700000000000,
+              "importDecision": "KEEP",
+              "decisionReason": "PERSONAL_OR_UNCLASSIFIED",
+              "importedAt": 1700000001000,
+              "peerNameRaw": "جهة الاتصال",
+              "messageIdRaw": "mid",
+              "serviceCenterRaw": "967700000001"
+            }
+        """.trimIndent()
+        val decoded = backupJson.decodeFromString<BackupSmsMessageDto>(legacyMessage)
+        assertEquals("", decoded.senderNameRaw)
+        assertEquals("", decoded.receiverNameRaw)
+    }
+
+    @Test
+    fun roundTripsSeparateSmsSenderAndReceiverNames() {
+        val message = BackupSmsMessageDto(
+            id = 7L,
+            archiveId = 8L,
+            sourceFileId = 9L,
+            sheetName = "Messages",
+            rowNumber = 10L,
+            senderRaw = "771234567",
+            receiverRaw = "712345678",
+            senderNormalized = "+967771234567",
+            receiverNormalized = "+967712345678",
+            body = "مرحبا",
+            timestampMs = 1700000000000L,
+            importDecision = "KEEP",
+            decisionReason = "PERSONAL_OR_UNCLASSIFIED",
+            importedAt = 1700000001000L,
+            peerNameRaw = "",
+            senderNameRaw = "يوسف",
+            receiverNameRaw = "محمد"
+        )
+        val decoded = backupJson.decodeFromString<BackupSmsMessageDto>(backupJson.encodeToString(message))
+        assertEquals(message, decoded)
     }
 
     @Test

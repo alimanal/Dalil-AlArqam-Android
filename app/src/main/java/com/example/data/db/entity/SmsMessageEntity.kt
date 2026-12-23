@@ -46,5 +46,7 @@ data class SmsMessageEntity(
     val importedAt: Long,
     @ColumnInfo(defaultValue = "''") val peerNameRaw: String = "",
     @ColumnInfo(defaultValue = "''") val messageIdRaw: String = "",
-    @ColumnInfo(defaultValue = "''") val serviceCenterRaw: String = ""
+    @ColumnInfo(defaultValue = "''") val serviceCenterRaw: String = "",
+    @ColumnInfo(defaultValue = "''") val senderNameRaw: String = "",
+    @ColumnInfo(defaultValue = "''") val receiverNameRaw: String = ""
 )

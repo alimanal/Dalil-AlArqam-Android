@@ -37,6 +37,7 @@ import com.example.domain.importer.SqliteJoinMode
 import com.example.domain.importer.SqliteTableInfo
 import com.example.domain.importer.ImportWorker
 import com.example.domain.importer.OwnerFolderNameResolver
+import com.example.domain.importer.FolderOwnerGroupPreview
 import com.example.domain.importer.SheetContentClassifier
 import com.example.domain.importer.SheetContentType
 import com.example.domain.importer.SqliteImportSecretStore
@@ -90,6 +91,10 @@ data class SpreadsheetImportUiState(
     val folderScanIssues: List<String> = emptyList(),
     val hasMoreFolderFiles: Boolean = false,
     val isFolderImport: Boolean = false,
+    val folderOwnerLevel: Int = 0,
+    val folderOwnerGroups: List<FolderOwnerGroupPreview> = emptyList(),
+    val selectedFolderOwnerKey: String? = null,
+    val folderOwnerOverrides: Map<String, String> = emptyMap(),
     val reimportDiff: ReimportDiffReport? = null,
     val isImporting: Boolean = false,
     val importProgressDone: Int = 0,
@@ -907,6 +912,8 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         val previousStaging = previousState.stagedDirectoryPath?.let(::File)
         val canAppend = appendToExisting && previousState.isFolderImport &&
             (previousStaging == null || previousStaging.isDirectory)
+        val folderOwnerLevel = if (canAppend) previousState.folderOwnerLevel else 0
+        val folderOwnerOverrides = if (canAppend) previousState.folderOwnerOverrides else emptyMap()
         if (!canAppend) {
             previousState.stagedDirectoryPath?.let { path ->
                 runCatching { File(path).deleteRecursively() }.fold(onSuccess = {}, onFailure = {})
@@ -950,10 +957,20 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 // Resolve each file against its complete relative folder path. Technical export
                 // app directories are skipped so the nearest real owner ancestor is retained.
-                val ownerName = OwnerFolderNameResolver.resolve(
-                    pathSegments = discovered.pathSegments,
-                    fileName = fileName
-                )
+                val ownerName = if (folderBatch != null || canAppend) {
+                    val selectedOwner = OwnerFolderNameResolver.resolveAtLevel(
+                        discovered.pathSegments,
+                        fileName,
+                        folderOwnerLevel
+                    )
+                    folderOwnerOverrides[selectedOwner.key]
+                        ?.trim()?.takeIf(String::isNotBlank) ?: selectedOwner.ownerName
+                } else {
+                    OwnerFolderNameResolver.resolve(
+                        pathSegments = discovered.pathSegments,
+                        fileName = fileName
+                    )
+                }
                 _sheetState.value = _sheetState.value.copy(
                     infoMessage = "تحليل الملف " + order + ": " + fileName
                 )
@@ -1088,7 +1105,17 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 else -> "مجموعة ملفات (" + stagedSources.size + ")"
             }
             val hasMore = folderBatch?.hasMore == true
-            if (stagedSources.isEmpty()) stagingDirectory.deleteRecursively()
+            val isFolderImport = folderBatch != null || (canAppend && previousState.isFolderImport)
+            val (resolvedStagedSources, folderOwnerGroups) = if (isFolderImport) {
+                buildFolderOwnerGroups(
+                    stagedSources,
+                    folderOwnerLevel,
+                    folderOwnerOverrides
+                )
+            } else {
+                stagedSources to emptyList()
+            }
+            if (resolvedStagedSources.isEmpty()) stagingDirectory.deleteRecursively()
 
             val summary = "أوراق دليل الهاتف المقبولة: " + acceptedCount +
                 " — تحتاج مراجعة: " + uncertainCount +
@@ -1103,14 +1130,20 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 sourceType = sourceType,
                 sheets = combinedSheets,
                 mappings = mappings,
-                stagedSources = stagedSources,
-                stagedDirectoryPath = stagingDirectory.absolutePath.takeIf { stagedSources.isNotEmpty() },
+                stagedSources = resolvedStagedSources,
+                stagedDirectoryPath = stagingDirectory.absolutePath.takeIf { resolvedStagedSources.isNotEmpty() },
                 excludedFilesCount = excludedFiles,
                 excludedSheetsCount = excludedSheets,
                 sheetClassifications = classifications,
                 folderScanIssues = folderIssues.distinct().take(MAX_FOLDER_ISSUES),
                 hasMoreFolderFiles = hasMore,
-                isFolderImport = folderBatch != null || (canAppend && previousState.isFolderImport),
+                isFolderImport = isFolderImport,
+                folderOwnerLevel = folderOwnerLevel,
+                folderOwnerGroups = folderOwnerGroups,
+                selectedFolderOwnerKey = previousState.selectedFolderOwnerKey
+                    ?.takeIf { key -> canAppend && folderOwnerGroups.any { it.key == key } }
+                    ?: folderOwnerGroups.firstOrNull()?.key,
+                folderOwnerOverrides = folderOwnerOverrides,
                 infoMessage = buildList {
                     add(summary)
                     if (folderBatch != null) {
@@ -1142,16 +1175,102 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+
+    private fun buildFolderOwnerGroups(
+        sources: List<ImportWorker.SerializableSpreadsheetSource>,
+        level: Int,
+        overrides: Map<String, String>
+    ): Pair<List<ImportWorker.SerializableSpreadsheetSource>, List<FolderOwnerGroupPreview>> {
+        val selections = sources.associate { source ->
+            source.order to OwnerFolderNameResolver.resolveAtLevel(
+                source.pathSegments,
+                source.fileName,
+                level
+            )
+        }
+        val groups = sources.groupBy { source -> selections.getValue(source.order).key }
+            .map { (key, groupedSources) ->
+                val firstSource = groupedSources.first()
+                val selection = selections.getValue(firstSource.order)
+                FolderOwnerGroupPreview(
+                    key = key,
+                    folderName = selection.folderName,
+                    ownerName = overrides[key]?.trim()?.takeIf(String::isNotBlank) ?: selection.ownerName,
+                    fileCount = groupedSources.size,
+                    contextLabel = (selection.folderSegments.ifEmpty {
+                        firstSource.pathSegments + firstSource.fileName
+                    }).joinToString(" / ")
+                )
+            }
+        val names = groups.associate { it.key to it.ownerName }
+        val resolved = sources.map { source ->
+            val selection = selections.getValue(source.order)
+            source.copy(ownerName = names[selection.key] ?: source.ownerName)
+        }
+        return resolved to groups
+    }
+
+    fun setFolderOwnerLevel(level: Int) {
+        if (level !in 0..2) return
+        val current = _sheetState.value
+        if (!current.isFolderImport) return
+        val (sources, groups) = buildFolderOwnerGroups(
+            current.stagedSources,
+            level,
+            current.folderOwnerOverrides
+        )
+        _sheetState.value = current.copy(
+            folderOwnerLevel = level,
+            stagedSources = sources,
+            folderOwnerGroups = groups,
+            selectedFolderOwnerKey = groups.firstOrNull()?.key
+        )
+    }
+
+    fun selectFolderOwnerGroup(key: String) {
+        _sheetState.value = _sheetState.value.copy(
+            selectedFolderOwnerKey = key.takeIf { candidate ->
+                _sheetState.value.folderOwnerGroups.any { it.key == candidate }
+            }
+        )
+    }
+
+    fun updateFolderOwnerGroup(key: String, ownerName: String) {
+        val current = _sheetState.value
+        if (current.folderOwnerGroups.none { it.key == key }) return
+        val overrides = current.folderOwnerOverrides + (key to ownerName)
+        val (sources, groups) = buildFolderOwnerGroups(
+            current.stagedSources,
+            current.folderOwnerLevel,
+            overrides
+        )
+        _sheetState.value = current.copy(
+            stagedSources = sources,
+            folderOwnerGroups = groups,
+            folderOwnerOverrides = overrides
+        )
+    }
+
+
     fun updateFolderSource(order: Int, ownerName: String? = null, included: Boolean? = null) {
         val current = _sheetState.value
-        val updatedSources = current.stagedSources.map { source ->
-            if (source.order == order) source.copy(
-                ownerName = ownerName?.trim()?.takeIf(String::isNotBlank) ?: source.ownerName,
-                included = included ?: source.included
-            ) else source
+        val selected = current.stagedSources.firstOrNull { it.order == order }
+        val ownerKey = selected?.let {
+            OwnerFolderNameResolver.resolveAtLevel(it.pathSegments, it.fileName, current.folderOwnerLevel).key
         }
-        val selected = updatedSources.firstOrNull { it.order == order }
-        val prefix = selected?.let { "${it.order} • ${it.fileName} •" }
+        val overrides = if (ownerName != null && ownerKey != null) {
+            current.folderOwnerOverrides + (ownerKey to ownerName)
+        } else current.folderOwnerOverrides
+        val (resolvedSources, groups) = buildFolderOwnerGroups(
+            current.stagedSources.map { source ->
+                if (source.order == order) source.copy(included = included ?: source.included)
+                else source
+            },
+            current.folderOwnerLevel,
+            overrides
+        )
+        val selectedSource = resolvedSources.firstOrNull { it.order == order }
+        val prefix = selectedSource?.let { "${it.order} • ${it.fileName} •" }
         val classifications = current.sheetClassifications.associateBy { it.sheetName }
         val mappings = if (prefix != null && included != null) current.mappings.map { mapping ->
             if (!mapping.sheetOrTableName.startsWith(prefix)) mapping
@@ -1161,7 +1280,12 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 mapping.copy(include = mapping.include || type == SheetContentType.CONTACTS)
             }
         } else current.mappings
-        _sheetState.value = current.copy(stagedSources = updatedSources, mappings = mappings)
+        _sheetState.value = current.copy(
+            stagedSources = resolvedSources,
+            mappings = mappings,
+            folderOwnerGroups = groups,
+            folderOwnerOverrides = overrides
+        )
     }
 
     fun updateSheetMapping(updated: SheetColumnMapping) {

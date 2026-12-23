@@ -335,9 +335,10 @@ class SmsImportPipelineTests {
         val d1 = SmsColumnDetector.detect(model1)
         assertEquals(2L, d1.headerRowNumber)
         assertEquals(4, d1.mapping?.bodyColumn)
-        assertEquals(7, d1.mapping?.dateColumn)
+        assertEquals(6, d1.mapping?.dateColumn)
+        assertEquals(7, d1.mapping?.timeColumn)
         assertEquals(3, d1.mapping?.directionColumn)
-        assertTrue(d1.requiresOwnerPhone)
+        assertFalse(d1.requiresOwnerPhone)
 
         val m2Headers = MutableList(17) { "" }
         m2Headers[1] = "من"; m2Headers[2] = "إلى"; m2Headers[6] = "الاتجاه"
@@ -349,20 +350,22 @@ class SmsImportPipelineTests {
         m2Data[16] = "06/12/2020 12:08:54 AM(UTC+3)"
         val d2 = SmsColumnDetector.detect(listOf(row("نموذج٢", 1, m2Headers), row("نموذج٢", 2, m2Data)))
         assertEquals(8, d2.mapping?.bodyColumn)
-        assertEquals(16, d2.mapping?.dateColumn)
+        assertEquals(15, d2.mapping?.dateColumn)
+        assertEquals(16, d2.mapping?.timeColumn)
         assertEquals(6, d2.mapping?.directionColumn)
         assertNotEquals(9, d2.mapping?.directionColumn)
+        assertFalse(d2.requiresOwnerPhone)
 
         val d3 = SmsColumnDetector.detect(
             listOf(
-                row("نموذج٣", 1, listOf("وقت الاستلام", "رقم المستقبل", "المرسل", "الحالة", "وقت الإرسال", "الرسالة")),
-                row("نموذج٣", 2, listOf("45200.25", "771234567", "712345678", "delivered", "45200.5", "رسالة"))
+                row("نموذج٣", 1, listOf("وقت الاستلام", "رقم المستقبل", "المرسل", "الحالة", "وقت الإرسال", "الرسالة", "-", "")),
+                row("نموذج٣", 2, listOf("2020-01-06 20:31:00", "771234567", "712345678", "delivered", "2020-01-06 20:32:00", "رسالة", "Reciever", "064a064806280"))
             )
         )
         assertEquals(5, d3.mapping?.bodyColumn)
-        assertEquals(0, d3.mapping?.receivedTimestampColumn)
-        assertEquals(4, d3.mapping?.sentTimestampColumn)
-        assertTrue(d3.requiresOwnerPhone)
+        assertEquals(4, d3.mapping?.dateColumn)
+        assertEquals(6, d3.mapping?.directionColumn)
+        assertFalse(d3.requiresOwnerPhone)
 
         val m4Title = listOf("", "رسائل فورية (1087)")
         val m4Headers = listOf("#", "من", "إلى", "المضمون", "نوع الرسالة", "SMSC", "وصف الجهاز", "المجلد", "الموقع", "المصدر", "الختم الزمني-التاريخ", "الختم الزمني-الوقت")
@@ -370,9 +373,10 @@ class SmsImportPipelineTests {
         val d4 = SmsColumnDetector.detect(listOf(row("نموذج٤", 1, m4Title), row("نموذج٤", 2, m4Headers), row("نموذج٤", 3, m4Data)))
         assertEquals(2L, d4.headerRowNumber)
         assertEquals(3, d4.mapping?.bodyColumn)
-        assertEquals(11, d4.mapping?.dateColumn)
+        assertEquals(10, d4.mapping?.dateColumn)
+        assertEquals(11, d4.mapping?.timeColumn)
         assertEquals(7, d4.mapping?.directionColumn)
-        assertTrue(d4.requiresOwnerPhone)
+        assertFalse(d4.requiresOwnerPhone)
 
         val m5Headers = MutableList(42) { "" }
         m5Headers[18] = "من"; m5Headers[19] = "إلى"; m5Headers[25] = "المضمون"
@@ -385,9 +389,10 @@ class SmsImportPipelineTests {
             listOf(row("نموذج٥", 1, listOf("", "دردشة (98)")), row("نموذج٥", 2, m5Headers), row("نموذج٥", 3, m5Data))
         )
         assertEquals(25, d5.mapping?.bodyColumn)
-        assertEquals(31, d5.mapping?.dateColumn)
+        assertEquals(30, d5.mapping?.dateColumn)
+        assertEquals(31, d5.mapping?.timeColumn)
         assertNull(d5.mapping?.peerNameColumn)
-        assertTrue(d5.requiresOwnerPhone)
+        assertFalse(d5.requiresOwnerPhone)
 
         val d6 = SmsColumnDetector.detect(
             listOf(
@@ -399,7 +404,7 @@ class SmsImportPipelineTests {
         assertEquals(1, d6.mapping?.peerNameColumn)
         assertEquals(3, d6.mapping?.bodyColumn)
         assertEquals(5, d6.mapping?.directionColumn)
-        assertTrue(d6.requiresOwnerPhone)
+        assertFalse(d6.requiresOwnerPhone)
 
         val d7 = SmsColumnDetector.detect(
             listOf(
@@ -410,9 +415,144 @@ class SmsImportPipelineTests {
             )
         )
         assertEquals(6, d7.mapping?.directionColumn)
-        assertEquals(8, d7.mapping?.dateColumn)
+        assertEquals(7, d7.mapping?.dateColumn)
+        assertEquals(8, d7.mapping?.timeColumn)
+        assertFalse(d7.requiresOwnerPhone)
     }
 
+
+    @Test
+    fun detectsLaboratoryRoleColumnFromFirstTwentyRowsAndUsesSentTimeWithoutOwner() {
+        fun row(number: Long, cells: List<String>) = SmsRawSpreadsheetRow("Lab Messages", number, cells)
+        val rows = listOf(
+            row(1, listOf("وقت الاستلام", "رقم المستقبل", "المرسل", "الحالة", "وقت الإرسال", "الرسالة", "-", "")),
+            row(2, listOf("2020-01-06 20:31:00", "771234567", "712345678", "delivered", "2020-01-06 20:32:00", "رسالة واردة", "Reciever", "064a064806280")),
+            row(3, listOf("2020-01-06 20:33:00", "771234567", "712345678", "sent", "2020-01-06 20:34:00", "رسالة صادرة", "Sender", "064a064806280"))
+        )
+        val detection = SmsColumnDetector.detect(rows)
+        val mapping = detection.mapping
+        assertNotNull(mapping)
+        assertEquals(6, mapping?.directionColumn)
+        assertEquals(4, mapping?.dateColumn)
+        assertNull(mapping?.receivedTimestampColumn)
+        assertNull(mapping?.sentTimestampColumn)
+        assertFalse(detection.requiresOwnerPhone)
+
+        val imported = SmsImportPipeline.mapRow(
+            row = rows[1],
+            mapping = mapping!!.copy(ownerName = "Messages"),
+            archiveId = 31,
+            sourceFileId = 41,
+            timeZone = TimeZone.getTimeZone("UTC")
+        )
+        assertNotNull(imported.message)
+        assertEquals(
+            SmsImportPipeline.parseTimestamp("2020-01-06 20:32:00", timeZone = TimeZone.getTimeZone("UTC")),
+            imported.message?.timestampMs
+        )
+    }
+
+    @Test
+    fun importsCellebriteCombinedNumberAndNameWhenOwnerHasNoPhone() {
+        fun row(number: Long, cells: List<String>) = SmsRawSpreadsheetRow("Messages", number, cells)
+        val rows = listOf(
+            row(1, listOf("", "رسائل فورية (16)")),
+            row(2, listOf("#", "من", "إلى", "الاتجاه", "المضمون", "Message Type", "الختم الزمني-التاريخ", "الختم الزمني-الوقت")),
+            row(3, listOf("1", "714996746 يوسف سفياني", "", "واردة", "مرحبا_x000d_كيف حالك", "SMS", "2020-01-06 20:32:00", ""))
+        )
+        val detection = SmsColumnDetector.detect(rows)
+        val mapping = detection.mapping
+        assertNotNull(mapping)
+        assertFalse(detection.requiresOwnerPhone)
+        val imported = SmsImportPipeline.mapRow(
+            rows[2],
+            mapping!!.copy(ownerName = "Messages"),
+            archiveId = 32,
+            sourceFileId = 42,
+            timeZone = TimeZone.getTimeZone("UTC")
+        )
+        assertNotNull(imported.message)
+        assertEquals("714996746", imported.message?.senderRaw)
+        assertEquals("Messages", imported.message?.receiverRaw)
+        assertEquals("يوسف سفياني", imported.message?.peerNameRaw)
+        assertEquals("مرحبا\nكيف حالك", imported.message?.body)
+        assertEquals("", imported.message?.receiverNormalized)
+    }
+
+    @Test
+    fun recognizesCellebriteOwnerMarkerWithoutPhoneAndImportsThePeer() {
+        fun row(number: Long, cells: List<String>) = SmsRawSpreadsheetRow("دردشة", number, cells)
+        val headers = listOf("#", "دردشة #", "من", "إلى", "المضمون", "الختم الزمني: التاريخ", "الختم الزمني: الوقت")
+        val values = listOf("1", "98", "Owner (المالك)", "711234567", "رسالة_x000d_داخل الدردشة", "2021-01-23 18:19:00", "")
+        val detection = SmsColumnDetector.detect(listOf(row(1, headers), row(2, values)))
+        assertNotNull(detection.mapping)
+        assertFalse(detection.requiresOwnerPhone)
+        val result = SmsImportPipeline.mapRow(
+            row(2, values),
+            detection.mapping!!.copy(ownerName = "Messages"),
+            archiveId = 33,
+            sourceFileId = 43,
+            timeZone = TimeZone.getTimeZone("UTC")
+        )
+        assertNotNull(result.message)
+        assertEquals("Messages", result.message?.senderRaw)
+        assertEquals("711234567", result.message?.receiverRaw)
+        assertEquals("رسالة\nداخل الدردشة", result.message?.body)
+    }
+
+    @Test
+    fun importsStandardBackupTemplateWithBlankOwnerAndArabicWeekdayTimestamp() {
+        val rows = listOf(
+            SmsRawSpreadsheetRow("Messages", 1, listOf("SNo", "Name", "Phone", "Body", "Date", "Type")),
+            SmsRawSpreadsheetRow("Messages", 2, listOf("1", "محمد", "716539554", "رسالة شخصية", "السبت ٢٠/٠٢/٢٠٢١ at ٠٩:٤٠:٤٩ م", "inbox"))
+        )
+        val detection = SmsColumnDetector.detect(rows)
+        val mapping = detection.mapping
+        assertNotNull(mapping)
+        assertEquals(1, mapping?.peerNameColumn)
+        assertEquals(2, mapping?.peerPhoneColumn)
+        assertEquals(5, mapping?.directionColumn)
+        assertFalse(detection.requiresOwnerPhone)
+        val imported = SmsImportPipeline.mapRow(
+            rows[1],
+            mapping!!.copy(ownerName = "Messages"),
+            archiveId = 34,
+            sourceFileId = 44,
+            timeZone = TimeZone.getTimeZone("UTC")
+        )
+        assertNotNull(imported.message)
+        assertEquals("محمد", imported.message?.peerNameRaw)
+        assertEquals(
+            SmsImportPipeline.parseTimestamp("السبت ٢٠/٠٢/٢٠٢١ at ٠٩:٤٠:٤٩ م", timeZone = TimeZone.getTimeZone("UTC")),
+            imported.message?.timestampMs
+        )
+    }
+
+    @Test
+    fun mapsSeparateSenderAndReceiverNamesWithoutTreatingThemAsPhoneNumbers() {
+        val rows = listOf(
+            SmsRawSpreadsheetRow("Messages", 1, listOf("Sender Phone", "Sender Name", "Receiver Phone", "Receiver Name", "Direction", "Body", "Date")),
+            SmsRawSpreadsheetRow("Messages", 2, listOf("712345678", "يوسف", "771234567", "محمد", "inbox", "مرحبا", "2021-02-20 09:40:49"))
+        )
+        val detection = SmsColumnDetector.detect(rows)
+        val mapping = detection.mapping
+        assertNotNull(mapping)
+        assertEquals(0, mapping?.senderColumn)
+        assertEquals(1, mapping?.senderNameColumn)
+        assertEquals(2, mapping?.receiverColumn)
+        assertEquals(3, mapping?.receiverNameColumn)
+        val result = SmsImportPipeline.mapRow(
+            rows[1],
+            mapping!!,
+            archiveId = 35,
+            sourceFileId = 45,
+            timeZone = TimeZone.getTimeZone("UTC")
+        )
+        assertNotNull(result.message)
+        assertEquals("يوسف", result.message?.senderNameRaw)
+        assertEquals("محمد", result.message?.receiverNameRaw)
+        assertEquals("يوسف", result.message?.peerNameRaw)
+    }
 
     @Test
     fun detectsHeaderAfterMoreThanFortyPreambleRows() {

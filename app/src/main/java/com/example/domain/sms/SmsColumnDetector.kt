@@ -24,7 +24,9 @@ data class SmsColumnDetection(
     val requiresOwnerPhoneForDirection: Boolean = false,
     val requiresOwnerPhoneForTimestampSelection: Boolean = false,
     val messageIdCandidates: List<Int> = emptyList(),
-    val serviceCenterCandidates: List<Int> = emptyList()
+    val serviceCenterCandidates: List<Int> = emptyList(),
+    val senderNameCandidates: List<Int> = emptyList(),
+    val receiverNameCandidates: List<Int> = emptyList()
 )
 
 /**
@@ -35,7 +37,7 @@ data class SmsColumnDetection(
  */
 object SmsColumnDetector {
     private val senderHeaders = listOf(
-        "المرسل", "رقم المرسل", "اسم المرسل", "رقم المتصل", "من",
+        "المرسل", "رقم المرسل", "رقم المتصل", "من",
         "sender", "sender phone", "sender number", "from", "from number", "sends", "calling number",
         "originator", "originating address"
     )
@@ -70,6 +72,12 @@ object SmsColumnDetector {
         "الاتجاه", "صادر وارد", "المجلد", "folder", "direction",
         "type", "status", "الحالة", "حالة الرسالة", "message direction"
     )
+    private val senderNameHeaders = listOf(
+        "اسم المرسل", "sender name", "from name", "originator name"
+    )
+    private val receiverNameHeaders = listOf(
+        "اسم المستقبل", "اسم المستلم", "receiver name", "recipient name", "to name"
+    )
     private val peerNameHeaders = listOf(
         "اسم الطرف", "اسم جهة الاتصال", "جهة الاتصال", "جهات الاتصال",
         "contact name", "contact", "contacts", "peer name", "name", "الاسم"
@@ -103,6 +111,7 @@ object SmsColumnDetector {
                 )
             }
             ?: firstRow?.takeIf { !isTitleOrDescriptionRow(it.cells) }
+        detectDeterministicTemplate(ordered, headerRow)?.let { return it }
         val maxColumns = ordered.maxOf { it.cells.size }.coerceAtLeast(1)
         val headers = (0 until maxColumns).map { index ->
             if (headerRow != null) {
@@ -116,6 +125,8 @@ object SmsColumnDetector {
         val dataRows = if (headerRow != null) ordered.filter { it.rowNumber > headerRow.rowNumber } else ordered
         val senderCandidates = rankedHeaderCandidates(headers, senderHeaders)
         val receiverCandidates = rankedHeaderCandidates(headers, receiverHeaders)
+        val senderNameCandidates = rankedHeaderCandidates(headers, senderNameHeaders)
+        val receiverNameCandidates = rankedHeaderCandidates(headers, receiverNameHeaders)
         val bodyCandidates = rankedHeaderCandidates(headers, bodyHeaders)
 
         val directionColumnsByContent = (0 until maxColumns).filter { column ->
@@ -151,8 +162,14 @@ object SmsColumnDetector {
             if (ratio >= 0.45) column to ratio else null
         }.sortedByDescending { it.second }.map { it.first }
 
-        val sender = senderCandidates.firstOrNull() ?: phoneColumnsByContent.getOrNull(0)
-        val receiver = receiverCandidates.firstOrNull() ?: phoneColumnsByContent.firstOrNull { it != sender }
+        // For fixed exports, the numeric endpoint is selected by role label plus observed
+        // phone content; a preceding "Sender Name" column can never steal the phone role.
+        val sender = senderCandidates.firstOrNull { phoneColumnCoverage(dataRows, it) >= 0.4 }
+            ?: senderCandidates.firstOrNull()
+            ?: phoneColumnsByContent.getOrNull(0)
+        val receiver = receiverCandidates.firstOrNull { phoneColumnCoverage(dataRows, it) >= 0.4 }
+            ?: receiverCandidates.firstOrNull()
+            ?: phoneColumnsByContent.firstOrNull { it != sender }
         val usableBodyCandidates = bodyCandidates.filter { column ->
             val values = dataRows.mapNotNull { it.cells.getOrNull(column)?.trim()?.takeIf(String::isNotEmpty) }
             values.isNotEmpty() &&
@@ -206,7 +223,16 @@ object SmsColumnDetector {
                 !isNonMessageTimestampHeader(headers[column]) && pureTimeCoverage(dataRows, column) >= 0.5
             }
             .sortedByDescending { timeHeaderPriority(headers[it]) }
-        val date = dateCandidates.firstOrNull()
+        val labRoleColumn = (0 until maxColumns).firstOrNull { column ->
+            val header = headers.getOrNull(column).orEmpty().trim()
+            if (header.isNotEmpty() && header != "-") return@firstOrNull false
+            val values = dataRows.take(20).mapNotNull { it.cells.getOrNull(column)?.trim()?.takeIf(String::isNotEmpty) }
+            values.isNotEmpty() && values.count { labDirectionKind(it) != null }.toDouble() / values.size >= 0.5
+        }
+        val labTemplate = receivedCandidates.isNotEmpty() && sentCandidates.isNotEmpty() &&
+            sender != null && receiver != null && body != null && labRoleColumn != null
+        // The laboratory export's authoritative event time is the sent timestamp.
+        val date = if (labTemplate) sentCandidates.firstOrNull() else dateCandidates.firstOrNull()
         val dateContainsTime = date?.let { column ->
             val values = dataRows.mapNotNull { it.cells.getOrNull(column)?.trim()?.takeIf(String::isNotEmpty) }
             values.isNotEmpty() && values.count(::isFullDateTimeCell).toDouble() / values.size >= 0.5
@@ -216,7 +242,7 @@ object SmsColumnDetector {
         val peerPhone = peerPhoneCandidates.firstOrNull { phoneColumnCoverage(dataRows, it) >= 0.4 }
             ?: phoneColumnsByContent.firstOrNull()
             ?: peerPhoneCandidates.firstOrNull()
-        val direction = rankedDirectionCandidates.firstOrNull()
+        val direction = rankedDirectionCandidates.firstOrNull() ?: labRoleColumn
         // Contact-name columns are meaningful only for a one-peer handset dump. In combined
         // chat/message exports, a generic "Name" column may be the conversation title.
         val peerName = if (peerPhone != null && direction != null) peerNameCandidates.firstOrNull() else null
@@ -227,15 +253,18 @@ object SmsColumnDetector {
             time != sender && time != receiver && time != body
 
         val hasReceiveAndSendTimes = receivedCandidates.isNotEmpty() && sentCandidates.isNotEmpty()
-        val missingDirectEndpoint = dataRows.any { row ->
+        val missingDirectEndpointWithoutOwnerMarker = dataRows.any { row ->
             val senderValue = sender?.let { row.cells.getOrNull(it).orEmpty() }.orEmpty()
             val receiverValue = receiver?.let { row.cells.getOrNull(it).orEmpty() }.orEmpty()
-            senderValue.isBlank() || receiverValue.isBlank() ||
-                isOwnerMarker(senderValue) || isOwnerMarker(receiverValue)
+            (senderValue.isBlank() || receiverValue.isBlank()) &&
+                !isOwnerMarker(senderValue) && !isOwnerMarker(receiverValue)
         }
-        val ownerPhoneForDirection = usesPeerAndDirection ||
-            (usesDirectEndpoints && missingDirectEndpoint)
-        val ownerPhoneForTimestamp = hasReceiveAndSendTimes
+        // Direction or an explicit Owner marker identifies the local side without requiring
+        // a handset number. A phone is only needed when an endpoint is blank and its side
+        // cannot be determined from either signal.
+        val ownerPhoneForDirection = usesDirectEndpoints &&
+            missingDirectEndpointWithoutOwnerMarker && direction == null
+        val ownerPhoneForTimestamp = hasReceiveAndSendTimes && !labTemplate
         val ownerRequired = ownerPhoneForDirection || ownerPhoneForTimestamp
 
         val mapping = when {
@@ -243,12 +272,14 @@ object SmsColumnDetector {
             usesDirectEndpoints -> SmsColumnMapping(
                 senderColumn = sender,
                 receiverColumn = receiver,
+                senderNameColumn = senderNameCandidates.firstOrNull(),
+                receiverNameColumn = receiverNameCandidates.firstOrNull(),
                 bodyColumn = body,
                 dateColumn = date,
                 timeColumn = time,
                 directionColumn = direction,
-                receivedTimestampColumn = receivedCandidates.firstOrNull(),
-                sentTimestampColumn = sentCandidates.firstOrNull(),
+                receivedTimestampColumn = receivedCandidates.firstOrNull()?.takeUnless { labTemplate },
+                sentTimestampColumn = sentCandidates.firstOrNull()?.takeUnless { labTemplate },
                 ownerPhoneRequired = ownerRequired,
                 messageIdColumn = messageIdCandidates.firstOrNull(),
                 serviceCenterColumn = serviceCenterCandidates.firstOrNull()
@@ -260,8 +291,8 @@ object SmsColumnDetector {
                 peerPhoneColumn = peerPhone,
                 directionColumn = direction,
                 peerNameColumn = peerName,
-                receivedTimestampColumn = receivedCandidates.firstOrNull(),
-                sentTimestampColumn = sentCandidates.firstOrNull(),
+                receivedTimestampColumn = receivedCandidates.firstOrNull()?.takeUnless { labTemplate },
+                sentTimestampColumn = sentCandidates.firstOrNull()?.takeUnless { labTemplate },
                 ownerPhoneRequired = ownerRequired,
                 messageIdColumn = messageIdCandidates.firstOrNull(),
                 serviceCenterColumn = serviceCenterCandidates.firstOrNull()
@@ -288,9 +319,189 @@ object SmsColumnDetector {
             requiresOwnerPhoneForDirection = ownerPhoneForDirection,
             requiresOwnerPhoneForTimestampSelection = ownerPhoneForTimestamp,
             messageIdCandidates = messageIdCandidates,
-            serviceCenterCandidates = serviceCenterCandidates
+            serviceCenterCandidates = serviceCenterCandidates,
+            senderNameCandidates = senderNameCandidates,
+            receiverNameCandidates = receiverNameCandidates
         )
     }
+
+    /**
+     * Exact matcher for the seven stable Yemeni export layouts. It uses normalized
+     * header identity and (for the laboratory template) the first 20 data rows to
+     * recognize the direction-role column whose header is blank or "-".
+     */
+    private fun detectDeterministicTemplate(
+        ordered: List<SmsRawSpreadsheetRow>,
+        headerRow: SmsRawSpreadsheetRow?
+    ): SmsColumnDetection? {
+        if (headerRow == null) return null
+        val headers = headerRow.cells.map { it.trim() }
+        fun exactIndex(vararg names: String): Int? {
+            val accepted = names.map(::normalizeHeader).toSet()
+            return headers.indexOfFirst { normalizeHeader(it) in accepted }.takeIf { it >= 0 }
+        }
+        val dataRows = ordered.filter { it.rowNumber > headerRow.rowNumber }.take(30)
+        if (dataRows.isEmpty()) return null
+
+        val backupNumber = exactIndex("Phone", "Phone Number")
+        val backupName = exactIndex("Name", "Contact Name")
+        val backupBody = exactIndex("Body", "Message", "Messages")
+        val backupDate = exactIndex("Date", "Date Time", "Timestamp")
+        val backupDirection = exactIndex("Type", "Direction")
+        if (exactIndex("SNo", "S No", "Serial No") != null &&
+            backupName != null && backupNumber != null && backupBody != null &&
+            backupDate != null && backupDirection != null &&
+            dataRows.count { directionKind(it.cells.getOrNull(backupDirection).orEmpty()) != null }
+                .toDouble() / dataRows.size >= 0.5
+        ) {
+            val mapping = SmsColumnMapping(
+                bodyColumn = backupBody,
+                dateColumn = backupDate,
+                peerPhoneColumn = backupNumber,
+                directionColumn = backupDirection,
+                peerNameColumn = backupName,
+                ownerPhoneRequired = false
+            )
+            return SmsColumnDetection(
+                headers = headers.withGenericEmptyHeaders(),
+                hasHeaderRow = true,
+                mapping = mapping,
+                senderCandidates = emptyList(),
+                receiverCandidates = emptyList(),
+                bodyCandidates = listOf(backupBody),
+                dateCandidates = listOf(backupDate),
+                timeCandidates = emptyList(),
+                peerPhoneCandidates = listOf(backupNumber),
+                directionCandidates = listOf(backupDirection),
+                peerNameCandidates = listOf(backupName),
+                headerRowNumber = headerRow.rowNumber
+            )
+        }
+
+        val labReceived = exactIndex("وقت الاستلام", "Received Time")
+        val labReceiver = exactIndex("رقم المستقبل", "رقم المستلم", "Receiver Number")
+        val labSender = exactIndex("المرسل", "Sender Number")
+        val labStatus = exactIndex("الحالة", "Status")
+        val labSent = exactIndex("وقت الإرسال", "وقت الارسال", "Sent Time")
+        val labBody = exactIndex("الرسالة", "Message", "Messages")
+        if (labReceived != null && labReceiver != null && labSender != null &&
+            labStatus != null && labSent != null && labBody != null
+        ) {
+            val roleColumn = (0 until headers.size).firstOrNull { column ->
+                val roleHeader = headers[column].trim()
+                if (roleHeader.isNotEmpty() && roleHeader != "-") return@firstOrNull false
+                val values = dataRows.take(20).mapNotNull {
+                    it.cells.getOrNull(column)?.trim()?.takeIf(String::isNotEmpty)
+                }
+                values.isNotEmpty() && values.count { labDirectionKind(it) != null }.toDouble() / values.size >= 0.5
+            }
+            if (roleColumn != null) {
+                val mapping = SmsColumnMapping(
+                    senderColumn = labSender,
+                    receiverColumn = labReceiver,
+                    bodyColumn = labBody,
+                    dateColumn = labSent,
+                    directionColumn = roleColumn,
+                    ownerPhoneRequired = false
+                )
+                return SmsColumnDetection(
+                    headers = headers.withGenericEmptyHeaders(),
+                    hasHeaderRow = true,
+                    mapping = mapping,
+                    senderCandidates = listOf(labSender),
+                    receiverCandidates = listOf(labReceiver),
+                    bodyCandidates = listOf(labBody),
+                    dateCandidates = listOf(labSent, labReceived),
+                    timeCandidates = emptyList(),
+                    directionCandidates = listOf(roleColumn),
+                    headerRowNumber = headerRow.rowNumber,
+                    receivedTimestampCandidates = listOf(labReceived),
+                    sentTimestampCandidates = listOf(labSent),
+                    requiresOwnerPhone = false,
+                    requiresOwnerPhoneForDirection = false,
+                    requiresOwnerPhoneForTimestampSelection = false
+                )
+            }
+        }
+
+        val sender = exactIndex("من")
+        val receiver = exactIndex("إلى", "الى")
+        val body = exactIndex("المضمون")
+        val date = exactIndex("الختم الزمني-التاريخ", "الختم الزمني: التاريخ")
+        val time = exactIndex("الختم الزمني-الوقت", "الختم الزمني: الوقت")
+        if (exactIndex("#") == null || sender == null || receiver == null ||
+            body == null || date == null
+        ) return null
+
+        val directionHeaderColumns = headers.mapIndexedNotNull { index, value ->
+            index.takeIf {
+                normalizeHeader(value) in setOf(
+                    normalizeHeader("الاتجاه"), normalizeHeader("المجلد"),
+                    "folder", "direction", "status", "type"
+                )
+            }
+        }
+        val contentDirectionColumns = (0 until headers.size).filter { column ->
+            val values = dataRows.take(20).mapNotNull {
+                it.cells.getOrNull(column)?.trim()?.takeIf(String::isNotEmpty)
+            }
+            values.isNotEmpty() && values.count(::isDirectionValue).toDouble() / values.size >= 0.5
+        }
+        val directionCandidates = (directionHeaderColumns + contentDirectionColumns).distinct()
+            .filter { column ->
+                val values = dataRows.mapNotNull { it.cells.getOrNull(column)?.takeIf(String::isNotBlank) }
+                values.isNotEmpty() && values.count(::isDirectionValue).toDouble() / values.size >= 0.5
+            }
+        val direction = directionCandidates.sortedWith(
+            compareByDescending<Int> { directionConsistency(dataRows, it, sender, receiver) }
+                .thenByDescending { directionHeaderPriority(headers[it]) }
+                .thenByDescending { directionCoverage(dataRows, it) }
+        ).firstOrNull()
+        val hasUnknownUnmarkedEndpoint = dataRows.any { row ->
+            val from = row.cells.getOrNull(sender).orEmpty()
+            val to = row.cells.getOrNull(receiver).orEmpty()
+            (from.isBlank() || to.isBlank()) && !isOwnerMarker(from) && !isOwnerMarker(to)
+        }
+        val ownerRequired = direction == null && hasUnknownUnmarkedEndpoint
+        val senderName = rankedHeaderCandidates(headers, senderNameHeaders).firstOrNull()
+        val receiverName = rankedHeaderCandidates(headers, receiverNameHeaders).firstOrNull()
+        val messageId = rankedHeaderCandidates(headers, messageIdHeaders).firstOrNull()
+        val serviceCenter = rankedHeaderCandidates(headers, serviceCenterHeaders).firstOrNull()
+        val mapping = SmsColumnMapping(
+            senderColumn = sender,
+            receiverColumn = receiver,
+            senderNameColumn = senderName,
+            receiverNameColumn = receiverName,
+            bodyColumn = body,
+            dateColumn = date,
+            timeColumn = time,
+            directionColumn = direction,
+            ownerPhoneRequired = ownerRequired,
+            messageIdColumn = messageId,
+            serviceCenterColumn = serviceCenter
+        )
+        return SmsColumnDetection(
+            headers = headers.withGenericEmptyHeaders(),
+            hasHeaderRow = true,
+            mapping = mapping,
+            senderCandidates = listOf(sender),
+            receiverCandidates = listOf(receiver),
+            bodyCandidates = listOf(body),
+            dateCandidates = listOf(date),
+            timeCandidates = listOfNotNull(time),
+            directionCandidates = directionCandidates,
+            headerRowNumber = headerRow.rowNumber,
+            requiresOwnerPhone = ownerRequired,
+            requiresOwnerPhoneForDirection = ownerRequired,
+            messageIdCandidates = listOfNotNull(messageId),
+            serviceCenterCandidates = listOfNotNull(serviceCenter),
+            senderNameCandidates = listOfNotNull(senderName),
+            receiverNameCandidates = listOfNotNull(receiverName)
+        )
+    }
+
+    private fun List<String>.withGenericEmptyHeaders(): List<String> =
+        mapIndexed { index, value -> value.ifBlank { "عمود ${index + 1}" } }
 
     internal fun isTitleOrDescriptionRow(cells: List<String>): Boolean {
         val populated = cells.map(String::trim).filter(String::isNotEmpty)
@@ -426,13 +637,19 @@ object SmsColumnDetector {
         return values.count(::looksLikePhoneCell).toDouble() / values.size
     }
 
+    private fun labDirectionKind(value: String): String? = when (normalizeHeader(value)) {
+        "reciever", "receiver" -> "IN"
+        "sender" -> "OUT"
+        else -> null
+    }
+
     private fun directionKind(value: String): String? {
         val normalized = normalizeHeader(value)
         return when (normalized) {
-            "inbox", "incoming", "received", "receive", "in",
+            "inbox", "incoming", "received", "receive", "reciever", "receiver", "in",
             normalizeHeader("وارد"), normalizeHeader("واردة"), normalizeHeader("وارده"),
             normalizeHeader("استلام") -> "IN"
-            "outbox", "outgoing", "sent", "send", "out",
+            "outbox", "outgoing", "sent", "send", "sender", "out",
             normalizeHeader("صادر"), normalizeHeader("صادرة"), normalizeHeader("صادره"),
             normalizeHeader("إرسال"), normalizeHeader("ارسال") -> "OUT"
             else -> null

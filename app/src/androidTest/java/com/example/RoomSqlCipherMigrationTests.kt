@@ -17,17 +17,17 @@ import java.io.File
 import java.security.SecureRandom
 
 /**
- * Verifies that a real encrypted Room database at schema version 21 upgrades to version 25.
+ * Verifies that a real encrypted Room database at schema version 21 upgrades to version 26.
  *
  * The test starts from the current Room schema, removes every SMS column and index introduced
- * in versions 22-25, resets user_version to 21, then opens the file through the production
+ * in versions 22-26, resets user_version to 21, then opens the file through the production
  * SQLCipher-backed migration chain. This keeps the fixture faithful as new migrations are added.
  */
 @RunWith(AndroidJUnit4::class)
 class RoomSqlCipherMigrationTests {
 
     @Test
-    fun encryptedVersion21DatabaseMigratesTo25WithoutLosingSmsArchiveIdentity() = runBlocking {
+    fun encryptedVersion21DatabaseMigratesTo26WithoutLosingSmsArchiveIdentity() = runBlocking {
         System.loadLibrary("sqlcipher")
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val databaseName = "sqlcipher-room-migration-${System.nanoTime()}.db"
@@ -79,6 +79,8 @@ class RoomSqlCipherMigrationTests {
                 legacy.execSQL("ALTER TABLE sms_archives DROP COLUMN ownerPhoneAliases")
                 legacy.execSQL("ALTER TABLE sms_archives DROP COLUMN collectionId")
                 legacy.execSQL("ALTER TABLE sms_archives DROP COLUMN collectionName")
+                legacy.execSQL("ALTER TABLE sms_messages DROP COLUMN receiverNameRaw")
+                legacy.execSQL("ALTER TABLE sms_messages DROP COLUMN senderNameRaw")
                 legacy.execSQL("ALTER TABLE sms_messages DROP COLUMN serviceCenterRaw")
                 legacy.execSQL("ALTER TABLE sms_messages DROP COLUMN messageIdRaw")
 
@@ -86,7 +88,7 @@ class RoomSqlCipherMigrationTests {
                 assertEquals("Fixture must represent schema version 21.", 21, legacy.version)
             }
 
-            // The production Room builder must execute the complete 21 -> 25 migration chain.
+            // The production Room builder must execute the complete 21 -> 26 migration chain.
             val migrated = Room.databaseBuilder(
                 context,
                 DaleelDatabase::class.java,
@@ -123,7 +125,7 @@ class RoomSqlCipherMigrationTests {
                     check(cursor.moveToFirst()) { "Room did not return the database schema version." }
                     cursor.getInt(0)
                 }
-                assertEquals("Encrypted Room database must finish at schema version 25.", 25, schemaVersion)
+                assertEquals("Encrypted Room database must finish at schema version 26.", 26, schemaVersion)
 
                 val collectionIndexCount = migrated.openHelper.writableDatabase.query(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN (" +
@@ -146,6 +148,11 @@ class RoomSqlCipherMigrationTests {
                     "Migration 23 -> 24 must add both source metadata columns.",
                     setOf("messageIdRaw", "serviceCenterRaw"),
                     messageColumns.intersect(setOf("messageIdRaw", "serviceCenterRaw"))
+                )
+                assertEquals(
+                    "Migration 25 -> 26 must add both independent party-name columns.",
+                    setOf("senderNameRaw", "receiverNameRaw"),
+                    messageColumns.intersect(setOf("senderNameRaw", "receiverNameRaw"))
                 )
             } finally {
                 migrated.close()

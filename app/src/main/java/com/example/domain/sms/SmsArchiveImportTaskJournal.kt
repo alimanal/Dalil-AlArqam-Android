@@ -27,11 +27,15 @@ data class SmsSheetImportMapping(
     val sentTimestampColumn: Int? = null,
     val ownerPhoneRequired: Boolean = false,
     val messageIdColumn: Int? = null,
-    val serviceCenterColumn: Int? = null
+    val serviceCenterColumn: Int? = null,
+    val senderNameColumn: Int? = null,
+    val receiverNameColumn: Int? = null
 ) {
     fun toDomain(): SmsColumnMapping = SmsColumnMapping(
         senderColumn = senderColumn,
         receiverColumn = receiverColumn,
+        senderNameColumn = senderNameColumn,
+        receiverNameColumn = receiverNameColumn,
         bodyColumn = bodyColumn,
         dateColumn = dateColumn,
         timeColumn = timeColumn,

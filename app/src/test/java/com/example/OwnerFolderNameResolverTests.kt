@@ -244,6 +244,86 @@ class OwnerFolderNameResolverTests {
         )
     }
 
+
+    @Test fun explicitLevelOneUsesTheDirectChildForEveryNestedFile() {
+        val first = OwnerFolderNameResolver.resolveAtLevel(
+            listOf("تفريغات شهر 3", "أحمد صالح محمد", "جوال 1", "رسائل"),
+            "SMS.xlsx",
+            1
+        )
+        val second = OwnerFolderNameResolver.resolveAtLevel(
+            listOf("تفريغات شهر 3", "أحمد صالح محمد", "جوال 2", "رسائل"),
+            "SMS_2.xlsx",
+            1
+        )
+        assertEquals("أحمد صالح محمد", first.ownerName)
+        assertEquals(listOf("تفريغات شهر 3", "أحمد صالح محمد"), first.folderSegments)
+        assertEquals(first.key, second.key)
+    }
+
+    @Test fun explicitLevelTwoUsesSecondLevelPersonFolderUnderYearAndMonth() {
+        val result = OwnerFolderNameResolver.resolveAtLevel(
+            listOf("تفريغات 2023", "شهر 3", "أحمد صالح محمد", "جوال 1", "رسائل"),
+            "Messages.xlsx",
+            2
+        )
+        assertEquals("أحمد صالح محمد", result.ownerName)
+        assertEquals(listOf("تفريغات 2023", "شهر 3", "أحمد صالح محمد"), result.folderSegments)
+        assertEquals(2, result.folderDepth)
+    }
+
+
+    @Test fun explicitLevelsKeepDifferentDirectChildFoldersAsSeparateOwners() {
+        val first = OwnerFolderNameResolver.resolveAtLevel(
+            listOf("تفريغات 2023", "أحمد صالح", "جوال 1", "SMS"),
+            "a.xlsx",
+            1
+        )
+        val second = OwnerFolderNameResolver.resolveAtLevel(
+            listOf("تفريغات 2023", "محمد علي", "جوال 1", "SMS"),
+            "b.xlsx",
+            1
+        )
+        assertEquals("أحمد صالح", first.ownerName)
+        assertEquals("محمد علي", second.ownerName)
+        assertTrue(first.key != second.key)
+    }
+
+
+    @Test fun fallbackKeysIncludeFolderPathToAvoidRepeatedFileNameCollisions() {
+        val march = OwnerFolderNameResolver.resolveAtLevel(
+            listOf("تفريغات", "شهر 3"),
+            "contacts.xlsx",
+            2
+        )
+        val april = OwnerFolderNameResolver.resolveAtLevel(
+            listOf("تفريغات", "شهر 4"),
+            "contacts.xlsx",
+            2
+        )
+        assertTrue(march.key != april.key)
+    }
+
+    @Test fun autoLevelSkipsChatAndConversationFolders() {
+        val result = OwnerFolderNameResolver.resolveAtLevel(
+            listOf("تفريغات شهر 3", "أحمد صالح محمد", "دردشة", "محادثات"),
+            "Messages.xlsx",
+            0
+        )
+        assertEquals("أحمد صالح محمد", result.ownerName)
+        assertEquals(listOf("تفريغات شهر 3", "أحمد صالح محمد"), result.folderSegments)
+    }
+
+    @Test fun autoLevelSkipsDeviceAndMessageFoldersAndUsesPersonAncestor() {
+        val result = OwnerFolderNameResolver.resolveAtLevel(
+            listOf("تفريغات شهر 3", "أحمد صالح محمد", "جوال 1", "رسائل"),
+            "SMS.xlsx",
+            0
+        )
+        assertEquals("أحمد صالح محمد", result.ownerName)
+        assertEquals(listOf("تفريغات شهر 3", "أحمد صالح محمد"), result.folderSegments)
+    }
+
     @Test fun technicalIntermediateFolderNamesAreNotMistakenForOwners() {
         listOf("misc", "other", "unknown", "owner", "user").forEach { folder ->
             assertTrue(OwnerFolderNameResolver.isGenericFolder(folder))
