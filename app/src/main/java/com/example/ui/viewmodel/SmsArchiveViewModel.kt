@@ -70,8 +70,6 @@ data class SmsSheetMappingDraft(
     val headerRowNumber: Long,
     val senderColumn: Int?,
     val receiverColumn: Int?,
-    val senderNameColumn: Int? = null,
-    val receiverNameColumn: Int? = null,
     val bodyColumn: Int?,
     val dateColumn: Int?,
     val timeColumn: Int?,
@@ -84,7 +82,9 @@ data class SmsSheetMappingDraft(
     val serviceCenterColumn: Int? = null,
     val requiresOwnerPhone: Boolean = false,
     val requiresOwnerPhoneForDirection: Boolean = false,
-    val requiresOwnerPhoneForTimestampSelection: Boolean = requiresOwnerPhone
+    val requiresOwnerPhoneForTimestampSelection: Boolean = requiresOwnerPhone,
+    val senderNameColumn: Int? = null,
+    val receiverNameColumn: Int? = null
 ) {
     val isComplete: Boolean
         get() {
