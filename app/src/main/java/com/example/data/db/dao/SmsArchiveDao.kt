@@ -23,7 +23,11 @@ data class SmsArchiveOverview(
     val fileCount: Int,
     val messageCount: Long,
     val collectionName: String? = null,
-    val collectionId: String? = null
+    val collectionId: String? = null,
+    val isPeriodContainer: Boolean = false,
+    val archiveYear: Int? = null,
+    val archiveMonth: Int? = null,
+    val archiveNote: String? = null
 )
 
 data class SmsConversationSummary(
@@ -90,7 +94,7 @@ data class SmsMessageDuplicateKey(
 interface SmsArchiveDao {
 
     @Query("""
-        SELECT a.id, a.name, a.folderUri, a.createdAt, a.updatedAt, a.ownerName, a.ownerPhone, a.collectionName, a.collectionId,
+        SELECT a.id, a.name, a.folderUri, a.createdAt, a.updatedAt, a.ownerName, a.ownerPhone, a.collectionName, a.collectionId, a.isPeriodContainer, a.archiveYear, a.archiveMonth, a.archiveNote,
                (SELECT COUNT(*) FROM sms_archive_files f WHERE f.archiveId = a.id) AS fileCount,
                (SELECT COUNT(*) FROM sms_messages m WHERE m.archiveId = a.id) AS messageCount
         FROM sms_archives a
@@ -101,14 +105,26 @@ interface SmsArchiveDao {
     @Query("SELECT * FROM sms_archives WHERE id = :archiveId LIMIT 1")
     suspend fun getArchive(archiveId: Long): SmsArchiveEntity?
 
+    @Query("SELECT * FROM sms_archives WHERE isPeriodContainer = 1 AND archiveYear = :year AND ((archiveMonth IS NULL AND :month IS NULL) OR archiveMonth = :month) ORDER BY id DESC LIMIT 1")
+    suspend fun findPeriodContainer(year: Int, month: Int?): SmsArchiveEntity?
+
+    @Query("UPDATE sms_archives SET archiveYear = :year, archiveMonth = :month, archiveNote = :note, isPeriodContainer = :isPeriodContainer, updatedAt = :updatedAt WHERE id = :archiveId")
+    suspend fun updateArchivePeriod(archiveId: Long, year: Int?, month: Int?, note: String?, isPeriodContainer: Boolean, updatedAt: Long)
+
     @Query("SELECT * FROM sms_archives WHERE ownerPhone = :ownerPhone OR instr('|' || ownerPhoneAliases || '|', '|' || :ownerPhone || '|') > 0 ORDER BY updatedAt DESC, id DESC LIMIT 1")
     suspend fun findArchiveByOwnerPhone(ownerPhone: String): SmsArchiveEntity?
+
+    @Query("SELECT * FROM sms_archives WHERE archiveYear = :year AND ((archiveMonth IS NULL AND :month IS NULL) OR archiveMonth = :month) AND (ownerPhone = :ownerPhone OR instr('|' || ownerPhoneAliases || '|', '|' || :ownerPhone || '|') > 0) ORDER BY updatedAt DESC, id DESC LIMIT 1")
+    suspend fun findArchiveByOwnerPhoneAndPeriod(ownerPhone: String, year: Int, month: Int?): SmsArchiveEntity?
 
     @Query("SELECT * FROM sms_archives WHERE ownerName = :ownerName AND (ownerPhone IS NULL OR TRIM(ownerPhone) = '') ORDER BY updatedAt DESC, id DESC LIMIT 1")
     suspend fun findArchiveByNameOnly(ownerName: String): SmsArchiveEntity?
 
     @Query("SELECT * FROM sms_archives WHERE ownerName = :ownerName ORDER BY updatedAt DESC, id DESC LIMIT 1")
     suspend fun findArchiveByOwnerName(ownerName: String): SmsArchiveEntity?
+
+    @Query("SELECT * FROM sms_archives WHERE ownerName = :ownerName AND archiveYear = :year AND ((archiveMonth IS NULL AND :month IS NULL) OR archiveMonth = :month) ORDER BY updatedAt DESC, id DESC LIMIT 1")
+    suspend fun findArchiveByOwnerNameAndPeriod(ownerName: String, year: Int, month: Int?): SmsArchiveEntity?
 
     @Query("SELECT * FROM sms_archives WHERE folderUri = :folderUri LIMIT 1")
     suspend fun findArchiveByFolderUri(folderUri: String): SmsArchiveEntity?

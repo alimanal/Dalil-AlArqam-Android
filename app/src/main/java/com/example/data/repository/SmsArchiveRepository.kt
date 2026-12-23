@@ -26,9 +26,45 @@ class SmsArchiveRepository(
 
     fun observeFiles(archiveId: Long) = smsDao.observeFiles(archiveId)
 
-    suspend fun createArchive(name: String, folderUri: String? = null, collectionName: String? = null, collectionId: String? = null, ownerName: String? = null, ownerPhone: String? = null, ownerPhoneAliases: List<String> = emptyList()): Long {
+    private fun validateArchivePeriod(year: Int?, month: Int?) {
+        require(year == null || year in 1900..2200) { "السنة خارج النطاق المقبول." }
+        require(month == null || month in 1..12) { "الشهر يجب أن يكون بين 1 و12." }
+        require(month == null || year != null) { "لا يمكن تحديد شهر دون سنة." }
+    }
+
+    /** Creates an empty, durable path marker so a month remains visible before the first handset import. */
+    suspend fun createArchivePath(year: Int, month: Int?, note: String?): Long {
+        validateArchivePeriod(year, month)
+        val existing = smsDao.findPeriodContainer(year, month)
+        if (existing != null) {
+            smsDao.updateArchivePeriod(existing.id, year, month, note?.trim()?.takeIf(String::isNotBlank), true, System.currentTimeMillis())
+            return existing.id
+        }
+        val monthLabel = month?.let { String.format(java.util.Locale.ROOT, "%02d", it) + " - " + SMS_MONTH_NAMES[it - 1] }
+        val pathName = if (monthLabel == null) "أرشيف عام $year" else "أرشيف $monthLabel $year"
+        return createArchive(
+            name = pathName,
+            archiveYear = year,
+            archiveMonth = month,
+            archiveNote = note,
+            isPeriodContainer = true
+        )
+    }
+
+    suspend fun updateArchivePeriod(archiveId: Long, year: Int?, month: Int?) {
+        validateArchivePeriod(year, month)
+        require(smsDao.getArchive(archiveId) != null) { "الأرشيف المحدد غير موجود." }
+        smsDao.updateArchivePeriod(archiveId, year, month, null, false, System.currentTimeMillis())
+    }
+
+    companion object {
+        val SMS_MONTH_NAMES = listOf("يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر")
+    }
+
+    suspend fun createArchive(name: String, folderUri: String? = null, collectionName: String? = null, collectionId: String? = null, ownerName: String? = null, ownerPhone: String? = null, ownerPhoneAliases: List<String> = emptyList(), archiveYear: Int? = null, archiveMonth: Int? = null, archiveNote: String? = null, isPeriodContainer: Boolean = false): Long {
         val cleanName = name.trim()
         require(cleanName.isNotEmpty()) { "اسم الأرشيف مطلوب." }
+        validateArchivePeriod(archiveYear, archiveMonth)
         if (!folderUri.isNullOrBlank()) {
             smsDao.findArchiveByFolderUri(folderUri)?.let { return it.id }
         }
@@ -42,6 +78,10 @@ class SmsArchiveRepository(
                 ownerName = ownerName?.trim()?.takeIf(String::isNotBlank),
                 ownerPhone = ownerPhone?.trim()?.takeIf(String::isNotBlank),
                 ownerPhoneAliases = encodeOwnerPhoneAliases(ownerPhone, ownerPhoneAliases),
+                archiveYear = archiveYear,
+                archiveMonth = archiveMonth,
+                archiveNote = archiveNote?.trim()?.takeIf(String::isNotBlank),
+                isPeriodContainer = isPeriodContainer,
                 createdAt = now,
                 updatedAt = now
             )
@@ -67,6 +107,26 @@ class SmsArchiveRepository(
         return smsDao.findArchiveByOwnerName(cleanName)
     }
 
+    /** Reuses one handset archive only inside the selected year/month, keeping different months distinct. */
+    suspend fun findExistingArchiveForOwnerInPeriod(
+        ownerName: String?,
+        ownerPhone: String?,
+        ownerPhoneAliases: List<String> = emptyList(),
+        year: Int,
+        month: Int?
+    ): SmsArchiveEntity? {
+        validateArchivePeriod(year, month)
+        val suppliedPhones = (listOfNotNull(ownerPhone) + ownerPhoneAliases).map { it.trim() }.filter(String::isNotBlank)
+        val normalizedPhones = suppliedPhones.mapNotNull { raw ->
+            PhoneNormalizer.normalize(raw, "YE").takeIf { it.isValid }?.normalizedPhone
+        }.distinct()
+        normalizedPhones.forEach { phone ->
+            smsDao.findArchiveByOwnerPhoneAndPeriod(phone, year, month)?.let { return it }
+        }
+        val cleanName = ownerName?.trim()?.takeIf(String::isNotBlank) ?: return null
+        return smsDao.findArchiveByOwnerNameAndPeriod(cleanName, year, month)
+    }
+
 
     /**
      * Reuses an archive by verified phone, or by exact owner name when no phone is
@@ -90,10 +150,13 @@ class SmsArchiveRepository(
         ownerPhoneAliases: List<String> = emptyList(),
         ownerFolderKey: String? = null,
         primaryPhoneFromFile: Boolean = false,
-        allowNameOnlyReuse: Boolean = true
+        allowNameOnlyReuse: Boolean = true,
+        archiveYear: Int? = null,
+        archiveMonth: Int? = null
     ): Long {
         val cleanCollection = collectionName.trim()
         require(cleanCollection.isNotEmpty()) { "اسم مسار الأرشفة مطلوب." }
+        validateArchivePeriod(archiveYear, archiveMonth)
 
         val suppliedPhone = ownerPhone?.trim().orEmpty()
         val normalized = suppliedPhone.takeIf(String::isNotBlank)?.let { PhoneNormalizer.normalize(it, "YE") }
@@ -132,6 +195,9 @@ class SmsArchiveRepository(
             if (aliases != existing.ownerPhoneAliases) {
                 smsDao.updateArchiveOwnerPhoneAliases(existing.id, aliases, System.currentTimeMillis())
             }
+            if (archiveYear != null || existing.archiveYear == null) {
+                smsDao.updateArchivePeriod(existing.id, archiveYear, archiveMonth, existing.archiveNote, false, System.currentTimeMillis())
+            }
             if ((existing.ownerName.isNullOrBlank() && cleanName != null) ||
                 (existing.ownerPhone.isNullOrBlank() && cleanPhone != null)
             ) {
@@ -159,7 +225,9 @@ class SmsArchiveRepository(
                 collectionName = cleanCollection,
                 collectionId = collectionId?.trim()?.takeIf(String::isNotBlank),
                 ownerPhoneAliases = encodeOwnerPhoneAliases(cleanPhone, allOwnerPhones),
-                folderUri = ownerFolderKey?.takeIf { matchPhones.isEmpty() }
+                folderUri = ownerFolderKey?.takeIf { matchPhones.isEmpty() },
+                archiveYear = archiveYear,
+                archiveMonth = archiveMonth
             )
         )
     }

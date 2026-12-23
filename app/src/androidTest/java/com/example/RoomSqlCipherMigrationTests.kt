@@ -17,17 +17,17 @@ import java.io.File
 import java.security.SecureRandom
 
 /**
- * Verifies that a real encrypted Room database at schema version 21 upgrades to version 26.
+ * Verifies that a real encrypted Room database at schema version 21 upgrades to version 27.
  *
  * The test starts from the current Room schema, removes every SMS column and index introduced
- * in versions 22-26, resets user_version to 21, then opens the file through the production
+ * in versions 22-27, resets user_version to 21, then opens the file through the production
  * SQLCipher-backed migration chain. This keeps the fixture faithful as new migrations are added.
  */
 @RunWith(AndroidJUnit4::class)
 class RoomSqlCipherMigrationTests {
 
     @Test
-    fun encryptedVersion21DatabaseMigratesTo26WithoutLosingSmsArchiveIdentity() = runBlocking {
+    fun encryptedVersion21DatabaseMigratesTo27WithoutLosingSmsArchiveIdentityAndKeepsLegacyUnclassified() = runBlocking {
         System.loadLibrary("sqlcipher")
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val databaseName = "sqlcipher-room-migration-${System.nanoTime()}.db"
@@ -75,6 +75,11 @@ class RoomSqlCipherMigrationTests {
             ).use { legacy ->
                 legacy.execSQL("DROP INDEX IF EXISTS index_sms_archives_collectionName_ownerPhone")
                 legacy.execSQL("DROP INDEX IF EXISTS index_sms_archives_collectionId_ownerPhone")
+                legacy.execSQL("DROP INDEX IF EXISTS index_sms_archives_archiveYear_archiveMonth_isPeriodContainer")
+                legacy.execSQL("ALTER TABLE sms_archives DROP COLUMN archiveNote")
+                legacy.execSQL("ALTER TABLE sms_archives DROP COLUMN archiveMonth")
+                legacy.execSQL("ALTER TABLE sms_archives DROP COLUMN archiveYear")
+                legacy.execSQL("ALTER TABLE sms_archives DROP COLUMN isPeriodContainer")
 
                 legacy.execSQL("ALTER TABLE sms_archives DROP COLUMN ownerPhoneAliases")
                 legacy.execSQL("ALTER TABLE sms_archives DROP COLUMN collectionId")
@@ -88,7 +93,7 @@ class RoomSqlCipherMigrationTests {
                 assertEquals("Fixture must represent schema version 21.", 21, legacy.version)
             }
 
-            // The production Room builder must execute the complete 21 -> 26 migration chain.
+            // The production Room builder must execute the complete 21 -> 27 migration chain.
             val migrated = Room.databaseBuilder(
                 context,
                 DaleelDatabase::class.java,
@@ -125,7 +130,11 @@ class RoomSqlCipherMigrationTests {
                     check(cursor.moveToFirst()) { "Room did not return the database schema version." }
                     cursor.getInt(0)
                 }
-                assertEquals("Encrypted Room database must finish at schema version 26.", 26, schemaVersion)
+                assertEquals("Encrypted Room database must finish at schema version 27.", 27, schemaVersion)
+                assertEquals("Legacy archives stay unclassified after migration.", false, restored?.isPeriodContainer)
+                assertNull("Legacy archive year must remain null after migration.", restored?.archiveYear)
+                assertNull("Legacy archive month must remain null after migration.", restored?.archiveMonth)
+                assertNull("Legacy archive note must remain null after migration.", restored?.archiveNote)
 
                 val collectionIndexCount = migrated.openHelper.writableDatabase.query(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN (" +
