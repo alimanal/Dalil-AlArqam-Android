@@ -95,8 +95,8 @@ object SmsImportPipeline {
             val normalized = ArabicNormalizer.normalize(raw).lowercase(Locale.ROOT)
                 .replace(Regex("[\\s_\\-]+"), "")
             return when (normalized) {
-                "inbox", "incoming", "received", "receive", "in", "وارد", "واردة", "وارده", "استلام" -> "IN"
-                "sent", "outbox", "outgoing", "send", "out", "صادر", "صادرة", "صادره", "ارسال" -> "OUT"
+                "inbox", "incoming", "received", "receive", "reciever", "receiver", "in", "وارد", "واردة", "وارده", "استلام" -> "IN"
+                "sent", "outbox", "outgoing", "send", "sender", "out", "صادر", "صادرة", "صادره", "ارسال" -> "OUT"
                 else -> null
             }
         }
