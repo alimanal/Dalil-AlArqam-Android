@@ -123,15 +123,39 @@ object SheetContentClassifier {
      * Strict SMS-only classifier for the dedicated archive importer. Each worksheet is
      * evaluated independently, allowing SMS sheets while suppressing contacts and CDR.
      */
-    fun classifySmsSheet(rows: List<List<String>>, fileName: String? = null): SheetContentClassification {
-        if (rows.isEmpty()) {
-            return SheetContentClassification(SheetContentType.UNCERTAIN, 0, listOf("لا توجد صفوف للفحص."))
-        }
+    fun classifySmsSheet(
+        rows: List<List<String>>,
+        fileName: String? = null,
+        sheetName: String? = null
+    ): SheetContentClassification {
         if (fileName?.substringAfterLast('/')?.endsWith(".zip", ignoreCase = true) == true) {
             return SheetContentClassification(SheetContentType.UNCERTAIN, 0, listOf("ملفات ZIP مستبعدة من استيراد SMS."))
         }
 
-        // [مُعدل] Use the same detector as the preview/import pipeline. It searches the
+        val names = listOfNotNull(fileName, sheetName)
+        val excludedName = names.firstOrNull(::isExplicitNonSmsArchiveName)
+        if (excludedName != null) {
+            val compact = normalizeNameSignal(excludedName)
+            val type = if (compact.contains("call") || compact.contains("مكالم")) {
+                SheetContentType.CALL_LOG
+            } else {
+                SheetContentType.CONTACTS
+            }
+            return SheetContentClassification(type, 100, listOf("اسم الملف أو الورقة يحدد مصدراً غير SMS صراحةً."))
+        }
+        val explicitName = names.firstOrNull(::hasExplicitSmsName)
+        if (explicitName != null) {
+            return SheetContentClassification(
+                SheetContentType.SMS,
+                100,
+                listOf("اسم الملف أو الورقة يتضمن تسمية SMS صريحة: $explicitName")
+            )
+        }
+        if (rows.isEmpty()) {
+            return SheetContentClassification(SheetContentType.UNCERTAIN, 0, listOf("لا توجد صفوف للفحص."))
+        }
+
+        // Use the same detector as the preview/import pipeline. It searches the
         // first 200 physical rows and skips report titles before resolving the table header.
         val sample = rows.take(200).mapIndexed { index, cells ->
             SmsRawSpreadsheetRow("SMS", index + 1L, cells)
@@ -190,6 +214,29 @@ object SheetContentClassifier {
             0,
             listOf("لم ينجح كاشف أعمدة الرسائل ولم تظهر بصمة قالب SMS مؤكدة.")
         )
+    }
+
+    private fun normalizeNameSignal(value: String): String =
+        ArabicNormalizer.normalize(value.substringAfterLast('/').substringAfterLast('\\\\'))
+            .lowercase(Locale.ROOT)
+            .filter(Char::isLetterOrDigit)
+
+    private fun isExplicitNonSmsArchiveName(value: String): Boolean {
+        val normalized = normalizeNameSignal(value)
+        return listOf(
+            "contact", "contacts", "phonebook", "addressbook", "callhistory",
+            "calllog", "callrecord", "cdr", "networkrecord",
+            "سجلالمكالمات", "سجلمكالمات", "دليل الهاتف", "دفترالعناوين"
+        ).any { normalized.contains(normalizeNameSignal(it)) }
+    }
+
+    private fun hasExplicitSmsName(value: String): Boolean {
+        val leaf = value.substringAfterLast('/').substringAfterLast('\\\\').substringBeforeLast('.', value)
+        val normalized = normalizeNameSignal(leaf)
+        return listOf(
+            "sms", "message", "messages", "رسائل", "الرسائل",
+            "نصية", "رسائلفورية", "دردشة"
+        ).any { normalized.contains(normalizeNameSignal(it)) }
     }
 
     fun classify(sheet: ParsedSheetTable, fileName: String? = null): SheetContentClassification {
