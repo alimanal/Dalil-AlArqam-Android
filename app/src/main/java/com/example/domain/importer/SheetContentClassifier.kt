@@ -224,7 +224,7 @@ object SheetContentClassifier {
     }
 
     private fun normalizeNameSignal(value: String): String =
-        ArabicNormalizer.normalize(value.substringAfterLast('/').substringAfterLast('\\\\'))
+        ArabicNormalizer.normalize(value.substringAfterLast('/').substringAfterLast('\\'))
             .lowercase(Locale.ROOT)
             .filter(Char::isLetterOrDigit)
 
@@ -238,7 +238,7 @@ object SheetContentClassifier {
     }
 
     private fun hasExplicitSmsName(value: String): Boolean {
-        val leaf = value.substringAfterLast('/').substringAfterLast('\\\\').substringBeforeLast('.', value)
+        val leaf = value.substringAfterLast('/').substringAfterLast('\\').substringBeforeLast('.', value)
         val normalized = normalizeNameSignal(leaf)
         return listOf(
             "sms", "message", "messages", "رسائل", "الرسائل",
