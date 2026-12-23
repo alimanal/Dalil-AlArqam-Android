@@ -724,10 +724,12 @@ fun SmsArchiveScreen(
                     }
                     if (archiveHierarchy.generalArchives.isNotEmpty()) {
                         item(key = "sms_archive_general_header") {
-                            SectionHeading(
-                                "أرشيفات عامة / بدون سنة",
-                                "أرشيفات قديمة أو غير مصنفة زمنياً؛ ستبقى ظاهرة هنا حتى تعيّن لها سنة وشهراً."
-                            )
+                            Column(Modifier.fillMaxWidth().testTag("sms_archive_general_header")) {
+                                SectionHeading(
+                                    "أرشيفات عامة / بدون سنة",
+                                    "أرشيفات قديمة أو غير مصنفة زمنياً؛ ستبقى ظاهرة هنا حتى تعيّن لها سنة وشهراً."
+                                )
+                            }
                         }
                         val generalCollections = archiveHierarchy.generalArchives
                             .filter { !it.collectionName.isNullOrBlank() }
@@ -1125,7 +1127,10 @@ fun SmsArchiveScreen(
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             dragHandle = { BottomSheetDefaults.DragHandle() }
         ) {
-            Column(Modifier.fillMaxWidth().imePadding().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 Text("إنشاء مسار أرشيف", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 ArchiveYearMonthSelector(
                     yearText = archivePathYear,
@@ -1162,7 +1167,10 @@ fun SmsArchiveScreen(
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             dragHandle = { BottomSheetDefaults.DragHandle() }
         ) {
-            Column(Modifier.fillMaxWidth().imePadding().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 Text("توجيه ملفات SMS المستوردة", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text("اختر السنة والشهر اللذين ستُصنّف تحتهما أرشيفات الأشخاص الناتجة عن الملفات.")
                 ArchiveYearMonthSelector(
