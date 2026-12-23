@@ -47,7 +47,7 @@ object SmsArchivePeriod {
     fun periodLabel(year: Int?, month: Int?): String = when {
         year == null -> "أرشيفات عامة / بدون سنة"
         month == null -> "أرشيف عام $year"
-        month != null && month in 1..12 -> "شهر ${monthLabel(month)} $year"
+        month in 1..12 -> "شهر ${monthLabel(month)} $year"
         else -> "أرشيف عام $year"
     }
 
