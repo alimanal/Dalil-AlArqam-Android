@@ -248,7 +248,7 @@ fun SmsArchiveScreen(
             state.infoMessage?.let { message ->
                 item(key = "sms_archive_info") { NoticeCard(message, false) }
             }
-            if (state.skippedFileIssues.isNotEmpty()) {
+            if (!state.isImporting && state.skippedFileIssues.isNotEmpty()) {
                 item(key = "sms_archive_skipped_files") {
                     Card(
                         Modifier.fillMaxWidth().testTag("sms_archive_skipped_files"),

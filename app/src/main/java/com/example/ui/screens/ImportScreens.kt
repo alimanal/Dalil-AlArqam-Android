@@ -305,7 +305,7 @@ fun ImportSpreadsheetScreen(
                     }
                 }
             }
-            if (state.folderScanIssues.isNotEmpty()) {
+            if (!state.isImporting && state.folderScanIssues.isNotEmpty()) {
                 item {
                     Card(Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {

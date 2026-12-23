@@ -228,16 +228,22 @@ class SmsArchiveImportWorker(
             var lastProgressAtMs = SystemClock.elapsedRealtime()
 
             suspend fun publishRowProgress(stage: String) {
+                val visibleStage = if (task.batchId != null) {
+                    "ملف ${task.batchIndex} من ${task.batchCount} • $stage"
+                } else stage
                 setProgress(
                     workDataOf(
+                        KEY_BATCH_INDEX to task.batchIndex.takeIf { task.batchId != null },
+                        KEY_BATCH_COUNT to task.batchCount.takeIf { task.batchId != null },
                         KEY_TOTAL_ROWS to totalRows,
+                        KEY_IMPORTED_ROWS to batch.size.toLong(),
                         KEY_EXCLUDED_ROWS to excludedRows,
                         KEY_INVALID_ROWS to invalidRows,
                         KEY_REVIEW_ROWS to reviewRows,
-                        KEY_STAGE to stage
+                        KEY_STAGE to visibleStage
                     )
                 )
-                setForeground(createForegroundInfo(stage))
+                setForeground(createForegroundInfo(visibleStage))
                 lastProgressRows = totalRows
                 lastProgressAtMs = SystemClock.elapsedRealtime()
             }

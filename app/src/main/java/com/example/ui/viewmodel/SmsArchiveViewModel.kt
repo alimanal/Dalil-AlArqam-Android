@@ -1918,7 +1918,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             return "اسم صاحب التفريغ مطلوب للملف «${preview.fileName}»."
         }
         val aliasTokens = preview.ownerPhoneAliasesText
-            .split(Regex("""[,;،|\\n]|\\s*-\\s*"""))
+            .split(Regex("""[,;،|\n]|\s*-\s*"""))
             .map(String::trim)
             .filter(String::isNotBlank)
         if (aliasTokens.any { !PhoneNormalizer.normalize(it, "YE").isValid }) {
@@ -2337,7 +2337,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         val output = info.outputData
                         val importedCount = output.getInt(
                             SmsArchiveImportWorker.KEY_IMPORTED_FILES_COUNT,
-                            if (output.getLong(SmsArchiveImportWorker.KEY_IMPORTED_ROWS, 0L) > 0L) 1 else 0
+                            if (output.getString(SmsArchiveImportWorker.KEY_FILE_NAME).isNullOrBlank()) 0 else 1
                         )
                         val skippedCount = output.getInt(SmsArchiveImportWorker.KEY_SKIPPED_FILES_COUNT, 0)
                         val duplicateCount = output.getInt(SmsArchiveImportWorker.KEY_DUPLICATE_FILES_COUNT, 0)
@@ -2883,13 +2883,12 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private fun cleanupPendingPreviews(state: SmsArchiveUiState) {
+        // Once WorkManager owns the task journal, every staged file belongs to the worker.
         if (state.isImporting) return
-        val activePath: String? = null
         (listOfNotNull(state.preview) + state.queuedPreviews)
             .asSequence()
             .map { it.stagedFilePath }
             .distinct()
-            .filter { it != activePath }
             .forEach { path -> runCatching { File(path).delete() }.fold(onSuccess = {}, onFailure = {}) }
     }
 
