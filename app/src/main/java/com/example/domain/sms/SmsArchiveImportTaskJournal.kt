@@ -13,6 +13,8 @@ data class SmsSheetImportMapping(
     val sheetName: String,
     val senderColumn: Int? = null,
     val receiverColumn: Int? = null,
+    val senderNameColumn: Int? = null,
+    val receiverNameColumn: Int? = null,
     val bodyColumn: Int,
     val dateColumn: Int,
     val timeColumn: Int? = null,
@@ -32,6 +34,8 @@ data class SmsSheetImportMapping(
     fun toDomain(): SmsColumnMapping = SmsColumnMapping(
         senderColumn = senderColumn,
         receiverColumn = receiverColumn,
+        senderNameColumn = senderNameColumn,
+        receiverNameColumn = receiverNameColumn,
         bodyColumn = bodyColumn,
         dateColumn = dateColumn,
         timeColumn = timeColumn,
