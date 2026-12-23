@@ -65,7 +65,10 @@ data class SmsArchiveImportTask(
     val excludeMissedCallNotifications: Boolean = true,
     val allowedSenders: List<String> = emptyList(),
     val allowedPhrases: List<String> = emptyList(),
-    val sourceFileId: Long? = null
+    val sourceFileId: Long? = null,
+    val batchId: String? = null,
+    val batchIndex: Int = 1,
+    val batchCount: Int = 1
 )
 
 /** Persists larger import metadata outside WorkManager Data, whose serialized payload is limited. */
@@ -103,6 +106,11 @@ class SmsArchiveImportTaskJournal(context: Context) {
         directory.listFiles { file -> file.isFile && file.extension.equals("json", ignoreCase = true) }
             ?.mapNotNull { get(it.nameWithoutExtension) }
             .orEmpty()
+
+    fun getBatch(batchId: String): List<SmsArchiveImportTask> =
+        getAllTasks()
+            .filter { it.batchId == batchId }
+            .sortedBy { it.batchIndex }
 
     fun delete(taskId: String) {
         if (!taskId.matches(Regex("[A-Za-z0-9-]{1,80}"))) return

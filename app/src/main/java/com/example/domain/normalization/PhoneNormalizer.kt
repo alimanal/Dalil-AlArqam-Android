@@ -1,5 +1,7 @@
 package com.example.domain.normalization
 
+import android.util.LruCache
+
 import com.google.i18n.phonenumbers.NumberParseException
 import com.google.i18n.phonenumbers.PhoneNumberUtil
 import com.google.i18n.phonenumbers.Phonenumber
@@ -34,8 +36,21 @@ object PhoneNormalizer {
     private val YEMEN_MOBILE_PREFIXES = setOf("70", "71", "72", "73", "77", "78")
     private val YEMEN_LANDLINE_PREFIXES = setOf("01", "02", "03", "04", "05", "06", "07")
     private val STRIP_FORMATTING_REGEX = Regex("[\\s\\p{Z}\\-‐‑‒–—―()./\\u200E\\u200F\\u202A-\\u202E]")
+    private val normalizedPhoneCache = LruCache<String, NormalizedPhoneResult>(4_096)
 
     fun normalize(rawInput: String, defaultRegion: String = "YE"): NormalizedPhoneResult {
+        val cacheKey = defaultRegion.uppercase(Locale.ROOT) + '\u0000' + rawInput
+        synchronized(normalizedPhoneCache) {
+            normalizedPhoneCache.get(cacheKey)?.let { return it }
+        }
+        val result = normalizeUncached(rawInput, defaultRegion)
+        synchronized(normalizedPhoneCache) {
+            normalizedPhoneCache.put(cacheKey, result)
+        }
+        return result
+    }
+
+    private fun normalizeUncached(rawInput: String, defaultRegion: String): NormalizedPhoneResult {
         val original = rawInput.trim()
         if (original.isEmpty()) {
             return NormalizedPhoneResult(
