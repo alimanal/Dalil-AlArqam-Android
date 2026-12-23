@@ -545,8 +545,9 @@ class SmsArchiveScreenUiTests {
         composeRule.onNodeWithText("أرشيف هاتف الاختبار").assertIsDisplayed()
     }
     @Test
-    fun managerCanCreateNamedCollectionAndPickSeveralSmsFiles() {
-        var selectedCollection: String? = null
+    fun ownerCanCreateYearMonthPathAndChooseMultipleFilesForTheSelectedPeriod() {
+        var selectedPath: Triple<Int, Int?, String?>? = null
+        var filePickerPeriod: Pair<Int?, Int?>? = null
         composeRule.setContent {
             DaleelTheme {
                 SmsArchiveScreen(
@@ -572,14 +573,18 @@ class SmsArchiveScreenUiTests {
                     onLoadMoreMessages = {},
                     onCloseConversation = {},
                     onBackToArchives = {},
-                    onPickCollectionFiles = { collectionName, _ -> selectedCollection = collectionName }
+                    onCreateArchivePath = { year, month, note -> selectedPath = Triple(year, month, note) },
+                    onPickFilesForPeriod = { year, month -> filePickerPeriod = year to month }
                 )
             }
         }
-        composeRule.onNodeWithTag("sms_archive_batch_button").performClick()
-        composeRule.onNodeWithTag("sms_archive_collection_name").performTextInput("تفريغات عام 2020")
-        composeRule.onNodeWithText("اختيار ملفات متعددة").performClick()
-        assertEquals("تفريغات عام 2020", selectedCollection)
+        composeRule.onNodeWithTag("sms_archive_create_path").performClick()
+        composeRule.onNodeWithTag("sms_archive_path_note").performTextInput("اختبار مسار أبريل")
+        composeRule.onNodeWithTag("sms_archive_create_path_confirm").performClick()
+        assertEquals(Triple(2020, null, "اختبار مسار أبريل"), selectedPath)
+        composeRule.onNodeWithTag("sms_archive_import_files").performClick()
+        composeRule.onNodeWithTag("sms_archive_files_target_confirm").performClick()
+        assertEquals(2020 to null, filePickerPeriod)
     }
 
     @Test
@@ -749,9 +754,10 @@ class SmsArchiveScreenUiTests {
             }
         }
 
-        composeRule.onNodeWithTag("sms_archive_pick_files").assertIsDisplayed().performClick()
-        composeRule.onNodeWithTag("sms_archive_pick_folder").assertIsDisplayed().performClick()
-        assertEquals(1, filePickerCalls)
+        composeRule.onNodeWithTag("sms_archive_import_files").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("sms_archive_files_target_confirm").performClick()
+        composeRule.onNodeWithTag("sms_archive_import_folders").assertIsDisplayed().performClick()
+        assertEquals(0, filePickerCalls)
         assertEquals(1, folderPickerCalls)
     }
 
