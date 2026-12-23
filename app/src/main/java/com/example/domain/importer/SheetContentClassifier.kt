@@ -203,10 +203,6 @@ object SheetContentClassifier {
                 listOf("اسم الملف أو الورقة يتضمن تسمية SMS صريحة: $explicitName")
             )
         }
-        if (excludedNameType == SheetContentType.CONTACTS) {
-            return SheetContentClassification(SheetContentType.CONTACTS, 100, listOf("اسم الملف أو الورقة يشير إلى دفتر جهات اتصال."))
-        }
-
         // [مُضاف] A valid mapping is decisive when no explicit Contacts/CDR schema matched.
         // Conversation-level fields such as "Start Time: Date/Time" do not override
         // message endpoints, message body and a separate message timestamp.
@@ -224,6 +220,10 @@ object SheetContentClassifier {
                 listOf("تطابق قالب تفريغ SMS معروف.")
             )
         }
+        if (excludedNameType == SheetContentType.CONTACTS) {
+            return SheetContentClassification(SheetContentType.CONTACTS, 100, listOf("اسم الملف أو الورقة يشير إلى دفتر جهات اتصال."))
+        }
+
         return SheetContentClassification(
             SheetContentType.UNCERTAIN,
             0,
