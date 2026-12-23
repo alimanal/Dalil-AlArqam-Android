@@ -201,6 +201,7 @@ data class SmsArchiveUiState(
     val pendingFolderDisplayName: String? = null,
     val pendingFolderTargetCollectionName: String? = null,
     val pendingFolderOwnerLevel: Int = 0,
+    val pendingFolderOwnerOverrides: Map<String, String> = emptyMap(),
     val pendingFolderOwnerGroups: List<FolderOwnerGroupPreview> = emptyList(),
     val selectedPendingFolderOwnerKey: String? = null,
     val selectedArchiveCollectionName: String? = null,
@@ -467,6 +468,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             pendingCollectionFolderId = null,
             pendingFolderDisplayName = null,
             pendingFolderTargetCollectionName = null,
+            pendingFolderOwnerOverrides = emptyMap(),
             pendingFolderOwnerGroups = emptyList(),
             selectedPendingFolderOwnerKey = null
         ) }
@@ -545,6 +547,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         pendingFolderDisplayName = pending.files.firstOrNull()?.folderSegments?.firstOrNull() ?: folderName,
                         pendingFolderTargetCollectionName = pending.collectionName ?: folderName,
                         pendingFolderOwnerLevel = 0,
+                        pendingFolderOwnerOverrides = emptyMap(),
                         pendingFolderOwnerGroups = groups,
                         selectedPendingFolderOwnerKey = groups.firstOrNull()?.key,
                         infoMessage = "راجع مستوى المجلد واسم كل أرشيف قبل اعتماد الاستيراد."
@@ -560,7 +563,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
 
     private fun buildPendingFolderOwnerGroups(
         files: List<SmsFolderImportFile>,
-        level: Int
+        level: Int,
+        overrides: Map<String, String> = emptyMap()
     ): List<FolderOwnerGroupPreview> {
         return files.groupBy { file ->
             OwnerFolderNameResolver.resolveAtLevel(file.folderSegments, file.fileName, level).key
@@ -570,16 +574,21 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             FolderOwnerGroupPreview(
                 key = key,
                 folderName = selection.folderName,
-                ownerName = selection.ownerName,
+                ownerName = overrides[key]?.trim()?.takeIf(String::isNotBlank) ?: selection.ownerName,
                 fileCount = groupedFiles.size,
-                contextLabel = selection.folderSegments.joinToString(" / ")
+                contextLabel = (selection.folderSegments.ifEmpty { first.folderSegments + first.fileName })
+                .joinToString(" / ")
             )
         }
     }
 
     fun setPendingFolderOwnerLevel(level: Int) {
         if (level !in 0..2 || pendingFolderImport == null) return
-        val groups = buildPendingFolderOwnerGroups(pendingFolderImport!!.files, level)
+        val groups = buildPendingFolderOwnerGroups(
+            pendingFolderImport!!.files,
+            level,
+            _state.value.pendingFolderOwnerOverrides
+        )
         _state.update { it.copy(
             pendingFolderOwnerLevel = level,
             pendingFolderOwnerGroups = groups,
@@ -596,11 +605,18 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun updatePendingFolderOwnerGroup(key: String, ownerName: String) {
-        _state.update { current ->
-            current.copy(pendingFolderOwnerGroups = current.pendingFolderOwnerGroups.map { group ->
-                if (group.key == key) group.copy(ownerName = ownerName) else group
-            })
+        val current = _state.value
+        if (current.pendingFolderOwnerGroups.none { it.key == key }) return
+        val overrides = current.pendingFolderOwnerOverrides + (key to ownerName)
+        val groups = pendingFolderImport?.let { pending ->
+            buildPendingFolderOwnerGroups(pending.files, current.pendingFolderOwnerLevel, overrides)
+        } ?: current.pendingFolderOwnerGroups.map { group ->
+            if (group.key == key) group.copy(ownerName = ownerName) else group
         }
+        _state.update { it.copy(
+            pendingFolderOwnerOverrides = overrides,
+            pendingFolderOwnerGroups = groups
+        ) }
     }
 
     private fun preparePendingFolderOwnerSelection(
@@ -724,6 +740,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             pendingCollectionFolderId = null,
             pendingFolderDisplayName = null,
             pendingFolderTargetCollectionName = null,
+            pendingFolderOwnerOverrides = emptyMap(),
             pendingFolderOwnerGroups = emptyList(),
             selectedPendingFolderOwnerKey = null,
             pendingFolderOwnerLevel = 0
@@ -901,6 +918,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         pendingFolderDisplayName = folderRootName,
                         pendingFolderTargetCollectionName = cleanName,
                         pendingFolderOwnerLevel = 0,
+                        pendingFolderOwnerOverrides = emptyMap(),
                         pendingFolderOwnerGroups = groups,
                         selectedPendingFolderOwnerKey = groups.firstOrNull()?.key,
                         infoMessage = "راجع أسماء أصحاب التفريغات ومستوى المجلد قبل إلحاق الملفات بالمسار المحدد."

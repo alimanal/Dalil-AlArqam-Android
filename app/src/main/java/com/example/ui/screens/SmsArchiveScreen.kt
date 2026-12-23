@@ -105,6 +105,12 @@ fun SmsArchiveScreen(
     var renameArchiveName by remember { mutableStateOf("") }
     var manageArchiveId by remember { mutableStateOf<Long?>(null) }
     var manageNewCollectionName by remember { mutableStateOf("") }
+    LaunchedEffect(state.pendingCollectionFolderName, state.pendingFolderTargetCollectionName) {
+        if (state.pendingCollectionFolderName != null) {
+            manageNewCollectionName = state.pendingFolderTargetCollectionName
+                ?: state.pendingCollectionFolderName.orEmpty()
+        }
+    }
     var showMessageDateRangePicker by remember { mutableStateOf(false) }
     var showArchiveDateRangePicker by remember { mutableStateOf(false) }
     var archiveStartDateMillis by rememberSaveable { mutableStateOf<Long?>(null) }

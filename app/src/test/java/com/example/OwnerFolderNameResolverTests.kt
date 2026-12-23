@@ -289,6 +289,31 @@ class OwnerFolderNameResolverTests {
         assertTrue(first.key != second.key)
     }
 
+
+    @Test fun fallbackKeysIncludeFolderPathToAvoidRepeatedFileNameCollisions() {
+        val march = OwnerFolderNameResolver.resolveAtLevel(
+            listOf("تفريغات", "شهر 3"),
+            "contacts.xlsx",
+            2
+        )
+        val april = OwnerFolderNameResolver.resolveAtLevel(
+            listOf("تفريغات", "شهر 4"),
+            "contacts.xlsx",
+            2
+        )
+        assertTrue(march.key != april.key)
+    }
+
+    @Test fun autoLevelSkipsChatAndConversationFolders() {
+        val result = OwnerFolderNameResolver.resolveAtLevel(
+            listOf("تفريغات شهر 3", "أحمد صالح محمد", "دردشة", "محادثات"),
+            "Messages.xlsx",
+            0
+        )
+        assertEquals("أحمد صالح محمد", result.ownerName)
+        assertEquals(listOf("تفريغات شهر 3", "أحمد صالح محمد"), result.folderSegments)
+    }
+
     @Test fun autoLevelSkipsDeviceAndMessageFoldersAndUsesPersonAncestor() {
         val result = OwnerFolderNameResolver.resolveAtLevel(
             listOf("تفريغات شهر 3", "أحمد صالح محمد", "جوال 1", "رسائل"),

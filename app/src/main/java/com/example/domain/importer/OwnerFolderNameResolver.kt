@@ -46,6 +46,8 @@ object OwnerFolderNameResolver {
     private val genericNames = setOf(
         "تفريغ", "تفريغات", "عام", "سنة", "سنوات", "السنوات", "شهر", "اشهر", "الشهور",
         "contacts", "contact", "phonebook", "phonebooks", "sms", "messages", "message",
+        "chat", "chats", "conversation", "conversations", "text messages", "texts",
+        "دردشة", "الدردشة", "محادثة", "محادثات", "المحادثات", "الرسائل", "رسائل نصية", "الرسائل النصية",
         "year", "years", "month", "months", "new contacts", "أسماء", "الاسماء", "الأسماء", "الأرقام",
         "inbox", "sent", "دليل", "ارقام", "جهات", "جهات الاتصال", "رسائل",
         "مجلد جديد", "new folder", "newfolder", "downloads", "download", "documents", "document",
@@ -155,8 +157,7 @@ object OwnerFolderNameResolver {
         val ownerName = fileIdentity.ownerName
             ?.takeIf { fileIdentity.normalizedPhoneNumbers.isNotEmpty() }
             ?: cleanFileName(fileName)
-        val fileKey = ArabicNormalizer.normalizeDigitsToAscii(fileName.trim().lowercase(Locale.ROOT))
-            .replace(Regex("\\s+"), " ")
+        val fileKey = stableFolderKey(pathSegments + fileName)
         return FolderOwnerSelection(
             key = "file:" + fileKey,
             folderName = cleanFileName(fileName),
