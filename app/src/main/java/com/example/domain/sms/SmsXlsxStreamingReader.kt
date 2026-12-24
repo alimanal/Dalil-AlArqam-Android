@@ -1,9 +1,5 @@
 package com.example.domain.sms
 
-import android.content.ContentValues
-import android.database.sqlite.SQLiteDatabase
-import android.database.sqlite.SQLiteStatement
-import android.util.LruCache
 import android.util.Xml
 import org.xmlpull.v1.XmlPullParser
 import java.io.File
@@ -16,48 +12,22 @@ data class SmsWorkbookSheet(
     val entryPath: String
 )
 
-/**
- * Reads XLSX worksheets one row at a time. The workbook's shared-string table is spooled
- * to a temporary SQLite file instead of being retained as a giant in-memory List<String>.
- */
+/** Reads XLSX worksheets one row at a time with shared strings held in memory. */
 class SmsXlsxStreamingReader(
     private val file: File,
-    cacheDirectory: File,
+    @Suppress("UNUSED_PARAMETER") cacheDirectory: File,
     private val previewMode: Boolean = false
 ) : SmsStreamingSpreadsheetReader {
 
     private val zip = ZipFile(file)
-    private var sharedStringsFile: File? = null
-    private var sharedStringsDb: SQLiteDatabase? = null
-    private var sharedStringLookup: SQLiteStatement? = null
     private var inMemorySharedStrings: List<String>? = null
-    private val sharedStringCache = LruCache<Long, String>(8_192)
     private val previewSharedStringIndexes = LinkedHashSet<Long>()
     private val previewSharedStrings = HashMap<Long, String>()
 
     init {
         require(file.isFile) { "ملف Excel غير موجود." }
-        // Preview only resolves shared-string indices referenced by the sampled rows.
-        // The full SQLite spool is reserved for the background import reader.
         if (!previewMode) {
-            val sharedStringsEntry = zip.getEntry("xl/sharedStrings.xml")
-            if (sharedStringsEntry == null) {
-                inMemorySharedStrings = emptyList()
-            } else if (sharedStringsEntry.size in 0 until SHARED_STRINGS_MEMORY_LIMIT_BYTES) {
-                inMemorySharedStrings = loadSharedStringsInMemory()
-            } else {
-                val databaseFile = File.createTempFile("sms-shared-strings-", ".db", cacheDirectory)
-                val database = SQLiteDatabase.openOrCreateDatabase(databaseFile.absolutePath, null)
-                database.execSQL(
-                    "CREATE TABLE shared_strings (stringIndex INTEGER PRIMARY KEY NOT NULL, value TEXT NOT NULL)"
-                )
-                sharedStringsFile = databaseFile
-                sharedStringsDb = database
-                sharedStringLookup = database.compileStatement(
-                    "SELECT value FROM shared_strings WHERE stringIndex = ?"
-                )
-                spoolSharedStrings()
-            }
+            inMemorySharedStrings = loadSharedStringsInMemory()
         }
     }
 
@@ -269,7 +239,13 @@ class SmsXlsxStreamingReader(
 
     private fun loadSharedStringsInMemory(): List<String> {
         val entry = zip.getEntry("xl/sharedStrings.xml") ?: return emptyList()
-        val values = ArrayList<String>()
+        val estimatedCapacity = if (entry.size > 0L) {
+            (entry.size / 64L).coerceAtMost(SHARED_STRINGS_MEMORY_LIMIT_BYTES / 64L)
+                .coerceAtLeast(16L).toInt()
+        } else {
+            16
+        }
+        val values = ArrayList<String>(estimatedCapacity)
         val parser = Xml.newPullParser()
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
         zip.getInputStream(entry).use { input ->
@@ -302,60 +278,6 @@ class SmsXlsxStreamingReader(
         return values
     }
 
-    private fun spoolSharedStrings() {
-        val database = sharedStringsDb ?: return
-        val entry = zip.getEntry("xl/sharedStrings.xml") ?: return
-        val parser = Xml.newPullParser()
-        parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-        zip.getInputStream(entry).use { input ->
-            parser.setInput(input, "UTF-8")
-            var event = parser.eventType
-            var inString = false
-            var inText = false
-            var stringIndex = 0L
-            var pending = 0
-            val value = StringBuilder()
-            database.beginTransaction()
-            try {
-                while (event != XmlPullParser.END_DOCUMENT) {
-                    when (event) {
-                        XmlPullParser.START_TAG -> when (parser.name) {
-                            "si" -> {
-                                inString = true
-                                value.setLength(0)
-                            }
-                            "t" -> if (inString) inText = true
-                        }
-                        XmlPullParser.TEXT -> if (inString && inText) value.append(parser.text.orEmpty())
-                        XmlPullParser.END_TAG -> when (parser.name) {
-                            "t" -> inText = false
-                            "si" -> if (inString) {
-                                val values = ContentValues().apply {
-                                    put("stringIndex", stringIndex)
-                                    put("value", value.toString())
-                                }
-                                database.insertOrThrow("shared_strings", null, values)
-                                stringIndex++
-                                pending++
-                                inString = false
-                                if (pending >= 1000) {
-                                    database.setTransactionSuccessful()
-                                    database.endTransaction()
-                                    database.beginTransaction()
-                                    pending = 0
-                                }
-                            }
-                        }
-                    }
-                    event = parser.next()
-                }
-                database.setTransactionSuccessful()
-            } finally {
-                database.endTransaction()
-            }
-        }
-    }
-
     private fun resolveCellValue(type: String, raw: String): String {
         val value = raw.trim()
         return when (type) {
@@ -364,18 +286,7 @@ class SmsXlsxStreamingReader(
                     previewSharedStringIndexes += index
                     "$PREVIEW_SHARED_STRING_PREFIX$index"
                 } else {
-                    inMemorySharedStrings?.getOrNull(index.toInt())
-                        ?: sharedStringCache.get(index)
-                        ?: run {
-                            val resolved = runCatching {
-                                val lookup = sharedStringLookup ?: return@runCatching ""
-                                lookup.clearBindings()
-                                lookup.bindLong(1, index)
-                                lookup.simpleQueryForString()
-                            }.getOrDefault("")
-                            sharedStringCache.put(index, resolved)
-                            resolved
-                        }
+                    inMemorySharedStrings?.getOrNull(index.toInt()).orEmpty()
                 }
             }.orEmpty()
             "inlineStr", "str", "e" -> raw
@@ -444,18 +355,12 @@ class SmsXlsxStreamingReader(
         if (isEmpty()) null else lastKey()
 
     override fun close() {
-        runCatching { sharedStringLookup?.close() }.fold(onSuccess = {}, onFailure = {})
-        runCatching { sharedStringsDb?.close() }.fold(onSuccess = {}, onFailure = {})
         runCatching { zip.close() }.fold(onSuccess = {}, onFailure = {})
-        sharedStringsFile?.let { databaseFile ->
-            runCatching { databaseFile.delete() }.fold(onSuccess = {}, onFailure = {})
-            runCatching { File(databaseFile.absolutePath + "-journal").delete() }.fold(onSuccess = {}, onFailure = {})
-        }
     }
 
     companion object {
         private const val MAX_HEADER_PREAMBLE_ROWS = 200
-        private const val SHARED_STRINGS_MEMORY_LIMIT_BYTES = 4L * 1024L * 1024L
+        private const val SHARED_STRINGS_MEMORY_LIMIT_BYTES = 24L * 1024L * 1024L
         private const val PREVIEW_SHARED_STRING_PREFIX = "\\u0001SMS_SHARED:"
     }
 }

@@ -548,11 +548,12 @@ suspend fun SmsArchiveDao.insertMessagesDeduplicatedFast(
             return@withTransaction SmsBatchInsertResult(0, duplicateInBatch, 0, 0)
         }
 
-        val minTimestamp = candidates.values.minOf { it.timestampMs }
-        val maxTimestamp = candidates.values.maxOf { it.timestampMs }
-        val existing = findExistingMessagesInTimestampRange(archiveId, minTimestamp, maxTimestamp)
-            .map { smsContentIdentity(it.senderNormalized, it.receiverNormalized, it.timestampMs, it.body, ownerPhone) }
-            .toHashSet()
+        val minTimestamp = candidates.keys.minOf { it.timestampMs }
+        val maxTimestamp = candidates.keys.maxOf { it.timestampMs }
+        val existing: HashSet<SmsContentIdentity> =
+            findExistingMessagesInTimestampRange(archiveId, minTimestamp, maxTimestamp)
+                .map { smsContentIdentity(it.senderNormalized, it.receiverNormalized, it.timestampMs, it.body, ownerPhone) }
+                .toHashSet()
         val notYetStored = candidates.filterKeys { it !in existing }.values
         val duplicateInArchive = candidates.size - notYetStored.size
         if (notYetStored.isEmpty()) {
