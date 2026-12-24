@@ -88,7 +88,7 @@ internal class SmsArchiveMonotonicProgressReporter(
     )
 
     companion object {
-        const val UI_INTERVAL_MS = 350L
-        const val NOTIFICATION_INTERVAL_MS = 500L
+        const val UI_INTERVAL_MS = 750L
+        const val NOTIFICATION_INTERVAL_MS = 5_000L
     }
 }
