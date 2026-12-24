@@ -39,6 +39,8 @@ import com.example.domain.sms.SmsImportFilter
 import com.example.domain.sms.SmsColumnDetector
 import com.example.domain.sms.SmsSheetImportMapping
 import com.example.domain.sms.SmsStreamingReaderFactory
+import com.example.domain.sms.SmsArchivePrecheck
+import com.example.domain.sms.SmsTemplatePeek
 import com.example.security.OwnerPermission
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -62,6 +64,8 @@ import java.util.UUID
 import java.util.Calendar
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 enum class SmsColumnRole { SENDER, RECEIVER, SENDER_NAME, RECEIVER_NAME, PEER_PHONE, DIRECTION, PEER_NAME, BODY, DATE, TIME }
 
@@ -1546,54 +1550,88 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 val distinctUris = uris.distinct()
                 val skippedIssues = preSkippedFileIssues.toMutableList()
                 var skippedFileCount = 0
-                withContext(Dispatchers.IO) {
-                    for ((index, uri) in distinctUris.withIndex()) {
-                        val displayName = runCatching { queryDisplayName(uri) }.getOrNull() ?: "ملف ${index + 1}"
+                data class InspectionOutcome(
+                    val index: Int,
+                    val displayName: String,
+                    val attempt: Result<SmsArchiveImportPreview?>
+                )
+
+                val completedCount = AtomicInteger(0)
+                val lastProgressUpdate = AtomicLong(android.os.SystemClock.elapsedRealtime())
+                val targetYearAtStart = _state.value.targetArchiveYear
+                val targetMonthAtStart = _state.value.targetArchiveMonth
+                val indexedUris = distinctUris.mapIndexed { index, uri -> IndexedValue(index, uri) }
+                val outcomes = SmsArchivePrecheck.mapOrderedWithLimit(
+                    items = indexedUris,
+                    maxParallelism = 4,
+                    dispatcher = Dispatchers.IO
+                ) { item ->
+                    val index = item.index
+                    val uri = item.value
+                    val displayName = runCatching { queryDisplayName(uri) }.getOrNull() ?: "ملف ${index + 1}"
+                    val key = uri.toString()
+                    val perUriCollectionName = if (collectionNamesByUri.containsKey(key)) collectionNamesByUri[key] else collectionName
+                    val perUriCollectionId = if (collectionIdsByUri.containsKey(key)) collectionIdsByUri[key] else collectionId
+                    val hasExplicitTargetPeriod = targetPeriodsByUri.containsKey(key)
+                    val targetPeriod = targetPeriodsByUri[key]
+                    val attempt = runCatching {
+                        stageAndInspect(
+                            uri,
+                            archiveId,
+                            perUriCollectionName,
+                            folderSegmentsByUri[key],
+                            perUriCollectionId,
+                            ownerOverridesByUri[key],
+                            if (hasExplicitTargetPeriod) targetPeriod?.first else targetYearAtStart,
+                            if (hasExplicitTargetPeriod) targetPeriod?.second else targetMonthAtStart,
+                            batchFolderNumbersByUri[key]?.first,
+                            batchFolderNumbersByUri[key]?.second
+                        )
+                    }
+
+                    val completed = completedCount.incrementAndGet()
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    val previous = lastProgressUpdate.get()
+                    val publishProgress = completed == distinctUris.size ||
+                        (now - previous >= 150L && lastProgressUpdate.compareAndSet(previous, now))
+                    if (publishProgress) {
                         _state.update { state ->
                             state.copy(
-                                importProgressDone = index.toLong(),
+                                importProgressDone = completed.toLong(),
                                 importProgressTotal = distinctUris.size.toLong(),
-                                importStage = "تحليل الملف ${index + 1} من ${distinctUris.size}: $displayName"
+                                importStage = "اكتمل فحص ${completed} من ${distinctUris.size}: $displayName"
                             )
                         }
-                        val attempt = runCatching {
-                            val key = uri.toString()
-                            val perUriCollectionName = if (collectionNamesByUri.containsKey(key)) collectionNamesByUri[key] else collectionName
-                            val perUriCollectionId = if (collectionIdsByUri.containsKey(key)) collectionIdsByUri[key] else collectionId
-                            val hasExplicitTargetPeriod = targetPeriodsByUri.containsKey(key)
-                            val targetPeriod = targetPeriodsByUri[key]
-                            stageAndInspect(
-                                uri,
-                                archiveId,
-                                perUriCollectionName,
-                                folderSegmentsByUri[key],
-                                perUriCollectionId,
-                                ownerOverridesByUri[key],
-                                if (hasExplicitTargetPeriod) targetPeriod?.first else _state.value.targetArchiveYear,
-                                if (hasExplicitTargetPeriod) targetPeriod?.second else _state.value.targetArchiveMonth,
-                                batchFolderNumbersByUri[key]?.first,
-                                batchFolderNumbersByUri[key]?.second
-                            )
+                    }
+                    InspectionOutcome(index, displayName, attempt)
+                }
+
+                val fatalFailure = outcomes.asSequence()
+                    .mapNotNull { it.attempt.exceptionOrNull() }
+                    .firstOrNull { it is CancellationException || it is Error }
+                if (fatalFailure != null) {
+                    outcomes.mapNotNull { it.attempt.getOrNull() }
+                        .filterNotNull()
+                        .forEach { preview ->
+                            runCatching { File(preview.stagedFilePath).delete() }
+                                .fold(onSuccess = {}, onFailure = {})
                         }
-                        val failure = attempt.exceptionOrNull()
-                        when {
-                            failure is CancellationException || failure is Error -> throw failure
-                            failure != null -> {
-                                skippedFileCount++
-                                skippedIssues += "$displayName: تعذر فتح الملف أو تحليله — ${failure.message ?: failure.javaClass.simpleName}"
-                            }
-                            attempt.getOrNull() != null -> stagedPreviews.add(requireNotNull(attempt.getOrNull()))
-                            else -> {
-                                skippedFileCount++
-                                skippedIssues += "$displayName: لم يُعثر على ورقة SMS قابلة للقراءة أو التعيين."
-                            }
+                    throw fatalFailure
+                }
+
+                // mapOrderedWithLimit returns in source order regardless of completion order.
+                outcomes.forEach { outcome ->
+                    val failure = outcome.attempt.exceptionOrNull()
+                    when {
+                        failure != null -> {
+                            skippedFileCount++
+                            skippedIssues += "${outcome.displayName}: تعذر فتح الملف أو تحليله — ${failure.message ?: failure.javaClass.simpleName}"
                         }
-                        _state.update { state ->
-                            state.copy(
-                                importProgressDone = (index + 1).toLong(),
-                                importProgressTotal = distinctUris.size.toLong(),
-                                importStage = "اكتمل فحص ${index + 1} من ${distinctUris.size}: $displayName"
-                            )
+                        outcome.attempt.getOrNull() != null ->
+                            stagedPreviews.add(requireNotNull(outcome.attempt.getOrNull()))
+                        else -> {
+                            skippedFileCount++
+                            skippedIssues += "${outcome.displayName}: لم يُعثر على ورقة SMS قابلة للقراءة أو التعيين."
                         }
                     }
                 }
@@ -1652,115 +1690,133 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         batchFolderCount: Int? = null
     ): SmsArchiveImportPreview? {
         val name = queryDisplayName(uri) ?: "sms-export"
-        // Reject explicit call-history names early. SMS names are positive evidence in the
-        // worksheet classifier, while ambiguous workbook names still require content checks.
-        // [معدل] لا تمر إلى الفحص أو النسخ المرحلي إلا ملفات Excel ذات الامتداد الصريح.
         if (SmsArchiveFilenameParser.isExcludedNonSmsFileName(name) ||
             !SmsStreamingReaderFactory.isSupportedExtension(name)
         ) return null
+
         runCatching {
             app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }.fold(onSuccess = {}, onFailure = {})
-        val stagingDirectory = File(app.filesDir, "sms-archive-staging").apply { mkdirs() }
-        val staged = File(stagingDirectory, "${UUID.randomUUID()}-${safeFileName(name)}")
-        val digest = MessageDigest.getInstance("SHA-256")
-        try {
-            app.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(staged).use { fileOutput ->
-                    DigestOutputStream(fileOutput, digest).use { output ->
-                        input.copyTo(output, 64 * 1024)
+
+        return SmsArchivePrecheck.stageIfAccepted(
+            peek = {
+                val input = app.contentResolver.openInputStream(uri)
+                    ?: throw IllegalArgumentException("تعذر فتح ملف Excel المحدد: $name")
+                input.use { SmsTemplatePeek.inspect(name, it) }
+            },
+            stage = {
+                val stagingDirectory = File(app.filesDir, "sms-archive-staging").apply { mkdirs() }
+                val staged = File(stagingDirectory, "${UUID.randomUUID()}-${safeFileName(name)}")
+                val digest = MessageDigest.getInstance("SHA-256")
+                try {
+                    app.contentResolver.openInputStream(uri)?.use { input ->
+                        FileOutputStream(staged).use { fileOutput ->
+                            DigestOutputStream(fileOutput, digest).use { output ->
+                                input.copyTo(output, 64 * 1024)
+                            }
+                        }
+                    } ?: throw IllegalArgumentException("تعذر فتح ملف Excel المحدد: $name")
+                } catch (error: Exception) {
+                    staged.delete()
+                    throw error
+                }
+
+                try {
+                    // Hash the exact staged bytes in the same streaming copy pass; no second full read.
+                    val hash = digest.digest().joinToString("") { byte ->
+                        (byte.toInt() and 0xff).toString(16).padStart(2, '0')
                     }
+                    val fallbackDisplayName = SmsArchiveFilenameParser.fallbackDisplayName(name)
+                    val ownerSuggestion = if (ownerFolderSegments.isNullOrEmpty()) {
+                        SmsArchiveFilenameParser.parse(name)
+                    } else {
+                        SmsArchiveFilenameParser.mergeFolderIdentity(
+                            name,
+                            OwnerFolderNameResolver.resolveIdentity(ownerFolderSegments, name)
+                        )
+                    }
+                    val archive = archiveId?.let { repository.getArchive(it) }
+                    val drafts = SmsStreamingReaderFactory.open(staged, app.cacheDir, previewMode = true).use { reader ->
+                        val result = ArrayList<SmsSheetMappingDraft>()
+                        for (sheet in reader.sheets()) {
+                            val sample = reader.readSampleRows(sheet, 10)
+                            val classification = SheetContentClassifier.classifySmsSheet(
+                                sample.map { it.cells },
+                                fileName = name,
+                                sheetName = sheet.name
+                            )
+                            if (classification.type != SheetContentType.SMS) continue
+                            val detected = SmsColumnDetector.detect(sample)
+                            // Only sheets accepted by the fixed template allowlist reach this point.
+                            val auto = detected.mapping
+                            result += SmsSheetMappingDraft(
+                                sheetName = sheet.name,
+                                headers = detected.headers,
+                                include = true,
+                                hasHeaderRow = detected.hasHeaderRow,
+                                headerRowNumber = detected.headerRowNumber ?: sample.firstOrNull()?.rowNumber ?: 1L,
+                                senderColumn = auto?.senderColumn,
+                                receiverColumn = auto?.receiverColumn,
+                                senderNameColumn = auto?.senderNameColumn,
+                                receiverNameColumn = auto?.receiverNameColumn,
+                                bodyColumn = auto?.bodyColumn,
+                                dateColumn = auto?.dateColumn,
+                                timeColumn = auto?.timeColumn,
+                                peerPhoneColumn = auto?.peerPhoneColumn,
+                                directionColumn = auto?.directionColumn,
+                                peerNameColumn = auto?.peerNameColumn,
+                                receivedTimestampColumn = auto?.receivedTimestampColumn,
+                                sentTimestampColumn = auto?.sentTimestampColumn,
+                                messageIdColumn = detected.messageIdCandidates.firstOrNull(),
+                                serviceCenterColumn = detected.serviceCenterCandidates.firstOrNull(),
+                                requiresOwnerPhone = detected.requiresOwnerPhone,
+                                requiresOwnerPhoneForDirection = detected.requiresOwnerPhoneForDirection,
+                                requiresOwnerPhoneForTimestampSelection = detected.requiresOwnerPhoneForTimestampSelection
+                            )
+                        }
+                        result
+                    }
+                    if (drafts.isEmpty()) {
+                        staged.delete()
+                        null
+                    } else {
+                        val resolvedOwnerName = ownerOverride?.first?.trim()?.takeIf(String::isNotBlank)
+                            ?: ownerSuggestion.ownerName ?: archive?.ownerName ?: fallbackDisplayName
+                        val resolvedOwnerPhone = ownerOverride?.second?.takeIf(String::isNotBlank)
+                            ?: ownerSuggestion.ownerPhone ?: archive?.ownerPhone
+                        val ownerFolderKey = collectionName?.takeIf(String::isNotBlank)?.let {
+                            collectionId?.takeIf(String::isNotBlank)?.let { id ->
+                                OwnerFolderNameResolver.identityFolderKey(ownerFolderSegments.orEmpty(), id)
+                            }
+                        }
+                        SmsArchiveImportPreview(
+                            fileName = name,
+                            stagedFilePath = staged.absolutePath,
+                            contentHash = hash,
+                            sheets = drafts,
+                            ownerName = resolvedOwnerName,
+                            ownerPhone = resolvedOwnerPhone,
+                            ownerPhones = (ownerSuggestion.ownerPhones + listOfNotNull(archive?.ownerPhone)).distinct(),
+                            fallbackDisplayName = fallbackDisplayName,
+                            collectionName = collectionName?.takeIf(String::isNotBlank),
+                            collectionId = collectionId?.takeIf(String::isNotBlank),
+                            ownerFolderKey = ownerFolderKey,
+                            primaryPhoneFromFile = ownerSuggestion.primaryPhoneFromFile && ownerSuggestion.ownerPhone != null,
+                            allowNameOnlyReuse = ownerFolderKey == null,
+                            requiresOwnerName = false,
+                            resolveOwnerArchiveIndependently = archiveId == null && collectionName.isNullOrBlank(),
+                            archiveYear = archiveYear,
+                            archiveMonth = archiveMonth,
+                            batchFolderNumber = batchFolderNumber,
+                            batchFolderCount = batchFolderCount
+                        )
+                    }
+                } catch (error: Exception) {
+                    staged.delete()
+                    throw error
                 }
-            } ?: throw IllegalArgumentException("تعذر فتح ملف Excel المحدد: $name")
-        } catch (error: Exception) {
-            staged.delete()
-            throw error
-        }
-        try {
-            // Hash the exact staged bytes in the same streaming copy pass; no second full read.
-            val hash = digest.digest().joinToString("") { byte ->
-                (byte.toInt() and 0xff).toString(16).padStart(2, '0')
             }
-            val fallbackDisplayName = SmsArchiveFilenameParser.fallbackDisplayName(name)
-            val ownerSuggestion = if (ownerFolderSegments.isNullOrEmpty()) SmsArchiveFilenameParser.parse(name) else SmsArchiveFilenameParser.mergeFolderIdentity(name, OwnerFolderNameResolver.resolveIdentity(ownerFolderSegments, name))
-            val archive = archiveId?.let { repository.getArchive(it) }
-            val drafts = SmsStreamingReaderFactory.open(staged, app.cacheDir, previewMode = true).use { reader ->
-                val result = ArrayList<SmsSheetMappingDraft>()
-                for (sheet in reader.sheets()) {
-                    val sample = reader.readSampleRows(sheet, 200)
-                    val classification = SheetContentClassifier.classifySmsSheet(
-                        sample.map { it.cells },
-                        fileName = name,
-                        sheetName = sheet.name
-                    )
-                    if (classification.type != SheetContentType.SMS) continue
-                    val detected = SmsColumnDetector.detect(sample)
-                    // Only sheets accepted by the fixed template allowlist reach this point.
-                    val auto = detected.mapping
-                    result += SmsSheetMappingDraft(
-                        sheetName = sheet.name,
-                        headers = detected.headers,
-                        include = true,
-                        hasHeaderRow = detected.hasHeaderRow,
-                        headerRowNumber = detected.headerRowNumber ?: sample.firstOrNull()?.rowNumber ?: 1L,
-                        senderColumn = auto?.senderColumn,
-                        receiverColumn = auto?.receiverColumn,
-                        senderNameColumn = auto?.senderNameColumn,
-                        receiverNameColumn = auto?.receiverNameColumn,
-                        bodyColumn = auto?.bodyColumn,
-                        dateColumn = auto?.dateColumn,
-                        timeColumn = auto?.timeColumn,
-                        peerPhoneColumn = auto?.peerPhoneColumn,
-                        directionColumn = auto?.directionColumn,
-                        peerNameColumn = auto?.peerNameColumn,
-                        receivedTimestampColumn = auto?.receivedTimestampColumn,
-                        sentTimestampColumn = auto?.sentTimestampColumn,
-                        messageIdColumn = detected.messageIdCandidates.firstOrNull(),
-                        serviceCenterColumn = detected.serviceCenterCandidates.firstOrNull(),
-                        requiresOwnerPhone = detected.requiresOwnerPhone,
-                        requiresOwnerPhoneForDirection = detected.requiresOwnerPhoneForDirection,
-                        requiresOwnerPhoneForTimestampSelection = detected.requiresOwnerPhoneForTimestampSelection
-                    )
-                }
-                result
-            }
-            if (drafts.isEmpty()) { staged.delete(); return null }
-            // A generic filename is a valid editable display-name suggestion, not a reason
-            // to block import. Owner phone remains optional and is never fabricated.
-            val resolvedOwnerName = ownerOverride?.first?.trim()?.takeIf(String::isNotBlank)
-                ?: ownerSuggestion.ownerName ?: archive?.ownerName ?: fallbackDisplayName
-            val resolvedOwnerPhone = ownerOverride?.second?.takeIf(String::isNotBlank)
-                ?: ownerSuggestion.ownerPhone ?: archive?.ownerPhone
-            val ownerFolderKey = collectionName?.takeIf(String::isNotBlank)?.let {
-                collectionId?.takeIf(String::isNotBlank)?.let { id ->
-                    OwnerFolderNameResolver.identityFolderKey(ownerFolderSegments.orEmpty(), id)
-                }
-            }
-            return SmsArchiveImportPreview(
-                fileName = name,
-                stagedFilePath = staged.absolutePath,
-                contentHash = hash,
-                sheets = drafts,
-                ownerName = resolvedOwnerName,
-                ownerPhone = resolvedOwnerPhone,
-                ownerPhones = (ownerSuggestion.ownerPhones + listOfNotNull(archive?.ownerPhone)).distinct(),
-                fallbackDisplayName = fallbackDisplayName,
-                collectionName = collectionName?.takeIf(String::isNotBlank),
-                collectionId = collectionId?.takeIf(String::isNotBlank),
-                ownerFolderKey = ownerFolderKey,
-                primaryPhoneFromFile = ownerSuggestion.primaryPhoneFromFile && ownerSuggestion.ownerPhone != null,
-                allowNameOnlyReuse = ownerFolderKey == null,
-                requiresOwnerName = false,
-                resolveOwnerArchiveIndependently = archiveId == null && collectionName.isNullOrBlank(),
-                archiveYear = archiveYear,
-                archiveMonth = archiveMonth,
-                batchFolderNumber = batchFolderNumber,
-                batchFolderCount = batchFolderCount
-            )
-        } catch (error: Exception) {
-            staged.delete()
-            throw error
-        }
+        )
     }
 
     fun updateOwnerIdentity(name: String, phone: String) {
