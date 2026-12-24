@@ -226,6 +226,20 @@ class SmsArchiveImportQueueJournalTests {
         val journal = SmsArchiveImportTaskJournal(context)
         try {
             journal.saveBatch(tasks)
+            // Model two tasks whose durable completion checkpoints were committed before
+            // the retry. The progress watermark must survive a lower replayed snapshot.
+            repeat(2) { index ->
+                journal.recordTaskCompletion(
+                    batchId = batchId,
+                    taskId = tasks[index].taskId,
+                    result = SmsArchiveImportTaskResult(
+                        importedFiles = 1,
+                        importedRows = 2_250L,
+                        duplicateRows = 50L,
+                        totalRows = 2_400L
+                    )
+                )
+            }
             val high = journal.recordProgressWatermark(
                 batchId,
                 com.example.domain.sms.SmsArchiveProgressSnapshot(
