@@ -12,6 +12,15 @@ import com.example.domain.normalization.ArabicNormalizer
  */
 object SmsImportFilter {
 
+    // Keep message-hot-path regexes compiled once; four XLSX producers call these
+    // routines for every row, so compiling them per message creates heavy native churn.
+    private val MISSED_CALL_NUMBER_REGEX = Regex("""(?<!\d)\d{7,15}(?!\d)""")
+    private val YOU_MTN_MISSED_CALL_REGEX = Regex("""^\d{7,15}\s+اتصل بك في\b""")
+    private val BODY_WHITESPACE_REGEX = Regex("""\s+""")
+    private val TOKEN_DIACRITICS_REGEX = Regex("""[\u064B-\u065F\u0670]""")
+    private val TOKEN_SEPARATORS_REGEX = Regex("""[\p{Punct}\p{Z}\s]+""")
+
+
     enum class Decision {
         KEEP,
         EXCLUDE,
@@ -246,14 +255,6 @@ object SmsImportFilter {
         return youMtnNotice || mawjoodNotice ||
             (hasMissedCallPhrase && hasFromMarker && hasCallerNumber)
     }
-
-    // Keep message-hot-path regexes compiled once; four XLSX producers call these
-    // routines for every row, so compiling them per message creates heavy native churn.
-    private val MISSED_CALL_NUMBER_REGEX = Regex("""(?<!\d)\d{7,15}(?!\d)""")
-    private val YOU_MTN_MISSED_CALL_REGEX = Regex("""^\d{7,15}\s+اتصل بك في\b""")
-    private val BODY_WHITESPACE_REGEX = Regex("""\s+""")
-    private val TOKEN_DIACRITICS_REGEX = Regex("""[\u064B-\u065F\u0670]""")
-    private val TOKEN_SEPARATORS_REGEX = Regex("""[\p{Punct}\p{Z}\s]+""")
 
     private val MISSED_CALL_PHRASES = listOf(
         "مكالمة فائتة",
