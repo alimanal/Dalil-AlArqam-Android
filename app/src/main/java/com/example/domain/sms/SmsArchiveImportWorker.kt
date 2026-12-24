@@ -599,6 +599,7 @@ class SmsArchiveImportWorker(
                 KEY_REVIEW_ROWS to manifest.reviewRows,
                 KEY_FILE_NAME to manifest.lastFileName,
                 KEY_BATCH_INDEX to manifest.taskIds.size,
+                KEY_BATCH_COMPLETED_FILES to manifest.completedTaskIds.size,
                 KEY_BATCH_COUNT to manifest.taskIds.size
             )
         )
