@@ -44,9 +44,9 @@ class SmsArchiveImportWorker(
     }
 
     /**
-     * One durable WorkManager request owns the whole staged queue. Completed journal entries
-     * are deleted by processTask; if Android stops this worker, the retry sees only remaining
-     * tasks and resumes in their original order without consulting a ViewModel.
+     * One durable WorkManager request owns the whole staged queue. Each completed task is
+     * checkpointed in the manifest before its task record is deleted; stopped workers resume
+     * from that manifest without consulting a ViewModel.
      */
     private suspend fun processBatch(
         batchId: String,
@@ -178,7 +178,9 @@ class SmsArchiveImportWorker(
         taskId: String,
         journal: SmsArchiveImportTaskJournal
     ): TaskOutcome {
-        val task = journal.get(taskId)
+        // Count every actual execution of this file, including WorkManager restarts after
+        // OS stops. The persisted count is task-local; the shared Worker counter is not used.
+        val task = journal.incrementAttemptCount(taskId)
             ?: return TaskOutcome(Result.failure(workDataOf(KEY_ERROR to "بيانات مهمة أرشيف الرسائل غير موجودة.")))
         val sourceFile = File(task.stagedFilePath)
         val app = applicationContext as? DaleelApplication
@@ -437,7 +439,7 @@ class SmsArchiveImportWorker(
                 )
                 return TaskOutcome(Result.success(output), output)
             }
-            if (task.attemptCount < MAX_RETRIES) {
+            if (task.attemptCount <= MAX_RETRIES) {
                 sourceFileId?.let { retryFileId ->
                     runCatching {
                         dao.updateFileStats(
@@ -451,14 +453,7 @@ class SmsArchiveImportWorker(
                         )
                     }.fold(onSuccess = {}, onFailure = {})
                 }
-                // Each source owns its retry budget; the Worker's runAttemptCount is shared.
-                val latestTask = journal.get(taskId) ?: task
-                journal.save(
-                    latestTask.copy(
-                        sourceFileId = sourceFileId ?: latestTask.sourceFileId,
-                        attemptCount = latestTask.attemptCount + 1
-                    )
-                )
+                // The current attempt was already recorded atomically at task entry.
                 return TaskOutcome(Result.retry())
             } else {
                 sourceFileId?.let { failedFileId ->
