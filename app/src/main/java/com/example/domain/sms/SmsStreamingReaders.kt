@@ -92,28 +92,6 @@ private class SmsDelimitedStreamingReader(private val file: File) : SmsStreaming
     override fun sheets(): List<SmsWorkbookSheet> = listOf(sheet)
 
     override suspend fun readSampleRows(sheet: SmsWorkbookSheet, maxRows: Int): List<SmsRawSpreadsheetRow> {
-        if (previewMode) {
-            val sample = ArrayList<SmsRawSpreadsheetRow>(PREVIEW_HEADER_SCAN_ROWS + maxRows.coerceAtLeast(1))
-            var headerRow: Long? = null
-            var rowsAfterHeader = 0
-            forEachRow(sheet) { row ->
-                sample += row
-                if (headerRow == null && row.rowNumber <= PREVIEW_HEADER_SCAN_ROWS &&
-                    SmsColumnDetector.isSmsHeaderRow(row.cells)
-                ) {
-                    headerRow = row.rowNumber
-                }
-                val foundHeader = headerRow
-                if (foundHeader != null) {
-                    if (row.rowNumber > foundHeader) rowsAfterHeader++
-                    row.rowNumber <= foundHeader || rowsAfterHeader < maxRows.coerceAtLeast(1)
-                } else {
-                    row.rowNumber < PREVIEW_HEADER_SCAN_ROWS
-                }
-            }
-            return sample
-        }
-
         val sample = ArrayList<SmsRawSpreadsheetRow>(maxRows.coerceAtLeast(1) + 8)
         var headerRow: Long? = null
         var rowsAfterHeader = 0
@@ -167,6 +145,28 @@ private class SmsLegacyXlsStreamingReader(
     override fun sheets(): List<SmsWorkbookSheet> = sheetList
 
     override suspend fun readSampleRows(sheet: SmsWorkbookSheet, maxRows: Int): List<SmsRawSpreadsheetRow> {
+        if (previewMode) {
+            val sample = ArrayList<SmsRawSpreadsheetRow>(PREVIEW_HEADER_SCAN_ROWS + maxRows.coerceAtLeast(1))
+            var headerRow: Long? = null
+            var rowsAfterHeader = 0
+            forEachRow(sheet) { row ->
+                sample += row
+                if (headerRow == null && row.rowNumber <= PREVIEW_HEADER_SCAN_ROWS &&
+                    SmsColumnDetector.isSmsHeaderRow(row.cells)
+                ) {
+                    headerRow = row.rowNumber
+                }
+                val foundHeader = headerRow
+                if (foundHeader != null) {
+                    if (row.rowNumber > foundHeader) rowsAfterHeader++
+                    row.rowNumber <= foundHeader || rowsAfterHeader < maxRows.coerceAtLeast(1)
+                } else {
+                    row.rowNumber < PREVIEW_HEADER_SCAN_ROWS
+                }
+            }
+            return sample
+        }
+
         val sample = ArrayList<SmsRawSpreadsheetRow>(maxRows.coerceAtLeast(1) + 8)
         var headerRow: Long? = null
         var rowsAfterHeader = 0

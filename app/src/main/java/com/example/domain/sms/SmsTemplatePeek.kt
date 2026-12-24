@@ -21,8 +21,8 @@ internal object SmsTemplatePeek {
     private const val HEADER_SCAN_ROWS = 15
     private const val MAX_SHARED_STRINGS = 8_192
     private const val MAX_COLUMNS = 256
-    private const val SHARED_PREFIX = "\\u0001SMS_SHARED:"
-    private val worksheetPath = Regex("""xl/worksheets/[^/]+\\.xml""")
+    private const val SHARED_PREFIX = "__SMS_SHARED_INDEX__:"
+    private val worksheetPath = Regex("""xl/worksheets/[^/]+\.xml""")
 
     fun inspect(fileName: String, input: InputStream): SmsTemplatePeekResult {
         return when (fileName.substringAfterLast('.', "").lowercase()) {
