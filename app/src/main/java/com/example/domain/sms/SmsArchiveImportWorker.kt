@@ -242,6 +242,8 @@ class SmsArchiveImportWorker(
                 reviewRows = maxOf(manifest.progressReviewRows, manifest.reviewRows)
             )
         )
+        // Sample only at coarse row milestones so diagnostics do not become a hot-path cost.
+        var nextMemorySnapshotRows = MEMORY_SNAPSHOT_ROW_INTERVAL
 
         try {
             logBatchMemory("pipeline-start tasks=${preparedTasks.size}")
@@ -258,6 +260,16 @@ class SmsArchiveImportWorker(
                     counters.excludedRows += chunk.excludedRows
                     counters.invalidRows += chunk.invalidRows
                     counters.reviewRows += chunk.reviewRows
+
+                    val aggregateRows = taskCounters.values.sumOf { it.totalRows }
+                    if (aggregateRows >= nextMemorySnapshotRows) {
+                        logBatchMemory(
+                            "producer-progress rows=$aggregateRows activeTasks=${taskCounters.size}"
+                        )
+                        nextMemorySnapshotRows =
+                            (aggregateRows / MEMORY_SNAPSHOT_ROW_INTERVAL + 1L) *
+                                MEMORY_SNAPSHOT_ROW_INTERVAL
+                    }
 
                     // Progress-only chunks must not load the archive's duplicate keys.
                     // Defer this index until a producer actually has messages to persist.
@@ -1043,6 +1055,7 @@ class SmsArchiveImportWorker(
         private const val CHANNEL_ID = "sms_archive_import"
         private const val NOTIFICATION_ID = 4207
         private const val MEMORY_TAG = "SmsArchiveImportMemory"
+        private const val MEMORY_SNAPSHOT_ROW_INTERVAL = 128L
         internal const val PARALLEL_BATCH_SIZE = 256
         internal const val BATCH_SIZE = 2_000
         private const val PROGRESS_INTERVAL = 2_000L
