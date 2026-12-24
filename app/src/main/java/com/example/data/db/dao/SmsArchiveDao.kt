@@ -5,8 +5,11 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.RawQuery
+import androidx.room.RoomDatabase
+import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteQuery
-import androidx.sqlite.db.SimpleSQLiteQuery
+import java.text.Normalizer
+import java.util.Locale
 import com.example.data.db.entity.SmsArchiveEntity
 import com.example.data.db.entity.SmsArchiveFileEntity
 import com.example.data.db.entity.SmsMessageEntity
@@ -205,8 +208,17 @@ interface SmsArchiveDao {
         status: String
     )
 
-    @RawQuery(observedEntities = [SmsMessageEntity::class])
-    suspend fun findExistingMessageDuplicateKeys(query: SupportSQLiteQuery): List<SmsMessageDuplicateKey>
+    @Query("""
+        SELECT senderNormalized, receiverNormalized, timestampMs, body
+        FROM sms_messages
+        WHERE archiveId = :archiveId
+          AND timestampMs BETWEEN :minTs AND :maxTs
+    """)
+    suspend fun findExistingMessagesInTimestampRange(
+        archiveId: Long,
+        minTs: Long,
+        maxTs: Long
+    ): List<SmsMessageDuplicateKey>
 
     /** Source-row uniqueness remains a second safety net; cross-source duplicate detection is explicit. */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
@@ -429,9 +441,63 @@ interface SmsArchiveDao {
 }
 
 /**
- * Deduplicates exact SMS content within one archive across different source files.
- * The uniqueness key is directional endpoints + timestamp + message body; source row/file
- * metadata is intentionally excluded so a repeated export cannot duplicate an existing SMS.
+ * Fast, schema-preserving identity for duplicate detection. With a known archive owner,
+ * it is represented as peer + direction; otherwise the ordered endpoint pair is retained
+ * so a reversed conversation is never collapsed accidentally.
+ */
+private data class SmsContentIdentity(
+    val peerPhoneNormalized: String,
+    val direction: String,
+    val timestampMs: Long,
+    val bodyNormalized: String
+)
+
+data class SmsBatchInsertResult(
+    val inserted: Int,
+    val duplicateInBatch: Int,
+    val duplicateInArchive: Int,
+    val ignoredSourceRowConflicts: Int
+)
+
+internal fun normalizeSmsBodyForDuplicate(value: String): String =
+    Normalizer.normalize(value, Normalizer.Form.NFKC)
+        .replace("\u0000", "")
+        .trim()
+        .replace(Regex("\\s+"), " ")
+        .lowercase(Locale.ROOT)
+
+private fun smsContentIdentity(
+    sender: String,
+    receiver: String,
+    timestampMs: Long,
+    body: String,
+    ownerPhone: String?
+): SmsContentIdentity {
+    val owner = ownerPhone.orEmpty().trim()
+    val senderValue = sender.trim()
+    val receiverValue = receiver.trim()
+    val peerAndDirection = when {
+        owner.isNotBlank() && senderValue == owner ->
+            receiverValue to "OUT"
+        owner.isNotBlank() && receiverValue == owner ->
+            senderValue to "IN"
+        else ->
+            "${senderValue}\u001f${receiverValue}" to "PAIR"
+    }
+    return SmsContentIdentity(
+        peerPhoneNormalized = peerAndDirection.first,
+        direction = peerAndDirection.second,
+        timestampMs = timestampMs,
+        bodyNormalized = normalizeSmsBodyForDuplicate(body)
+    )
+}
+
+private fun SmsMessageEntity.contentIdentity(ownerPhone: String?): SmsContentIdentity =
+    smsContentIdentity(senderNormalized, receiverNormalized, timestampMs, body, ownerPhone)
+
+/**
+ * Compatibility path for repository/backup importers. It intentionally uses the same
+ * bounded timestamp query and in-memory identity comparison, never a per-row OR predicate.
  */
 suspend fun SmsArchiveDao.insertMessagesDeduplicated(
     messages: List<SmsMessageEntity>
@@ -441,40 +507,96 @@ suspend fun SmsArchiveDao.insertMessagesDeduplicated(
     require(messages.all { it.archiveId == archiveId }) {
         "لا يجوز خلط رسائل أرشيفات مختلفة."
     }
-
-    val candidates = LinkedHashMap<SmsMessageDuplicateKey, SmsMessageEntity>()
+    val ownerPhone = getArchive(archiveId)?.ownerPhone
+    val candidates = LinkedHashMap<SmsContentIdentity, SmsMessageEntity>()
     messages.forEach { message ->
-        val key = SmsMessageDuplicateKey(
-            senderNormalized = message.senderNormalized,
-            receiverNormalized = message.receiverNormalized,
-            timestampMs = message.timestampMs,
-            body = message.body
-        )
+        val key = message.contentIdentity(ownerPhone)
         if (!candidates.containsKey(key)) candidates[key] = message
     }
     if (candidates.isEmpty()) return emptyList()
-
-    val args = ArrayList<Any>(1 + candidates.size * 4)
-    args += archiveId
-    val predicates = candidates.keys.joinToString(" OR ") {
-        args += it.senderNormalized
-        args += it.receiverNormalized
-        args += it.timestampMs
-        args += it.body
-        "(senderNormalized = ? AND receiverNormalized = ? AND timestampMs = ? AND body = ?)"
-    }
-    val query = SimpleSQLiteQuery(
-        """
-        SELECT senderNormalized, receiverNormalized, timestampMs, body
-        FROM sms_messages
-        WHERE archiveId = ? AND ($predicates)
-        """.trimIndent(),
-        args.toTypedArray()
-    )
-    val existing = findExistingMessageDuplicateKeys(query).toHashSet()
-    val newMessages = candidates
-        .filterKeys { it !in existing }
-        .values
-        .toList()
+    val minTimestamp = candidates.values.minOf { it.timestampMs }
+    val maxTimestamp = candidates.values.maxOf { it.timestampMs }
+    val existing = findExistingMessagesInTimestampRange(archiveId, minTimestamp, maxTimestamp)
+        .map { smsContentIdentity(it.senderNormalized, it.receiverNormalized, it.timestampMs, it.body, ownerPhone) }
+        .toHashSet()
+    val newMessages = candidates.filterKeys { it !in existing }.values.toList()
     return if (newMessages.isEmpty()) emptyList() else insertMessages(newMessages)
+}
+
+/**
+ * Inserts one bounded worker batch in a single Room/SQLite transaction. The table and
+ * indexes are unchanged; the existing source-row unique index remains the final safety net.
+ */
+suspend fun SmsArchiveDao.insertMessagesDeduplicatedFast(
+    database: RoomDatabase,
+    messages: List<SmsMessageEntity>,
+    ownerPhone: String? = null
+): SmsBatchInsertResult {
+    if (messages.isEmpty()) return SmsBatchInsertResult(0, 0, 0, 0)
+    val archiveId = messages.first().archiveId
+    require(messages.all { it.archiveId == archiveId }) {
+        "لا يجوز خلط رسائل أرشيفات مختلفة."
+    }
+    return database.withTransaction {
+        val candidates = LinkedHashMap<SmsContentIdentity, SmsMessageEntity>()
+        var duplicateInBatch = 0
+        messages.forEach { message ->
+            val key = message.contentIdentity(ownerPhone)
+            if (candidates.containsKey(key)) duplicateInBatch++ else candidates[key] = message
+        }
+        if (candidates.isEmpty()) {
+            return@withTransaction SmsBatchInsertResult(0, duplicateInBatch, 0, 0)
+        }
+
+        val minTimestamp = candidates.values.minOf { it.timestampMs }
+        val maxTimestamp = candidates.values.maxOf { it.timestampMs }
+        val existing = findExistingMessagesInTimestampRange(archiveId, minTimestamp, maxTimestamp)
+            .map { smsContentIdentity(it.senderNormalized, it.receiverNormalized, it.timestampMs, it.body, ownerPhone) }
+            .toHashSet()
+        val notYetStored = candidates.filterKeys { it !in existing }.values
+        val duplicateInArchive = candidates.size - notYetStored.size
+        if (notYetStored.isEmpty()) {
+            return@withTransaction SmsBatchInsertResult(0, duplicateInBatch, duplicateInArchive, 0)
+        }
+
+        val statement = database.openHelper.writableDatabase.compileStatement(
+            """
+            INSERT OR IGNORE INTO sms_messages (
+                archiveId, sourceFileId, sheetName, rowNumber,
+                senderRaw, receiverRaw, senderNormalized, receiverNormalized,
+                body, timestampMs, importDecision, decisionReason, importedAt,
+                peerNameRaw, messageIdRaw, serviceCenterRaw, senderNameRaw, receiverNameRaw
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """.trimIndent()
+        )
+        var inserted = 0
+        var ignoredSourceRowConflicts = 0
+        try {
+            notYetStored.forEach { message ->
+                statement.clearBindings()
+                statement.bindLong(1, message.archiveId)
+                statement.bindLong(2, message.sourceFileId)
+                statement.bindString(3, message.sheetName)
+                statement.bindLong(4, message.rowNumber)
+                statement.bindString(5, message.senderRaw)
+                statement.bindString(6, message.receiverRaw)
+                statement.bindString(7, message.senderNormalized)
+                statement.bindString(8, message.receiverNormalized)
+                statement.bindString(9, message.body)
+                statement.bindLong(10, message.timestampMs)
+                statement.bindString(11, message.importDecision)
+                statement.bindString(12, message.decisionReason)
+                statement.bindLong(13, message.importedAt)
+                statement.bindString(14, message.peerNameRaw)
+                statement.bindString(15, message.messageIdRaw)
+                statement.bindString(16, message.serviceCenterRaw)
+                statement.bindString(17, message.senderNameRaw)
+                statement.bindString(18, message.receiverNameRaw)
+                if (statement.executeInsert() == -1L) ignoredSourceRowConflicts++ else inserted++
+            }
+        } finally {
+            statement.close()
+        }
+        SmsBatchInsertResult(inserted, duplicateInBatch, duplicateInArchive, ignoredSourceRowConflicts)
+    }
 }

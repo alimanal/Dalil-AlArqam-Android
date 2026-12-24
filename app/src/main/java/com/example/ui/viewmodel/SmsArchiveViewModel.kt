@@ -1693,8 +1693,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     )
                     if (classification.type != SheetContentType.SMS) continue
                     val detected = SmsColumnDetector.detect(sample)
-                    // An explicit SMS filename/sheet label confirms the workbook even when
-                    // its vendor-specific header needs manual mapping. Do not discard it.
+                    // Only sheets accepted by the fixed template allowlist reach this point.
                     val auto = detected.mapping
                     result += SmsSheetMappingDraft(
                         sheetName = sheet.name,
@@ -1908,6 +1907,44 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         val selected = queued[index]
         queued[index] = active
         _state.update { it.copy(preview = selected, queuedPreviews = queued) }
+    }
+
+    /** Remove a staged review item and its temporary file before a WorkManager task exists. */
+    fun removePreviewFromQueue(stagedFilePath: String) {
+        val current = _state.value
+        if (current.isImporting || stagedFilePath.isBlank()) return
+        val isActive = current.preview?.stagedFilePath == stagedFilePath
+        val isQueued = current.queuedPreviews.any { it.stagedFilePath == stagedFilePath }
+        if (!isActive && !isQueued) return
+        val deleted = runCatching {
+            val stagedFile = File(stagedFilePath)
+            !stagedFile.exists() || stagedFile.delete()
+        }.getOrDefault(false)
+        if (!deleted) {
+            _state.update { it.copy(errorMessage = "تعذر حذف الملف المؤقت؛ لم تتم إزالته من قائمة المراجعة.") }
+            return
+        }
+        _state.update { latest ->
+            if (latest.isImporting) latest
+            else if (isActive) {
+                val next = latest.queuedPreviews.firstOrNull()
+                val remaining = latest.queuedPreviews.drop(1)
+                latest.copy(
+                    preview = next,
+                    queuedPreviews = remaining,
+                    autoImportQueue = remaining.isNotEmpty(),
+                    infoMessage = if (next == null) "تم حذف الملف المؤقت وإفراغ قائمة المراجعة."
+                        else "تم حذف الملف المؤقت والانتقال تلقائياً إلى الملف التالي."
+                )
+            } else {
+                val remaining = latest.queuedPreviews.filterNot { it.stagedFilePath == stagedFilePath }
+                latest.copy(
+                    queuedPreviews = remaining,
+                    autoImportQueue = latest.preview != null && remaining.isNotEmpty(),
+                    infoMessage = "تم حذف الملف المؤقت من طابور المراجعة."
+                )
+            }
+        }
     }
 
     private fun validatePreviewForImport(
@@ -2373,6 +2410,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         )
                         val skippedCount = output.getInt(SmsArchiveImportWorker.KEY_SKIPPED_FILES_COUNT, 0)
                         val duplicateCount = output.getInt(SmsArchiveImportWorker.KEY_DUPLICATE_FILES_COUNT, 0)
+                        val duplicateRows = output.getLong(SmsArchiveImportWorker.KEY_DUPLICATE_ROWS, 0L)
                         val issues = output.getString(SmsArchiveImportWorker.KEY_SKIPPED_FILE_ISSUES)
                             ?.lines()?.filter(String::isNotBlank).orEmpty()
                         output.getString(SmsArchiveImportWorker.KEY_BATCH_ID)?.let { completedBatchId ->
@@ -2397,6 +2435,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                                 infoMessage = buildString {
                                     append("اكتمل استيراد دفعة SMS: نجح $importedCount ملفاً")
                                     if (duplicateCount > 0) append("، وتجاوزنا $duplicateCount ملفاً مكرراً")
+                                    if (duplicateRows > 0L) append("، وتجاوزنا $duplicateRows رسالة مكررة")
                                     if (skippedCount > 0) append("، وتم تخطي $skippedCount ملفاً تالفاً؛ راجع تفاصيلها أدناه")
                                     append(".")
                                 }

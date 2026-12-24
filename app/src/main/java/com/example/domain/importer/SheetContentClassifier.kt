@@ -19,10 +19,6 @@ data class SheetContentClassification(
  * aliases such as "to" can never match unrelated labels such as "Photo" or "Location".
  */
 object SheetContentClassifier {
-    private val smsExplicitHeaders = setOf("sends", "receives", "datesend", "datereceive", "messages")
-    private val smsEdgeHeaders = setOf(
-        "index", "msgid", "scno", "calling number", "called number", "submit time", "message data"
-    )
     private val callLogHeaders = setOf(
         "called no", "calling no", "duration sec kb", "cell id", "cell name",
         "imei", "usage start time", "service type", "call type"
@@ -128,130 +124,44 @@ object SheetContentClassifier {
         fileName: String? = null,
         sheetName: String? = null
     ): SheetContentClassification {
+        // Names are metadata only; neither file nor worksheet names can establish SMS.
         if (fileName?.substringAfterLast('/')?.endsWith(".zip", ignoreCase = true) == true) {
-            return SheetContentClassification(SheetContentType.UNCERTAIN, 0, listOf("ملفات ZIP مستبعدة من استيراد SMS."))
+            return SheetContentClassification(SheetContentType.UNCERTAIN, 0,
+                listOf("ملفات ZIP مستبعدة من استيراد SMS."))
         }
+        if (rows.isEmpty()) return SheetContentClassification(
+            SheetContentType.UNCERTAIN, 0, listOf("لا توجد صفوف لمطابقة أحد قوالب SMS السبعة.")
+        )
 
-        val names = listOfNotNull(fileName, sheetName)
-        val excludedName = names.firstOrNull(::isExplicitNonSmsArchiveName)
-        val excludedNameType = excludedName?.let { value ->
-            val compact = normalizeNameSignal(value)
-            if (compact.contains("call") || compact.contains("مكالم")) {
-                SheetContentType.CALL_LOG
-            } else {
-                SheetContentType.CONTACTS
-            }
-        }
-        // A filename explicitly describing call history is a hard exclusion. Contact-like
-        // filenames remain hints because mixed workbooks may contain a genuine SMS sheet.
-        if (excludedNameType == SheetContentType.CALL_LOG) {
-            return SheetContentClassification(SheetContentType.CALL_LOG, 100, listOf("اسم الملف أو الورقة يحدد سجل مكالمات صراحةً."))
-        }
-        val explicitName = names.firstOrNull(::hasExplicitSmsName)
-        if (rows.isEmpty()) {
-            return when {
-                explicitName != null && excludedNameType == null ->
-                    SheetContentClassification(SheetContentType.SMS, 100, listOf("اسم الملف أو الورقة يتضمن تسمية SMS صريحة: $explicitName"))
-                excludedNameType != null ->
-                    SheetContentClassification(excludedNameType, 100, listOf("اسم الملف أو الورقة يشير إلى دفتر جهات اتصال."))
-                else -> SheetContentClassification(SheetContentType.UNCERTAIN, 0, listOf("لا توجد صفوف للفحص."))
-            }
-        }
-
-        // Use the same detector as the preview/import pipeline. It searches the
-        // first 200 physical rows and skips report titles before resolving the table header.
         val sample = rows.take(200).mapIndexed { index, cells ->
             SmsRawSpreadsheetRow("SMS", index + 1L, cells)
         }
         val detection = SmsColumnDetector.detect(sample)
-        val headers = detection.headers.map(::normalizeHeader).filter(String::isNotBlank).toSet()
-
-        val firstTemplate = setOf("sends", "receives", "datesend", "datereceive", "messages").all(headers::contains)
-        val secondTemplate = setOf("calling number", "called number", "submit time", "message data").all(headers::contains)
-        val hasFullName = "full name" in headers || "fullname" in headers
-        val hasMobile = headers.any { it.matches(Regex("mobile\\s*[1-4]")) }
+        val normalizedRows = rows.take(200).map { row -> row.map(::normalizeHeader).toSet() }
         val callMarkers = setOf(
             "duration", "duration sec kb", "call duration", "cell id", "cell name",
             "imei", "usage start time", "service type", "call type", "calling no", "called no"
-        ).intersect(headers)
-
-        val explicitSmsHeader = SmsColumnDetector.isSmsHeaderRow(detection.headers)
-
-        // [مُعدل] Keep explicit Contacts/CDR signatures ahead of heuristic mappings.
-        // A successful SMS-shaped header overrides conversation metadata, but generic
-        // contact tables must not become SMS merely because names, phones and dates exist.
-        if (callMarkers.isNotEmpty() && !explicitSmsHeader) {
-            return SheetContentClassification(
-                SheetContentType.CALL_LOG,
-                100,
-                listOf("ترويسات سجل مكالمات/شبكة صريحة: " + callMarkers.sorted().joinToString("، "))
-            )
-        }
-        if (hasFullName && hasMobile && !explicitSmsHeader) {
-            return SheetContentClassification(
-                SheetContentType.CONTACTS,
-                100,
-                listOf("ورقة دليل هاتف صريحة تحتوي الاسم وأعمدة الهاتف.")
-            )
-        }
-
-        // Confirmed SMS worksheet content wins over a merely suggestive contact filename.
-        if (explicitName != null && (excludedNameType == null || detection.mapping != null)) {
-            return SheetContentClassification(
-                SheetContentType.SMS,
-                100,
-                listOf("اسم الملف أو الورقة يتضمن تسمية SMS صريحة: $explicitName")
-            )
-        }
-        // [مُضاف] A valid mapping is decisive when no explicit Contacts/CDR schema matched.
-        // Conversation-level fields such as "Start Time: Date/Time" do not override
-        // message endpoints, message body and a separate message timestamp.
-        if (detection.hasHeaderRow && detection.mapping != null) {
-            return SheetContentClassification(
-                SheetContentType.SMS,
-                100,
-                listOf("نجح كاشف أعمدة الرسائل في تحديد الأطراف أو الطرف والاتجاه، والنص، والتاريخ.")
-            )
-        }
-        if (firstTemplate || secondTemplate) {
-            return SheetContentClassification(
-                SheetContentType.SMS,
-                100,
-                listOf("تطابق قالب تفريغ SMS معروف.")
-            )
-        }
-        if (excludedNameType == SheetContentType.CONTACTS) {
-            return SheetContentClassification(SheetContentType.CONTACTS, 100, listOf("اسم الملف أو الورقة يشير إلى دفتر جهات اتصال."))
-        }
-
-        return SheetContentClassification(
-            SheetContentType.UNCERTAIN,
-            0,
-            listOf("لم ينجح كاشف أعمدة الرسائل ولم تظهر بصمة قالب SMS مؤكدة.")
         )
-    }
-
-    private fun normalizeNameSignal(value: String): String =
-        ArabicNormalizer.normalize(value.substringAfterLast('/').substringAfterLast('\\'))
-            .lowercase(Locale.ROOT)
-            .filter(Char::isLetterOrDigit)
-
-    private fun isExplicitNonSmsArchiveName(value: String): Boolean {
-        val normalized = normalizeNameSignal(value)
-        return listOf(
-            "contact", "contacts", "phonebook", "addressbook", "callhistory",
-            "calllog", "callrecord", "cdr", "networkrecord",
-            "سجلالمكالمات", "سجلمكالمات", "دليل الهاتف", "دفترالعناوين"
-        ).any { normalized.contains(normalizeNameSignal(it)) }
-    }
-
-    private fun hasExplicitSmsName(value: String): Boolean {
-        val leaf = value.substringAfterLast('/').substringAfterLast('\\').substringBeforeLast('.', value)
-        val normalized = normalizeNameSignal(leaf)
-        return listOf(
-            "sms", "message", "messages", "رسائل", "الرسائل",
-            "نصية", "رسائلفورية", "دردشة"
-        ).any { normalized.contains(normalizeNameSignal(it)) }
+        val callHeader = normalizedRows.firstOrNull { header -> callMarkers.any(header::contains) }
+        if (callHeader != null) {
+            return SheetContentClassification(SheetContentType.CALL_LOG, 100,
+                listOf("ترويسات سجل مكالمات/شبكة صريحة: " +
+                    callMarkers.intersect(callHeader).sorted().joinToString("، ")))
+        }
+        val contactHeader = normalizedRows.firstOrNull { header ->
+            ("full name" in header || "fullname" in header) &&
+                header.any { it.matches(Regex("mobile\\s*[1-4]")) }
+        }
+        if (contactHeader != null) {
+            return SheetContentClassification(SheetContentType.CONTACTS, 100,
+                listOf("ورقة دليل هاتف صريحة تحتوي الاسم وأعمدة الهاتف."))
+        }
+        if (detection.hasHeaderRow && detection.mapping != null) {
+            return SheetContentClassification(SheetContentType.SMS, 100,
+                listOf("تطابقت بنية الورقة مع أحد قوالب SMS السبعة المعتمدة."))
+        }
+        return SheetContentClassification(SheetContentType.UNCERTAIN, 0,
+            listOf("بنية الورقة لا تطابق أياً من قوالب SMS السبعة؛ تم رفضها."))
     }
 
     fun classify(sheet: ParsedSheetTable, fileName: String? = null): SheetContentClassification {
@@ -270,17 +180,11 @@ object SheetContentClassifier {
             .map(::normalizeHeader).filter(String::isNotBlank)
         val allHeaderCells = normalizedHeaders + edgeCells
 
-        if (topRows.flatten().any { normalize(it).contains("brief message export") }) {
-            return SheetContentClassification(
-                SheetContentType.SMS, 100,
-                listOf("عُثر على عبارة Brief Message Export ضمن أول خمسة صفوف.")
-            )
-        }
+        val strictSmsTemplate = classifySmsSheet(
+            rows = listOf(sheet.headers) + sampleRows,
+            fileName = fileName
+        ).type == SheetContentType.SMS
 
-        val smsPrimary = smsExplicitHeaders.intersect(allHeaderCells)
-        val smsGeneralMarkers = setOf("msgid", "scno", "message data")
-            .intersect(allHeaderCells)
-        val smsEdge = smsEdgeHeaders.intersect(edgeCells)
         val callSignals = callLogHeaders.intersect(allHeaderCells)
         val fullFirstCallSignature = firstCallLogSignature.all { it in allHeaderCells }
         val fullSecondCallSignature = secondCallLogSignature.all { it in allHeaderCells }
@@ -297,25 +201,7 @@ object SheetContentClassifier {
             return SheetContentClassification(SheetContentType.CALL_LOG, 100, evidence.distinct())
         }
 
-        if (smsPrimary.isNotEmpty() || smsGeneralMarkers.isNotEmpty() ||
-            smsEdge.isNotEmpty()
-        ) {
-            val evidence = buildList {
-                if (smsPrimary.isNotEmpty()) {
-                    add("عُثر على ترويسات تفريغ رسائل: " +
-                        smsPrimary.sorted().joinToString("، ") + ".")
-                }
-                if (smsGeneralMarkers.isNotEmpty()) {
-                    add("عُثر على مؤشرات سجل رسائل/شبكة حاسمة: " +
-                        smsGeneralMarkers.sorted().joinToString("، ") + ".")
-                }
-                if (smsEdge.isNotEmpty()) {
-                    add("عُثر على مؤشرات سجل رسائل عند بداية/نهاية الجدول: " +
-                        smsEdge.sorted().joinToString("، ") + ".")
-                }
-            }
-            return SheetContentClassification(SheetContentType.SMS, 100, evidence)
-        }
+        // Generic SMS-looking headers remain diagnostic only; the allowlist gates acceptance.
 
         val hasContactStructure = nameColumn != null && phoneColumns.isNotEmpty()
         val hasStandardContactsHeaders =
@@ -385,14 +271,10 @@ object SheetContentClassifier {
                 if (hasDuration || hasCallType) 98 else 92,
                 callEvidence.ifEmpty { listOf("تتطابق بنية الورقة مع سجل مكالمات.") }
             )
-            strongSms -> SheetContentClassification(
+            strictSmsTemplate -> SheetContentClassification(
                 SheetContentType.SMS,
-                if ((hasSender && hasRecipient) || hasBody) 98 else 92,
+                if (strongSms && ((hasSender && hasRecipient) || hasBody)) 98 else 100,
                 smsEvidence.ifEmpty { listOf("تتطابق بنية الورقة مع تفريغ رسائل.") }
-            )
-            isContactFileName(fileName.orEmpty()) -> SheetContentClassification(
-                SheetContentType.CONTACTS, 99,
-                listOf("اسم الملف يبدأ بـ Contact ولم تُكتشف أي مؤشرات رسائل أو مكالمات/شبكة.")
             )
             (hasContactStructure || hasStandardContactsHeaders) &&
                 smsEvidence.isEmpty() && callEvidence.isEmpty() ->

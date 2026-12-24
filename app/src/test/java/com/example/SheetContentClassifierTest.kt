@@ -23,12 +23,12 @@ class SheetContentClassifierTest {
     }
 
     @Test
-    fun excludesBriefMessageExportInAnyCellOfFirstFiveRows() {
+    fun briefMessageTitleDoesNotBypassTheTemplateAllowlist() {
         val sheet = table(
             headers = listOf("Name", "Mobile 1"),
             top = listOf(listOf("Brief Message Export"), listOf(""), listOf(""), listOf(""), listOf(""))
         )
-        assertEquals(SheetContentType.SMS, SheetContentClassifier.classify(sheet).type)
+        assertEquals(SheetContentType.CONTACTS, SheetContentClassifier.classify(sheet).type)
     }
 
     @Test
@@ -40,21 +40,21 @@ class SheetContentClassifierTest {
     }
 
     @Test
-    fun excludesSmsRecordHeadersAtBeginningOrEndOfTable() {
+    fun edgeMarkersDoNotBypassTheTemplateAllowlist() {
         val edge = listOf(
             "Index", "MsgId", "ScNo", "Calling Number", "Called Number",
             "Submit Time", "Message Data"
         )
-        assertEquals(SheetContentType.SMS, SheetContentClassifier.classify(table(
+        assertEquals(SheetContentType.CONTACTS, SheetContentClassifier.classify(table(
             headers = listOf("Full Name", "Mobile 1"), top = listOf(edge)
         )).type)
-        assertEquals(SheetContentType.SMS, SheetContentClassifier.classify(table(
+        assertEquals(SheetContentType.CONTACTS, SheetContentClassifier.classify(table(
             headers = listOf("Full Name", "Mobile 1"), bottom = listOf(edge)
         )).type)
     }
 
     @Test
-    fun eachFieldTestedSmsEdgeMarkerRejectsWhenAtTheTopOrBottom() {
+    fun isolatedEdgeMarkersDoNotQualifyAsSmsTemplates() {
         val markers = listOf(
             "Index", "MsgId", "ScNo", "Calling Number", "Called Number",
             "Submit Time", "Message Data"
@@ -62,14 +62,14 @@ class SheetContentClassifierTest {
         markers.forEach { marker ->
             assertEquals(
                 "Expected top-edge marker $marker to reject the sheet",
-                SheetContentType.SMS,
+                SheetContentType.CONTACTS,
                 SheetContentClassifier.classify(
                     table(headers = listOf("Full Name", "Mobile 1"), top = listOf(listOf(marker)))
                 ).type
             )
             assertEquals(
                 "Expected bottom-edge marker $marker to reject the sheet",
-                SheetContentType.SMS,
+                SheetContentType.CONTACTS,
                 SheetContentClassifier.classify(
                     table(headers = listOf("Full Name", "Mobile 1"), bottom = listOf(listOf(marker)))
                 ).type
@@ -96,13 +96,13 @@ class SheetContentClassifierTest {
     }
 
     @Test
-    fun rejectsMessageDataAndMsgIdEvenWhenTheyAppearOutsideTheFirstOrLastRows() {
+    fun messageDataAndMsgIdWithoutTheFullTemplateRemainContactLike() {
         val sheet = table(
             headers = listOf("Full Name", "Mobile 1", "MsgId", "Message Data"),
             nameColumn = 0,
             phoneColumns = listOf(1)
         )
-        assertEquals(SheetContentType.SMS, SheetContentClassifier.classify(sheet).type)
+        assertEquals(SheetContentType.CONTACTS, SheetContentClassifier.classify(sheet).type)
     }
 
     @Test

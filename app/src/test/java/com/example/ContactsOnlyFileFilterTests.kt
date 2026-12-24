@@ -86,8 +86,11 @@ class ContactsOnlyFileFilterTests {
 
     @Test fun excludesMessageBodyColumnsWhenMessageStructureIsPresent() {
         val messages = contacts.first().copy(
-            headers = listOf("Sender", "Receiver", "Message Body", "Date"),
-            rows = listOf(listOf("712345678", "733456789", "A short text", "2026-12-20")),
+            headers = listOf("Sends", "Receives", "DateSend", "DateReceive", "Messages"),
+            rows = listOf(listOf(
+                "712345678", "733456789",
+                "2026-12-20 10:00:00", "2026-12-20 10:00:00", "A short text"
+            )),
             detectedNameColumn = null,
             detectedPhoneColumns = emptyList()
         )
@@ -98,8 +101,11 @@ class ContactsOnlyFileFilterTests {
     @Test fun separatesContactsSmsAndCallLogSheetsIndependently() {
         val sms = contacts.first().copy(
             name = "SMS",
-            headers = listOf("Sender", "Receiver", "Message", "Date"),
-            rows = listOf(listOf("712345678", "733456789", "hello", "2026-12-20")),
+            headers = listOf("Sends", "Receives", "DateSend", "DateReceive", "Messages"),
+            rows = listOf(listOf(
+                "712345678", "733456789",
+                "2026-12-20 10:00:00", "2026-12-20 10:00:00", "hello"
+            )),
             detectedNameColumn = null,
             detectedPhoneColumns = emptyList()
         )

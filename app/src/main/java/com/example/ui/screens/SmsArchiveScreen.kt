@@ -102,6 +102,7 @@ fun SmsArchiveScreen(
     onMoveArchiveToCollection: (Long, String, String) -> Unit = { _, _, _ -> },
     onDetachArchiveFromCollection: (Long) -> Unit = {},
     onSelectQueuedPreview: (Int) -> Unit = {},
+    onRemovePreview: (String) -> Unit = {},
     onCreateArchivePath: (Int, Int?, String?) -> Unit = { _, _, _ -> },
     onSetTargetArchivePeriod: (Int?, Int?) -> Unit = { _, _ -> },
     onPickFilesForPeriod: (Int?, Int?) -> Unit = { _, _ -> },
@@ -868,7 +869,17 @@ fun SmsArchiveScreen(
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
                         ) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(item.fileName, fontWeight = FontWeight.SemiBold)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(item.fileName, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                    IconButton(
+                                        onClick = { onRemovePreview(item.stagedFilePath) },
+                                        enabled = isOwner && !state.isImporting,
+                                        modifier = Modifier.testTag("sms_archive_remove_queued_${index + 1}")
+                                    ) {
+                                        Icon(Icons.Filled.Delete, contentDescription = "إزالة الملف من الطابور",
+                                            tint = MaterialTheme.colorScheme.error)
+                                    }
+                                }
                                 Text(
                                     (item.ownerName?.takeIf(String::isNotBlank) ?: "اسم غير محدد") +
                                         " • " + (item.ownerPhone?.takeIf(String::isNotBlank) ?: "رقم غير محدد"),
@@ -891,6 +902,7 @@ fun SmsArchiveScreen(
                         ImportPreviewCard(
                             preview = preview,
                             queuedFileCount = state.queuedPreviews.size + 1,
+                            onRemovePreview = { onRemovePreview(preview.stagedFilePath) },
                             excludeKnownCarriers = state.excludeKnownCarriers,
                             excludeAdvertisements = state.excludeAdvertisements,
                             excludeMissedCallNotifications = state.excludeMissedCallNotifications,
@@ -1460,6 +1472,7 @@ private fun ArchiveFileRow(file: SmsArchiveFileEntity) {
 private fun ImportPreviewCard(
     preview: SmsArchiveImportPreview,
     queuedFileCount: Int,
+    onRemovePreview: () -> Unit,
     excludeKnownCarriers: Boolean,
     excludeAdvertisements: Boolean,
     excludeMissedCallNotifications: Boolean,
@@ -1495,8 +1508,24 @@ private fun ImportPreviewCard(
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(if (preview.collectionName != null) "مراجعة ملف ضمن مسار جماعي" else "مراجعة ملف الاستيراد", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text(preview.fileName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (preview.collectionName != null) "مراجعة ملف ضمن مسار جماعي" else "مراجعة ملف الاستيراد",
+                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold
+                    )
+                    Text(preview.fileName, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(
+                    onClick = onRemovePreview,
+                    enabled = enabled,
+                    modifier = Modifier.testTag("sms_archive_remove_active_preview")
+                ) {
+                    Icon(Icons.Filled.Delete, contentDescription = "إزالة الملف من المراجعة",
+                        tint = MaterialTheme.colorScheme.error)
+                }
+            }
             preview.collectionName?.let { collection ->
                 Text("المسار: $collection • سيُنشأ أو يُستخدم أرشيف مستقل لصاحب التفريغ.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
             }

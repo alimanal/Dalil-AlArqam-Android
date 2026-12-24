@@ -24,15 +24,27 @@ class SmsSheetContentClassifierTests {
         assertEquals(SheetContentType.SMS, result.type)
     }
 
-    @Test fun confirmedSmsContentIsAcceptedEvenWhenFilenameLooksLikeContactsExport() {
+    @Test fun aValidTemplateIsAcceptedEvenWhenBothNamesLookUnrelated() {
+        val result = SheetContentClassifier.classifySmsSheet(
+            rows = listOf(
+                listOf("Sends", "Receives", "DateSend", "DateReceive", "Messages"),
+                listOf("771234567", "712345678", "2022-01-01 10:00:00", "2022-01-01 10:00:00", "رسالة")
+            ),
+            fileName = "Contacts.xlsx",
+            sheetName = "PhoneBook"
+        )
+        assertEquals(SheetContentType.SMS, result.type)
+    }
+
+    @Test fun genericSenderReceiverHeadersAreRejectedEvenWhenFilenameLooksLikeSms() {
         val result = SheetContentClassifier.classifySmsSheet(listOf(
             listOf("Sender", "Receiver", "Message Body", "Date"),
             listOf("771234567", "712345678", "رسالة نصية مؤكدة", "2022-01-01")
         ), "contacts.xlsx")
-        assertEquals(SheetContentType.SMS, result.type)
+        assertEquals(SheetContentType.UNCERTAIN, result.type)
     }
 
-    @Test fun acceptsExplicitSmsFilenamesAndWorksheetNamesWithoutGuessingTheSchema() {
+    @Test fun smsNamesNeverAcceptUnknownWorksheetStructures() {
         val explicitNames = listOf(
             "SMS.xlsx", "Message.xlsx", "Messages.xlsx",
             "رسائل.xlsx", "الرسائل.xlsx", "نصية.xlsx", "رسائل فورية.xlsx", "دردشة.xlsx"
@@ -47,14 +59,14 @@ class SmsSheetContentClassifierTests {
                 fileName = name,
                 sheetName = "Export"
             )
-            assertEquals("$name must be treated as an explicit SMS source", SheetContentType.SMS, result.type)
+            assertEquals("$name cannot accept an unknown schema", SheetContentType.UNCERTAIN, result.type)
         }
         val sheetNameResult = SheetContentClassifier.classifySmsSheet(
             rows = listOf(listOf("غير معروف"), listOf("رسالة")),
             fileName = "export.xlsx",
             sheetName = "رسائل فورية"
         )
-        assertEquals(SheetContentType.SMS, sheetNameResult.type)
+        assertEquals(SheetContentType.UNCERTAIN, sheetNameResult.type)
     }
 
     @Test fun explicitContactsOrCallLogNamesOverrideSmsNames() {

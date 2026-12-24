@@ -940,6 +940,7 @@ fun DaleelRootApp(
                                     onMoveArchiveToCollection = { id, name, collectionId -> smsVm.moveArchiveToCollection(id, name, collectionId) },
                                     onDetachArchiveFromCollection = { smsVm.detachArchiveFromCollection(it) },
                                     onSelectQueuedPreview = { smsVm.selectQueuedPreview(it) },
+                                    onRemovePreview = { smsVm.removePreviewFromQueue(it) },
                                     onPickExcelFolder = {
                                         if (isOwner) {
                                             val current = smsVm.state.value

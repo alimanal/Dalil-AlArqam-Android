@@ -138,8 +138,11 @@ class SpreadsheetSourceDetectionTests {
                     listOf("Name", "Phone Number"), listOf("Mohammed", "712345678")
                 ))
                 add("xl/worksheets/sheet2.xml", worksheet(
-                    listOf("Sender", "Receiver", "Message", "Date"),
-                    listOf("712345678", "733456789", "Hello", "2026-12-20")
+                    listOf("Sends", "Receives", "DateSend", "DateReceive", "Messages"),
+                    listOf(
+                        "712345678", "733456789",
+                        "2026-12-20 10:00:00", "2026-12-20 10:00:00", "Hello"
+                    )
                 ))
                 add("xl/worksheets/sheet3.xml", worksheet(
                     listOf("Caller Name", "Phone Number", "Duration", "Call Type"),
