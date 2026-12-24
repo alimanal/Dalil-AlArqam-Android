@@ -590,7 +590,7 @@ class SmsImportPipelineTests {
     }
 
     @Test
-    fun detectsHeaderAfterMoreThanFortyPreambleRows() {
+    fun rejectsUnapprovedSchemaAfterMoreThanFortyPreambleRows() {
         val preamble = List(45) { index ->
             SmsRawSpreadsheetRow("LongReport", index + 1L, listOf("عنوان تمهيدي ${index + 1}"))
         }
@@ -627,13 +627,13 @@ class SmsImportPipelineTests {
     @Test
     fun prefersTheFirstRowAsHeadersWhenNoTitleOrDescriptionPrecedesIt() {
         val firstHeader = SmsRawSpreadsheetRow(
-            "NormalExport", 1, listOf("من", "إلى", "المضمون", "الختم الزمني: التاريخ"
+            "NormalExport", 1, listOf("من", "إلى", "المضمون", "الختم الزمني: التاريخ")
         )
         val data = SmsRawSpreadsheetRow(
             "NormalExport", 2, listOf("777123456", "711234567", "رسالة", "2026-12-05 10:15:00")
         )
         val laterHeaderLikeRow = SmsRawSpreadsheetRow(
-            "NormalExport", 3, listOf("من", "إلى", "المضمون", "الختم الزمني: التاريخ"
+            "NormalExport", 3, listOf("من", "إلى", "المضمون", "الختم الزمني: التاريخ")
         )
         val detected = SmsColumnDetector.detect(listOf(firstHeader, data, laterHeaderLikeRow))
         assertEquals(1L, detected.headerRowNumber)
