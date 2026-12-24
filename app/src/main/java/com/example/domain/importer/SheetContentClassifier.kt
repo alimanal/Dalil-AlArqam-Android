@@ -276,10 +276,6 @@ object SheetContentClassifier {
                 if (strongSms && ((hasSender && hasRecipient) || hasBody)) 98 else 100,
                 smsEvidence.ifEmpty { listOf("تتطابق بنية الورقة مع تفريغ رسائل.") }
             )
-            isContactFileName(fileName.orEmpty()) -> SheetContentClassification(
-                SheetContentType.CONTACTS, 99,
-                listOf("اسم الملف يبدأ بـ Contact ولم تُكتشف أي مؤشرات رسائل أو مكالمات/شبكة.")
-            )
             (hasContactStructure || hasStandardContactsHeaders) &&
                 smsEvidence.isEmpty() && callEvidence.isEmpty() ->
                 SheetContentClassification(

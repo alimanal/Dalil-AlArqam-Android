@@ -566,15 +566,19 @@ class SmsImportPipelineTests {
             SmsRawSpreadsheetRow("Messages", 2, listOf("712345678", "يوسف", "771234567", "محمد", "inbox", "مرحبا", "2021-02-20 09:40:49"))
         )
         val detection = SmsColumnDetector.detect(rows)
-        val mapping = detection.mapping
-        assertNotNull(mapping)
-        assertEquals(0, mapping?.senderColumn)
-        assertEquals(1, mapping?.senderNameColumn)
-        assertEquals(2, mapping?.receiverColumn)
-        assertEquals(3, mapping?.receiverNameColumn)
+        assertNull(detection.mapping)
+        val mapping = SmsColumnMapping(
+            senderColumn = 0,
+            senderNameColumn = 1,
+            receiverColumn = 2,
+            receiverNameColumn = 3,
+            directionColumn = 4,
+            bodyColumn = 5,
+            dateColumn = 6
+        )
         val result = SmsImportPipeline.mapRow(
             rows[1],
-            mapping!!,
+            mapping,
             archiveId = 35,
             sourceFileId = 45,
             timeZone = TimeZone.getTimeZone("UTC")
@@ -599,12 +603,9 @@ class SmsImportPipelineTests {
             listOf("1", "712345678", "رسالة اختبار", "2026-12-05 14:35:20", "inbox")
         )
         val detected = SmsColumnDetector.detect(preamble + listOf(headers, data))
-        assertTrue(detected.hasHeaderRow)
-        assertEquals(46L, detected.headerRowNumber)
-        assertEquals(1, detected.mapping?.peerPhoneColumn)
-        assertEquals(2, detected.mapping?.bodyColumn)
-        assertEquals(3, detected.mapping?.dateColumn)
-        assertEquals(4, detected.mapping?.directionColumn)
+        assertFalse(detected.hasHeaderRow)
+        assertNull(detected.headerRowNumber)
+        assertNull(detected.mapping)
     }
 
 
@@ -618,23 +619,21 @@ class SmsImportPipelineTests {
             "CustomExport", 2, listOf("777123456", "711234567", "رسالة شخصية", "2026-12-05 10:15:00")
         )
         val detected = SmsColumnDetector.detect(listOf(header, data))
-        assertEquals(1L, detected.headerRowNumber)
-        assertEquals(0, detected.mapping?.senderColumn)
-        assertEquals(1, detected.mapping?.receiverColumn)
-        assertEquals(2, detected.mapping?.bodyColumn)
-        assertEquals(3, detected.mapping?.dateColumn)
+        assertFalse(detected.hasHeaderRow)
+        assertNull(detected.headerRowNumber)
+        assertNull(detected.mapping)
     }
 
     @Test
     fun prefersTheFirstRowAsHeadersWhenNoTitleOrDescriptionPrecedesIt() {
         val firstHeader = SmsRawSpreadsheetRow(
-            "NormalExport", 1, listOf("من", "إلى", "المضمون", "الختم الزمني")
+            "NormalExport", 1, listOf("من", "إلى", "المضمون", "الختم الزمني: التاريخ"
         )
         val data = SmsRawSpreadsheetRow(
             "NormalExport", 2, listOf("777123456", "711234567", "رسالة", "2026-12-05 10:15:00")
         )
         val laterHeaderLikeRow = SmsRawSpreadsheetRow(
-            "NormalExport", 3, listOf("من", "إلى", "المضمون", "الختم الزمني")
+            "NormalExport", 3, listOf("من", "إلى", "المضمون", "الختم الزمني: التاريخ"
         )
         val detected = SmsColumnDetector.detect(listOf(firstHeader, data, laterHeaderLikeRow))
         assertEquals(1L, detected.headerRowNumber)

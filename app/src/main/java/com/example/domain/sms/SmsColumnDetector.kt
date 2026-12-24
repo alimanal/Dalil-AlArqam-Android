@@ -269,8 +269,18 @@ object SmsColumnDetector {
         val arabicReadDate = exactIndex("مقروءة-التاريخ")
         val arabicDate = exactIndex("الختم الزمني: التاريخ", "الختم الزمني-التاريخ") ?: arabicSentDate
         val arabicTime = exactIndex("الختم الزمني: الوقت", "الختم الزمني-الوقت")
-        val messageFormat = exactIndex("نوع الرسالة")
+        val messageFormat = exactIndex("نوع الرسالة", "Message Type")
+        val explicitDirection = exactIndex("الاتجاه", "Direction")
         val folder = exactIndex("المجلد", "Folder")
+        fun resolveDirectDirection(sender: Int, receiver: Int): Int? =
+            listOfNotNull(explicitDirection, folder).distinct()
+                .filter { directionCoverage(dataRows, it) >= 0.5 }
+                .sortedWith(
+                    compareByDescending<Int> { directionConsistency(dataRows, it, sender, receiver) }
+                        .thenByDescending { directionHeaderPriority(headers[it]) }
+                        .thenByDescending { directionCoverage(dataRows, it) }
+                )
+                .firstOrNull()
         val conversationStartDate = exactIndex("وقت البدء: التاريخ")
         val conversationStartTime = exactIndex("وقت البدء: الوقت")
         if (arabicSender != null && arabicReceiver != null && arabicBody != null && arabicDate != null) {
@@ -280,18 +290,24 @@ object SmsColumnDetector {
             ) {
                 return directDetection(
                     arabicSender, arabicReceiver, arabicBody, arabicSentDate ?: arabicDate,
-                    time = arabicTime, direction = folder,
+                    time = arabicTime, direction = resolveDirectDirection(arabicSender, arabicReceiver),
                     receivedDate = arabicReadDate, sentDate = arabicSentDate
                 )
             }
             // Template 4: message format and folder are separate columns.
             if (messageFormat != null && folder != null) {
-                return directDetection(arabicSender, arabicReceiver, arabicBody, arabicDate,
-                    time = arabicTime, direction = folder)
+                return directDetection(
+                    arabicSender, arabicReceiver, arabicBody, arabicSentDate ?: arabicDate,
+                    time = arabicTime,
+                    direction = resolveDirectDirection(arabicSender, arabicReceiver),
+                    receivedDate = arabicReadDate, sentDate = arabicSentDate
+                )
             }
             return directDetection(
                 arabicSender, arabicReceiver, arabicBody, arabicSentDate ?: arabicDate,
-                time = arabicTime, receivedDate = arabicReadDate, sentDate = arabicSentDate
+                time = arabicTime,
+                direction = resolveDirectDirection(arabicSender, arabicReceiver),
+                receivedDate = arabicReadDate, sentDate = arabicSentDate
             )
         }
 

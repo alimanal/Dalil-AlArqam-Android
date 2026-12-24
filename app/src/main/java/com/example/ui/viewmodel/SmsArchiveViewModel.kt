@@ -1693,8 +1693,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     )
                     if (classification.type != SheetContentType.SMS) continue
                     val detected = SmsColumnDetector.detect(sample)
-                    // An explicit SMS filename/sheet label confirms the workbook even when
-                    // its vendor-specific header needs manual mapping. Do not discard it.
+                    // Only sheets accepted by the fixed template allowlist reach this point.
                     val auto = detected.mapping
                     result += SmsSheetMappingDraft(
                         sheetName = sheet.name,
