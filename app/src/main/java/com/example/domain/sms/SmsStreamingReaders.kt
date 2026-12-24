@@ -150,6 +150,9 @@ private class SmsLegacyXlsStreamingReader(
             var headerRow: Long? = null
             var rowsAfterHeader = 0
             forEachRow(sheet) { row ->
+                if (headerRow == null && row.rowNumber > PREVIEW_HEADER_SCAN_ROWS) {
+                    return@forEachRow false
+                }
                 sample += row
                 if (headerRow == null && row.rowNumber <= PREVIEW_HEADER_SCAN_ROWS &&
                     SmsColumnDetector.isSmsHeaderRow(row.cells)

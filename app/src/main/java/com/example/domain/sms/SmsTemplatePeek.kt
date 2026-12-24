@@ -145,11 +145,15 @@ internal object SmsTemplatePeek {
             when (event) {
                 XmlPullParser.START_TAG -> when (parser.name) {
                     "row" -> {
-                        insideRow = true
-                        cells.clear()
                         currentRowNumber = parser.getAttributeValue(null, "r")?.toLongOrNull()
                             ?: (previousRowNumber + 1L)
                         previousRowNumber = currentRowNumber
+                        if (currentRowNumber > HEADER_SCAN_ROWS) {
+                            done = true
+                        } else {
+                            insideRow = true
+                            cells.clear()
+                        }
                     }
                     "c" -> if (insideRow) {
                         insideCell = true

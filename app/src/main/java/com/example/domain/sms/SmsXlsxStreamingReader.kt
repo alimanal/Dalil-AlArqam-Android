@@ -72,6 +72,9 @@ class SmsXlsxStreamingReader(
             var detectedHeaderRow: Long? = null
             var dataRowsAfterHeader = 0
             forEachRow(sheet) { row ->
+                if (detectedHeaderRow == null && row.rowNumber > PREVIEW_HEADER_SCAN_ROWS) {
+                    return@forEachRow false
+                }
                 rawSample += row
                 if (detectedHeaderRow == null && row.rowNumber <= PREVIEW_HEADER_SCAN_ROWS &&
                     SmsColumnDetector.isSmsHeaderRow(row.cells)
