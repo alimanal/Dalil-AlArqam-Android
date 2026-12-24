@@ -18,19 +18,19 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * [مُضاف] Regression smoke test for the authenticated startup path on Android 15.
+ * [مُضاف] Regression smoke test for the authenticated startup path on Android 16.
  *
  * This intentionally launches the real MainActivity and allows the production
  * Application, SQLCipher/Room startup, WorkManager, ViewModels and Compose root
  * to initialize together. It does not replace a Samsung/One UI hardware test.
  */
 @RunWith(AndroidJUnit4::class)
-class Android15StartupSmokeTest {
+class Android15PlusStartupSmokeTest {
 
     @Test
-    fun authenticatedMainActivityStartsAndKeepsItsComposeWindowOnAndroid15() {
+    fun authenticatedMainActivityStartsAndKeepsItsComposeWindowOnAndroid15OrLater() {
         assertTrue(
-            "This smoke test must run on Android 15 (API 35 or later).",
+            "This smoke test must run on Android 16 (API 35 or later).",
             Build.VERSION.SDK_INT >= 35
         )
 
@@ -39,7 +39,7 @@ class Android15StartupSmokeTest {
         val app = appContext as? DaleelApplication
             ?: throw AssertionError("The target application is not DaleelApplication.")
 
-        // [مُضاف] Reproduce the Android 15 first-write edge case on the real platform:
+        // [مُضاف] Reproduce the Android 16 first-write edge case on the real platform:
         // remove only the fresh install's files/ directory, then require SecurityManager
         // to recreate it atomically before persisting the owner key and vault.
         val appFilesDirectory = appContext.filesDir
