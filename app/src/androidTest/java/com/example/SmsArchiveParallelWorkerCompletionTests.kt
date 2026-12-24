@@ -266,7 +266,11 @@ class SmsArchiveParallelWorkerCompletionTests {
                     .getOrNull()
                     ?.takeIf { !it.state.isFinished }
                     ?.let { workManager?.cancelWorkById(id)?.result?.get(5, TimeUnit.SECONDS) }
-                observer?.let { workManager?.getWorkInfoByIdLiveData(id)?.removeObserver(it) }
+                observer?.let { registeredObserver ->
+                    InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                        workManager?.getWorkInfoByIdLiveData(id)?.removeObserver(registeredObserver)
+                    }
+                }
             }
             tasks.forEach { journal.delete(it.taskId) }
             journal.deleteBatch(batchId)
