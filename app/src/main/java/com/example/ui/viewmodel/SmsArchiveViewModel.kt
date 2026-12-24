@@ -1978,7 +1978,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 runCatching { File(orphan.stagedFilePath).delete() }.fold(onSuccess = {}, onFailure = {})
                 journal.delete(orphan.taskId)
             }
-        val activeBatchTask = journal.getBatchIds().firstOrNull()
+        val activeBatchTask = journal.getPendingBatchIds().firstOrNull()
             ?.let(journal::getBatch)
             ?.firstOrNull()
         val active = runCatching {
@@ -2006,7 +2006,10 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
 
-        val pendingBatchId = journal.getBatchIds().firstOrNull()
+        // Completed manifests are safe to retire only after WorkManager reports no active
+        // worker for this unique chain; an interrupted final success remains recoverable.
+        journal.deleteCompletedBatches()
+        val pendingBatchId = journal.getPendingBatchIds().firstOrNull()
         if (pendingBatchId != null) {
             val pendingTasks = journal.getBatch(pendingBatchId)
             val workId = enqueueSmsBatchWork(pendingBatchId)
@@ -2118,7 +2121,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 if (existingWork.any { !it.state.isFinished }) {
                     throw IllegalStateException("توجد دفعة SMS أخرى قيد التنفيذ بالفعل.")
                 }
-                if (journal.getBatchIds().isNotEmpty()) {
+                journal.deleteCompletedBatches()
+                if (journal.getPendingBatchIds().isNotEmpty()) {
                     throw IllegalStateException(
                         "توجد دفعة SMS سابقة محفوظة لم تكتمل. أعد فتح شاشة أرشيف الرسائل لاستعادة الدفعة قبل بدء دفعة جديدة."
                     )
@@ -2371,6 +2375,11 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         val duplicateCount = output.getInt(SmsArchiveImportWorker.KEY_DUPLICATE_FILES_COUNT, 0)
                         val issues = output.getString(SmsArchiveImportWorker.KEY_SKIPPED_FILE_ISSUES)
                             ?.lines()?.filter(String::isNotBlank).orEmpty()
+                        output.getString(SmsArchiveImportWorker.KEY_BATCH_ID)?.let { completedBatchId ->
+                            viewModelScope.launch(Dispatchers.IO) {
+                                journal.deleteBatch(completedBatchId)
+                            }
+                        }
                         _state.update {
                             it.copy(
                                 isImporting = false,
