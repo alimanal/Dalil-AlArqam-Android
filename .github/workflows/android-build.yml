@@ -484,9 +484,9 @@ jobs:
           fi
 
           if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
-            # Android 16 API 35 provides a Google APIs 16 KB x86_64 emulator image.
-            system_image="system-images;android-36;google_apis_ps16k;x86_64"
-            system_image_dir="$ANDROID_HOME/system-images/android-36/google_apis_ps16k/x86_64"
+            # Android 16 AOSP image avoids idle Google services competing with the real import test for guest RAM; API 36 uses 16 KB pages.
+            system_image="system-images;android-36;default;x86_64"
+            system_image_dir="$ANDROID_HOME/system-images/android-36/default/x86_64"
           else
             system_image="system-images;android-36;google_apis;x86_64"
             system_image_dir="$ANDROID_HOME/system-images/android-36/google_apis/x86_64"
@@ -790,14 +790,14 @@ jobs:
         run: |
           set -euo pipefail
           avd_name="daleel-android16-startup"
-          system_image="system-images;android-36;google_apis_ps16k;x86_64"
+          system_image="system-images;android-36;default;x86_64"
           export ANDROID_AVD_HOME="$HOME/.android/avd"
           mkdir -p "$ANDROID_AVD_HOME"
           export PATH="$ANDROID_HOME/emulator:$PATH"
           emulator_bin="$ANDROID_HOME/emulator/emulator"
           test -x "$emulator_bin"
 
-          # [مُعدل] Use the stable Android 16 API 35 16 KB image; API 37 repeatedly crashes in the emulator's SurfaceFlinger mapper.
+          # Use the Android 16 AOSP 16 KB image; omitting Google APIs background packages keeps RAM available for the real parallel-import workload.
           echo "no" | avdmanager create avd --force --name "$avd_name" --package "$system_image" --device "pixel_2" --path "$ANDROID_AVD_HOME/$avd_name.avd"
           test -s "$ANDROID_AVD_HOME/$avd_name.ini"
           # [مُضاف] Configure the Android 16 AVD itself; do not modify the separate API 36 SQLCipher AVD.
