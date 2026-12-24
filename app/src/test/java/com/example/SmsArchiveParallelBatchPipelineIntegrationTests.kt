@@ -114,7 +114,7 @@ class SmsArchiveParallelBatchPipelineIntegrationTests {
                                 result.duplicateInArchive +
                                 result.ignoredSourceRowConflicts
                         )
-                        consumedSourceIds += chunk.messages.single().sourceFileId
+                        consumedSourceIds.add(chunk.messages.single().sourceFileId)
                     } finally {
                         activeConsumers.decrementAndGet()
                     }
