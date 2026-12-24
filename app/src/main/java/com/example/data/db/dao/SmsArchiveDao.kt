@@ -534,7 +534,7 @@ suspend fun SmsArchiveDao.insertMessagesDeduplicated(
  * Inserts one bounded worker batch in a single Room/SQLite transaction. The table and
  * indexes are unchanged; the existing source-row unique index remains the final safety net.
  */
-suspend fun SmsArchiveDao.insertMessagesDeduplicatedFast(
+internal suspend fun SmsArchiveDao.insertMessagesDeduplicatedFast(
     database: RoomDatabase,
     messages: List<SmsMessageEntity>,
     ownerPhone: String? = null,
