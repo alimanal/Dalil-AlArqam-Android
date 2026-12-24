@@ -205,4 +205,67 @@ class SmsArchiveImportQueueJournalTests {
             journal.deleteBatch(batchId)
         }
     }
+
+    @Test
+    fun persistedProgressWatermarkNeverRegressesAcrossWorkerRetry() {
+        val context = RuntimeEnvironment.getApplication()
+        val batchId = UUID.randomUUID().toString()
+        val tasks = (1..4).map { index ->
+            SmsArchiveImportTask(
+                taskId = UUID.randomUUID().toString(),
+                archiveId = 99L,
+                fileName = "progress-$index.xlsx",
+                stagedFilePath = context.filesDir.resolve("progress-stage-$index.xlsx").absolutePath,
+                contentHash = "progress-hash-$index",
+                mappingsJson = "[]",
+                batchId = batchId,
+                batchIndex = index,
+                batchCount = 4
+            )
+        }
+        val journal = SmsArchiveImportTaskJournal(context)
+        try {
+            journal.saveBatch(tasks)
+            val high = journal.recordProgressWatermark(
+                batchId,
+                com.example.domain.sms.SmsArchiveProgressSnapshot(
+                    completedFiles = 2,
+                    totalFiles = 4,
+                    totalRows = 4_800,
+                    importedRows = 4_500,
+                    duplicateRows = 100
+                )
+            )
+            assertEquals(2, high.progressCompletedFiles)
+            assertEquals(4_800L, high.progressTotalRows)
+
+            // Simulate a new WorkManager attempt replaying rows from the beginning.
+            val retry = SmsArchiveImportTaskJournal(context).recordProgressWatermark(
+                batchId,
+                com.example.domain.sms.SmsArchiveProgressSnapshot(
+                    completedFiles = 1,
+                    totalFiles = 4,
+                    totalRows = 120,
+                    importedRows = 90,
+                    duplicateRows = 2
+                )
+            )
+            assertEquals(2, retry.progressCompletedFiles)
+            assertEquals(4_800L, retry.progressTotalRows)
+            assertEquals(4_500L, retry.progressImportedRows)
+            assertEquals(100L, retry.progressDuplicateRows)
+
+            val afterCompletion = journal.recordTaskCompletion(
+                batchId,
+                tasks[2].taskId,
+                SmsArchiveImportTaskResult(importedFiles = 1, importedRows = 20, totalRows = 20)
+            )
+            assertEquals(3, afterCompletion.progressCompletedFiles)
+            assertEquals(4_820L, afterCompletion.progressTotalRows)
+        } finally {
+            tasks.forEach { journal.delete(it.taskId) }
+            journal.deleteBatch(batchId)
+        }
+    }
+
 }
