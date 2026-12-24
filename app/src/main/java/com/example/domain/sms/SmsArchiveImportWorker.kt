@@ -73,11 +73,6 @@ class SmsArchiveImportWorker(
     }
 
     /**
-     * One durable WorkManager request owns the whole staged queue. Each completed task is
-     * checkpointed in the manifest before its task record is deleted; stopped workers resume
-     * from that manifest without consulting a ViewModel.
-     */
-    /**
      * One durable WorkManager request owns the whole staged queue. Four spreadsheet producers
      * parse independently; the bounded chunk channel has exactly one SQLCipher consumer.
      * Only that consumer mutates duplicate indexes, inserts messages, updates file statistics,
