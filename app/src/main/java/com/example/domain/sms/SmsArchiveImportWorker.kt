@@ -144,7 +144,7 @@ class SmsArchiveImportWorker(
                 KEY_IMPORTED_FILES_COUNT to manifest.importedFiles,
                 KEY_SKIPPED_FILES_COUNT to manifest.skippedFiles,
                 KEY_DUPLICATE_FILES_COUNT to manifest.duplicateFiles,
-                KEY_SKIPPED_FILE_ISSUES to displayedIssues.joinToString("\\n"),
+                KEY_SKIPPED_FILE_ISSUES to displayedIssues.joinToString("\n"),
                 KEY_IMPORTED_ROWS to manifest.importedRows,
                 KEY_TOTAL_ROWS to manifest.totalRows,
                 KEY_EXCLUDED_ROWS to manifest.excludedRows,
