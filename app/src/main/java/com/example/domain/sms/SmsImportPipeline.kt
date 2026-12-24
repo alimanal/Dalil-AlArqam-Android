@@ -332,7 +332,7 @@ object SmsImportPipeline {
         date = date.replace(AT_DELIMITER_REGEX, " ").trim()
         date = normalizeArabicTime(date)
         val time = normalizeArabicTime(
-            ArabicNormalizer.normalizeDigitsToAscii(timeValue.trim().replace(offsetSuffix, "").trim())
+            ArabicNormalizer.normalizeDigitsToAscii(timeValue.trim().replace(OFFSET_SUFFIX_REGEX, "").trim())
         )
 
         // Excel's 1900 date system stores dates as day fractions. The 1899-12-30
@@ -482,20 +482,20 @@ object SmsImportPipeline {
 
     private val DIRECTION_DELIMITER_REGEX = Regex("[\\s_\\-]+")
     private val OFFSET_SUFFIX_REGEX = Regex(
-        """\\s*\\(UTC[+-]\\d{1,2}(?::?\\d{2})?\\)\\s*$""",
+        """\s*\(UTC[+-]\d{1,2}(?::?\d{2})?\)\s*$""",
         RegexOption.IGNORE_CASE
     )
     private val OFFSET_TIMEZONE_REGEX = Regex(
-        """\\(UTC([+-])(\\d{1,2})(?::?(\\d{2}))?\\)""",
+        """\(UTC([+-])(\d{1,2})(?::?(\d{2}))?\)""",
         RegexOption.IGNORE_CASE
     )
-    private val WEEKDAY_PREFIX_REGEX = Regex("""^\\s*[\\p{L}]+\\s+""")
-    private val AT_DELIMITER_REGEX = Regex("""\\s+at\\s+""", RegexOption.IGNORE_CASE)
+    private val WEEKDAY_PREFIX_REGEX = Regex("""^\s*[\p{L}]+\s+""")
+    private val AT_DELIMITER_REGEX = Regex("""\s+at\s+""", RegexOption.IGNORE_CASE)
     private val EMBEDDED_PHONE_REGEX =
-        Regex("""(?<![\\p{L}\\p{N}])\\+?[0-9][0-9\\s().,/-]*[0-9](?![\\p{L}\\p{N}])""")
-    private val PHONE_LABEL_REGEX = Regex("""(?iu)\\b(?:رقم|هاتف|phone|number|mobile)\\b""")
-    private val NAME_PUNCTUATION_REGEX = Regex("""[|,;:()\\[\\]{}]+""")
-    private val WHITESPACE_REGEX = Regex("""\\s+""")
+        Regex("""(?<![\p{L}\p{N}])\+?[0-9][0-9\s().,/-]*[0-9](?![\p{L}\p{N}])""")
+    private val PHONE_LABEL_REGEX = Regex("""(?iu)\b(?:رقم|هاتف|phone|number|mobile)\b""")
+    private val NAME_PUNCTUATION_REGEX = Regex("""[|,;:()\[\]{}]+""")
+    private val WHITESPACE_REGEX = Regex("""\s+""")
     private val TIME_FRACTION_PATTERNS = listOf(
         "H:mm:ss", "H:mm", "h:mm:ss a", "hh:mm:ss a", "h:mm a", "hh:mm a"
     )
