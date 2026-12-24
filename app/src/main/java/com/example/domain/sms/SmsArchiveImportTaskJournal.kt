@@ -238,7 +238,7 @@ class SmsArchiveImportTaskJournal(context: Context) {
      * A retry may rescan an unfinished file, but the externally visible progress must never
      * fall back to that file's earlier row count.
      */
-    fun recordProgressWatermark(
+    internal fun recordProgressWatermark(
         batchId: String,
         snapshot: SmsArchiveProgressSnapshot
     ): SmsArchiveImportBatchManifest {
