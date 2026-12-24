@@ -252,6 +252,8 @@ data class SmsArchiveUiState(
     val isImporting: Boolean = false,
     val importProgressDone: Long = 0,
     val importProgressTotal: Long = 0,
+    /** True only when progressDone/progressTotal represent files in a durable batch queue. */
+    val importProgressIsFileCount: Boolean = false,
     val importStage: String? = null,
     val searchPhone: String = "",
     val normalizedLookupPhone: String = "",
@@ -2393,6 +2395,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         isImporting = true,
                         importProgressDone = if (batchIndex > 0) batchIndex.toLong() else processed,
                         importProgressTotal = if (batchCount > 0) batchCount.toLong() else it.importProgressTotal,
+                        importProgressIsFileCount = batchIndex > 0,
                         importStage = stage ?: if (processed > 0L) "تمت معالجة $processed صفاً…" else it.importStage
                     )
                 }
