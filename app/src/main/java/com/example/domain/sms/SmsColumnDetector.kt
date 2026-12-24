@@ -101,16 +101,8 @@ object SmsColumnDetector {
         // [مُعدل] Search for a semantic SMS header before considering a generic header.
         // Report titles and labels such as "رسائل فورية (16)", "دردشة (98)" and
         // "Brief Message Export" are treated as preamble, not as column headers.
-        val firstRow = ordered.firstOrNull()
         val boundedRows = ordered.take(200)
         val headerRow = boundedRows.firstOrNull { isSmsHeaderRow(it.cells) }
-            ?: boundedRows.firstOrNull { candidate ->
-                isLikelyGenericSmsHeaderRow(
-                    candidate,
-                    boundedRows.filter { it.rowNumber > candidate.rowNumber }.take(12)
-                )
-            }
-            ?: firstRow?.takeIf { !isTitleOrDescriptionRow(it.cells) }
         detectDeterministicTemplate(ordered, headerRow)?.let { return it }
         // Unknown schemas never enter the heuristic mapper.
         return SmsColumnDetection(
@@ -368,25 +360,6 @@ object SmsColumnDetector {
             normalizedText.contains(normalizeHeader("دردشة")) ||
             normalizedText.contains("brief message export") ||
             normalizedText.contains(normalizeHeader("تقرير تفريغ"))
-    }
-
-    private fun isLikelyGenericSmsHeaderRow(
-        candidate: SmsRawSpreadsheetRow,
-        followingRows: List<SmsRawSpreadsheetRow>
-    ): Boolean {
-        val cells = candidate.cells.map(String::trim)
-        val populated = cells.filter(String::isNotEmpty)
-        if (populated.size < 3 || isTitleOrDescriptionRow(cells)) return false
-        val headerTextCount = populated.count { value ->
-            value.any(Char::isLetter) && !looksLikePhoneCell(value) && !isTimestampCell(value)
-        }
-        if (headerTextCount < 3 || followingRows.isEmpty()) return false
-        val rowsWithPhones = followingRows.count { row -> row.cells.count(::looksLikePhoneCell) >= 1 }
-        val rowsWithMessageText = followingRows.count { row ->
-            row.cells.any { it.length >= 3 && it.any(Char::isLetter) && !isEncodedHexPayload(it) }
-        }
-        val rowsWithDates = followingRows.count { row -> row.cells.any(::isTimestampCell) }
-        return rowsWithPhones > 0 && rowsWithMessageText > 0 && rowsWithDates > 0
     }
 
     internal fun isSmsHeaderRow(cells: List<String>): Boolean {

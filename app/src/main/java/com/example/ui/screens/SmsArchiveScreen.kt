@@ -282,8 +282,10 @@ fun SmsArchiveScreen(
                                 Text(
                                     if (state.isInspectingFile) {
                                         "تم فحص ${state.importProgressDone} من ${state.importProgressTotal} ملفاً (${(progress * 100).toInt()}٪)"
+                                    } else if (state.importProgressTotal > 0L) {
+                                        "تمت معالجة ${state.importProgressDone} من ${state.importProgressTotal} ملفاً (${(progress * 100).toInt()}٪)"
                                     } else {
-                                        "تمت معالجة ${state.importProgressDone} من ${state.importProgressTotal} صفاً (${(progress * 100).toInt()}٪)"
+                                        "تمت معالجة ${state.importProgressDone} صفاً"
                                     },
                                     style = MaterialTheme.typography.bodySmall
                                 )

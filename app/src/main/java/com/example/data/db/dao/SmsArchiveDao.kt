@@ -538,21 +538,25 @@ suspend fun SmsArchiveDao.insertMessagesDeduplicatedFast(
         "لا يجوز خلط رسائل أرشيفات مختلفة."
     }
     return database.withTransaction {
-        val candidates = LinkedHashMap<SmsContentIdentity, SmsMessageEntity>()
+        val candidates = LinkedHashMap<SmsMessageDuplicateKey, SmsMessageEntity>()
         var duplicateInBatch = 0
         messages.forEach { message ->
-            val key = message.contentIdentity(ownerPhone)
+            val key = SmsMessageDuplicateKey(
+                senderNormalized = message.senderNormalized,
+                receiverNormalized = message.receiverNormalized,
+                timestampMs = message.timestampMs,
+                body = message.body
+            )
             if (candidates.containsKey(key)) duplicateInBatch++ else candidates[key] = message
         }
         if (candidates.isEmpty()) {
             return@withTransaction SmsBatchInsertResult(0, duplicateInBatch, 0, 0)
         }
 
-        val minTimestamp = candidates.values.minOf { it.timestampMs }
-        val maxTimestamp = candidates.values.maxOf { it.timestampMs }
-        val existing = findExistingMessagesInTimestampRange(archiveId, minTimestamp, maxTimestamp)
-            .map { smsContentIdentity(it.senderNormalized, it.receiverNormalized, it.timestampMs, it.body, ownerPhone) }
-            .toHashSet()
+        val minTimestamp = candidates.keys.minOf { it.timestampMs }
+        val maxTimestamp = candidates.keys.maxOf { it.timestampMs }
+        val existing: HashSet<SmsMessageDuplicateKey> =
+            findExistingMessagesInTimestampRange(archiveId, minTimestamp, maxTimestamp).toHashSet()
         val notYetStored = candidates.filterKeys { it !in existing }.values
         val duplicateInArchive = candidates.size - notYetStored.size
         if (notYetStored.isEmpty()) {
