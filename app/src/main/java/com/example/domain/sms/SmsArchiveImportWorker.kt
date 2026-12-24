@@ -110,22 +110,13 @@ class SmsArchiveImportWorker(
 
         suspend fun checkpointTask(
             task: SmsArchiveImportTask,
-            result: SmsArchiveImportTaskResult,
-            stage: String
+            result: SmsArchiveImportTaskResult
         ) {
+            // The serial batch writer commits skipped/completed tasks here. WorkManager progress
+            // is published only by the single chunk consumer below.
             manifest = journal.recordTaskCompletion(batchId, task.taskId, result)
             File(task.stagedFilePath).delete()
             journal.delete(task.taskId)
-            setProgress(
-                workDataOf(
-                    KEY_BATCH_INDEX to task.batchIndex.coerceAtLeast(1),
-                    KEY_BATCH_COUNT to batchCount,
-                    KEY_TOTAL_ROWS to manifest.totalRows,
-                    KEY_IMPORTED_ROWS to manifest.importedRows,
-                    KEY_DUPLICATE_ROWS to manifest.duplicateRows,
-                    KEY_STAGE to stage
-                )
-            )
         }
 
         // Prepare source identities in a single serial writer pass before starting producers.
@@ -138,16 +129,6 @@ class SmsArchiveImportWorker(
                     )
                 val sourceFile = File(task.stagedFilePath)
                 val fileLabel = taskDisplayLabel(task, batchCount)
-                setForeground(createForegroundInfo("جارٍ تجهيز $fileLabel"))
-                setProgress(
-                    workDataOf(
-                        KEY_BATCH_INDEX to task.batchIndex.coerceAtLeast(1),
-                        KEY_BATCH_COUNT to batchCount,
-                        KEY_TOTAL_ROWS to manifest.totalRows,
-                        KEY_IMPORTED_ROWS to manifest.importedRows,
-                        KEY_STAGE to "جارٍ تجهيز $fileLabel"
-                    )
-                )
 
                 if (!sourceFile.isFile) {
                     task.sourceFileId?.let { missingSourceId ->
@@ -162,8 +143,7 @@ class SmsArchiveImportWorker(
                             skippedFiles = 1,
                             skippedIssue = "ملف Excel المؤقت غير موجود.",
                             lastFileName = task.fileName
-                        ),
-                        stage = "تم تخطي ${task.fileName} • الملف المؤقت غير موجود"
+                        )
                     )
                     continue
                 }
@@ -186,8 +166,7 @@ class SmsArchiveImportWorker(
                             result = SmsArchiveImportTaskResult(
                                 duplicateFiles = 1,
                                 lastFileName = task.fileName
-                            ),
-                            stage = "تم تجاوز ${task.fileName} • المصدر مستورد مسبقاً"
+                            )
                         )
                         continue
                     }
@@ -230,9 +209,12 @@ class SmsArchiveImportWorker(
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
-            // Any partially prepared task remains in the journal and will be resumed safely.
-            return Result.retry()
+        } catch (error: Exception) {
+            // Bound operational retries. Per-file parser failures are converted to terminal chunks
+            // by produceBatchTask and do not enter this batch-wide retry path.
+            return retryBatchOrFail(
+                error.message ?: "تعذر تجهيز دفعة استيراد SMS."
+            )
         }
 
         manifest = journal.getBatchManifest(batchId)
@@ -244,7 +226,18 @@ class SmsArchiveImportWorker(
 
         val preparedById = preparedTasks.associateBy { it.task.taskId }
         var retryRequired = false
-        var lastForegroundAtMs = SystemClock.elapsedRealtime()
+        val progressReporter = SmsArchiveMonotonicProgressReporter(
+            initial = SmsArchiveProgressSnapshot(
+                completedFiles = manifest.progressCompletedFiles,
+                totalFiles = batchCount,
+                totalRows = maxOf(manifest.progressTotalRows, manifest.totalRows),
+                importedRows = maxOf(manifest.progressImportedRows, manifest.importedRows),
+                duplicateRows = maxOf(manifest.progressDuplicateRows, manifest.duplicateRows),
+                excludedRows = maxOf(manifest.progressExcludedRows, manifest.excludedRows),
+                invalidRows = maxOf(manifest.progressInvalidRows, manifest.invalidRows),
+                reviewRows = maxOf(manifest.progressReviewRows, manifest.reviewRows)
+            )
+        )
 
         try {
             SmsArchiveParallelBatchPipeline.run(
@@ -374,39 +367,59 @@ class SmsArchiveImportWorker(
                     val visibleExcludedRows = taskCounters.values.sumOf { it.excludedRows }
                     val visibleInvalidRows = taskCounters.values.sumOf { it.invalidRows }
                     val visibleReviewRows = taskCounters.values.sumOf { it.reviewRows }
-                    val stage = if (terminalCheckpointed) {
-                        "اكتمل ${taskDisplayLabel(preparedTask.task, batchCount)} • " +
-                            "تمت معالجة ${manifest.totalRows} صفاً"
-                    } else {
-                        "قراءة ${taskDisplayLabel(preparedTask.task, batchCount)} • " +
-                            "تمت معالجة ${counters.totalRows} صفاً"
-                    }
-                    setProgress(
-                        workDataOf(
-                            KEY_BATCH_INDEX to preparedTask.task.batchIndex.coerceAtLeast(1),
-                            KEY_BATCH_COUNT to batchCount,
-                            KEY_TOTAL_ROWS to manifest.totalRows + visibleRows,
-                            KEY_IMPORTED_ROWS to manifest.importedRows + visibleImportedRows,
-                            KEY_DUPLICATE_ROWS to manifest.duplicateRows + visibleDuplicateRows,
-                            KEY_EXCLUDED_ROWS to manifest.excludedRows + visibleExcludedRows,
-                            KEY_INVALID_ROWS to manifest.invalidRows + visibleInvalidRows,
-                            KEY_REVIEW_ROWS to manifest.reviewRows + visibleReviewRows,
-                            KEY_STAGE to stage
-                        )
+                    val completedFiles = manifest.completedTaskIds.size
+                    val candidate = SmsArchiveProgressSnapshot(
+                        completedFiles = completedFiles,
+                        totalFiles = batchCount,
+                        totalRows = manifest.totalRows + visibleRows,
+                        importedRows = manifest.importedRows + visibleImportedRows,
+                        duplicateRows = manifest.duplicateRows + visibleDuplicateRows,
+                        excludedRows = manifest.excludedRows + visibleExcludedRows,
+                        invalidRows = manifest.invalidRows + visibleInvalidRows,
+                        reviewRows = manifest.reviewRows + visibleReviewRows
                     )
-                    val nowMs = SystemClock.elapsedRealtime()
-                    if (nowMs - lastForegroundAtMs >= FOREGROUND_UPDATE_INTERVAL_MS) {
-                        setForeground(createForegroundInfo(stage))
-                        lastForegroundAtMs = nowMs
+                    val publication = progressReporter.update(
+                        candidate = candidate,
+                        nowMs = SystemClock.elapsedRealtime()
+                    )
+                    if (publication != null) {
+                        // Persist the high-water mark before exposing it to WorkManager. A retry
+                        // starts from this watermark rather than resetting to the first file.
+                        manifest = journal.recordProgressWatermark(batchId, publication.snapshot)
+                        val snapshot = publication.snapshot
+                        val stage = "أُنجز ${snapshot.completedFiles} من $batchCount ملفات • " +
+                            "تمت معالجة ${snapshot.totalRows} صفاً"
+
+                        if (publication.publishUi) {
+                            setProgress(
+                                workDataOf(
+                                    KEY_BATCH_INDEX to preparedTask.task.batchIndex.coerceAtLeast(1),
+                                    KEY_BATCH_COMPLETED_FILES to snapshot.completedFiles,
+                                    KEY_BATCH_COUNT to batchCount,
+                                    KEY_TOTAL_ROWS to snapshot.totalRows,
+                                    KEY_IMPORTED_ROWS to snapshot.importedRows,
+                                    KEY_DUPLICATE_ROWS to snapshot.duplicateRows,
+                                    KEY_EXCLUDED_ROWS to snapshot.excludedRows,
+                                    KEY_INVALID_ROWS to snapshot.invalidRows,
+                                    KEY_REVIEW_ROWS to snapshot.reviewRows,
+                                    KEY_STAGE to stage
+                                )
+                            )
+                        }
+                        if (publication.publishNotification) {
+                            setForeground(createForegroundInfo(stage))
+                        }
                     }
                 }
             )
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
-            // A failed writer transaction rolls back; unfinished task IDs/source IDs remain
-            // journaled so the next WorkManager attempt resumes without duplicate rows.
-            return Result.retry()
+        } catch (error: Exception) {
+            // Transactions roll back atomically. Retry operational failures only a bounded
+            // number of times; a permanent database/worker failure must not loop forever.
+            return retryBatchOrFail(
+                error.message ?: "تعذر إكمال كتابة دفعة رسائل SMS."
+            )
         }
 
         manifest = journal.getBatchManifest(batchId)
@@ -555,6 +568,13 @@ class SmsArchiveImportWorker(
             emitChunk(isTerminal = true, failure = error)
         }
     }
+
+    private fun retryBatchOrFail(message: String): Result =
+        if (runAttemptCount < MAX_BATCH_RETRIES) {
+            Result.retry()
+        } else {
+            Result.failure(workDataOf(KEY_ERROR to message))
+        }
 
     private fun batchSuccessResult(manifest: SmsArchiveImportBatchManifest): Result {
         val displayedIssues = manifest.skippedIssues
@@ -965,6 +985,7 @@ class SmsArchiveImportWorker(
         const val KEY_BATCH_ID = "sms_archive_batch_id"
         const val KEY_BATCH_INDEX = "sms_archive_batch_index"
         const val KEY_BATCH_COUNT = "sms_archive_batch_count"
+        const val KEY_BATCH_COMPLETED_FILES = "sms_archive_batch_completed_files"
         const val KEY_IMPORTED_FILES_COUNT = "sms_archive_imported_files_count"
         const val KEY_SKIPPED_FILES_COUNT = "sms_archive_skipped_files_count"
         const val KEY_DUPLICATE_FILES_COUNT = "sms_archive_duplicate_files_count"
@@ -985,8 +1006,9 @@ class SmsArchiveImportWorker(
         private const val NOTIFICATION_ID = 4207
         internal const val BATCH_SIZE = 2_000
         private const val PROGRESS_INTERVAL = 2_000L
-        private const val PROGRESS_INTERVAL_MS = 500L
-        private const val FOREGROUND_UPDATE_INTERVAL_MS = 2_500L
+        private const val PROGRESS_INTERVAL_MS = SmsArchiveMonotonicProgressReporter.UI_INTERVAL_MS
+        private const val FOREGROUND_UPDATE_INTERVAL_MS = SmsArchiveMonotonicProgressReporter.NOTIFICATION_INTERVAL_MS
         private const val MAX_RETRIES = 4
+        private const val MAX_BATCH_RETRIES = 6
     }
 }
