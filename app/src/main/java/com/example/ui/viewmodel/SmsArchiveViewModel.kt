@@ -50,6 +50,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -2442,18 +2443,34 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         val live = workManager.getWorkInfoByIdLiveData(id)
         val observer = Observer<WorkInfo?> { info ->
             if (info == null) return@Observer
-            val processed = info.progress.getLong(SmsArchiveImportWorker.KEY_TOTAL_ROWS, 0L)
+            val processedRows = info.progress.getLong(SmsArchiveImportWorker.KEY_TOTAL_ROWS, 0L)
             val stage = info.progress.getString(SmsArchiveImportWorker.KEY_STAGE)
-            val batchIndex = info.progress.getInt(SmsArchiveImportWorker.KEY_BATCH_INDEX, 0)
+            val completedFiles = info.progress.getInt(
+                SmsArchiveImportWorker.KEY_BATCH_COMPLETED_FILES,
+                -1
+            )
             val batchCount = info.progress.getInt(SmsArchiveImportWorker.KEY_BATCH_COUNT, 0)
             if (!info.state.isFinished) {
-                _state.update {
-                    it.copy(
+                _state.update { current ->
+                    val hasCompletedFileCounter = completedFiles >= 0 && batchCount > 0
+                    val progressCandidate = if (hasCompletedFileCounter) {
+                        completedFiles.toLong()
+                    } else {
+                        processedRows
+                    }
+                    current.copy(
                         isImporting = true,
-                        importProgressDone = if (batchIndex > 0) batchIndex.toLong() else processed,
-                        importProgressTotal = if (batchCount > 0) batchCount.toLong() else it.importProgressTotal,
-                        importProgressIsFileCount = batchIndex > 0,
-                        importStage = stage ?: if (processed > 0L) "تمت معالجة $processed صفاً…" else it.importStage
+                        // The active batchIndex belongs to whichever producer emitted last; it is
+                        // not progress. Completed-file count is cumulative and never decreases.
+                        importProgressDone = maxOf(current.importProgressDone, progressCandidate),
+                        importProgressTotal = if (batchCount > 0) {
+                            maxOf(current.importProgressTotal, batchCount.toLong())
+                        } else current.importProgressTotal,
+                        importProgressIsFileCount = hasCompletedFileCounter ||
+                            current.importProgressIsFileCount,
+                        importStage = stage ?: if (processedRows > 0L) {
+                            "تمت معالجة $processedRows صفاً…"
+                        } else current.importStage
                     )
                 }
             }
@@ -2487,6 +2504,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                                 autoImportQueue = false,
                                 importProgressDone = 0L,
                                 importProgressTotal = 0L,
+                                importProgressIsFileCount = false,
                                 importStage = null,
                                 importedFileCount = importedCount,
                                 skippedFileCount = skippedCount,
@@ -2501,6 +2519,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                                 }
                             )
                         }
+                        // Refresh archive overview, source-file list, and any open conversation
+                        // from the database after WorkManager has committed SUCCEEDED.
+                        refreshSelectedArchiveAfterImport()
                     }
                     WorkInfo.State.FAILED -> {
                         val reason = info.outputData.getString(SmsArchiveImportWorker.KEY_ERROR)
@@ -2530,6 +2551,72 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         activeWorkLiveData = live
         activeWorkObserver = observer
         live.observeForever(observer)
+    }
+
+    private fun refreshSelectedArchiveAfterImport() {
+        val snapshot = _state.value
+        val archiveId = snapshot.selectedArchiveId
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val archives = repository.observeArchives().first()
+                val archive = archiveId?.let(repository::getArchive)
+                val files = archiveId?.let { repository.observeFiles(it).first() }.orEmpty()
+                val searchPhone = snapshot.searchPhone
+                val conversations = if (archiveId != null && searchPhone.isNotBlank()) {
+                    runCatching { repository.findConversations(archiveId, searchPhone) }.getOrDefault(emptyList())
+                } else null
+                val peer = snapshot.selectedPeerPhone
+                val messages = if (
+                    archiveId != null && !peer.isNullOrBlank() && searchPhone.isNotBlank() &&
+                    snapshot.selectedAssociation == null && snapshot.selectedMessageSearchHit == null
+                ) {
+                    runCatching {
+                        repository.getConversation(
+                            archiveId = archiveId,
+                            rawLookupPhone = searchPhone,
+                            rawPeerPhone = peer,
+                            limit = 1_000,
+                            offset = 0
+                        )
+                    }.getOrNull()
+                } else null
+
+                withContext(Dispatchers.Main.immediate) {
+                    _state.update { current ->
+                        if (current.selectedArchiveId != archiveId) {
+                            current.copy(archives = archives)
+                        } else {
+                            current.copy(
+                                archives = archives,
+                                selectedArchiveName = archive?.name ?: current.selectedArchiveName,
+                                selectedArchiveCollectionName = archive?.collectionName
+                                    ?: current.selectedArchiveCollectionName,
+                                selectedCollectionName = archive?.collectionName
+                                    ?: current.selectedCollectionName,
+                                selectedCollectionId = archive?.collectionId
+                                    ?: current.selectedCollectionId,
+                                archiveOwnerName = archive?.ownerName.orEmpty()
+                                    .ifBlank { current.archiveOwnerName },
+                                archiveOwnerPhone = archive?.ownerPhone.orEmpty()
+                                    .ifBlank { current.archiveOwnerPhone },
+                                files = files,
+                                conversations = conversations ?: current.conversations,
+                                messages = messages ?: current.messages,
+                                isLoadingMoreMessages = if (messages != null) false else current.isLoadingMoreMessages,
+                                hasMoreMessages = if (messages != null) {
+                                    messages.size >= MESSAGE_PAGE_SIZE
+                                } else current.hasMoreMessages
+                            )
+                        }
+                    }
+                }
+            }.onFailure { error ->
+                _state.update {
+                    it.copy(infoMessage = (it.infoMessage.orEmpty() + " تعذر تحديث العرض بعد الأرشفة: " +
+                        (error.message ?: "خطأ غير معروف") + ".").trim())
+                }
+            }
+        }
     }
 
     fun searchMessagesAcrossArchives(value: String) {
