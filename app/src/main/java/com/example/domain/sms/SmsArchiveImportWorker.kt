@@ -181,7 +181,16 @@ class SmsArchiveImportWorker(
         val task = journal.get(taskId)
             ?: return TaskOutcome(Result.failure(workDataOf(KEY_ERROR to "بيانات مهمة أرشيف الرسائل غير موجودة.")))
         val sourceFile = File(task.stagedFilePath)
+        val app = applicationContext as? DaleelApplication
+            ?: return TaskOutcome(Result.failure(workDataOf(KEY_ERROR to "تعذر تهيئة التطبيق.")))
+        val dao = app.container.databaseManager.getDatabase().smsArchiveDao()
         if (!sourceFile.isFile) {
+            task.sourceFileId?.let { missingSourceId ->
+                runCatching {
+                    dao.deleteMessagesForSourceFile(missingSourceId)
+                    dao.updateFileStats(missingSourceId, 0, 0, 0, 0, 0, "FAILED")
+                }.fold(onSuccess = {}, onFailure = {})
+            }
             val output = workDataOf(
                 KEY_ERROR to "ملف Excel المؤقت غير موجود.",
                 KEY_SKIP_FILE to true,
@@ -192,9 +201,6 @@ class SmsArchiveImportWorker(
             if (task.batchId == null) journal.delete(taskId)
             return TaskOutcome(Result.success(output), output)
         }
-        val app = applicationContext as? DaleelApplication
-            ?: return TaskOutcome(Result.failure(workDataOf(KEY_ERROR to "تعذر تهيئة التطبيق.")))
-        val dao = app.container.databaseManager.getDatabase().smsArchiveDao()
 
         var sourceFileId = task.sourceFileId
         var persistenceFailure: Throwable? = null
@@ -214,6 +220,10 @@ class SmsArchiveImportWorker(
             if (sourceFileId == null &&
                 withPersistenceFailure { dao.findCompletedFileByHash(task.archiveId, task.contentHash) } != null
             ) {
+                if (task.batchId == null) {
+                    sourceFile.delete()
+                    journal.delete(taskId)
+                }
                 val output = workDataOf(
                     KEY_FILE_NAME to task.fileName,
                     KEY_DUPLICATE_SOURCE to true,
