@@ -67,7 +67,8 @@ data class SmsArchiveImportBatchManifest(
     val reviewRows: Long = 0L,
     val skippedIssues: List<String> = emptyList(),
     val lastFileName: String = "",
-    val isComplete: Boolean = false
+    val isComplete: Boolean = false,
+    val resultAcknowledged: Boolean = false
 )
 
 @Serializable
@@ -214,12 +215,22 @@ class SmsArchiveImportTaskJournal(context: Context) {
         return updated
     }
 
+    /**
+     * A completed manifest remains recoverable until the UI observes WorkManager SUCCEEDED.
+     * This covers process death after the final checkpoint but before Result.success is stored.
+     */
     fun getPendingBatchIds(): List<String> =
-        getBatchIds().filter { batchId -> getBatchManifest(batchId)?.isComplete == false }
+        getBatchIds().filter { batchId -> getBatchManifest(batchId)?.resultAcknowledged == false }
+
+    fun markBatchResultAcknowledged(batchId: String) {
+        val manifest = getBatchManifest(batchId) ?: return
+        if (!manifest.isComplete || manifest.resultAcknowledged) return
+        saveManifest(manifest.copy(resultAcknowledged = true))
+    }
 
     fun deleteCompletedBatches() {
         getBatchIds().forEach { batchId ->
-            if (getBatchManifest(batchId)?.isComplete == true) deleteBatch(batchId)
+            if (getBatchManifest(batchId)?.resultAcknowledged == true) deleteBatch(batchId)
         }
     }
 
