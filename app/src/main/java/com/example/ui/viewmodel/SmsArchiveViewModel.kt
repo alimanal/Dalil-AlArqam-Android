@@ -1584,7 +1584,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             if (hasExplicitTargetPeriod) targetPeriod?.first else targetYearAtStart,
                             if (hasExplicitTargetPeriod) targetPeriod?.second else targetMonthAtStart,
                             batchFolderNumbersByUri[key]?.first,
-                            batchFolderNumbersByUri[key]?.second
+                            batchFolderNumbersByUri[key]?.second,
+                            displayName
                         )
                     }
 
@@ -1686,9 +1687,10 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         archiveYear: Int? = null,
         archiveMonth: Int? = null,
         batchFolderNumber: Int? = null,
-        batchFolderCount: Int? = null
+        batchFolderCount: Int? = null,
+        displayNameOverride: String? = null
     ): SmsArchiveImportPreview? {
-        val name = queryDisplayName(uri) ?: "sms-export"
+        val name = displayNameOverride ?: queryDisplayName(uri) ?: "sms-export"
         if (SmsArchiveFilenameParser.isExcludedNonSmsFileName(name) ||
             !SmsStreamingReaderFactory.isSupportedExtension(name)
         ) return null
