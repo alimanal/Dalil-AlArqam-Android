@@ -2570,7 +2570,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 val archives = repository.observeArchives().first()
-                val archive = archiveId?.let(repository::getArchive)
+                val archive = if (archiveId != null) repository.getArchive(archiveId) else null
                 val files = archiveId?.let { repository.observeFiles(it).first() }.orEmpty()
                 val searchPhone = snapshot.searchPhone
                 val conversations = if (archiveId != null && searchPhone.isNotBlank()) {
