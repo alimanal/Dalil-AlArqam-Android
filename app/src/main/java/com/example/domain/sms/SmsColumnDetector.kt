@@ -196,6 +196,13 @@ object SmsColumnDetector {
                 }.toDouble() / rows.size
             }
             val resolvedDirectionColumn = roleColumn ?: labStatus.takeIf { statusDirectionCoverage >= 0.5 }
+            val receivedValues = dataRows.mapNotNull {
+                it.cells.getOrNull(labReceived)?.trim()?.takeIf(String::isNotEmpty)
+            }
+            val receivedIsFullTimestamp = receivedValues.isNotEmpty() &&
+                receivedValues.count { isTimestampCell(it) && !isPureTimeCell(it) }
+                    .toDouble() / receivedValues.size >= 0.5
+            val receivedTimestampColumn = labReceived.takeIf { receivedIsFullTimestamp }
             if (resolvedDirectionColumn != null) {
                 val mapping = SmsColumnMapping(
                     senderColumn = labSender,
@@ -212,11 +219,11 @@ object SmsColumnDetector {
                     senderCandidates = listOf(labSender),
                     receiverCandidates = listOf(labReceiver),
                     bodyCandidates = listOf(labBody),
-                    dateCandidates = listOf(labSent, labReceived),
+                    dateCandidates = listOfNotNull(labSent, receivedTimestampColumn),
                     timeCandidates = emptyList(),
                     directionCandidates = listOf(resolvedDirectionColumn),
                     headerRowNumber = headerRow.rowNumber,
-                    receivedTimestampCandidates = listOf(labReceived),
+                    receivedTimestampCandidates = listOfNotNull(receivedTimestampColumn),
                     sentTimestampCandidates = listOf(labSent),
                     requiresOwnerPhone = false,
                     requiresOwnerPhoneForDirection = false,

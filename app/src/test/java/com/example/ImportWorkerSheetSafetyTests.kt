@@ -31,8 +31,11 @@ class ImportWorkerSheetSafetyTests {
     )
     private val sms = contacts.copy(
         name = "1 • export.xlsx • SMS",
-        headers = listOf("Sender", "Receiver", "Message", "Date"),
-        rows = listOf(listOf("712345678", "733456789", "Hi", "2026-12-20")),
+        headers = listOf("Sends", "Receives", "DateSend", "DateReceive", "Messages"),
+        rows = listOf(listOf(
+            "712345678", "733456789",
+            "2026-12-20 10:00:00", "2026-12-20 10:00:00", "Hi"
+        )),
         detectedNameColumn = null,
         detectedPhoneColumns = emptyList()
     )
