@@ -68,4 +68,51 @@ class SmsArchiveDuplicateIndexTests {
         assertTrue(index.contains(outgoing))
         assertFalse(index.contains(incoming))
     }
+
+    @Test
+    fun rebuildRemovesIdentitiesDeletedDuringSourceRecovery() {
+        val deletedKey = SmsMessageDuplicateKey(
+            senderNormalized = "+967771111111",
+            receiverNormalized = "+967772222222",
+            timestampMs = 1_800_000_000_000,
+            body = "partial row"
+        )
+        val retainedKey = SmsMessageDuplicateKey(
+            senderNormalized = "+967771111111",
+            receiverNormalized = "+967773333333",
+            timestampMs = 1_800_000_000_100,
+            body = "retained row"
+        )
+        val index = SmsArchiveDuplicateIndex(
+            archiveId = 12,
+            ownerPhone = null,
+            existing = listOf(deletedKey, retainedKey)
+        )
+
+        index.rebuild(listOf(retainedKey))
+
+        assertFalse(
+            index.contains(
+                smsContentIdentity(
+                    deletedKey.senderNormalized,
+                    deletedKey.receiverNormalized,
+                    deletedKey.timestampMs,
+                    deletedKey.body,
+                    null
+                )
+            )
+        )
+        assertTrue(
+            index.contains(
+                smsContentIdentity(
+                    retainedKey.senderNormalized,
+                    retainedKey.receiverNormalized,
+                    retainedKey.timestampMs,
+                    retainedKey.body,
+                    null
+                )
+            )
+        )
+    }
+
 }
