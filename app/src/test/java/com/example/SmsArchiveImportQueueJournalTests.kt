@@ -184,6 +184,14 @@ class SmsArchiveImportQueueJournalTests {
             assertEquals(listOf("stats-3.xlsx: ملف تالف"), restored.skippedIssues)
             assertEquals(tasks[2].fileName, restored.lastFileName)
             assertTrue(restored.completedTaskIds.size == restored.taskIds.size)
+            assertEquals(false, restored.resultAcknowledged)
+            assertTrue(journal.getPendingBatchIds().contains(batchId))
+
+            // Keep the complete manifest recoverable until WorkManager's terminal
+            // success is observed, then acknowledge and retire it.
+            journal.markBatchResultAcknowledged(batchId)
+            assertEquals(true, journal.getBatchManifest(batchId)?.resultAcknowledged)
+            assertTrue(!journal.getPendingBatchIds().contains(batchId))
         } finally {
             tasks.forEach { journal.delete(it.taskId) }
             journal.deleteBatch(batchId)
