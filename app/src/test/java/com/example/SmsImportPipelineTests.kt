@@ -218,6 +218,42 @@ class SmsImportPipelineTests {
         assertEquals("REVIEW", result.message?.importDecision)
     }
 
+
+    @Test
+    fun concurrentTimestampParsingKeepsThreadLocalFormattersIsolatedByTimeZone() {
+        val utc = TimeZone.getTimeZone("UTC")
+        val plusThree = TimeZone.getTimeZone("GMT+03:00")
+        val utcExpected = java.util.GregorianCalendar(utc).apply {
+            clear()
+            set(2026, java.util.Calendar.DECEMBER, 5, 14, 35, 20)
+        }.timeInMillis
+        val plusThreeExpected = java.util.GregorianCalendar(plusThree).apply {
+            clear()
+            set(2026, java.util.Calendar.DECEMBER, 5, 14, 35, 20)
+        }.timeInMillis
+        val executor = java.util.concurrent.Executors.newFixedThreadPool(4)
+        try {
+            val results = (0 until 400).map { index ->
+                executor.submit<Long?> {
+                    val zone = if (index % 2 == 0) utc else plusThree
+                    SmsImportPipeline.parseTimestamp(
+                        "2026-12-05 14:35:20",
+                        timeZone = zone
+                    )
+                }
+            }
+            results.forEachIndexed { index, future ->
+                assertEquals(
+                    if (index % 2 == 0) utcExpected else plusThreeExpected,
+                    future.get(10, java.util.concurrent.TimeUnit.SECONDS)
+                )
+            }
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+
     @Test
     fun parsesCommonArabicArchiveDateFormatsAndExcelSerials() {
         val utc = TimeZone.getTimeZone("UTC")
