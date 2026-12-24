@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.work.Data
 import androidx.work.CoroutineWorker
@@ -112,11 +113,13 @@ class ImportWorker(
                         sources = selectedSources,
                         fileName = { it.fileName },
                         onStarted = { source, index, total ->
+                            val stage = "ملف ${index + 1} من $total • جاري فحص واستيراد: ${source.ownerName} — ${source.fileName}"
                             setProgress(workDataOf(
-                                KEY_PROGRESS_DONE to index,
+                                KEY_PROGRESS_DONE to (index + 1),
                                 KEY_PROGRESS_TOTAL to total,
-                                KEY_STAGE to "جاري فحص واستيراد: ${source.ownerName} — ${source.fileName}"
+                                KEY_STAGE to stage
                             ))
+                            setForeground(createForegroundInfo(stage))
                         },
                         parse = { source ->
                             currentCoroutineContext().ensureActive()
@@ -167,6 +170,9 @@ class ImportWorker(
                                 false
                             } else {
                                 currentCoroutineContext().ensureActive()
+                                val sourcePosition = selectedSources.indexOfFirst { it.order == source.order } + 1
+                                var lastProgressRows = 0
+                                var lastProgressAtMs = SystemClock.elapsedRealtime()
                                 val result = app.container.importEngine.commitParsedSpreadsheetSource(
                                     fileName = source.ownerName,
                                     fileUriHash = source.fileUriHash.ifBlank { ImportEngine.sha256(parsedSource.sourceFile) },
@@ -176,11 +182,24 @@ class ImportWorker(
                                     mappings = sourceMappings,
                                     defaultRegion = defaultRegion,
                                     onProgress = { done, total ->
-                                        setProgressAsync(workDataOf(
-                                            KEY_ROW_PROGRESS_DONE to done.toLong(),
-                                            KEY_ROW_PROGRESS_TOTAL to total.toLong(),
-                                            KEY_STAGE to "جاري حفظ ${source.ownerName}: $done من $total"
-                                        ))
+                                        val nowMs = SystemClock.elapsedRealtime()
+                                        if (
+                                            done == total ||
+                                            done - lastProgressRows >= PROGRESS_ROWS_INTERVAL ||
+                                            nowMs - lastProgressAtMs >= PROGRESS_INTERVAL_MS
+                                        ) {
+                                            val stage = "ملف $sourcePosition من ${selectedSources.size} • ${source.fileName} • تم معالجة $done من $total صفاً"
+                                            setProgressAsync(workDataOf(
+                                                KEY_PROGRESS_DONE to sourcePosition,
+                                                KEY_PROGRESS_TOTAL to selectedSources.size,
+                                                KEY_ROW_PROGRESS_DONE to done.toLong(),
+                                                KEY_ROW_PROGRESS_TOTAL to total.toLong(),
+                                                KEY_STAGE to stage
+                                            ))
+                                            setForegroundAsync(createForegroundInfo(stage))
+                                            lastProgressRows = done
+                                            lastProgressAtMs = nowMs
+                                        }
                                     }
                                 )
                                 lastSourceId = result.sourceId
@@ -192,11 +211,13 @@ class ImportWorker(
                             }
                         },
                         onSkipped = { source, error, index, total ->
+                            val stage = "ملف ${index + 1} من $total • تم تخطي الملف المعطوب ${source.fileName}: ${error.message ?: error.javaClass.simpleName}"
                             setProgress(workDataOf(
                                 KEY_PROGRESS_DONE to (index + 1),
                                 KEY_PROGRESS_TOTAL to total,
-                                KEY_STAGE to "تم تخطي الملف المعطوب ${source.fileName}: ${error.message ?: error.javaClass.simpleName}"
+                                KEY_STAGE to stage
                             ))
+                            setForeground(createForegroundInfo(stage))
                         }
                     )
                     val skippedIssues = batchSummary.skippedFiles.map { it.displayText }
@@ -298,12 +319,15 @@ class ImportWorker(
         }
     }
 
-    override suspend fun getForegroundInfo(): ForegroundInfo {
+    override suspend fun getForegroundInfo(): ForegroundInfo =
+        createForegroundInfo("جاري استيراد البيانات إلى القاعدة المشفرة...")
+
+    private fun createForegroundInfo(contentText: String): ForegroundInfo {
         ensureNotificationChannel()
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(applicationContext.getString(R.string.app_name))
-            .setContentText("جاري استيراد البيانات إلى القاعدة المشفرة...")
+            .setContentText(contentText)
             .setOngoing(true)
             .build()
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -483,6 +507,8 @@ class ImportWorker(
         const val CHANNEL_ID = "daleel_import_channel"
         const val NOTIFICATION_ID = 2001
         const val MAX_RETRIES = 2
+        private const val PROGRESS_ROWS_INTERVAL = 500
+        private const val PROGRESS_INTERVAL_MS = 350L
         const val TAG = "daleel_import"
         const val SQLITE_TAG = "daleel_sqlite_import"
         const val SQLITE_UNIQUE_WORK_NAME = "daleel_sqlite_import_singleton"

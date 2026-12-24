@@ -52,6 +52,46 @@ class SmsArchiveScreenUiTests {
     )
 
     @Test
+    fun skippedFileDetailsAreHiddenWhileBackgroundImportIsRunning() {
+        composeRule.setContent {
+            DaleelTheme {
+                SmsArchiveScreen(
+                    state = SmsArchiveUiState(
+                        isImporting = true,
+                        importStage = "ملف 2 من 4 • جاري الاستيراد",
+                        skippedFileCount = 3,
+                        skippedFileIssues = listOf("ملف قديم.xlsx: خطأ معاينة سابق")
+                    ),
+                    isOwner = true,
+                    onPickArchiveFolder = {},
+                    onDeleteArchive = {},
+                    onRenameArchive = { _, _ -> },
+                    onSelectArchive = {},
+                    onPickExcel = {},
+                    onPickExcelFolder = {},
+                    onStartImport = {},
+                    onUpdateColumn = { _, _, _ -> },
+                    onOwnerIdentityChange = { _, _ -> },
+                    onIncludeSheet = { _, _ -> },
+                    onExcludeCarriersChange = {},
+                    onExcludeAdvertisementsChange = {},
+                    onExcludeMissedCallNotificationsChange = {},
+                    onAllowedSendersChange = {},
+                    onAllowedPhrasesChange = {},
+                    onSearchPhone = {},
+                    onOpenConversation = {},
+                    onLoadMoreMessages = {},
+                    onCloseConversation = {},
+                    onBackToArchives = {}
+                )
+            }
+        }
+
+        assertEquals(0, composeRule.onAllNodesWithText("تفاصيل الملفات أو المجلدات المتعذرة").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithText("ملف قديم.xlsx: خطأ معاينة سابق").fetchSemanticsNodes().size)
+    }
+
+    @Test
     fun ownerSeesTheThreePrimaryArchiveActionsAndCanCreatePathOrChooseFilesPeriod() {
         var folderPickerCalls = 0
         var periodFilePickerCalls = 0

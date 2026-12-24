@@ -53,6 +53,39 @@ data class SmsSheetImportMapping(
 }
 
 @Serializable
+data class SmsArchiveImportBatchManifest(
+    val batchId: String,
+    val taskIds: List<String>,
+    val completedTaskIds: List<String> = emptyList(),
+    val importedFiles: Int = 0,
+    val skippedFiles: Int = 0,
+    val duplicateFiles: Int = 0,
+    val importedRows: Long = 0L,
+    val totalRows: Long = 0L,
+    val excludedRows: Long = 0L,
+    val invalidRows: Long = 0L,
+    val reviewRows: Long = 0L,
+    val skippedIssues: List<String> = emptyList(),
+    val lastFileName: String = "",
+    val isComplete: Boolean = false,
+    val resultAcknowledged: Boolean = false
+)
+
+@Serializable
+data class SmsArchiveImportTaskResult(
+    val importedFiles: Int = 0,
+    val skippedFiles: Int = 0,
+    val duplicateFiles: Int = 0,
+    val importedRows: Long = 0L,
+    val totalRows: Long = 0L,
+    val excludedRows: Long = 0L,
+    val invalidRows: Long = 0L,
+    val reviewRows: Long = 0L,
+    val skippedIssue: String? = null,
+    val lastFileName: String = ""
+)
+
+@Serializable
 data class SmsArchiveImportTask(
     val taskId: String,
     val archiveId: Long,
@@ -65,7 +98,13 @@ data class SmsArchiveImportTask(
     val excludeMissedCallNotifications: Boolean = true,
     val allowedSenders: List<String> = emptyList(),
     val allowedPhrases: List<String> = emptyList(),
-    val sourceFileId: Long? = null
+    val sourceFileId: Long? = null,
+    val batchId: String? = null,
+    val batchIndex: Int = 1,
+    val batchCount: Int = 1,
+    val batchFolderNumber: Int? = null,
+    val batchFolderCount: Int? = null,
+    val attemptCount: Int = 0
 )
 
 /** Persists larger import metadata outside WorkManager Data, whose serialized payload is limited. */
@@ -99,10 +138,159 @@ class SmsArchiveImportTaskJournal(context: Context) {
         }.getOrNull()
     }
 
+    /**
+     * Persists every task first and then atomically publishes the batch manifest.
+     * A process death before the manifest commit leaves no runnable partial batch.
+     */
+    fun saveBatch(tasks: List<SmsArchiveImportTask>) {
+        require(tasks.isNotEmpty()) { "دفعة الاستيراد فارغة." }
+        val batchId = requireNotNull(tasks.first().batchId) { "معرّف دفعة الاستيراد مطلوب." }
+        require(batchId.matches(Regex("[A-Za-z0-9-]{1,80}"))) { "معرّف دفعة الاستيراد غير صالح." }
+        require(tasks.all { it.batchId == batchId }) { "يجب أن تتبع جميع المهام الدفعة نفسها." }
+        require(tasks.map { it.taskId }.distinct().size == tasks.size) { "تحتوي الدفعة على معرّفات مهام مكررة." }
+        tasks.forEach(::save)
+
+        val manifest = SmsArchiveImportBatchManifest(
+            batchId = batchId,
+            taskIds = tasks.sortedBy { it.batchIndex }.map { it.taskId }
+        )
+        saveManifest(manifest)
+    }
+
+    fun getBatchManifest(batchId: String): SmsArchiveImportBatchManifest? {
+        if (!batchId.matches(Regex("[A-Za-z0-9-]{1,80}"))) return null
+        val manifestFile = File(directory, "$batchId.batch.json")
+        if (!manifestFile.isFile) return null
+        return runCatching {
+            AtomicFile(manifestFile).openRead().use { input ->
+                json.decodeFromString<SmsArchiveImportBatchManifest>(
+                    input.readBytes().toString(Charsets.UTF_8)
+                )
+            }
+        }.getOrNull()?.takeIf { it.batchId == batchId }
+    }
+
+    fun incrementAttemptCount(taskId: String): SmsArchiveImportTask? {
+        val current = get(taskId) ?: return null
+        val updated = current.copy(attemptCount = current.attemptCount + 1)
+        save(updated)
+        return updated
+    }
+
+    /**
+     * Atomically checkpoints a completed task and all cumulative batch counters.
+     * Replaying this operation for the same task is idempotent.
+     */
+    fun recordTaskCompletion(
+        batchId: String,
+        taskId: String,
+        result: SmsArchiveImportTaskResult
+    ): SmsArchiveImportBatchManifest {
+        val manifest = requireNotNull(getBatchManifest(batchId)) {
+            "سجل دفعة استيراد SMS غير موجود."
+        }
+        require(taskId in manifest.taskIds) { "المهمة لا تنتمي إلى دفعة الاستيراد." }
+        if (taskId in manifest.completedTaskIds) return manifest
+
+        val completed = (manifest.completedTaskIds + taskId).distinct()
+        val updated = manifest.copy(
+            completedTaskIds = completed,
+            importedFiles = manifest.importedFiles + result.importedFiles,
+            skippedFiles = manifest.skippedFiles + result.skippedFiles,
+            duplicateFiles = manifest.duplicateFiles + result.duplicateFiles,
+            importedRows = manifest.importedRows + result.importedRows,
+            totalRows = manifest.totalRows + result.totalRows,
+            excludedRows = manifest.excludedRows + result.excludedRows,
+            invalidRows = manifest.invalidRows + result.invalidRows,
+            reviewRows = manifest.reviewRows + result.reviewRows,
+            skippedIssues = if (result.skippedIssue.isNullOrBlank()) {
+                manifest.skippedIssues
+            } else {
+                manifest.skippedIssues + result.skippedIssue
+            },
+            lastFileName = result.lastFileName.ifBlank { manifest.lastFileName },
+            isComplete = completed.size == manifest.taskIds.size
+        )
+        saveManifest(updated)
+        return updated
+    }
+
+    /**
+     * A completed manifest remains recoverable until the UI observes WorkManager SUCCEEDED.
+     * This covers process death after the final checkpoint but before Result.success is stored.
+     */
+    fun getPendingBatchIds(): List<String> =
+        getBatchIds().filter { batchId -> getBatchManifest(batchId)?.resultAcknowledged != true }
+
+    fun markBatchResultAcknowledged(batchId: String) {
+        val manifest = getBatchManifest(batchId) ?: return
+        if (!manifest.isComplete || manifest.resultAcknowledged) return
+        saveManifest(manifest.copy(resultAcknowledged = true))
+    }
+
+    fun deleteCompletedBatches() {
+        getBatchIds().forEach { batchId ->
+            if (getBatchManifest(batchId)?.resultAcknowledged == true) deleteBatch(batchId)
+        }
+    }
+
+    private fun saveManifest(manifest: SmsArchiveImportBatchManifest) {
+        val atomic = AtomicFile(File(directory, "${manifest.batchId}.batch.json"))
+        var stream: java.io.FileOutputStream? = null
+        try {
+            stream = atomic.startWrite()
+            stream.write(json.encodeToString(manifest).toByteArray(Charsets.UTF_8))
+            atomic.finishWrite(stream)
+        } catch (error: Exception) {
+            if (stream != null) atomic.failWrite(stream)
+            throw error
+        }
+    }
+
+    fun getBatchIds(): List<String> =
+        directory.listFiles { file -> file.isFile && file.name.endsWith(".batch.json", ignoreCase = true) }
+            ?.mapNotNull { file ->
+                runCatching {
+                    val manifest = AtomicFile(file).openRead().use { input ->
+                        json.decodeFromString<SmsArchiveImportBatchManifest>(
+                            input.readBytes().toString(Charsets.UTF_8)
+                        )
+                    }
+                    manifest.batchId.takeIf { it.matches(Regex("[A-Za-z0-9-]{1,80}")) }
+                }.getOrNull()
+            }
+            .orEmpty()
+
     fun getAllTasks(): List<SmsArchiveImportTask> =
-        directory.listFiles { file -> file.isFile && file.extension.equals("json", ignoreCase = true) }
+        directory.listFiles { file ->
+            file.isFile &&
+                file.name.endsWith(".json", ignoreCase = true) &&
+                !file.name.endsWith(".batch.json", ignoreCase = true)
+        }
             ?.mapNotNull { get(it.nameWithoutExtension) }
             .orEmpty()
+
+    fun getBatch(batchId: String): List<SmsArchiveImportTask> {
+        if (!batchId.matches(Regex("[A-Za-z0-9-]{1,80}"))) return emptyList()
+        val manifestFile = File(directory, "$batchId.batch.json")
+        if (!manifestFile.isFile) return emptyList()
+        val manifest = runCatching {
+            AtomicFile(manifestFile).openRead().use { input ->
+                json.decodeFromString<SmsArchiveImportBatchManifest>(
+                    input.readBytes().toString(Charsets.UTF_8)
+                )
+            }
+        }.getOrNull() ?: return emptyList()
+        if (manifest.batchId != batchId) return emptyList()
+        return manifest.taskIds.mapNotNull(::get)
+            .filter { it.batchId == batchId }
+            .sortedBy { it.batchIndex }
+    }
+
+    fun deleteBatch(batchId: String) {
+        if (!batchId.matches(Regex("[A-Za-z0-9-]{1,80}"))) return
+        AtomicFile(File(directory, "$batchId.batch.json")).delete()
+    }
 
     fun delete(taskId: String) {
         if (!taskId.matches(Regex("[A-Za-z0-9-]{1,80}"))) return

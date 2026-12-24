@@ -1411,7 +1411,13 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             _sheetState.value = s.copy(errorMessage = "ملفات الاستيراد المرحلية غير موجودة؛ أعد اختيار الملفات.")
             return
         }
-        _sheetState.value = s.copy(isImporting = true, errorMessage = null, infoMessage = "جارٍ تجهيز مهمة الاستيراد الخلفية...")
+        _sheetState.value = s.copy(
+            isImporting = true,
+            excludedFilesCount = 0,
+            folderScanIssues = emptyList(),
+            errorMessage = null,
+            infoMessage = "جارٍ تجهيز مهمة الاستيراد الخلفية..."
+        )
 
         viewModelScope.launch(Dispatchers.IO) {
             var transferredToWorker = false

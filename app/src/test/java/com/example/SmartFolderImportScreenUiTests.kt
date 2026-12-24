@@ -157,6 +157,35 @@ class SmartFolderImportScreenUiTests {
     }
 
     @Test
+    fun hidesFolderScanSkipDetailsWhileBackgroundImportIsRunning() {
+        composeRule.setContent {
+            DaleelTheme {
+                ImportSpreadsheetScreen(
+                    state = SpreadsheetImportUiState(
+                        isImporting = true,
+                        excludedFilesCount = 4,
+                        folderScanIssues = listOf("قديم.xlsx: تعذر فتح الملف قبل بدء الاستيراد"),
+                        infoMessage = "جاري استيراد الملفات في الخلفية"
+                    ),
+                    onFilesPicked = {},
+                    onFolderPicked = {},
+                    onUpdateMapping = {},
+                    onGeneratePreview = {},
+                    onCommitImportWithPin = {},
+                    onApplyReimportWithPin = { _, _, _ -> },
+                    onCancelImport = {},
+                    onReset = {}
+                )
+            }
+        }
+
+        assertTrue(
+            composeRule.onAllNodesWithText("قديم.xlsx: تعذر فتح الملف قبل بدء الاستيراد")
+                .fetchSemanticsNodes().isEmpty()
+        )
+    }
+
+    @Test
     fun showsCurrentOwnerInBackgroundProgressMessage() {
         composeRule.setContent {
             DaleelTheme {
