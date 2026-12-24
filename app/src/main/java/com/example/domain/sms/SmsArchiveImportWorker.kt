@@ -24,10 +24,7 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.IOException
 
-/**
- * Durable, row-streaming XLSX archive importer. The WorkManager payload contains only a
- * compact journal key; the file path, mappings and source identity live in the private journal.
- */
+/** Staged file metadata prepared before the bounded producer/consumer pipeline starts. */
 private data class PreparedBatchTask(
     val task: SmsArchiveImportTask,
     val sourceFile: File,
@@ -55,6 +52,10 @@ private class BatchTaskCounters {
     var duplicateRows: Long = 0L
 }
 
+/**
+ * Durable, row-streaming XLSX archive importer. The WorkManager payload contains only a
+ * compact journal key; the file path, mappings and source identity live in the private journal.
+ */
 class SmsArchiveImportWorker(
     appContext: Context,
     params: WorkerParameters
