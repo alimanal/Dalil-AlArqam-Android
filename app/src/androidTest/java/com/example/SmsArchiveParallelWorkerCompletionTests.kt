@@ -7,13 +7,14 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
-import androidx.work.WorkManagerTestInitHelper
+import androidx.work.testing.WorkManagerTestInitHelper
 import com.example.domain.sms.SmsArchiveImportTask
 import com.example.domain.sms.SmsArchiveImportTaskJournal
 import com.example.domain.sms.SmsArchiveImportWorker
 import com.example.domain.sms.SmsSheetImportMapping
 import com.example.DaleelApplication
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -26,7 +27,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import org.robolectric.annotation.Config
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
