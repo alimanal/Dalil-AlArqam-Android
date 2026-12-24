@@ -634,6 +634,16 @@ internal class SmsArchiveDuplicateIndex(
     private val exactKeys = HashMap<Long, MutableSet<SmsContentIdentity>>(existing.size * 2)
 
     init {
+        rebuild(existing)
+    }
+
+    /**
+     * Rebuild after a failed source has its partial rows deleted. Keeping removed identities
+     * would otherwise make a later valid source look duplicated within this same batch.
+     */
+    fun rebuild(existing: List<SmsMessageDuplicateKey>) {
+        fingerprints.clear()
+        exactKeys.clear()
         existing.forEach { row ->
             add(smsContentIdentity(row.senderNormalized, row.receiverNormalized, row.timestampMs, row.body, ownerPhone))
         }
