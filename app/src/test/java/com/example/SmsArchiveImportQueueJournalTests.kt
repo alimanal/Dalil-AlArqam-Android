@@ -126,6 +126,7 @@ class SmsArchiveImportQueueJournalTests {
                     lastFileName = tasks[0].fileName
                 )
             )
+            journal.delete(tasks[0].taskId)
 
             val afterFirstFile = SmsArchiveImportTaskJournal(context)
                 .getBatchManifest(batchId)!!
@@ -153,6 +154,7 @@ class SmsArchiveImportQueueJournalTests {
                     lastFileName = tasks[1].fileName
                 )
             )
+            journal.delete(tasks[1].taskId)
             val afterSecondFile = SmsArchiveImportTaskJournal(context).getBatchManifest(batchId)!!
             assertEquals(1, afterSecondFile.duplicateFiles)
             assertEquals(2, afterSecondFile.completedTaskIds.size)
@@ -167,6 +169,7 @@ class SmsArchiveImportQueueJournalTests {
                     lastFileName = tasks[2].fileName
                 )
             )
+            journal.delete(tasks[2].taskId)
 
             // New journal instance represents process recreation after the final file
             // was checkpointed but before WorkManager received Result.success().
