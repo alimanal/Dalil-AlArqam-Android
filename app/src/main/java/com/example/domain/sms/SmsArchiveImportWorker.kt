@@ -16,6 +16,7 @@ import com.example.DaleelApplication
 import com.example.R
 import com.example.data.db.entity.SmsArchiveFileEntity
 import com.example.data.db.dao.insertMessagesDeduplicatedFast
+import com.example.data.db.dao.SmsArchiveDuplicateIndex
 import com.example.data.db.entity.SmsMessageEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.decodeFromString
@@ -39,7 +40,7 @@ class SmsArchiveImportWorker(
             processBatch(batchId, journal)
         } else {
             val taskId = inputData.getString(KEY_TASK_ID) ?: return Result.failure()
-            processTask(taskId, journal).result
+            processTask(taskId, journal, mutableMapOf()).result
         }
     }
 
@@ -67,6 +68,7 @@ class SmsArchiveImportWorker(
 
         if (manifest.isComplete) return batchSuccessResult(manifest)
 
+        val duplicateIndexes = mutableMapOf<Long, SmsArchiveDuplicateIndex>()
         val pendingTaskIds = manifest.taskIds.filterNot { it in manifest.completedTaskIds }
         for (taskId in pendingTaskIds) {
             val task = journal.get(taskId)
@@ -87,7 +89,7 @@ class SmsArchiveImportWorker(
             )
             setForeground(createForegroundInfo("جارٍ استيراد $fileLabel"))
 
-            val taskOutcome = processTask(task.taskId, journal)
+            val taskOutcome = processTask(task.taskId, journal, duplicateIndexes)
             val output = taskOutcome.outputData ?: return taskOutcome.result
             val skipped = output.getBoolean(KEY_SKIP_FILE, false)
             val duplicate = output.getBoolean(KEY_DUPLICATE_SOURCE, false)
@@ -179,7 +181,8 @@ class SmsArchiveImportWorker(
 
     private suspend fun processTask(
         taskId: String,
-        journal: SmsArchiveImportTaskJournal
+        journal: SmsArchiveImportTaskJournal,
+        duplicateIndexes: MutableMap<Long, SmsArchiveDuplicateIndex>
     ): TaskOutcome {
         // Count every actual execution of this file, including WorkManager restarts after
         // OS stops. The persisted count is task-local; the shared Worker counter is not used.
@@ -270,9 +273,13 @@ class SmsArchiveImportWorker(
             val mappings = Json.decodeFromString<List<SmsSheetImportMapping>>(task.mappingsJson)
                 .associateBy { it.sheetName }
             require(mappings.isNotEmpty()) { "لم يتم تعيين أعمدة رسائل لأي ورقة." }
-            // Read the archive owner once per source file; each batch then performs only
-            // the required timestamp-range SELECT inside its own transaction.
             val archiveOwnerPhone = withPersistenceFailure { dao.getArchive(task.archiveId)?.ownerPhone }
+            var duplicateIndex = duplicateIndexes[task.archiveId]
+            if (duplicateIndex == null) {
+                val existingKeys = withPersistenceFailure { dao.loadArchiveDuplicateKeys(task.archiveId) }
+                duplicateIndex = SmsArchiveDuplicateIndex(task.archiveId, archiveOwnerPhone, existingKeys)
+                duplicateIndexes[task.archiveId] = duplicateIndex
+            }
 
             var totalRows = 0L
             var excludedRows = 0L
@@ -283,6 +290,7 @@ class SmsArchiveImportWorker(
             val importedAt = System.currentTimeMillis()
             var lastProgressRows = 0L
             var lastProgressAtMs = SystemClock.elapsedRealtime()
+            var lastForegroundAtMs = lastProgressAtMs
 
             suspend fun publishRowProgress(stage: String) {
                 val visibleStage = if (task.batchId != null) {
@@ -310,9 +318,13 @@ class SmsArchiveImportWorker(
                     )
                 }
                 setProgress(progressData)
-                setForeground(createForegroundInfo(visibleStage))
+                val progressTimeMs = SystemClock.elapsedRealtime()
+                if (progressTimeMs - lastForegroundAtMs >= FOREGROUND_UPDATE_INTERVAL_MS) {
+                    setForeground(createForegroundInfo(visibleStage))
+                    lastForegroundAtMs = progressTimeMs
+                }
                 lastProgressRows = totalRows
-                lastProgressAtMs = SystemClock.elapsedRealtime()
+                lastProgressAtMs = progressTimeMs
             }
 
             val openedReader = try {
@@ -359,7 +371,7 @@ class SmsArchiveImportWorker(
                                         batch.add(result.message)
                                         if (batch.size >= BATCH_SIZE) {
                                             val batchResult = withPersistenceFailure {
-                                                dao.insertMessagesDeduplicatedFast(database, batch, archiveOwnerPhone)
+                                                dao.insertMessagesDeduplicatedFast(database, batch, archiveOwnerPhone, duplicateIndex)
                                             }
                                             duplicateRows += batchResult.duplicateInBatch +
                                                 batchResult.duplicateInArchive +
@@ -549,9 +561,10 @@ class SmsArchiveImportWorker(
         const val KEY_DUPLICATE_SOURCE = "sms_archive_duplicate_source"
         private const val CHANNEL_ID = "sms_archive_import"
         private const val NOTIFICATION_ID = 4207
-        internal const val BATCH_SIZE = 2_000
-        private const val PROGRESS_INTERVAL = 500L
-        private const val PROGRESS_INTERVAL_MS = 350L
+        internal const val BATCH_SIZE = 3_000
+        private const val PROGRESS_INTERVAL = 2_000L
+        private const val PROGRESS_INTERVAL_MS = 500L
+        private const val FOREGROUND_UPDATE_INTERVAL_MS = 2_500L
         private const val MAX_RETRIES = 4
     }
 }
