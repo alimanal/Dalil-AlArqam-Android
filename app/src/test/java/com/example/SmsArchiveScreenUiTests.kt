@@ -968,4 +968,56 @@ class SmsArchiveScreenUiTests {
         assertEquals(1, filePickerCalls)
         assertEquals(1, folderPickerCalls)
     }
+
+    @Test
+    fun activeAndQueuedReviewItemsCanBeRemovedFromTheQueue() {
+        val active = SmsArchiveImportPreview(
+            fileName = "active.xlsx",
+            stagedFilePath = "/tmp/sms-active-review.xlsx",
+            contentHash = "active-hash",
+            sheets = listOf(
+                SmsSheetMappingDraft(
+                    sheetName = "Messages",
+                    headers = listOf("Sends", "Receives", "DateSend", "DateReceive", "Messages"),
+                    include = true,
+                    hasHeaderRow = true,
+                    headerRowNumber = 1L,
+                    senderColumn = 0,
+                    receiverColumn = 1,
+                    bodyColumn = 4,
+                    dateColumn = 2,
+                    timeColumn = null,
+                    requiresOwnerPhone = false
+                )
+            )
+        )
+        val queued = active.copy(
+            fileName = "queued.xlsx",
+            stagedFilePath = "/tmp/sms-queued-review.xlsx",
+            contentHash = "queued-hash"
+        )
+        val removedPaths = mutableListOf<String>()
+        composeRule.setContent {
+            DaleelTheme {
+                SmsArchiveScreen(
+                    state = SmsArchiveUiState(preview = active, queuedPreviews = listOf(queued)),
+                    isOwner = true,
+                    onPickArchiveFolder = {}, onDeleteArchive = {}, onRenameArchive = { _, _ -> },
+                    onSelectArchive = {}, onPickExcel = {}, onPickExcelFolder = {}, onStartImport = {},
+                    onUpdateColumn = { _, _, _ -> }, onOwnerIdentityChange = { _, _ -> },
+                    onIncludeSheet = { _, _ -> }, onExcludeCarriersChange = {}, onExcludeAdvertisementsChange = {},
+                    onExcludeMissedCallNotificationsChange = {}, onAllowedSendersChange = {},
+                    onAllowedPhrasesChange = {}, onSearchPhone = {}, onOpenConversation = {},
+                    onLoadMoreMessages = {}, onCloseConversation = {}, onBackToArchives = {},
+                    onRemovePreview = { removedPaths += it }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("sms_archive_remove_active_preview").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("sms_archive_screen")
+            .performScrollToNode(hasTestTag("sms_archive_remove_queued_1"))
+        composeRule.onNodeWithTag("sms_archive_remove_queued_1").assertIsDisplayed().performClick()
+        assertEquals(listOf(active.stagedFilePath, queued.stagedFilePath), removedPaths)
+    }
 }

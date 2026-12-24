@@ -190,13 +190,19 @@ object SmsColumnDetector {
                 }
                 values.isNotEmpty() && values.count { labDirectionKind(it) != null }.toDouble() / values.size >= 0.5
             }
-            if (roleColumn != null) {
+            val statusDirectionCoverage = dataRows.take(20).let { rows ->
+                if (rows.isEmpty()) 0.0 else rows.count {
+                    directionKind(it.cells.getOrNull(labStatus).orEmpty()) != null
+                }.toDouble() / rows.size
+            }
+            val resolvedDirectionColumn = roleColumn ?: labStatus.takeIf { statusDirectionCoverage >= 0.5 }
+            if (resolvedDirectionColumn != null) {
                 val mapping = SmsColumnMapping(
                     senderColumn = labSender,
                     receiverColumn = labReceiver,
                     bodyColumn = labBody,
                     dateColumn = labSent,
-                    directionColumn = roleColumn,
+                    directionColumn = resolvedDirectionColumn,
                     ownerPhoneRequired = false
                 )
                 return SmsColumnDetection(
@@ -208,7 +214,7 @@ object SmsColumnDetector {
                     bodyCandidates = listOf(labBody),
                     dateCandidates = listOf(labSent, labReceived),
                     timeCandidates = emptyList(),
-                    directionCandidates = listOf(roleColumn),
+                    directionCandidates = listOf(resolvedDirectionColumn),
                     headerRowNumber = headerRow.rowNumber,
                     receivedTimestampCandidates = listOf(labReceived),
                     sentTimestampCandidates = listOf(labSent),
@@ -259,7 +265,9 @@ object SmsColumnDetector {
         val arabicSender = exactIndex("من")
         val arabicReceiver = exactIndex("إلى", "الى")
         val arabicBody = exactIndex("المضمون")
-        val arabicDate = exactIndex("الختم الزمني: التاريخ", "الختم الزمني-التاريخ")
+        val arabicSentDate = exactIndex("أرسل-التاريخ")
+        val arabicReadDate = exactIndex("مقروءة-التاريخ")
+        val arabicDate = exactIndex("الختم الزمني: التاريخ", "الختم الزمني-التاريخ") ?: arabicSentDate
         val arabicTime = exactIndex("الختم الزمني: الوقت", "الختم الزمني-الوقت")
         val messageFormat = exactIndex("نوع الرسالة")
         val folder = exactIndex("المجلد", "Folder")
@@ -270,15 +278,21 @@ object SmsColumnDetector {
             if (conversationStartDate != null && conversationStartTime != null &&
                 arabicTime != null && messageFormat != null && folder != null
             ) {
-                return directDetection(arabicSender, arabicReceiver, arabicBody, arabicDate,
-                    time = arabicTime, direction = folder)
+                return directDetection(
+                    arabicSender, arabicReceiver, arabicBody, arabicSentDate ?: arabicDate,
+                    time = arabicTime, direction = folder,
+                    receivedDate = arabicReadDate, sentDate = arabicSentDate
+                )
             }
             // Template 4: message format and folder are separate columns.
             if (messageFormat != null && folder != null) {
                 return directDetection(arabicSender, arabicReceiver, arabicBody, arabicDate,
                     time = arabicTime, direction = folder)
             }
-            return directDetection(arabicSender, arabicReceiver, arabicBody, arabicDate, time = arabicTime)
+            return directDetection(
+                arabicSender, arabicReceiver, arabicBody, arabicSentDate ?: arabicDate,
+                time = arabicTime, receivedDate = arabicReadDate, sentDate = arabicSentDate
+            )
         }
 
         // Template 6: Brief Message Export with separate sent and received timestamps.

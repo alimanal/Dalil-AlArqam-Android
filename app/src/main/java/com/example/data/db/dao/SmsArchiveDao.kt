@@ -542,7 +542,7 @@ suspend fun SmsArchiveDao.insertMessagesDeduplicatedFast(
         var duplicateInBatch = 0
         messages.forEach { message ->
             val key = message.contentIdentity(ownerPhone)
-            if (candidates.putIfAbsent(key, message) != null) duplicateInBatch++
+            if (candidates.containsKey(key)) duplicateInBatch++ else candidates[key] = message
         }
         if (candidates.isEmpty()) {
             return@withTransaction SmsBatchInsertResult(0, duplicateInBatch, 0, 0)
