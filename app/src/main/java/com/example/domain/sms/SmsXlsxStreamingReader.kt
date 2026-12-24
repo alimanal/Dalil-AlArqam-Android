@@ -66,30 +66,24 @@ class SmsXlsxStreamingReader(
         val dataSampleLimit = maxRows.coerceAtLeast(1)
         if (previewMode) {
             previewSharedStringIndexes.clear()
-            // Search at most the first 15 worksheet rows for a strict-template header, then
-            // retain up to 10 data rows for the mapping preview.
-            val rawSample = ArrayList<SmsRawSpreadsheetRow>(PREVIEW_HEADER_SCAN_ROWS + dataSampleLimit)
-            var detectedHeaderRow: Long? = null
-            var dataRowsAfterHeader = 0
+            // Read no more than the first 15 physical worksheet rows. Shared-string indices
+            // cannot be classified until their values are resolved, so trim the data sample
+            // only after the referenced strings have been materialized.
+            val rawSample = ArrayList<SmsRawSpreadsheetRow>(PREVIEW_HEADER_SCAN_ROWS)
             forEachRow(sheet) { row ->
-                if (detectedHeaderRow == null && row.rowNumber > PREVIEW_HEADER_SCAN_ROWS) {
+                if (row.rowNumber > PREVIEW_HEADER_SCAN_ROWS) {
                     return@forEachRow false
                 }
                 rawSample += row
-                if (detectedHeaderRow == null && row.rowNumber <= PREVIEW_HEADER_SCAN_ROWS &&
-                    SmsColumnDetector.isSmsHeaderRow(row.cells)
-                ) {
-                    detectedHeaderRow = row.rowNumber
-                }
-                val headerRow = detectedHeaderRow
-                if (headerRow != null) {
-                    if (row.rowNumber > headerRow) dataRowsAfterHeader++
-                    row.rowNumber <= headerRow || dataRowsAfterHeader < dataSampleLimit
-                } else {
-                    row.rowNumber < PREVIEW_HEADER_SCAN_ROWS
-                }
+                row.rowNumber < PREVIEW_HEADER_SCAN_ROWS
             }
-            return resolvePreviewSharedStrings(rawSample)
+            val resolved = resolvePreviewSharedStrings(rawSample)
+            val resolvedHeaderIndex = resolved.indexOfFirst { SmsColumnDetector.isSmsHeaderRow(it.cells) }
+            return if (resolvedHeaderIndex < 0) {
+                resolved
+            } else {
+                resolved.take((resolvedHeaderIndex + 1 + dataSampleLimit).coerceAtMost(resolved.size))
+            }
         }
         val sample = ArrayList<SmsRawSpreadsheetRow>(MAX_HEADER_PREAMBLE_ROWS + dataSampleLimit)
         var detectedHeaderRow: Long? = null
