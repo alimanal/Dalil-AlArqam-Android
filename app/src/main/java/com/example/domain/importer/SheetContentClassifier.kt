@@ -19,10 +19,6 @@ data class SheetContentClassification(
  * aliases such as "to" can never match unrelated labels such as "Photo" or "Location".
  */
 object SheetContentClassifier {
-    private val smsExplicitHeaders = setOf("sends", "receives", "datesend", "datereceive", "messages")
-    private val smsEdgeHeaders = setOf(
-        "index", "msgid", "scno", "calling number", "called number", "submit time", "message data"
-    )
     private val callLogHeaders = setOf(
         "called no", "calling no", "duration sec kb", "cell id", "cell name",
         "imei", "usage start time", "service type", "call type"
@@ -275,9 +271,9 @@ object SheetContentClassifier {
                 if (hasDuration || hasCallType) 98 else 92,
                 callEvidence.ifEmpty { listOf("تتطابق بنية الورقة مع سجل مكالمات.") }
             )
-            strongSms && strictSmsTemplate -> SheetContentClassification(
+            strictSmsTemplate -> SheetContentClassification(
                 SheetContentType.SMS,
-                if ((hasSender && hasRecipient) || hasBody) 98 else 92,
+                if (strongSms && ((hasSender && hasRecipient) || hasBody)) 98 else 100,
                 smsEvidence.ifEmpty { listOf("تتطابق بنية الورقة مع تفريغ رسائل.") }
             )
             isContactFileName(fileName.orEmpty()) -> SheetContentClassification(

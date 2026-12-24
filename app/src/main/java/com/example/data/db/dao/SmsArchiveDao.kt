@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.RawQuery
 import androidx.room.RoomDatabase
 import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteQuery
@@ -528,7 +529,8 @@ suspend fun SmsArchiveDao.insertMessagesDeduplicated(
  */
 suspend fun SmsArchiveDao.insertMessagesDeduplicatedFast(
     database: RoomDatabase,
-    messages: List<SmsMessageEntity>
+    messages: List<SmsMessageEntity>,
+    ownerPhone: String? = null
 ): SmsBatchInsertResult {
     if (messages.isEmpty()) return SmsBatchInsertResult(0, 0, 0, 0)
     val archiveId = messages.first().archiveId
@@ -536,7 +538,6 @@ suspend fun SmsArchiveDao.insertMessagesDeduplicatedFast(
         "لا يجوز خلط رسائل أرشيفات مختلفة."
     }
     return database.withTransaction {
-        val ownerPhone = getArchive(archiveId)?.ownerPhone
         val candidates = LinkedHashMap<SmsContentIdentity, SmsMessageEntity>()
         var duplicateInBatch = 0
         messages.forEach { message ->

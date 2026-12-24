@@ -118,6 +118,8 @@ object SmsColumnDetector {
             senderCandidates = emptyList(), receiverCandidates = emptyList(),
             bodyCandidates = emptyList(), dateCandidates = emptyList(), timeCandidates = emptyList()
         )
+    }
+
     /**
      * Exact matcher for the seven stable Yemeni export layouts. It uses normalized
      * header identity and (for the laboratory template) the first 20 data rows to

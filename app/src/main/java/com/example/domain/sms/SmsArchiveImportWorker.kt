@@ -267,6 +267,9 @@ class SmsArchiveImportWorker(
             val mappings = Json.decodeFromString<List<SmsSheetImportMapping>>(task.mappingsJson)
                 .associateBy { it.sheetName }
             require(mappings.isNotEmpty()) { "لم يتم تعيين أعمدة رسائل لأي ورقة." }
+            // Read the archive owner once per source file; each batch then performs only
+            // the required timestamp-range SELECT inside its own transaction.
+            val archiveOwnerPhone = withPersistenceFailure { dao.getArchive(task.archiveId)?.ownerPhone }
 
             var totalRows = 0L
             var excludedRows = 0L
@@ -349,7 +352,7 @@ class SmsArchiveImportWorker(
                                         if (result.needsReview) reviewRows++
                                         batch.add(result.message)
                                         if (batch.size >= BATCH_SIZE) {
-                                            withPersistenceFailure { dao.insertMessagesDeduplicatedFast(database, batch) }
+                                            withPersistenceFailure { dao.insertMessagesDeduplicatedFast(database, batch, archiveOwnerPhone) }
                                             batch = ArrayList(BATCH_SIZE)
                                         }
                                     }
@@ -372,7 +375,7 @@ class SmsArchiveImportWorker(
                         throw IOException(error.message ?: "بنية صفوف ملف SMS غير صالحة.", error)
                     }
                     if (batch.isNotEmpty()) {
-                        withPersistenceFailure { dao.insertMessagesDeduplicatedFast(database, batch) }
+                        withPersistenceFailure { dao.insertMessagesDeduplicatedFast(database, batch, archiveOwnerPhone) }
                         batch = ArrayList(BATCH_SIZE)
                     }
                     val savedCount = withPersistenceFailure { dao.countMessagesForSourceFile(resolvedSourceFileId) }
