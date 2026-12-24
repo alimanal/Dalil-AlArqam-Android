@@ -1,6 +1,5 @@
 package com.example
 
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertIsDisplayed
@@ -88,8 +87,8 @@ class SmsArchiveScreenUiTests {
             }
         }
 
-        composeRule.onNodeWithTag("sms_archive_skipped_files").assertDoesNotExist()
-        composeRule.onNodeWithText("ملف قديم.xlsx: خطأ معاينة سابق").assertDoesNotExist()
+        assertEquals(0, composeRule.onAllNodesWithText("تفاصيل الملفات أو المجلدات المتعذرة").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithText("ملف قديم.xlsx: خطأ معاينة سابق").fetchSemanticsNodes().size)
     }
 
     @Test
