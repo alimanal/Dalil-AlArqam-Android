@@ -17,7 +17,7 @@ import java.util.TimeZone
 class SmsImportPipelineTests {
 
     @Test
-    fun thousandRowWorkerBatchesPreserveEveryMappedMessageAndFilteringDecision() {
+    fun twoThousandRowWorkerBatchesPreserveEveryMappedMessageAndFilteringDecision() {
         assertEquals(2_000, com.example.domain.sms.SmsArchiveImportWorker.BATCH_SIZE)
         assertEquals(1_000, com.example.domain.importer.ImportEngine.SQLITE_IMPORT_BATCH_SIZE)
 
@@ -611,7 +611,7 @@ class SmsImportPipelineTests {
 
 
     @Test
-    fun treatsTheFirstRowAsHeadersEvenWhenColumnLabelsAreUnfamiliar() {
+    fun rejectsTheFirstRowWhenColumnLabelsAreUnfamiliar() {
         val header = SmsRawSpreadsheetRow(
             "CustomExport", 1, listOf("طرف أ", "طرف ب", "النص", "الختم")
         )

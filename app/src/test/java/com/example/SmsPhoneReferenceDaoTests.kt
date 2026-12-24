@@ -234,7 +234,7 @@ class SmsPhoneReferenceDaoTests {
 
         val crossSourceRows = (0 until 1_000).map { index ->
             message(
-                archiveId, secondSource, row = index + 1L,
+                archiveId, secondSource, row = (index * 2L) + 1L,
                 sender = "+967771234567", receiver = "+967700000001",
                 body = "رسالة رقم $index"
             )
