@@ -2377,6 +2377,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             ?.lines()?.filter(String::isNotBlank).orEmpty()
                         output.getString(SmsArchiveImportWorker.KEY_BATCH_ID)?.let { completedBatchId ->
                             viewModelScope.launch(Dispatchers.IO) {
+                                journal.markBatchResultAcknowledged(completedBatchId)
                                 journal.deleteBatch(completedBatchId)
                             }
                         }
