@@ -66,13 +66,25 @@ class SmsXlsxStreamingReader(
         val dataSampleLimit = maxRows.coerceAtLeast(1)
         if (previewMode) {
             previewSharedStringIndexes.clear()
-            // Keep already resolved values across worksheets in the same preview session.
-            // Shared-string-backed headers cannot be recognized until their requested values
-            // are resolved. Preview is deliberately capped at the first 30 physical rows.
-            val rawSample = ArrayList<SmsRawSpreadsheetRow>(dataSampleLimit)
+            // Search at most the first 15 worksheet rows for a strict-template header, then
+            // retain up to 10 data rows for the mapping preview.
+            val rawSample = ArrayList<SmsRawSpreadsheetRow>(PREVIEW_HEADER_SCAN_ROWS + dataSampleLimit)
+            var detectedHeaderRow: Long? = null
+            var dataRowsAfterHeader = 0
             forEachRow(sheet) { row ->
                 rawSample += row
-                rawSample.size < dataSampleLimit
+                if (detectedHeaderRow == null && row.rowNumber <= PREVIEW_HEADER_SCAN_ROWS &&
+                    SmsColumnDetector.isSmsHeaderRow(row.cells)
+                ) {
+                    detectedHeaderRow = row.rowNumber
+                }
+                val headerRow = detectedHeaderRow
+                if (headerRow != null) {
+                    if (row.rowNumber > headerRow) dataRowsAfterHeader++
+                    row.rowNumber <= headerRow || dataRowsAfterHeader < dataSampleLimit
+                } else {
+                    row.rowNumber < PREVIEW_HEADER_SCAN_ROWS
+                }
             }
             return resolvePreviewSharedStrings(rawSample)
         }
@@ -360,6 +372,7 @@ class SmsXlsxStreamingReader(
 
     companion object {
         private const val MAX_HEADER_PREAMBLE_ROWS = 200
+        private const val PREVIEW_HEADER_SCAN_ROWS = 15
         private const val SHARED_STRINGS_MEMORY_LIMIT_BYTES = 24L * 1024L * 1024L
         private const val PREVIEW_SHARED_STRING_PREFIX = "\\u0001SMS_SHARED:"
     }
