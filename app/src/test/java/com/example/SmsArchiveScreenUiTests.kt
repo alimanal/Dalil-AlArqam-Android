@@ -1000,7 +1000,12 @@ class SmsArchiveScreenUiTests {
         composeRule.setContent {
             DaleelTheme {
                 SmsArchiveScreen(
-                    state = SmsArchiveUiState(preview = active, queuedPreviews = listOf(queued)),
+                    state = SmsArchiveUiState(
+                        selectedCollectionName = "مسار المراجعة",
+                        selectedCollectionId = "review-test",
+                        preview = active,
+                        queuedPreviews = listOf(queued)
+                    ),
                     isOwner = true,
                     onPickArchiveFolder = {}, onDeleteArchive = {}, onRenameArchive = { _, _ -> },
                     onSelectArchive = {}, onPickExcel = {}, onPickExcelFolder = {}, onStartImport = {},
