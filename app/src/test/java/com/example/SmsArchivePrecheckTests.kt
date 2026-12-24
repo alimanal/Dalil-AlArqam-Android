@@ -1,0 +1,159 @@
+package com.example
+
+import com.example.domain.sms.SmsArchivePrecheck
+import com.example.domain.sms.SmsTemplatePeek
+import com.example.domain.sms.SmsTemplatePeekResult
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class SmsArchivePrecheckTests {
+
+    @Test
+    fun rejectsNonTemplateWorkbookBeforeStagingOrHashing() = runBlocking {
+        val peek = SmsTemplatePeek.inspect(
+            "unrelated.xlsx",
+            ByteArrayInputStream(workbookWithWorksheet(nonSmsWorksheet()))
+        )
+        assertEquals(SmsTemplatePeekResult.NO_MATCH, peek)
+
+        var stagedCopies = 0
+        var digestInitializations = 0
+        val preview = SmsArchivePrecheck.stageIfAccepted(
+            peek = { peek },
+            stage = {
+                stagedCopies++
+                digestInitializations++
+                "staged"
+            }
+        )
+
+        assertNull(preview)
+        assertEquals("A rejected workbook must never be copied to staging.", 0, stagedCopies)
+        assertEquals("A rejected workbook must never initialize SHA-256.", 0, digestInitializations)
+    }
+
+    @Test
+    fun matchesStrictTemplateWhenSharedStringsFollowTheWorksheetEntry() {
+        val bytes = workbookWithWorksheet(
+            worksheet = sharedStringWorksheet(),
+            sharedStrings = sharedStrings()
+        )
+        assertEquals(
+            SmsTemplatePeekResult.MATCH,
+            SmsTemplatePeek.inspect("export.xlsx", ByteArrayInputStream(bytes))
+        )
+    }
+
+    @Test
+    fun rejectsHeaderOutsideFirstFifteenWorksheetRows() {
+        val rows = buildString {
+            append("""<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>""")
+            for (row in 1..15) {
+                append("""<row r="$row"><c r="A$row" t="inlineStr"><is><t>Report preamble</t></is></c></row>""")
+            }
+            append("""<row r="16"><c r="A16" t="inlineStr"><is><t>Sends</t></is></c><c r="B16" t="inlineStr"><is><t>Receives</t></is></c><c r="C16" t="inlineStr"><is><t>DateSend</t></is></c><c r="D16" t="inlineStr"><is><t>DateReceive</t></is></c><c r="E16" t="inlineStr"><is><t>Messages</t></is></c></row>""")
+            append("""<row r="17"><c r="A17" t="inlineStr"><is><t>771234567</t></is></c><c r="B17" t="inlineStr"><is><t>712345678</t></is></c><c r="C17" t="inlineStr"><is><t>2022-04-03</t></is></c><c r="D17" t="inlineStr"><is><t>2022-04-03</t></is></c><c r="E17" t="inlineStr"><is><t>مرحبا</t></is></c></row>""")
+            append("</sheetData></worksheet>")
+        }
+        val result = SmsTemplatePeek.inspect(
+            "export.xlsx",
+            ByteArrayInputStream(workbookWithWorksheet(rows))
+        )
+        assertEquals(SmsTemplatePeekResult.NO_MATCH, result)
+    }
+
+    @Test
+    fun boundedParallelInspectionReturnsOriginalInputOrder() = runBlocking {
+        val active = AtomicInteger(0)
+        val peak = AtomicInteger(0)
+        val results = SmsArchivePrecheck.mapOrderedWithLimit(
+            items = (0 until 20).toList(),
+            maxParallelism = 4
+        ) { index ->
+            val nowActive = active.incrementAndGet()
+            peak.updateAndGet { previous -> maxOf(previous, nowActive) }
+            try {
+                delay(((20 - index) % 7 + 1) * 4L)
+                "file-$index"
+            } finally {
+                active.decrementAndGet()
+            }
+        }
+
+        assertEquals((0 until 20).map { "file-$it" }, results)
+        assertTrue("The pool should use more than one worker.", peak.get() > 1)
+        assertTrue("The pool must never exceed four active inspections.", peak.get() <= 4)
+    }
+
+    @Test
+    fun matchedPeekInvokesTheStagingPassExactlyOnce() = runBlocking {
+        val peek = SmsTemplatePeek.inspect(
+            "sms.xlsx",
+            ByteArrayInputStream(workbookWithWorksheet(strictTemplateWorksheet()))
+        )
+        assertEquals(SmsTemplatePeekResult.MATCH, peek)
+
+        val copyCount = AtomicInteger(0)
+        val staged = SmsArchivePrecheck.stageIfAccepted(
+            peek = { peek },
+            stage = { copyCount.incrementAndGet() }
+        )
+        assertEquals(1, staged)
+        assertEquals(1, copyCount.get())
+    }
+
+    private fun workbookWithWorksheet(
+        worksheet: String,
+        sharedStrings: String? = null
+    ): ByteArray {
+        val output = ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip ->
+            addEntry(zip, "xl/worksheets/sheet1.xml", worksheet)
+            if (sharedStrings != null) addEntry(zip, "xl/sharedStrings.xml", sharedStrings)
+        }
+        return output.toByteArray()
+    }
+
+    private fun strictTemplateWorksheet(): String =
+        """<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>
+        <row r="1"><c r="A1" t="inlineStr"><is><t>Sends</t></is></c><c r="B1" t="inlineStr"><is><t>Receives</t></is></c><c r="C1" t="inlineStr"><is><t>DateSend</t></is></c><c r="D1" t="inlineStr"><is><t>DateReceive</t></is></c><c r="E1" t="inlineStr"><is><t>Messages</t></is></c></row>
+        <row r="2"><c r="A2" t="inlineStr"><is><t>771234567</t></is></c><c r="B2" t="inlineStr"><is><t>712345678</t></is></c><c r="C2" t="inlineStr"><is><t>2022-04-03</t></is></c><c r="D2" t="inlineStr"><is><t>2022-04-03</t></is></c><c r="E2" t="inlineStr"><is><t>مرحبا</t></is></c></row>
+        </sheetData></worksheet>""".trimIndent()
+
+    private fun nonSmsWorksheet(): String =
+        """<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>
+        <row r="1"><c r="A1" t="inlineStr"><is><t>Full Name</t></is></c><c r="B1" t="inlineStr"><is><t>Mobile1</t></is></c><c r="C1" t="inlineStr"><is><t>Mobile2</t></is></c><c r="D1" t="inlineStr"><is><t>Email</t></is></c></row>
+        <row r="2"><c r="A2" t="inlineStr"><is><t>Ahmed</t></is></c><c r="B2" t="inlineStr"><is><t>771234567</t></is></c><c r="C2" t="inlineStr"><is><t>712345678</t></is></c><c r="D2" t="inlineStr"><is><t>test@example.com</t></is></c></row>
+        </sheetData></worksheet>""".trimIndent()
+
+    private fun sharedStringWorksheet(): String =
+        """<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>
+        <row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c><c r="D1" t="s"><v>3</v></c><c r="E1" t="s"><v>4</v></c></row>
+        <row r="2"><c r="A2" t="inlineStr"><is><t>771234567</t></is></c><c r="B2" t="inlineStr"><is><t>712345678</t></is></c><c r="C2" t="inlineStr"><is><t>2022-04-03</t></is></c><c r="D2" t="inlineStr"><is><t>2022-04-03</t></is></c><c r="E2" t="inlineStr"><is><t>مرحبا</t></is></c></row>
+        </sheetData></worksheet>""".trimIndent()
+
+    private fun sharedStrings(): String =
+        """<?xml version="1.0" encoding="UTF-8"?><sst><si><t>Sends</t></si><si><t>Receives</t></si><si><t>DateSend</t></si><si><t>DateReceive</t></si><si><t>Messages</t></si></sst>"""
+
+    private fun addEntry(zip: ZipOutputStream, name: String, content: String) {
+        zip.putNextEntry(ZipEntry(name))
+        zip.write(content.toByteArray(Charsets.UTF_8))
+        zip.closeEntry()
+    }
+}
