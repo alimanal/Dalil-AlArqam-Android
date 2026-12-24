@@ -8,8 +8,8 @@ import android.os.Build
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
+import androidx.work.Data
 import androidx.work.ForegroundInfo
-import androidx.work.ListenableWorker
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.example.DaleelApplication
@@ -39,7 +39,7 @@ class SmsArchiveImportWorker(
             processBatch(batchId, journal)
         } else {
             val taskId = inputData.getString(KEY_TASK_ID) ?: return Result.failure()
-            processTask(taskId, journal)
+            processTask(taskId, journal).result
         }
     }
 
@@ -86,10 +86,8 @@ class SmsArchiveImportWorker(
             )
             setForeground(createForegroundInfo("جارٍ استيراد $fileLabel"))
 
-            val result = processTask(task.taskId, journal)
-            if (result !is ListenableWorker.Result.Success) return result
-
-            val output = result.outputData
+            val taskOutcome = processTask(task.taskId, journal)
+            val output = taskOutcome.outputData ?: return taskOutcome.result
             lastFileName = output.getString(KEY_FILE_NAME) ?: task.fileName
             totalRows += output.getLong(KEY_TOTAL_ROWS, 0L)
             importedRows += output.getLong(KEY_IMPORTED_ROWS, 0L)
@@ -151,22 +149,27 @@ class SmsArchiveImportWorker(
         return (listOfNotNull(folderLabel, fileLabel) + task.fileName).joinToString(" • ")
     }
 
+    private data class TaskOutcome(
+        val result: Result,
+        val outputData: Data? = null
+    )
+
     private suspend fun processTask(
         taskId: String,
         journal: SmsArchiveImportTaskJournal
-    ): Result {
+    ): TaskOutcome {
         val task = journal.get(taskId)
-            ?: return Result.failure(workDataOf(KEY_ERROR to "بيانات مهمة أرشيف الرسائل غير موجودة."))
+            ?: return TaskOutcome(Result.failure(workDataOf(KEY_ERROR to "بيانات مهمة أرشيف الرسائل غير موجودة.")))
         val sourceFile = File(task.stagedFilePath)
         if (!sourceFile.isFile) {
             journal.delete(taskId)
-            return Result.failure(workDataOf(KEY_ERROR to "ملف Excel المؤقت غير موجود."))
+            return TaskOutcome(Result.failure(workDataOf(KEY_ERROR to "ملف Excel المؤقت غير موجود.")))
         }
         val app = applicationContext as? DaleelApplication
             ?: run {
                 sourceFile.delete()
                 journal.delete(taskId)
-                return Result.failure(workDataOf(KEY_ERROR to "تعذر تهيئة التطبيق."))
+                return TaskOutcome(Result.failure(workDataOf(KEY_ERROR to "تعذر تهيئة التطبيق.")))
             }
         val dao = app.container.databaseManager.getDatabase().smsArchiveDao()
 
@@ -190,14 +193,13 @@ class SmsArchiveImportWorker(
             ) {
                 sourceFile.delete()
                 journal.delete(taskId)
-                return Result.success(
-                    workDataOf(
-                        KEY_FILE_NAME to task.fileName,
-                        KEY_DUPLICATE_SOURCE to true,
-                        KEY_IMPORTED_ROWS to 0L,
-                        KEY_TOTAL_ROWS to 0L
-                    )
+                val output = workDataOf(
+                    KEY_FILE_NAME to task.fileName,
+                    KEY_DUPLICATE_SOURCE to true,
+                    KEY_IMPORTED_ROWS to 0L,
+                    KEY_TOTAL_ROWS to 0L
                 )
+                return TaskOutcome(Result.success(output), output)
             }
             val resolvedSourceFileId = sourceFileId ?: withPersistenceFailure {
                 dao.insertArchiveFile(
@@ -370,16 +372,15 @@ class SmsArchiveImportWorker(
             withPersistenceFailure { dao.touchArchive(task.archiveId, System.currentTimeMillis()) }
             sourceFile.delete()
             journal.delete(taskId)
-            return Result.success(
-                workDataOf(
-                    KEY_IMPORTED_ROWS to savedCount,
-                    KEY_TOTAL_ROWS to totalRows,
-                    KEY_EXCLUDED_ROWS to excludedRows,
-                    KEY_INVALID_ROWS to invalidRows,
-                    KEY_REVIEW_ROWS to reviewRows,
-                    KEY_FILE_NAME to task.fileName
-                )
+            val output = workDataOf(
+                KEY_IMPORTED_ROWS to savedCount,
+                KEY_TOTAL_ROWS to totalRows,
+                KEY_EXCLUDED_ROWS to excludedRows,
+                KEY_INVALID_ROWS to invalidRows,
+                KEY_REVIEW_ROWS to reviewRows,
+                KEY_FILE_NAME to task.fileName
             )
+            return TaskOutcome(Result.success(output), output)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -392,15 +393,14 @@ class SmsArchiveImportWorker(
                 }
                 sourceFile.delete()
                 journal.delete(taskId)
-                return Result.success(
-                    workDataOf(
-                        KEY_ERROR to (error.message ?: "ملف Excel تالف أو محمي ولا يمكن قراءته."),
-                        KEY_SKIP_FILE to true,
-                        KEY_FILE_NAME to task.fileName,
-                        KEY_IMPORTED_ROWS to 0L,
-                        KEY_TOTAL_ROWS to 0L
-                    )
+                val output = workDataOf(
+                    KEY_ERROR to (error.message ?: "ملف Excel تالف أو محمي ولا يمكن قراءته."),
+                    KEY_SKIP_FILE to true,
+                    KEY_FILE_NAME to task.fileName,
+                    KEY_IMPORTED_ROWS to 0L,
+                    KEY_TOTAL_ROWS to 0L
                 )
+                return TaskOutcome(Result.success(output), output)
             }
             if (runAttemptCount < MAX_RETRIES) {
                 sourceFileId?.let { retryFileId ->
@@ -416,7 +416,7 @@ class SmsArchiveImportWorker(
                         )
                     }.fold(onSuccess = {}, onFailure = {})
                 }
-                return Result.retry()
+                return TaskOutcome(Result.retry())
             } else {
                 sourceFileId?.let { failedFileId ->
                     runCatching {
@@ -426,7 +426,7 @@ class SmsArchiveImportWorker(
                 }
                 sourceFile.delete()
                 journal.delete(taskId)
-                return Result.failure(workDataOf(KEY_ERROR to (error.message ?: "فشل استيراد أرشيف الرسائل.")))
+                return TaskOutcome(Result.failure(workDataOf(KEY_ERROR to (error.message ?: "فشل استيراد أرشيف الرسائل."))))
             }
         }
     }
