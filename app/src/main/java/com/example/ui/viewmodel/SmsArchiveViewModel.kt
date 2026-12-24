@@ -2092,8 +2092,17 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         isImporting = true,
                         skippedFileIssues = emptyList(),
                         skippedFileCount = 0,
-                        importProgressDone = active.progress.getLong(SmsArchiveImportWorker.KEY_TOTAL_ROWS, 0L),
-                        importProgressTotal = 0L,
+                        importProgressDone = maxOf(
+                            it.importProgressDone,
+                            active.progress.getInt(SmsArchiveImportWorker.KEY_BATCH_COMPLETED_FILES, 0).toLong()
+                                .takeIf { completed -> active.progress.getInt(SmsArchiveImportWorker.KEY_BATCH_COUNT, 0) > 0 }
+                                ?: active.progress.getLong(SmsArchiveImportWorker.KEY_TOTAL_ROWS, 0L)
+                        ),
+                        importProgressTotal = active.progress.getInt(SmsArchiveImportWorker.KEY_BATCH_COUNT, 0)
+                            .takeIf { count -> count > 0 }?.toLong() ?: 0L,
+                        importProgressIsFileCount = active.progress.getInt(
+                            SmsArchiveImportWorker.KEY_BATCH_COMPLETED_FILES, -1
+                        ) >= 0,
                         importStage = active.progress.getString(SmsArchiveImportWorker.KEY_STAGE)
                             ?: "تستمر معالجة دفعة رسائل SMS في الخلفية."
                     )
@@ -2201,6 +2210,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 importedFileCount = 0,
                 importProgressDone = 0L,
                 importProgressTotal = previews.size.toLong(),
+                importProgressIsFileCount = true,
                 importStage = "جارٍ تثبيت مهام دفعة الاستيراد في سجل المهام الخلفي…",
                 errorMessage = null,
                 infoMessage = null
@@ -2393,7 +2403,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             autoImportQueue = false,
                             isImporting = true,
                             importProgressDone = 0L,
-                            importProgressTotal = previews.size.toLong(),
+                            importProgressTotal = preparedTaskCount.toLong(),
+                            importProgressIsFileCount = true,
                             skippedFileIssues = emptyList(),
                             skippedFileCount = 0,
                             importStage = "بدأت الدفعة الخلفية؛ يجري استيراد الملفات بالتتابع دون الاعتماد على الشاشة.",
