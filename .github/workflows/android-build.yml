@@ -1026,7 +1026,7 @@ jobs:
             adb -s "$emulator_serial" logcat -c || true
             set +e
             ./gradlew --stacktrace --warning-mode all connectedDebugAndroidTest \
-              -Pandroid.testInstrumentationRunnerArguments.class=com.example.Android15StartupSmokeTest,com.example.SmsArchiveParallelPipelineSqlCipherTests,com.example.SmsArchiveParallelWorkerCompletionTests \
+              -Pandroid.testInstrumentationRunnerArguments.class=com.example.Android15StartupSmokeTest,com.example.SmsArchiveParallelPipelineSqlCipherTests,com.example.SmsArchiveParallelWorkerCompletionTests,com.example.SmsArchiveParallelWorkerCompletionTests \
               2>&1 | tee -a "$RUNNER_TEMP/android15-startup-test.log"
             gradle_status=${PIPESTATUS[0]}
             set -e
@@ -1079,7 +1079,7 @@ jobs:
           grep -Eq 'started: .*SmsArchiveParallelPipelineSqlCipherTests' "$RUNNER_TEMP/android15-startup-logcat.txt"
           grep -Eq 'run finished:[[:space:]]*3 tests?,[[:space:]]*0 failed,[[:space:]]*0 ignored' \
             "$RUNNER_TEMP/android15-startup-logcat.txt"
-          echo "Android 15 authenticated startup and SQLCipher parallel-import integration tests passed on a 16 KB page-size emulator."
+          echo "Android 15 startup, SQLCipher pipeline, and WorkManager parallel-import completion integration tests passed on a 16 KB page-size emulator."
 
       - name: Upload Android 15 startup diagnostics
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
