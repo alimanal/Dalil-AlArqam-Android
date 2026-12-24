@@ -7,6 +7,7 @@ import com.example.data.db.DaleelDatabase
 import com.example.data.db.entity.SmsArchiveEntity
 import com.example.data.db.entity.SmsArchiveFileEntity
 import com.example.data.db.entity.SmsMessageEntity
+import com.example.data.db.dao.insertMessagesDeduplicatedFast
 import com.example.data.repository.SmsArchiveRepository
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
@@ -197,6 +198,53 @@ class SmsPhoneReferenceDaoTests {
         )
         assertEquals(1L, database.smsArchiveDao().countMessagesForSourceFile(firstSourceId))
         assertEquals(1L, database.smsArchiveDao().countMessagesForSourceFile(secondSourceId))
+    }
+
+    @Test
+    fun preparedTwoThousandRowBatchDeduplicatesInMemoryAndAgainstTimestampRange() = runBlocking {
+        val dao = database.smsArchiveDao()
+        val archiveId = dao.insertArchive(
+            SmsArchiveEntity(name = "أرشيف الدفعة السريعة", createdAt = 1_700_000_000_000L,
+                updatedAt = 1_700_000_000_000L)
+        )
+        val firstSource = dao.insertArchiveFile(
+            SmsArchiveFileEntity(archiveId = archiveId, fileName = "first.xlsx",
+                contentHash = "fast-batch-a", importedAt = 1_700_000_000_001L)
+        )
+        val secondSource = dao.insertArchiveFile(
+            SmsArchiveFileEntity(archiveId = archiveId, fileName = "second.xlsx",
+                contentHash = "fast-batch-b", importedAt = 1_700_000_000_002L)
+        )
+        val twoThousandRows = (0 until 1_000).flatMap { index ->
+            val original = message(
+                archiveId, firstSource, row = (index * 2L) + 1L,
+                sender = "+967771234567", receiver = "+967700000001",
+                body = " رسالة رقم $index "
+            )
+            listOf(
+                original,
+                original.copy(rowNumber = (index * 2L) + 2L, body = "رسالة   رقم $index")
+            )
+        }
+        assertEquals(2_000, twoThousandRows.size)
+        val firstResult = dao.insertMessagesDeduplicatedFast(database, twoThousandRows)
+        assertEquals(1_000, firstResult.inserted)
+        assertEquals(1_000, firstResult.duplicateInBatch)
+        assertEquals(0, firstResult.duplicateInArchive)
+
+        val crossSourceRows = (0 until 1_000).map { index ->
+            message(
+                archiveId, secondSource, row = index + 1L,
+                sender = "+967771234567", receiver = "+967700000001",
+                body = "رسالة رقم $index"
+            )
+        }
+        val secondResult = dao.insertMessagesDeduplicatedFast(database, crossSourceRows)
+        assertEquals(0, secondResult.inserted)
+        assertEquals(0, secondResult.duplicateInBatch)
+        assertEquals(1_000, secondResult.duplicateInArchive)
+        assertEquals(0, secondResult.ignoredSourceRowConflicts)
+        assertEquals(1_000L, dao.countArchiveMessages(archiveId))
     }
 
     @Test

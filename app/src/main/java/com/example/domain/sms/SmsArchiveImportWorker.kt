@@ -15,7 +15,7 @@ import androidx.work.workDataOf
 import com.example.DaleelApplication
 import com.example.R
 import com.example.data.db.entity.SmsArchiveFileEntity
-import com.example.data.db.dao.insertMessagesDeduplicated
+import com.example.data.db.dao.insertMessagesDeduplicatedFast
 import com.example.data.db.entity.SmsMessageEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.decodeFromString
@@ -185,7 +185,8 @@ class SmsArchiveImportWorker(
         val sourceFile = File(task.stagedFilePath)
         val app = applicationContext as? DaleelApplication
             ?: return TaskOutcome(Result.failure(workDataOf(KEY_ERROR to "تعذر تهيئة التطبيق.")))
-        val dao = app.container.databaseManager.getDatabase().smsArchiveDao()
+        val database = app.container.databaseManager.getDatabase()
+        val dao = database.smsArchiveDao()
         if (!sourceFile.isFile) {
             task.sourceFileId?.let { missingSourceId ->
                 runCatching {
@@ -348,7 +349,7 @@ class SmsArchiveImportWorker(
                                         if (result.needsReview) reviewRows++
                                         batch.add(result.message)
                                         if (batch.size >= BATCH_SIZE) {
-                                            withPersistenceFailure { dao.insertMessagesDeduplicated(batch) }
+                                            withPersistenceFailure { dao.insertMessagesDeduplicatedFast(database, batch) }
                                             batch = ArrayList(BATCH_SIZE)
                                         }
                                     }
@@ -371,7 +372,7 @@ class SmsArchiveImportWorker(
                         throw IOException(error.message ?: "بنية صفوف ملف SMS غير صالحة.", error)
                     }
                     if (batch.isNotEmpty()) {
-                        withPersistenceFailure { dao.insertMessagesDeduplicated(batch) }
+                        withPersistenceFailure { dao.insertMessagesDeduplicatedFast(database, batch) }
                         batch = ArrayList(BATCH_SIZE)
                     }
                     val savedCount = withPersistenceFailure { dao.countMessagesForSourceFile(resolvedSourceFileId) }
@@ -527,7 +528,7 @@ class SmsArchiveImportWorker(
         const val KEY_DUPLICATE_SOURCE = "sms_archive_duplicate_source"
         private const val CHANNEL_ID = "sms_archive_import"
         private const val NOTIFICATION_ID = 4207
-        internal const val BATCH_SIZE = 1_000
+        internal const val BATCH_SIZE = 2_000
         private const val PROGRESS_INTERVAL = 500L
         private const val PROGRESS_INTERVAL_MS = 350L
         private const val MAX_RETRIES = 4

@@ -18,7 +18,7 @@ class SmsImportPipelineTests {
 
     @Test
     fun thousandRowWorkerBatchesPreserveEveryMappedMessageAndFilteringDecision() {
-        assertEquals(1_000, com.example.domain.sms.SmsArchiveImportWorker.BATCH_SIZE)
+        assertEquals(2_000, com.example.domain.sms.SmsArchiveImportWorker.BATCH_SIZE)
         assertEquals(1_000, com.example.domain.importer.ImportEngine.SQLITE_IMPORT_BATCH_SIZE)
 
         val kept = ArrayList<Long>()
