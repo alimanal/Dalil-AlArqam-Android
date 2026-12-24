@@ -983,7 +983,7 @@ class SmsArchiveImportWorker(
         const val KEY_DUPLICATE_SOURCE = "sms_archive_duplicate_source"
         private const val CHANNEL_ID = "sms_archive_import"
         private const val NOTIFICATION_ID = 4207
-        internal const val BATCH_SIZE = 3_000
+        internal const val BATCH_SIZE = 2_000
         private const val PROGRESS_INTERVAL = 2_000L
         private const val PROGRESS_INTERVAL_MS = 500L
         private const val FOREGROUND_UPDATE_INTERVAL_MS = 2_500L
