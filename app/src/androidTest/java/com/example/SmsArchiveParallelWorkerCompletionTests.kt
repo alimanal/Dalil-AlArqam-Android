@@ -181,7 +181,7 @@ class SmsArchiveParallelWorkerCompletionTests {
             val finalInfo = withTimeout(180_000L) {
                 while (true) {
                     val info = workManager.getWorkInfoById(request.id).get(10, TimeUnit.SECONDS)
-                    if (info.state.isFinished) return@withTimeout info
+                    if (info != null && info.state.isFinished) return@withTimeout info
                     delay(100L)
                 }
                 @Suppress("UNREACHABLE_CODE")
