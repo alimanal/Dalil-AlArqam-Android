@@ -32,8 +32,7 @@ private data class PreparedBatchTask(
     val task: SmsArchiveImportTask,
     val sourceFile: File,
     val sourceFileId: Long,
-    val ownerPhone: String?,
-    val duplicateIndex: SmsArchiveDuplicateIndex
+    val ownerPhone: String?
 )
 
 private data class SmsArchiveBatchChunk(
@@ -195,12 +194,6 @@ class SmsArchiveImportWorker(
                     archiveHashes.add(task.contentHash)
                 }
 
-                val duplicateIndex = duplicateIndexes[task.archiveId] ?: run {
-                    val existingKeys = dao.loadArchiveDuplicateKeys(task.archiveId)
-                    SmsArchiveDuplicateIndex(task.archiveId, ownerPhone, existingKeys)
-                        .also { duplicateIndexes[task.archiveId] = it }
-                }
-
                 val sourceFileId = task.sourceFileId ?: dao.insertArchiveFile(
                     SmsArchiveFileEntity(
                         archiveId = task.archiveId,
@@ -230,8 +223,7 @@ class SmsArchiveImportWorker(
                     task = task.copy(sourceFileId = sourceFileId),
                     sourceFile = sourceFile,
                     sourceFileId = sourceFileId,
-                    ownerPhone = ownerPhone,
-                    duplicateIndex = duplicateIndex
+                    ownerPhone = ownerPhone
                 )
                 taskCounters[task.taskId] = BatchTaskCounters()
             }
@@ -268,13 +260,21 @@ class SmsArchiveImportWorker(
                     counters.invalidRows += chunk.invalidRows
                     counters.reviewRows += chunk.reviewRows
 
+                    val duplicateIndex = duplicateIndexes[preparedTask.task.archiveId]
+                        ?: SmsArchiveDuplicateIndex(
+                            archiveId = preparedTask.task.archiveId,
+                            ownerPhone = preparedTask.ownerPhone,
+                            existing = dao.loadArchiveDuplicateKeys(preparedTask.task.archiveId)
+                        ).also { duplicateIndexes[preparedTask.task.archiveId] = it }
+
                     if (chunk.messages.isNotEmpty()) {
-                        // This is the only call site in the batch path that writes message rows.
+                        // This is the only call site in the batch path that writes message rows
+                        // or mutates the archive duplicate index.
                         val insertResult = dao.insertMessagesDeduplicatedFast(
                             database = database,
                             messages = chunk.messages,
                             ownerPhone = preparedTask.ownerPhone,
-                            duplicateIndex = preparedTask.duplicateIndex
+                            duplicateIndex = duplicateIndex
                         )
                         counters.insertedRows += insertResult.inserted
                         counters.duplicateRows += insertResult.duplicateInBatch +
@@ -333,6 +333,10 @@ class SmsArchiveImportWorker(
                                 retryRequired = true
                             } else {
                                 dao.deleteMessagesForSourceFile(preparedTask.sourceFileId)
+                                // Removed partial rows must also be removed from the session index.
+                                duplicateIndexes[task.archiveId]?.rebuild(
+                                    dao.loadArchiveDuplicateKeys(task.archiveId)
+                                )
                                 dao.updateFileStats(
                                     preparedTask.sourceFileId,
                                     0,
