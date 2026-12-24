@@ -13,7 +13,12 @@ class SmsArchiveProgressReporterTests {
 
     @Test
     fun interleavedProducerSnapshotsNeverDecreaseAndRespectUiAndNotificationIntervals() {
-        val reporter = SmsArchiveMonotonicProgressReporter(uiIntervalMs = 350L, notificationIntervalMs = 500L)
+        val testUiIntervalMs = 350L
+        val testNotificationIntervalMs = 500L
+        val reporter = SmsArchiveMonotonicProgressReporter(
+            uiIntervalMs = testUiIntervalMs,
+            notificationIntervalMs = testNotificationIntervalMs
+        )
         val published = mutableListOf<SmsArchiveProgressSnapshot>()
         val uiTimes = mutableListOf<Long>()
         val notificationTimes = mutableListOf<Long>()
@@ -49,10 +54,10 @@ class SmsArchiveProgressReporterTests {
                 right.duplicateRows >= left.duplicateRows
         })
         assertTrue(uiTimes.zipWithNext().all { (left, right) ->
-            right - left >= SmsArchiveMonotonicProgressReporter.UI_INTERVAL_MS
+            right - left >= testUiIntervalMs
         })
         assertTrue(notificationTimes.zipWithNext().all { (left, right) ->
-            right - left >= SmsArchiveMonotonicProgressReporter.NOTIFICATION_INTERVAL_MS
+            right - left >= testNotificationIntervalMs
         })
         assertEquals(4, reporter.snapshot().completedFiles)
         assertEquals(400L, reporter.snapshot().totalRows)
