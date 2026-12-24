@@ -364,14 +364,16 @@ class SmsArchiveImportWorker(
                         }
                     }
 
-                    val visibleRows = if (terminalCheckpointed) 0L else counters.totalRows
-                    val visibleImportedRows =
-                        if (terminalCheckpointed) 0L else counters.insertedRows
-                    val visibleDuplicateRows =
-                        if (terminalCheckpointed) 0L else counters.duplicateRows
-                    val visibleExcludedRows = if (terminalCheckpointed) 0L else counters.excludedRows
-                    val visibleInvalidRows = if (terminalCheckpointed) 0L else counters.invalidRows
-                    val visibleReviewRows = if (terminalCheckpointed) 0L else counters.reviewRows
+                    // Completed/skipped task totals are already in the durable manifest.
+                    // Keep only unfinished producers in the live progress overlay so concurrent
+                    // files contribute together and progress never jumps back to one file's count.
+                    if (terminalCheckpointed) taskCounters.remove(chunk.taskId)
+                    val visibleRows = taskCounters.values.sumOf { it.totalRows }
+                    val visibleImportedRows = taskCounters.values.sumOf { it.insertedRows }
+                    val visibleDuplicateRows = taskCounters.values.sumOf { it.duplicateRows }
+                    val visibleExcludedRows = taskCounters.values.sumOf { it.excludedRows }
+                    val visibleInvalidRows = taskCounters.values.sumOf { it.invalidRows }
+                    val visibleReviewRows = taskCounters.values.sumOf { it.reviewRows }
                     val stage = if (terminalCheckpointed) {
                         "اكتمل ${taskDisplayLabel(preparedTask.task, batchCount)} • " +
                             "تمت معالجة ${manifest.totalRows} صفاً"
