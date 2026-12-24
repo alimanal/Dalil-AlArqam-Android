@@ -782,8 +782,8 @@ jobs:
           echo "SQLCipher external-source instrumentation tests completed successfully."
 
 
-      # [مُضاف] Exercise the authenticated production launch path on Android 15 / 16 KB pages for every PR.
-      - name: Run Android 15 authenticated startup smoke test
+      # Run the authenticated production launch and SQLCipher batch pipeline on Android 15 / 16 KB pages for every PR.
+      - name: Run Android 15 startup and SQLCipher pipeline integration tests
         if: steps.build.outcome == 'success' && github.event_name == 'pull_request'
         timeout-minutes: 35
         shell: bash
@@ -1026,7 +1026,7 @@ jobs:
             adb -s "$emulator_serial" logcat -c || true
             set +e
             ./gradlew --stacktrace --warning-mode all connectedDebugAndroidTest \
-              -Pandroid.testInstrumentationRunnerArguments.class=com.example.Android15StartupSmokeTest \
+              -Pandroid.testInstrumentationRunnerArguments.class=com.example.Android15StartupSmokeTest,com.example.SmsArchiveParallelPipelineSqlCipherTests \
               2>&1 | tee -a "$RUNNER_TEMP/android15-startup-test.log"
             gradle_status=${PIPESTATUS[0]}
             set -e
@@ -1035,7 +1035,8 @@ jobs:
 
             if (( gradle_status == 0 )); then
               if grep -Eq 'started: .*Android15StartupSmokeTest' "$RUNNER_TEMP/android15-startup-logcat.txt" &&
-                 grep -Eq 'run finished:[[:space:]]*1 tests?,[[:space:]]*0 failed,[[:space:]]*0 ignored' "$RUNNER_TEMP/android15-startup-logcat.txt"; then
+                 grep -Eq 'started: .*SmsArchiveParallelPipelineSqlCipherTests' "$RUNNER_TEMP/android15-startup-logcat.txt" &&
+                 grep -Eq 'run finished:[[:space:]]*2 tests?,[[:space:]]*0 failed,[[:space:]]*0 ignored' "$RUNNER_TEMP/android15-startup-logcat.txt"; then
                 break
               fi
               # Gradle may report BUILD SUCCESSFUL when the Android test runner could not
@@ -1075,9 +1076,10 @@ jobs:
           fi
 
           grep -Eq 'started: .*Android15StartupSmokeTest' "$RUNNER_TEMP/android15-startup-logcat.txt"
-          grep -Eq 'run finished:[[:space:]]*1 tests?,[[:space:]]*0 failed,[[:space:]]*0 ignored' \
+          grep -Eq 'started: .*SmsArchiveParallelPipelineSqlCipherTests' "$RUNNER_TEMP/android15-startup-logcat.txt"
+          grep -Eq 'run finished:[[:space:]]*2 tests?,[[:space:]]*0 failed,[[:space:]]*0 ignored' \
             "$RUNNER_TEMP/android15-startup-logcat.txt"
-          echo "Android 15 authenticated startup smoke test passed on a 16 KB page-size emulator."
+          echo "Android 15 authenticated startup and SQLCipher parallel-import integration tests passed on a 16 KB page-size emulator."
 
       - name: Upload Android 15 startup diagnostics
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
