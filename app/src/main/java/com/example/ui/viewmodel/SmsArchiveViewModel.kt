@@ -1910,6 +1910,37 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         _state.update { it.copy(preview = selected, queuedPreviews = queued) }
     }
 
+    /** Remove a staged review item and its temporary file before a WorkManager task exists. */
+    fun removePreviewFromQueue(stagedFilePath: String) {
+        val current = _state.value
+        if (current.isImporting || stagedFilePath.isBlank()) return
+        val isActive = current.preview?.stagedFilePath == stagedFilePath
+        val isQueued = current.queuedPreviews.any { it.stagedFilePath == stagedFilePath }
+        if (!isActive && !isQueued) return
+        runCatching { File(stagedFilePath).delete() }
+        _state.update { latest ->
+            if (latest.isImporting) latest
+            else if (isActive) {
+                val next = latest.queuedPreviews.firstOrNull()
+                val remaining = latest.queuedPreviews.drop(1)
+                latest.copy(
+                    preview = next,
+                    queuedPreviews = remaining,
+                    autoImportQueue = remaining.isNotEmpty(),
+                    infoMessage = if (next == null) "تم حذف الملف المؤقت وإفراغ قائمة المراجعة."
+                        else "تم حذف الملف المؤقت والانتقال تلقائياً إلى الملف التالي."
+                )
+            } else {
+                val remaining = latest.queuedPreviews.filterNot { it.stagedFilePath == stagedFilePath }
+                latest.copy(
+                    queuedPreviews = remaining,
+                    autoImportQueue = latest.preview != null && remaining.isNotEmpty(),
+                    infoMessage = "تم حذف الملف المؤقت من طابور المراجعة."
+                )
+            }
+        }
+    }
+
     private fun validatePreviewForImport(
         preview: SmsArchiveImportPreview,
         current: SmsArchiveUiState
