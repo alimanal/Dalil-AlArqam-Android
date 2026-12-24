@@ -24,6 +24,18 @@ class SmsSheetContentClassifierTests {
         assertEquals(SheetContentType.SMS, result.type)
     }
 
+    @Test fun aValidTemplateIsAcceptedEvenWhenBothNamesLookUnrelated() {
+        val result = SheetContentClassifier.classifySmsSheet(
+            rows = listOf(
+                listOf("Sends", "Receives", "DateSend", "DateReceive", "Messages"),
+                listOf("771234567", "712345678", "2022-01-01 10:00:00", "2022-01-01 10:00:00", "رسالة")
+            ),
+            fileName = "Contacts.xlsx",
+            sheetName = "PhoneBook"
+        )
+        assertEquals(SheetContentType.SMS, result.type)
+    }
+
     @Test fun genericSenderReceiverHeadersAreRejectedEvenWhenFilenameLooksLikeSms() {
         val result = SheetContentClassifier.classifySmsSheet(listOf(
             listOf("Sender", "Receiver", "Message Body", "Date"),

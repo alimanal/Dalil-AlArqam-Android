@@ -164,7 +164,7 @@ object SheetContentClassifier {
             listOf("بنية الورقة لا تطابق أياً من قوالب SMS السبعة؛ تم رفضها."))
     }
 
-    fun classify(sheet: ParsedSheetTable, fileName: String? = null): SheetContentClassification {    fun classify(sheet: ParsedSheetTable, fileName: String? = null): SheetContentClassification {
+    fun classify(sheet: ParsedSheetTable, fileName: String? = null): SheetContentClassification {
         val sampleRows = distributedSample(sheet.rows, SAMPLE_LIMIT)
         val detected = ColumnDetector.detectColumns(buildList {
             add(sheet.headers)

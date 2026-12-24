@@ -1917,7 +1917,14 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         val isActive = current.preview?.stagedFilePath == stagedFilePath
         val isQueued = current.queuedPreviews.any { it.stagedFilePath == stagedFilePath }
         if (!isActive && !isQueued) return
-        runCatching { File(stagedFilePath).delete() }
+        val deleted = runCatching {
+            val stagedFile = File(stagedFilePath)
+            !stagedFile.exists() || stagedFile.delete()
+        }.getOrDefault(false)
+        if (!deleted) {
+            _state.update { it.copy(errorMessage = "تعذر حذف الملف المؤقت؛ لم تتم إزالته من قائمة المراجعة.") }
+            return
+        }
         _state.update { latest ->
             if (latest.isImporting) latest
             else if (isActive) {

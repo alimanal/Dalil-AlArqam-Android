@@ -1014,6 +1014,8 @@ class SmsArchiveScreenUiTests {
             }
         }
 
+        composeRule.onNodeWithTag("sms_archive_screen")
+            .performScrollToNode(hasTestTag("sms_archive_remove_active_preview"))
         composeRule.onNodeWithTag("sms_archive_remove_active_preview").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("sms_archive_screen")
             .performScrollToNode(hasTestTag("sms_archive_remove_queued_1"))
