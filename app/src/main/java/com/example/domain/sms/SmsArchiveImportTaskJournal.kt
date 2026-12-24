@@ -69,7 +69,15 @@ data class SmsArchiveImportBatchManifest(
     val lastFileName: String = "",
     val isComplete: Boolean = false,
     val resultAcknowledged: Boolean = false,
-    val duplicateRows: Long = 0L
+    val duplicateRows: Long = 0L,
+    // Persisted high-water marks keep WorkManager progress monotonic across retries/process death.
+    val progressCompletedFiles: Int = 0,
+    val progressTotalRows: Long = 0L,
+    val progressImportedRows: Long = 0L,
+    val progressDuplicateRows: Long = 0L,
+    val progressExcludedRows: Long = 0L,
+    val progressInvalidRows: Long = 0L,
+    val progressReviewRows: Long = 0L
 )
 
 @Serializable
@@ -212,9 +220,44 @@ class SmsArchiveImportTaskJournal(context: Context) {
                 manifest.skippedIssues + result.skippedIssue
             },
             lastFileName = result.lastFileName.ifBlank { manifest.lastFileName },
-            isComplete = completed.size == manifest.taskIds.size
+            isComplete = completed.size == manifest.taskIds.size,
+            progressCompletedFiles = maxOf(manifest.progressCompletedFiles, completed.size),
+            progressTotalRows = maxOf(manifest.progressTotalRows, manifest.totalRows + result.totalRows),
+            progressImportedRows = maxOf(manifest.progressImportedRows, manifest.importedRows + result.importedRows),
+            progressDuplicateRows = maxOf(manifest.progressDuplicateRows, manifest.duplicateRows + result.duplicateRows),
+            progressExcludedRows = maxOf(manifest.progressExcludedRows, manifest.excludedRows + result.excludedRows),
+            progressInvalidRows = maxOf(manifest.progressInvalidRows, manifest.invalidRows + result.invalidRows),
+            progressReviewRows = maxOf(manifest.progressReviewRows, manifest.reviewRows + result.reviewRows)
         )
         saveManifest(updated)
+        return updated
+    }
+
+    /**
+     * Stores a monotonic progress watermark separately from durable completion statistics.
+     * A retry may rescan an unfinished file, but the externally visible progress must never
+     * fall back to that file's earlier row count.
+     */
+    internal fun recordProgressWatermark(
+        batchId: String,
+        snapshot: SmsArchiveProgressSnapshot
+    ): SmsArchiveImportBatchManifest {
+        val manifest = requireNotNull(getBatchManifest(batchId)) {
+            "سجل دفعة استيراد SMS غير موجود."
+        }
+        val updated = manifest.copy(
+            progressCompletedFiles = maxOf(
+                manifest.progressCompletedFiles,
+                snapshot.completedFiles
+            ).coerceAtMost(manifest.taskIds.size),
+            progressTotalRows = maxOf(manifest.progressTotalRows, snapshot.totalRows),
+            progressImportedRows = maxOf(manifest.progressImportedRows, snapshot.importedRows),
+            progressDuplicateRows = maxOf(manifest.progressDuplicateRows, snapshot.duplicateRows),
+            progressExcludedRows = maxOf(manifest.progressExcludedRows, snapshot.excludedRows),
+            progressInvalidRows = maxOf(manifest.progressInvalidRows, snapshot.invalidRows),
+            progressReviewRows = maxOf(manifest.progressReviewRows, snapshot.reviewRows)
+        )
+        if (updated != manifest) saveManifest(updated)
         return updated
     }
 

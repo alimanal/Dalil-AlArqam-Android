@@ -12,6 +12,15 @@ import com.example.domain.normalization.ArabicNormalizer
  */
 object SmsImportFilter {
 
+    // Keep message-hot-path regexes compiled once; four XLSX producers call these
+    // routines for every row, so compiling them per message creates heavy native churn.
+    private val MISSED_CALL_NUMBER_REGEX = Regex("""(?<!\d)\d{7,15}(?!\d)""")
+    private val YOU_MTN_MISSED_CALL_REGEX = Regex("""^\d{7,15}\s+اتصل بك في\b""")
+    private val BODY_WHITESPACE_REGEX = Regex("""\s+""")
+    private val TOKEN_DIACRITICS_REGEX = Regex("""[\u064B-\u065F\u0670]""")
+    private val TOKEN_SEPARATORS_REGEX = Regex("""[\p{Punct}\p{Z}\s]+""")
+
+
     enum class Decision {
         KEEP,
         EXCLUDE,
@@ -232,10 +241,10 @@ object SmsImportFilter {
         val normalized = normalizeBody(ArabicNormalizer.normalize(body))
         val hasMissedCallPhrase = MISSED_CALL_PHRASES.any(normalized::contains)
         val hasFromMarker = normalized.split(' ').contains("من")
-        val hasCallerNumber = Regex("""(?<!\d)\d{7,15}(?!\d)""")
+        val hasCallerNumber = MISSED_CALL_NUMBER_REGEX
             .containsMatchIn(ArabicNormalizer.normalizeDigitsToAscii(normalized))
         // [مُضاف] YOU / MTN Yemen uses a numeric sender and "اتصل بك في" followed by a call count.
-        val youMtnNotice = Regex("""^\d{7,15}\s+اتصل بك في\b""")
+        val youMtnNotice = YOU_MTN_MISSED_CALL_REGEX
             .containsMatchIn(normalized) &&
             (normalized.contains("عددالمرات") || normalized.contains("عدد المرات"))
 
@@ -263,24 +272,17 @@ object SmsImportFilter {
         classify(message, settings).shouldImport
 
     private fun normalizeBody(value: String): String =
-        normalizeToken(value).replace(Regex("""\s+"""), " ")
+        normalizeToken(value).replace(BODY_WHITESPACE_REGEX, " ")
 
     private fun normalizeToken(value: String): String {
-        val asciiDigits = value.map { ch ->
-            when (ch) {
-                in '٠'..'٩' -> ('0'.code + (ch.code - '٠'.code)).toChar()
-                in '۰'..'۹' -> ('0'.code + (ch.code - '۰'.code)).toChar()
-                else -> ch
-            }
-        }.joinToString("")
-        return asciiDigits
+        return ArabicNormalizer.normalizeDigitsToAscii(value)
             .lowercase(Locale.ROOT)
             .replace('أ', 'ا')
             .replace('إ', 'ا')
             .replace('آ', 'ا')
             .replace('ى', 'ي')
-            .replace(Regex("""[\u064B-\u065F\u0670]"""), "")
-            .replace(Regex("""[\p{Punct}\p{Z}\s]+"""), " ")
+            .replace(TOKEN_DIACRITICS_REGEX, "")
+            .replace(TOKEN_SEPARATORS_REGEX, " ")
             .trim()
     }
 
