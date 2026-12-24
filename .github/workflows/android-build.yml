@@ -484,9 +484,10 @@ jobs:
           fi
 
           if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
-            # Android 16 AOSP image avoids idle Google services competing with the real import test for guest RAM; API 36 uses 16 KB pages.
-            system_image="system-images;android-36;default;x86_64"
-            system_image_dir="$ANDROID_HOME/system-images/android-36/default/x86_64"
+            # The AOSP default image boots with 4 KB pages. Use the verified 16 KB Google APIs image;
+            # the startup AVD receives additional guest RAM for the real parallel-import workload.
+            system_image="system-images;android-36;google_apis_ps16k;x86_64"
+            system_image_dir="$ANDROID_HOME/system-images/android-36/google_apis_ps16k/x86_64"
           else
             system_image="system-images;android-36;google_apis;x86_64"
             system_image_dir="$ANDROID_HOME/system-images/android-36/google_apis/x86_64"
@@ -790,14 +791,14 @@ jobs:
         run: |
           set -euo pipefail
           avd_name="daleel-android16-startup"
-          system_image="system-images;android-36;default;x86_64"
+          system_image="system-images;android-36;google_apis_ps16k;x86_64"
           export ANDROID_AVD_HOME="$HOME/.android/avd"
           mkdir -p "$ANDROID_AVD_HOME"
           export PATH="$ANDROID_HOME/emulator:$PATH"
           emulator_bin="$ANDROID_HOME/emulator/emulator"
           test -x "$emulator_bin"
 
-          # Use the Android 16 AOSP 16 KB image; omitting Google APIs background packages keeps RAM available for the real parallel-import workload.
+          # Use the Android 16 Google APIs 16 KB image; this is required for a real 16 KB userspace test.
           echo "no" | avdmanager create avd --force --name "$avd_name" --package "$system_image" --device "pixel_2" --path "$ANDROID_AVD_HOME/$avd_name.avd"
           test -s "$ANDROID_AVD_HOME/$avd_name.ini"
           # [مُضاف] Configure the Android 16 AVD itself; do not modify the separate API 36 SQLCipher AVD.
@@ -819,7 +820,7 @@ jobs:
           # and use the same software SwiftShader mode as the separate API 36 emulator.
           "$emulator_bin" -avd "$avd_name" -accel "$accel_mode" \
             -no-window -no-audio -no-boot-anim -camera-back none \
-            -no-snapshot -wipe-data -memory 4096 -cores 4 \
+            -no-snapshot -wipe-data -memory 5120 -cores 4 \
             -gpu swiftshader_indirect > "$RUNNER_TEMP/android16-emulator.log" 2>&1 &
           emulator_pid=$!
           cleanup() {
