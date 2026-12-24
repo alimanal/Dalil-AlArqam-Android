@@ -220,7 +220,7 @@ class SmsArchiveImportTaskJournal(context: Context) {
      * This covers process death after the final checkpoint but before Result.success is stored.
      */
     fun getPendingBatchIds(): List<String> =
-        getBatchIds().filter { batchId -> getBatchManifest(batchId)?.resultAcknowledged == false }
+        getBatchIds().filter { batchId -> getBatchManifest(batchId)?.resultAcknowledged != true }
 
     fun markBatchResultAcknowledged(batchId: String) {
         val manifest = getBatchManifest(batchId) ?: return
