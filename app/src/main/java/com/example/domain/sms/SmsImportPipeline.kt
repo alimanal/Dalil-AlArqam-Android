@@ -93,7 +93,7 @@ object SmsImportPipeline {
         }
         fun directionKind(raw: String): String? {
             val normalized = ArabicNormalizer.normalize(raw).lowercase(Locale.ROOT)
-                .replace(Regex("[\\s_\\-]+"), "")
+                .replace(DIRECTION_DELIMITER_REGEX, "")
             return when (normalized) {
                 "inbox", "incoming", "received", "receive", "reciever", "receiver", "in", "وارد", "واردة", "وارده", "استلام" -> "IN"
                 "sent", "outbox", "outgoing", "send", "sender", "out", "صادر", "صادرة", "صادره", "ارسال" -> "OUT"
@@ -324,13 +324,12 @@ object SmsImportPipeline {
         val effectiveTimeZone = explicitUtcOffsetTimeZone(dateValue)
             ?: explicitUtcOffsetTimeZone(timeValue)
             ?: timeZone
-        val offsetSuffix = Regex("""\s*\(UTC[+-]\d{1,2}(?::?\d{2})?\)\s*$""", RegexOption.IGNORE_CASE)
         var date = ArabicNormalizer.normalizeDigitsToAscii(dateValue.trim())
-        date = date.replace(offsetSuffix, "").trim()
+        date = date.replace(OFFSET_SUFFIX_REGEX, "").trim()
         if (date.isEmpty()) return null
         // SMS Backup: "الأحد ٣١/١٠/٢٠٢١ at ٠٩:٥٩:٣٥ ص".
-        date = date.replace(Regex("""^\s*[\p{L}]+\s+"""), "")
-        date = date.replace(Regex("""\s+at\s+""", RegexOption.IGNORE_CASE), " ").trim()
+        date = date.replace(WEEKDAY_PREFIX_REGEX, "")
+        date = date.replace(AT_DELIMITER_REGEX, " ").trim()
         date = normalizeArabicTime(date)
         val time = normalizeArabicTime(
             ArabicNormalizer.normalizeDigitsToAscii(timeValue.trim().replace(offsetSuffix, "").trim())
@@ -357,10 +356,7 @@ object SmsImportPipeline {
         val combined = if (time.isBlank()) date else "$date $time"
         val patterns = if (time.isBlank()) DATE_ONLY_OR_TIME_PATTERNS else DATE_AND_TIME_PATTERNS
         for (pattern in patterns) {
-            val formatter = SimpleDateFormat(pattern, Locale.US).apply {
-                isLenient = false
-                this.timeZone = effectiveTimeZone
-            }
+            val formatter = dateFormatter(pattern, effectiveTimeZone)
             val position = ParsePosition(0)
             val parsed = formatter.parse(combined, position)
             if (parsed != null && position.index == combined.length) return parsed.time
@@ -374,8 +370,7 @@ object SmsImportPipeline {
             .replace("ص", "AM").replace("م", "PM").trim()
 
     private fun explicitUtcOffsetTimeZone(value: String): TimeZone? {
-        val match = Regex("""\(UTC([+-])(\d{1,2})(?::?(\d{2}))?\)""", RegexOption.IGNORE_CASE)
-            .find(value) ?: return null
+        val match = OFFSET_TIMEZONE_REGEX.find(value) ?: return null
         val hours = match.groupValues[2].toIntOrNull() ?: return null
         val minutes = match.groupValues[3].takeIf(String::isNotBlank)?.toIntOrNull() ?: 0
         if (hours > 14 || minutes > 59) return null
@@ -386,14 +381,11 @@ object SmsImportPipeline {
 
     private fun parseCompleteDateTime(value: String, timeZone: TimeZone): Long? {
         val cleaned = ArabicNormalizer.normalizeDigitsToAscii(value.trim())
-            .replace(Regex("""\s*\(UTC[+-]\d{1,2}(?::?\d{2})?\)\s*$""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""\s+at\s+""", RegexOption.IGNORE_CASE), " ")
+            .replace(OFFSET_SUFFIX_REGEX, "")
+            .replace(AT_DELIMITER_REGEX, " ")
         val normalized = normalizeArabicTime(cleaned)
         for (pattern in DATE_AND_TIME_PATTERNS + DATE_ONLY_OR_TIME_PATTERNS) {
-            val formatter = SimpleDateFormat(pattern, Locale.US).apply {
-                isLenient = false
-                this.timeZone = timeZone
-            }
+            val formatter = dateFormatter(pattern, timeZone)
             val position = ParsePosition(0)
             val parsed = formatter.parse(normalized, position)
             if (parsed != null && position.index == normalized.length) return parsed.time
@@ -411,13 +403,10 @@ object SmsImportPipeline {
         if (value.isBlank()) return ""
         val withoutPhone = ArabicNormalizer.normalizeDigitsToAscii(value)
             .replace("_x000d_", " ", ignoreCase = true)
-            .replace(
-                Regex("""(?<![\p{L}\p{N}])\+?[0-9][0-9\s().,/-]*[0-9](?![\p{L}\p{N}])"""),
-                " "
-            )
-            .replace(Regex("""(?iu)\b(?:رقم|هاتف|phone|number|mobile)\b"""), " ")
-            .replace(Regex("""[|,;:()\[\]{}]+"""), " ")
-            .replace(Regex("""\s+"""), " ")
+            .replace(EMBEDDED_PHONE_REGEX, " ")
+            .replace(PHONE_LABEL_REGEX, " ")
+            .replace(NAME_PUNCTUATION_REGEX, " ")
+            .replace(WHITESPACE_REGEX, " ")
             .trim()
         return withoutPhone.takeIf { name ->
             name.length <= 120 && name.any(Char::isLetter) && name.none(Char::isDigit)
@@ -431,9 +420,8 @@ object SmsImportPipeline {
 
     private fun parseTimeFraction(value: String): Long? {
         if (value.isBlank()) return 0L
-        val formats = listOf("H:mm:ss", "H:mm", "h:mm:ss a", "hh:mm:ss a", "h:mm a", "hh:mm a")
-        for (pattern in formats) {
-            val formatter = SimpleDateFormat(pattern, Locale.US).apply { isLenient = false }
+        for (pattern in TIME_FRACTION_PATTERNS) {
+            val formatter = dateFormatter(pattern, TimeZone.getDefault())
             val position = ParsePosition(0)
             val parsed = formatter.parse(value, position)
             if (parsed != null && position.index == value.length) {
@@ -444,6 +432,33 @@ object SmsImportPipeline {
             }
         }
         return null
+    }
+
+
+    /**
+     * SimpleDateFormat is mutable and backed by relatively expensive locale/time-zone data.
+     * Keep one formatter per parsing thread and key it by the complete zone identity so four
+     * parallel XLSX producers never share mutable formatter state or allocate one per row.
+     */
+    private data class DateFormatterKey(
+        val pattern: String,
+        val timeZoneId: String,
+        val rawOffsetMillis: Int
+    )
+
+    private val threadDateFormatters = ThreadLocal.withInitial {
+        HashMap<DateFormatterKey, SimpleDateFormat>()
+    }
+
+    private fun dateFormatter(pattern: String, timeZone: TimeZone): SimpleDateFormat {
+        val key = DateFormatterKey(pattern, timeZone.id, timeZone.rawOffset)
+        val cache = threadDateFormatters.get()
+        return cache.getOrPut(key) {
+            SimpleDateFormat(pattern, Locale.US).apply {
+                isLenient = false
+                this.timeZone = timeZone.clone() as TimeZone
+            }
+        }
     }
 
     private val DATE_ONLY_OR_TIME_PATTERNS = listOf(
@@ -462,6 +477,27 @@ object SmsImportPipeline {
         "dd-MM-yyyy HH:mm", "MM/dd/yyyy HH:mm:ss", "MM/dd/yyyy HH:mm",
         "dd/MM/yyyy h:mm:ss a", "d/M/yyyy h:mm:ss a", "MM/dd/yyyy h:mm:ss a", "yyyy-MM-dd h:mm:ss a",
         "dd/MM/yyyy h:mm a", "MM/dd/yyyy h:mm a", "yyyy-MM-dd h:mm a"
+    )
+
+
+    private val DIRECTION_DELIMITER_REGEX = Regex("[\\s_\\-]+")
+    private val OFFSET_SUFFIX_REGEX = Regex(
+        """\\s*\\(UTC[+-]\\d{1,2}(?::?\\d{2})?\\)\\s*$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val OFFSET_TIMEZONE_REGEX = Regex(
+        """\\(UTC([+-])(\\d{1,2})(?::?(\\d{2}))?\\)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val WEEKDAY_PREFIX_REGEX = Regex("""^\\s*[\\p{L}]+\\s+""")
+    private val AT_DELIMITER_REGEX = Regex("""\\s+at\\s+""", RegexOption.IGNORE_CASE)
+    private val EMBEDDED_PHONE_REGEX =
+        Regex("""(?<![\\p{L}\\p{N}])\\+?[0-9][0-9\\s().,/-]*[0-9](?![\\p{L}\\p{N}])""")
+    private val PHONE_LABEL_REGEX = Regex("""(?iu)\\b(?:رقم|هاتف|phone|number|mobile)\\b""")
+    private val NAME_PUNCTUATION_REGEX = Regex("""[|,;:()\\[\\]{}]+""")
+    private val WHITESPACE_REGEX = Regex("""\\s+""")
+    private val TIME_FRACTION_PATTERNS = listOf(
+        "H:mm:ss", "H:mm", "h:mm:ss a", "hh:mm:ss a", "h:mm a", "hh:mm a"
     )
 
     private const val MILLIS_PER_DAY = 86_400_000.0
