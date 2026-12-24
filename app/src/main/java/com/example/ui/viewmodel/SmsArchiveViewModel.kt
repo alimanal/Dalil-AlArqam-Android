@@ -1551,7 +1551,6 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 val skippedIssues = preSkippedFileIssues.toMutableList()
                 var skippedFileCount = 0
                 data class InspectionOutcome(
-                    val index: Int,
                     val displayName: String,
                     val attempt: Result<SmsArchiveImportPreview?>
                 )
@@ -1603,7 +1602,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             )
                         }
                     }
-                    InspectionOutcome(index, displayName, attempt)
+                    InspectionOutcome(displayName, attempt)
                 }
 
                 val fatalFailure = outcomes.asSequence()

@@ -36,18 +36,41 @@ internal object SmsTemplatePeek {
         return try {
             val sharedStrings = HashMap<Long, String>()
             var hasSharedStringsEntry = false
+            var hasWorkbookEntry = false
+            var declaredSheetCount: Int? = null
             val samples = ArrayList<List<SmsRawSpreadsheetRow>>()
             ZipInputStream(input).use { zip ->
                 var entry = zip.nextEntry
                 while (entry != null) {
                     when {
+                        entry.name == "xl/workbook.xml" -> {
+                            hasWorkbookEntry = true
+                            declaredSheetCount = readWorkbookSheetCount(zip)
+                        }
                         entry.name == "xl/sharedStrings.xml" -> {
                             hasSharedStringsEntry = true
                             readSharedStrings(zip, sharedStrings)
                         }
                         worksheetPath.matches(entry.name) -> {
                             val sheetName = entry.name.substringAfterLast('/').substringBeforeLast('.')
-                            samples += readWorksheetPrefix(zip, sheetName)
+                            val sample = readWorksheetPrefix(zip, sheetName)
+                            samples += sample
+                            val sampleHasUnresolvedSharedString = sample.any { row ->
+                                row.cells.any { it.startsWith(SHARED_PREFIX) && it.removePrefix(SHARED_PREFIX).toLongOrNull()?.let(sharedStrings::containsKey) != true }
+                            }
+                            if (!sampleHasUnresolvedSharedString && isStrictSmsTemplate(fileName, sample)) {
+                                return SmsTemplatePeekResult.MATCH
+                            }
+                            val allSamplesResolved = samples.all { rows ->
+                                rows.none { row ->
+                                    row.cells.any { it.startsWith(SHARED_PREFIX) && it.removePrefix(SHARED_PREFIX).toLongOrNull()?.let(sharedStrings::containsKey) != true }
+                                }
+                            }
+                            if (hasWorkbookEntry && declaredSheetCount != null &&
+                                samples.size >= requireNotNull(declaredSheetCount) && allSamplesResolved
+                            ) {
+                                return SmsTemplatePeekResult.NO_MATCH
+                            }
                         }
                     }
                     zip.closeEntry()
@@ -55,7 +78,7 @@ internal object SmsTemplatePeek {
                 }
             }
 
-            if (samples.isEmpty()) return SmsTemplatePeekResult.NO_MATCH
+            if (!hasWorkbookEntry || samples.isEmpty()) return SmsTemplatePeekResult.NO_MATCH
             var unresolvedSharedString = false
             for (sample in samples) {
                 val resolved = sample.map { row ->
@@ -81,6 +104,19 @@ internal object SmsTemplatePeek {
             // A malformed or non-OOXML ZIP must be rejected without staging the entire file.
             SmsTemplatePeekResult.NO_MATCH
         }
+    }
+
+    private fun readWorkbookSheetCount(input: InputStream): Int {
+        val parser = Xml.newPullParser()
+        parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+        parser.setInput(input, "UTF-8")
+        var event = parser.eventType
+        var count = 0
+        while (event != XmlPullParser.END_DOCUMENT) {
+            if (event == XmlPullParser.START_TAG && parser.name == "sheet") count++
+            event = parser.next()
+        }
+        return count
     }
 
     private fun readSharedStrings(

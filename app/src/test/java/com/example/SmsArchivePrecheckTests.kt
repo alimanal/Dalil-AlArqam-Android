@@ -122,6 +122,11 @@ class SmsArchivePrecheckTests {
     ): ByteArray {
         val output = ByteArrayOutputStream()
         ZipOutputStream(output).use { zip ->
+            addEntry(
+                zip,
+                "xl/workbook.xml",
+                """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>"""
+            )
             addEntry(zip, "xl/worksheets/sheet1.xml", worksheet)
             if (sharedStrings != null) addEntry(zip, "xl/sharedStrings.xml", sharedStrings)
         }
