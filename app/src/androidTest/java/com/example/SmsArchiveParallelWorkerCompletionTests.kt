@@ -170,7 +170,11 @@ class SmsArchiveParallelWorkerCompletionTests {
                     }
                 }
             }
-            live.observeForever(observer)
+            observer?.let { registeredObserver ->
+                InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                    live.observeForever(registeredObserver)
+                }
+            }
 
             workManager.enqueueUniqueWork(
                 "sms-worker-completion-$batchId",
