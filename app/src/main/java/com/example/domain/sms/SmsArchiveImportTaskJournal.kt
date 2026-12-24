@@ -68,7 +68,8 @@ data class SmsArchiveImportBatchManifest(
     val skippedIssues: List<String> = emptyList(),
     val lastFileName: String = "",
     val isComplete: Boolean = false,
-    val resultAcknowledged: Boolean = false
+    val resultAcknowledged: Boolean = false,
+    val duplicateRows: Long = 0L
 )
 
 @Serializable
@@ -82,7 +83,8 @@ data class SmsArchiveImportTaskResult(
     val invalidRows: Long = 0L,
     val reviewRows: Long = 0L,
     val skippedIssue: String? = null,
-    val lastFileName: String = ""
+    val lastFileName: String = "",
+    val duplicateRows: Long = 0L
 )
 
 @Serializable
@@ -199,6 +201,7 @@ class SmsArchiveImportTaskJournal(context: Context) {
             skippedFiles = manifest.skippedFiles + result.skippedFiles,
             duplicateFiles = manifest.duplicateFiles + result.duplicateFiles,
             importedRows = manifest.importedRows + result.importedRows,
+            duplicateRows = manifest.duplicateRows + result.duplicateRows,
             totalRows = manifest.totalRows + result.totalRows,
             excludedRows = manifest.excludedRows + result.excludedRows,
             invalidRows = manifest.invalidRows + result.invalidRows,

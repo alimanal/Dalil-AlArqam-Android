@@ -96,6 +96,7 @@ class SmsArchiveImportWorker(
                 skippedFiles = if (skipped) 1 else 0,
                 duplicateFiles = if (duplicate) 1 else 0,
                 importedRows = output.getLong(KEY_IMPORTED_ROWS, 0L),
+                duplicateRows = output.getLong(KEY_DUPLICATE_ROWS, 0L),
                 totalRows = output.getLong(KEY_TOTAL_ROWS, 0L),
                 excludedRows = output.getLong(KEY_EXCLUDED_ROWS, 0L),
                 invalidRows = output.getLong(KEY_INVALID_ROWS, 0L),
@@ -117,6 +118,7 @@ class SmsArchiveImportWorker(
                     KEY_BATCH_COUNT to batchCount,
                     KEY_TOTAL_ROWS to manifest.totalRows,
                     KEY_IMPORTED_ROWS to manifest.importedRows,
+                    KEY_DUPLICATE_ROWS to manifest.duplicateRows,
                     KEY_STAGE to "اكتمل $fileLabel • تمت معالجة ${manifest.totalRows} صفاً"
                 )
             )
@@ -146,6 +148,7 @@ class SmsArchiveImportWorker(
                 KEY_DUPLICATE_FILES_COUNT to manifest.duplicateFiles,
                 KEY_SKIPPED_FILE_ISSUES to displayedIssues.joinToString("\n"),
                 KEY_IMPORTED_ROWS to manifest.importedRows,
+                KEY_DUPLICATE_ROWS to manifest.duplicateRows,
                 KEY_TOTAL_ROWS to manifest.totalRows,
                 KEY_EXCLUDED_ROWS to manifest.excludedRows,
                 KEY_INVALID_ROWS to manifest.invalidRows,
@@ -275,6 +278,7 @@ class SmsArchiveImportWorker(
             var excludedRows = 0L
             var invalidRows = 0L
             var reviewRows = 0L
+            var duplicateRows = 0L
             var batch = ArrayList<SmsMessageEntity>(BATCH_SIZE)
             val importedAt = System.currentTimeMillis()
             var lastProgressRows = 0L
@@ -292,6 +296,7 @@ class SmsArchiveImportWorker(
                         KEY_EXCLUDED_ROWS to excludedRows,
                         KEY_INVALID_ROWS to invalidRows,
                         KEY_REVIEW_ROWS to reviewRows,
+                        KEY_DUPLICATE_ROWS to duplicateRows,
                         KEY_STAGE to visibleStage
                     )
                 } else {
@@ -300,6 +305,7 @@ class SmsArchiveImportWorker(
                         KEY_EXCLUDED_ROWS to excludedRows,
                         KEY_INVALID_ROWS to invalidRows,
                         KEY_REVIEW_ROWS to reviewRows,
+                        KEY_DUPLICATE_ROWS to duplicateRows,
                         KEY_STAGE to visibleStage
                     )
                 }
@@ -352,7 +358,12 @@ class SmsArchiveImportWorker(
                                         if (result.needsReview) reviewRows++
                                         batch.add(result.message)
                                         if (batch.size >= BATCH_SIZE) {
-                                            withPersistenceFailure { dao.insertMessagesDeduplicatedFast(database, batch, archiveOwnerPhone) }
+                                            val batchResult = withPersistenceFailure {
+                                                dao.insertMessagesDeduplicatedFast(database, batch, archiveOwnerPhone)
+                                            }
+                                            duplicateRows += batchResult.duplicateInBatch +
+                                                batchResult.duplicateInArchive +
+                                                batchResult.ignoredSourceRowConflicts
                                             batch = ArrayList(BATCH_SIZE)
                                         }
                                     }
@@ -375,7 +386,12 @@ class SmsArchiveImportWorker(
                         throw IOException(error.message ?: "بنية صفوف ملف SMS غير صالحة.", error)
                     }
                     if (batch.isNotEmpty()) {
-                        withPersistenceFailure { dao.insertMessagesDeduplicatedFast(database, batch, archiveOwnerPhone) }
+                        val batchResult = withPersistenceFailure {
+                            dao.insertMessagesDeduplicatedFast(database, batch, archiveOwnerPhone)
+                        }
+                        duplicateRows += batchResult.duplicateInBatch +
+                            batchResult.duplicateInArchive +
+                            batchResult.ignoredSourceRowConflicts
                         batch = ArrayList(BATCH_SIZE)
                     }
                     val savedCount = withPersistenceFailure { dao.countMessagesForSourceFile(resolvedSourceFileId) }
@@ -413,6 +429,7 @@ class SmsArchiveImportWorker(
             }
             val output = workDataOf(
                 KEY_IMPORTED_ROWS to savedCount,
+                KEY_DUPLICATE_ROWS to duplicateRows,
                 KEY_TOTAL_ROWS to totalRows,
                 KEY_EXCLUDED_ROWS to excludedRows,
                 KEY_INVALID_ROWS to invalidRows,
@@ -524,6 +541,7 @@ class SmsArchiveImportWorker(
         const val KEY_STAGE = "sms_archive_stage"
         const val KEY_TOTAL_ROWS = "sms_archive_total_rows"
         const val KEY_IMPORTED_ROWS = "sms_archive_imported_rows"
+        const val KEY_DUPLICATE_ROWS = "sms_archive_duplicate_rows"
         const val KEY_EXCLUDED_ROWS = "sms_archive_excluded_rows"
         const val KEY_INVALID_ROWS = "sms_archive_invalid_rows"
         const val KEY_REVIEW_ROWS = "sms_archive_review_rows"

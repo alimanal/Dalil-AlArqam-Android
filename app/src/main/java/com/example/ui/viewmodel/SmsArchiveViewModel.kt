@@ -2410,6 +2410,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         )
                         val skippedCount = output.getInt(SmsArchiveImportWorker.KEY_SKIPPED_FILES_COUNT, 0)
                         val duplicateCount = output.getInt(SmsArchiveImportWorker.KEY_DUPLICATE_FILES_COUNT, 0)
+                        val duplicateRows = output.getLong(SmsArchiveImportWorker.KEY_DUPLICATE_ROWS, 0L)
                         val issues = output.getString(SmsArchiveImportWorker.KEY_SKIPPED_FILE_ISSUES)
                             ?.lines()?.filter(String::isNotBlank).orEmpty()
                         output.getString(SmsArchiveImportWorker.KEY_BATCH_ID)?.let { completedBatchId ->
@@ -2434,6 +2435,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                                 infoMessage = buildString {
                                     append("اكتمل استيراد دفعة SMS: نجح $importedCount ملفاً")
                                     if (duplicateCount > 0) append("، وتجاوزنا $duplicateCount ملفاً مكرراً")
+                                    if (duplicateRows > 0L) append("، وتجاوزنا $duplicateRows رسالة مكررة")
                                     if (skippedCount > 0) append("، وتم تخطي $skippedCount ملفاً تالفاً؛ راجع تفاصيلها أدناه")
                                     append(".")
                                 }

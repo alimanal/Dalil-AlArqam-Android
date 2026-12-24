@@ -123,7 +123,8 @@ class SmsArchiveImportQueueJournalTests {
                     excludedRows = 10,
                     invalidRows = 5,
                     reviewRows = 2,
-                    lastFileName = tasks[0].fileName
+                    lastFileName = tasks[0].fileName,
+                    duplicateRows = 20
                 )
             )
             journal.delete(tasks[0].taskId)
@@ -132,6 +133,7 @@ class SmsArchiveImportQueueJournalTests {
                 .getBatchManifest(batchId)!!
             assertEquals(1, afterFirstFile.importedFiles)
             assertEquals(100L, afterFirstFile.importedRows)
+            assertEquals(20L, afterFirstFile.duplicateRows)
             assertEquals(120L, afterFirstFile.totalRows)
             assertEquals(1, afterFirstFile.completedTaskIds.size)
             assertEquals(false, afterFirstFile.isComplete)
@@ -151,12 +153,14 @@ class SmsArchiveImportQueueJournalTests {
                 tasks[1].taskId,
                 SmsArchiveImportTaskResult(
                     duplicateFiles = 1,
+                    duplicateRows = 12,
                     lastFileName = tasks[1].fileName
                 )
             )
             journal.delete(tasks[1].taskId)
             val afterSecondFile = SmsArchiveImportTaskJournal(context).getBatchManifest(batchId)!!
             assertEquals(1, afterSecondFile.duplicateFiles)
+            assertEquals(32L, afterSecondFile.duplicateRows)
             assertEquals(2, afterSecondFile.completedTaskIds.size)
             assertEquals(tasks[1].fileName, afterSecondFile.lastFileName)
 
@@ -180,6 +184,7 @@ class SmsArchiveImportQueueJournalTests {
             assertEquals(1, restored.duplicateFiles)
             assertEquals(1, restored.skippedFiles)
             assertEquals(100L, restored.importedRows)
+            assertEquals(32L, restored.duplicateRows)
             assertEquals(120L, restored.totalRows)
             assertEquals(10L, restored.excludedRows)
             assertEquals(5L, restored.invalidRows)
