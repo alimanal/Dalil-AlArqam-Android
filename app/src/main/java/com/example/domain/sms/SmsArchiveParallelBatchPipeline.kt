@@ -11,9 +11,9 @@ import kotlinx.coroutines.sync.withPermit
 /**
  * Bounded fan-out / single-consumer pipeline for staged SMS imports.
  *
- * Producers may parse and normalize source rows concurrently. The bounded chunk channel
- * applies back-pressure, while the single consumer serializes all SQLCipher mutations and
- * duplicate-index updates.
+ * Producers parse and normalize source rows only. They never receive a DAO or database handle.
+ * The bounded chunk channel applies back-pressure; exactly one consumer owns SQLCipher writes,
+ * duplicate-index mutation, durable task checkpoints, and WorkManager progress publication.
  */
 internal object SmsArchiveParallelBatchPipeline {
     const val PRODUCER_COUNT = 4
@@ -28,7 +28,7 @@ internal object SmsArchiveParallelBatchPipeline {
         val chunkQueue = Channel<C>(CHANNEL_CAPACITY)
         val producerSemaphore = Semaphore(PRODUCER_COUNT)
 
-        // Exactly one consumer owns the chunk stream and therefore all database writes.
+        // Exactly one consumer owns the stream and serializes every caller-supplied write.
         val consumerJob = launch(Dispatchers.IO) {
             for (chunk in chunkQueue) consume(chunk)
         }
@@ -37,6 +37,8 @@ internal object SmsArchiveParallelBatchPipeline {
             launch(Dispatchers.IO) {
                 producerSemaphore.withPermit {
                     for (item in itemQueue) {
+                        // A producer exception is propagated to the owning scope. The worker's
+                        // file parser converts expected per-file read errors to terminal chunks.
                         producer(item) { chunk -> chunkQueue.send(chunk) }
                     }
                 }
@@ -44,13 +46,16 @@ internal object SmsArchiveParallelBatchPipeline {
         }
 
         try {
-            items.forEach { itemQueue.send(it) }
-        } finally {
+            for (item in items) itemQueue.send(item)
             itemQueue.close()
+            producerJobs.joinAll()
+        } finally {
+            // Always release the consumer, including producer failures and cancellation.
+            // Closing the chunk channel from finally prevents a reader waiting forever for EOF.
+            itemQueue.close()
+            chunkQueue.close()
         }
 
-        producerJobs.joinAll()
-        chunkQueue.close()
         consumerJob.join()
     }
 }
