@@ -2227,7 +2227,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         allowedPhrases = splitFilterList(current.allowedPhrasesText),
                         batchId = batchId,
                         batchIndex = index + 1,
-                        batchCount = previews.size
+                        batchCount = previews.size,
+                        batchFolderNumber = preview.batchFolderNumber,
+                        batchFolderCount = preview.batchFolderCount
                     )
                     preparedTasks += task
                     if (firstArchiveId == null) {

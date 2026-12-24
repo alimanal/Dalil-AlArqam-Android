@@ -75,7 +75,7 @@ class SmsArchiveImportWorker(
 
         for (task in tasks) {
             val position = task.batchIndex.coerceAtLeast(1)
-            val fileLabel = "ملف $position من $batchCount • ${task.fileName}"
+            val fileLabel = taskDisplayLabel(task, batchCount)
             val stage = "جارٍ تجهيز $fileLabel"
             setProgress(
                 workDataOf(
@@ -139,6 +139,18 @@ class SmsArchiveImportWorker(
         )
     }
 
+    private fun taskDisplayLabel(
+        task: SmsArchiveImportTask,
+        defaultBatchCount: Int = task.batchCount
+    ): String {
+        if (task.batchId == null) return task.fileName
+        val folderLabel = if (task.batchFolderNumber != null && task.batchFolderCount != null) {
+            "مجلد ${task.batchFolderNumber} من ${task.batchFolderCount}"
+        } else null
+        val fileLabel = "ملف ${task.batchIndex} من ${task.batchCount.takeIf { it > 0 } ?: defaultBatchCount}"
+        return (listOfNotNull(folderLabel, fileLabel) + task.fileName).joinToString(" • ")
+    }
+
     private suspend fun processTask(
         taskId: String,
         journal: SmsArchiveImportTaskJournal
@@ -169,9 +181,7 @@ class SmsArchiveImportWorker(
             }
         }
         try {
-            val taskLabel = if (task.batchId != null) {
-                "ملف ${task.batchIndex} من ${task.batchCount} • ${task.fileName}"
-            } else task.fileName
+            val taskLabel = taskDisplayLabel(task)
             setForeground(createForegroundInfo("جارٍ استيراد $taskLabel"))
             // Recheck content identity at the durable worker boundary; the ViewModel precheck
             // is a UX optimization, not the final protection against duplicate source imports.
@@ -233,7 +243,7 @@ class SmsArchiveImportWorker(
 
             suspend fun publishRowProgress(stage: String) {
                 val visibleStage = if (task.batchId != null) {
-                    "ملف ${task.batchIndex} من ${task.batchCount} • $stage"
+                    "${taskDisplayLabel(task)} • $stage"
                 } else stage
                 val progressData = if (task.batchId != null) {
                     workDataOf(
