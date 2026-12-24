@@ -212,6 +212,13 @@ interface SmsArchiveDao {
         SELECT senderNormalized, receiverNormalized, timestampMs, body
         FROM sms_messages
         WHERE archiveId = :archiveId
+    """)
+    suspend fun loadArchiveDuplicateKeys(archiveId: Long): List<SmsMessageDuplicateKey>
+
+    @Query("""
+        SELECT senderNormalized, receiverNormalized, timestampMs, body
+        FROM sms_messages
+        WHERE archiveId = :archiveId
           AND timestampMs BETWEEN :minTs AND :maxTs
     """)
     suspend fun findExistingMessagesInTimestampRange(
@@ -445,7 +452,7 @@ interface SmsArchiveDao {
  * it is represented as peer + direction; otherwise the ordered endpoint pair is retained
  * so a reversed conversation is never collapsed accidentally.
  */
-private data class SmsContentIdentity(
+internal data class SmsContentIdentity(
     val peerPhoneNormalized: String,
     val direction: String,
     val timestampMs: Long,
@@ -466,7 +473,7 @@ internal fun normalizeSmsBodyForDuplicate(value: String): String =
         .replace(Regex("\\s+"), " ")
         .lowercase(Locale.ROOT)
 
-private fun smsContentIdentity(
+internal fun smsContentIdentity(
     sender: String,
     receiver: String,
     timestampMs: Long,
@@ -492,7 +499,7 @@ private fun smsContentIdentity(
     )
 }
 
-private fun SmsMessageEntity.contentIdentity(ownerPhone: String?): SmsContentIdentity =
+internal fun SmsMessageEntity.contentIdentity(ownerPhone: String?): SmsContentIdentity =
     smsContentIdentity(senderNormalized, receiverNormalized, timestampMs, body, ownerPhone)
 
 /**
@@ -530,7 +537,8 @@ suspend fun SmsArchiveDao.insertMessagesDeduplicated(
 suspend fun SmsArchiveDao.insertMessagesDeduplicatedFast(
     database: RoomDatabase,
     messages: List<SmsMessageEntity>,
-    ownerPhone: String? = null
+    ownerPhone: String? = null,
+    duplicateIndex: SmsArchiveDuplicateIndex? = null
 ): SmsBatchInsertResult {
     if (messages.isEmpty()) return SmsBatchInsertResult(0, 0, 0, 0)
     val archiveId = messages.first().archiveId
@@ -548,13 +556,18 @@ suspend fun SmsArchiveDao.insertMessagesDeduplicatedFast(
             return@withTransaction SmsBatchInsertResult(0, duplicateInBatch, 0, 0)
         }
 
-        val minTimestamp = candidates.keys.minOf { it.timestampMs }
-        val maxTimestamp = candidates.keys.maxOf { it.timestampMs }
-        val existing: HashSet<SmsContentIdentity> =
-            findExistingMessagesInTimestampRange(archiveId, minTimestamp, maxTimestamp)
-                .map { smsContentIdentity(it.senderNormalized, it.receiverNormalized, it.timestampMs, it.body, ownerPhone) }
-                .toHashSet()
-        val notYetStored = candidates.filterKeys { it !in existing }.values
+        val notYetStored = if (duplicateIndex != null) {
+            require(duplicateIndex.archiveId == archiveId) { "فهرس منع التكرار لا يخص هذا الأرشيف." }
+            candidates.filterKeys { !duplicateIndex.contains(it) }.values
+        } else {
+            val minTimestamp = candidates.keys.minOf { it.timestampMs }
+            val maxTimestamp = candidates.keys.maxOf { it.timestampMs }
+            val existing: HashSet<SmsContentIdentity> =
+                findExistingMessagesInTimestampRange(archiveId, minTimestamp, maxTimestamp)
+                    .map { smsContentIdentity(it.senderNormalized, it.receiverNormalized, it.timestampMs, it.body, ownerPhone) }
+                    .toHashSet()
+            candidates.filterKeys { it !in existing }.values
+        }
         val duplicateInArchive = candidates.size - notYetStored.size
         if (notYetStored.isEmpty()) {
             return@withTransaction SmsBatchInsertResult(0, duplicateInBatch, duplicateInArchive, 0)
@@ -598,6 +611,60 @@ suspend fun SmsArchiveDao.insertMessagesDeduplicatedFast(
         } finally {
             statement.close()
         }
+        if (duplicateIndex != null) {
+            // Add all candidates after the insert attempt, including source-row conflicts:
+            // their content identity is already represented durably by an existing row.
+            candidates.keys.forEach(duplicateIndex::add)
+        }
         SmsBatchInsertResult(inserted, duplicateInBatch, duplicateInArchive, ignoredSourceRowConflicts)
+    }
+}
+
+/**
+ * Session-scoped archive duplicate index. The 64-bit set is the fast membership gate;
+ * full canonical identities are retained per fingerprint so a hash collision can never
+ * discard a distinct SMS. Only the single SQLCipher writer mutates this index.
+ */
+internal class SmsArchiveDuplicateIndex(
+    val archiveId: Long,
+    private val ownerPhone: String?,
+    existing: List<SmsMessageDuplicateKey>
+) {
+    private val fingerprints = HashSet<Long>(existing.size * 2)
+    private val exactKeys = HashMap<Long, MutableSet<SmsContentIdentity>>(existing.size * 2)
+
+    init {
+        existing.forEach { row ->
+            add(smsContentIdentity(row.senderNormalized, row.receiverNormalized, row.timestampMs, row.body, ownerPhone))
+        }
+    }
+
+    fun contains(identity: SmsContentIdentity): Boolean {
+        val fingerprint = fingerprint(identity)
+        return fingerprint in fingerprints && exactKeys[fingerprint]?.contains(identity) == true
+    }
+
+    fun add(identity: SmsContentIdentity) {
+        val fingerprint = fingerprint(identity)
+        fingerprints.add(fingerprint)
+        exactKeys.getOrPut(fingerprint) { HashSet() }.add(identity)
+    }
+
+    fun contains(message: SmsMessageEntity): Boolean = contains(message.contentIdentity(ownerPhone))
+
+    private fun fingerprint(identity: SmsContentIdentity): Long {
+        // FNV-1a 64-bit over all canonical identity fields; exact equality handles collisions.
+        var hash = -0x340d631b7bdddcdbL
+        fun mix(value: String) {
+            value.forEach { char ->
+                hash = (hash xor char.code.toLong()) * 0x100000001b3L
+            }
+            hash = (hash xor 0xffL) * 0x100000001b3L
+        }
+        mix(identity.peerPhoneNormalized)
+        mix(identity.direction)
+        mix(identity.timestampMs.toString())
+        mix(identity.bodyNormalized)
+        return hash
     }
 }
