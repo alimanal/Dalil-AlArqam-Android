@@ -5,7 +5,9 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Debug
 import android.os.SystemClock
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.Data
@@ -101,6 +103,7 @@ class SmsArchiveImportWorker(
         val database = app.container.databaseManager.getDatabase()
         val dao = database.smsArchiveDao()
         val pendingTaskIds = manifest.taskIds.filterNot { it in manifest.completedTaskIds }
+        logBatchMemory("database-open pendingTasks=${pendingTaskIds.size}")
 
         val duplicateIndexes = mutableMapOf<Long, SmsArchiveDuplicateIndex>()
         val archiveOwnerPhones = mutableMapOf<Long, String?>()
@@ -241,6 +244,7 @@ class SmsArchiveImportWorker(
         )
 
         try {
+            logBatchMemory("pipeline-start tasks=${preparedTasks.size}")
             SmsArchiveParallelBatchPipeline.run(
                 items = preparedTasks,
                 producer = { preparedTask, emit ->
@@ -255,26 +259,38 @@ class SmsArchiveImportWorker(
                     counters.invalidRows += chunk.invalidRows
                     counters.reviewRows += chunk.reviewRows
 
-                    val duplicateIndex = duplicateIndexes[preparedTask.task.archiveId]
-                        ?: SmsArchiveDuplicateIndex(
-                            archiveId = preparedTask.task.archiveId,
-                            ownerPhone = preparedTask.ownerPhone,
-                            existing = dao.loadArchiveDuplicateKeys(preparedTask.task.archiveId)
-                        ).also { duplicateIndexes[preparedTask.task.archiveId] = it }
+                    // Progress-only chunks must not load the archive's duplicate keys.
+                    // Defer this index until a producer actually has messages to persist.
+                    val duplicateIndex = if (chunk.messages.isNotEmpty()) {
+                        duplicateIndexes[preparedTask.task.archiveId]
+                            ?: SmsArchiveDuplicateIndex(
+                                archiveId = preparedTask.task.archiveId,
+                                ownerPhone = preparedTask.ownerPhone,
+                                existing = dao.loadArchiveDuplicateKeys(preparedTask.task.archiveId)
+                            ).also { duplicateIndexes[preparedTask.task.archiveId] = it }
+                    } else {
+                        null
+                    }
 
                     if (chunk.messages.isNotEmpty()) {
                         // This is the only call site in the batch path that writes message rows
                         // or mutates the archive duplicate index.
+                        logBatchMemory(
+                            "before-sqlcipher-insert task=${chunk.taskId} rows=${chunk.messages.size}"
+                        )
                         val insertResult = dao.insertMessagesDeduplicatedFast(
                             database = database,
                             messages = chunk.messages,
                             ownerPhone = preparedTask.ownerPhone,
-                            duplicateIndex = duplicateIndex
+                            duplicateIndex = requireNotNull(duplicateIndex)
                         )
                         counters.insertedRows += insertResult.inserted
                         counters.duplicateRows += insertResult.duplicateInBatch +
                             insertResult.duplicateInArchive +
                             insertResult.ignoredSourceRowConflicts
+                        logBatchMemory(
+                            "after-sqlcipher-insert task=${chunk.taskId} inserted=${insertResult.inserted}"
+                        )
                     }
 
                     var terminalCheckpointed = false
@@ -414,6 +430,9 @@ class SmsArchiveImportWorker(
         if (!manifest.isComplete) {
             return Result.failure(workDataOf(KEY_ERROR to "توقفت دفعة SMS قبل اكتمال جميع ملفاتها."))
         }
+        logBatchMemory(
+            "batch-complete files=${manifest.completedTaskIds.size} rows=${manifest.importedRows}"
+        )
         return batchSuccessResult(manifest)
     }
 
@@ -422,7 +441,9 @@ class SmsArchiveImportWorker(
         sendChunk: suspend (SmsArchiveBatchChunk) -> Unit
     ) {
         val task = preparedTask.task
-        var messages = ArrayList<SmsMessageEntity>(BATCH_SIZE)
+        // Persist in medium chunks; wall-clock progress ticks below are metadata-only and
+        // must never force tiny SQLCipher transactions.
+        var messages = ArrayList<SmsMessageEntity>(PARALLEL_BATCH_SIZE)
         var totalRows = 0L
         var excludedRows = 0L
         var invalidRows = 0L
@@ -436,9 +457,11 @@ class SmsArchiveImportWorker(
 
         suspend fun emitChunk(
             isTerminal: Boolean = false,
-            failure: Exception? = null
+            failure: Exception? = null,
+            flushMessages: Boolean = true
         ) {
-            if (!isTerminal && messages.isEmpty() &&
+            val messagesToPersist = if (flushMessages) messages.toList() else emptyList()
+            if (!isTerminal && messagesToPersist.isEmpty() &&
                 deltaTotalRows == 0L && deltaExcludedRows == 0L &&
                 deltaInvalidRows == 0L && deltaReviewRows == 0L
             ) return
@@ -446,7 +469,7 @@ class SmsArchiveImportWorker(
             sendChunk(
                 SmsArchiveBatchChunk(
                     taskId = task.taskId,
-                    messages = messages.toList(),
+                    messages = messagesToPersist,
                     totalRows = deltaTotalRows,
                     excludedRows = deltaExcludedRows,
                     invalidRows = deltaInvalidRows,
@@ -455,7 +478,9 @@ class SmsArchiveImportWorker(
                     failure = failure
                 )
             )
-            messages = ArrayList(BATCH_SIZE)
+            if (flushMessages) {
+                messages = ArrayList(PARALLEL_BATCH_SIZE)
+            }
             deltaTotalRows = 0L
             deltaExcludedRows = 0L
             deltaInvalidRows = 0L
@@ -529,13 +554,19 @@ class SmsArchiveImportWorker(
                                 }
 
                                 val nowMs = SystemClock.elapsedRealtime()
-                                if (
-                                    messages.size >= BATCH_SIZE ||
+                                if (messages.size >= PARALLEL_BATCH_SIZE) {
+                                    // Only a bounded message batch reaches the SQLCipher writer.
+                                    emitChunk(flushMessages = true)
+                                    lastPublishedRows = totalRows
+                                    lastPublishedAtMs = nowMs
+                                } else if (
                                     totalRows == 1L ||
                                     totalRows - lastPublishedRows >= PROGRESS_INTERVAL ||
                                     nowMs - lastPublishedAtMs >= PROGRESS_INTERVAL_MS
                                 ) {
-                                    emitChunk()
+                                    // Publish row counters without flushing the producer's
+                                    // pending messages into a tiny database transaction.
+                                    emitChunk(flushMessages = false)
                                     lastPublishedRows = totalRows
                                     lastPublishedAtMs = nowMs
                                 }
@@ -553,6 +584,26 @@ class SmsArchiveImportWorker(
         } catch (error: Exception) {
             emitChunk(isTerminal = true, failure = error)
         }
+    }
+
+    /**
+     * Captures process memory at the batch and SQLCipher boundaries. Native SQLCipher,
+     * SQLite, ZIP and XML allocations are not fully represented by the Java heap alone.
+     */
+    private fun logBatchMemory(stage: String) {
+        val runtime = Runtime.getRuntime()
+        val memoryInfo = Debug.MemoryInfo()
+        Debug.getMemoryInfo(memoryInfo)
+        val javaUsedKb = (runtime.totalMemory() - runtime.freeMemory()) / 1024L
+        val javaMaxKb = runtime.maxMemory() / 1024L
+        val nativeAllocatedKb = Debug.getNativeHeapAllocatedSize() / 1024L
+        val nativeHeapKb = Debug.getNativeHeapSize() / 1024L
+        Log.i(
+            MEMORY_TAG,
+            "stage=$stage pssKb=${memoryInfo.totalPss} nativePssKb=${memoryInfo.nativePss} " +
+                "javaUsedKb=$javaUsedKb javaMaxKb=$javaMaxKb " +
+                "nativeAllocatedKb=$nativeAllocatedKb nativeHeapKb=$nativeHeapKb"
+        )
     }
 
     private fun retryBatchOrFail(message: String): Result =
@@ -991,6 +1042,8 @@ class SmsArchiveImportWorker(
         const val KEY_DUPLICATE_SOURCE = "sms_archive_duplicate_source"
         private const val CHANNEL_ID = "sms_archive_import"
         private const val NOTIFICATION_ID = 4207
+        private const val MEMORY_TAG = "SmsArchiveImportMemory"
+        internal const val PARALLEL_BATCH_SIZE = 256
         internal const val BATCH_SIZE = 2_000
         private const val PROGRESS_INTERVAL = 2_000L
         private const val PROGRESS_INTERVAL_MS = SmsArchiveMonotonicProgressReporter.UI_INTERVAL_MS
