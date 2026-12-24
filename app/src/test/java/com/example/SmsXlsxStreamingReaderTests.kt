@@ -74,10 +74,10 @@ class SmsXlsxStreamingReaderTests {
                     "Preview mode must not create the full shared-string SQLite database.",
                     directory.listFiles()?.none { it.name.startsWith("sms-shared-strings-") } == true
                 )
-                val sample = reader.readSampleRows(reader.sheets().single(), 30)
-                assertEquals("Preview must read no more than the first 30 physical rows.", 30, sample.size)
+                val sample = reader.readSampleRows(reader.sheets().single(), 10)
+                assertEquals("Preview must retain one header and ten data rows.", 11, sample.size)
                 assertEquals(1L, sample.first().rowNumber)
-                assertEquals(30L, sample.last().rowNumber)
+                assertEquals(11L, sample.last().rowNumber)
                 assertEquals(listOf("Sender", "Receiver", "Message Body", "Date"), sample[0].cells)
                 assertEquals(listOf("712345678", "771234567", "Hello from SMS", "2022-01-01"), sample[1].cells)
                 val resolvedStrings = reader.javaClass.getDeclaredField("previewSharedStrings")
@@ -89,6 +89,38 @@ class SmsXlsxStreamingReaderTests {
                     "Preview must retain requested strings in memory rather than spooling to disk.",
                     directory.listFiles()?.none { it.name.startsWith("sms-shared-strings-") } == true
                 )
+            } finally {
+                reader.close()
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun previewStopsAtFifteenHeaderRowsAndKeepsTenDataRows() = runBlocking {
+        val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-preview-15-rows").toFile()
+        val file = File(directory, "messages.xlsx")
+        try {
+            ZipOutputStream(file.outputStream()).use { zip ->
+                addEntry(zip, "xl/workbook.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>""")
+                addEntry(zip, "xl/_rels/workbook.xml.rels",
+                    """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>""")
+                addEntry(zip, "xl/worksheets/sheet1.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>
+                    <row r="1"><c r="A1" t="inlineStr"><is><t>Export title</t></is></c></row>
+                    <row r="2"><c r="A2" t="inlineStr"><is><t>Brief Message Export</t></is></c></row>
+                    <row r="3"><c r="A3" t="inlineStr"><is><t>Sends</t></is></c><c r="B3" t="inlineStr"><is><t>Receives</t></is></c><c r="C3" t="inlineStr"><is><t>DateSend</t></is></c><c r="D3" t="inlineStr"><is><t>DateReceive</t></is></c><c r="E3" t="inlineStr"><is><t>Messages</t></is></c></row>
+                    ${(4..30).joinToString("") { row -> """<row r="$row"><c r="A$row" t="inlineStr"><is><t>771234567</t></is></c><c r="B$row" t="inlineStr"><is><t>712345678</t></is></c><c r="C$row" t="inlineStr"><is><t>2022-04-03</t></is></c><c r="D$row" t="inlineStr"><is><t>2022-04-03</t></is></c><c r="E$row" t="inlineStr"><is><t>Message $row</t></is></c></row>""" }}
+                    </sheetData></worksheet>""".trimIndent())
+            }
+            val reader = SmsStreamingReaderFactory.open(file, directory, previewMode = true)
+            try {
+                val sample = reader.readSampleRows(reader.sheets().single(), 10)
+                assertEquals(13, sample.size)
+                assertEquals(3L, SmsColumnDetector.detect(sample).headerRowNumber)
+                assertEquals(13L, sample.last().rowNumber)
             } finally {
                 reader.close()
             }

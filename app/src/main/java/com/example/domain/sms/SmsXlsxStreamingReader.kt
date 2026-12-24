@@ -66,15 +66,24 @@ class SmsXlsxStreamingReader(
         val dataSampleLimit = maxRows.coerceAtLeast(1)
         if (previewMode) {
             previewSharedStringIndexes.clear()
-            // Keep already resolved values across worksheets in the same preview session.
-            // Shared-string-backed headers cannot be recognized until their requested values
-            // are resolved. Preview is deliberately capped at the first 30 physical rows.
-            val rawSample = ArrayList<SmsRawSpreadsheetRow>(dataSampleLimit)
+            // Read no more than the first 15 physical worksheet rows. Shared-string indices
+            // cannot be classified until their values are resolved, so trim the data sample
+            // only after the referenced strings have been materialized.
+            val rawSample = ArrayList<SmsRawSpreadsheetRow>(PREVIEW_HEADER_SCAN_ROWS)
             forEachRow(sheet) { row ->
+                if (row.rowNumber > PREVIEW_HEADER_SCAN_ROWS) {
+                    return@forEachRow false
+                }
                 rawSample += row
-                rawSample.size < dataSampleLimit
+                row.rowNumber < PREVIEW_HEADER_SCAN_ROWS
             }
-            return resolvePreviewSharedStrings(rawSample)
+            val resolved = resolvePreviewSharedStrings(rawSample)
+            val resolvedHeaderIndex = resolved.indexOfFirst { SmsColumnDetector.isSmsHeaderRow(it.cells) }
+            return if (resolvedHeaderIndex < 0) {
+                resolved
+            } else {
+                resolved.take((resolvedHeaderIndex + 1 + dataSampleLimit).coerceAtMost(resolved.size))
+            }
         }
         val sample = ArrayList<SmsRawSpreadsheetRow>(MAX_HEADER_PREAMBLE_ROWS + dataSampleLimit)
         var detectedHeaderRow: Long? = null
@@ -360,6 +369,7 @@ class SmsXlsxStreamingReader(
 
     companion object {
         private const val MAX_HEADER_PREAMBLE_ROWS = 200
+        private const val PREVIEW_HEADER_SCAN_ROWS = 15
         private const val SHARED_STRINGS_MEMORY_LIMIT_BYTES = 24L * 1024L * 1024L
         private const val PREVIEW_SHARED_STRING_PREFIX = "\\u0001SMS_SHARED:"
     }

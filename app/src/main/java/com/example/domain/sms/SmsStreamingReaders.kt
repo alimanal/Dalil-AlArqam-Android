@@ -65,7 +65,7 @@ object SmsStreamingReaderFactory {
                 require(file.length() <= MAX_XLS_BYTES) {
                     "ملف XLS الثنائي أكبر من حد المعاينة الآمن البالغ 15 MiB."
                 }
-                SmsLegacyXlsStreamingReader(file)
+                SmsLegacyXlsStreamingReader(file, previewMode)
             }
             else -> throw IllegalArgumentException("صيغة الملف غير مدعومة في استيراد SMS.")
         }
@@ -133,7 +133,10 @@ private class SmsDelimitedStreamingReader(private val file: File) : SmsStreaming
     companion object { private const val MAX_HEADER_PREAMBLE_ROWS = 200 }
 }
 
-private class SmsLegacyXlsStreamingReader(file: File) : SmsStreamingSpreadsheetReader {
+private class SmsLegacyXlsStreamingReader(
+    file: File,
+    private val previewMode: Boolean
+) : SmsStreamingSpreadsheetReader {
     private val workbook = Workbook.getWorkbook(file)
     private val sheetList = workbook.sheetNames.mapIndexed { index, name ->
         SmsWorkbookSheet(name.ifBlank { "ورقة ${index + 1}" }, index.toString())
@@ -142,6 +145,31 @@ private class SmsLegacyXlsStreamingReader(file: File) : SmsStreamingSpreadsheetR
     override fun sheets(): List<SmsWorkbookSheet> = sheetList
 
     override suspend fun readSampleRows(sheet: SmsWorkbookSheet, maxRows: Int): List<SmsRawSpreadsheetRow> {
+        if (previewMode) {
+            val sample = ArrayList<SmsRawSpreadsheetRow>(PREVIEW_HEADER_SCAN_ROWS + maxRows.coerceAtLeast(1))
+            var headerRow: Long? = null
+            var rowsAfterHeader = 0
+            forEachRow(sheet) { row ->
+                if (headerRow == null && row.rowNumber > PREVIEW_HEADER_SCAN_ROWS) {
+                    return@forEachRow false
+                }
+                sample += row
+                if (headerRow == null && row.rowNumber <= PREVIEW_HEADER_SCAN_ROWS &&
+                    SmsColumnDetector.isSmsHeaderRow(row.cells)
+                ) {
+                    headerRow = row.rowNumber
+                }
+                val foundHeader = headerRow
+                if (foundHeader != null) {
+                    if (row.rowNumber > foundHeader) rowsAfterHeader++
+                    row.rowNumber <= foundHeader || rowsAfterHeader < maxRows.coerceAtLeast(1)
+                } else {
+                    row.rowNumber < PREVIEW_HEADER_SCAN_ROWS
+                }
+            }
+            return sample
+        }
+
         val sample = ArrayList<SmsRawSpreadsheetRow>(maxRows.coerceAtLeast(1) + 8)
         var headerRow: Long? = null
         var rowsAfterHeader = 0
@@ -188,6 +216,7 @@ private class SmsLegacyXlsStreamingReader(file: File) : SmsStreamingSpreadsheetR
 
     companion object {
         private const val MAX_HEADER_PREAMBLE_ROWS = 200
+        private const val PREVIEW_HEADER_SCAN_ROWS = 15
         private const val MAX_COLUMNS = 256
         private const val MAX_CELL_CHARS = 262_144
     }
