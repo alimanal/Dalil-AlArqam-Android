@@ -33,9 +33,11 @@ class SmsArchiveImportQueueJournalTests {
             )
         }
         try {
-            // The on-disk journal may be recovered even if task records were written
-            // in a different order than the folder picker returned them.
-            tasks.reversed().forEach(journal::save)
+            // Incomplete task records are not visible as a runnable batch until
+            // the complete ordered manifest is atomically published.
+            journal.save(tasks.first())
+            assertTrue(journal.getBatch(batchId).isEmpty())
+            journal.saveBatch(tasks.reversed())
             assertEquals(listOf(1, 2, 3), journal.getBatch(batchId).map { it.batchIndex })
 
             // A completed worker deletes only its own journal record. A new worker
@@ -47,6 +49,7 @@ class SmsArchiveImportQueueJournalTests {
             assertTrue(remaining.all { it.batchId == batchId })
         } finally {
             tasks.forEach { journal.delete(it.taskId) }
+            journal.deleteBatch(batchId)
         }
     }
 }

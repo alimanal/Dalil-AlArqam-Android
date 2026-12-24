@@ -2118,6 +2118,11 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 if (existingWork.any { !it.state.isFinished }) {
                     throw IllegalStateException("توجد دفعة SMS أخرى قيد التنفيذ بالفعل.")
                 }
+                if (journal.getBatchIds().isNotEmpty()) {
+                    throw IllegalStateException(
+                        "توجد دفعة SMS سابقة محفوظة لم تكتمل. أعد فتح شاشة أرشيف الرسائل لاستعادة الدفعة قبل بدء دفعة جديدة."
+                    )
+                }
                 batchId = UUID.randomUUID().toString()
                 previews.forEachIndexed { index, preview ->
                     val collectionName = preview.collectionName?.trim()?.takeIf(String::isNotBlank)
