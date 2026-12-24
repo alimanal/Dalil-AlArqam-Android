@@ -45,10 +45,10 @@ class SheetContentClassifierTest {
             "Index", "MsgId", "ScNo", "Calling Number", "Called Number",
             "Submit Time", "Message Data"
         )
-        assertEquals(SheetContentType.SMS, SheetContentClassifier.classify(table(
+        assertEquals(SheetContentType.CONTACTS, SheetContentClassifier.classify(table(
             headers = listOf("Full Name", "Mobile 1"), top = listOf(edge)
         )).type)
-        assertEquals(SheetContentType.SMS, SheetContentClassifier.classify(table(
+        assertEquals(SheetContentType.CONTACTS, SheetContentClassifier.classify(table(
             headers = listOf("Full Name", "Mobile 1"), bottom = listOf(edge)
         )).type)
     }
@@ -102,7 +102,7 @@ class SheetContentClassifierTest {
             nameColumn = 0,
             phoneColumns = listOf(1)
         )
-        assertEquals(SheetContentType.SMS, SheetContentClassifier.classify(sheet).type)
+        assertEquals(SheetContentType.CONTACTS, SheetContentClassifier.classify(sheet).type)
     }
 
     @Test

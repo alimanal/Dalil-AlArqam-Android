@@ -571,27 +571,31 @@ suspend fun SmsArchiveDao.insertMessagesDeduplicatedFast(
         )
         var inserted = 0
         var ignoredSourceRowConflicts = 0
-        notYetStored.forEach { message ->
-            statement.clearBindings()
-            statement.bindLong(1, message.archiveId)
-            statement.bindLong(2, message.sourceFileId)
-            statement.bindString(3, message.sheetName)
-            statement.bindLong(4, message.rowNumber)
-            statement.bindString(5, message.senderRaw)
-            statement.bindString(6, message.receiverRaw)
-            statement.bindString(7, message.senderNormalized)
-            statement.bindString(8, message.receiverNormalized)
-            statement.bindString(9, message.body)
-            statement.bindLong(10, message.timestampMs)
-            statement.bindString(11, message.importDecision)
-            statement.bindString(12, message.decisionReason)
-            statement.bindLong(13, message.importedAt)
-            statement.bindString(14, message.peerNameRaw)
-            statement.bindString(15, message.messageIdRaw)
-            statement.bindString(16, message.serviceCenterRaw)
-            statement.bindString(17, message.senderNameRaw)
-            statement.bindString(18, message.receiverNameRaw)
-            if (statement.executeInsert() == -1L) ignoredSourceRowConflicts++ else inserted++
+        try {
+            notYetStored.forEach { message ->
+                statement.clearBindings()
+                statement.bindLong(1, message.archiveId)
+                statement.bindLong(2, message.sourceFileId)
+                statement.bindString(3, message.sheetName)
+                statement.bindLong(4, message.rowNumber)
+                statement.bindString(5, message.senderRaw)
+                statement.bindString(6, message.receiverRaw)
+                statement.bindString(7, message.senderNormalized)
+                statement.bindString(8, message.receiverNormalized)
+                statement.bindString(9, message.body)
+                statement.bindLong(10, message.timestampMs)
+                statement.bindString(11, message.importDecision)
+                statement.bindString(12, message.decisionReason)
+                statement.bindLong(13, message.importedAt)
+                statement.bindString(14, message.peerNameRaw)
+                statement.bindString(15, message.messageIdRaw)
+                statement.bindString(16, message.serviceCenterRaw)
+                statement.bindString(17, message.senderNameRaw)
+                statement.bindString(18, message.receiverNameRaw)
+                if (statement.executeInsert() == -1L) ignoredSourceRowConflicts++ else inserted++
+            }
+        } finally {
+            statement.close()
         }
         SmsBatchInsertResult(inserted, duplicateInBatch, duplicateInArchive, ignoredSourceRowConflicts)
     }
