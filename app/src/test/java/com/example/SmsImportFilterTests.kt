@@ -219,4 +219,34 @@ class SmsImportFilterTests {
         assertEquals(SmsImportFilter.Decision.KEEP, result.decision)
     }
 
+
+    @Test
+    fun excludesYouMtnMissedCallNoticeWithNumericSenderAndRepeatedCallCount() {
+        val result = SmsImportFilter.classify(
+            SmsImportFilter.Message(
+                sender = "779849372",
+                receiver = "777123456",
+                body = "779849372 اتصل بك في 03/11/2026 عدد المرات 2"
+            )
+        )
+
+        assertEquals(SmsImportFilter.Decision.EXCLUDE, result.decision)
+        assertEquals(SmsImportFilter.Reason.MISSED_CALL_NOTIFICATION, result.reason)
+    }
+
+    @Test
+    fun hotPathNormalizationRemainsStableAcrossRepeatedMessages() {
+        repeat(200) {
+            val personal = SmsImportFilter.classify(
+                SmsImportFilter.Message("777123456", "711234567", "وصلت البيت، هل أنت قريب؟")
+            )
+            val otp = SmsImportFilter.classify(
+                SmsImportFilter.Message("777123456", "711234567", "Your verification code is 123456")
+            )
+            assertEquals(SmsImportFilter.Decision.KEEP, personal.decision)
+            assertEquals(SmsImportFilter.Decision.KEEP, otp.decision)
+        }
+    }
+
+
 }
