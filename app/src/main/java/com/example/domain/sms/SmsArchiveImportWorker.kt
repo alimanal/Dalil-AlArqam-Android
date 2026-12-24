@@ -52,28 +52,27 @@ class SmsArchiveImportWorker(
         batchId: String,
         journal: SmsArchiveImportTaskJournal
     ): Result {
-        val tasks = journal.getBatch(batchId)
-        if (tasks.isEmpty()) {
-            // The manifest can outlive the final task only if the process stopped after
-            // the last journal deletion but before the worker returned success.
-            journal.deleteBatch(batchId)
-            return Result.success(
-                workDataOf(KEY_IMPORTED_FILES_COUNT to 0, KEY_SKIPPED_FILES_COUNT to 0)
-            )
-        }
-        val batchCount = tasks.maxOfOrNull { it.batchCount } ?: tasks.size
-        var importedFiles = 0
-        var skippedFiles = 0
-        var duplicateFiles = 0
-        var importedRows = 0L
-        var totalRows = 0L
-        var excludedRows = 0L
-        var invalidRows = 0L
-        var reviewRows = 0L
-        var lastFileName = ""
-        val skippedIssues = ArrayList<String>()
+        var manifest = journal.getBatchManifest(batchId)
+            ?: return Result.failure(workDataOf(KEY_ERROR to "سجل دفعة استيراد SMS غير موجود."))
 
-        for (task in tasks) {
+        // Recover the crash window after the manifest commit and before task-file cleanup.
+        manifest.completedTaskIds.forEach { completedTaskId ->
+            journal.get(completedTaskId)?.let { completedTask ->
+                File(completedTask.stagedFilePath).delete()
+                journal.delete(completedTaskId)
+            }
+        }
+        manifest = journal.getBatchManifest(batchId) ?: manifest
+        val batchCount = manifest.taskIds.size
+
+        if (manifest.isComplete) return batchSuccessResult(manifest)
+
+        val pendingTaskIds = manifest.taskIds.filterNot { it in manifest.completedTaskIds }
+        for (taskId in pendingTaskIds) {
+            val task = journal.get(taskId)
+                ?: return Result.failure(
+                    workDataOf(KEY_ERROR to "تعذر استعادة ملف من دفعة SMS: $taskId")
+                )
             val position = task.batchIndex.coerceAtLeast(1)
             val fileLabel = taskDisplayLabel(task, batchCount)
             val stage = "جارٍ تجهيز $fileLabel"
@@ -81,6 +80,8 @@ class SmsArchiveImportWorker(
                 workDataOf(
                     KEY_BATCH_INDEX to position,
                     KEY_BATCH_COUNT to batchCount,
+                    KEY_TOTAL_ROWS to manifest.totalRows,
+                    KEY_IMPORTED_ROWS to manifest.importedRows,
                     KEY_STAGE to stage
                 )
             )
@@ -88,51 +89,70 @@ class SmsArchiveImportWorker(
 
             val taskOutcome = processTask(task.taskId, journal)
             val output = taskOutcome.outputData ?: return taskOutcome.result
-            lastFileName = output.getString(KEY_FILE_NAME) ?: task.fileName
-            totalRows += output.getLong(KEY_TOTAL_ROWS, 0L)
-            importedRows += output.getLong(KEY_IMPORTED_ROWS, 0L)
-            excludedRows += output.getLong(KEY_EXCLUDED_ROWS, 0L)
-            invalidRows += output.getLong(KEY_INVALID_ROWS, 0L)
-            reviewRows += output.getLong(KEY_REVIEW_ROWS, 0L)
-            when {
-                output.getBoolean(KEY_SKIP_FILE, false) -> {
-                    skippedFiles++
-                    val reason = output.getString(KEY_ERROR).orEmpty()
-                    skippedIssues += "${task.fileName}: $reason"
-                }
-                output.getBoolean(KEY_DUPLICATE_SOURCE, false) -> duplicateFiles++
-                else -> importedFiles++
-            }
+            val skipped = output.getBoolean(KEY_SKIP_FILE, false)
+            val duplicate = output.getBoolean(KEY_DUPLICATE_SOURCE, false)
+            val taskResult = SmsArchiveImportTaskResult(
+                importedFiles = if (!skipped && !duplicate) 1 else 0,
+                skippedFiles = if (skipped) 1 else 0,
+                duplicateFiles = if (duplicate) 1 else 0,
+                importedRows = output.getLong(KEY_IMPORTED_ROWS, 0L),
+                totalRows = output.getLong(KEY_TOTAL_ROWS, 0L),
+                excludedRows = output.getLong(KEY_EXCLUDED_ROWS, 0L),
+                invalidRows = output.getLong(KEY_INVALID_ROWS, 0L),
+                reviewRows = output.getLong(KEY_REVIEW_ROWS, 0L),
+                skippedIssue = output.getString(KEY_ERROR)?.takeIf { skipped },
+                lastFileName = output.getString(KEY_FILE_NAME) ?: task.fileName
+            )
+
+            // Commit the cumulative counters before deleting any per-task recovery data.
+            // A process death after this write is recovered from completedTaskIds and the
+            // manifest's saved counters, without importing or counting this source twice.
+            manifest = journal.recordTaskCompletion(batchId, taskId, taskResult)
+            File(task.stagedFilePath).delete()
+            journal.delete(taskId)
+
             setProgress(
                 workDataOf(
                     KEY_BATCH_INDEX to position,
                     KEY_BATCH_COUNT to batchCount,
-                    KEY_TOTAL_ROWS to totalRows,
-                    KEY_IMPORTED_ROWS to importedRows,
-                    KEY_STAGE to "اكتمل $fileLabel"
+                    KEY_TOTAL_ROWS to manifest.totalRows,
+                    KEY_IMPORTED_ROWS to manifest.importedRows,
+                    KEY_STAGE to "اكتمل $fileLabel • تمت معالجة ${manifest.totalRows} صفاً"
                 )
             )
         }
 
-        journal.deleteBatch(batchId)
-        val displayedIssues = skippedIssues.take(12).map { it.take(120) }.toMutableList()
-        if (skippedIssues.size > displayedIssues.size) {
-            displayedIssues += "وتوجد ${skippedIssues.size - displayedIssues.size} ملفات أخرى متخطاة."
+        manifest = journal.getBatchManifest(batchId)
+            ?: return Result.failure(workDataOf(KEY_ERROR to "تعذر استعادة ملخص دفعة SMS."))
+        if (!manifest.isComplete) {
+            return Result.failure(workDataOf(KEY_ERROR to "توقفت دفعة SMS قبل اكتمال جميع ملفاتها."))
+        }
+        return batchSuccessResult(manifest)
+    }
+
+    private fun batchSuccessResult(manifest: SmsArchiveImportBatchManifest): Result {
+        val displayedIssues = manifest.skippedIssues
+            .take(12)
+            .map { it.take(120) }
+            .toMutableList()
+        if (manifest.skippedIssues.size > displayedIssues.size) {
+            displayedIssues += "وتوجد ${manifest.skippedIssues.size - displayedIssues.size} ملفات أخرى متخطاة."
         }
         return Result.success(
             workDataOf(
-                KEY_IMPORTED_FILES_COUNT to importedFiles,
-                KEY_SKIPPED_FILES_COUNT to skippedFiles,
-                KEY_DUPLICATE_FILES_COUNT to duplicateFiles,
-                KEY_SKIPPED_FILE_ISSUES to displayedIssues.joinToString("\n"),
-                KEY_IMPORTED_ROWS to importedRows,
-                KEY_TOTAL_ROWS to totalRows,
-                KEY_EXCLUDED_ROWS to excludedRows,
-                KEY_INVALID_ROWS to invalidRows,
-                KEY_REVIEW_ROWS to reviewRows,
-                KEY_FILE_NAME to lastFileName,
-                KEY_BATCH_INDEX to batchCount,
-                KEY_BATCH_COUNT to batchCount
+                KEY_BATCH_ID to manifest.batchId,
+                KEY_IMPORTED_FILES_COUNT to manifest.importedFiles,
+                KEY_SKIPPED_FILES_COUNT to manifest.skippedFiles,
+                KEY_DUPLICATE_FILES_COUNT to manifest.duplicateFiles,
+                KEY_SKIPPED_FILE_ISSUES to displayedIssues.joinToString("\\n"),
+                KEY_IMPORTED_ROWS to manifest.importedRows,
+                KEY_TOTAL_ROWS to manifest.totalRows,
+                KEY_EXCLUDED_ROWS to manifest.excludedRows,
+                KEY_INVALID_ROWS to manifest.invalidRows,
+                KEY_REVIEW_ROWS to manifest.reviewRows,
+                KEY_FILE_NAME to manifest.lastFileName,
+                KEY_BATCH_INDEX to manifest.taskIds.size,
+                KEY_BATCH_COUNT to manifest.taskIds.size
             )
         )
     }
@@ -162,15 +182,18 @@ class SmsArchiveImportWorker(
             ?: return TaskOutcome(Result.failure(workDataOf(KEY_ERROR to "بيانات مهمة أرشيف الرسائل غير موجودة.")))
         val sourceFile = File(task.stagedFilePath)
         if (!sourceFile.isFile) {
-            journal.delete(taskId)
-            return TaskOutcome(Result.failure(workDataOf(KEY_ERROR to "ملف Excel المؤقت غير موجود.")))
+            val output = workDataOf(
+                KEY_ERROR to "ملف Excel المؤقت غير موجود.",
+                KEY_SKIP_FILE to true,
+                KEY_FILE_NAME to task.fileName,
+                KEY_IMPORTED_ROWS to 0L,
+                KEY_TOTAL_ROWS to 0L
+            )
+            if (task.batchId == null) journal.delete(taskId)
+            return TaskOutcome(Result.success(output), output)
         }
         val app = applicationContext as? DaleelApplication
-            ?: run {
-                sourceFile.delete()
-                journal.delete(taskId)
-                return TaskOutcome(Result.failure(workDataOf(KEY_ERROR to "تعذر تهيئة التطبيق.")))
-            }
+            ?: return TaskOutcome(Result.failure(workDataOf(KEY_ERROR to "تعذر تهيئة التطبيق.")))
         val dao = app.container.databaseManager.getDatabase().smsArchiveDao()
 
         var sourceFileId = task.sourceFileId
@@ -191,8 +214,6 @@ class SmsArchiveImportWorker(
             if (sourceFileId == null &&
                 withPersistenceFailure { dao.findCompletedFileByHash(task.archiveId, task.contentHash) } != null
             ) {
-                sourceFile.delete()
-                journal.delete(taskId)
                 val output = workDataOf(
                     KEY_FILE_NAME to task.fileName,
                     KEY_DUPLICATE_SOURCE to true,
@@ -370,8 +391,10 @@ class SmsArchiveImportWorker(
                 )
             }
             withPersistenceFailure { dao.touchArchive(task.archiveId, System.currentTimeMillis()) }
-            sourceFile.delete()
-            journal.delete(taskId)
+            if (task.batchId == null) {
+                sourceFile.delete()
+                journal.delete(taskId)
+            }
             val output = workDataOf(
                 KEY_IMPORTED_ROWS to savedCount,
                 KEY_TOTAL_ROWS to totalRows,
@@ -391,8 +414,10 @@ class SmsArchiveImportWorker(
                         dao.updateFileStats(failedFileId, 0, 0, 0, 0, 0, "FAILED")
                     }.fold(onSuccess = {}, onFailure = {})
                 }
-                sourceFile.delete()
-                journal.delete(taskId)
+                if (task.batchId == null) {
+                    sourceFile.delete()
+                    journal.delete(taskId)
+                }
                 val output = workDataOf(
                     KEY_ERROR to (error.message ?: "ملف Excel تالف أو محمي ولا يمكن قراءته."),
                     KEY_SKIP_FILE to true,
@@ -402,7 +427,7 @@ class SmsArchiveImportWorker(
                 )
                 return TaskOutcome(Result.success(output), output)
             }
-            if (runAttemptCount < MAX_RETRIES) {
+            if (task.attemptCount < MAX_RETRIES) {
                 sourceFileId?.let { retryFileId ->
                     runCatching {
                         dao.updateFileStats(
@@ -416,6 +441,14 @@ class SmsArchiveImportWorker(
                         )
                     }.fold(onSuccess = {}, onFailure = {})
                 }
+                // Each source owns its retry budget; the Worker's runAttemptCount is shared.
+                val latestTask = journal.get(taskId) ?: task
+                journal.save(
+                    latestTask.copy(
+                        sourceFileId = sourceFileId ?: latestTask.sourceFileId,
+                        attemptCount = latestTask.attemptCount + 1
+                    )
+                )
                 return TaskOutcome(Result.retry())
             } else {
                 sourceFileId?.let { failedFileId ->
@@ -424,9 +457,19 @@ class SmsArchiveImportWorker(
                         dao.updateFileStats(failedFileId, 0, 0, 0, 0, 0, "FAILED")
                     }.fold(onSuccess = {}, onFailure = {})
                 }
-                sourceFile.delete()
-                journal.delete(taskId)
-                return TaskOutcome(Result.failure(workDataOf(KEY_ERROR to (error.message ?: "فشل استيراد أرشيف الرسائل."))))
+                val output = workDataOf(
+                    KEY_ERROR to (error.message ?: "فشل استيراد أرشيف الرسائل بعد استنفاد محاولاته."),
+                    KEY_SKIP_FILE to true,
+                    KEY_FILE_NAME to task.fileName,
+                    KEY_IMPORTED_ROWS to 0L,
+                    KEY_TOTAL_ROWS to 0L
+                )
+                if (task.batchId == null) {
+                    sourceFile.delete()
+                    journal.delete(taskId)
+                }
+                // Exhausted tasks are checkpointed as failed/skipped; later files still run.
+                return TaskOutcome(Result.success(output), output)
             }
         }
     }
