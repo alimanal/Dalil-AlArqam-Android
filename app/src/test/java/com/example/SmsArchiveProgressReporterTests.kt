@@ -13,7 +13,7 @@ class SmsArchiveProgressReporterTests {
 
     @Test
     fun interleavedProducerSnapshotsNeverDecreaseAndRespectUiAndNotificationIntervals() {
-        val reporter = SmsArchiveMonotonicProgressReporter()
+        val reporter = SmsArchiveMonotonicProgressReporter(uiIntervalMs = 350L, notificationIntervalMs = 500L)
         val published = mutableListOf<SmsArchiveProgressSnapshot>()
         val uiTimes = mutableListOf<Long>()
         val notificationTimes = mutableListOf<Long>()
@@ -60,7 +60,7 @@ class SmsArchiveProgressReporterTests {
 
     @Test
     fun firstUpdateIsImmediateButSubsequentUiAndNotificationWritesAreRateLimited() {
-        val reporter = SmsArchiveMonotonicProgressReporter()
+        val reporter = SmsArchiveMonotonicProgressReporter(uiIntervalMs = 350L, notificationIntervalMs = 500L)
         val first = reporter.update(SmsArchiveProgressSnapshot(totalRows = 1), 1_000L)
         assertNotNull(first)
         assertTrue(first!!.publishUi)
@@ -78,4 +78,10 @@ class SmsArchiveProgressReporterTests {
         assertFalse(notificationOnly!!.publishUi)
         assertTrue(notificationOnly.publishNotification)
     }
+    @Test
+    fun productionDefaultsLimitWorkManagerProgressAndForegroundUpdates() {
+        assertEquals(750L, SmsArchiveMonotonicProgressReporter.UI_INTERVAL_MS)
+        assertEquals(5_000L, SmsArchiveMonotonicProgressReporter.NOTIFICATION_INTERVAL_MS)
+    }
+
 }
