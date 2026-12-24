@@ -119,8 +119,10 @@ class SmsArchiveImportWorker(
             journal.delete(task.taskId)
         }
 
-        // Prepare source identities in a single serial writer pass before starting producers.
-        // This also recovers the persisted source-file ID when a previous attempt was stopped.
+        // Single writer ownership: archive lookups, completed-source checks, source-file row
+        // creation/resume, file statistics, and journal source IDs are resolved serially here.
+        // The four producers receive only immutable task metadata and staged file handles; they
+        // never receive a DAO/database and can only decode/map rows into in-memory chunks.
         try {
             for (taskId in pendingTaskIds) {
                 val task = journal.incrementAttemptCount(taskId)
@@ -225,7 +227,6 @@ class SmsArchiveImportWorker(
         }
 
         val preparedById = preparedTasks.associateBy { it.task.taskId }
-        var retryRequired = false
         val progressReporter = SmsArchiveMonotonicProgressReporter(
             initial = SmsArchiveProgressSnapshot(
                 completedFiles = manifest.progressCompletedFiles,
@@ -310,50 +311,36 @@ class SmsArchiveImportWorker(
                             journal.delete(task.taskId)
                             terminalCheckpointed = true
                         } else {
-                            val permanentFailure =
-                                SmsArchiveImportFailurePolicy.isPermanentReadFailure(failure)
-                            if (!permanentFailure && task.attemptCount <= MAX_RETRIES) {
-                                // Keep both staged source and task journal; earlier chunks remain
-                                // durable and are protected by the archive duplicate index on retry.
-                                dao.updateFileStats(
-                                    fileId = preparedTask.sourceFileId,
-                                    totalRows = 0,
-                                    importedRows = dao.countMessagesForSourceFile(preparedTask.sourceFileId),
-                                    excludedRows = 0,
-                                    invalidRows = 0,
-                                    reviewRows = 0,
-                                    status = "RETRYING"
+                            // A source read/parse error belongs to this task only. Remove any
+                            // partially committed rows, rebuild this archive's duplicate index,
+                            // checkpoint the skipped file, and let the other three producers run.
+                            dao.deleteMessagesForSourceFile(preparedTask.sourceFileId)
+                            duplicateIndexes[task.archiveId]?.rebuild(
+                                dao.loadArchiveDuplicateKeys(task.archiveId)
+                            )
+                            dao.updateFileStats(
+                                preparedTask.sourceFileId,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0,
+                                "FAILED"
+                            )
+                            val issue = failure.message?.takeIf(String::isNotBlank)
+                                ?: "تعذر قراءة ملف Excel؛ تم تخطي هذا الملف دون إيقاف بقية الدفعة."
+                            manifest = journal.recordTaskCompletion(
+                                batchId = batchId,
+                                taskId = task.taskId,
+                                result = SmsArchiveImportTaskResult(
+                                    skippedFiles = 1,
+                                    skippedIssue = issue,
+                                    lastFileName = task.fileName
                                 )
-                                retryRequired = true
-                            } else {
-                                dao.deleteMessagesForSourceFile(preparedTask.sourceFileId)
-                                // Removed partial rows must also be removed from the session index.
-                                duplicateIndexes[task.archiveId]?.rebuild(
-                                    dao.loadArchiveDuplicateKeys(task.archiveId)
-                                )
-                                dao.updateFileStats(
-                                    preparedTask.sourceFileId,
-                                    0,
-                                    0,
-                                    0,
-                                    0,
-                                    0,
-                                    "FAILED"
-                                )
-                                manifest = journal.recordTaskCompletion(
-                                    batchId = batchId,
-                                    taskId = task.taskId,
-                                    result = SmsArchiveImportTaskResult(
-                                        skippedFiles = 1,
-                                        skippedIssue = failure.message
-                                            ?: "تعذر قراءة ملف Excel بعد استنفاد محاولاته.",
-                                        lastFileName = task.fileName
-                                    )
-                                )
-                                preparedTask.sourceFile.delete()
-                                journal.delete(task.taskId)
-                                terminalCheckpointed = true
-                            }
+                            )
+                            preparedTask.sourceFile.delete()
+                            journal.delete(task.taskId)
+                            terminalCheckpointed = true
                         }
                     }
 
@@ -424,7 +411,6 @@ class SmsArchiveImportWorker(
 
         manifest = journal.getBatchManifest(batchId)
             ?: return Result.failure(workDataOf(KEY_ERROR to "تعذر استعادة ملخص دفعة SMS."))
-        if (retryRequired) return Result.retry()
         if (!manifest.isComplete) {
             return Result.failure(workDataOf(KEY_ERROR to "توقفت دفعة SMS قبل اكتمال جميع ملفاتها."))
         }
