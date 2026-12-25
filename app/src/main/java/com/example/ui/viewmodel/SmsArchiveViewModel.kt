@@ -58,7 +58,6 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.ArrayDeque
 import java.io.FileOutputStream
-import java.security.DigestOutputStream
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.Calendar
@@ -1749,7 +1748,6 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                                     digest.update(buffer, 0, count)
                                     output.write(buffer, 0, count)
                                 }
-                                output.fd.sync()
                             }
                         }
                         stagedHash = digest.digest().joinToString("") { byte ->
