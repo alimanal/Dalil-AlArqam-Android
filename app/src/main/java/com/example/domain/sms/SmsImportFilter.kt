@@ -227,15 +227,21 @@ object SmsImportFilter {
         }
     }
 
+    private val MISSED_CALL_NUMBER_REGEX = Regex("""(?<!\d)\d{7,15}(?!\d)""")
+    private val YOU_MTN_NOTICE_REGEX = Regex("""^\d{7,15}\s+اتصل بك في\b""")
+    private val BODY_WHITESPACE_REGEX = Regex("""\s+""")
+    private val ARABIC_DIACRITICS_REGEX = Regex("""[\u064B-\u065F\u0670]""")
+    private val TOKEN_SEPARATOR_REGEX = Regex("""[\p{Punct}\p{Z}\s]+""")
+
     internal fun isMissedCallNotification(body: String): Boolean {
         // Normalize first: ArabicNormalizer maps ة to ه and converts both Arabic digit sets.
         val normalized = normalizeBody(ArabicNormalizer.normalize(body))
         val hasMissedCallPhrase = MISSED_CALL_PHRASES.any(normalized::contains)
         val hasFromMarker = normalized.split(' ').contains("من")
-        val hasCallerNumber = Regex("""(?<!\d)\d{7,15}(?!\d)""")
+        val hasCallerNumber = MISSED_CALL_NUMBER_REGEX
             .containsMatchIn(ArabicNormalizer.normalizeDigitsToAscii(normalized))
         // [مُضاف] YOU / MTN Yemen uses a numeric sender and "اتصل بك في" followed by a call count.
-        val youMtnNotice = Regex("""^\d{7,15}\s+اتصل بك في\b""")
+        val youMtnNotice = YOU_MTN_NOTICE_REGEX
             .containsMatchIn(normalized) &&
             (normalized.contains("عددالمرات") || normalized.contains("عدد المرات"))
 
@@ -263,7 +269,7 @@ object SmsImportFilter {
         classify(message, settings).shouldImport
 
     private fun normalizeBody(value: String): String =
-        normalizeToken(value).replace(Regex("""\s+"""), " ")
+        normalizeToken(value).replace(BODY_WHITESPACE_REGEX, " ")
 
     private fun normalizeToken(value: String): String {
         val asciiDigits = value.map { ch ->
@@ -279,8 +285,8 @@ object SmsImportFilter {
             .replace('إ', 'ا')
             .replace('آ', 'ا')
             .replace('ى', 'ي')
-            .replace(Regex("""[\u064B-\u065F\u0670]"""), "")
-            .replace(Regex("""[\p{Punct}\p{Z}\s]+"""), " ")
+            .replace(ARABIC_DIACRITICS_REGEX, "")
+            .replace(TOKEN_SEPARATOR_REGEX, " ")
             .trim()
     }
 
