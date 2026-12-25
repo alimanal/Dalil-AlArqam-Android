@@ -1719,6 +1719,21 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         return try {
             SmsArchivePrecheck.stageIfAccepted(
                 peek = {
+                    // Use the provider's seekable descriptor for a read-only ZIP/OLE peek.
+                    // If the provider exposes a pipe or a non-seekable descriptor, fall back
+                    // conservatively to staging rather than incorrectly rejecting the workbook.
+                    runCatching {
+                        app.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
+                            val descriptorFile = File("/proc/self/fd/${descriptor.fd}")
+                            if (!descriptorFile.isFile || descriptorFile.length() <= 0L) {
+                                com.example.domain.sms.SmsTemplatePeekResult.INDETERMINATE
+                            } else {
+                                SmsTemplatePeek.inspect(name, descriptorFile)
+                            }
+                        } ?: com.example.domain.sms.SmsTemplatePeekResult.INDETERMINATE
+                    }.getOrDefault(com.example.domain.sms.SmsTemplatePeekResult.INDETERMINATE)
+                },
+                stage = {
                     val stagingDirectory = File(app.filesDir, "sms-archive-staging").apply { mkdirs() }
                     val staged = File(stagingDirectory, UUID.randomUUID().toString() + "-" + safeFileName(name))
                     stagedFile = staged
@@ -1736,15 +1751,10 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         stagedHash = digest.digest().joinToString("") { byte ->
                             (byte.toInt() and 0xff).toString(16).padStart(2, '0')
                         }
-                        // The staged, hashed copy is the only input to the precheck.
-                        SmsTemplatePeek.inspect(name, staged)
                     } catch (error: Exception) {
                         staged.delete()
                         throw error
                     }
-                },
-                stage = {
-                    val staged = requireNotNull(stagedFile) { "لم يتم إنشاء نسخة المعاينة المؤقتة." }
                     val hash = requireNotNull(stagedHash) { "تعذر حساب بصمة ملف SMS." }
                     val fallbackDisplayName = SmsArchiveFilenameParser.fallbackDisplayName(name)
                     val ownerSuggestion = if (ownerFolderSegments.isNullOrEmpty()) {
@@ -2467,9 +2477,11 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 _state.update {
                     it.copy(
                         isImporting = true,
-                        importProgressDone = if (batchIndex > 0) batchIndex.toLong() else processed,
-                        importProgressTotal = if (batchCount > 0) batchCount.toLong() else it.importProgressTotal,
-                        importProgressIsFileCount = batchIndex > 0,
+                        // Producer completion order is not file order. Never expose batchIndex
+                        // as a progress numerator; keep the committed row high-water monotonic.
+                        importProgressDone = maxOf(it.importProgressDone, processed),
+                        importProgressTotal = 0L,
+                        importProgressIsFileCount = false,
                         importStage = stage ?: if (processed > 0L) "تمت معالجة $processed صفاً…" else it.importStage
                     )
                 }
