@@ -26,7 +26,7 @@ class SmsArchivePrecheckTests {
 
     @Test
     fun rejectsNonTemplateDelimitedFileBeforeStagingOrHashing() = runBlocking {
-        val contactsCsv = "Full Name,Mobile1,Mobile2,Email\\nAhmed,771234567,712345678,ahmed@example.com"
+        val contactsCsv = "Full Name,Mobile1,Mobile2,Email\nAhmed,771234567,712345678,ahmed@example.com"
         val peek = SmsTemplatePeek.inspect(
             "contacts.csv",
             ByteArrayInputStream(contactsCsv.toByteArray(Charsets.UTF_8))
@@ -51,7 +51,7 @@ class SmsArchivePrecheckTests {
 
     @Test
     fun rejectsGenericArabicFourColumnSchemaOutsideApprovedTemplates() {
-        val csv = "من,إلى,المضمون,التاريخ\\n712345678,771234567,رسالة,2026-12-01"
+        val csv = "من,إلى,المضمون,التاريخ\n712345678,771234567,رسالة,2026-12-01"
         assertEquals(
             SmsTemplatePeekResult.NO_MATCH,
             SmsTemplatePeek.inspect("generic.csv", ByteArrayInputStream(csv.toByteArray(Charsets.UTF_8)))
@@ -73,9 +73,9 @@ class SmsArchivePrecheckTests {
     @Test
     fun rejectsDelimitedHeaderOutsideFirstSixtyPhysicalLines() {
         val csv = buildString {
-            repeat(60) { append("Report preamble\\n") }
-            append("Sends,Receives,DateSend,DateReceive,Messages\\n")
-            append("771234567,712345678,2022-04-03,2022-04-03,مرحبا\\n")
+            repeat(60) { append("Report preamble\n") }
+            append("Sends,Receives,DateSend,DateReceive,Messages\n")
+            append("771234567,712345678,2022-04-03,2022-04-03,مرحبا\n")
         }
         assertEquals(
             SmsTemplatePeekResult.NO_MATCH,
@@ -98,9 +98,9 @@ class SmsArchivePrecheckTests {
             append("</sheetData></worksheet>")
         }
         val csv = buildString {
-            for (row in 1..59) append("Report preamble\\n")
-            append("Sends,Receives,DateSend,DateReceive,Messages\\n")
-            for (row in 61..65) append("771234567,712345678,2022-04-03,2022-04-03,Message $row\\n")
+            for (row in 1..59) append("Report preamble\n")
+            append("Sends,Receives,DateSend,DateReceive,Messages\n")
+            for (row in 61..65) append("771234567,712345678,2022-04-03,2022-04-03,Message $row\n")
         }
         assertEquals(
             SmsTemplatePeekResult.MATCH,
