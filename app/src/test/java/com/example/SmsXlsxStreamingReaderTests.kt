@@ -395,6 +395,91 @@ class SmsXlsxStreamingReaderTests {
         }
     }
 
+    @Test
+    fun fullImportAppliesCellLimitAfterResolvingSharedStrings() = runBlocking {
+        val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-shared-cell-limit").toFile()
+        val file = File(directory, "oversized-shared-cell.xlsx")
+        try {
+            val largeValue = "x".repeat(1_100_000)
+            ZipOutputStream(file.outputStream()).use { zip ->
+                addEntry(zip, "xl/workbook.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>""")
+                addEntry(zip, "xl/_rels/workbook.xml.rels",
+                    """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>""")
+                addEntry(zip, "xl/sharedStrings.xml",
+                    """<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>$largeValue</t></si></sst>""")
+                addEntry(zip, "xl/worksheets/sheet1.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row></sheetData></worksheet>""")
+            }
+
+            val reader = SmsStreamingReaderFactory.open(file, directory)
+            try {
+                var rejected = false
+                try {
+                    reader.forEachRow(reader.sheets().single()) { true }
+                } catch (error: IOException) {
+                    rejected = error.message.orEmpty().contains("بعد فك السلسلة المشتركة")
+                }
+                assertTrue(
+                    "A large shared-string value must not bypass the 1 MiB resolved-cell limit.",
+                    rejected
+                )
+            } finally {
+                reader.close()
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun previewAppliesAggregateRowLimitAfterResolvingSharedStrings() = runBlocking {
+        val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-preview-shared-row").toFile()
+        val file = File(directory, "oversized-shared-preview-row.xlsx")
+        try {
+            val sharedValue = "x".repeat(16_000)
+            val cellCount = 140
+            val sharedValues = buildString {
+                append("""<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">""")
+                repeat(cellCount) { append("<si><t>$sharedValue</t></si>") }
+                append("</sst>")
+            }
+            val cells = buildString {
+                repeat(cellCount) { index ->
+                    val column = ('A'.code + index).toChar()
+                    append("""<c r="$column" t="s"><v>$index</v></c>""")
+                }
+            }
+            ZipOutputStream(file.outputStream()).use { zip ->
+                addEntry(zip, "xl/workbook.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>""")
+                addEntry(zip, "xl/_rels/workbook.xml.rels",
+                    """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>""")
+                addEntry(zip, "xl/sharedStrings.xml", sharedValues)
+                addEntry(zip, "xl/worksheets/sheet1.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData><row r="1">$cells</row></sheetData></worksheet>""")
+            }
+
+            val reader = SmsStreamingReaderFactory.open(file, directory, previewMode = true)
+            try {
+                var rejected = false
+                try {
+                    reader.readSampleRows(reader.sheets().single(), 5)
+                } catch (error: IOException) {
+                    rejected = error.message.orEmpty().contains("بعد فك السلاسل المشتركة")
+                }
+                assertTrue(
+                    "Resolved shared-string cells must count toward the 2 MiB preview row limit.",
+                    rejected
+                )
+            } finally {
+                reader.close()
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     private fun addEntry(zip: ZipOutputStream, name: String, content: String) {
         zip.putNextEntry(ZipEntry(name))
         zip.write(content.toByteArray(Charsets.UTF_8))
