@@ -140,7 +140,7 @@ internal object SmsTemplatePeek {
                 }
             }
         } catch (_: Exception) {
-            SmsTemplatePeekResult.NO_MATCH
+            SmsTemplatePeekResult.INDETERMINATE
         }
     }
 
