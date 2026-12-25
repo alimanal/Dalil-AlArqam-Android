@@ -129,6 +129,42 @@ class SmsXlsxStreamingReaderTests {
         }
     }
 
+
+    @Test
+    fun previewFindsHeaderAtPhysicalRowSixtyAndStopsAfterFiveDataRows() = runBlocking {
+        val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-preview-row-60").toFile()
+        val file = File(directory, "messages.xlsx")
+        try {
+            ZipOutputStream(file.outputStream()).use { zip ->
+                addEntry(zip, "xl/workbook.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>""")
+                addEntry(zip, "xl/_rels/workbook.xml.rels",
+                    """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>""")
+                val rows = StringBuilder()
+                for (row in 1..59) {
+                    rows.append("""<row r="$row"><c r="A$row" t="inlineStr"><is><t>Report preamble $row</t></is></c></row>""")
+                }
+                rows.append("""<row r="60"><c r="A60" t="inlineStr"><is><t>Sends</t></is></c><c r="B60" t="inlineStr"><is><t>Receives</t></is></c><c r="C60" t="inlineStr"><is><t>DateSend</t></is></c><c r="D60" t="inlineStr"><is><t>DateReceive</t></is></c><c r="E60" t="inlineStr"><is><t>Messages</t></is></c></row>""")
+                for (row in 61..65) {
+                    rows.append("""<row r="$row"><c r="A$row" t="inlineStr"><is><t>771234567</t></is></c><c r="B$row" t="inlineStr"><is><t>712345678</t></is></c><c r="C$row" t="inlineStr"><is><t>2022-04-03</t></is></c><c r="D$row" t="inlineStr"><is><t>2022-04-03</t></is></c><c r="E$row" t="inlineStr"><is><t>Message $row</t></is></c></row>""")
+                }
+                addEntry(zip, "xl/worksheets/sheet1.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>$rows</sheetData></worksheet>""")
+            }
+            val reader = SmsStreamingReaderFactory.open(file, directory, previewMode = true)
+            try {
+                val sample = reader.readSampleRows(reader.sheets().single(), 10)
+                assertEquals(6, sample.size)
+                assertEquals(60L, SmsColumnDetector.detect(sample).headerRowNumber)
+                assertEquals(65L, sample.last().rowNumber)
+            } finally {
+                reader.close()
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     @Test
     fun fullImportLoadsSmallSharedStringsInMemoryWithoutTemporarySqlite() = runBlocking {
         val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-full-shared-memory").toFile()
