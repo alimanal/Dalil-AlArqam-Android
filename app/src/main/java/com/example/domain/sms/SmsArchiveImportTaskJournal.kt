@@ -69,14 +69,18 @@ data class SmsArchiveImportBatchManifest(
     val lastFileName: String = "",
     val isComplete: Boolean = false,
     val resultAcknowledged: Boolean = false,
+    val duplicateRows: Long = 0L
+)
+
+@Serializable
+private data class SmsArchiveImportBatchProgress(
+    val batchId: String,
+    val totalRows: Long = 0L,
+    val importedRows: Long = 0L,
     val duplicateRows: Long = 0L,
-    // Last progress snapshot published to WorkManager; survives a Worker retry/process death.
-    val progressTotalRows: Long = 0L,
-    val progressImportedRows: Long = 0L,
-    val progressDuplicateRows: Long = 0L,
-    val progressExcludedRows: Long = 0L,
-    val progressInvalidRows: Long = 0L,
-    val progressReviewRows: Long = 0L
+    val excludedRows: Long = 0L,
+    val invalidRows: Long = 0L,
+    val reviewRows: Long = 0L
 )
 
 @Serializable
@@ -122,6 +126,7 @@ class SmsArchiveImportTaskJournal(context: Context) {
     private val json = Json { ignoreUnknownKeys = true }
     private val manifestCache = HashMap<String, SmsArchiveImportBatchManifest>()
     private val completedIdCache = HashMap<String, MutableSet<String>>()
+    private val progressCache = HashMap<String, SmsArchiveImportBatchProgress>()
     private val safeIdRegex = Regex("[A-Za-z0-9-]{1,80}")
 
     @Synchronized
@@ -161,6 +166,8 @@ class SmsArchiveImportTaskJournal(context: Context) {
         resultDirectory.deleteRecursively()
         resultDirectory.mkdirs()
         completionLog(batchId).delete()
+        AtomicFile(progressFile(batchId)).delete()
+        progressCache.remove(batchId)
         val manifest = SmsArchiveImportBatchManifest(
             batchId = batchId,
             taskIds = tasks.sortedBy { it.batchIndex }.map { it.taskId }
@@ -275,51 +282,64 @@ class SmsArchiveImportTaskJournal(context: Context) {
     /** Last progress snapshot published by the previous/current Worker attempt. */
     @Synchronized
     fun getProgressHighWater(batchId: String): SmsArchiveProgressSnapshot {
-        val manifest = getBatchManifest(batchId) ?: return SmsArchiveProgressSnapshot()
-        return SmsArchiveProgressSnapshot(
-            totalRows = manifest.progressTotalRows,
-            importedRows = manifest.progressImportedRows,
-            duplicateRows = manifest.progressDuplicateRows,
-            excludedRows = manifest.progressExcludedRows,
-            invalidRows = manifest.progressInvalidRows,
-            reviewRows = manifest.progressReviewRows
-        )
+        if (!safeIdRegex.matches(batchId) || getBatchManifest(batchId) == null) {
+            return SmsArchiveProgressSnapshot()
+        }
+        val checkpoint = progressCache[batchId] ?: runCatching {
+            val file = progressFile(batchId)
+            if (!file.isFile) return@runCatching null
+            AtomicFile(file).openRead().use { input ->
+                json.decodeFromString<SmsArchiveImportBatchProgress>(
+                    input.readBytes().toString(Charsets.UTF_8)
+                )
+            }.takeIf { it.batchId == batchId }
+        }.getOrNull()?.also { progressCache[batchId] = it }
+        return checkpoint?.toSnapshot() ?: SmsArchiveProgressSnapshot()
     }
 
     /**
-     * Persists only monotonically increasing counters immediately before publishing the
-     * same snapshot to WorkManager. This prevents a retry from restarting at the last
-     * completed-file total and moving the user's progress backwards.
+     * Persists only monotonically increasing counters in a sidecar checkpoint, independent
+     * of the result manifest. This avoids double-counting task results during recovery.
      */
     @Synchronized
     fun updateProgressHighWater(
         batchId: String,
         candidate: SmsArchiveProgressSnapshot
     ): SmsArchiveProgressSnapshot {
-        val manifest = requireNotNull(getBatchManifest(batchId)) {
+        require(safeIdRegex.matches(batchId) && getBatchManifest(batchId) != null) {
             "سجل دفعة استيراد SMS غير موجود."
         }
-        val updated = manifest.copy(
-            progressTotalRows = maxOf(manifest.progressTotalRows, candidate.totalRows),
-            progressImportedRows = maxOf(manifest.progressImportedRows, candidate.importedRows),
-            progressDuplicateRows = maxOf(manifest.progressDuplicateRows, candidate.duplicateRows),
-            progressExcludedRows = maxOf(manifest.progressExcludedRows, candidate.excludedRows),
-            progressInvalidRows = maxOf(manifest.progressInvalidRows, candidate.invalidRows),
-            progressReviewRows = maxOf(manifest.progressReviewRows, candidate.reviewRows)
+        val current = progressCache[batchId] ?: runCatching {
+            val file = progressFile(batchId)
+            if (!file.isFile) null else AtomicFile(file).openRead().use { input ->
+                json.decodeFromString<SmsArchiveImportBatchProgress>(
+                    input.readBytes().toString(Charsets.UTF_8)
+                )
+            }.takeIf { it.batchId == batchId }
+        }.getOrNull() ?: SmsArchiveImportBatchProgress(batchId)
+        val updated = current.copy(
+            totalRows = maxOf(current.totalRows, candidate.totalRows),
+            importedRows = maxOf(current.importedRows, candidate.importedRows),
+            duplicateRows = maxOf(current.duplicateRows, candidate.duplicateRows),
+            excludedRows = maxOf(current.excludedRows, candidate.excludedRows),
+            invalidRows = maxOf(current.invalidRows, candidate.invalidRows),
+            reviewRows = maxOf(current.reviewRows, candidate.reviewRows)
         )
-        if (updated != manifest) {
-            saveManifest(updated)
-            manifestCache[batchId] = updated
+        if (updated != current) {
+            writeAtomic(progressFile(batchId), json.encodeToString(updated))
+            progressCache[batchId] = updated
         }
-        return SmsArchiveProgressSnapshot(
-            totalRows = updated.progressTotalRows,
-            importedRows = updated.progressImportedRows,
-            duplicateRows = updated.progressDuplicateRows,
-            excludedRows = updated.progressExcludedRows,
-            invalidRows = updated.progressInvalidRows,
-            reviewRows = updated.progressReviewRows
-        )
+        return updated.toSnapshot()
     }
+
+    private fun SmsArchiveImportBatchProgress.toSnapshot() = SmsArchiveProgressSnapshot(
+        totalRows = totalRows,
+        importedRows = importedRows,
+        duplicateRows = duplicateRows,
+        excludedRows = excludedRows,
+        invalidRows = invalidRows,
+        reviewRows = reviewRows
+    )
 
     @Synchronized
     fun incrementAttemptCount(taskId: String): SmsArchiveImportTask? {
@@ -462,6 +482,9 @@ class SmsArchiveImportTaskJournal(context: Context) {
     private fun completionLog(batchId: String): File =
         File(directory, batchId + ".completed_ids.log")
 
+    private fun progressFile(batchId: String): File =
+        File(directory, batchId + ".progress.json")
+
     private fun appendCompletionIds(batchId: String, taskIds: List<String>) {
         if (taskIds.isEmpty()) return
         val file = completionLog(batchId)
@@ -492,7 +515,8 @@ class SmsArchiveImportTaskJournal(context: Context) {
         directory.listFiles { file ->
             file.isFile &&
                 file.name.endsWith(".json", ignoreCase = true) &&
-                !file.name.endsWith(".batch.json", ignoreCase = true)
+                !file.name.endsWith(".batch.json", ignoreCase = true) &&
+                !file.name.endsWith(".progress.json", ignoreCase = true)
         }
             ?.mapNotNull { get(it.nameWithoutExtension) }
             .orEmpty()
@@ -511,9 +535,11 @@ class SmsArchiveImportTaskJournal(context: Context) {
         if (!safeIdRegex.matches(batchId)) return
         AtomicFile(File(directory, batchId + ".batch.json")).delete()
         completionLog(batchId).delete()
+        AtomicFile(progressFile(batchId)).delete()
         resultDirectory(batchId).deleteRecursively()
         manifestCache.remove(batchId)
         completedIdCache.remove(batchId)
+        progressCache.remove(batchId)
     }
 
     fun delete(taskId: String) {
