@@ -189,7 +189,7 @@ class SmsArchiveImportQueueJournalTests {
 
             releaseFirstWave.countDown()
             pipeline.await()
-            assertEquals(1, tasks.size, tasks.count { journal.get(it.taskId)?.attemptCount == 1 })
+            assertEquals(tasks.size, tasks.count { journal.get(it.taskId)?.attemptCount == 1 })
         } finally {
             releaseFirstWave.countDown()
             tasks.forEach { journal.delete(it.taskId) }
