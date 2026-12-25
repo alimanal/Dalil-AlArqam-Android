@@ -236,13 +236,18 @@ class SmsXlsxStreamingReader(
                             cellType = parser.getAttributeValue(null, "t").orEmpty()
                             val cellReference = parser.getAttributeValue(null, "r").orEmpty()
                             cellIndex = columnReferenceToIndex(cellReference)
+                                .takeIf { it in 0 until MAX_COLUMNS } ?: -1
                             cellText.setLength(0)
                         }
                         "v" -> if (insideCell) insideValue = true
                         "t" -> if (insideCell && cellType == "inlineStr") insideInlineText = true
                     }
                     XmlPullParser.TEXT -> if (insideValue || insideInlineText) {
-                        cellText.append(parser.text.orEmpty())
+                        val text = parser.text.orEmpty()
+                        if (cellText.length.toLong() + text.length > MAX_CELL_TEXT_CHARS) {
+                            throw IOException("تجاوزت خلية XLSX الحد الآمن لحجم النص.")
+                        }
+                        cellText.append(text)
                     }
                     XmlPullParser.END_TAG -> when (parser.name) {
                         "v" -> insideValue = false
@@ -310,7 +315,11 @@ class SmsXlsxStreamingReader(
                             "t" -> if (inString) inText = true
                         }
                         XmlPullParser.TEXT -> if (inString && inText) {
-                            value.append(parser.text.orEmpty())
+                            val text = parser.text.orEmpty()
+                            if (value.length.toLong() + text.length > MAX_SHARED_STRING_CHARS) {
+                                throw IOException("تجاوز نص مشترك في XLSX الحد الآمن.")
+                            }
+                            value.append(text)
                         }
                         XmlPullParser.END_TAG -> when (parser.name) {
                             "t" -> inText = false
@@ -442,6 +451,9 @@ class SmsXlsxStreamingReader(
 
     companion object {
         private const val MAX_HEADER_PREAMBLE_ROWS = 200
+        private const val MAX_COLUMNS = 512
+        private const val MAX_CELL_TEXT_CHARS = 1_048_576
+        private const val MAX_SHARED_STRING_CHARS = 4 * 1024 * 1024
         private const val PREVIEW_HEADER_SCAN_ROWS = 60
         private const val PREVIEW_DATA_SAMPLE_ROWS = 5
         private const val SHARED_STRINGS_MEMORY_LIMIT_BYTES = 24L * 1024L * 1024L
@@ -455,9 +467,14 @@ class SmsXlsxStreamingReader(
  * lookup without retaining a Long offset for every unique string in heap.
  */
 private class SmsSharedStringsDiskStore(cacheDirectory: File) : Closeable {
+    private val directory = cacheDirectory.apply {
+        if (!exists() && !mkdirs()) {
+            throw IOException("تعذر إنشاء مجلد التخزين المؤقت لسلاسل XLSX.")
+        }
+    }
     private val token = UUID.randomUUID().toString()
-    private val indexFile = File(cacheDirectory, "sms-shared-strings-index-$token.bin")
-    private val dataFile = File(cacheDirectory, "sms-shared-strings-data-$token.bin")
+    private val indexFile = File(directory, "sms-shared-strings-index-$token.bin")
+    private val dataFile = File(directory, "sms-shared-strings-data-$token.bin")
     private val index = RandomAccessFile(indexFile, "rw")
     private val data = RandomAccessFile(dataFile, "rw")
     private var count = 0L
@@ -466,11 +483,6 @@ private class SmsSharedStringsDiskStore(cacheDirectory: File) : Closeable {
             size > CACHE_CAPACITY
     }
 
-    init {
-        if (!cacheDirectory.exists() && !cacheDirectory.mkdirs()) {
-            throw IOException("تعذر إنشاء مجلد التخزين المؤقت لسلاسل XLSX.")
-        }
-    }
 
     @Synchronized
     fun append(value: String) {
