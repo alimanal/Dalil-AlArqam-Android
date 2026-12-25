@@ -14,7 +14,7 @@ data class SmsArchiveOwnerSuggestion(
 object SmsArchiveFilenameParser {
     /**
      * Filenames are only an early exclusion hint; workbook contents are still classified
-     * independently. Call-history exports are never SMS sources and should not be staged.
+     * independently. Contact and call-history exports are never SMS sources and should not be staged.
      */
     fun isExcludedNonSmsFileName(fileName: String): Boolean {
         val leaf = fileName.substringAfterLast('/').substringAfterLast('\\')
@@ -26,7 +26,11 @@ object SmsArchiveFilenameParser {
             token.startsWith("callrecord") ||
             token.startsWith("سجلالمكالمات") ||
             token.startsWith("سجلمكالمات") ||
-            token.startsWith("تاريخالمكالمات")
+            token.startsWith("تاريخالمكالمات") ||
+            token.startsWith("contact") ||
+            token.startsWith("phonebook") ||
+            token.startsWith("دليلالهاتف") ||
+            token.startsWith("جهاتالاتصال")
     }
 
     // Permit a phone number to start directly after an Arabic/Latin name. The
