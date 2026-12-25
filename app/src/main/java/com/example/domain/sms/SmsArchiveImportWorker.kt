@@ -122,7 +122,7 @@ class SmsArchiveImportWorker(
             setForeground(createForegroundInfo("جارٍ تجهيز سجلات دفعة SMS…"))
             val loadedTasks = ArrayList<SmsArchiveImportTask>(pendingTaskIds.size)
             for (taskId in pendingTaskIds) {
-                val task = journal.incrementAttemptCount(taskId)
+                val task = journal.get(taskId)
                     ?: return Result.failure(
                         workDataOf(KEY_ERROR to "تعذر استعادة ملف من دفعة SMS: " + taskId)
                     )
@@ -254,8 +254,14 @@ class SmsArchiveImportWorker(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            // Any partially prepared task remains in the journal and will be resumed safely.
-            return Result.retry()
+            // Any partially prepared task remains in the journal and staged files remain intact.
+            return if (runAttemptCount < MAX_BATCH_RETRIES) {
+                Result.retry()
+            } else {
+                Result.failure(workDataOf(
+                    KEY_ERROR to "تعذر تجهيز دفعة SMS بعد $MAX_BATCH_RETRIES محاولات. بقيت ملفات الاستعادة محفوظة."
+                ))
+            }
         }
 
 
@@ -264,6 +270,17 @@ class SmsArchiveImportWorker(
         if (manifest.isComplete) return batchSuccessResult(manifest)
         if (preparedTasks.isEmpty()) {
             return Result.failure(workDataOf(KEY_ERROR to "لم يتبق أي ملف صالح للمعالجة في دفعة SMS."))
+        }
+
+        // Count an attempt only after source files and archive records have passed preflight.
+        // A transient database/preflight failure must not consume every file's retry budget.
+        for (index in preparedTasks.indices) {
+            val prepared = preparedTasks[index]
+            val attemptedTask = journal.incrementAttemptCount(prepared.task.taskId)
+                ?: return Result.failure(
+                    workDataOf(KEY_ERROR to "تعذر تحديث سجل محاولة ملف SMS: " + prepared.task.fileName)
+                )
+            preparedTasks[index] = prepared.copy(task = attemptedTask)
         }
 
         val monotonicProgress = SmsArchiveMonotonicProgress(
@@ -436,9 +453,15 @@ class SmsArchiveImportWorker(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            // A failed writer transaction rolls back; unfinished task IDs/source IDs remain
-            // journaled so the next WorkManager attempt resumes without duplicate rows.
-            return Result.retry()
+            // A failed writer transaction rolls back. Earlier committed chunks remain safe:
+            // the indexed duplicate lookup recognizes them on resume. Preserve journal/files.
+            return if (runAttemptCount < MAX_BATCH_RETRIES) {
+                Result.retry()
+            } else {
+                Result.failure(workDataOf(
+                    KEY_ERROR to "تعذر إكمال دفعة SMS بعد $MAX_BATCH_RETRIES محاولات. احتُفظ بنقاط الاستعادة والبيانات المحفوظة."
+                ))
+            }
         }
 
         manifest = journal.getBatchManifest(batchId)
@@ -1033,5 +1056,6 @@ class SmsArchiveImportWorker(
         private const val PROGRESS_INTERVAL_MS = 500L
         private const val FOREGROUND_UPDATE_INTERVAL_MS = 2_500L
         private const val MAX_RETRIES = 4
+        private const val MAX_BATCH_RETRIES = 4
     }
 }
