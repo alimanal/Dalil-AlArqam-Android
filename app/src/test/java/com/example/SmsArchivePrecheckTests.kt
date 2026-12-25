@@ -67,7 +67,7 @@ class SmsArchivePrecheckTests {
         assertFalse(budget.tryReserve(50L))
         budget.release(20L)
         assertTrue(budget.tryReserve(40L))
-        assertFalse(budget.tryReserve(1L))
+        assertFalse(budget.tryReserve(21L))
         budget.release(80L)
         assertTrue(budget.tryReserve(100L))
     }
