@@ -230,6 +230,7 @@ internal object SmsTemplatePeek {
             parser.setInput(source, "UTF-8")
             var event = parser.eventType
             var index = 0L
+            var estimatedMemoryBytes = 0L
             var insideString = false
             var insideText = false
             val value = StringBuilder()
@@ -244,15 +245,19 @@ internal object SmsTemplatePeek {
                     }
                     XmlPullParser.TEXT -> if (insideString && insideText) {
                         val text = parser.text.orEmpty()
-                        if (value.length.toLong() + text.length > MAX_SHARED_STRING_CHARS) {
-                            throw IOException("تجاوز نص مشترك في معاينة XLSX الحد الآمن.")
+                        if (value.length < MAX_PEEK_SHARED_STRING_CHARS) {
+                            value.append(text, 0, minOf(text.length, MAX_PEEK_SHARED_STRING_CHARS - value.length))
                         }
-                        value.append(text)
                     }
                     XmlPullParser.END_TAG -> when (parser.name) {
                         "t" -> insideText = false
                         "si" -> if (insideString) {
-                            result[index++] = value.toString()
+                            val sharedString = value.toString()
+                            estimatedMemoryBytes += sharedString.length.toLong() * 2L + 40L
+                            if (estimatedMemoryBytes > MAX_PEEK_SHARED_STRINGS_BYTES) {
+                                throw IOException("تجاوزت سلاسل المعاينة حد الذاكرة المؤقتة.")
+                            }
+                            result[index++] = sharedString
                             insideString = false
                         }
                     }
