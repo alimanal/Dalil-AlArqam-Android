@@ -10,12 +10,56 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.io.IOException
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class SmsXlsxStreamingReaderTests {
+    @Test
+    fun rejectsRowsWhoseCombinedCellTextExceedsTheBoundEvenWhenEachCellIsValid() = runBlocking {
+        val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-row-budget").toFile()
+        val file = File(directory, "oversized-row.xlsx")
+        try {
+            val cellText = "x".repeat(900_000)
+            val row = buildString {
+                repeat(10) { column ->
+                    val letter = ('A'.code + column).toChar()
+                    append("""<c r="$letter" t="inlineStr"><is><t>""")
+                    append(cellText)
+                    append("</t></is></c>")
+                }
+            }
+            ZipOutputStream(file.outputStream()).use { zip ->
+                addEntry(zip, "xl/workbook.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>""")
+                addEntry(zip, "xl/_rels/workbook.xml.rels",
+                    """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>""")
+                addEntry(zip, "xl/worksheets/sheet1.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData><row r="1">$row</row></sheetData></worksheet>""")
+            }
+
+            val reader = SmsStreamingReaderFactory.open(file, directory)
+            try {
+                var rejected = false
+                try {
+                    reader.forEachRow(reader.sheets().single()) { true }
+                } catch (error: IOException) {
+                    rejected = error.message.orEmpty().contains("إجمالي نص صف")
+                }
+                assertTrue(
+                    "Ten individually valid cells must not bypass the aggregate 8 MiB row limit.",
+                    rejected
+                )
+            } finally {
+                reader.close()
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     @Test
     fun scansTheFirstTwoHundredRowsForHeadersAfterMultiCellPreamble() = runBlocking {
         val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-header-scan").toFile()
