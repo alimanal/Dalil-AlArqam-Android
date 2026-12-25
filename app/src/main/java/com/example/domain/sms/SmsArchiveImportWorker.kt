@@ -22,6 +22,7 @@ import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 /** Staged file metadata prepared before the bounded producer/consumer pipeline starts. */
 private data class PreparedBatchTask(
@@ -284,17 +285,6 @@ class SmsArchiveImportWorker(
             )
         }
 
-        // Count an attempt only after source files and archive records have passed preflight.
-        // A transient database/preflight failure must not consume every file's retry budget.
-        for (index in preparedTasks.indices) {
-            val prepared = preparedTasks[index]
-            val attemptedTask = journal.incrementAttemptCount(prepared.task.taskId)
-                ?: return Result.failure(
-                    workDataOf(KEY_ERROR to "تعذر تحديث سجل محاولة ملف SMS: " + prepared.task.fileName)
-                )
-            preparedTasks[index] = prepared.copy(task = attemptedTask)
-        }
-
         val monotonicProgress = SmsArchiveMonotonicProgress(
             SmsArchiveProgressSnapshot(
                 totalRows = maxOf(manifest.totalRows, persistedProgress.totalRows),
@@ -306,6 +296,9 @@ class SmsArchiveImportWorker(
             )
         )
         val preparedById = preparedTasks.associateBy { it.task.taskId }
+        // Increment only when a bounded producer actually starts this source file.
+        // Files still waiting in the producer queue must not burn retry attempts.
+        val startedAttemptCounts = ConcurrentHashMap<String, Int>()
         var retryRequired = false
         var lastForegroundAtMs = SystemClock.elapsedRealtime()
         var lastUiProgressAtMs = lastForegroundAtMs
@@ -314,7 +307,12 @@ class SmsArchiveImportWorker(
             SmsArchiveParallelBatchPipeline.run(
                 items = preparedTasks,
                 producer = { preparedTask, emit ->
-                    produceBatchTask(preparedTask, emit)
+                    val attemptedTask = journal.incrementAttemptCount(preparedTask.task.taskId)
+                        ?: throw IllegalStateException(
+                            "تعذر تحديث سجل محاولة ملف SMS: ${preparedTask.task.fileName}"
+                        )
+                    startedAttemptCounts[preparedTask.task.taskId] = attemptedTask.attemptCount
+                    produceBatchTask(preparedTask.copy(task = attemptedTask), emit)
                 },
                 consume = { chunk ->
                     val preparedTask = preparedById[chunk.taskId]
@@ -375,7 +373,8 @@ class SmsArchiveImportWorker(
                         } else {
                             val permanentFailure =
                                 SmsArchiveImportFailurePolicy.isPermanentReadFailure(failure)
-                            if (!permanentFailure && task.attemptCount <= MAX_RETRIES) {
+                            val attemptCount = startedAttemptCounts[task.taskId] ?: task.attemptCount
+                            if (!permanentFailure && attemptCount <= MAX_RETRIES) {
                                 // Keep both staged source and task journal; earlier committed
                                 // chunks remain durable and are recognized by indexed SQL lookups.
                                 dao.updateFileStats(
