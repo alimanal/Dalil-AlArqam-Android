@@ -51,7 +51,7 @@ class SmsXlsxStreamingReaderTests {
     }
 
     @Test
-    fun previewModeResolvesOnlyReferencedSharedStringsWithoutCreatingSqliteSpool() = runBlocking {
+    fun previewModeCapsSharedStringsAtOneThousandAndAvoidsSqliteSpool() = runBlocking {
         val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-preview-shared").toFile()
         val file = File(directory, "Messages.xlsx")
         try {
@@ -75,16 +75,16 @@ class SmsXlsxStreamingReaderTests {
                     directory.listFiles()?.none { it.name.startsWith("sms-shared-strings-") } == true
                 )
                 val sample = reader.readSampleRows(reader.sheets().single(), 10)
-                assertEquals("Preview must retain one header and ten data rows.", 11, sample.size)
+                assertEquals("Preview must retain one header and five valid data rows.", 6, sample.size)
                 assertEquals(1L, sample.first().rowNumber)
-                assertEquals(11L, sample.last().rowNumber)
+                assertEquals(6L, sample.last().rowNumber)
                 assertEquals(listOf("Sender", "Receiver", "Message Body", "Date"), sample[0].cells)
                 assertEquals(listOf("712345678", "771234567", "Hello from SMS", "2022-01-01"), sample[1].cells)
                 val resolvedStrings = reader.javaClass.getDeclaredField("previewSharedStrings")
                     .apply { isAccessible = true }
                     .get(reader) as Map<*, *>
-                assertEquals(setOf(0L, 1L, 2L, 3L, 4L, 5L, 6L, 7L), resolvedStrings.keys)
-                assertTrue("A shared string unused by the preview sample must not be loaded.", 8L !in resolvedStrings)
+                assertEquals((0L..8L).toSet(), resolvedStrings.keys)
+                assertEquals("The preview may retain only its bounded first 1,000 strings.", 9, resolvedStrings.size)
                 assertTrue(
                     "Preview must retain requested strings in memory rather than spooling to disk.",
                     directory.listFiles()?.none { it.name.startsWith("sms-shared-strings-") } == true
@@ -98,7 +98,7 @@ class SmsXlsxStreamingReaderTests {
     }
 
     @Test
-    fun previewStopsAtFifteenHeaderRowsAndKeepsTenDataRows() = runBlocking {
+    fun previewStopsAtHeaderAndFiveDataRowsAfterSearchingSixtyPhysicalRows() = runBlocking {
         val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-preview-15-rows").toFile()
         val file = File(directory, "messages.xlsx")
         try {
@@ -118,9 +118,9 @@ class SmsXlsxStreamingReaderTests {
             val reader = SmsStreamingReaderFactory.open(file, directory, previewMode = true)
             try {
                 val sample = reader.readSampleRows(reader.sheets().single(), 10)
-                assertEquals(13, sample.size)
+                assertEquals(8, sample.size)
                 assertEquals(3L, SmsColumnDetector.detect(sample).headerRowNumber)
-                assertEquals(13L, sample.last().rowNumber)
+                assertEquals(8L, sample.last().rowNumber)
             } finally {
                 reader.close()
             }
