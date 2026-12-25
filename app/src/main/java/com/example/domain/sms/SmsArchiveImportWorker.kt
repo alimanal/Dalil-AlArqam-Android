@@ -428,7 +428,7 @@ class SmsArchiveImportWorker(
                     )
                     setProgress(
                         workDataOf(
-                            KEY_BATCH_INDEX to preparedTask.task.batchIndex.coerceAtLeast(1),
+                            KEY_BATCH_INDEX to journal.completedTaskCount(batchId),
                             KEY_BATCH_COUNT to batchCount,
                             KEY_TOTAL_ROWS to progress.totalRows,
                             KEY_IMPORTED_ROWS to progress.importedRows,
