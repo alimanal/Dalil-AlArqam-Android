@@ -354,11 +354,12 @@ internal object SmsTemplatePeek {
 
     private fun isStrictSmsTemplate(fileName: String, rows: List<SmsRawSpreadsheetRow>): Boolean {
         if (rows.isEmpty()) return false
-        return SheetContentClassifier.classifySmsSheet(
+        val contentType = SheetContentClassifier.classifySmsSheet(
             rows = rows.map { it.cells },
             fileName = fileName,
             sheetName = rows.first().sheetName
-        ).type == SheetContentType.SMS
+        ).type
+        return contentType == SheetContentType.SMS && SmsColumnDetector.detect(rows).mapping != null
     }
 
     private fun resolveCell(type: String, raw: String, sharedStrings: Map<Long, String>): String {
