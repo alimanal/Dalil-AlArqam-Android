@@ -65,10 +65,31 @@ import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicLong
 
 enum class SmsColumnRole { SENDER, RECEIVER, SENDER_NAME, RECEIVER_NAME, PEER_PHONE, DIRECTION, PEER_NAME, BODY, DATE, TIME }
 
 private class SmsArchiveAcceptedFileLimitException : Exception()
+private class SmsArchiveStagingBudgetExceededException : Exception(
+    "تجاوزت الدفعة مساحة التخزين المؤقت المسموح بها أو مساحة التخزين المتاحة."
+)
+
+internal class SmsArchiveStagingByteBudget(private val limitBytes: Long) {
+    private val reservedBytes = AtomicLong(0L)
+
+    fun tryReserve(bytes: Long): Boolean {
+        if (bytes <= 0L) return true
+        while (true) {
+            val current = reservedBytes.get()
+            if (bytes > limitBytes - current) return false
+            if (reservedBytes.compareAndSet(current, current + bytes)) return true
+        }
+    }
+
+    fun release(bytes: Long) {
+        if (bytes > 0L) reservedBytes.addAndGet(-bytes)
+    }
+}
 
 data class SmsSheetMappingDraft(
     val sheetName: String,
@@ -152,6 +173,9 @@ data class SmsSheetMappingDraft(
 private const val MAX_SMS_FOLDER_SCAN_DIRECTORIES = 2_000
 private const val MAX_SMS_FOLDER_SCAN_FILES = 2_000
 private const val MAX_SMS_IMPORT_ACCEPTED_FILES = 500
+private const val MAX_SMS_STAGED_FILE_BYTES = 4L * 1024L * 1024L * 1024L
+private const val MAX_SMS_STAGED_BATCH_BYTES = 4L * 1024L * 1024L * 1024L
+private const val MIN_SMS_STAGING_FREE_RESERVE_BYTES = 256L * 1024L * 1024L
 
 private data class SmsFolderScanResult(
     val files: List<SmsFolderImportFile>,
@@ -1565,7 +1589,13 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 val skippedIssues = preSkippedFileIssues.toMutableList()
                 var skippedFileCount = 0
                 var acceptedLimitSkippedCount = 0
+                var stagingBudgetSkippedCount = 0
                 val acceptedPreviewCount = AtomicInteger(0)
+                val availableStagingBytes = (app.filesDir.usableSpace - MIN_SMS_STAGING_FREE_RESERVE_BYTES)
+                    .coerceAtLeast(0L)
+                val stagingByteBudget = SmsArchiveStagingByteBudget(
+                    minOf(MAX_SMS_STAGED_BATCH_BYTES, availableStagingBytes)
+                )
                 data class InspectionOutcome(
                     val displayName: String,
                     val attempt: Result<SmsArchiveImportPreview?>
@@ -1604,7 +1634,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             batchFolderNumbersByUri[key]?.first,
                             batchFolderNumbersByUri[key]?.second,
                             displayName,
-                            acceptedPreviewCount
+                            acceptedPreviewCount,
+                            stagingByteBudget
                         )
                     }
 
@@ -1644,10 +1675,10 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     when {
                         failure != null -> {
                             skippedFileCount++
-                            if (failure is SmsArchiveAcceptedFileLimitException) {
-                                acceptedLimitSkippedCount++
-                            } else {
-                                skippedIssues += "${outcome.displayName}: تعذر فتح الملف أو تحليله — ${failure.message ?: failure.javaClass.simpleName}"
+                            when (failure) {
+                                is SmsArchiveAcceptedFileLimitException -> acceptedLimitSkippedCount++
+                                is SmsArchiveStagingBudgetExceededException -> stagingBudgetSkippedCount++
+                                else -> skippedIssues += "${outcome.displayName}: تعذر فتح الملف أو تحليله — ${failure.message ?: failure.javaClass.simpleName}"
                             }
                         }
                         outcome.attempt.getOrNull() != null ->
@@ -1660,6 +1691,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 if (acceptedLimitSkippedCount > 0) {
                     skippedIssues += "تم بلوغ حد 500 ملف SMS صالح؛ تم تخطي ${acceptedLimitSkippedCount} ملفات إضافية دون نسخها إلى التخزين المؤقت."
+                }
+                if (stagingBudgetSkippedCount > 0) {
+                    skippedIssues += "تم تخطي ${stagingBudgetSkippedCount} ملفات لأن مساحة التخزين المتاحة لم تسمح بنسخها بأمان."
                 }
                 _state.update {
                     it.copy(
@@ -1715,7 +1749,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         batchFolderNumber: Int? = null,
         batchFolderCount: Int? = null,
         displayNameOverride: String? = null,
-        acceptedPreviewCount: AtomicInteger? = null
+        acceptedPreviewCount: AtomicInteger? = null,
+        stagingByteBudget: SmsArchiveStagingByteBudget? = null
     ): SmsArchiveImportPreview? {
         val name = displayNameOverride ?: queryDisplayName(uri) ?: "sms-export"
         if ((acceptedPreviewCount?.get() ?: 0) >= MAX_SMS_IMPORT_ACCEPTED_FILES) {
@@ -1732,6 +1767,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         var stagedFile: File? = null
         var stagedHash: String? = null
         var retainedForWorker = false
+        var reservedStagingBytes = 0L
         return try {
             SmsArchivePrecheck.stageIfAccepted(
                 peek = {
@@ -1753,15 +1789,21 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                                 var totalBytes = 0L
                                 val maxBytes = if (name.endsWith(".xls", ignoreCase = true)) {
                                     15L * 1024L * 1024L
-                                } else Long.MAX_VALUE
+                                } else MAX_SMS_STAGED_FILE_BYTES
                                 while (true) {
                                     val count = source.read(buffer)
                                     if (count < 0) break
                                     if (count == 0) continue
                                     totalBytes += count
                                     if (totalBytes > maxBytes) {
-                                        throw IllegalArgumentException("ملف XLS يتجاوز حد المعاينة الآمن البالغ 15 MiB.")
+                                        throw SmsArchiveStagingBudgetExceededException()
                                     }
+                                    if (stagingByteBudget != null &&
+                                        !stagingByteBudget.tryReserve(count.toLong())
+                                    ) {
+                                        throw SmsArchiveStagingBudgetExceededException()
+                                    }
+                                    reservedStagingBytes += count
                                     digest.update(buffer, 0, count)
                                     output.write(buffer, 0, count)
                                 }
@@ -1771,7 +1813,6 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             (byte.toInt() and 0xff).toString(16).padStart(2, '0')
                         }
                     } catch (error: Exception) {
-                        staged.delete()
                         throw error
                     }
                     val hash = requireNotNull(stagedHash) { "تعذر حساب بصمة ملف SMS." }
@@ -1868,7 +1909,10 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 }
             )
         } finally {
-            if (!retainedForWorker) stagedFile?.delete()
+            if (!retainedForWorker) {
+                val deleted = stagedFile?.delete() ?: true
+                if (deleted) stagingByteBudget?.release(reservedStagingBytes)
+            }
         }
     }
 
