@@ -59,14 +59,14 @@ class SmsArchivePrecheckTests {
     }
 
     @Test
-    fun rejectsHeaderOutsideFirstFifteenWorksheetRows() {
+    fun rejectsHeaderOutsideFirstSixtyWorksheetRows() {
         val rows = buildString {
             append("""<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>""")
-            for (row in 1..15) {
+            for (row in 1..60) {
                 append("""<row r="$row"><c r="A$row" t="inlineStr"><is><t>Report preamble</t></is></c></row>""")
             }
-            append("""<row r="16"><c r="A16" t="inlineStr"><is><t>Sends</t></is></c><c r="B16" t="inlineStr"><is><t>Receives</t></is></c><c r="C16" t="inlineStr"><is><t>DateSend</t></is></c><c r="D16" t="inlineStr"><is><t>DateReceive</t></is></c><c r="E16" t="inlineStr"><is><t>Messages</t></is></c></row>""")
-            append("""<row r="17"><c r="A17" t="inlineStr"><is><t>771234567</t></is></c><c r="B17" t="inlineStr"><is><t>712345678</t></is></c><c r="C17" t="inlineStr"><is><t>2022-04-03</t></is></c><c r="D17" t="inlineStr"><is><t>2022-04-03</t></is></c><c r="E17" t="inlineStr"><is><t>مرحبا</t></is></c></row>""")
+            append("""<row r="61"><c r="A61" t="inlineStr"><is><t>Sends</t></is></c><c r="B61" t="inlineStr"><is><t>Receives</t></is></c><c r="C61" t="inlineStr"><is><t>DateSend</t></is></c><c r="D61" t="inlineStr"><is><t>DateReceive</t></is></c><c r="E61" t="inlineStr"><is><t>Messages</t></is></c></row>""")
+            append("""<row r="62"><c r="A62" t="inlineStr"><is><t>771234567</t></is></c><c r="B62" t="inlineStr"><is><t>712345678</t></is></c><c r="C62" t="inlineStr"><is><t>2022-04-03</t></is></c><c r="D62" t="inlineStr"><is><t>2022-04-03</t></is></c><c r="E62" t="inlineStr"><is><t>مرحبا</t></is></c></row>""")
             append("</sheetData></worksheet>")
         }
         val result = SmsTemplatePeek.inspect(
@@ -74,6 +74,26 @@ class SmsArchivePrecheckTests {
             ByteArrayInputStream(workbookWithWorksheet(rows))
         )
         assertEquals(SmsTemplatePeekResult.NO_MATCH, result)
+    }
+
+
+    @Test
+    fun acceptsHeaderOnPhysicalRowSixtyAndReadsFiveFollowingDataRows() {
+        val rows = buildString {
+            append("""<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>""")
+            for (row in 1..59) {
+                append("""<row r="$row"><c r="A$row" t="inlineStr"><is><t>Report preamble</t></is></c></row>""")
+            }
+            append("""<row r="60"><c r="A60" t="inlineStr"><is><t>Sends</t></is></c><c r="B60" t="inlineStr"><is><t>Receives</t></is></c><c r="C60" t="inlineStr"><is><t>DateSend</t></is></c><c r="D60" t="inlineStr"><is><t>DateReceive</t></is></c><c r="E60" t="inlineStr"><is><t>Messages</t></is></c></row>""")
+            for (row in 61..65) {
+                append("""<row r="$row"><c r="A$row" t="inlineStr"><is><t>771234567</t></is></c><c r="B$row" t="inlineStr"><is><t>712345678</t></is></c><c r="C$row" t="inlineStr"><is><t>2022-04-03</t></is></c><c r="D$row" t="inlineStr"><is><t>2022-04-03</t></is></c><c r="E$row" t="inlineStr"><is><t>Message $row</t></is></c></row>""")
+            }
+            append("</sheetData></worksheet>")
+        }
+        assertEquals(
+            SmsTemplatePeekResult.MATCH,
+            SmsTemplatePeek.inspect("row-60.xlsx", ByteArrayInputStream(workbookWithWorksheet(rows)))
+        )
     }
 
     @Test
