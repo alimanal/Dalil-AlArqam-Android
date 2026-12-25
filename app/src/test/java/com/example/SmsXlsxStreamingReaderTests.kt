@@ -201,6 +201,61 @@ class SmsXlsxStreamingReaderTests {
         }
     }
 
+    @Test
+    fun fullImportSpillsLargeSharedStringsToIndexedBinaryFilesAndCleansThemUp() = runBlocking {
+        val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-shared-spill").toFile()
+        val file = File(directory, "large-shared-strings.xlsx")
+        try {
+            ZipOutputStream(file.outputStream()).use { zip ->
+                addEntry(zip, "xl/workbook.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>""")
+                addEntry(zip, "xl/_rels/workbook.xml.rels",
+                    """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>""")
+                zip.putNextEntry(ZipEntry("xl/sharedStrings.xml"))
+                zip.write("""<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">""".toByteArray(Charsets.UTF_8))
+                val filler = "unused shared string " + "x".repeat(100)
+                repeat(200_000) {
+                    zip.write("<si><t>$filler</t></si>".toByteArray(Charsets.UTF_8))
+                }
+                listOf("Sends", "Receives", "DateSend", "DateReceive", "Messages",
+                    "771234567", "712345678", "2022-04-03", "2022-04-03", "مرحبا").forEach { value ->
+                    zip.write("<si><t>$value</t></si>".toByteArray(Charsets.UTF_8))
+                }
+                zip.write("</sst>".toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+                addEntry(zip, "xl/worksheets/sheet1.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+                    <row r="1"><c r="A1" t="s"><v>200000</v></c><c r="B1" t="s"><v>200001</v></c><c r="C1" t="s"><v>200002</v></c><c r="D1" t="s"><v>200003</v></c><c r="E1" t="s"><v>200004</v></c></row>
+                    <row r="2"><c r="A2" t="s"><v>200005</v></c><c r="B2" t="s"><v>200006</v></c><c r="C2" t="s"><v>200007</v></c><c r="D2" t="s"><v>200008</v></c><c r="E2" t="s"><v>200009</v></c></row>
+                    </sheetData></worksheet>""".trimIndent())
+            }
+
+            val reader = SmsStreamingReaderFactory.open(file, directory)
+            val spillFiles = directory.listFiles()?.filter { it.name.startsWith("sms-shared-strings-") }.orEmpty()
+            try {
+                assertEquals(listOf("Sends", "Receives", "DateSend", "DateReceive", "Messages"),
+                    reader.readSampleRows(reader.sheets().single(), 10).first().cells)
+                val inMemory = reader.javaClass.getDeclaredField("inMemorySharedStrings")
+                    .apply { isAccessible = true }.get(reader)
+                val diskStore = reader.javaClass.getDeclaredField("spilledSharedStrings")
+                    .apply { isAccessible = true }.get(reader)
+                assertEquals(null, inMemory)
+                org.junit.Assert.assertNotNull("Large shared strings must spill instead of growing heap.", diskStore)
+                assertEquals("Both indexed data and offset files should be present.", 2, spillFiles.size)
+                assertTrue("Shared strings must not create per-file SQLite databases.",
+                    spillFiles.none { it.extension == "db" })
+                assertEquals(listOf("771234567", "712345678", "2022-04-03", "2022-04-03", "مرحبا"),
+                    reader.readSampleRows(reader.sheets().single(), 10)[1].cells)
+            } finally {
+                reader.close()
+            }
+            assertTrue("Temporary shared-string files must be deleted when the reader closes.",
+                directory.listFiles()?.none { it.name.startsWith("sms-shared-strings-") } == true)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     private fun addEntry(zip: ZipOutputStream, name: String, content: String) {
         zip.putNextEntry(ZipEntry(name))
         zip.write(content.toByteArray(Charsets.UTF_8))
