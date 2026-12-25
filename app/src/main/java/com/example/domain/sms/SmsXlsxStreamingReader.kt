@@ -83,31 +83,28 @@ class SmsXlsxStreamingReader(
         if (previewMode) {
             previewSharedStringIndexes.clear()
             val rawSample = ArrayList<SmsRawSpreadsheetRow>(PREVIEW_HEADER_SCAN_ROWS + dataSampleLimit)
-            var detectedHeaderRow: Long? = null
-            var rowsAfterHeader = 0
+            val maximumPreviewRow = PREVIEW_HEADER_SCAN_ROWS + dataSampleLimit
             forEachRow(sheet) { row ->
-                if (detectedHeaderRow == null && row.rowNumber > PREVIEW_HEADER_SCAN_ROWS) {
-                    return@forEachRow false
-                }
+                if (row.rowNumber > maximumPreviewRow) return@forEachRow false
                 rawSample += row
-                if (detectedHeaderRow == null && SmsColumnDetector.isSmsHeaderRow(row.cells)) {
-                    detectedHeaderRow = row.rowNumber
+                val detection = SmsColumnDetector.detect(rawSample)
+                val headerRow = detection.headerRowNumber
+                if (detection.mapping != null && headerRow != null) {
+                    val dataRowsAfterHeader = rawSample.count { it.rowNumber > headerRow }
+                    if (dataRowsAfterHeader >= dataSampleLimit) return@forEachRow false
                 }
-                val headerRow = detectedHeaderRow
-                if (headerRow != null) {
-                    if (row.rowNumber > headerRow) rowsAfterHeader++
-                    rowsAfterHeader < dataSampleLimit
-                } else {
-                    row.rowNumber < PREVIEW_HEADER_SCAN_ROWS
-                }
+                true
             }
             val resolved = resolvePreviewSharedStrings(rawSample)
-            val resolvedHeaderIndex = resolved.indexOfFirst { SmsColumnDetector.isSmsHeaderRow(it.cells) }
+            val detection = SmsColumnDetector.detect(resolved)
+            val headerRow = detection.headerRowNumber
+            val resolvedHeaderIndex = if (headerRow == null) -1 else
+                resolved.indexOfFirst { it.rowNumber == headerRow }
             return if (resolvedHeaderIndex < 0) {
                 resolved
             } else {
-                // Keep only the detected header and its bounded data sample. The
-                // original worksheet row numbers remain intact for diagnostics.
+                // Keep the first complete approved header and its bounded data sample.
+                // Physical row numbers are retained for the worker's header skip logic.
                 resolved.drop(resolvedHeaderIndex)
                     .take((1 + dataSampleLimit).coerceAtMost(resolved.size - resolvedHeaderIndex))
             }
