@@ -453,6 +453,44 @@ class SmsImportPipelineTests {
 
 
     @Test
+    fun rejectsGenericArabicFourColumnLayoutOutsideTheSevenApprovedTemplates() {
+        val rows = listOf(
+            SmsRawSpreadsheetRow(
+                "أي ورقة",
+                1,
+                listOf("من", "إلى", "المضمون", "التاريخ")
+            ),
+            SmsRawSpreadsheetRow(
+                "أي ورقة",
+                2,
+                listOf("712345678", "771234567", "رسالة عادية", "2026-12-01")
+            )
+        )
+
+        val detection = SmsColumnDetector.detect(rows)
+        assertFalse(detection.hasHeaderRow && detection.mapping != null)
+        assertNull(detection.mapping)
+    }
+
+    @Test
+    fun rejectsArabicEndpointsWithTimestampButWithoutApprovedCellebriteMarkers() {
+        val rows = listOf(
+            SmsRawSpreadsheetRow(
+                "Messages",
+                1,
+                listOf("من", "إلى", "المضمون", "التاريخ", "الوقت")
+            ),
+            SmsRawSpreadsheetRow(
+                "Messages",
+                2,
+                listOf("712345678", "771234567", "رسالة", "2026-12-01", "10:00")
+            )
+        )
+
+        assertNull(SmsColumnDetector.detect(rows).mapping)
+    }
+
+    @Test
     fun detectsLaboratoryRoleColumnFromFirstTwentyRowsAndUsesSentTimeWithoutOwner() {
         fun row(number: Long, cells: List<String>) = SmsRawSpreadsheetRow("Lab Messages", number, cells)
         val rows = listOf(
