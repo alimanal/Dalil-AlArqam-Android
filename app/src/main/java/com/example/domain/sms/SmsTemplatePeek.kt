@@ -27,6 +27,8 @@ internal object SmsTemplatePeek {
     private const val VALID_DATA_ROWS_AFTER_HEADER = 5
     private const val MAX_DELIMITED_PEEK_BYTES = 128 * 1024
     private const val MAX_SHARED_STRINGS = 1_000
+    private const val MAX_PEEK_SHARED_STRINGS_BYTES = 8L * 1024L * 1024L
+    private const val MAX_PEEK_SHARED_STRING_CHARS = 16 * 1024
     private const val MAX_COLUMNS = 256
     private const val MAX_CELL_TEXT_CHARS = 1_048_576
     private const val MAX_SHARED_STRING_CHARS = 4 * 1024 * 1024
