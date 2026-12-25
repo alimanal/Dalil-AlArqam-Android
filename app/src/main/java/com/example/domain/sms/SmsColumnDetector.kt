@@ -111,8 +111,12 @@ object SmsColumnDetector {
         // Report titles and labels such as "رسائل فورية (16)", "دردشة (98)" and
         // "Brief Message Export" are treated as preamble, not as column headers.
         val boundedRows = ordered.take(200)
-        val headerRow = boundedRows.firstOrNull { isSmsHeaderRow(it.cells) }
-        detectDeterministicTemplate(ordered, headerRow)?.let { return it }
+        // A title or near-match row can look semantic without being one of the seven schemas.
+        // Keep searching within the bounded header window until a complete approved mapping fits.
+        for (candidateHeader in boundedRows) {
+            if (!isSmsHeaderRow(candidateHeader.cells)) continue
+            detectDeterministicTemplate(ordered, candidateHeader)?.let { return it }
+        }
         // Unknown schemas never enter the heuristic mapper.
         return SmsColumnDetection(
             headers = emptyList(), hasHeaderRow = false, mapping = null,
