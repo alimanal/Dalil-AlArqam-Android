@@ -2,6 +2,7 @@ package com.example.domain.sms
 
 import android.util.Xml
 import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserException
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
@@ -12,6 +13,21 @@ import java.util.LinkedHashMap
 import java.util.UUID
 import java.util.TreeMap
 import java.util.zip.ZipFile
+
+/**
+ * Spreadsheet XML is untrusted. AOSP Xml.newPullParser() enables document declarations,
+ * while some test parsers do not implement this feature and default to disabled. Explicitly
+ * disable DTD processing where supported; tolerate only an unsupported feature that reports
+ * itself as disabled.
+ */
+internal fun XmlPullParser.configureSmsSpreadsheetParser() {
+    setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+    try {
+        setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
+    } catch (error: XmlPullParserException) {
+        if (getFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL)) throw error
+    }
+}
 
 data class SmsWorkbookSheet(
     val name: String,
@@ -58,7 +74,7 @@ class SmsXlsxStreamingReader(
         val entry = zip.getEntry("xl/workbook.xml") ?: return result
         zip.getInputStream(entry).use { input ->
             val parser = Xml.newPullParser()
-            parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+            parser.configureSmsSpreadsheetParser()
             parser.setInput(input, "UTF-8")
             var event = parser.eventType
             var fallbackIndex = 1
@@ -157,7 +173,7 @@ class SmsXlsxStreamingReader(
             }
         }
         val parser = Xml.newPullParser()
-        parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+        parser.configureSmsSpreadsheetParser()
         zip.getInputStream(entry).use { input ->
             parser.setInput(input, "UTF-8")
             var event = parser.eventType
@@ -227,7 +243,7 @@ class SmsXlsxStreamingReader(
         var delivered = 0L
         zip.getInputStream(entry).use { input ->
             val parser = Xml.newPullParser()
-            parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+            parser.configureSmsSpreadsheetParser()
             parser.setInput(input, "UTF-8")
 
             var event = parser.eventType
@@ -325,7 +341,7 @@ class SmsXlsxStreamingReader(
         var estimatedMemoryBytes = 0L
         var diskStore: SmsSharedStringsDiskStore? = null
         val parser = Xml.newPullParser()
-        parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+        parser.configureSmsSpreadsheetParser()
         try {
             zip.getInputStream(entry).use { input ->
                 parser.setInput(input, "UTF-8")
@@ -417,7 +433,7 @@ class SmsXlsxStreamingReader(
         val entry = zip.getEntry("xl/_rels/workbook.xml.rels") ?: return result
         zip.getInputStream(entry).use { input ->
             val parser = Xml.newPullParser()
-            parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+            parser.configureSmsSpreadsheetParser()
             parser.setInput(input, "UTF-8")
             var event = parser.eventType
             while (event != XmlPullParser.END_DOCUMENT) {
