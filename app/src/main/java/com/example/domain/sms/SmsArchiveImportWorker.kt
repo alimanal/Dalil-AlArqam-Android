@@ -665,9 +665,8 @@ class SmsArchiveImportWorker(
         taskId: String,
         journal: SmsArchiveImportTaskJournal
     ): TaskOutcome {
-        // Count every actual execution of this file, including WorkManager restarts after
-        // OS stops. The persisted count is task-local; the shared Worker counter is not used.
-        val task = journal.incrementAttemptCount(taskId)
+        // Load the durable task first. Preflight failures must not consume a file-read attempt.
+        var task = journal.get(taskId)
             ?: return TaskOutcome(Result.failure(workDataOf(KEY_ERROR to "بيانات مهمة أرشيف الرسائل غير موجودة.")))
         val sourceFile = File(task.stagedFilePath)
         val app = applicationContext as? DaleelApplication
@@ -808,6 +807,10 @@ class SmsArchiveImportWorker(
                 lastProgressAtMs = progressTimeMs
             }
 
+            // Count only after the staged source, archive, mapping and SQLCipher preflight
+            // are ready; the Worker retry counter still bounds failures before this point.
+            task = journal.incrementAttemptCount(taskId)
+                ?: return TaskOutcome(Result.failure(workDataOf(KEY_ERROR to "تعذر تحديث محاولة استيراد ملف SMS.")))
             val openedReader = try {
                 SmsStreamingReaderFactory.open(sourceFile, applicationContext.cacheDir)
             } catch (error: IllegalArgumentException) {
@@ -956,7 +959,7 @@ class SmsArchiveImportWorker(
                 )
                 return TaskOutcome(Result.success(output), output)
             }
-            if (task.attemptCount <= MAX_RETRIES) {
+            if (task.attemptCount <= MAX_RETRIES && runAttemptCount < MAX_BATCH_RETRIES) {
                 sourceFileId?.let { retryFileId ->
                     runCatching {
                         dao.updateFileStats(
@@ -970,7 +973,7 @@ class SmsArchiveImportWorker(
                         )
                     }.fold(onSuccess = {}, onFailure = {})
                 }
-                // The current attempt was already recorded atomically at task entry.
+                // The current file-read attempt was recorded immediately before opening the reader.
                 return TaskOutcome(Result.retry())
             } else {
                 sourceFileId?.let { failedFileId ->
