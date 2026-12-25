@@ -509,10 +509,8 @@ private class SmsSharedStringsDiskStore(cacheDirectory: File) : Closeable {
     private val index = RandomAccessFile(indexFile, "rw")
     private val data = RandomAccessFile(dataFile, "rw")
     private var count = 0L
-    private val cache = object : LinkedHashMap<Long, String>(CACHE_CAPACITY, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, String>?): Boolean =
-            size > CACHE_CAPACITY
-    }
+    private val cache = LinkedHashMap<Long, String>(CACHE_CAPACITY, 0.75f, true)
+    private var cacheMemoryBytes = 0L
 
 
     @Synchronized
@@ -542,7 +540,23 @@ private class SmsSharedStringsDiskStore(cacheDirectory: File) : Closeable {
         if (length < 0 || length > MAX_SHARED_STRING_BYTES) return null
         val bytes = ByteArray(length)
         data.readFully(bytes)
-        return String(bytes, StandardCharsets.UTF_8).also { cache[stringIndex] = it }
+        val value = String(bytes, StandardCharsets.UTF_8)
+        val estimatedBytes = value.length.toLong() * 2L + STRING_OBJECT_OVERHEAD_BYTES
+        // Large cells remain usable but bypass the cache; otherwise 256 legal 16 MiB
+        // values could retain several GiB after the initial shared-string spill.
+        if (estimatedBytes <= CACHE_MEMORY_LIMIT_BYTES) {
+            cache[stringIndex] = value
+            cacheMemoryBytes += estimatedBytes
+            val iterator = cache.entries.iterator()
+            while ((cacheMemoryBytes > CACHE_MEMORY_LIMIT_BYTES || cache.size > CACHE_CAPACITY) &&
+                iterator.hasNext()
+            ) {
+                val eldest = iterator.next()
+                cacheMemoryBytes -= eldest.value.length.toLong() * 2L + STRING_OBJECT_OVERHEAD_BYTES
+                iterator.remove()
+            }
+        }
+        return value
     }
 
     override fun close() {
@@ -563,6 +577,8 @@ private class SmsSharedStringsDiskStore(cacheDirectory: File) : Closeable {
 
     private companion object {
         const val CACHE_CAPACITY = 256
+        const val CACHE_MEMORY_LIMIT_BYTES = 8L * 1024L * 1024L
+        const val STRING_OBJECT_OVERHEAD_BYTES = 40L
         const val MAX_SHARED_STRING_BYTES = 16 * 1024 * 1024
     }
 }
