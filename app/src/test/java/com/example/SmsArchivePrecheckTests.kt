@@ -49,6 +49,29 @@ class SmsArchivePrecheckTests {
     }
 
     @Test
+    fun unreadableDirectWorkbookPeekFallsBackToStagingInsteadOfRejecting() = runBlocking {
+        val unreadable = java.io.File.createTempFile("sms-unreadable-peek-", ".xlsx")
+        try {
+            unreadable.writeText("not a zip workbook")
+            val peek = SmsTemplatePeek.inspect("export.xlsx", unreadable)
+            assertEquals(SmsTemplatePeekResult.INDETERMINATE, peek)
+
+            var stageCalls = 0
+            val staged = SmsArchivePrecheck.stageIfAccepted(
+                peek = { peek },
+                stage = {
+                    stageCalls++
+                    "staged"
+                }
+            )
+            assertEquals("staged", staged)
+            assertEquals(1, stageCalls)
+        } finally {
+            unreadable.delete()
+        }
+    }
+
+    @Test
     fun matchesStrictTemplateWhenSharedStringsFollowTheWorksheetEntry() {
         val bytes = workbookWithWorksheet(
             worksheet = sharedStringWorksheet(),
