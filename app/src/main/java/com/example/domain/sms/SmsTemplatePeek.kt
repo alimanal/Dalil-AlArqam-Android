@@ -122,7 +122,7 @@ internal object SmsTemplatePeek {
 
     private fun readWorkbookSheetCount(input: InputStream): Int {
         val parser = Xml.newPullParser()
-        parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+        parser.configureSmsSpreadsheetParser()
         parser.setInput(input, "UTF-8")
         var event = parser.eventType
         var count = 0
@@ -225,7 +225,7 @@ internal object SmsTemplatePeek {
     private fun readSharedStrings(input: InputStream): Map<Long, String> {
         val result = HashMap<Long, String>(MAX_SHARED_STRINGS)
         val parser = Xml.newPullParser()
-        parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+        parser.configureSmsSpreadsheetParser()
         input.use { source ->
             parser.setInput(source, "UTF-8")
             var event = parser.eventType
@@ -275,7 +275,7 @@ internal object SmsTemplatePeek {
         maxPreviewRows: Int = HEADER_SCAN_ROWS + VALID_DATA_ROWS_AFTER_HEADER
     ): List<SmsRawSpreadsheetRow> {
         val parser = Xml.newPullParser()
-        parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+        parser.configureSmsSpreadsheetParser()
         parser.setInput(input, "UTF-8")
         val rows = ArrayList<SmsRawSpreadsheetRow>(HEADER_SCAN_ROWS + VALID_DATA_ROWS_AFTER_HEADER)
         val cells = TreeMap<Int, String>()
