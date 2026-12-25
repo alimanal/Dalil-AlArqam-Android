@@ -28,6 +28,11 @@ data class SmsColumnMapping(
     val senderNameColumn: Int? = null,
     val receiverNameColumn: Int? = null
 ) {
+    /** Normalized once per immutable sheet mapping, not once per imported row. */
+    internal val normalizedOwnerPhone by lazy(LazyThreadSafetyMode.NONE) {
+        PhoneNormalizer.normalize(ownerPhone.orEmpty(), "YE")
+    }
+
     init {
         val direct = senderColumn != null && receiverColumn != null
         val handsetDump = peerPhoneColumn != null && directionColumn != null
@@ -75,7 +80,7 @@ object SmsImportPipeline {
             PhoneCellValueExtractor.extractDistinctValid(raw, "YE").singleOrNull()
         val ownerRaw = mapping.ownerPhone.orEmpty().trim()
         val ownerLabel = mapping.ownerName.orEmpty().trim().ifBlank { "صاحب الهاتف غير محدد" }
-        val ownerPhone = PhoneNormalizer.normalize(ownerRaw, "YE")
+        val ownerPhone = mapping.normalizedOwnerPhone
         val ownerHasVerifiedPhone = ownerPhone.isValid
         val ownerEndpoint = if (ownerHasVerifiedPhone) ownerRaw else ownerLabel
         var inferredPeerName = ""
