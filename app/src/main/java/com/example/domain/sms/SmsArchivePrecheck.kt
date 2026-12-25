@@ -5,8 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Small orchestration helpers shared by the SMS precheck path and deterministic unit tests.
@@ -38,12 +37,22 @@ internal object SmsArchivePrecheck {
         require(maxParallelism > 0) { "حد التوازي يجب أن يكون موجباً." }
         if (items.isEmpty()) return emptyList()
         return coroutineScope {
-            val semaphore = Semaphore(maxParallelism)
-            items.map { item ->
+            // Keep only maxParallelism worker coroutines alive. Creating one Deferred per
+            // source file made a 20k-file folder allocate 20k coroutines before work began.
+            val nextIndex = AtomicInteger(0)
+            val results = arrayOfNulls<Any?>(items.size)
+            val workers = minOf(maxParallelism, items.size)
+            List(workers) {
                 async(dispatcher) {
-                    semaphore.withPermit { transform(item) }
+                    while (true) {
+                        val index = nextIndex.getAndIncrement()
+                        if (index >= items.size) break
+                        results[index] = transform(items[index])
+                    }
                 }
             }.awaitAll()
+            @Suppress("UNCHECKED_CAST")
+            results.map { it as R }
         }
     }
 }
