@@ -22,7 +22,7 @@ interface SmsStreamingSpreadsheetReader : Closeable {
 /** Chooses a reader from verified file signatures, not the display-name extension alone. */
 object SmsStreamingReaderFactory {
     // [معدل] استيراد SMS يقبل مصنفات Excel فقط؛ CSV وTSV والملفات بلا امتداد معطلة.
-    private val extensions = setOf("xlsx", "xlsm", "xls")
+    private val extensions = setOf("xlsx", "xlsm", "xls", "csv", "tsv")
     private val zipSignature = byteArrayOf(0x50, 0x4b, 0x03, 0x04)
     private val oleSignature = byteArrayOf(0xd0.toByte(), 0xcf.toByte(), 0x11, 0xe0.toByte(), 0xa1.toByte(), 0xb1.toByte(), 0x1a, 0xe1.toByte())
 
@@ -67,6 +67,7 @@ object SmsStreamingReaderFactory {
                 }
                 SmsLegacyXlsStreamingReader(file, previewMode)
             }
+            "csv", "tsv" -> SmsDelimitedStreamingReader(file)
             else -> throw IllegalArgumentException("صيغة الملف غير مدعومة في استيراد SMS.")
         }
     }
@@ -216,7 +217,7 @@ private class SmsLegacyXlsStreamingReader(
 
     companion object {
         private const val MAX_HEADER_PREAMBLE_ROWS = 200
-        private const val PREVIEW_HEADER_SCAN_ROWS = 15
+        private const val PREVIEW_HEADER_SCAN_ROWS = 60
         private const val MAX_COLUMNS = 256
         private const val MAX_CELL_CHARS = 262_144
     }
