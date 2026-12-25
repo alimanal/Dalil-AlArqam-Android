@@ -187,7 +187,7 @@ object SmsImportFilter {
             .filter(String::isNotBlank)
             .distinct()
 
-        if (sender.isNotEmpty() && sender.isNotEmpty() && sender in settings.normalizedAllowedSenders) {
+        if (sender.isNotEmpty() && sender in settings.normalizedAllowedSenders) {
             return Result(Decision.KEEP, Reason.ALLOWLISTED_SENDER, "المرسل موجود في قائمة الاحتفاظ.")
         }
 
