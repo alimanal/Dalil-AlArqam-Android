@@ -62,21 +62,16 @@ class SmsArchivePrecheckTests {
     }
 
     @Test
-    fun rejectsHeaderOutsideFirstSixtyWorksheetRows() {
-        val rows = buildString {
-            append("""<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>""")
-            for (row in 1..60) {
-                append("""<row r="$row"><c r="A$row" t="inlineStr"><is><t>Report preamble</t></is></c></row>""")
-            }
-            append("""<row r="61"><c r="A61" t="inlineStr"><is><t>Sends</t></is></c><c r="B61" t="inlineStr"><is><t>Receives</t></is></c><c r="C61" t="inlineStr"><is><t>DateSend</t></is></c><c r="D61" t="inlineStr"><is><t>DateReceive</t></is></c><c r="E61" t="inlineStr"><is><t>Messages</t></is></c></row>""")
-            append("""<row r="62"><c r="A62" t="inlineStr"><is><t>771234567</t></is></c><c r="B62" t="inlineStr"><is><t>712345678</t></is></c><c r="C62" t="inlineStr"><is><t>2022-04-03</t></is></c><c r="D62" t="inlineStr"><is><t>2022-04-03</t></is></c><c r="E62" t="inlineStr"><is><t>مرحبا</t></is></c></row>""")
-            append("</sheetData></worksheet>")
+    fun rejectsDelimitedHeaderOutsideFirstSixtyPhysicalLines() {
+        val csv = buildString {
+            repeat(60) { append("Report preamble\\n") }
+            append("Sends,Receives,DateSend,DateReceive,Messages\\n")
+            append("771234567,712345678,2022-04-03,2022-04-03,مرحبا\\n")
         }
-        val result = SmsTemplatePeek.inspect(
-            "export.xlsx",
-            ByteArrayInputStream(workbookWithWorksheet(rows))
+        assertEquals(
+            SmsTemplatePeekResult.NO_MATCH,
+            SmsTemplatePeek.inspect("late-header.csv", ByteArrayInputStream(csv.toByteArray(Charsets.UTF_8)))
         )
-        assertEquals(SmsTemplatePeekResult.NO_MATCH, result)
     }
 
 
