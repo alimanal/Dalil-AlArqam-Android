@@ -1783,7 +1783,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             )
                             if (classification.type != SheetContentType.SMS) continue
                             val detected = SmsColumnDetector.detect(sample)
-                            val auto = detected.mapping
+                            val auto = detected.mapping ?: continue
                             result += SmsSheetMappingDraft(
                                 sheetName = sheet.name,
                                 headers = detected.headers,
