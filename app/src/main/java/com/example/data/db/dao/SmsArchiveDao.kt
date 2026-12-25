@@ -8,6 +8,7 @@ import androidx.room.RawQuery
 import androidx.room.RoomDatabase
 import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteQuery
+import androidx.sqlite.db.SimpleSQLiteQuery
 import java.text.Normalizer
 import java.util.Locale
 import com.example.data.db.entity.SmsArchiveEntity
@@ -234,12 +235,8 @@ interface SmsArchiveDao {
         status: String
     )
 
-    @Query("""
-        SELECT id, senderNormalized, receiverNormalized, timestampMs
-        FROM sms_messages
-        WHERE archiveId = :archiveId
-    """)
-    suspend fun loadArchiveDuplicateMetadata(archiveId: Long): List<SmsMessageDuplicateMetadata>
+    @RawQuery
+    suspend fun findDuplicateCandidates(query: SupportSQLiteQuery): List<SmsMessageDuplicateKey>
 
     @Query("SELECT id, body FROM sms_messages WHERE id IN (:messageIds)")
     suspend fun loadDuplicateMessageBodies(messageIds: List<Long>): List<SmsMessageDuplicateBody>
@@ -566,8 +563,7 @@ suspend fun SmsArchiveDao.insertMessagesDeduplicated(
 internal suspend fun SmsArchiveDao.insertMessagesDeduplicatedFast(
     database: RoomDatabase,
     messages: List<SmsMessageEntity>,
-    ownerPhone: String? = null,
-    duplicateIndex: SmsArchiveDuplicateIndex? = null
+    ownerPhone: String? = null
 ): SmsBatchInsertResult {
     if (messages.isEmpty()) return SmsBatchInsertResult(0, 0, 0, 0)
     val archiveId = messages.first().archiveId
@@ -585,23 +581,38 @@ internal suspend fun SmsArchiveDao.insertMessagesDeduplicatedFast(
             return@withTransaction SmsBatchInsertResult(0, duplicateInBatch, 0, 0)
         }
 
-        val notYetStored = if (duplicateIndex != null) {
-            require(duplicateIndex.archiveId == archiveId) { "فهرس منع التكرار لا يخص هذا الأرشيف." }
-            val possibleMatches = duplicateIndex.candidateMessageIds(candidates.keys)
-            val existingBodiesById = possibleMatches
-                .distinct()
-                .chunked(DUPLICATE_LOOKUP_CHUNK_SIZE)
-                .flatMap { ids -> loadDuplicateMessageBodies(ids) }
-                .associate { it.id to it.body }
-            candidates.filterKeys { !duplicateIndex.contains(it, existingBodiesById) }.values
-        } else {
-            val minTimestamp = candidates.keys.minOf { it.timestampMs }
-            val maxTimestamp = candidates.keys.maxOf { it.timestampMs }
-            val existing: HashSet<SmsContentIdentity> =
-                findExistingMessagesInTimestampRange(archiveId, minTimestamp, maxTimestamp)
-                    .map { smsContentIdentity(it.senderNormalized, it.receiverNormalized, it.timestampMs, it.body, ownerPhone) }
-                    .toHashSet()
-            candidates.filterKeys { it !in existing }.values
+        // Query only endpoint/timestamp tuples present in this bounded input batch.
+        // The composite Room indexes narrow each lookup to matching conversations; unlike
+        // the former session index this never loads all SMS metadata for a 20M-row archive.
+        val notYetStored = candidates.values.chunked(DUPLICATE_LOOKUP_CHUNK_SIZE).flatMap { chunk ->
+            val args = ArrayList<Any>(1 + chunk.size * 3)
+            args += archiveId
+            val predicates = chunk.joinToString(" OR ") {
+                args += it.senderNormalized
+                args += it.receiverNormalized
+                args += it.timestampMs
+                "(senderNormalized = ? AND receiverNormalized = ? AND timestampMs = ?)"
+            }
+            val query = SimpleSQLiteQuery(
+                """
+                SELECT senderNormalized, receiverNormalized, timestampMs, body
+                FROM sms_messages
+                WHERE archiveId = ? AND ($predicates)
+                """.trimIndent(),
+                args.toTypedArray()
+            )
+            val existing = findDuplicateCandidates(query)
+                .map {
+                    smsContentIdentity(
+                        it.senderNormalized,
+                        it.receiverNormalized,
+                        it.timestampMs,
+                        it.body,
+                        ownerPhone
+                    )
+                }
+                .toHashSet()
+            chunk.filter { it.contentIdentity(ownerPhone) !in existing }
         }
         val duplicateInArchive = candidates.size - notYetStored.size
         if (notYetStored.isEmpty()) {
@@ -646,7 +657,6 @@ internal suspend fun SmsArchiveDao.insertMessagesDeduplicatedFast(
                     ignoredSourceRowConflicts++
                 } else {
                     inserted++
-                    duplicateIndex?.add(insertedId, message)
                 }
             }
         } finally {
@@ -656,7 +666,7 @@ internal suspend fun SmsArchiveDao.insertMessagesDeduplicatedFast(
     }
 }
 
-private const val DUPLICATE_LOOKUP_CHUNK_SIZE = 500
+private const val DUPLICATE_LOOKUP_CHUNK_SIZE = 200
 private val DUPLICATE_BODY_WHITESPACE_REGEX = Regex("""\s+""")
 /**
  * Session-scoped archive duplicate index.
