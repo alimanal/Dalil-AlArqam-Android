@@ -1719,6 +1719,11 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         return try {
             SmsArchivePrecheck.stageIfAccepted(
                 peek = {
+                    val input = app.contentResolver.openInputStream(uri)
+                        ?: throw IllegalArgumentException("تعذر فتح ملف Excel المحدد: " + name)
+                    input.use { source -> SmsTemplatePeek.inspect(name, source) }
+                },
+                stage = {
                     val stagingDirectory = File(app.filesDir, "sms-archive-staging").apply { mkdirs() }
                     val staged = File(stagingDirectory, UUID.randomUUID().toString() + "-" + safeFileName(name))
                     stagedFile = staged
@@ -1727,24 +1732,33 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         val input = app.contentResolver.openInputStream(uri)
                             ?: throw IllegalArgumentException("تعذر فتح ملف Excel المحدد: " + name)
                         input.use { source ->
-                            FileOutputStream(staged).use { fileOutput ->
-                                DigestOutputStream(fileOutput, digest).use { output ->
-                                    source.copyTo(output, 64 * 1024)
+                            FileOutputStream(staged).use { output ->
+                                val buffer = ByteArray(64 * 1024)
+                                var totalBytes = 0L
+                                val maxBytes = if (name.endsWith(".xls", ignoreCase = true)) {
+                                    15L * 1024L * 1024L
+                                } else Long.MAX_VALUE
+                                while (true) {
+                                    val count = source.read(buffer)
+                                    if (count < 0) break
+                                    if (count == 0) continue
+                                    totalBytes += count
+                                    if (totalBytes > maxBytes) {
+                                        throw IllegalArgumentException("ملف XLS يتجاوز حد المعاينة الآمن البالغ 15 MiB.")
+                                    }
+                                    digest.update(buffer, 0, count)
+                                    output.write(buffer, 0, count)
                                 }
+                                output.fd.sync()
                             }
                         }
                         stagedHash = digest.digest().joinToString("") { byte ->
                             (byte.toInt() and 0xff).toString(16).padStart(2, '0')
                         }
-                        // The staged, hashed copy is the only input to the precheck.
-                        SmsTemplatePeek.inspect(name, staged)
                     } catch (error: Exception) {
                         staged.delete()
                         throw error
                     }
-                },
-                stage = {
-                    val staged = requireNotNull(stagedFile) { "لم يتم إنشاء نسخة المعاينة المؤقتة." }
                     val hash = requireNotNull(stagedHash) { "تعذر حساب بصمة ملف SMS." }
                     val fallbackDisplayName = SmsArchiveFilenameParser.fallbackDisplayName(name)
                     val ownerSuggestion = if (ownerFolderSegments.isNullOrEmpty()) {
