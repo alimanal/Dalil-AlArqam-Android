@@ -351,6 +351,11 @@ class SmsArchiveImportTaskJournal(context: Context) {
 
     @Synchronized
     fun markBatchResultAcknowledged(batchId: String) {
+        // This is a terminal, infrequent operation. Rebuild from the durable
+        // per-task result records and append-only completion log instead of
+        // trusting a potentially stale in-memory snapshot after worker recovery.
+        manifestCache.remove(batchId)
+        completedIdCache.remove(batchId)
         val manifest = getBatchManifest(batchId) ?: return
         if (!manifest.isComplete || manifest.resultAcknowledged) return
         val updated = manifest.copy(resultAcknowledged = true)
