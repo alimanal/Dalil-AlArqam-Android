@@ -1780,7 +1780,6 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     val staged = File(stagingDirectory, UUID.randomUUID().toString() + "-" + safeFileName(name))
                     stagedFile = staged
                     val digest = MessageDigest.getInstance("SHA-256")
-                    try {
                         val input = app.contentResolver.openInputStream(uri)
                             ?: throw IllegalArgumentException("تعذر فتح ملف Excel المحدد: " + name)
                         input.use { source ->
@@ -1812,9 +1811,6 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         stagedHash = digest.digest().joinToString("") { byte ->
                             (byte.toInt() and 0xff).toString(16).padStart(2, '0')
                         }
-                    } catch (error: Exception) {
-                        throw error
-                    }
                     val hash = requireNotNull(stagedHash) { "تعذر حساب بصمة ملف SMS." }
                     val fallbackDisplayName = SmsArchiveFilenameParser.fallbackDisplayName(name)
                     val ownerSuggestion = if (ownerFolderSegments.isNullOrEmpty()) {
