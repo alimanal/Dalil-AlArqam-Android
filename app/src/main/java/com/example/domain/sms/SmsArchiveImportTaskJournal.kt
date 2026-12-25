@@ -113,65 +113,112 @@ data class SmsArchiveImportTask(
 class SmsArchiveImportTaskJournal(context: Context) {
     private val directory = File(context.filesDir, "sms-archive-import-journal").apply { mkdirs() }
     private val json = Json { ignoreUnknownKeys = true }
+    private val manifestCache = HashMap<String, SmsArchiveImportBatchManifest>()
+    private val completedIdCache = HashMap<String, MutableSet<String>>()
+    private val safeIdRegex = Regex("[A-Za-z0-9-]{1,80}")
 
+    @Synchronized
     fun save(task: SmsArchiveImportTask) {
-        require(task.taskId.matches(Regex("[A-Za-z0-9-]{1,80}"))) { "معرّف مهمة الاستيراد غير صالح." }
-        val atomic = AtomicFile(File(directory, "${task.taskId}.json"))
-        var stream: java.io.FileOutputStream? = null
-        try {
-            stream = atomic.startWrite()
-            stream.write(json.encodeToString(task).toByteArray(Charsets.UTF_8))
-            atomic.finishWrite(stream)
-        } catch (error: Exception) {
-            if (stream != null) atomic.failWrite(stream)
-            throw error
-        }
+        require(safeIdRegex.matches(task.taskId)) { "معرّف مهمة الاستيراد غير صالح." }
+        writeAtomic(
+            File(directory, task.taskId + ".json"),
+            json.encodeToString(task)
+        )
     }
 
     fun get(taskId: String): SmsArchiveImportTask? {
-        if (!taskId.matches(Regex("[A-Za-z0-9-]{1,80}"))) return null
-        val file = File(directory, "${taskId}.json")
+        if (!safeIdRegex.matches(taskId)) return null
+        val file = File(directory, taskId + ".json")
         if (!file.isFile) return null
         return runCatching {
-            val atomic = AtomicFile(file)
-            atomic.openRead().use { input ->
+            AtomicFile(file).openRead().use { input ->
                 json.decodeFromString<SmsArchiveImportTask>(input.readBytes().toString(Charsets.UTF_8))
             }
         }.getOrNull()
     }
 
     /**
-     * Persists every task first and then atomically publishes the batch manifest.
-     * A process death before the manifest commit leaves no runnable partial batch.
+     * Persists every task first and atomically publishes one initial batch manifest.
+     * Per-file completion checkpoints never rewrite this manifest.
      */
+    @Synchronized
     fun saveBatch(tasks: List<SmsArchiveImportTask>) {
         require(tasks.isNotEmpty()) { "دفعة الاستيراد فارغة." }
         val batchId = requireNotNull(tasks.first().batchId) { "معرّف دفعة الاستيراد مطلوب." }
-        require(batchId.matches(Regex("[A-Za-z0-9-]{1,80}"))) { "معرّف دفعة الاستيراد غير صالح." }
+        require(safeIdRegex.matches(batchId)) { "معرّف دفعة الاستيراد غير صالح." }
         require(tasks.all { it.batchId == batchId }) { "يجب أن تتبع جميع المهام الدفعة نفسها." }
         require(tasks.map { it.taskId }.distinct().size == tasks.size) { "تحتوي الدفعة على معرّفات مهام مكررة." }
         tasks.forEach(::save)
 
+        val resultDirectory = resultDirectory(batchId)
+        resultDirectory.deleteRecursively()
+        resultDirectory.mkdirs()
+        completionLog(batchId).delete()
         val manifest = SmsArchiveImportBatchManifest(
             batchId = batchId,
             taskIds = tasks.sortedBy { it.batchIndex }.map { it.taskId }
         )
         saveManifest(manifest)
+        manifestCache[batchId] = manifest
+        completedIdCache[batchId] = HashSet()
     }
 
+    /**
+     * Rebuilds a non-final summary from immutable per-task result records once per Worker
+     * instance. The append-only ID log is recovered from those records after a crash.
+     */
+    @Synchronized
     fun getBatchManifest(batchId: String): SmsArchiveImportBatchManifest? {
-        if (!batchId.matches(Regex("[A-Za-z0-9-]{1,80}"))) return null
-        val manifestFile = File(directory, "$batchId.batch.json")
+        if (!safeIdRegex.matches(batchId)) return null
+        manifestCache[batchId]?.let { return it }
+        val manifestFile = File(directory, batchId + ".batch.json")
         if (!manifestFile.isFile) return null
-        return runCatching {
+        val stored = runCatching {
             AtomicFile(manifestFile).openRead().use { input ->
                 json.decodeFromString<SmsArchiveImportBatchManifest>(
                     input.readBytes().toString(Charsets.UTF_8)
                 )
             }
-        }.getOrNull()?.takeIf { it.batchId == batchId }
+        }.getOrNull()?.takeIf { it.batchId == batchId } ?: return null
+
+        if (stored.isComplete) {
+            manifestCache[batchId] = stored
+            completedIdCache[batchId] = stored.completedTaskIds.toMutableSet()
+            return stored
+        }
+
+        val allowedIds = stored.taskIds.toHashSet()
+        val records = resultDirectory(batchId).listFiles { file ->
+            file.isFile && file.name.endsWith(".result.json", ignoreCase = true)
+        }.orEmpty().mapNotNull { file ->
+            val taskId = file.name.removeSuffix(".result.json")
+            if (taskId !in allowedIds) return@mapNotNull null
+            val result = runCatching {
+                AtomicFile(file).openRead().use { input ->
+                    json.decodeFromString<SmsArchiveImportTaskResult>(input.readBytes().toString(Charsets.UTF_8))
+                }
+            }.getOrNull() ?: return@mapNotNull null
+            taskId to result
+        }.toMap()
+
+        val loggedIds = completionLog(batchId).takeIf(File::isFile)
+            ?.readLines(Charsets.UTF_8)?.filter { it in allowedIds }?.toSet().orEmpty()
+        // A result file is written before its log line. Recover the narrow crash window.
+        val missingLogIds = records.keys.filterNot(loggedIds::contains)
+        if (missingLogIds.isNotEmpty()) appendCompletionIds(batchId, missingLogIds)
+
+        var rebuilt = stored.copy(completedTaskIds = emptyList())
+        for (taskId in stored.taskIds) {
+            val result = records[taskId] ?: continue
+            rebuilt = applyResult(rebuilt, taskId, result)
+        }
+        manifestCache[batchId] = rebuilt
+        completedIdCache[batchId] = rebuilt.completedTaskIds.toMutableSet()
+        if (rebuilt.isComplete) saveManifest(rebuilt)
+        return rebuilt
     }
 
+    @Synchronized
     fun incrementAttemptCount(taskId: String): SmsArchiveImportTask? {
         val current = get(taskId) ?: return null
         val updated = current.copy(attemptCount = current.attemptCount + 1)
@@ -180,9 +227,10 @@ class SmsArchiveImportTaskJournal(context: Context) {
     }
 
     /**
-     * Atomically checkpoints a completed task and all cumulative batch counters.
-     * Replaying this operation for the same task is idempotent.
+     * O(1) completion checkpoint: persist one small result record and append one task ID.
+     * The aggregate JSON manifest is written only once, after the final task completes.
      */
+    @Synchronized
     fun recordTaskCompletion(
         batchId: String,
         taskId: String,
@@ -192,10 +240,28 @@ class SmsArchiveImportTaskJournal(context: Context) {
             "سجل دفعة استيراد SMS غير موجود."
         }
         require(taskId in manifest.taskIds) { "المهمة لا تنتمي إلى دفعة الاستيراد." }
-        if (taskId in manifest.completedTaskIds) return manifest
+        val completed = completedIdCache.getOrPut(batchId) { manifest.completedTaskIds.toMutableSet() }
+        if (taskId in completed) return manifest
 
-        val completed = (manifest.completedTaskIds + taskId).distinct()
-        val updated = manifest.copy(
+        val recordFile = File(resultDirectory(batchId), taskId + ".result.json")
+        writeAtomic(recordFile, json.encodeToString(result))
+        appendCompletionIds(batchId, listOf(taskId))
+
+        completed += taskId
+        val updated = applyResult(manifest, taskId, result)
+        manifestCache[batchId] = updated
+        if (updated.isComplete) saveManifest(updated)
+        return updated
+    }
+
+    private fun applyResult(
+        manifest: SmsArchiveImportBatchManifest,
+        taskId: String,
+        result: SmsArchiveImportTaskResult
+    ): SmsArchiveImportBatchManifest {
+        if (taskId in manifest.completedTaskIds) return manifest
+        val completed = manifest.completedTaskIds + taskId
+        return manifest.copy(
             completedTaskIds = completed,
             importedFiles = manifest.importedFiles + result.importedFiles,
             skippedFiles = manifest.skippedFiles + result.skippedFiles,
@@ -214,21 +280,18 @@ class SmsArchiveImportTaskJournal(context: Context) {
             lastFileName = result.lastFileName.ifBlank { manifest.lastFileName },
             isComplete = completed.size == manifest.taskIds.size
         )
-        saveManifest(updated)
-        return updated
     }
 
-    /**
-     * A completed manifest remains recoverable until the UI observes WorkManager SUCCEEDED.
-     * This covers process death after the final checkpoint but before Result.success is stored.
-     */
     fun getPendingBatchIds(): List<String> =
         getBatchIds().filter { batchId -> getBatchManifest(batchId)?.resultAcknowledged != true }
 
+    @Synchronized
     fun markBatchResultAcknowledged(batchId: String) {
         val manifest = getBatchManifest(batchId) ?: return
         if (!manifest.isComplete || manifest.resultAcknowledged) return
-        saveManifest(manifest.copy(resultAcknowledged = true))
+        val updated = manifest.copy(resultAcknowledged = true)
+        saveManifest(updated)
+        manifestCache[batchId] = updated
     }
 
     fun deleteCompletedBatches() {
@@ -238,15 +301,41 @@ class SmsArchiveImportTaskJournal(context: Context) {
     }
 
     private fun saveManifest(manifest: SmsArchiveImportBatchManifest) {
-        val atomic = AtomicFile(File(directory, "${manifest.batchId}.batch.json"))
+        writeAtomic(
+            File(directory, manifest.batchId + ".batch.json"),
+            json.encodeToString(manifest)
+        )
+    }
+
+    private fun writeAtomic(file: File, content: String) {
+        file.parentFile?.mkdirs()
+        val atomic = AtomicFile(file)
         var stream: java.io.FileOutputStream? = null
         try {
             stream = atomic.startWrite()
-            stream.write(json.encodeToString(manifest).toByteArray(Charsets.UTF_8))
+            stream.write(content.toByteArray(Charsets.UTF_8))
             atomic.finishWrite(stream)
         } catch (error: Exception) {
             if (stream != null) atomic.failWrite(stream)
             throw error
+        }
+    }
+
+    private fun resultDirectory(batchId: String): File =
+        File(directory, batchId + ".completed").apply { mkdirs() }
+
+    private fun completionLog(batchId: String): File =
+        File(directory, batchId + ".completed_ids.log")
+
+    private fun appendCompletionIds(batchId: String, taskIds: List<String>) {
+        if (taskIds.isEmpty()) return
+        val file = completionLog(batchId)
+        file.parentFile?.mkdirs()
+        java.io.FileOutputStream(file, true).use { output ->
+            taskIds.forEach { taskId ->
+                output.write((taskId + "\n").toByteArray(Charsets.UTF_8))
+            }
+            output.fd.sync()
         }
     }
 
@@ -259,7 +348,7 @@ class SmsArchiveImportTaskJournal(context: Context) {
                             input.readBytes().toString(Charsets.UTF_8)
                         )
                     }
-                    manifest.batchId.takeIf { it.matches(Regex("[A-Za-z0-9-]{1,80}")) }
+                    manifest.batchId.takeIf(safeIdRegex::matches)
                 }.getOrNull()
             }
             .orEmpty()
@@ -274,29 +363,26 @@ class SmsArchiveImportTaskJournal(context: Context) {
             .orEmpty()
 
     fun getBatch(batchId: String): List<SmsArchiveImportTask> {
-        if (!batchId.matches(Regex("[A-Za-z0-9-]{1,80}"))) return emptyList()
-        val manifestFile = File(directory, "$batchId.batch.json")
-        if (!manifestFile.isFile) return emptyList()
-        val manifest = runCatching {
-            AtomicFile(manifestFile).openRead().use { input ->
-                json.decodeFromString<SmsArchiveImportBatchManifest>(
-                    input.readBytes().toString(Charsets.UTF_8)
-                )
-            }
-        }.getOrNull() ?: return emptyList()
-        if (manifest.batchId != batchId) return emptyList()
+        if (!safeIdRegex.matches(batchId)) return emptyList()
+        val manifest = getBatchManifest(batchId) ?: return emptyList()
         return manifest.taskIds.mapNotNull(::get)
             .filter { it.batchId == batchId }
+            .filterNot { it.taskId in manifest.completedTaskIds }
             .sortedBy { it.batchIndex }
     }
 
+    @Synchronized
     fun deleteBatch(batchId: String) {
-        if (!batchId.matches(Regex("[A-Za-z0-9-]{1,80}"))) return
-        AtomicFile(File(directory, "$batchId.batch.json")).delete()
+        if (!safeIdRegex.matches(batchId)) return
+        AtomicFile(File(directory, batchId + ".batch.json")).delete()
+        completionLog(batchId).delete()
+        resultDirectory(batchId).deleteRecursively()
+        manifestCache.remove(batchId)
+        completedIdCache.remove(batchId)
     }
 
     fun delete(taskId: String) {
-        if (!taskId.matches(Regex("[A-Za-z0-9-]{1,80}"))) return
-        AtomicFile(File(directory, "${taskId}.json")).delete()
+        if (!safeIdRegex.matches(taskId)) return
+        AtomicFile(File(directory, taskId + ".json")).delete()
     }
 }
