@@ -284,14 +284,16 @@ class SmsArchiveImportWorker(
         }
 
         val monotonicProgress = SmsArchiveMonotonicProgress(
-            SmsArchiveProgressSnapshot(
-                totalRows = manifest.totalRows,
-                importedRows = manifest.importedRows,
-                duplicateRows = manifest.duplicateRows,
-                excludedRows = manifest.excludedRows,
-                invalidRows = manifest.invalidRows,
-                reviewRows = manifest.reviewRows
-            )
+            journal.getProgressHighWater(batchId).let { persisted ->
+                SmsArchiveProgressSnapshot(
+                    totalRows = maxOf(manifest.totalRows, persisted.totalRows),
+                    importedRows = maxOf(manifest.importedRows, persisted.importedRows),
+                    duplicateRows = maxOf(manifest.duplicateRows, persisted.duplicateRows),
+                    excludedRows = maxOf(manifest.excludedRows, persisted.excludedRows),
+                    invalidRows = maxOf(manifest.invalidRows, persisted.invalidRows),
+                    reviewRows = maxOf(manifest.reviewRows, persisted.reviewRows)
+                )
+            }
         )
         val preparedById = preparedTasks.associateBy { it.task.taskId }
         var retryRequired = false
@@ -435,16 +437,19 @@ class SmsArchiveImportWorker(
                     )
                     val nowMs = SystemClock.elapsedRealtime()
                     if (batchComplete || nowMs - lastUiProgressAtMs >= UI_PROGRESS_INTERVAL_MS) {
+                        // Persist the exact high-water snapshot before exposing it to WorkManager.
+                        // A replacement Worker therefore starts from at least the last visible value.
+                        val publishedProgress = journal.updateProgressHighWater(batchId, progress)
                         setProgress(
                             workDataOf(
                                 KEY_BATCH_INDEX to completedTaskCount,
                                 KEY_BATCH_COUNT to batchCount,
-                                KEY_TOTAL_ROWS to progress.totalRows,
-                                KEY_IMPORTED_ROWS to progress.importedRows,
-                                KEY_DUPLICATE_ROWS to progress.duplicateRows,
-                                KEY_EXCLUDED_ROWS to progress.excludedRows,
-                                KEY_INVALID_ROWS to progress.invalidRows,
-                                KEY_REVIEW_ROWS to progress.reviewRows,
+                                KEY_TOTAL_ROWS to publishedProgress.totalRows,
+                                KEY_IMPORTED_ROWS to publishedProgress.importedRows,
+                                KEY_DUPLICATE_ROWS to publishedProgress.duplicateRows,
+                                KEY_EXCLUDED_ROWS to publishedProgress.excludedRows,
+                                KEY_INVALID_ROWS to publishedProgress.invalidRows,
+                                KEY_REVIEW_ROWS to publishedProgress.reviewRows,
                                 KEY_STAGE to stage
                             )
                         )
