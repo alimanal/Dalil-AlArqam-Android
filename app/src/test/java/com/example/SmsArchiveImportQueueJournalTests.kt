@@ -4,6 +4,8 @@ import com.example.domain.sms.SmsArchiveImportTask
 import com.example.domain.sms.SmsArchiveImportTaskJournal
 import com.example.domain.sms.SmsArchiveImportTaskResult
 import com.example.domain.sms.SmsArchiveProgressSnapshot
+import com.example.domain.sms.SmsArchiveParallelBatchPipeline
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
