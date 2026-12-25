@@ -34,7 +34,6 @@ internal object SmsTemplatePeek {
     private const val MAX_PEEK_SHARED_STRING_CHARS = 16 * 1024
     private const val MAX_COLUMNS = 256
     private const val MAX_CELL_TEXT_CHARS = 1_048_576
-    private const val MAX_SHARED_STRING_CHARS = 4 * 1024 * 1024
     private const val SHARED_PREFIX = "__SMS_SHARED_INDEX__:"
     private val worksheetPath = Regex("""xl/worksheets/[^/]+\.xml""")
 
