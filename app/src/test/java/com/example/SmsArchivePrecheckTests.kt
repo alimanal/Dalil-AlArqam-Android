@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.domain.sms.SmsArchivePrecheck
+import com.example.ui.viewmodel.SmsArchiveStagingByteBudget
 import com.example.domain.sms.SmsArchiveMonotonicProgress
 import com.example.domain.sms.SmsArchiveProgressSnapshot
 import com.example.domain.sms.SmsTemplatePeek
@@ -56,6 +57,18 @@ class SmsArchivePrecheckTests {
             SmsTemplatePeekResult.NO_MATCH,
             SmsTemplatePeek.inspect("generic.csv", ByteArrayInputStream(csv.toByteArray(Charsets.UTF_8)))
         )
+    }
+
+    @Test
+    fun stagingByteBudgetNeverReservesBeyondItsLimitAndReleasesFailedCopies() {
+        val budget = SmsArchiveStagingByteBudget(100L)
+        assertTrue(budget.tryReserve(60L))
+        assertFalse(budget.tryReserve(50L))
+        budget.release(20L)
+        assertTrue(budget.tryReserve(40L))
+        assertFalse(budget.tryReserve(1L))
+        budget.release(80L)
+        assertTrue(budget.tryReserve(100L))
     }
 
     @Test
