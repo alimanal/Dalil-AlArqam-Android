@@ -6,6 +6,9 @@ import android.net.Uri
 import android.content.Intent
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import android.os.Build
+import android.os.StatFs
+import android.os.storage.StorageManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.Observer
@@ -175,6 +178,16 @@ private const val MAX_SMS_IMPORT_ACCEPTED_FILES = 500
 private const val MAX_SMS_STAGED_FILE_BYTES = 4L * 1024L * 1024L * 1024L
 private const val MAX_SMS_STAGED_BATCH_BYTES = 4L * 1024L * 1024L * 1024L
 private const val MIN_SMS_STAGING_FREE_RESERVE_BYTES = 256L * 1024L * 1024L
+
+/**
+ * Converts the system-reported allocatable capacity into the bounded staging budget.
+ * Keep the safety reserve: SQLCipher and the app still need working space while files stage.
+ */
+internal fun calculateSmsStagingBudgetLimitBytes(allocatableBytes: Long): Long =
+    minOf(
+        MAX_SMS_STAGED_BATCH_BYTES,
+        (allocatableBytes.coerceAtLeast(0L) - MIN_SMS_STAGING_FREE_RESERVE_BYTES).coerceAtLeast(0L)
+    )
 
 private data class SmsFolderScanResult(
     val files: List<SmsFolderImportFile>,
@@ -1590,10 +1603,12 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 var acceptedLimitSkippedCount = 0
                 var stagingBudgetSkippedCount = 0
                 val acceptedPreviewCount = AtomicInteger(0)
-                val availableStagingBytes = (app.filesDir.usableSpace - MIN_SMS_STAGING_FREE_RESERVE_BYTES)
-                    .coerceAtLeast(0L)
+                // StorageManager includes cache space Android can reclaim for this app.
+                // Use StatFs only as a compatibility fallback on API 24–25 or if the system
+                // storage query is unavailable; never use File.usableSpace for allocation decisions.
+                val allocatableStagingBytes = querySmsStagingAllocatableBytes()
                 val stagingByteBudget = SmsArchiveStagingByteBudget(
-                    minOf(MAX_SMS_STAGED_BATCH_BYTES, availableStagingBytes)
+                    calculateSmsStagingBudgetLimitBytes(allocatableStagingBytes)
                 )
                 data class InspectionOutcome(
                     val displayName: String,
@@ -3128,6 +3143,26 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
             if (cursor.moveToFirst()) cursor.getString(0) else null
         }
+
+    /**
+     * Returns the number of bytes the app can safely allocate in its private data volume.
+     * API 26+ accounts for cache files Android may reclaim; API 24–25 retain a StatFs fallback.
+     * This is a single preflight snapshot for the whole staged batch, not a per-row hot-path call.
+     */
+    private fun querySmsStagingAllocatableBytes(): Long {
+        val directory = app.filesDir
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val storageManager = app.getSystemService(StorageManager::class.java)
+            if (storageManager != null) {
+                try {
+                    return storageManager.getAllocatableBytes(storageManager.getUuidForPath(directory))
+                } catch (_: Exception) {
+                    // Fall through to a conservative filesystem snapshot if the framework query fails.
+                }
+            }
+        }
+        return StatFs(directory.absolutePath).availableBytes
+    }
 
     private fun safeFileName(name: String): String =
         name.substringAfterLast('/').replace(Regex("[^\\p{L}\\p{N}._-]"), "_").take(100)
