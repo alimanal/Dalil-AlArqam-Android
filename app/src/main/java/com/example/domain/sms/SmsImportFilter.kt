@@ -12,6 +12,13 @@ import com.example.domain.normalization.ArabicNormalizer
  */
 object SmsImportFilter {
 
+    private val MISSED_CALL_NUMBER_REGEX = Regex("""(?<!\d)\d{7,15}(?!\d)""")
+    private val YOU_MTN_NOTICE_REGEX = Regex("""^\d{7,15}\s+اتصل بك في\b""")
+    private val BODY_WHITESPACE_REGEX = Regex("""\s+""")
+    private val ARABIC_DIACRITICS_REGEX = Regex("""[\u064B-\u065F\u0670]""")
+    private val TOKEN_SEPARATOR_REGEX = Regex("""[\p{Punct}\p{Z}\s]+""")
+
+
     enum class Decision {
         KEEP,
         EXCLUDE,
@@ -228,12 +235,6 @@ object SmsImportFilter {
             Result(Decision.KEEP, Reason.PERSONAL_OR_UNCLASSIFIED, "لا توجد مؤشرات كافية للاستبعاد؛ تم الاحتفاظ بالرسالة.")
         }
     }
-
-    private val MISSED_CALL_NUMBER_REGEX = Regex("""(?<!\d)\d{7,15}(?!\d)""")
-    private val YOU_MTN_NOTICE_REGEX = Regex("""^\d{7,15}\s+اتصل بك في\b""")
-    private val BODY_WHITESPACE_REGEX = Regex("""\s+""")
-    private val ARABIC_DIACRITICS_REGEX = Regex("""[\u064B-\u065F\u0670]""")
-    private val TOKEN_SEPARATOR_REGEX = Regex("""[\p{Punct}\p{Z}\s]+""")
 
     internal fun isMissedCallNotification(body: String): Boolean =
         isMissedCallNotificationNormalized(normalizeBody(ArabicNormalizer.normalize(body)))
