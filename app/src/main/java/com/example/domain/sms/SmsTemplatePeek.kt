@@ -34,6 +34,7 @@ internal object SmsTemplatePeek {
     private const val MAX_PEEK_SHARED_STRING_CHARS = 16 * 1024
     private const val MAX_COLUMNS = 256
     private const val MAX_CELL_TEXT_CHARS = 1_048_576
+    private const val MAX_PEEK_ROW_TEXT_CHARS = 2L * 1024L * 1024L
     private const val SHARED_PREFIX = "__SMS_SHARED_INDEX__:"
     private val worksheetPath = Regex("""xl/worksheets/[^/]+\.xml""")
 
@@ -286,6 +287,7 @@ internal object SmsTemplatePeek {
         var insideInlineText = false
         var cellType = ""
         var cellIndex = -1
+        var rowTextChars = 0L
         var previousRowNumber = 0L
         var currentRowNumber = 0L
         var done = false
@@ -303,6 +305,7 @@ internal object SmsTemplatePeek {
                         } else {
                             insideRow = true
                             cells.clear()
+                            rowTextChars = 0L
                         }
                     }
                     "c" -> if (insideRow) {
@@ -327,7 +330,12 @@ internal object SmsTemplatePeek {
                     "t" -> insideInlineText = false
                     "c" -> if (insideCell) {
                         if (cellIndex in 0 until MAX_COLUMNS) {
-                            cells[cellIndex] = resolveCell(cellType, cellText.toString(), sharedStrings)
+                            val cellValue = resolveCell(cellType, cellText.toString(), sharedStrings)
+                            if (cellValue.length.toLong() > MAX_PEEK_ROW_TEXT_CHARS - rowTextChars) {
+                                throw IOException("تجاوز إجمالي نص صف XLSX حد المعاينة الآمن.")
+                            }
+                            rowTextChars += cellValue.length.toLong()
+                            cells[cellIndex] = cellValue
                         }
                         insideCell = false
                     }
