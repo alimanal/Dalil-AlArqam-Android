@@ -428,7 +428,9 @@ class SmsArchiveImportWorker(
                     )
                     setProgress(
                         workDataOf(
-                            KEY_BATCH_INDEX to preparedTask.task.batchIndex.coerceAtLeast(1),
+                            // The manifest is the durable source of completed-file progress.
+                            // Producer completion order must never be exposed as a file index.
+                            KEY_BATCH_INDEX to manifest.completedTaskIds.size,
                             KEY_BATCH_COUNT to batchCount,
                             KEY_TOTAL_ROWS to progress.totalRows,
                             KEY_IMPORTED_ROWS to progress.importedRows,
