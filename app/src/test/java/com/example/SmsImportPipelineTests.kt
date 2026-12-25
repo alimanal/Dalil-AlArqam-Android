@@ -455,6 +455,20 @@ class SmsImportPipelineTests {
 
 
     @Test
+    fun skipsNearMatchHeaderAndFindsTheFollowingApprovedTemplate() {
+        val rows = listOf(
+            SmsRawSpreadsheetRow("Export", 1, listOf("من", "إلى", "المضمون", "التاريخ")),
+            SmsRawSpreadsheetRow("Export", 2, listOf("SNo", "Name", "Phone", "Body", "Date", "Type")),
+            SmsRawSpreadsheetRow("Export", 3, listOf("1", "أحمد", "770250520", "رسالة", "2026-12-01", "inbox"))
+        )
+
+        val detection = SmsColumnDetector.detect(rows)
+        assertEquals(2L, detection.headerRowNumber)
+        assertNotNull(detection.mapping)
+        assertEquals(3, detection.mapping?.bodyColumn)
+    }
+
+    @Test
     fun rejectsGenericArabicFourColumnLayoutOutsideTheSevenApprovedTemplates() {
         val rows = listOf(
             SmsRawSpreadsheetRow(
