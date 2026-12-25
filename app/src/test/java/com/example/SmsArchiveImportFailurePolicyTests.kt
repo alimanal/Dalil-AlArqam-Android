@@ -15,6 +15,15 @@ class SmsArchiveImportFailurePolicyTests {
     }
 
     @Test
+    fun explicitWorkbookFormatFailuresArePermanent() {
+        assertTrue(
+            SmsArchiveImportFailurePolicy.isPermanentReadFailure(
+                com.example.domain.sms.SmsArchivePermanentReadException("malformed workbook")
+            )
+        )
+    }
+
+    @Test
     fun mappingValidationErrorsAreNotClassifiedAsCorruptSourceFiles() {
         assertFalse(SmsArchiveImportFailurePolicy.isPermanentReadFailure(IllegalArgumentException("missing sheet mapping")))
     }
