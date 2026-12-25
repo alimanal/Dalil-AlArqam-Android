@@ -355,10 +355,10 @@ object SmsImportPipeline {
         }
 
     private fun dateFormatter(pattern: String, zone: TimeZone): SimpleDateFormat =
-        requireNotNull(DATE_FORMATTERS.get()[pattern]).apply { timeZone = zone }
+        requireNotNull(DATE_FORMATTERS.get()).getValue(pattern).apply { timeZone = zone }
 
     private fun timeFormatter(pattern: String): SimpleDateFormat =
-        requireNotNull(TIME_FORMATTERS.get()[pattern])
+        requireNotNull(TIME_FORMATTERS.get()).getValue(pattern)
 
     fun parseTimestamp(
         dateValue: String,
