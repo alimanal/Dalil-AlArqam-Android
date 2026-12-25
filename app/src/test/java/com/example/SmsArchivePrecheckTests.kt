@@ -2,6 +2,7 @@ package com.example
 
 import com.example.domain.sms.SmsArchivePrecheck
 import com.example.ui.viewmodel.SmsArchiveStagingByteBudget
+import com.example.ui.viewmodel.SmsArchiveAcceptedPreviewSlots
 import com.example.ui.viewmodel.calculateSmsStagingBudgetLimitBytes
 import com.example.domain.sms.SmsArchiveMonotonicProgress
 import com.example.domain.sms.SmsArchiveProgressSnapshot
@@ -20,6 +21,8 @@ import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -71,6 +74,29 @@ class SmsArchivePrecheckTests {
         assertFalse(budget.tryReserve(21L))
         budget.release(80L)
         assertTrue(budget.tryReserve(100L))
+    }
+
+    @Test
+    fun acceptedPreviewSlotsEnforceThe500FileCapUnderConcurrentPrechecks() {
+        val capacity = 500
+        val slots = SmsArchiveAcceptedPreviewSlots(capacity)
+        val pool = Executors.newFixedThreadPool(16)
+        val start = CountDownLatch(1)
+        try {
+            val attempts = (0 until 1_000).map {
+                pool.submit<Boolean> {
+                    start.await()
+                    slots.tryReserve()
+                }
+            }
+            start.countDown()
+            val accepted = attempts.count { it.get() }
+            assertEquals("Concurrent inspection must never reserve more than the configured cap.", capacity, accepted)
+            repeat(capacity) { slots.release() }
+            assertTrue("A released slot must be available for the next accepted file.", slots.tryReserve())
+        } finally {
+            pool.shutdownNow()
+        }
     }
 
     @Test
