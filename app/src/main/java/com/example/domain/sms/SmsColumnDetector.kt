@@ -303,18 +303,24 @@ object SmsColumnDetector {
                 .firstOrNull()
         val conversationStartDate = exactIndex("وقت البدء: التاريخ")
         val conversationStartTime = exactIndex("وقت البدء: الوقت")
-        val hasApprovedCellebriteStructure =
+        val chatNumber = exactIndex("دردشة #", "Chat #", "Chat Number")
+        val hasApprovedCellebriteChatStructure =
+            exactIndex("#") != null && chatNumber != null && arabicTime != null
+        val hasApprovedCellebriteMessageStructure =
             arabicTime != null &&
                 (explicitDirection != null || folder != null) &&
                 (messageFormat != null || exactIndex("نوع الرسالة") != null) &&
                 (exactIndex("#") != null || folder != null)
+        val hasApprovedCellebriteStructure =
+            hasApprovedCellebriteMessageStructure || hasApprovedCellebriteChatStructure
 
         if (arabicSender != null && arabicReceiver != null && arabicBody != null &&
             arabicDate != null && hasApprovedCellebriteStructure
         ) {
             // Template 5: full Cellebrite chat export; conversation start values are metadata.
-            if (conversationStartDate != null && conversationStartTime != null &&
-                arabicTime != null && messageFormat != null && folder != null
+            if (hasApprovedCellebriteChatStructure ||
+                (conversationStartDate != null && conversationStartTime != null &&
+                    arabicTime != null && messageFormat != null && folder != null)
             ) {
                 return directDetection(
                     arabicSender, arabicReceiver, arabicBody, arabicSentDate ?: arabicDate,
