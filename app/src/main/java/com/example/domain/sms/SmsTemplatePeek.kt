@@ -69,7 +69,7 @@ internal object SmsTemplatePeek {
                 output.write(buffer, 0, count)
             }
             val text = output.toString(StandardCharsets.UTF_8.name())
-            val delimiter = if (fileName.endsWith(".tsv", ignoreCase = true)) '\\t' else ','
+            val delimiter = if (fileName.endsWith(".tsv", ignoreCase = true)) '\t' else ','
             val rows = ArrayList<SmsRawSpreadsheetRow>(HEADER_SCAN_ROWS + VALID_DATA_ROWS_AFTER_HEADER)
             var physicalLine = 0L
             var headerFound = false
@@ -80,7 +80,7 @@ internal object SmsTemplatePeek {
                     physicalLine++
                     if (!headerFound && physicalLine > HEADER_SCAN_ROWS) break
                     val cells = splitDelimitedLine(
-                        if (physicalLine == 1L) line.removePrefix("\\uFEFF") else line,
+                        if (physicalLine == 1L) line.removePrefix("\uFEFF") else line,
                         delimiter
                     )
                     if (cells.any(String::isNotBlank)) {
