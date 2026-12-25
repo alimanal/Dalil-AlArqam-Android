@@ -10,6 +10,8 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
 import java.io.InputStreamReader
+import java.io.ByteArrayOutputStream
+import java.io.StringReader
 import java.math.BigDecimal
 import java.nio.charset.StandardCharsets
 import java.util.TreeMap
@@ -22,6 +24,7 @@ import java.util.zip.ZipFile
 internal object SmsTemplatePeek {
     private const val HEADER_SCAN_ROWS = 60
     private const val VALID_DATA_ROWS_AFTER_HEADER = 5
+    private const val MAX_DELIMITED_PEEK_BYTES = 128 * 1024
     private const val MAX_SHARED_STRINGS = 1_000
     private const val MAX_COLUMNS = 256
     private const val SHARED_PREFIX = "__SMS_SHARED_INDEX__:"
@@ -37,20 +40,67 @@ internal object SmsTemplatePeek {
         }
     }
 
-    /** Compatibility overload for callers/tests that supply a byte stream. */
+    /**
+     * Fast non-seekable precheck. Delimited exports are inspected directly from the source
+     * stream with a strict byte budget. ZIP-based XLS/XLSX need random access; they return
+     * INDETERMINATE so the caller stages one durable copy before parsing them.
+     */
     fun inspect(fileName: String, input: InputStream): SmsTemplatePeekResult {
-        val extension = fileName.substringAfterLast('.', "xlsx").lowercase()
-            .takeIf { it.matches(Regex("[a-z0-9]{1,8}")) } ?: "xlsx"
-        val temporary = runCatching { File.createTempFile("sms-template-peek-", ".$extension") }
-            .getOrElse { return SmsTemplatePeekResult.NO_MATCH }
+        return when (fileName.substringAfterLast('.', "").lowercase()) {
+            "csv", "tsv" -> inspectDelimitedStream(fileName, input)
+            "xlsx", "xlsm", "xls" -> SmsTemplatePeekResult.INDETERMINATE
+            else -> SmsTemplatePeekResult.NO_MATCH
+        }
+    }
+
+    private fun inspectDelimitedStream(fileName: String, input: InputStream): SmsTemplatePeekResult {
         return try {
-            FileInputStream(temporary).close()
-            temporary.outputStream().use { output -> input.copyTo(output, 64 * 1024) }
-            inspect(fileName, temporary)
+            val output = ByteArrayOutputStream(MAX_DELIMITED_PEEK_BYTES)
+            val buffer = ByteArray(8 * 1024)
+            var reachedEof = false
+            while (output.size() < MAX_DELIMITED_PEEK_BYTES) {
+                val remaining = MAX_DELIMITED_PEEK_BYTES - output.size()
+                val count = input.read(buffer, 0, minOf(buffer.size, remaining))
+                if (count < 0) {
+                    reachedEof = true
+                    break
+                }
+                if (count == 0) continue
+                output.write(buffer, 0, count)
+            }
+            val text = output.toString(StandardCharsets.UTF_8.name())
+            val delimiter = if (fileName.endsWith(".tsv", ignoreCase = true)) '\\t' else ','
+            val rows = ArrayList<SmsRawSpreadsheetRow>(HEADER_SCAN_ROWS + VALID_DATA_ROWS_AFTER_HEADER)
+            var physicalLine = 0L
+            var headerFound = false
+            var dataRowsAfterHeader = 0
+            BufferedReader(StringReader(text)).use { reader ->
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    physicalLine++
+                    if (!headerFound && physicalLine > HEADER_SCAN_ROWS) break
+                    val cells = splitDelimitedLine(
+                        if (physicalLine == 1L) line.removePrefix("\\uFEFF") else line,
+                        delimiter
+                    )
+                    if (cells.any(String::isNotBlank)) {
+                        rows += SmsRawSpreadsheetRow(fileName.substringBeforeLast('.'), physicalLine, cells)
+                        if (!headerFound && SmsColumnDetector.isSmsHeaderRow(cells)) {
+                            headerFound = true
+                        } else if (headerFound) {
+                            dataRowsAfterHeader++
+                            if (dataRowsAfterHeader >= VALID_DATA_ROWS_AFTER_HEADER) break
+                        }
+                    }
+                }
+            }
+            when {
+                isStrictSmsTemplate(fileName, rows) -> SmsTemplatePeekResult.MATCH
+                reachedEof -> SmsTemplatePeekResult.NO_MATCH
+                else -> SmsTemplatePeekResult.INDETERMINATE
+            }
         } catch (_: Exception) {
-            SmsTemplatePeekResult.NO_MATCH
-        } finally {
-            temporary.delete()
+            SmsTemplatePeekResult.INDETERMINATE
         }
     }
 
