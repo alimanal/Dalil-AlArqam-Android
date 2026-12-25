@@ -591,8 +591,11 @@ internal suspend fun SmsArchiveDao.insertMessagesDeduplicatedFast(
         // First recognize exact physical-row replays from a prior WorkManager attempt.
         // The source-row unique index keeps this lookup bounded to at most one row per candidate.
         val replayedIdentities = HashSet<SmsContentIdentity>()
+        val identityByMessage = candidates.entries.associate { (identity, message) -> message to identity }
         candidates.values.chunked(DUPLICATE_LOOKUP_CHUNK_SIZE).forEach { chunk ->
-            val candidatesBySourceRow = chunk.associateBy { Triple(it.sourceFileId, it.sheetName, it.rowNumber) }
+            val candidatesBySourceRow = chunk.associate { message ->
+                Triple(message.sourceFileId, message.sheetName, message.rowNumber) to identityByMessage.getValue(message)
+            }
             val args = ArrayList<Any>(chunk.size * 3)
             val predicates = chunk.joinToString(" OR ") {
                 args += it.sourceFileId
@@ -612,7 +615,7 @@ internal suspend fun SmsArchiveDao.insertMessagesDeduplicatedFast(
             findSourceRowCandidatesCursor(query).use { cursor ->
                 while (cursor.moveToNext()) {
                     val sourceKey = Triple(cursor.getLong(0), cursor.getString(1), cursor.getLong(2))
-                    val candidate = candidatesBySourceRow[sourceKey] ?: continue
+                    val candidateIdentity = candidatesBySourceRow[sourceKey] ?: continue
                     val identity = smsContentIdentity(
                         cursor.getString(3),
                         cursor.getString(4),
@@ -620,8 +623,8 @@ internal suspend fun SmsArchiveDao.insertMessagesDeduplicatedFast(
                         cursor.getString(6),
                         ownerPhone
                     )
-                    if (identity == candidate.contentIdentity(ownerPhone)) {
-                        replayedIdentities += identity
+                    if (identity == candidateIdentity) {
+                        replayedIdentities += candidateIdentity
                     }
                 }
             }
@@ -629,10 +632,10 @@ internal suspend fun SmsArchiveDao.insertMessagesDeduplicatedFast(
 
         var duplicateInArchive = 0
         val remainingCandidates = candidates.values.filter {
-            it.contentIdentity(ownerPhone) !in replayedIdentities
+            identityByMessage.getValue(it) !in replayedIdentities
         }
         val notYetStored = remainingCandidates.chunked(DUPLICATE_LOOKUP_CHUNK_SIZE).flatMap { chunk ->
-            val candidatesByIdentity = chunk.associateBy { it.contentIdentity(ownerPhone) }
+            val candidatesByIdentity = chunk.associateBy { identityByMessage.getValue(it) }
             val args = ArrayList<Any>(1 + chunk.size * 3)
             args += archiveId
             val predicates = chunk.joinToString(" OR ") {
@@ -666,7 +669,7 @@ internal suspend fun SmsArchiveDao.insertMessagesDeduplicatedFast(
                 }
             }
             duplicateInArchive += existingIdentities.size
-            chunk.filter { it.contentIdentity(ownerPhone) !in existingIdentities }
+            chunk.filter { identityByMessage.getValue(it) !in existingIdentities }
         }
         if (notYetStored.isEmpty()) {
             return@withTransaction SmsBatchInsertResult(0, duplicateInBatch, duplicateInArchive, 0)
