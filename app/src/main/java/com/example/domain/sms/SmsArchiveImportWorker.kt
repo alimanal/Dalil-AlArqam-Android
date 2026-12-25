@@ -16,7 +16,6 @@ import com.example.DaleelApplication
 import com.example.R
 import com.example.data.db.entity.SmsArchiveFileEntity
 import com.example.data.db.dao.insertMessagesDeduplicatedFast
-import com.example.data.db.dao.SmsArchiveDuplicateIndex
 import com.example.data.db.entity.SmsMessageEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.decodeFromString
@@ -102,7 +101,6 @@ class SmsArchiveImportWorker(
         val dao = database.smsArchiveDao()
         val pendingTaskIds = manifest.taskIds.filterNot { it in manifest.completedTaskIds }
 
-        val duplicateIndexes = mutableMapOf<Long, SmsArchiveDuplicateIndex>()
         val archiveOwnerPhones = mutableMapOf<Long, String?>()
         val seenSourceHashes = mutableMapOf<Long, MutableSet<String>>()
         val preparedTasks = ArrayList<PreparedBatchTask>(pendingTaskIds.size)
@@ -298,19 +296,12 @@ class SmsArchiveImportWorker(
                     counters.reviewRows += chunk.reviewRows
 
                     if (chunk.messages.isNotEmpty()) {
-                        val duplicateIndex = duplicateIndexes[preparedTask.task.archiveId]
-                            ?: SmsArchiveDuplicateIndex(
-                                archiveId = preparedTask.task.archiveId,
-                                ownerPhone = preparedTask.ownerPhone,
-                                existing = dao.loadArchiveDuplicateMetadata(preparedTask.task.archiveId)
-                            ).also { duplicateIndexes[preparedTask.task.archiveId] = it }
-                        // This is the only call site in the batch path that writes message rows
-                        // or mutates the archive duplicate index.
+                        // The DAO checks only the bounded candidate tuples against the
+                        // composite SQLCipher indexes; no whole-archive metadata preload.
                         val insertResult = dao.insertMessagesDeduplicatedFast(
                             database = database,
                             messages = chunk.messages,
-                            ownerPhone = preparedTask.ownerPhone,
-                            duplicateIndex = duplicateIndex
+                            ownerPhone = preparedTask.ownerPhone
                         )
                         counters.insertedRows += insertResult.inserted
                         counters.duplicateRows += insertResult.duplicateInBatch +
@@ -369,10 +360,6 @@ class SmsArchiveImportWorker(
                                 retryRequired = true
                             } else {
                                 dao.deleteMessagesForSourceFile(preparedTask.sourceFileId)
-                                // Removed partial rows must also be removed from the session index.
-                                duplicateIndexes[task.archiveId]?.rebuild(
-                                    dao.loadArchiveDuplicateMetadata(task.archiveId)
-                                )
                                 dao.updateFileStats(
                                     preparedTask.sourceFileId,
                                     0,
