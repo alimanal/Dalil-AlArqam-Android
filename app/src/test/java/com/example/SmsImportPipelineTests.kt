@@ -679,7 +679,7 @@ class SmsImportPipelineTests {
     }
 
     @Test
-    fun prefersTheFirstRowAsHeadersWhenNoTitleOrDescriptionPrecedesIt() {
+    fun rejectsFourColumnArabicNearMatchEvenWhenItIsTheFirstHeaderRow() {
         val firstHeader = SmsRawSpreadsheetRow(
             "NormalExport", 1, listOf("من", "إلى", "المضمون", "الختم الزمني: التاريخ")
         )
@@ -690,9 +690,8 @@ class SmsImportPipelineTests {
             "NormalExport", 3, listOf("من", "إلى", "المضمون", "الختم الزمني: التاريخ")
         )
         val detected = SmsColumnDetector.detect(listOf(firstHeader, data, laterHeaderLikeRow))
-        assertEquals(1L, detected.headerRowNumber)
-        assertEquals(0, detected.mapping?.senderColumn)
-        assertEquals(1, detected.mapping?.receiverColumn)
+        assertNull(detected.mapping)
+        assertNull(detected.headerRowNumber)
     }
 
     @Test
