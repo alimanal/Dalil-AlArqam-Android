@@ -27,6 +27,8 @@ internal object SmsTemplatePeek {
     private const val MAX_DELIMITED_PEEK_BYTES = 128 * 1024
     private const val MAX_SHARED_STRINGS = 1_000
     private const val MAX_COLUMNS = 256
+    private const val MAX_CELL_TEXT_CHARS = 1_048_576
+    private const val MAX_SHARED_STRING_CHARS = 4 * 1024 * 1024
     private const val SHARED_PREFIX = "__SMS_SHARED_INDEX__:"
     private val worksheetPath = Regex("""xl/worksheets/[^/]+\.xml""")
 
@@ -162,7 +164,13 @@ internal object SmsTemplatePeek {
                         }
                         "t" -> if (insideString) insideText = true
                     }
-                    XmlPullParser.TEXT -> if (insideString && insideText) value.append(parser.text.orEmpty())
+                    XmlPullParser.TEXT -> if (insideString && insideText) {
+                        val text = parser.text.orEmpty()
+                        if (value.length.toLong() + text.length > MAX_SHARED_STRING_CHARS) {
+                            throw IOException("تجاوز نص مشترك في معاينة XLSX الحد الآمن.")
+                        }
+                        value.append(text)
+                    }
                     XmlPullParser.END_TAG -> when (parser.name) {
                         "t" -> insideText = false
                         "si" -> if (insideString) {
@@ -224,7 +232,13 @@ internal object SmsTemplatePeek {
                     "v" -> if (insideCell) insideValue = true
                     "t" -> if (insideCell && cellType == "inlineStr") insideInlineText = true
                 }
-                XmlPullParser.TEXT -> if (insideValue || insideInlineText) cellText.append(parser.text.orEmpty())
+                XmlPullParser.TEXT -> if (insideValue || insideInlineText) {
+                    val text = parser.text.orEmpty()
+                    if (cellText.length.toLong() + text.length > MAX_CELL_TEXT_CHARS) {
+                        throw IOException("تجاوزت خلية XLSX حد المعاينة الآمن.")
+                    }
+                    cellText.append(text)
+                }
                 XmlPullParser.END_TAG -> when (parser.name) {
                     "v" -> insideValue = false
                     "t" -> insideInlineText = false
@@ -293,7 +307,7 @@ internal object SmsTemplatePeek {
                 workbook.close()
             }
         } catch (_: Exception) {
-            SmsTemplatePeekResult.NO_MATCH
+            SmsTemplatePeekResult.INDETERMINATE
         }
     }
 
@@ -323,7 +337,7 @@ internal object SmsTemplatePeek {
                 if (isStrictSmsTemplate(fileName, rows)) SmsTemplatePeekResult.MATCH else SmsTemplatePeekResult.NO_MATCH
             }
         } catch (_: Exception) {
-            SmsTemplatePeekResult.NO_MATCH
+            SmsTemplatePeekResult.INDETERMINATE
         }
     }
 
