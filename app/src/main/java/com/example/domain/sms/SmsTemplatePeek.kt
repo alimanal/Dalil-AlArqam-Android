@@ -32,7 +32,6 @@ internal object SmsTemplatePeek {
         return when (fileName.substringAfterLast('.', "").lowercase()) {
             "xlsx", "xlsm" -> inspectXlsx(fileName, file)
             "xls" -> inspectXls(fileName, file)
-            "csv", "tsv" -> inspectDelimited(fileName, file)
             else -> SmsTemplatePeekResult.NO_MATCH
         }
     }
