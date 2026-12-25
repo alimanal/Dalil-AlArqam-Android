@@ -147,8 +147,9 @@ data class SmsSheetMappingDraft(
     }
 }
 
-private const val MAX_SMS_FOLDER_SCAN_DIRECTORIES = 5_000
-private const val MAX_SMS_FOLDER_SCAN_FILES = 20_000
+private const val MAX_SMS_FOLDER_SCAN_DIRECTORIES = 2_000
+private const val MAX_SMS_FOLDER_SCAN_FILES = 2_000
+private const val MAX_SMS_IMPORT_ACCEPTED_FILES = 500
 
 private data class SmsFolderScanResult(
     val files: List<SmsFolderImportFile>,
@@ -1428,7 +1429,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                                 } else {
                                     if (result.size >= MAX_SMS_FOLDER_SCAN_FILES) {
                                         throw IllegalStateException(
-                                            "تجاوز المجلد حد 20,000 ملف؛ اختر مجلداً فرعياً أصغر حتى لا تُستورد بيانات ناقصة."
+                                            "تجاوز المجلد حد 2,000 ملف مرشح؛ اختر مجلداً فرعياً أصغر حتى لا تُستورد بيانات ناقصة."
                                         )
                                     }
                                     result += SmsFolderImportFile(
@@ -1454,7 +1455,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         }
 
         if (pending.isNotEmpty() || directoryLimitReached) {
-            throw IllegalStateException("تجاوز المجلد حد 5,000 مجلد فرعي؛ اختر مستوى أعمق حتى لا تُهمل ملفات بصمت.")
+            throw IllegalStateException("تجاوز المجلد حد 2,000 مجلد فرعي؛ اختر مستوى أعمق حتى لا تُهمل ملفات بصمت.")
         }
         emitScanProgress("اكتمل مسح المجلدات: ${result.size} ملفاً مرشحاً.", force = true)
         return SmsFolderScanResult(result, issues.distinct().take(100))
@@ -1559,6 +1560,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             }
             try {
                 val distinctUris = uris.distinct()
+                require(distinctUris.size <= MAX_SMS_IMPORT_ACCEPTED_FILES) {
+                    "حد الاستيراد الآمن هو 500 ملف في الدفعة الواحدة؛ قسّم المجلد إلى دفعات أصغر."
+                }
                 val skippedIssues = preSkippedFileIssues.toMutableList()
                 var skippedFileCount = 0
                 data class InspectionOutcome(
