@@ -59,12 +59,17 @@ class SmsArchivePrecheckTests {
     }
 
     @Test
-    fun rejectsSingleSheetContactXlsxFromSourceStreamWithoutStaging() {
+    fun rejectsSingleSheetContactXlsxFromSourceStreamWithoutStaging() = runBlocking {
         val bytes = workbookWithWorksheet(nonSmsWorksheet())
-        assertEquals(
-            SmsTemplatePeekResult.NO_MATCH,
-            SmsTemplatePeek.inspect("contacts.xlsx", ByteArrayInputStream(bytes))
+        val peek = SmsTemplatePeek.inspect("contacts.xlsx", ByteArrayInputStream(bytes))
+        assertEquals(SmsTemplatePeekResult.NO_MATCH, peek)
+        val stageCount = AtomicInteger(0)
+        val staged = SmsArchivePrecheck.stageIfAccepted(
+            peek = { peek },
+            stage = { stageCount.incrementAndGet() }
         )
+        assertNull(staged)
+        assertEquals(0, stageCount.get())
     }
 
     @Test
