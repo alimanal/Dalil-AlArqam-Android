@@ -299,7 +299,7 @@ class SmsArchiveImportTaskJournal(context: Context) {
         }
         val isComplete = completed.size == manifest.taskIds.size
         val updated = manifest.copy(
-            completedTaskIds = if (isComplete) completed.toList() else manifest.completedTaskIds,
+            completedTaskIds = if (isComplete) manifest.taskIds.filter { it in completed } else manifest.completedTaskIds,
             importedFiles = manifest.importedFiles + result.importedFiles,
             skippedFiles = manifest.skippedFiles + result.skippedFiles,
             duplicateFiles = manifest.duplicateFiles + result.duplicateFiles,
