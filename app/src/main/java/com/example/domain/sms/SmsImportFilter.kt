@@ -49,10 +49,10 @@ object SmsImportFilter {
     ) {
         // Settings are immutable for one import task; normalize their allowlists once.
         internal val normalizedAllowedSenders: Set<String> by lazy(LazyThreadSafetyMode.NONE) {
-            allowedSenders.map(::normalizeToken).filter(String::isNotEmpty).toSet()
+            allowedSenders.map { SmsImportFilter.normalizeToken(it) }.filter(String::isNotEmpty).toSet()
         }
         internal val normalizedAllowedPhrases: List<String> by lazy(LazyThreadSafetyMode.NONE) {
-            allowedPhrases.map(::normalizeBody).filter(String::isNotEmpty)
+            allowedPhrases.map { SmsImportFilter.normalizeBody(it) }.filter(String::isNotEmpty)
         }
     }
 
@@ -134,7 +134,7 @@ object SmsImportFilter {
             return Result(Decision.KEEP, Reason.PERSONAL_OR_UNCLASSIFIED, "رسالة تحقق أو رمز أمان؛ تم الاحتفاظ بها.")
         }
 
-        if (settings.excludeMissedCallNotifications && isMissedCallNotification(normalizedBody)) {
+        if (settings.excludeMissedCallNotifications && isMissedCallNotificationNormalized(normalizedBody)) {
             return Result(Decision.EXCLUDE, Reason.MISSED_CALL_NOTIFICATION, "إشعار آلي بمكالمة فائتة أو مفقودة.")
         }
 
@@ -201,7 +201,7 @@ object SmsImportFilter {
             return Result(Decision.KEEP, Reason.PERSONAL_OR_UNCLASSIFIED, "رسالة تحقق أو رمز أمان؛ تم الاحتفاظ بها.")
         }
 
-        if (settings.excludeMissedCallNotifications && isMissedCallNotification(body)) {
+        if (settings.excludeMissedCallNotifications && isMissedCallNotificationNormalized(body)) {
             return Result(Decision.EXCLUDE, Reason.MISSED_CALL_NOTIFICATION, "إشعار آلي بمكالمة فائتة أو مفقودة.")
         }
 
@@ -235,22 +235,20 @@ object SmsImportFilter {
     private val ARABIC_DIACRITICS_REGEX = Regex("""[\u064B-\u065F\u0670]""")
     private val TOKEN_SEPARATOR_REGEX = Regex("""[\p{Punct}\p{Z}\s]+""")
 
-    internal fun isMissedCallNotification(body: String): Boolean {
-        // Normalize first: ArabicNormalizer maps ة to ه and converts both Arabic digit sets.
-        val normalized = normalizeBody(ArabicNormalizer.normalize(body))
+    internal fun isMissedCallNotification(body: String): Boolean =
+        isMissedCallNotificationNormalized(normalizeBody(ArabicNormalizer.normalize(body)))
+
+    private fun isMissedCallNotificationNormalized(normalized: String): Boolean {
+        // normalized input avoids running Arabic/whitespace normalization a second time per row.
         val hasMissedCallPhrase = MISSED_CALL_PHRASES.any(normalized::contains)
         val hasFromMarker = normalized.split(' ').contains("من")
         val hasCallerNumber = MISSED_CALL_NUMBER_REGEX
             .containsMatchIn(ArabicNormalizer.normalizeDigitsToAscii(normalized))
-        // [مُضاف] YOU / MTN Yemen uses a numeric sender and "اتصل بك في" followed by a call count.
         val youMtnNotice = YOU_MTN_NOTICE_REGEX
             .containsMatchIn(normalized) &&
             (normalized.contains("عددالمرات") || normalized.contains("عدد المرات"))
-
-        // [مُضاف] Mawjood uses the English service signature rather than a caller number.
         val mawjoodNotice = normalized.contains("missed call s") &&
             normalized.contains("mawjood service")
-
         return youMtnNotice || mawjoodNotice ||
             (hasMissedCallPhrase && hasFromMarker && hasCallerNumber)
     }
