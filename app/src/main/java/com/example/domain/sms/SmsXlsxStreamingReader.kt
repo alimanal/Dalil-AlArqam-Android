@@ -2,8 +2,14 @@ package com.example.domain.sms
 
 import android.util.Xml
 import org.xmlpull.v1.XmlPullParser
+import java.io.Closeable
 import java.io.File
+import java.io.IOException
+import java.io.RandomAccessFile
 import java.math.BigDecimal
+import java.nio.charset.StandardCharsets
+import java.util.LinkedHashMap
+import java.util.UUID
 import java.util.TreeMap
 import java.util.zip.ZipFile
 
@@ -15,19 +21,26 @@ data class SmsWorkbookSheet(
 /** Reads XLSX worksheets one row at a time with shared strings held in memory. */
 class SmsXlsxStreamingReader(
     private val file: File,
-    @Suppress("UNUSED_PARAMETER") cacheDirectory: File,
+    private val cacheDirectory: File,
     private val previewMode: Boolean = false
 ) : SmsStreamingSpreadsheetReader {
 
     private val zip = ZipFile(file)
     private var inMemorySharedStrings: List<String>? = null
+    private var spilledSharedStrings: SmsSharedStringsDiskStore? = null
     private val previewSharedStringIndexes = LinkedHashSet<Long>()
     private val previewSharedStrings = HashMap<Long, String>()
 
     init {
         require(file.isFile) { "ملف Excel غير موجود." }
         if (!previewMode) {
-            inMemorySharedStrings = loadSharedStringsInMemory()
+            try {
+                loadSharedStrings()
+            } catch (error: Exception) {
+                runCatching { spilledSharedStrings?.close() }
+                runCatching { zip.close() }
+                throw error
+            }
         }
     }
 
@@ -260,45 +273,81 @@ class SmsXlsxStreamingReader(
         return delivered
     }
 
-    private fun loadSharedStringsInMemory(): List<String> {
-        val entry = zip.getEntry("xl/sharedStrings.xml") ?: return emptyList()
+    /**
+     * Keep shared strings in heap only while their estimated object footprint stays under
+     * 24 MiB. Larger tables spill to a temporary indexed binary store (not a per-file SQLite
+     * database); random lookup remains O(1), and close() removes both temporary files.
+     */
+    private fun loadSharedStrings() {
+        val entry = zip.getEntry("xl/sharedStrings.xml")
+        if (entry == null) {
+            inMemorySharedStrings = emptyList()
+            return
+        }
         val estimatedCapacity = if (entry.size > 0L) {
             (entry.size / 64L).coerceAtMost(SHARED_STRINGS_MEMORY_LIMIT_BYTES / 64L)
                 .coerceAtLeast(16L).toInt()
-        } else {
-            16
-        }
+        } else 16
         val values = ArrayList<String>(estimatedCapacity)
+        var estimatedMemoryBytes = 0L
+        var diskStore: SmsSharedStringsDiskStore? = null
         val parser = Xml.newPullParser()
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-        zip.getInputStream(entry).use { input ->
-            parser.setInput(input, "UTF-8")
-            var event = parser.eventType
-            var inString = false
-            var inText = false
-            val value = StringBuilder()
-            while (event != XmlPullParser.END_DOCUMENT) {
-                when (event) {
-                    XmlPullParser.START_TAG -> when (parser.name) {
-                        "si" -> {
-                            inString = true
-                            value.setLength(0)
+        try {
+            zip.getInputStream(entry).use { input ->
+                parser.setInput(input, "UTF-8")
+                var event = parser.eventType
+                var inString = false
+                var inText = false
+                val value = StringBuilder()
+                while (event != XmlPullParser.END_DOCUMENT) {
+                    when (event) {
+                        XmlPullParser.START_TAG -> when (parser.name) {
+                            "si" -> {
+                                inString = true
+                                value.setLength(0)
+                            }
+                            "t" -> if (inString) inText = true
                         }
-                        "t" -> if (inString) inText = true
-                    }
-                    XmlPullParser.TEXT -> if (inString && inText) value.append(parser.text.orEmpty())
-                    XmlPullParser.END_TAG -> when (parser.name) {
-                        "t" -> inText = false
-                        "si" -> if (inString) {
-                            values += value.toString()
-                            inString = false
+                        XmlPullParser.TEXT -> if (inString && inText) {
+                            value.append(parser.text.orEmpty())
+                        }
+                        XmlPullParser.END_TAG -> when (parser.name) {
+                            "t" -> inText = false
+                            "si" -> if (inString) {
+                                val sharedString = value.toString()
+                                val estimatedStringBytes = sharedString.length.toLong() * 2L + 40L
+                                if (diskStore == null &&
+                                    estimatedMemoryBytes + estimatedStringBytes <= SHARED_STRINGS_MEMORY_LIMIT_BYTES
+                                ) {
+                                    values += sharedString
+                                    estimatedMemoryBytes += estimatedStringBytes
+                                } else {
+                                    if (diskStore == null) {
+                                        val created = SmsSharedStringsDiskStore(cacheDirectory)
+                                        values.forEach(created::append)
+                                        values.clear()
+                                        diskStore = created
+                                    }
+                                    diskStore.append(sharedString)
+                                }
+                                inString = false
+                            }
                         }
                     }
+                    event = parser.next()
                 }
-                event = parser.next()
             }
+            if (diskStore == null) {
+                inMemorySharedStrings = values
+            } else {
+                spilledSharedStrings = diskStore
+                inMemorySharedStrings = null
+            }
+        } catch (error: Exception) {
+            diskStore?.close()
+            throw error
         }
-        return values
     }
 
     private fun resolveCellValue(type: String, raw: String): String {
@@ -312,7 +361,12 @@ class SmsXlsxStreamingReader(
                         "$PREVIEW_SHARED_STRING_PREFIX$index"
                     }
                 } else {
-                    inMemorySharedStrings?.getOrNull(index.toInt()).orEmpty()
+                    if (index <= Int.MAX_VALUE.toLong()) {
+                        inMemorySharedStrings?.getOrNull(index.toInt())
+                            ?: spilledSharedStrings?.get(index).orEmpty()
+                    } else {
+                        spilledSharedStrings?.get(index).orEmpty()
+                    }
                 }
             }.orEmpty()
             "inlineStr", "str", "e" -> raw
@@ -381,6 +435,8 @@ class SmsXlsxStreamingReader(
         if (isEmpty()) null else lastKey()
 
     override fun close() {
+        runCatching { spilledSharedStrings?.close() }.fold(onSuccess = {}, onFailure = {})
+        spilledSharedStrings = null
         runCatching { zip.close() }.fold(onSuccess = {}, onFailure = {})
     }
 
@@ -390,5 +446,72 @@ class SmsXlsxStreamingReader(
         private const val PREVIEW_DATA_SAMPLE_ROWS = 5
         private const val SHARED_STRINGS_MEMORY_LIMIT_BYTES = 24L * 1024L * 1024L
         private const val PREVIEW_SHARED_STRING_PREFIX = "\\u0001SMS_SHARED:"
+    }
+}
+
+
+/**
+ * Disk-backed random-access shared-string table. The fixed-width offset file allows O(1)
+ * lookup without retaining a Long offset for every unique string in heap.
+ */
+private class SmsSharedStringsDiskStore(cacheDirectory: File) : Closeable {
+    private val token = UUID.randomUUID().toString()
+    private val indexFile = File(cacheDirectory, "sms-shared-strings-index-$token.bin")
+    private val dataFile = File(cacheDirectory, "sms-shared-strings-data-$token.bin")
+    private val index = RandomAccessFile(indexFile, "rw")
+    private val data = RandomAccessFile(dataFile, "rw")
+    private var count = 0L
+    private val cache = object : LinkedHashMap<Long, String>(CACHE_CAPACITY, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, String>?): Boolean =
+            size > CACHE_CAPACITY
+    }
+
+    init {
+        if (!cacheDirectory.exists() && !cacheDirectory.mkdirs()) {
+            throw IOException("تعذر إنشاء مجلد التخزين المؤقت لسلاسل XLSX.")
+        }
+    }
+
+    @Synchronized
+    fun append(value: String) {
+        val bytes = value.toByteArray(StandardCharsets.UTF_8)
+        if (bytes.size > MAX_SHARED_STRING_BYTES) {
+            throw IOException("تجاوزت قيمة نصية واحدة في XLSX الحد الآمن البالغ 16 MiB.")
+        }
+        val offset = data.length()
+        data.seek(offset)
+        data.writeInt(bytes.size)
+        data.write(bytes)
+        index.seek(count * Long.SIZE_BYTES)
+        index.writeLong(offset)
+        count++
+    }
+
+    @Synchronized
+    fun get(stringIndex: Long): String? {
+        if (stringIndex < 0L || stringIndex >= count) return null
+        cache[stringIndex]?.let { return it }
+        index.seek(stringIndex * Long.SIZE_BYTES)
+        val offset = index.readLong()
+        if (offset < 0L || offset >= data.length()) return null
+        data.seek(offset)
+        val length = data.readInt()
+        if (length < 0 || length > MAX_SHARED_STRING_BYTES) return null
+        val bytes = ByteArray(length)
+        data.readFully(bytes)
+        return String(bytes, StandardCharsets.UTF_8).also { cache[stringIndex] = it }
+    }
+
+    override fun close() {
+        runCatching { index.close() }
+        runCatching { data.close() }
+        runCatching { indexFile.delete() }
+        runCatching { dataFile.delete() }
+        cache.clear()
+    }
+
+    private companion object {
+        const val CACHE_CAPACITY = 256
+        const val MAX_SHARED_STRING_BYTES = 16 * 1024 * 1024
     }
 }
