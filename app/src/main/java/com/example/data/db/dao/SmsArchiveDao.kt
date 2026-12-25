@@ -198,6 +198,20 @@ interface SmsArchiveDao {
     @Query("SELECT * FROM sms_archive_files WHERE archiveId = :archiveId AND contentHash = :contentHash AND status = 'COMPLETED' LIMIT 1")
     suspend fun findCompletedFileByHash(archiveId: Long, contentHash: String): SmsArchiveFileEntity?
 
+    @Query("""
+        SELECT * FROM sms_archive_files
+        WHERE archiveId = :archiveId
+          AND contentHash IN (:contentHashes)
+          AND status = 'COMPLETED'
+    """)
+    suspend fun findCompletedFilesByHashes(
+        archiveId: Long,
+        contentHashes: List<String>
+    ): List<SmsArchiveFileEntity>
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertArchiveFiles(files: List<SmsArchiveFileEntity>): List<Long>
+
     @Query("SELECT * FROM sms_archive_files WHERE archiveId = :archiveId ORDER BY importedAt DESC, id DESC")
     fun observeFiles(archiveId: Long): Flow<List<SmsArchiveFileEntity>>
 
