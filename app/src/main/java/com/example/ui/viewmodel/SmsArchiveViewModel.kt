@@ -1780,37 +1780,37 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     val staged = File(stagingDirectory, UUID.randomUUID().toString() + "-" + safeFileName(name))
                     stagedFile = staged
                     val digest = MessageDigest.getInstance("SHA-256")
-                        val input = app.contentResolver.openInputStream(uri)
-                            ?: throw IllegalArgumentException("تعذر فتح ملف Excel المحدد: " + name)
-                        input.use { source ->
-                            FileOutputStream(staged).use { output ->
-                                val buffer = ByteArray(64 * 1024)
-                                var totalBytes = 0L
-                                val maxBytes = if (name.endsWith(".xls", ignoreCase = true)) {
-                                    15L * 1024L * 1024L
-                                } else MAX_SMS_STAGED_FILE_BYTES
-                                while (true) {
-                                    val count = source.read(buffer)
-                                    if (count < 0) break
-                                    if (count == 0) continue
-                                    totalBytes += count
-                                    if (totalBytes > maxBytes) {
-                                        throw SmsArchiveStagingBudgetExceededException()
-                                    }
-                                    if (stagingByteBudget != null &&
-                                        !stagingByteBudget.tryReserve(count.toLong())
-                                    ) {
-                                        throw SmsArchiveStagingBudgetExceededException()
-                                    }
-                                    reservedStagingBytes += count
-                                    digest.update(buffer, 0, count)
-                                    output.write(buffer, 0, count)
+                    val input = app.contentResolver.openInputStream(uri)
+                        ?: throw IllegalArgumentException("تعذر فتح ملف Excel المحدد: " + name)
+                    input.use { source ->
+                        FileOutputStream(staged).use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            var totalBytes = 0L
+                            val maxBytes = if (name.endsWith(".xls", ignoreCase = true)) {
+                                15L * 1024L * 1024L
+                            } else MAX_SMS_STAGED_FILE_BYTES
+                            while (true) {
+                                val count = source.read(buffer)
+                                if (count < 0) break
+                                if (count == 0) continue
+                                totalBytes += count
+                                if (totalBytes > maxBytes) {
+                                    throw SmsArchiveStagingBudgetExceededException()
                                 }
+                                if (stagingByteBudget != null &&
+                                    !stagingByteBudget.tryReserve(count.toLong())
+                                ) {
+                                    throw SmsArchiveStagingBudgetExceededException()
+                                }
+                                reservedStagingBytes += count
+                                digest.update(buffer, 0, count)
+                                output.write(buffer, 0, count)
                             }
                         }
-                        stagedHash = digest.digest().joinToString("") { byte ->
-                            (byte.toInt() and 0xff).toString(16).padStart(2, '0')
-                        }
+                    }
+                    stagedHash = digest.digest().joinToString("") { byte ->
+                        (byte.toInt() and 0xff).toString(16).padStart(2, '0')
+                    }
                     val hash = requireNotNull(stagedHash) { "تعذر حساب بصمة ملف SMS." }
                     val fallbackDisplayName = SmsArchiveFilenameParser.fallbackDisplayName(name)
                     val ownerSuggestion = if (ownerFolderSegments.isNullOrEmpty()) {
