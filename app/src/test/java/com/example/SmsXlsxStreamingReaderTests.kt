@@ -490,6 +490,61 @@ class SmsXlsxStreamingReaderTests {
         }
     }
 
+    @Test
+    fun previewSharedStringMemoryIsResetBetweenWorksheetSamples() = runBlocking {
+        val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-preview-sheet-cache").toFile()
+        val file = File(directory, "multiple-preview-sheets.xlsx")
+        try {
+            val sharedStrings = buildString {
+                append("""<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">""")
+                repeat(10) { append("<si><t>header-$it</t></si>") }
+                append("</sst>")
+            }
+            fun headerRow(startIndex: Int): String = buildString {
+                append("""<row r="1">""")
+                repeat(5) { column ->
+                    val letter = ('A'.code + column).toChar()
+                    append("""<c r="$letter" t="s"><v>${startIndex + column}</v></c>""")
+                }
+                append("</row>")
+            }
+            ZipOutputStream(file.outputStream()).use { zip ->
+                addEntry(zip, "xl/workbook.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="First" sheetId="1" r:id="rId1"/><sheet name="Second" sheetId="2" r:id="rId2"/></sheets></workbook>""")
+                addEntry(zip, "xl/_rels/workbook.xml.rels",
+                    """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/></Relationships>""")
+                addEntry(zip, "xl/sharedStrings.xml", sharedStrings)
+                addEntry(zip, "xl/worksheets/sheet1.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>${headerRow(0)}</sheetData></worksheet>""")
+                addEntry(zip, "xl/worksheets/sheet2.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>${headerRow(5)}</sheetData></worksheet>""")
+            }
+
+            val reader = SmsStreamingReaderFactory.open(file, directory, previewMode = true)
+            try {
+                val sheets = reader.sheets()
+                assertEquals(2, sheets.size)
+                reader.readSampleRows(sheets[0], 5)
+                val cachedAfterFirst = reader.javaClass.getDeclaredField("previewSharedStrings")
+                    .apply { isAccessible = true }.get(reader) as Map<*, *>
+                assertEquals((0L..4L).toSet(), cachedAfterFirst.keys)
+
+                reader.readSampleRows(sheets[1], 5)
+                val cachedAfterSecond = reader.javaClass.getDeclaredField("previewSharedStrings")
+                    .apply { isAccessible = true }.get(reader) as Map<*, *>
+                assertEquals(
+                    "Resolved strings from a prior sheet must not accumulate in the next worksheet preview cache.",
+                    (5L..9L).toSet(),
+                    cachedAfterSecond.keys
+                )
+            } finally {
+                reader.close()
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     private fun addEntry(zip: ZipOutputStream, name: String, content: String) {
         zip.putNextEntry(ZipEntry(name))
         zip.write(content.toByteArray(Charsets.UTF_8))
