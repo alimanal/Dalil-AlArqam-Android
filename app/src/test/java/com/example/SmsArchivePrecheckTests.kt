@@ -190,6 +190,18 @@ class SmsArchivePrecheckTests {
     }
 
     @Test
+    fun boundedParallelInspectionPreservesNullableResults() = runBlocking {
+        val results: List<String?> = SmsArchivePrecheck.mapOrderedWithLimit(
+            items = listOf(0, 1, 2, 3),
+            maxParallelism = 2
+        ) { index ->
+            if (index % 2 == 0) null else "file-$index"
+        }
+
+        assertEquals(listOf(null, "file-1", null, "file-3"), results)
+    }
+
+    @Test
     fun matchedPeekInvokesTheStagingPassExactlyOnce() = runBlocking {
         val peek = SmsTemplatePeek.inspect(
             "sms.xlsx",
