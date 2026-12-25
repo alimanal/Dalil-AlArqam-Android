@@ -93,6 +93,34 @@ internal class SmsArchiveStagingByteBudget(private val limitBytes: Long) {
     }
 }
 
+/**
+ * Reserves an accepted-file slot before copying a positive template candidate.
+ * This makes the 500-file cap exact even when several precheck workers finish together.
+ */
+internal class SmsArchiveAcceptedPreviewSlots(private val capacity: Int) {
+    private val reservedSlots = AtomicInteger(0)
+
+    init {
+        require(capacity >= 0) { "Preview capacity cannot be negative." }
+    }
+
+    fun tryReserve(): Boolean {
+        while (true) {
+            val current = reservedSlots.get()
+            if (current >= capacity) return false
+            if (reservedSlots.compareAndSet(current, current + 1)) return true
+        }
+    }
+
+    fun release() {
+        while (true) {
+            val current = reservedSlots.get()
+            check(current > 0) { "No accepted preview slot is reserved." }
+            if (reservedSlots.compareAndSet(current, current - 1)) return
+        }
+    }
+}
+
 data class SmsSheetMappingDraft(
     val sheetName: String,
     val headers: List<String>,
@@ -1602,7 +1630,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 var skippedFileCount = 0
                 var acceptedLimitSkippedCount = 0
                 var stagingBudgetSkippedCount = 0
-                val acceptedPreviewCount = AtomicInteger(0)
+                val acceptedPreviewSlots = SmsArchiveAcceptedPreviewSlots(MAX_SMS_IMPORT_ACCEPTED_FILES)
                 // StorageManager includes cache space Android can reclaim for this app.
                 // Use StatFs only as a compatibility fallback on API 24–25 or if the system
                 // storage query is unavailable; never use File.usableSpace for allocation decisions.
@@ -1650,7 +1678,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             batchFolderNumbersByUri[key]?.first,
                             batchFolderNumbersByUri[key]?.second,
                             displayName,
-                            acceptedPreviewCount,
+                            acceptedPreviewSlots,
                             stagingByteBudget
                         )
                     }
@@ -1765,13 +1793,10 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         batchFolderNumber: Int? = null,
         batchFolderCount: Int? = null,
         displayNameOverride: String? = null,
-        acceptedPreviewCount: AtomicInteger? = null,
+        acceptedPreviewSlots: SmsArchiveAcceptedPreviewSlots? = null,
         stagingByteBudget: SmsArchiveStagingByteBudget? = null
     ): SmsArchiveImportPreview? {
         val name = displayNameOverride ?: queryDisplayName(uri) ?: "sms-export"
-        if ((acceptedPreviewCount?.get() ?: 0) >= MAX_SMS_IMPORT_ACCEPTED_FILES) {
-            throw SmsArchiveAcceptedFileLimitException()
-        }
         if (SmsArchiveFilenameParser.isExcludedNonSmsFileName(name) ||
             !SmsStreamingReaderFactory.isSupportedExtension(name)
         ) return null
@@ -1784,6 +1809,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         var stagedHash: String? = null
         var retainedForWorker = false
         var reservedStagingBytes = 0L
+        var acceptedSlotReserved = false
         return try {
             SmsArchivePrecheck.stageIfAccepted(
                 peek = {
@@ -1792,6 +1818,12 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     input.use { source -> SmsTemplatePeek.inspect(name, source) }
                 },
                 stage = {
+                    if (acceptedPreviewSlots != null) {
+                        if (!acceptedPreviewSlots.tryReserve()) {
+                            throw SmsArchiveAcceptedFileLimitException()
+                        }
+                        acceptedSlotReserved = true
+                    }
                     val stagingDirectory = File(app.filesDir, "sms-archive-staging").apply { mkdirs() }
                     val staged = File(stagingDirectory, UUID.randomUUID().toString() + "-" + safeFileName(name))
                     stagedFile = staged
@@ -1913,11 +1945,6 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             batchFolderNumber = batchFolderNumber,
                             batchFolderCount = batchFolderCount
                         )
-                        if (acceptedPreviewCount != null &&
-                            acceptedPreviewCount.incrementAndGet() > MAX_SMS_IMPORT_ACCEPTED_FILES
-                        ) {
-                            throw SmsArchiveAcceptedFileLimitException()
-                        }
                         retainedForWorker = true
                         preview
                     }
@@ -1927,6 +1954,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             if (!retainedForWorker) {
                 val deleted = stagedFile?.delete() ?: true
                 if (deleted) stagingByteBudget?.release(reservedStagingBytes)
+                if (acceptedSlotReserved) acceptedPreviewSlots?.release()
             }
         }
     }
