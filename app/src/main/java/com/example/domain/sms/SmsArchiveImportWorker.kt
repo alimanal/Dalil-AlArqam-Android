@@ -364,8 +364,8 @@ class SmsArchiveImportWorker(
                             val permanentFailure =
                                 SmsArchiveImportFailurePolicy.isPermanentReadFailure(failure)
                             if (!permanentFailure && task.attemptCount <= MAX_RETRIES) {
-                                // Keep both staged source and task journal; earlier chunks remain
-                                // durable and are protected by the archive duplicate index on retry.
+                                // Keep both staged source and task journal; earlier committed
+                                // chunks remain durable and are recognized by indexed SQL lookups.
                                 dao.updateFileStats(
                                     fileId = preparedTask.sourceFileId,
                                     totalRows = 0,
@@ -591,7 +591,6 @@ class SmsArchiveImportWorker(
                                 val nowMs = SystemClock.elapsedRealtime()
                                 if (
                                     messages.size >= BATCH_SIZE ||
-                                    totalRows == 1L ||
                                     totalRows - lastPublishedRows >= PROGRESS_INTERVAL ||
                                     nowMs - lastPublishedAtMs >= PROGRESS_INTERVAL_MS
                                 ) {
