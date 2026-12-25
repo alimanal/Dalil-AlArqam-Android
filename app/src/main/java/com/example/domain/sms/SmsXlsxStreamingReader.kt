@@ -37,8 +37,16 @@ class SmsXlsxStreamingReader(
             try {
                 loadSharedStrings()
             } catch (error: Exception) {
-                runCatching { spilledSharedStrings?.close() }
-                runCatching { zip.close() }
+                try {
+                    spilledSharedStrings?.close()
+                } catch (_: Exception) {
+                    // Preserve the original workbook parse failure.
+                }
+                try {
+                    zip.close()
+                } catch (_: Exception) {
+                    // Preserve the original workbook parse failure.
+                }
                 throw error
             }
         }
@@ -525,10 +533,18 @@ private class SmsSharedStringsDiskStore(cacheDirectory: File) : Closeable {
     }
 
     override fun close() {
-        runCatching { index.close() }
-        runCatching { data.close() }
-        runCatching { indexFile.delete() }
-        runCatching { dataFile.delete() }
+        try {
+            index.close()
+        } catch (_: Exception) {
+            // Best-effort cleanup; the caller owns the original import result.
+        }
+        try {
+            data.close()
+        } catch (_: Exception) {
+            // Best-effort cleanup; the caller owns the original import result.
+        }
+        indexFile.delete()
+        dataFile.delete()
         cache.clear()
     }
 
