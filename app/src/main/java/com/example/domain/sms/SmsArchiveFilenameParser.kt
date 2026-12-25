@@ -27,10 +27,10 @@ object SmsArchiveFilenameParser {
             token.startsWith("سجلالمكالمات") ||
             token.startsWith("سجلمكالمات") ||
             token.startsWith("تاريخالمكالمات") ||
-            token.startsWith("contact") ||
-            token.startsWith("phonebook") ||
-            token.startsWith("دليلالهاتف") ||
-            token.startsWith("جهاتالاتصال")
+            token.contains("contact") ||
+            token.contains("phonebook") ||
+            token.contains("دليلالهاتف") ||
+            token.contains("جهاتالاتصال")
     }
 
     // Permit a phone number to start directly after an Arabic/Latin name. The
