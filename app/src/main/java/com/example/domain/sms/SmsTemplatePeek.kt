@@ -41,13 +41,13 @@ internal object SmsTemplatePeek {
         val extension = fileName.substringAfterLast('.', "xlsx").lowercase()
             .takeIf { it.matches(Regex("[a-z0-9]{1,8}")) } ?: "xlsx"
         val temporary = runCatching { File.createTempFile("sms-template-peek-", ".$extension") }
-            .getOrElse { return SmsTemplatePeekResult.NO_MATCH }
+            .getOrElse { return SmsTemplatePeekResult.INDETERMINATE }
         return try {
             FileInputStream(temporary).close()
             temporary.outputStream().use { output -> input.copyTo(output, 64 * 1024) }
             inspect(fileName, temporary)
         } catch (_: Exception) {
-            SmsTemplatePeekResult.NO_MATCH
+            SmsTemplatePeekResult.INDETERMINATE
         } finally {
             temporary.delete()
         }
@@ -87,7 +87,9 @@ internal object SmsTemplatePeek {
                 }
             }
         } catch (_: Exception) {
-            SmsTemplatePeekResult.NO_MATCH
+            // An unreadable descriptor/provider is not evidence that the workbook is non-SMS.
+            // Let stageIfAccepted copy it and run the authoritative staged reader.
+            SmsTemplatePeekResult.INDETERMINATE
         }
     }
 
@@ -242,7 +244,8 @@ internal object SmsTemplatePeek {
                 workbook.close()
             }
         } catch (_: Exception) {
-            SmsTemplatePeekResult.NO_MATCH
+            // Preserve candidates when the direct descriptor cannot be parsed.
+            SmsTemplatePeekResult.INDETERMINATE
         }
     }
 
