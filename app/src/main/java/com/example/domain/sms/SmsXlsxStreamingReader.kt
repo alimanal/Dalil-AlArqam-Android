@@ -95,7 +95,10 @@ class SmsXlsxStreamingReader(
             return if (resolvedHeaderIndex < 0) {
                 resolved
             } else {
-                resolved.take((resolvedHeaderIndex + 1 + dataSampleLimit).coerceAtMost(resolved.size))
+                // Keep only the detected header and its bounded data sample. The
+                // original worksheet row numbers remain intact for diagnostics.
+                resolved.drop(resolvedHeaderIndex)
+                    .take((1 + dataSampleLimit).coerceAtMost(resolved.size - resolvedHeaderIndex))
             }
         }
         val sample = ArrayList<SmsRawSpreadsheetRow>(MAX_HEADER_PREAMBLE_ROWS + dataSampleLimit)
