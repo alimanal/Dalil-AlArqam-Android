@@ -79,6 +79,40 @@ class SmsArchivePrecheckTests {
     }
 
     @Test
+    fun xlsxPrecheckNeverExpandsDocumentTypeEntitiesIntoApprovedSmsHeaders() {
+        val worksheet = """<?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE worksheet [
+                <!ENTITY h1 "Sends">
+                <!ENTITY h2 "Receives">
+                <!ENTITY h3 "DateSend">
+                <!ENTITY h4 "DateReceive">
+                <!ENTITY h5 "Messages">
+            ]>
+            <worksheet><sheetData>
+              <row r="1">
+                <c r="A1" t="inlineStr"><is><t>&h1;</t></is></c>
+                <c r="B1" t="inlineStr"><is><t>&h2;</t></is></c>
+                <c r="C1" t="inlineStr"><is><t>&h3;</t></is></c>
+                <c r="D1" t="inlineStr"><is><t>&h4;</t></is></c>
+                <c r="E1" t="inlineStr"><is><t>&h5;</t></is></c>
+              </row>
+              <row r="2">
+                <c r="A2" t="inlineStr"><is><t>771234567</t></is></c>
+                <c r="B2" t="inlineStr"><is><t>712345678</t></is></c>
+                <c r="C2" t="inlineStr"><is><t>2022-04-03</t></is></c>
+                <c r="D2" t="inlineStr"><is><t>2022-04-03</t></is></c>
+                <c r="E2" t="inlineStr"><is><t>مرحبا</t></is></c>
+              </row>
+            </sheetData></worksheet>""".trimIndent()
+
+        assertEquals(
+            "DOCTYPE entities must not be expanded into a valid-looking allowlisted SMS schema.",
+            SmsTemplatePeekResult.INDETERMINATE,
+            SmsTemplatePeek.inspect("malicious.xlsx", ByteArrayInputStream(workbookWithWorksheet(worksheet)))
+        )
+    }
+
+    @Test
     fun rejectsGenericArabicFourColumnSchemaOutsideApprovedTemplates() {
         val csv = "من,إلى,المضمون,التاريخ\n712345678,771234567,رسالة,2026-12-01"
         assertEquals(
