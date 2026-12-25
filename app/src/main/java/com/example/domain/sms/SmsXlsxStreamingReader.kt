@@ -23,7 +23,6 @@ class SmsXlsxStreamingReader(
     private var inMemorySharedStrings: List<String>? = null
     private val previewSharedStringIndexes = LinkedHashSet<Long>()
     private val previewSharedStrings = HashMap<Long, String>()
-    private var previewSharedStringsLoaded = false
 
     init {
         require(file.isFile) { "ملف Excel غير موجود." }
@@ -70,7 +69,6 @@ class SmsXlsxStreamingReader(
         } else requestedSampleLimit
         if (previewMode) {
             previewSharedStringIndexes.clear()
-            loadPreviewSharedStrings()
             val rawSample = ArrayList<SmsRawSpreadsheetRow>(PREVIEW_HEADER_SCAN_ROWS + dataSampleLimit)
             var detectedHeaderRow: Long? = null
             var rowsAfterHeader = 0
@@ -120,44 +118,6 @@ class SmsXlsxStreamingReader(
         return sample
     }
 
-    /** Preview loads at most the first 1,000 shared strings so header detection can stop early. */
-    private fun loadPreviewSharedStrings() {
-        if (previewSharedStringsLoaded) return
-        previewSharedStringsLoaded = true
-        val entry = zip.getEntry("xl/sharedStrings.xml") ?: return
-        val parser = Xml.newPullParser()
-        parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-        zip.getInputStream(entry).use { input ->
-            parser.setInput(input, "UTF-8")
-            var event = parser.eventType
-            var stringIndex = 0L
-            var insideString = false
-            var insideText = false
-            val value = StringBuilder()
-            while (event != XmlPullParser.END_DOCUMENT && stringIndex < MAX_PREVIEW_SHARED_STRINGS) {
-                when (event) {
-                    XmlPullParser.START_TAG -> when (parser.name) {
-                        "si" -> {
-                            insideString = true
-                            value.setLength(0)
-                        }
-                        "t" -> if (insideString) insideText = true
-                    }
-                    XmlPullParser.TEXT -> if (insideString && insideText) value.append(parser.text.orEmpty())
-                    XmlPullParser.END_TAG -> when (parser.name) {
-                        "t" -> insideText = false
-                        "si" -> if (insideString) {
-                            previewSharedStrings[stringIndex] = value.toString()
-                            stringIndex++
-                            insideString = false
-                        }
-                    }
-                }
-                event = parser.next()
-            }
-        }
-    }
-
     /**
      * Resolves only the shared-string indices referenced by the preview sample.
      * It streams sharedStrings.xml in index order, retains requested values in memory,
@@ -187,7 +147,7 @@ class SmsXlsxStreamingReader(
             var insideString = false
             var insideText = false
             val value = StringBuilder()
-            while (event != XmlPullParser.END_DOCUMENT && stringIndex < MAX_PREVIEW_SHARED_STRINGS && requested.any { it !in previewSharedStrings }) {
+            while (event != XmlPullParser.END_DOCUMENT && requested.any { it !in previewSharedStrings }) {
                 when (event) {
                     XmlPullParser.START_TAG -> when (parser.name) {
                         "si" -> {
@@ -428,7 +388,6 @@ class SmsXlsxStreamingReader(
         private const val MAX_HEADER_PREAMBLE_ROWS = 200
         private const val PREVIEW_HEADER_SCAN_ROWS = 60
         private const val PREVIEW_DATA_SAMPLE_ROWS = 5
-        private const val MAX_PREVIEW_SHARED_STRINGS = 1_000
         private const val SHARED_STRINGS_MEMORY_LIMIT_BYTES = 24L * 1024L * 1024L
         private const val PREVIEW_SHARED_STRING_PREFIX = "\\u0001SMS_SHARED:"
     }
