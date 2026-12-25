@@ -1718,7 +1718,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         acceptedPreviewCount: AtomicInteger? = null
     ): SmsArchiveImportPreview? {
         val name = displayNameOverride ?: queryDisplayName(uri) ?: "sms-export"
-        if (acceptedPreviewCount?.get() ?: 0 >= MAX_SMS_IMPORT_ACCEPTED_FILES) {
+        if ((acceptedPreviewCount?.get() ?: 0) >= MAX_SMS_IMPORT_ACCEPTED_FILES) {
             throw SmsArchiveAcceptedFileLimitException()
         }
         if (SmsArchiveFilenameParser.isExcludedNonSmsFileName(name) ||
