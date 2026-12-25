@@ -46,7 +46,15 @@ object SmsImportFilter {
         /** Set false to retain messages classified as clear advertisements. */
         val excludeAdvertisements: Boolean = true,
         val excludeMissedCallNotifications: Boolean = true
-    )
+    ) {
+        // Settings are immutable for one import task; normalize their allowlists once.
+        internal val normalizedAllowedSenders: Set<String> by lazy(LazyThreadSafetyMode.NONE) {
+            allowedSenders.map(::normalizeToken).filter(String::isNotEmpty).toSet()
+        }
+        internal val normalizedAllowedPhrases: List<String> by lazy(LazyThreadSafetyMode.NONE) {
+            allowedPhrases.map(::normalizeBody).filter(String::isNotEmpty)
+        }
+    }
 
     data class Result(
         val decision: Decision,
@@ -115,13 +123,10 @@ object SmsImportFilter {
         if (settings.excludeKnownCarriers && peerIsSender && isKnownCarrierSender(senderToken)) {
             return Result(Decision.EXCLUDE, Reason.KNOWN_CARRIER_SENDER, "رسالة واردة من معرّف معروف لشركة اتصالات.")
         }
-        if (peerIsSender && settings.allowedSenders.any { normalizeToken(it) == senderToken }) {
+        if (peerIsSender && senderToken in settings.normalizedAllowedSenders) {
             return Result(Decision.KEEP, Reason.ALLOWLISTED_SENDER, "المرسل موجود في قائمة الاحتفاظ.")
         }
-        if (settings.allowedPhrases.any { phrase ->
-                val normalizedPhrase = normalizeBody(phrase)
-                normalizedPhrase.isNotEmpty() && normalizedBody.contains(normalizedPhrase)
-            }
+        if (settings.normalizedAllowedPhrases.any(normalizedBody::contains)
         ) {
             return Result(Decision.KEEP, Reason.ALLOWLISTED_CONTENT, "الرسالة تحتوي على عبارة موجودة في قائمة الاحتفاظ.")
         }
@@ -182,14 +187,11 @@ object SmsImportFilter {
             .filter(String::isNotBlank)
             .distinct()
 
-        if (sender.isNotEmpty() && settings.allowedSenders.any { normalizeToken(it) == sender }) {
+        if (sender.isNotEmpty() && sender.isNotEmpty() && sender in settings.normalizedAllowedSenders) {
             return Result(Decision.KEEP, Reason.ALLOWLISTED_SENDER, "المرسل موجود في قائمة الاحتفاظ.")
         }
 
-        if (settings.allowedPhrases.any { phrase ->
-                val normalizedPhrase = normalizeBody(phrase)
-                normalizedPhrase.isNotEmpty() && body.contains(normalizedPhrase)
-            }) {
+        if (settings.normalizedAllowedPhrases.any(body::contains)) {
             return Result(Decision.KEEP, Reason.ALLOWLISTED_CONTENT, "الرسالة تحتوي على عبارة موجودة في قائمة الاحتفاظ.")
         }
 
