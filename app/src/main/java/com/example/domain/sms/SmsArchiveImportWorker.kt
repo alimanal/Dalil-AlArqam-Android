@@ -261,14 +261,13 @@ class SmsArchiveImportWorker(
                     counters.invalidRows += chunk.invalidRows
                     counters.reviewRows += chunk.reviewRows
 
-                    val duplicateIndex = duplicateIndexes[preparedTask.task.archiveId]
-                        ?: SmsArchiveDuplicateIndex(
-                            archiveId = preparedTask.task.archiveId,
-                            ownerPhone = preparedTask.ownerPhone,
-                            existing = dao.loadArchiveDuplicateKeys(preparedTask.task.archiveId)
-                        ).also { duplicateIndexes[preparedTask.task.archiveId] = it }
-
                     if (chunk.messages.isNotEmpty()) {
+                        val duplicateIndex = duplicateIndexes[preparedTask.task.archiveId]
+                            ?: SmsArchiveDuplicateIndex(
+                                archiveId = preparedTask.task.archiveId,
+                                ownerPhone = preparedTask.ownerPhone,
+                                existing = dao.loadArchiveDuplicateMetadata(preparedTask.task.archiveId)
+                            ).also { duplicateIndexes[preparedTask.task.archiveId] = it }
                         // This is the only call site in the batch path that writes message rows
                         // or mutates the archive duplicate index.
                         val insertResult = dao.insertMessagesDeduplicatedFast(
@@ -336,7 +335,7 @@ class SmsArchiveImportWorker(
                                 dao.deleteMessagesForSourceFile(preparedTask.sourceFileId)
                                 // Removed partial rows must also be removed from the session index.
                                 duplicateIndexes[task.archiveId]?.rebuild(
-                                    dao.loadArchiveDuplicateKeys(task.archiveId)
+                                    dao.loadArchiveDuplicateMetadata(task.archiveId)
                                 )
                                 dao.updateFileStats(
                                     preparedTask.sourceFileId,
@@ -696,11 +695,13 @@ class SmsArchiveImportWorker(
                 .associateBy { it.sheetName }
             require(mappings.isNotEmpty()) { "لم يتم تعيين أعمدة رسائل لأي ورقة." }
             val archiveOwnerPhone = withPersistenceFailure { dao.getArchive(task.archiveId)?.ownerPhone }
-            var duplicateIndex = duplicateIndexes[task.archiveId]
-            if (duplicateIndex == null) {
-                val existingKeys = withPersistenceFailure { dao.loadArchiveDuplicateKeys(task.archiveId) }
-                duplicateIndex = SmsArchiveDuplicateIndex(task.archiveId, archiveOwnerPhone, existingKeys)
-                duplicateIndexes[task.archiveId] = duplicateIndex
+            suspend fun duplicateIndexForFirstMessageBatch(): SmsArchiveDuplicateIndex {
+                duplicateIndexes[task.archiveId]?.let { return it }
+                val existingMetadata = withPersistenceFailure {
+                    dao.loadArchiveDuplicateMetadata(task.archiveId)
+                }
+                return SmsArchiveDuplicateIndex(task.archiveId, archiveOwnerPhone, existingMetadata)
+                    .also { duplicateIndexes[task.archiveId] = it }
             }
 
             var totalRows = 0L
@@ -793,7 +794,12 @@ class SmsArchiveImportWorker(
                                         batch.add(result.message)
                                         if (batch.size >= BATCH_SIZE) {
                                             val batchResult = withPersistenceFailure {
-                                                dao.insertMessagesDeduplicatedFast(database, batch, archiveOwnerPhone, duplicateIndex)
+                                                dao.insertMessagesDeduplicatedFast(
+                                                database,
+                                                batch,
+                                                archiveOwnerPhone,
+                                                duplicateIndexForFirstMessageBatch()
+                                            )
                                             }
                                             duplicateRows += batchResult.duplicateInBatch +
                                                 batchResult.duplicateInArchive +
@@ -821,7 +827,12 @@ class SmsArchiveImportWorker(
                     }
                     if (batch.isNotEmpty()) {
                         val batchResult = withPersistenceFailure {
-                            dao.insertMessagesDeduplicatedFast(database, batch, archiveOwnerPhone)
+                            dao.insertMessagesDeduplicatedFast(
+                                database,
+                                batch,
+                                archiveOwnerPhone,
+                                duplicateIndexForFirstMessageBatch()
+                            )
                         }
                         duplicateRows += batchResult.duplicateInBatch +
                             batchResult.duplicateInArchive +
