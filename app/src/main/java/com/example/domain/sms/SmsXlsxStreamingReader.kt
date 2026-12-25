@@ -154,6 +154,7 @@ class SmsXlsxStreamingReader(
             parser.setInput(input, "UTF-8")
             var event = parser.eventType
             var stringIndex = 0L
+            var estimatedMemoryBytes = 0L
             var insideString = false
             var insideText = false
             val value = StringBuilder()
@@ -168,15 +169,21 @@ class SmsXlsxStreamingReader(
                     }
                     XmlPullParser.TEXT -> if (insideString && insideText) {
                         val text = parser.text.orEmpty()
-                        if (value.length.toLong() + text.length > MAX_SHARED_STRING_CHARS) {
-                            throw IOException("تجاوز نص مشترك في معاينة XLSX الحد الآمن.")
+                        if (value.length < MAX_PREVIEW_SHARED_STRING_CHARS) {
+                            value.append(text, 0, minOf(text.length, MAX_PREVIEW_SHARED_STRING_CHARS - value.length))
                         }
-                        value.append(text)
                     }
                     XmlPullParser.END_TAG -> when (parser.name) {
                         "t" -> insideText = false
                         "si" -> if (insideString) {
-                            if (stringIndex in requested) previewSharedStrings[stringIndex] = value.toString()
+                            if (stringIndex in requested) {
+                                val sharedString = value.toString()
+                                estimatedMemoryBytes += sharedString.length.toLong() * 2L + 40L
+                                if (estimatedMemoryBytes > MAX_PREVIEW_SHARED_STRINGS_BYTES) {
+                                    throw IOException("تجاوزت سلاسل معاينة XLSX حد الذاكرة المؤقتة.")
+                                }
+                                previewSharedStrings[stringIndex] = sharedString
+                            }
                             stringIndex++
                             insideString = false
                         }
