@@ -281,7 +281,7 @@ class SmsArchiveImportTaskJournal(context: Context) {
 
     /** Last progress snapshot published by the previous/current Worker attempt. */
     @Synchronized
-    fun getProgressHighWater(batchId: String): SmsArchiveProgressSnapshot {
+    internal fun getProgressHighWater(batchId: String): SmsArchiveProgressSnapshot {
         if (!safeIdRegex.matches(batchId) || getBatchManifest(batchId) == null) {
             return SmsArchiveProgressSnapshot()
         }
@@ -302,7 +302,7 @@ class SmsArchiveImportTaskJournal(context: Context) {
      * of the result manifest. This avoids double-counting task results during recovery.
      */
     @Synchronized
-    fun updateProgressHighWater(
+    internal fun updateProgressHighWater(
         batchId: String,
         candidate: SmsArchiveProgressSnapshot
     ): SmsArchiveProgressSnapshot {
