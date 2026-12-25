@@ -93,6 +93,18 @@ data class SmsMessageDuplicateKey(
     val body: String
 )
 
+data class SmsMessageDuplicateMetadata(
+    val id: Long,
+    val senderNormalized: String,
+    val receiverNormalized: String,
+    val timestampMs: Long
+)
+
+data class SmsMessageDuplicateBody(
+    val id: Long,
+    val body: String
+)
+
 @Dao
 interface SmsArchiveDao {
 
@@ -209,11 +221,14 @@ interface SmsArchiveDao {
     )
 
     @Query("""
-        SELECT senderNormalized, receiverNormalized, timestampMs, body
+        SELECT id, senderNormalized, receiverNormalized, timestampMs
         FROM sms_messages
         WHERE archiveId = :archiveId
     """)
-    suspend fun loadArchiveDuplicateKeys(archiveId: Long): List<SmsMessageDuplicateKey>
+    suspend fun loadArchiveDuplicateMetadata(archiveId: Long): List<SmsMessageDuplicateMetadata>
+
+    @Query("SELECT id, body FROM sms_messages WHERE id IN (:messageIds)")
+    suspend fun loadDuplicateMessageBodies(messageIds: List<Long>): List<SmsMessageDuplicateBody>
 
     @Query("""
         SELECT senderNormalized, receiverNormalized, timestampMs, body
@@ -470,7 +485,7 @@ internal fun normalizeSmsBodyForDuplicate(value: String): String =
     Normalizer.normalize(value, Normalizer.Form.NFKC)
         .replace("\u0000", "")
         .trim()
-        .replace(Regex("\\s+"), " ")
+        .replace(DUPLICATE_BODY_WHITESPACE_REGEX, " ")
         .lowercase(Locale.ROOT)
 
 internal fun smsContentIdentity(
@@ -558,7 +573,13 @@ internal suspend fun SmsArchiveDao.insertMessagesDeduplicatedFast(
 
         val notYetStored = if (duplicateIndex != null) {
             require(duplicateIndex.archiveId == archiveId) { "فهرس منع التكرار لا يخص هذا الأرشيف." }
-            candidates.filterKeys { !duplicateIndex.contains(it) }.values
+            val possibleMatches = duplicateIndex.candidateMessageIds(candidates.keys)
+            val existingBodiesById = possibleMatches
+                .distinct()
+                .chunked(DUPLICATE_LOOKUP_CHUNK_SIZE)
+                .flatMap { ids -> loadDuplicateMessageBodies(ids) }
+                .associate { it.id to it.body }
+            candidates.filterKeys { !duplicateIndex.contains(it, existingBodiesById) }.values
         } else {
             val minTimestamp = candidates.keys.minOf { it.timestampMs }
             val maxTimestamp = candidates.keys.maxOf { it.timestampMs }
@@ -606,75 +627,122 @@ internal suspend fun SmsArchiveDao.insertMessagesDeduplicatedFast(
                 statement.bindString(16, message.serviceCenterRaw)
                 statement.bindString(17, message.senderNameRaw)
                 statement.bindString(18, message.receiverNameRaw)
-                if (statement.executeInsert() == -1L) ignoredSourceRowConflicts++ else inserted++
+                val insertedId = statement.executeInsert()
+                if (insertedId == -1L) {
+                    ignoredSourceRowConflicts++
+                } else {
+                    inserted++
+                    duplicateIndex?.add(insertedId, message)
+                }
             }
         } finally {
             statement.close()
-        }
-        if (duplicateIndex != null) {
-            // Add all candidates after the insert attempt, including source-row conflicts:
-            // their content identity is already represented durably by an existing row.
-            candidates.keys.forEach(duplicateIndex::add)
         }
         SmsBatchInsertResult(inserted, duplicateInBatch, duplicateInArchive, ignoredSourceRowConflicts)
     }
 }
 
+private const val DUPLICATE_LOOKUP_CHUNK_SIZE = 500
+private val DUPLICATE_BODY_WHITESPACE_REGEX = Regex("""\s+""")
 /**
- * Session-scoped archive duplicate index. The 64-bit set is the fast membership gate;
- * full canonical identities are retained per fingerprint so a hash collision can never
- * discard a distinct SMS. Only the single SQLCipher writer mutates this index.
+ * Session-scoped archive duplicate index.
+ *
+ * The in-memory structure stores only the 64-bit short-key fingerprint plus row ID,
+ * timestamp and endpoint columns. Full SMS bodies are fetched from SQLCipher only when
+ * a candidate shares the fingerprint AND its exact peer/direction/timestamp short key.
  */
 internal class SmsArchiveDuplicateIndex(
     val archiveId: Long,
     private val ownerPhone: String?,
-    existing: List<SmsMessageDuplicateKey>
+    existing: List<SmsMessageDuplicateMetadata>
 ) {
-    private val fingerprints = HashSet<Long>(existing.size * 2)
-    private val exactKeys = HashMap<Long, MutableSet<SmsContentIdentity>>(existing.size * 2)
+    private val rowsByFingerprint = HashMap<Long, MutableList<SmsMessageDuplicateMetadata>>(existing.size * 2)
 
     init {
         rebuild(existing)
     }
 
-    /**
-     * Rebuild after a failed source has its partial rows deleted. Keeping removed identities
-     * would otherwise make a later valid source look duplicated within this same batch.
-     */
-    fun rebuild(existing: List<SmsMessageDuplicateKey>) {
-        fingerprints.clear()
-        exactKeys.clear()
-        existing.forEach { row ->
-            add(smsContentIdentity(row.senderNormalized, row.receiverNormalized, row.timestampMs, row.body, ownerPhone))
+    fun rebuild(existing: List<SmsMessageDuplicateMetadata>) {
+        rowsByFingerprint.clear()
+        existing.forEach(::addMetadata)
+    }
+
+    /** Returns IDs only for rows whose fingerprint bucket and abbreviated identity both match. */
+    fun candidateMessageIds(identities: Collection<SmsContentIdentity>): List<Long> {
+        if (identities.isEmpty()) return emptyList()
+        val shortKeys = identities.map { it.shortKey() }.toHashSet()
+        val fingerprints = shortKeys.map(::fingerprint).toHashSet()
+        return fingerprints.flatMap { value ->
+            rowsByFingerprint[value].orEmpty()
+                .asSequence()
+                .filter { it.toShortKey().let(shortKeys::contains) }
+                .map { it.id }
+                .toList()
         }
     }
 
-    fun contains(identity: SmsContentIdentity): Boolean {
-        val fingerprint = fingerprint(identity)
-        return fingerprint in fingerprints && exactKeys[fingerprint]?.contains(identity) == true
+    /** Full body strings are consulted only for matching short-key candidates. */
+    fun contains(identity: SmsContentIdentity, existingBodiesById: Map<Long, String>): Boolean {
+        val shortKey = identity.shortKey()
+        val bucket = rowsByFingerprint[fingerprint(shortKey)].orEmpty()
+        return bucket.any { row ->
+            if (row.toShortKey() != shortKey) {
+                false
+            } else {
+                val body = existingBodiesById[row.id] ?: return@any false
+                normalizeSmsBodyForDuplicate(body) == identity.bodyNormalized
+            }
+        }
     }
 
-    fun add(identity: SmsContentIdentity) {
-        val fingerprint = fingerprint(identity)
-        fingerprints.add(fingerprint)
-        exactKeys.getOrPut(fingerprint) { HashSet() }.add(identity)
+    fun add(messageId: Long, message: SmsMessageEntity) {
+        val metadata = SmsMessageDuplicateMetadata(
+            id = messageId,
+            senderNormalized = message.senderNormalized,
+            receiverNormalized = message.receiverNormalized,
+            timestampMs = message.timestampMs
+        )
+        addMetadata(metadata)
     }
 
-    fun contains(message: SmsMessageEntity): Boolean = contains(message.contentIdentity(ownerPhone))
+    private fun addMetadata(metadata: SmsMessageDuplicateMetadata) {
+        val shortKey = metadata.toShortKey()
+        rowsByFingerprint.getOrPut(fingerprint(shortKey)) { ArrayList() }.add(metadata)
+    }
 
-    private fun fingerprint(identity: SmsContentIdentity): Long {
-        // FNV-1a 64-bit over all canonical identity fields; exact equality handles collisions.
+    private data class ShortKey(
+        val peerPhoneNormalized: String,
+        val direction: String,
+        val timestampMs: Long
+    )
+
+    private fun SmsContentIdentity.shortKey() = ShortKey(
+        peerPhoneNormalized = peerPhoneNormalized,
+        direction = direction,
+        timestampMs = timestampMs
+    )
+
+    private fun SmsMessageDuplicateMetadata.toShortKey(): ShortKey {
+        val canonical = smsContentIdentity(
+            sender = senderNormalized,
+            receiver = receiverNormalized,
+            timestampMs = timestampMs,
+            body = "",
+            ownerPhone = ownerPhone
+        )
+        return canonical.shortKey()
+    }
+
+    private fun fingerprint(key: ShortKey): Long {
+        // FNV-1a 64-bit over short identity columns only; exact equality handles hash collisions.
         var hash = -0x340d631b7bdddcdbL
         fun mix(value: String) {
-            value.forEach { char ->
-                hash = (hash xor char.code.toLong()) * 0x100000001b3L
-            }
+            value.forEach { char -> hash = (hash xor char.code.toLong()) * 0x100000001b3L }
             hash = (hash xor 0xffL) * 0x100000001b3L
         }
-        mix(identity.peerPhoneNormalized)
-        mix(identity.direction)
-        mix(identity.timestampMs.toString())
-        mix(identity.bodyNormalized)
+        mix(key.peerPhoneNormalized)
+        mix(key.direction)
+        mix(key.timestampMs.toString())
         return hash
     }
 }
