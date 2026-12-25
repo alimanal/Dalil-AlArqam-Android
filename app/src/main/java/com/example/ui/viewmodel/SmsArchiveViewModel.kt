@@ -1543,7 +1543,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         }
         viewModelScope.launch {
             cleanupPendingPreviews(_state.value)
-            val stagedPreviews = ArrayList<SmsArchiveImportPreview>(uris.distinct().size)
+            val stagedPreviews = ArrayList<SmsArchiveImportPreview>(minOf(uris.distinct().size, MAX_SMS_IMPORT_ACCEPTED_FILES))
             _state.update {
                 it.copy(
                     isInspectingFile = true,
@@ -1559,12 +1559,14 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 )
             }
             try {
-                val distinctUris = uris.distinct()
-                require(distinctUris.size <= MAX_SMS_IMPORT_ACCEPTED_FILES) {
-                    "حد الاستيراد الآمن هو 500 ملف في الدفعة الواحدة؛ قسّم المجلد إلى دفعات أصغر."
-                }
+                val allDistinctUris = uris.distinct()
+                val distinctUris = allDistinctUris.take(MAX_SMS_IMPORT_ACCEPTED_FILES)
+                val omittedByBatchLimit = (allDistinctUris.size - distinctUris.size).coerceAtLeast(0)
                 val skippedIssues = preSkippedFileIssues.toMutableList()
-                var skippedFileCount = 0
+                if (omittedByBatchLimit > 0) {
+                    skippedIssues += "تم فحص أول 500 ملف فقط من أصل \${allDistinctUris.size}؛ لم تدخل \${omittedByBatchLimit} ملفات متبقية في هذه الدفعة."
+                }
+                var skippedFileCount = omittedByBatchLimit
                 data class InspectionOutcome(
                     val displayName: String,
                     val attempt: Result<SmsArchiveImportPreview?>
@@ -1661,7 +1663,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         skippedFileIssues = skippedIssues.distinct().take(100),
                         skippedFileCount = skippedFileCount,
                         infoMessage = buildString {
-                            append("نتيجة فحص ملفات SMS: نجح ${stagedPreviews.size} ملفاً، وتم تخطي ${skippedFileCount} ملفاً من أصل ${distinctUris.size}. ")
+                            append("نتيجة فحص ملفات SMS: نجح \${stagedPreviews.size} ملفاً، وتم تخطي \${skippedFileCount} ملفاً من أصل \${allDistinctUris.size}. ")
                             if (preSkippedFileIssues.isNotEmpty()) {
                                 append("تعذر فحص ${preSkippedFileIssues.size} مجلداً أو عنصراً أثناء مسح الشجرة. ")
                             }
