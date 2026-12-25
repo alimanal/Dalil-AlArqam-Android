@@ -530,13 +530,13 @@ class SmsArchiveImportWorker(
             val reader = try {
                 SmsStreamingReaderFactory.open(preparedTask.sourceFile, applicationContext.cacheDir)
             } catch (error: IllegalArgumentException) {
-                throw IOException(error.message ?: "بنية ملف SMS غير صالحة.", error)
+                throw SmsArchivePermanentReadException(error.message ?: "بنية ملف SMS غير صالحة.", error)
             }
             reader.use { openedReader ->
                 val sheets = try {
                     openedReader.sheets()
                 } catch (error: IllegalArgumentException) {
-                    throw IOException(error.message ?: "تعذر قراءة بنية أوراق ملف SMS.", error)
+                    throw SmsArchivePermanentReadException(error.message ?: "تعذر قراءة بنية أوراق ملف SMS.", error)
                 }
                 val selectedSheets = sheets.filter { it.name in mappings.keys }
                 require(selectedSheets.isNotEmpty()) { "لم يتم اختيار أي ورقة لها تعيين أعمدة." }
@@ -603,7 +603,7 @@ class SmsArchiveImportWorker(
                             }
                         }
                     } catch (error: IllegalArgumentException) {
-                        throw IOException(error.message ?: "بنية صفوف ملف SMS غير صالحة.", error)
+                        throw SmsArchivePermanentReadException(error.message ?: "بنية صفوف ملف SMS غير صالحة.", error)
                     }
                 }
             }
