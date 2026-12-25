@@ -1048,21 +1048,59 @@ jobs:
             cp "$RUNNER_TEMP/android15-startup-logcat.txt" \
               "$RUNNER_TEMP/android15-startup-logcat-attempt-$attempt.txt" || true
 
-            # Retry only when Android's emulator/system process itself died before the
-            # instrumentation test could start. Do not retry an app assertion or app crash.
+            # Retry only for a proven emulator/platform failure. App assertions and app-process
+            # crashes remain terminal even when they happen after instrumentation has started.
             retryable_infrastructure_failure="Can't find service: (package|activity)|Failed to get current user ID|DELETE_FAILED_INTERNAL_ERROR|DeadObjectException|DeadSystemException|FATAL EXCEPTION IN SYSTEM PROCESS|Failure calling service (package|activity): Broken pipe"
-            if (( attempt >= 2 )) ||
-               ! grep -Eq "$retryable_infrastructure_failure" \
-                 "$RUNNER_TEMP/android15-startup-test.log" "$RUNNER_TEMP/android15-startup-logcat.txt" ||
-               grep -Eq 'started: .*Android15StartupSmokeTest' \
+            platform_art_system_server_crash=false
+            if grep -Fq 'Cmdline: system_server' \
+                 "$RUNNER_TEMP/android15-startup-logcat.txt" &&
+               grep -Fq 'signal 11 (SIGSEGV)' \
+                 "$RUNNER_TEMP/android15-startup-logcat.txt" &&
+               grep -Fq 'art::mirror::Class::FindClassMethod' \
+                 "$RUNNER_TEMP/android15-startup-logcat.txt" &&
+               grep -Fq 'PrintManagerService$PrintManagerImpl.getOrCreateUserStateLocked' \
+                 "$RUNNER_TEMP/android15-startup-logcat.txt" &&
+               grep -Fq 'PrintManagerService$PrintManagerImpl$2.onPackageModified' \
+                 "$RUNNER_TEMP/android15-startup-logcat.txt" &&
+               grep -Eq 'INSTRUMENTATION_ABORTED|DeadSystemException' \
+                 "$RUNNER_TEMP/android15-startup-test.log" \
                  "$RUNNER_TEMP/android15-startup-logcat.txt"; then
-              echo "::error::Android 15 startup smoke test failed with exit code $gradle_status; no retryable emulator-service failure was confirmed or the single retry was exhausted."
-              grep -E "I/TestRunner|E/TestRunner|FATAL EXCEPTION|AndroidRuntime|Process .* has died|INSTRUMENTATION_|Can't find service|Failed to get current user ID|DELETE_FAILED_INTERNAL_ERROR" \
-                "$RUNNER_TEMP/android15-startup-logcat.txt" | tail -n 240 || true
+              platform_art_system_server_crash=true
+              echo "::warning::Detected the exact Android 15 Google APIs PS16K system_server/libart PrintManager package-monitor SIGSEGV signature."
+            fi
+
+            retryable_infrastructure_detected=false
+            if grep -Eq "$retryable_infrastructure_failure" \
+                 "$RUNNER_TEMP/android15-startup-test.log" \
+                 "$RUNNER_TEMP/android15-startup-logcat.txt" ||
+               [ "$platform_art_system_server_crash" = true ]; then
+              retryable_infrastructure_detected=true
+            fi
+
+            instrumentation_started=false
+            if grep -Eq 'started: .*Android15StartupSmokeTest|started: .*SmsArchiveParallelPipelineSqlCipherTests' \
+                 "$RUNNER_TEMP/android15-startup-logcat.txt"; then
+              instrumentation_started=true
+            fi
+
+            # The specific system_server tombstone above proves that the guest OS died;
+            # its test-start marker must not misclassify that platform crash as an app failure.
+            # For every other failure, a started test remains non-retryable.
+            if (( attempt >= 2 )) ||
+               [ "$retryable_infrastructure_detected" != true ] ||
+               { [ "$instrumentation_started" = true ] &&
+                 [ "$platform_art_system_server_crash" != true ]; }; then
+              echo "::error::Android 15 startup/SQLCipher integration failed with exit code $gradle_status; no approved infrastructure-only retry remains."
+              grep -E "I/TestRunner|E/TestRunner|FATAL EXCEPTION|AndroidRuntime|Process .* has died|INSTRUMENTATION_|Can't find service|Failed to get current user ID|DELETE_FAILED_INTERNAL_ERROR|Cmdline: system_server|signal 11 \(SIGSEGV\)|FindClassMethod|PrintManagerService" \
+                "$RUNNER_TEMP/android15-startup-logcat.txt" | tail -n 260 || true
               exit "$gradle_status"
             fi
 
-            echo "::warning::Android 15 emulator lost PackageManager/ActivityManager before instrumentation; waiting for stable services before one infrastructure-only retry."
+            if [ "$platform_art_system_server_crash" = true ]; then
+              echo "::warning::Android 15 system_server crashed inside ART/PrintManager during package modification; verifying service recovery before one isolated instrumentation retry."
+            else
+              echo "::warning::Android 15 emulator lost PackageManager/ActivityManager before instrumentation; waiting for stable services before one infrastructure-only retry."
+            fi
             if ! wait_for_android15_stable_user; then
               echo "::error::Android 15 system services did not recover; preserving the original instrumentation failure."
               exit "$gradle_status"
