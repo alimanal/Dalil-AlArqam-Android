@@ -110,22 +110,11 @@ class SmsArchiveImportWorker(
 
         suspend fun checkpointTask(
             task: SmsArchiveImportTask,
-            result: SmsArchiveImportTaskResult,
-            stage: String
+            result: SmsArchiveImportTaskResult
         ) {
             manifest = journal.recordTaskCompletion(batchId, task.taskId, result)
             File(task.stagedFilePath).delete()
             journal.delete(task.taskId)
-            setProgress(
-                workDataOf(
-                    KEY_BATCH_INDEX to task.batchIndex.coerceAtLeast(1),
-                    KEY_BATCH_COUNT to batchCount,
-                    KEY_TOTAL_ROWS to manifest.totalRows,
-                    KEY_IMPORTED_ROWS to manifest.importedRows,
-                    KEY_DUPLICATE_ROWS to manifest.duplicateRows,
-                    KEY_STAGE to stage
-                )
-            )
         }
 
         // Prepare all source rows at the single batch-initialization writer boundary.
@@ -133,16 +122,6 @@ class SmsArchiveImportWorker(
         // Room call, avoiding one query + one insert round-trip for every file.
         try {
             setForeground(createForegroundInfo("جارٍ تجهيز سجلات دفعة SMS…"))
-            setProgress(
-                workDataOf(
-                    KEY_BATCH_INDEX to 1,
-                    KEY_BATCH_COUNT to batchCount,
-                    KEY_TOTAL_ROWS to manifest.totalRows,
-                    KEY_IMPORTED_ROWS to manifest.importedRows,
-                    KEY_STAGE to "جارٍ تجهيز سجلات الدفعة…"
-                )
-            )
-
             val loadedTasks = ArrayList<SmsArchiveImportTask>(pendingTaskIds.size)
             for (taskId in pendingTaskIds) {
                 val task = journal.incrementAttemptCount(taskId)
@@ -169,8 +148,7 @@ class SmsArchiveImportWorker(
                             skippedFiles = 1,
                             skippedIssue = "ملف Excel المؤقت غير موجود.",
                             lastFileName = task.fileName
-                        ),
-                        stage = "تم تخطي " + task.fileName + " • الملف المؤقت غير موجود"
+                        )
                     )
                 }
             }
@@ -208,8 +186,7 @@ class SmsArchiveImportWorker(
                                 result = SmsArchiveImportTaskResult(
                                     duplicateFiles = 1,
                                     lastFileName = task.fileName
-                                ),
-                                stage = "تم تجاوز " + task.fileName + " • المصدر مكرر داخل الدفعة"
+                                )
                             )
                         }
                     } else {
@@ -221,8 +198,7 @@ class SmsArchiveImportWorker(
                                 result = SmsArchiveImportTaskResult(
                                     duplicateFiles = 1,
                                     lastFileName = task.fileName
-                                ),
-                                stage = "تم تجاوز " + task.fileName + " • المصدر مستورد مسبقاً"
+                                )
                             )
                         } else {
                             acceptedTasks += task
@@ -292,6 +268,16 @@ class SmsArchiveImportWorker(
             return Result.failure(workDataOf(KEY_ERROR to "لم يتبق أي ملف صالح للمعالجة في دفعة SMS."))
         }
 
+        val monotonicProgress = SmsArchiveMonotonicProgress(
+            SmsArchiveProgressSnapshot(
+                totalRows = manifest.totalRows,
+                importedRows = manifest.importedRows,
+                duplicateRows = manifest.duplicateRows,
+                excludedRows = manifest.excludedRows,
+                invalidRows = manifest.invalidRows,
+                reviewRows = manifest.reviewRows
+            )
+        )
         val preparedById = preparedTasks.associateBy { it.task.taskId }
         var retryRequired = false
         var lastForegroundAtMs = SystemClock.elapsedRealtime()
@@ -430,16 +416,26 @@ class SmsArchiveImportWorker(
                         "قراءة ${taskDisplayLabel(preparedTask.task, batchCount)} • " +
                             "تمت معالجة ${counters.totalRows} صفاً"
                     }
+                    val progress = monotonicProgress.update(
+                        SmsArchiveProgressSnapshot(
+                            totalRows = manifest.totalRows + visibleRows,
+                            importedRows = manifest.importedRows + visibleImportedRows,
+                            duplicateRows = manifest.duplicateRows + visibleDuplicateRows,
+                            excludedRows = manifest.excludedRows + visibleExcludedRows,
+                            invalidRows = manifest.invalidRows + visibleInvalidRows,
+                            reviewRows = manifest.reviewRows + visibleReviewRows
+                        )
+                    )
                     setProgress(
                         workDataOf(
                             KEY_BATCH_INDEX to preparedTask.task.batchIndex.coerceAtLeast(1),
                             KEY_BATCH_COUNT to batchCount,
-                            KEY_TOTAL_ROWS to manifest.totalRows + visibleRows,
-                            KEY_IMPORTED_ROWS to manifest.importedRows + visibleImportedRows,
-                            KEY_DUPLICATE_ROWS to manifest.duplicateRows + visibleDuplicateRows,
-                            KEY_EXCLUDED_ROWS to manifest.excludedRows + visibleExcludedRows,
-                            KEY_INVALID_ROWS to manifest.invalidRows + visibleInvalidRows,
-                            KEY_REVIEW_ROWS to manifest.reviewRows + visibleReviewRows,
+                            KEY_TOTAL_ROWS to progress.totalRows,
+                            KEY_IMPORTED_ROWS to progress.importedRows,
+                            KEY_DUPLICATE_ROWS to progress.duplicateRows,
+                            KEY_EXCLUDED_ROWS to progress.excludedRows,
+                            KEY_INVALID_ROWS to progress.invalidRows,
+                            KEY_REVIEW_ROWS to progress.reviewRows,
                             KEY_STAGE to stage
                         )
                     )
