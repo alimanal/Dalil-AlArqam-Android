@@ -246,6 +246,62 @@ class SmsXlsxStreamingReaderTests {
     }
 
     @Test
+    fun spilledSharedStringLruIsBoundedByBytesNotOnlyEntryCount() = runBlocking {
+        val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-shared-cache-budget").toFile()
+        val file = File(directory, "many-large-shared-strings.xlsx")
+        try {
+            val sharedValue = "x".repeat(1_000_000)
+            ZipOutputStream(file.outputStream()).use { zip ->
+                addEntry(zip, "xl/workbook.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>""")
+                addEntry(zip, "xl/_rels/workbook.xml.rels",
+                    """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>""")
+                zip.putNextEntry(ZipEntry("xl/sharedStrings.xml"))
+                zip.write("""<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">""".toByteArray())
+                repeat(30) {
+                    zip.write("<si><t>".toByteArray())
+                    zip.write(sharedValue.toByteArray(Charsets.UTF_8))
+                    zip.write("</t></si>".toByteArray())
+                }
+                zip.write("</sst>".toByteArray())
+                zip.closeEntry()
+                val rows = buildString {
+                    for (rowNumber in 1..30) {
+                        val stringIndex = rowNumber - 1
+                        append("""<row r="$rowNumber"><c r="A$rowNumber" t="s"><v>$stringIndex</v></c></row>""")
+                    }
+                }
+                addEntry(zip, "xl/worksheets/sheet1.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>$rows</sheetData></worksheet>""")
+            }
+
+            val reader = SmsStreamingReaderFactory.open(file, directory)
+            try {
+                var rowsRead = 0
+                reader.forEachRow(reader.sheets().single()) {
+                    rowsRead++
+                    assertEquals(sharedValue, it.cells.single())
+                    true
+                }
+                assertEquals(30, rowsRead)
+                val spilledStore = reader.javaClass.getDeclaredField("spilledSharedStrings")
+                    .apply { isAccessible = true }.get(reader)
+                assertNotNull("Large shared strings should use the disk-backed table.", spilledStore)
+                val retainedBytes = spilledStore.javaClass.getDeclaredField("cacheMemoryBytes")
+                    .apply { isAccessible = true }.getLong(spilledStore)
+                assertTrue(
+                    "The LRU must stay within its 8 MiB byte budget even when each cached cell is large.",
+                    retainedBytes <= 8L * 1024L * 1024L
+                )
+            } finally {
+                reader.close()
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun fullImportSpillsLargeSharedStringsToIndexedBinaryFilesAndCleansThemUp() = runBlocking {
         val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-shared-spill").toFile()
         val file = File(directory, "large-shared-strings.xlsx")
