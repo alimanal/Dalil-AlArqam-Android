@@ -36,9 +36,18 @@ data class SmsColumnDetection(
  * and distinguishes message timestamps from conversation-level dates.
  */
 object SmsColumnDetector {
+    private val FULL_DATETIME_UTC_SUFFIX_REGEX =
+        Regex("""\s*\(UTC[+-]\d{1,2}(?::?\d{2})?\)\s*$""", RegexOption.IGNORE_CASE)
+    private val FULL_DATETIME_PATTERN_REGEX =
+        Regex("""(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})\s+\d{1,2}:\d{2}""", RegexOption.IGNORE_CASE)
+    private val PURE_TIME_PATTERN_REGEX =
+        Regex("""^\s*\d{1,2}:\d{2}(:\d{2})?\s*([AP]M|ص|م)?\s*(\(UTC[+-]\d{1,2}(:?\d{2})?\))?\s*$""", RegexOption.IGNORE_CASE)
+    private val EXPLICIT_UTC_OFFSET_REGEX =
+        Regex("""\(UTC[+-]\d{1,2}(?::?\d{2})?\)""", RegexOption.IGNORE_CASE)
+
     private val senderHeaders = listOf(
         "المرسل", "رقم المرسل", "رقم المتصل", "من",
-        "sender", "sender phone", "sender number", "from", "from number", "sends", "calling number",
+        "sender", "sender from", "sender phone", "sender number", "from", "from number", "sends", "calling number",
         "originator", "originating address"
     )
     private val receiverHeaders = listOf(
@@ -46,11 +55,11 @@ object SmsColumnDetector {
         "to", "to number", "receiver", "receiver phone", "recipient", "recipient phone", "destination", "receives", "called number"
     )
     private val bodyHeaders = listOf(
-        "المضمون", "نص الرسالة", "محتوى الرسالة", "محتوى نص الرسالة", "الرسالة", "نص",
+        "المضمون", "نص الرسالة", "محتوى الرسالة", "محتوى نص الرسالة", "الرسالة", "نص", "message data",
         "message body", "message text", "sms text", "message content", "message data", "messages", "message", "body", "content", "text"
     )
     private val dateHeaders = listOf(
-        "الختم الزمني-التاريخ", "الختم الزمني-الوقت", "التاريخ والوقت",
+        "الختم الزمني-التاريخ", "الختم الزمني-الوقت", "التاريخ", "التاريخ والوقت",
         "تاريخ ووقت الرسالة", "تاريخ الرسالة", "تاريخ",
         "التاريخ", "message date", "read date", "مقروءة-التاريخ",
         "date time", "date/time", "timestamp date", "timestamp time",
@@ -65,7 +74,7 @@ object SmsColumnDetector {
         "sent timestamp", "sent at", "datesend", "أرسل-التاريخ"
     )
     private val peerPhoneHeaders = listOf(
-        "phone", "رقم الهاتف", "الهاتف", "phone number", "phone no",
+        "phone", "number", "mobile", "رقم الهاتف", "الهاتف", "phone number", "phone no",
         "peer phone", "contact phone", "contact number", "رقم جهة الاتصال", "رقم الطرف الآخر"
     )
     private val directionHeaders = listOf(
@@ -127,13 +136,21 @@ object SmsColumnDetector {
             val accepted = names.map(::normalizeHeader).toSet()
             return headers.indexOfFirst { normalizeHeader(it) in accepted }.takeIf { it >= 0 }
         }
+        fun preferredIndex(vararg names: String): Int? {
+            for (name in names) {
+                val normalized = normalizeHeader(name)
+                val index = headers.indexOfFirst { normalizeHeader(it) == normalized }
+                if (index >= 0) return index
+            }
+            return null
+        }
         val dataRows = ordered.filter { it.rowNumber > headerRow.rowNumber }.take(30)
         if (dataRows.isEmpty()) return null
 
-        val backupNumber = exactIndex("Phone", "Phone Number")
+        val backupNumber = exactIndex("Phone", "Phone Number", "Number", "Mobile", "Phone No")
         val backupName = exactIndex("Name", "Contact Name")
         val backupBody = exactIndex("Body", "Message", "Messages")
-        val backupDate = exactIndex("Date", "Date Time", "Timestamp")
+        val backupDate = exactIndex("Date", "Date Time", "Date/Time", "DateTime", "Timestamp")
         val backupDirection = exactIndex("Type", "Direction")
         if (exactIndex("SNo", "S No", "Serial No") != null &&
             backupName != null && backupNumber != null && backupBody != null &&
@@ -166,11 +183,15 @@ object SmsColumnDetector {
         }
 
         val labReceived = exactIndex("وقت الاستلام", "Received Time")
-        val labReceiver = exactIndex("رقم المستقبل", "رقم المستلم", "Receiver Number")
-        val labSender = exactIndex("المرسل", "Sender Number")
+        val labReceiver = exactIndex("رقم المستقبل", "رقم المستلم", "المستلم", "Receiver Number")
+        val labSender = exactIndex("المرسل", "رقم المرسل", "Sender Number")
         val labStatus = exactIndex("الحالة", "Status")
         val labSent = exactIndex("وقت الإرسال", "وقت الارسال", "Sent Time")
-        val labBody = exactIndex("الرسالة", "Message", "Messages")
+        // Prefer explicit Arabic message text over a secondary Message Data field;
+        // real exports may place an encoded/hex payload in the latter.
+        val labBody = preferredIndex(
+            "الرسالة", "نص الرسالة", "محتوى الرسالة", "Message", "Messages", "Message Data"
+        )
         if (labReceived != null && labReceiver != null && labSender != null &&
             labStatus != null && labSent != null && labBody != null
         ) {
@@ -261,12 +282,12 @@ object SmsColumnDetector {
         }
 
         // Template 3: compact Arabic direct-endpoint Instant Messages export.
-        val arabicSender = exactIndex("من")
-        val arabicReceiver = exactIndex("إلى", "الى")
-        val arabicBody = exactIndex("المضمون")
+        val arabicSender = exactIndex("من", "المرسل", "رقم المرسل", "Sender", "Sender From")
+        val arabicReceiver = exactIndex("إلى", "الى", "المستقبل", "المستلم", "رقم المستلم", "Receiver", "Recipient")
+        val arabicBody = exactIndex("المضمون", "الرسالة", "نص الرسالة", "Message", "Message Data")
         val arabicSentDate = exactIndex("أرسل-التاريخ")
         val arabicReadDate = exactIndex("مقروءة-التاريخ")
-        val arabicDate = exactIndex("الختم الزمني: التاريخ", "الختم الزمني-التاريخ") ?: arabicSentDate
+        val arabicDate = exactIndex("الختم الزمني: التاريخ", "الختم الزمني-التاريخ", "التاريخ", "التاريخ والوقت", "Date", "Date Time", "Date/Time", "DateTime") ?: arabicSentDate
         val arabicTime = exactIndex("الختم الزمني: الوقت", "الختم الزمني-الوقت")
         val messageFormat = exactIndex("نوع الرسالة", "Message Type")
         val explicitDirection = exactIndex("الاتجاه", "Direction")
@@ -331,9 +352,7 @@ object SmsColumnDetector {
         val called = exactIndex("Called Number")
         val submitTime = exactIndex("Submit Time")
         val messageData = exactIndex("Message Data")
-        if (serial != null && messageId != null && serviceCenter != null &&
-            calling != null && called != null && submitTime != null && messageData != null
-        ) {
+        if (calling != null && called != null && submitTime != null && messageData != null) {
             return directDetection(calling, called, messageData, submitTime,
                 messageId = messageId, serviceCenter = serviceCenter)
         }
@@ -399,9 +418,15 @@ object SmsColumnDetector {
             }
         }
 
+    private val HEADER_SEPARATOR_REGEX = Regex("""[^\p{L}\p{N}]+""")
+    private val HEADER_WHITESPACE_REGEX = Regex("""\s+""")
+
     private fun normalizeHeader(value: String): String =
-        ArabicNormalizer.normalize(value).lowercase(Locale.ROOT)
-            .replace(Regex("[\\s_\\-:：]+"), "")
+        ArabicNormalizer.normalize(ArabicNormalizer.normalizeDigitsToAscii(value))
+            .lowercase(Locale.ROOT)
+            .replace(HEADER_SEPARATOR_REGEX, " ")
+            .replace(HEADER_WHITESPACE_REGEX, " ")
+            .trim()
 
     private fun directionHeaderPriority(value: String): Int {
         val normalized = normalizeHeader(value)
@@ -535,11 +560,8 @@ object SmsColumnDetector {
 
     private fun isFullDateTimeCell(value: String): Boolean {
         val normalized = ArabicNormalizer.normalizeDigitsToAscii(value)
-            .replace(Regex("""\s*\(UTC[+-]\d{1,2}(?::?\d{2})?\)\s*$""", RegexOption.IGNORE_CASE), "")
-        return Regex(
-            """(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})\s+\d{1,2}:\d{2}""",
-            RegexOption.IGNORE_CASE
-        ).containsMatchIn(normalized)
+.replace(FULL_DATETIME_UTC_SUFFIX_REGEX, "")
+        return FULL_DATETIME_PATTERN_REGEX.containsMatchIn(normalized)
     }
 
     private fun isEncodedHexPayload(value: String): Boolean {
@@ -556,11 +578,10 @@ object SmsColumnDetector {
     }
 
     private fun isPureTimeCell(value: String): Boolean =
-        Regex("""^\s*\d{1,2}:\d{2}(:\d{2})?\s*([AP]M|ص|م)?\s*(\(UTC[+-]\d{1,2}(:?\d{2})?\))?\s*$""", RegexOption.IGNORE_CASE)
-            .matches(ArabicNormalizer.normalizeDigitsToAscii(value))
+        PURE_TIME_PATTERN_REGEX.matches(ArabicNormalizer.normalizeDigitsToAscii(value))
 
     private fun hasExplicitUtcOffset(value: String): Boolean =
-        Regex("""\(UTC[+-]\d{1,2}(?::?\d{2})?\)""", RegexOption.IGNORE_CASE).containsMatchIn(value)
+        EXPLICIT_UTC_OFFSET_REGEX.containsMatchIn(value)
 
     private fun isTimestampCell(value: String): Boolean =
         SmsImportPipeline.parseTimestamp(value) != null ||

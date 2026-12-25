@@ -1250,7 +1250,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     archiveIdOverride = archiveId,
                     collectionName = null,
                     folderSegmentsByUri = files.associate { it.uri.toString() to it.folderSegments },
-                    preSkippedFileIssues = scan.issues
+                    preSkippedFileIssues = scan.issues,
+                    displayNamesByUri = files.associate { it.uri.toString() to it.fileName }
                     )
                 }
             }.onFailure { error ->
@@ -1362,13 +1363,22 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         val pending = ArrayDeque<Pair<String, List<String>>>()
         val visited = HashSet<String>()
         var directoryLimitReached = false
+        var lastProgressUpdateAtMs = 0L
+        fun emitScanProgress(stage: String, force: Boolean = false) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (force || now - lastProgressUpdateAtMs >= 250L) {
+                lastProgressUpdateAtMs = now
+                onProgress(stage)
+            }
+        }
+        emitScanProgress("بدء مسح مجلد SMS…", force = true)
         pending.addLast(rootDocumentId to listOf(rootName))
 
         while (pending.isNotEmpty() && visited.size < MAX_SMS_FOLDER_SCAN_DIRECTORIES) {
             val (parentId, parentSegments) = pending.removeFirst()
             if (!visited.add(parentId)) continue
             if (visited.size == 1 || visited.size % 4 == 0) {
-                onProgress("فحص المجلدات: ${visited.size} مجلد — اكتُشف ${result.size} ملف مرشح…")
+                emitScanProgress("فحص المجلدات: ${visited.size} مجلد — اكتُشف ${result.size} ملف مرشح…")
             }
             val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId)
             val cursorResult = runCatching {
@@ -1427,7 +1437,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                                         folderSegments = parentSegments,
                                         fileName = name
                                     )
-                                    onProgress("فحص المجلدات: ${visited.size} — اكتُشف ${result.size} ملف مرشح…")
+                                    emitScanProgress("فحص المجلدات: ${visited.size} — اكتُشف ${result.size} ملف مرشح…")
                                 }
                             }
                         } catch (error: Exception) {
@@ -1447,6 +1457,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         if (pending.isNotEmpty() || directoryLimitReached) {
             throw IllegalStateException("تجاوز المجلد حد 5,000 مجلد فرعي؛ اختر مستوى أعمق حتى لا تُهمل ملفات بصمت.")
         }
+        emitScanProgress("اكتمل مسح المجلدات: ${result.size} ملفاً مرشحاً.", force = true)
         return SmsFolderScanResult(result, issues.distinct().take(100))
     }
 
@@ -1514,7 +1525,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         collectionNamesByUri: Map<String, String?> = emptyMap(),
         collectionIdsByUri: Map<String, String?> = emptyMap(),
         targetPeriodsByUri: Map<String, Pair<Int?, Int?>> = emptyMap(),
-        batchFolderNumbersByUri: Map<String, Pair<Int, Int>> = emptyMap()
+        batchFolderNumbersByUri: Map<String, Pair<Int, Int>> = emptyMap(),
+        displayNamesByUri: Map<String, String> = emptyMap()
     ) {
         if (_state.value.isImporting || _state.value.isInspectingFile) {
             _state.update { it.copy(errorMessage = "انتظر اكتمال الاستيراد الحالي قبل إضافة ملفات جديدة.") }
@@ -1567,7 +1579,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 ) { item ->
                     val index = item.index
                     val uri = item.value
-                    val displayName = runCatching { queryDisplayName(uri) }.getOrNull() ?: "ملف ${index + 1}"
+                    val displayName = displayNamesByUri[uri.toString()]?.takeIf(String::isNotBlank)
+                        ?: runCatching { queryDisplayName(uri) }.getOrNull()
+                        ?: "ملف ${index + 1}"
                     val key = uri.toString()
                     val perUriCollectionName = if (collectionNamesByUri.containsKey(key)) collectionNamesByUri[key] else collectionName
                     val perUriCollectionId = if (collectionIdsByUri.containsKey(key)) collectionIdsByUri[key] else collectionId
@@ -1699,34 +1713,39 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }.fold(onSuccess = {}, onFailure = {})
 
-        return SmsArchivePrecheck.stageIfAccepted(
-            peek = {
-                val input = app.contentResolver.openInputStream(uri)
-                    ?: throw IllegalArgumentException("تعذر فتح ملف Excel المحدد: $name")
-                input.use { SmsTemplatePeek.inspect(name, it) }
-            },
-            stage = {
-                val stagingDirectory = File(app.filesDir, "sms-archive-staging").apply { mkdirs() }
-                val staged = File(stagingDirectory, "${UUID.randomUUID()}-${safeFileName(name)}")
-                val digest = MessageDigest.getInstance("SHA-256")
-                try {
-                    app.contentResolver.openInputStream(uri)?.use { input ->
-                        FileOutputStream(staged).use { fileOutput ->
-                            DigestOutputStream(fileOutput, digest).use { output ->
-                                input.copyTo(output, 64 * 1024)
+        var stagedFile: File? = null
+        var stagedHash: String? = null
+        var retainedForWorker = false
+        return try {
+            SmsArchivePrecheck.stageIfAccepted(
+                peek = {
+                    val stagingDirectory = File(app.filesDir, "sms-archive-staging").apply { mkdirs() }
+                    val staged = File(stagingDirectory, UUID.randomUUID().toString() + "-" + safeFileName(name))
+                    stagedFile = staged
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    try {
+                        val input = app.contentResolver.openInputStream(uri)
+                            ?: throw IllegalArgumentException("تعذر فتح ملف Excel المحدد: " + name)
+                        input.use { source ->
+                            FileOutputStream(staged).use { fileOutput ->
+                                DigestOutputStream(fileOutput, digest).use { output ->
+                                    source.copyTo(output, 64 * 1024)
+                                }
                             }
                         }
-                    } ?: throw IllegalArgumentException("تعذر فتح ملف Excel المحدد: $name")
-                } catch (error: Exception) {
-                    staged.delete()
-                    throw error
-                }
-
-                try {
-                    // Hash the exact staged bytes in the same streaming copy pass; no second full read.
-                    val hash = digest.digest().joinToString("") { byte ->
-                        (byte.toInt() and 0xff).toString(16).padStart(2, '0')
+                        stagedHash = digest.digest().joinToString("") { byte ->
+                            (byte.toInt() and 0xff).toString(16).padStart(2, '0')
+                        }
+                        // The staged, hashed copy is the only input to the precheck.
+                        SmsTemplatePeek.inspect(name, staged)
+                    } catch (error: Exception) {
+                        staged.delete()
+                        throw error
                     }
+                },
+                stage = {
+                    val staged = requireNotNull(stagedFile) { "لم يتم إنشاء نسخة المعاينة المؤقتة." }
+                    val hash = requireNotNull(stagedHash) { "تعذر حساب بصمة ملف SMS." }
                     val fallbackDisplayName = SmsArchiveFilenameParser.fallbackDisplayName(name)
                     val ownerSuggestion = if (ownerFolderSegments.isNullOrEmpty()) {
                         SmsArchiveFilenameParser.parse(name)
@@ -1740,7 +1759,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     val drafts = SmsStreamingReaderFactory.open(staged, app.cacheDir, previewMode = true).use { reader ->
                         val result = ArrayList<SmsSheetMappingDraft>()
                         for (sheet in reader.sheets()) {
-                            val sample = reader.readSampleRows(sheet, 10)
+                            val sample = reader.readSampleRows(sheet, 5)
                             val classification = SheetContentClassifier.classifySmsSheet(
                                 sample.map { it.cells },
                                 fileName = name,
@@ -1748,7 +1767,6 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             )
                             if (classification.type != SheetContentType.SMS) continue
                             val detected = SmsColumnDetector.detect(sample)
-                            // Only sheets accepted by the fixed template allowlist reach this point.
                             val auto = detected.mapping
                             result += SmsSheetMappingDraft(
                                 sheetName = sheet.name,
@@ -1778,7 +1796,6 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         result
                     }
                     if (drafts.isEmpty()) {
-                        staged.delete()
                         null
                     } else {
                         val resolvedOwnerName = ownerOverride?.first?.trim()?.takeIf(String::isNotBlank)
@@ -1790,6 +1807,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                                 OwnerFolderNameResolver.identityFolderKey(ownerFolderSegments.orEmpty(), id)
                             }
                         }
+                        retainedForWorker = true
                         SmsArchiveImportPreview(
                             fileName = name,
                             stagedFilePath = staged.absolutePath,
@@ -1812,12 +1830,11 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             batchFolderCount = batchFolderCount
                         )
                     }
-                } catch (error: Exception) {
-                    staged.delete()
-                    throw error
                 }
-            }
-        )
+            )
+        } finally {
+            if (!retainedForWorker) stagedFile?.delete()
+        }
     }
 
     fun updateOwnerIdentity(name: String, phone: String) {

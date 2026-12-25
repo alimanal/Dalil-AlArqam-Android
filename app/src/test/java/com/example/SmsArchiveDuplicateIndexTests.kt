@@ -1,8 +1,10 @@
 package com.example
 
 import com.example.data.db.dao.SmsArchiveDuplicateIndex
-import com.example.data.db.dao.SmsMessageDuplicateKey
+import com.example.data.db.dao.SmsMessageDuplicateMetadata
 import com.example.data.db.dao.smsContentIdentity
+import com.example.data.db.entity.SmsMessageEntity
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -10,50 +12,42 @@ import org.junit.Test
 class SmsArchiveDuplicateIndexTests {
 
     @Test
-    fun loadsArchiveIdentitiesOnceAndRecognizesExistingMessages() {
+    fun loadsOnlyCompactMetadataAndFetchesBodyForExactShortKeyCandidates() {
         val existing = listOf(
-            SmsMessageDuplicateKey(
+            SmsMessageDuplicateMetadata(
+                id = 41L,
                 senderNormalized = "+967771111111",
                 receiverNormalized = "+967772222222",
-                timestampMs = 1_800_000_000_000,
-                body = "  Hello   WORLD "
+                timestampMs = 1_800_000_000_000
             )
         )
         val index = SmsArchiveDuplicateIndex(archiveId = 7, ownerPhone = null, existing = existing)
-
-        assertTrue(
-            index.contains(
-                smsContentIdentity(
-                    sender = "+967771111111",
-                    receiver = "+967772222222",
-                    timestampMs = 1_800_000_000_000,
-                    body = "hello world",
-                    ownerPhone = null
-                )
-            )
-        )
-        assertFalse(
-            index.contains(
-                smsContentIdentity(
-                    sender = "+967771111111",
-                    receiver = "+967772222222",
-                    timestampMs = 1_800_000_000_001,
-                    body = "hello world",
-                    ownerPhone = null
-                )
-            )
-        )
-    }
-
-    @Test
-    fun addsNewIdentityAndDoesNotCollapseOppositeDirection() {
-        val index = SmsArchiveDuplicateIndex(archiveId = 9, ownerPhone = "+967771111111", existing = emptyList())
-        val outgoing = smsContentIdentity(
+        val identity = smsContentIdentity(
             sender = "+967771111111",
             receiver = "+967772222222",
             timestampMs = 1_800_000_000_000,
-            body = "same body",
-            ownerPhone = "+967771111111"
+            body = "hello world",
+            ownerPhone = null
+        )
+
+        assertEquals(listOf(41L), index.candidateMessageIds(listOf(identity)))
+        assertTrue(index.contains(identity, mapOf(41L to "  Hello   WORLD ")))
+        assertFalse(index.contains(identity, mapOf(41L to "different text")))
+        assertTrue(index.candidateMessageIds(listOf(identity)).isEmpty().not())
+    }
+
+    @Test
+    fun oppositeDirectionAndDifferentTimestampDoNotLoadMessageBodies() {
+        val metadata = SmsMessageDuplicateMetadata(
+            id = 9L,
+            senderNormalized = "+967771111111",
+            receiverNormalized = "+967772222222",
+            timestampMs = 1_800_000_000_000
+        )
+        val index = SmsArchiveDuplicateIndex(
+            archiveId = 9,
+            ownerPhone = "+967771111111",
+            existing = listOf(metadata)
         )
         val incoming = smsContentIdentity(
             sender = "+967772222222",
@@ -62,57 +56,47 @@ class SmsArchiveDuplicateIndexTests {
             body = "same body",
             ownerPhone = "+967771111111"
         )
+        val later = smsContentIdentity(
+            sender = "+967771111111",
+            receiver = "+967772222222",
+            timestampMs = 1_800_000_000_001,
+            body = "same body",
+            ownerPhone = "+967771111111"
+        )
 
-        assertFalse(index.contains(outgoing))
-        index.add(outgoing)
-        assertTrue(index.contains(outgoing))
-        assertFalse(index.contains(incoming))
+        assertTrue(index.candidateMessageIds(listOf(incoming)).isEmpty())
+        assertTrue(index.candidateMessageIds(listOf(later)).isEmpty())
+        assertFalse(index.contains(incoming, emptyMap()))
+        assertFalse(index.contains(later, emptyMap()))
     }
 
     @Test
-    fun rebuildRemovesIdentitiesDeletedDuringSourceRecovery() {
-        val deletedKey = SmsMessageDuplicateKey(
-            senderNormalized = "+967771111111",
-            receiverNormalized = "+967772222222",
-            timestampMs = 1_800_000_000_000,
-            body = "partial row"
-        )
-        val retainedKey = SmsMessageDuplicateKey(
-            senderNormalized = "+967771111111",
-            receiverNormalized = "+967773333333",
-            timestampMs = 1_800_000_000_100,
-            body = "retained row"
-        )
-        val index = SmsArchiveDuplicateIndex(
+    fun addedRowsBecomeCandidateBodiesAndRebuildRemovesRolledBackRows() {
+        val ownerPhone = "+967771111111"
+        val index = SmsArchiveDuplicateIndex(archiveId = 12, ownerPhone = ownerPhone, existing = emptyList())
+        val message = SmsMessageEntity(
             archiveId = 12,
-            ownerPhone = null,
-            existing = listOf(deletedKey, retainedKey)
+            sourceFileId = 4,
+            sheetName = "Messages",
+            rowNumber = 1,
+            senderRaw = ownerPhone,
+            receiverRaw = "+967772222222",
+            senderNormalized = ownerPhone,
+            receiverNormalized = "+967772222222",
+            body = "new message",
+            timestampMs = 1_800_000_000_000,
+            importedAt = 1_800_000_000_100
         )
+        val identity = message.let {
+            smsContentIdentity(it.senderNormalized, it.receiverNormalized, it.timestampMs, it.body, ownerPhone)
+        }
 
-        index.rebuild(listOf(retainedKey))
+        index.add(100L, message)
+        val ids = index.candidateMessageIds(listOf(identity))
+        assertEquals(listOf(100L), ids)
+        assertTrue(index.contains(identity, mapOf(100L to message.body)))
 
-        assertFalse(
-            index.contains(
-                smsContentIdentity(
-                    deletedKey.senderNormalized,
-                    deletedKey.receiverNormalized,
-                    deletedKey.timestampMs,
-                    deletedKey.body,
-                    null
-                )
-            )
-        )
-        assertTrue(
-            index.contains(
-                smsContentIdentity(
-                    retainedKey.senderNormalized,
-                    retainedKey.receiverNormalized,
-                    retainedKey.timestampMs,
-                    retainedKey.body,
-                    null
-                )
-            )
-        )
+        index.rebuild(emptyList())
+        assertTrue(index.candidateMessageIds(listOf(identity)).isEmpty())
     }
-
 }

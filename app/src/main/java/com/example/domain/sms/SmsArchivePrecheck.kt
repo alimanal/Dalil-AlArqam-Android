@@ -47,3 +47,34 @@ internal object SmsArchivePrecheck {
         }
     }
 }
+
+
+/** Row totals exposed to WorkManager progress; all counters are monotonic for one worker run. */
+internal data class SmsArchiveProgressSnapshot(
+    val totalRows: Long = 0L,
+    val importedRows: Long = 0L,
+    val duplicateRows: Long = 0L,
+    val excludedRows: Long = 0L,
+    val invalidRows: Long = 0L,
+    val reviewRows: Long = 0L
+)
+
+/** Clamps concurrent task aggregates to high-water marks before the sole consumer publishes them. */
+internal class SmsArchiveMonotonicProgress(
+    initial: SmsArchiveProgressSnapshot = SmsArchiveProgressSnapshot()
+) {
+    private var highWater = initial
+
+    @Synchronized
+    fun update(candidate: SmsArchiveProgressSnapshot): SmsArchiveProgressSnapshot {
+        highWater = SmsArchiveProgressSnapshot(
+            totalRows = maxOf(highWater.totalRows, candidate.totalRows),
+            importedRows = maxOf(highWater.importedRows, candidate.importedRows),
+            duplicateRows = maxOf(highWater.duplicateRows, candidate.duplicateRows),
+            excludedRows = maxOf(highWater.excludedRows, candidate.excludedRows),
+            invalidRows = maxOf(highWater.invalidRows, candidate.invalidRows),
+            reviewRows = maxOf(highWater.reviewRows, candidate.reviewRows)
+        )
+        return highWater
+    }
+}

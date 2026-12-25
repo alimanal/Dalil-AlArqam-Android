@@ -51,7 +51,7 @@ class SmsXlsxStreamingReaderTests {
     }
 
     @Test
-    fun previewModeResolvesOnlyReferencedSharedStringsWithoutCreatingSqliteSpool() = runBlocking {
+    fun previewModeCapsSharedStringsAtOneThousandAndAvoidsSqliteSpool() = runBlocking {
         val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-preview-shared").toFile()
         val file = File(directory, "Messages.xlsx")
         try {
@@ -75,16 +75,16 @@ class SmsXlsxStreamingReaderTests {
                     directory.listFiles()?.none { it.name.startsWith("sms-shared-strings-") } == true
                 )
                 val sample = reader.readSampleRows(reader.sheets().single(), 10)
-                assertEquals("Preview must retain one header and ten data rows.", 11, sample.size)
+                assertEquals("Preview must retain one header and five valid data rows.", 6, sample.size)
                 assertEquals(1L, sample.first().rowNumber)
-                assertEquals(11L, sample.last().rowNumber)
+                assertEquals(6L, sample.last().rowNumber)
                 assertEquals(listOf("Sender", "Receiver", "Message Body", "Date"), sample[0].cells)
                 assertEquals(listOf("712345678", "771234567", "Hello from SMS", "2022-01-01"), sample[1].cells)
                 val resolvedStrings = reader.javaClass.getDeclaredField("previewSharedStrings")
                     .apply { isAccessible = true }
                     .get(reader) as Map<*, *>
-                assertEquals(setOf(0L, 1L, 2L, 3L, 4L, 5L, 6L, 7L), resolvedStrings.keys)
-                assertTrue("A shared string unused by the preview sample must not be loaded.", 8L !in resolvedStrings)
+                assertEquals((0L..8L).toSet(), resolvedStrings.keys)
+                assertEquals("The preview may retain only its bounded first 1,000 strings.", 9, resolvedStrings.size)
                 assertTrue(
                     "Preview must retain requested strings in memory rather than spooling to disk.",
                     directory.listFiles()?.none { it.name.startsWith("sms-shared-strings-") } == true
@@ -98,7 +98,7 @@ class SmsXlsxStreamingReaderTests {
     }
 
     @Test
-    fun previewStopsAtFifteenHeaderRowsAndKeepsTenDataRows() = runBlocking {
+    fun previewStopsAtHeaderAndFiveDataRowsAfterSearchingSixtyPhysicalRows() = runBlocking {
         val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-preview-15-rows").toFile()
         val file = File(directory, "messages.xlsx")
         try {
@@ -118,9 +118,46 @@ class SmsXlsxStreamingReaderTests {
             val reader = SmsStreamingReaderFactory.open(file, directory, previewMode = true)
             try {
                 val sample = reader.readSampleRows(reader.sheets().single(), 10)
-                assertEquals(13, sample.size)
+                assertEquals(6, sample.size)
                 assertEquals(3L, SmsColumnDetector.detect(sample).headerRowNumber)
-                assertEquals(13L, sample.last().rowNumber)
+                assertEquals(3L, sample.first().rowNumber)
+                assertEquals(8L, sample.last().rowNumber)
+            } finally {
+                reader.close()
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+
+    @Test
+    fun previewFindsHeaderAtPhysicalRowSixtyAndStopsAfterFiveDataRows() = runBlocking {
+        val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-preview-row-60").toFile()
+        val file = File(directory, "messages.xlsx")
+        try {
+            ZipOutputStream(file.outputStream()).use { zip ->
+                addEntry(zip, "xl/workbook.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>""")
+                addEntry(zip, "xl/_rels/workbook.xml.rels",
+                    """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>""")
+                val rows = StringBuilder()
+                for (row in 1..59) {
+                    rows.append("""<row r="$row"><c r="A$row" t="inlineStr"><is><t>Report preamble $row</t></is></c></row>""")
+                }
+                rows.append("""<row r="60"><c r="A60" t="inlineStr"><is><t>Sends</t></is></c><c r="B60" t="inlineStr"><is><t>Receives</t></is></c><c r="C60" t="inlineStr"><is><t>DateSend</t></is></c><c r="D60" t="inlineStr"><is><t>DateReceive</t></is></c><c r="E60" t="inlineStr"><is><t>Messages</t></is></c></row>""")
+                for (row in 61..65) {
+                    rows.append("""<row r="$row"><c r="A$row" t="inlineStr"><is><t>771234567</t></is></c><c r="B$row" t="inlineStr"><is><t>712345678</t></is></c><c r="C$row" t="inlineStr"><is><t>2022-04-03</t></is></c><c r="D$row" t="inlineStr"><is><t>2022-04-03</t></is></c><c r="E$row" t="inlineStr"><is><t>Message $row</t></is></c></row>""")
+                }
+                addEntry(zip, "xl/worksheets/sheet1.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>$rows</sheetData></worksheet>""")
+            }
+            val reader = SmsStreamingReaderFactory.open(file, directory, previewMode = true)
+            try {
+                val sample = reader.readSampleRows(reader.sheets().single(), 10)
+                assertEquals(6, sample.size)
+                assertEquals(60L, SmsColumnDetector.detect(sample).headerRowNumber)
+                assertEquals(65L, sample.last().rowNumber)
             } finally {
                 reader.close()
             }

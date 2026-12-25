@@ -61,7 +61,7 @@ class SmsArchiveParallelBatchPipelineIntegrationTests {
             val duplicateIndex = SmsArchiveDuplicateIndex(
                 archiveId = archiveId,
                 ownerPhone = ownerPhone,
-                existing = dao.loadArchiveDuplicateKeys(archiveId)
+                existing = dao.loadArchiveDuplicateMetadata(archiveId)
             )
 
             val activeProducers = AtomicInteger()
