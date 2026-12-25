@@ -823,10 +823,11 @@ class SmsArchiveImportWorker(
                 val selectedSheets = sheets.filter { it.name in mappings.keys }
                 require(selectedSheets.isNotEmpty()) { "لم يتم اختيار أي ورقة لها تعيين أعمدة." }
                 for (sheet in selectedSheets) {
-                    val sheetMapping = mappings.getValue(sheet.name).toDomain()
+                    val sheetImportMapping = mappings.getValue(sheet.name)
+                    val sheetMapping = sheetImportMapping.toDomain()
                     try {
                         reader.forEachRow(sheet) { row ->
-                            if ((mapping.hasHeaderRow && row.rowNumber <= mapping.headerRowNumber) || SmsColumnDetector.isRepeatedHeaderRow(row.cells)) {
+                            if ((sheetImportMapping.hasHeaderRow && row.rowNumber <= sheetImportMapping.headerRowNumber) || SmsColumnDetector.isRepeatedHeaderRow(row.cells)) {
                                 true
                             } else {
                                 totalRows++
