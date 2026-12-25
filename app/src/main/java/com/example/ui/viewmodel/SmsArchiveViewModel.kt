@@ -2472,8 +2472,6 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             if (info == null) return@Observer
             val processed = info.progress.getLong(SmsArchiveImportWorker.KEY_TOTAL_ROWS, 0L)
             val stage = info.progress.getString(SmsArchiveImportWorker.KEY_STAGE)
-            val batchIndex = info.progress.getInt(SmsArchiveImportWorker.KEY_BATCH_INDEX, 0)
-            val batchCount = info.progress.getInt(SmsArchiveImportWorker.KEY_BATCH_COUNT, 0)
             if (!info.state.isFinished) {
                 _state.update {
                     it.copy(
