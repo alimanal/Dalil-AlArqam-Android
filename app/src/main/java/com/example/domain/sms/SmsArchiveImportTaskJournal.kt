@@ -255,6 +255,16 @@ class SmsArchiveImportTaskJournal(context: Context) {
         return rebuilt
     }
 
+    /**
+     * Returns the durable batch completion high-water count without materializing the
+     * completedTaskIds JSON list on every file checkpoint.
+     */
+    @Synchronized
+    fun completedTaskCount(batchId: String): Int {
+        if (getBatchManifest(batchId) == null) return 0
+        return completedIdCache[batchId]?.size ?: 0
+    }
+
     @Synchronized
     fun incrementAttemptCount(taskId: String): SmsArchiveImportTask? {
         val current = get(taskId) ?: return null
