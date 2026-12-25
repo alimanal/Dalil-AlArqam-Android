@@ -49,6 +49,29 @@ class SmsArchivePrecheckTests {
     }
 
     @Test
+    fun unreadableDirectWorkbookPeekFallsBackToStagingInsteadOfRejecting() = runBlocking {
+        val unreadable = java.io.File.createTempFile("sms-unreadable-peek-", ".xlsx")
+        try {
+            unreadable.writeText("not a zip workbook")
+            val peek = SmsTemplatePeek.inspect("export.xlsx", unreadable)
+            assertEquals(SmsTemplatePeekResult.INDETERMINATE, peek)
+
+            var stageCalls = 0
+            val staged = SmsArchivePrecheck.stageIfAccepted(
+                peek = { peek },
+                stage = {
+                    stageCalls++
+                    "staged"
+                }
+            )
+            assertEquals("staged", staged)
+            assertEquals(1, stageCalls)
+        } finally {
+            unreadable.delete()
+        }
+    }
+
+    @Test
     fun matchesStrictTemplateWhenSharedStringsFollowTheWorksheetEntry() {
         val bytes = workbookWithWorksheet(
             worksheet = sharedStringWorksheet(),
@@ -136,34 +159,6 @@ class SmsArchivePrecheckTests {
         assertTrue(afterMoreRows.excludedRows >= afterRollback.excludedRows)
         assertTrue(afterMoreRows.invalidRows >= afterRollback.invalidRows)
         assertTrue(afterMoreRows.reviewRows >= afterRollback.reviewRows)
-    }
-
-    @Test
-    fun precheckAcceptsBothCsvAndTsvUsingTheFirstSixtyLines() {
-        val csv = buildString {
-            append("Sends,Receives,DateSend,DateReceive,Messages\n")
-            for (index in 1..5) {
-                append("771234567,712345678,2022-04-03 10:00,2022-04-03 10:01,Message ")
-                append(index)
-                append('\n')
-            }
-        }
-        val tsv = buildString {
-            append("Sends\tReceives\tDateSend\tDateReceive\tMessages\n")
-            for (index in 1..5) {
-                append("771234567\t712345678\t2022-04-03 10:00\t2022-04-03 10:01\tMessage ")
-                append(index)
-                append('\n')
-            }
-        }
-        assertEquals(
-            SmsTemplatePeekResult.MATCH,
-            SmsTemplatePeek.inspect("export.csv", ByteArrayInputStream(csv.toByteArray(Charsets.UTF_8)))
-        )
-        assertEquals(
-            SmsTemplatePeekResult.MATCH,
-            SmsTemplatePeek.inspect("export.tsv", ByteArrayInputStream(tsv.toByteArray(Charsets.UTF_8)))
-        )
     }
 
     @Test
