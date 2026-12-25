@@ -1795,6 +1795,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                                 if (count == 0) continue
                                 totalBytes += count
                                 if (totalBytes > maxBytes) {
+                                    if (name.endsWith(".xls", ignoreCase = true)) {
+                                        throw IllegalArgumentException("ملف XLS يتجاوز حد المعاينة الآمن البالغ 15 MiB.")
+                                    }
                                     throw SmsArchiveStagingBudgetExceededException()
                                 }
                                 if (stagingByteBudget != null &&
