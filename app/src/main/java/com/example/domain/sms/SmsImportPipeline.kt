@@ -93,7 +93,7 @@ object SmsImportPipeline {
         }
         fun directionKind(raw: String): String? {
             val normalized = ArabicNormalizer.normalize(raw).lowercase(Locale.ROOT)
-                .replace(Regex("[\\s_\\-]+"), "")
+                .replace(DIRECTION_SEPARATOR_REGEX, "")
             return when (normalized) {
                 "inbox", "incoming", "received", "receive", "reciever", "receiver", "in", "وارد", "واردة", "وارده", "استلام" -> "IN"
                 "sent", "outbox", "outgoing", "send", "sender", "out", "صادر", "صادرة", "صادره", "ارسال" -> "OUT"
@@ -316,6 +316,38 @@ object SmsImportPipeline {
         )
     }
 
+    private val DIRECTION_SEPARATOR_REGEX = Regex("""[\s_\-]+""")
+    private val DATE_OFFSET_SUFFIX_REGEX = Regex("""\s*\(UTC[+-]\d{1,2}(?::?\d{2})?\)\s*$""", RegexOption.IGNORE_CASE)
+    private val WEEKDAY_PREFIX_REGEX = Regex("""^\s*[\p{L}]+\s+""")
+    private val AT_SEPARATOR_REGEX = Regex("""\s+at\s+""", RegexOption.IGNORE_CASE)
+    private val UTC_OFFSET_REGEX = UTC_OFFSET_REGEX
+    private val EMBEDDED_PHONE_REGEX = EMBEDDED_PHONE_REGEX
+    private val PHONE_LABEL_REGEX = PHONE_LABEL_REGEX
+    private val EMBEDDED_NAME_PUNCTUATION_REGEX = EMBEDDED_NAME_PUNCTUATION_REGEX
+    private val COLLAPSE_WHITESPACE_REGEX = COLLAPSE_WHITESPACE_REGEX
+    private val TIME_FRACTION_PATTERNS = listOf("H:mm:ss", "H:mm", "h:mm:ss a", "hh:mm:ss a", "h:mm a", "hh:mm a")
+    private val ALL_DATE_PATTERNS: List<String> by lazy { (DATE_AND_TIME_PATTERNS + DATE_ONLY_OR_TIME_PATTERNS).distinct() }
+    private val DATE_FORMATTERS: ThreadLocal<Map<String, SimpleDateFormat>> =
+        object : ThreadLocal<Map<String, SimpleDateFormat>>() {
+            override fun initialValue(): Map<String, SimpleDateFormat> =
+                ALL_DATE_PATTERNS.associateWith { pattern ->
+                    SimpleDateFormat(pattern, Locale.US).apply { isLenient = false }
+                }
+        }
+    private val TIME_FORMATTERS: ThreadLocal<Map<String, SimpleDateFormat>> =
+        object : ThreadLocal<Map<String, SimpleDateFormat>>() {
+            override fun initialValue(): Map<String, SimpleDateFormat> =
+                TIME_FRACTION_PATTERNS.associateWith { pattern ->
+                    SimpleDateFormat(pattern, Locale.US).apply { isLenient = false }
+                }
+        }
+
+    private fun dateFormatter(pattern: String, zone: TimeZone): SimpleDateFormat =
+        requireNotNull(DATE_FORMATTERS.get()[pattern]).apply { timeZone = zone }
+
+    private fun timeFormatter(pattern: String): SimpleDateFormat =
+        requireNotNull(TIME_FORMATTERS.get()[pattern])
+
     fun parseTimestamp(
         dateValue: String,
         timeValue: String = "",
@@ -324,13 +356,13 @@ object SmsImportPipeline {
         val effectiveTimeZone = explicitUtcOffsetTimeZone(dateValue)
             ?: explicitUtcOffsetTimeZone(timeValue)
             ?: timeZone
-        val offsetSuffix = Regex("""\s*\(UTC[+-]\d{1,2}(?::?\d{2})?\)\s*$""", RegexOption.IGNORE_CASE)
+        val offsetSuffix = DATE_OFFSET_SUFFIX_REGEX
         var date = ArabicNormalizer.normalizeDigitsToAscii(dateValue.trim())
         date = date.replace(offsetSuffix, "").trim()
         if (date.isEmpty()) return null
         // SMS Backup: "الأحد ٣١/١٠/٢٠٢١ at ٠٩:٥٩:٣٥ ص".
-        date = date.replace(Regex("""^\s*[\p{L}]+\s+"""), "")
-        date = date.replace(Regex("""\s+at\s+""", RegexOption.IGNORE_CASE), " ").trim()
+        date = date.replace(WEEKDAY_PREFIX_REGEX, "")
+        date = date.replace(AT_SEPARATOR_REGEX, " ").trim()
         date = normalizeArabicTime(date)
         val time = normalizeArabicTime(
             ArabicNormalizer.normalizeDigitsToAscii(timeValue.trim().replace(offsetSuffix, "").trim())
@@ -357,10 +389,7 @@ object SmsImportPipeline {
         val combined = if (time.isBlank()) date else "$date $time"
         val patterns = if (time.isBlank()) DATE_ONLY_OR_TIME_PATTERNS else DATE_AND_TIME_PATTERNS
         for (pattern in patterns) {
-            val formatter = SimpleDateFormat(pattern, Locale.US).apply {
-                isLenient = false
-                this.timeZone = effectiveTimeZone
-            }
+            val formatter = dateFormatter(pattern, effectiveTimeZone)
             val position = ParsePosition(0)
             val parsed = formatter.parse(combined, position)
             if (parsed != null && position.index == combined.length) return parsed.time
@@ -386,14 +415,11 @@ object SmsImportPipeline {
 
     private fun parseCompleteDateTime(value: String, timeZone: TimeZone): Long? {
         val cleaned = ArabicNormalizer.normalizeDigitsToAscii(value.trim())
-            .replace(Regex("""\s*\(UTC[+-]\d{1,2}(?::?\d{2})?\)\s*$""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""\s+at\s+""", RegexOption.IGNORE_CASE), " ")
+            .replace(DATE_OFFSET_SUFFIX_REGEX, "")
+            .replace(AT_SEPARATOR_REGEX, " ")
         val normalized = normalizeArabicTime(cleaned)
         for (pattern in DATE_AND_TIME_PATTERNS + DATE_ONLY_OR_TIME_PATTERNS) {
-            val formatter = SimpleDateFormat(pattern, Locale.US).apply {
-                isLenient = false
-                this.timeZone = timeZone
-            }
+            val formatter = dateFormatter(pattern, timeZone)
             val position = ParsePosition(0)
             val parsed = formatter.parse(normalized, position)
             if (parsed != null && position.index == normalized.length) return parsed.time
@@ -431,9 +457,8 @@ object SmsImportPipeline {
 
     private fun parseTimeFraction(value: String): Long? {
         if (value.isBlank()) return 0L
-        val formats = listOf("H:mm:ss", "H:mm", "h:mm:ss a", "hh:mm:ss a", "h:mm a", "hh:mm a")
-        for (pattern in formats) {
-            val formatter = SimpleDateFormat(pattern, Locale.US).apply { isLenient = false }
+        for (pattern in TIME_FRACTION_PATTERNS) {
+            val formatter = timeFormatter(pattern)
             val position = ParsePosition(0)
             val parsed = formatter.parse(value, position)
             if (parsed != null && position.index == value.length) {
