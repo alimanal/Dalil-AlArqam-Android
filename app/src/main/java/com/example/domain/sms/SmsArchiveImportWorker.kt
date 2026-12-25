@@ -128,28 +128,35 @@ class SmsArchiveImportWorker(
             )
         }
 
-        // Prepare source identities in a single serial writer pass before starting producers.
-        // This also recovers the persisted source-file ID when a previous attempt was stopped.
+        // Prepare all source rows at the single batch-initialization writer boundary.
+        // Hash checks are grouped per archive and new source records are inserted in one
+        // Room call, avoiding one query + one insert round-trip for every file.
         try {
+            setForeground(createForegroundInfo("جارٍ تجهيز سجلات دفعة SMS…"))
+            setProgress(
+                workDataOf(
+                    KEY_BATCH_INDEX to 1,
+                    KEY_BATCH_COUNT to batchCount,
+                    KEY_TOTAL_ROWS to manifest.totalRows,
+                    KEY_IMPORTED_ROWS to manifest.importedRows,
+                    KEY_STAGE to "جارٍ تجهيز سجلات الدفعة…"
+                )
+            )
+
+            val loadedTasks = ArrayList<SmsArchiveImportTask>(pendingTaskIds.size)
             for (taskId in pendingTaskIds) {
                 val task = journal.incrementAttemptCount(taskId)
                     ?: return Result.failure(
-                        workDataOf(KEY_ERROR to "تعذر استعادة ملف من دفعة SMS: ${taskId}")
+                        workDataOf(KEY_ERROR to "تعذر استعادة ملف من دفعة SMS: " + taskId)
                     )
-                val sourceFile = File(task.stagedFilePath)
-                val fileLabel = taskDisplayLabel(task, batchCount)
-                setForeground(createForegroundInfo("جارٍ تجهيز $fileLabel"))
-                setProgress(
-                    workDataOf(
-                        KEY_BATCH_INDEX to task.batchIndex.coerceAtLeast(1),
-                        KEY_BATCH_COUNT to batchCount,
-                        KEY_TOTAL_ROWS to manifest.totalRows,
-                        KEY_IMPORTED_ROWS to manifest.importedRows,
-                        KEY_STAGE to "جارٍ تجهيز $fileLabel"
-                    )
-                )
+                loadedTasks += task
+            }
 
-                if (!sourceFile.isFile) {
+            val existingStageFiles = ArrayList<SmsArchiveImportTask>()
+            for (task in loadedTasks) {
+                if (File(task.stagedFilePath).isFile) {
+                    existingStageFiles += task
+                } else {
                     task.sourceFileId?.let { missingSourceId ->
                         runCatching {
                             dao.deleteMessagesForSourceFile(missingSourceId)
@@ -163,70 +170,112 @@ class SmsArchiveImportWorker(
                             skippedIssue = "ملف Excel المؤقت غير موجود.",
                             lastFileName = task.fileName
                         ),
-                        stage = "تم تخطي ${task.fileName} • الملف المؤقت غير موجود"
-                    )
-                    continue
-                }
-
-                val ownerPhone = if (archiveOwnerPhones.containsKey(task.archiveId)) {
-                    archiveOwnerPhones[task.archiveId]
-                } else {
-                    dao.getArchive(task.archiveId)?.ownerPhone.also {
-                        archiveOwnerPhones[task.archiveId] = it
-                    }
-                }
-
-                val archiveHashes = seenSourceHashes.getOrPut(task.archiveId) { HashSet() }
-                if (task.sourceFileId == null) {
-                    val completedSource = dao.findCompletedFileByHash(task.archiveId, task.contentHash)
-                    val alreadyQueued = !archiveHashes.add(task.contentHash)
-                    if (completedSource != null || alreadyQueued) {
-                        checkpointTask(
-                            task = task,
-                            result = SmsArchiveImportTaskResult(
-                                duplicateFiles = 1,
-                                lastFileName = task.fileName
-                            ),
-                            stage = "تم تجاوز ${task.fileName} • المصدر مستورد مسبقاً"
-                        )
-                        continue
-                    }
-                } else {
-                    archiveHashes.add(task.contentHash)
-                }
-
-                val sourceFileId = task.sourceFileId ?: dao.insertArchiveFile(
-                    SmsArchiveFileEntity(
-                        archiveId = task.archiveId,
-                        fileName = task.fileName,
-                        contentHash = task.contentHash,
-                        importedAt = System.currentTimeMillis(),
-                        status = "IMPORTING"
-                    )
-                ).also { newId ->
-                    // Save the source ID before parsing so a WorkManager retry resumes this file.
-                    journal.save(task.copy(sourceFileId = newId))
-                }
-
-                if (task.sourceFileId != null) {
-                    dao.updateFileStats(
-                        fileId = sourceFileId,
-                        totalRows = 0,
-                        importedRows = dao.countMessagesForSourceFile(sourceFileId),
-                        excludedRows = 0,
-                        invalidRows = 0,
-                        reviewRows = 0,
-                        status = "IMPORTING"
+                        stage = "تم تخطي " + task.fileName + " • الملف المؤقت غير موجود"
                     )
                 }
+            }
 
-                preparedTasks += PreparedBatchTask(
-                    task = task.copy(sourceFileId = sourceFileId),
-                    sourceFile = sourceFile,
-                    sourceFileId = sourceFileId,
-                    ownerPhone = ownerPhone
+            for ((archiveId, archiveTasksUnordered) in existingStageFiles.groupBy { it.archiveId }) {
+                val archiveTasks = archiveTasksUnordered.sortedWith(
+                    compareBy<SmsArchiveImportTask> { if (it.sourceFileId != null) 0 else 1 }
+                        .thenBy { it.batchIndex }
                 )
-                taskCounters[task.taskId] = BatchTaskCounters()
+                val ownerPhone = dao.getArchive(archiveId)?.ownerPhone
+                archiveOwnerPhones[archiveId] = ownerPhone
+                val archiveHashes = seenSourceHashes.getOrPut(archiveId) { HashSet() }
+
+                val freshHashes = archiveTasks
+                    .filter { it.sourceFileId == null }
+                    .map { it.contentHash }
+                    .distinct()
+                val completedHashes = freshHashes
+                    .chunked(SOURCE_HASH_LOOKUP_CHUNK_SIZE)
+                    .flatMap { hashes ->
+                        if (hashes.isEmpty()) emptyList()
+                        else dao.findCompletedFilesByHashes(archiveId, hashes)
+                    }
+                    .map { it.contentHash }
+                    .toHashSet()
+
+                val acceptedTasks = ArrayList<SmsArchiveImportTask>(archiveTasks.size)
+                for (task in archiveTasks) {
+                    if (task.sourceFileId != null) {
+                        if (archiveHashes.add(task.contentHash)) {
+                            acceptedTasks += task
+                        } else {
+                            checkpointTask(
+                                task = task,
+                                result = SmsArchiveImportTaskResult(
+                                    duplicateFiles = 1,
+                                    lastFileName = task.fileName
+                                ),
+                                stage = "تم تجاوز " + task.fileName + " • المصدر مكرر داخل الدفعة"
+                            )
+                        }
+                    } else {
+                        val completedBeforeBatch = task.contentHash in completedHashes
+                        val alreadyQueued = !archiveHashes.add(task.contentHash)
+                        if (completedBeforeBatch || alreadyQueued) {
+                            checkpointTask(
+                                task = task,
+                                result = SmsArchiveImportTaskResult(
+                                    duplicateFiles = 1,
+                                    lastFileName = task.fileName
+                                ),
+                                stage = "تم تجاوز " + task.fileName + " • المصدر مستورد مسبقاً"
+                            )
+                        } else {
+                            acceptedTasks += task
+                        }
+                    }
+                }
+
+                val newTasks = acceptedTasks.filter { it.sourceFileId == null }
+                val insertedIds = if (newTasks.isEmpty()) {
+                    emptyList()
+                } else {
+                    dao.insertArchiveFiles(
+                        newTasks.map { task ->
+                            SmsArchiveFileEntity(
+                                archiveId = archiveId,
+                                fileName = task.fileName,
+                                contentHash = task.contentHash,
+                                importedAt = System.currentTimeMillis(),
+                                status = "IMPORTING"
+                            )
+                        }
+                    )
+                }
+                check(insertedIds.size == newTasks.size) {
+                    "تعذر ربط سجلات الملفات المؤقتة بمهام دفعة SMS."
+                }
+
+                var nextInsertedId = 0
+                for (task in acceptedTasks) {
+                    val sourceFileId = task.sourceFileId ?: insertedIds[nextInsertedId++]
+                    if (task.sourceFileId == null) {
+                        // Checkpoint the ID before parsing so a WorkManager retry can resume.
+                        journal.save(task.copy(sourceFileId = sourceFileId))
+                    } else {
+                        dao.updateFileStats(
+                            fileId = sourceFileId,
+                            totalRows = 0,
+                            importedRows = dao.countMessagesForSourceFile(sourceFileId),
+                            excludedRows = 0,
+                            invalidRows = 0,
+                            reviewRows = 0,
+                            status = "IMPORTING"
+                        )
+                    }
+
+                    preparedTasks += PreparedBatchTask(
+                        task = task.copy(sourceFileId = sourceFileId),
+                        sourceFile = File(task.stagedFilePath),
+                        sourceFileId = sourceFileId,
+                        ownerPhone = ownerPhone
+                    )
+                    taskCounters[task.taskId] = BatchTaskCounters()
+                }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -234,6 +283,7 @@ class SmsArchiveImportWorker(
             // Any partially prepared task remains in the journal and will be resumed safely.
             return Result.retry()
         }
+
 
         manifest = journal.getBatchManifest(batchId)
             ?: return Result.failure(workDataOf(KEY_ERROR to "تعذر استعادة ملخص دفعة SMS."))
@@ -992,6 +1042,7 @@ class SmsArchiveImportWorker(
         const val KEY_REVIEW_ROWS = "sms_archive_review_rows"
         const val KEY_FILE_NAME = "sms_archive_file_name"
         const val KEY_DUPLICATE_SOURCE = "sms_archive_duplicate_source"
+        private const val SOURCE_HASH_LOOKUP_CHUNK_SIZE = 500
         private const val CHANNEL_ID = "sms_archive_import"
         private const val NOTIFICATION_ID = 4207
         internal const val BATCH_SIZE = 2_000
