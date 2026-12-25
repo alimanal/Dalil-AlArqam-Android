@@ -321,17 +321,17 @@ object SmsImportPipeline {
     private val WEEKDAY_PREFIX_REGEX = Regex("""^\s*[\p{L}]+\s+""")
     private val AT_SEPARATOR_REGEX = Regex("""\s+at\s+""", RegexOption.IGNORE_CASE)
     private val UTC_OFFSET_REGEX = Regex(
-        """\\(UTC([+-])(\\d{1,2})(?::?(\\d{2}))?\\)""",
+        """\(UTC([+-])(\d{1,2})(?::?(\d{2}))?\)""",
         RegexOption.IGNORE_CASE
     )
     private val EMBEDDED_PHONE_REGEX = Regex(
-        """(?<![\\p{L}\\p{N}])\\+?[0-9][0-9\\s().,/-]*[0-9](?![\\p{L}\\p{N}])"""
+        """(?<![\p{L}\p{N}])\+?[0-9][0-9\s().,/-]*[0-9](?![\p{L}\p{N}])"""
     )
     private val PHONE_LABEL_REGEX = Regex(
-        """(?iu)\\b(?:رقم|هاتف|phone|number|mobile)\\b"""
+        """(?iu)\b(?:رقم|هاتف|phone|number|mobile)\b"""
     )
-    private val EMBEDDED_NAME_PUNCTUATION_REGEX = Regex("""[|,;:()\\[\\]{}]+""")
-    private val COLLAPSE_WHITESPACE_REGEX = Regex("""\\s+""")
+    private val EMBEDDED_NAME_PUNCTUATION_REGEX = Regex("""[|,;:()\[\]{}]+""")
+    private val COLLAPSE_WHITESPACE_REGEX = Regex("""\s+""")
     private val TIME_FRACTION_PATTERNS = listOf("H:mm:ss", "H:mm", "h:mm:ss a", "hh:mm:ss a", "h:mm a", "hh:mm a")
     private val ALL_DATE_PATTERNS: List<String> by lazy { (DATE_AND_TIME_PATTERNS + DATE_ONLY_OR_TIME_PATTERNS).distinct() }
     private val DATE_FORMATTERS: ThreadLocal<Map<String, SimpleDateFormat>> =
