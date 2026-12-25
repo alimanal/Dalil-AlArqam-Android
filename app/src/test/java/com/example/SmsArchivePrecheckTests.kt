@@ -2,6 +2,7 @@ package com.example
 
 import com.example.domain.sms.SmsArchivePrecheck
 import com.example.ui.viewmodel.SmsArchiveStagingByteBudget
+import com.example.ui.viewmodel.calculateSmsStagingBudgetLimitBytes
 import com.example.domain.sms.SmsArchiveMonotonicProgress
 import com.example.domain.sms.SmsArchiveProgressSnapshot
 import com.example.domain.sms.SmsTemplatePeek
@@ -70,6 +71,22 @@ class SmsArchivePrecheckTests {
         assertFalse(budget.tryReserve(21L))
         budget.release(80L)
         assertTrue(budget.tryReserve(100L))
+    }
+
+    @Test
+    fun stagingBudgetUsesAllocatableBytesWithSafetyReserveAndHardBatchCap() {
+        val safetyReserve = 256L * 1024L * 1024L
+        val maxBatchBytes = 4L * 1024L * 1024L * 1024L
+
+        assertEquals(0L, calculateSmsStagingBudgetLimitBytes(0L))
+        assertEquals(0L, calculateSmsStagingBudgetLimitBytes(safetyReserve))
+        assertEquals(1L, calculateSmsStagingBudgetLimitBytes(safetyReserve + 1L))
+        assertEquals(
+            maxBatchBytes,
+            calculateSmsStagingBudgetLimitBytes(safetyReserve + maxBatchBytes)
+        )
+        assertEquals(maxBatchBytes, calculateSmsStagingBudgetLimitBytes(Long.MAX_VALUE))
+        assertEquals(0L, calculateSmsStagingBudgetLimitBytes(Long.MIN_VALUE))
     }
 
     @Test
