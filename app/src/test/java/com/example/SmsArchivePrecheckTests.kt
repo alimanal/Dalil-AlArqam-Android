@@ -1,6 +1,8 @@
 package com.example
 
 import com.example.domain.sms.SmsArchivePrecheck
+import com.example.domain.sms.SmsArchiveMonotonicProgress
+import com.example.domain.sms.SmsArchiveProgressSnapshot
 import com.example.domain.sms.SmsTemplatePeek
 import com.example.domain.sms.SmsTemplatePeekResult
 import kotlinx.coroutines.delay
@@ -96,6 +98,45 @@ class SmsArchivePrecheckTests {
         )
     }
 
+
+
+    @Test
+    fun batchProgressHighWaterMarksNeverDecreaseWhenFailedFileCountersAreRolledBack() {
+        val reporter = SmsArchiveMonotonicProgress(
+            SmsArchiveProgressSnapshot(totalRows = 10, importedRows = 7, duplicateRows = 1)
+        )
+        val first = reporter.update(
+            SmsArchiveProgressSnapshot(
+                totalRows = 100,
+                importedRows = 70,
+                duplicateRows = 10,
+                excludedRows = 8,
+                invalidRows = 5,
+                reviewRows = 4
+            )
+        )
+        val afterRollback = reporter.update(
+            SmsArchiveProgressSnapshot(
+                totalRows = 12,
+                importedRows = 0,
+                duplicateRows = 0,
+                excludedRows = 0,
+                invalidRows = 0,
+                reviewRows = 0
+            )
+        )
+
+        assertEquals(first, afterRollback)
+        val afterMoreRows = reporter.update(
+            SmsArchiveProgressSnapshot(totalRows = 120, importedRows = 75, duplicateRows = 12)
+        )
+        assertTrue(afterMoreRows.totalRows >= afterRollback.totalRows)
+        assertTrue(afterMoreRows.importedRows >= afterRollback.importedRows)
+        assertTrue(afterMoreRows.duplicateRows >= afterRollback.duplicateRows)
+        assertTrue(afterMoreRows.excludedRows >= afterRollback.excludedRows)
+        assertTrue(afterMoreRows.invalidRows >= afterRollback.invalidRows)
+        assertTrue(afterMoreRows.reviewRows >= afterRollback.reviewRows)
+    }
 
     @Test
     fun precheckAcceptsBothCsvAndTsvUsingTheFirstSixtyLines() {
