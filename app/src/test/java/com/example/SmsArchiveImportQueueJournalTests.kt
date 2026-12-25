@@ -6,12 +6,19 @@ import com.example.domain.sms.SmsArchiveImportTaskResult
 import com.example.domain.sms.SmsArchiveProgressSnapshot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.ConcurrentLinkedQueue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.withContext
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -125,6 +132,66 @@ class SmsArchiveImportQueueJournalTests {
             assertTrue("Only the final checkpoint should replace the manifest.", !initialManifestBytes.contentEquals(manifestFile.readBytes()))
             assertEquals(100, logFile.readLines().size)
         } finally {
+            tasks.forEach { journal.delete(it.taskId) }
+            journal.deleteBatch(batchId)
+        }
+    }
+
+    @Test
+    fun queuedFilesDoNotConsumeRetryAttemptsBeforeAProducerStartsThem() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val batchId = UUID.randomUUID().toString()
+        val tasks = (1..5).map { index ->
+            SmsArchiveImportTask(
+                taskId = UUID.randomUUID().toString(),
+                archiveId = 401L,
+                fileName = "queued-$index.xlsx",
+                stagedFilePath = context.filesDir.resolve("queued-stage-$index.xlsx").absolutePath,
+                contentHash = "queued-hash-$index",
+                mappingsJson = "[]",
+                batchId = batchId,
+                batchIndex = index,
+                batchCount = 5
+            )
+        }
+        val journal = SmsArchiveImportTaskJournal(context)
+        val firstWaveStarted = CountDownLatch(4)
+        val releaseFirstWave = CountDownLatch(1)
+        val startedIds = ConcurrentLinkedQueue<String>()
+        try {
+            journal.saveBatch(tasks)
+            val pipeline = async(Dispatchers.IO) {
+                SmsArchiveParallelBatchPipeline.run(
+                    items = tasks,
+                    producer = { task, emit ->
+                        journal.incrementAttemptCount(task.taskId)
+                            ?: error("Missing task journal: ${task.taskId}")
+                        startedIds += task.taskId
+                        firstWaveStarted.countDown()
+                        check(releaseFirstWave.await(10, TimeUnit.SECONDS))
+                        emit(task.taskId)
+                    },
+                    consume = {}
+                )
+            }
+
+            val fourStarted = withContext(Dispatchers.IO) {
+                firstWaveStarted.await(10, TimeUnit.SECONDS)
+            }
+            assertTrue("Exactly four producer slots should start before the fifth file is dequeued.", fourStarted)
+            assertEquals(4, startedIds.size)
+            val queuedTask = tasks.single { it.taskId !in startedIds }
+            assertEquals(
+                "A file still waiting in the producer queue must not consume an attempt.",
+                0,
+                journal.get(queuedTask.taskId)?.attemptCount
+            )
+
+            releaseFirstWave.countDown()
+            pipeline.await()
+            assertEquals(1, tasks.size, tasks.count { journal.get(it.taskId)?.attemptCount == 1 })
+        } finally {
+            releaseFirstWave.countDown()
             tasks.forEach { journal.delete(it.taskId) }
             journal.deleteBatch(batchId)
         }
