@@ -68,6 +68,8 @@ import java.util.concurrent.atomic.AtomicLong
 
 enum class SmsColumnRole { SENDER, RECEIVER, SENDER_NAME, RECEIVER_NAME, PEER_PHONE, DIRECTION, PEER_NAME, BODY, DATE, TIME }
 
+private class SmsArchiveAcceptedFileLimitException : Exception()
+
 data class SmsSheetMappingDraft(
     val sheetName: String,
     val headers: List<String>,
@@ -1559,14 +1561,11 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 )
             }
             try {
-                val allDistinctUris = uris.distinct()
-                val distinctUris = allDistinctUris.take(MAX_SMS_IMPORT_ACCEPTED_FILES)
-                val omittedByBatchLimit = (allDistinctUris.size - distinctUris.size).coerceAtLeast(0)
+                val distinctUris = uris.distinct()
                 val skippedIssues = preSkippedFileIssues.toMutableList()
-                if (omittedByBatchLimit > 0) {
-                    skippedIssues += "تم فحص أول 500 ملف فقط من أصل ${allDistinctUris.size}؛ لم تدخل ${omittedByBatchLimit} ملفات متبقية في هذه الدفعة."
-                }
-                var skippedFileCount = omittedByBatchLimit
+                var skippedFileCount = 0
+                var acceptedLimitSkippedCount = 0
+                val acceptedPreviewCount = AtomicInteger(0)
                 data class InspectionOutcome(
                     val displayName: String,
                     val attempt: Result<SmsArchiveImportPreview?>
@@ -1604,7 +1603,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             if (hasExplicitTargetPeriod) targetPeriod?.second else targetMonthAtStart,
                             batchFolderNumbersByUri[key]?.first,
                             batchFolderNumbersByUri[key]?.second,
-                            displayName
+                            displayName,
+                            acceptedPreviewCount
                         )
                     }
 
@@ -1644,7 +1644,11 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     when {
                         failure != null -> {
                             skippedFileCount++
-                            skippedIssues += "${outcome.displayName}: تعذر فتح الملف أو تحليله — ${failure.message ?: failure.javaClass.simpleName}"
+                            if (failure is SmsArchiveAcceptedFileLimitException) {
+                                acceptedLimitSkippedCount++
+                            } else {
+                                skippedIssues += "${outcome.displayName}: تعذر فتح الملف أو تحليله — ${failure.message ?: failure.javaClass.simpleName}"
+                            }
                         }
                         outcome.attempt.getOrNull() != null ->
                             stagedPreviews.add(requireNotNull(outcome.attempt.getOrNull()))
@@ -1653,6 +1657,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             skippedIssues += "${outcome.displayName}: لم يُعثر على ورقة SMS قابلة للقراءة أو التعيين."
                         }
                     }
+                }
+                if (acceptedLimitSkippedCount > 0) {
+                    skippedIssues += "تم بلوغ حد 500 ملف SMS صالح؛ تم تخطي ${acceptedLimitSkippedCount} ملفات إضافية دون نسخها إلى التخزين المؤقت."
                 }
                 _state.update {
                     it.copy(
@@ -1707,9 +1714,13 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         archiveMonth: Int? = null,
         batchFolderNumber: Int? = null,
         batchFolderCount: Int? = null,
-        displayNameOverride: String? = null
+        displayNameOverride: String? = null,
+        acceptedPreviewCount: AtomicInteger? = null
     ): SmsArchiveImportPreview? {
         val name = displayNameOverride ?: queryDisplayName(uri) ?: "sms-export"
+        if (acceptedPreviewCount?.get() ?: 0 >= MAX_SMS_IMPORT_ACCEPTED_FILES) {
+            throw SmsArchiveAcceptedFileLimitException()
+        }
         if (SmsArchiveFilenameParser.isExcludedNonSmsFileName(name) ||
             !SmsStreamingReaderFactory.isSupportedExtension(name)
         ) return null
@@ -1825,8 +1836,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                                 OwnerFolderNameResolver.identityFolderKey(ownerFolderSegments.orEmpty(), id)
                             }
                         }
-                        retainedForWorker = true
-                        SmsArchiveImportPreview(
+                        val preview = SmsArchiveImportPreview(
                             fileName = name,
                             stagedFilePath = staged.absolutePath,
                             contentHash = hash,
@@ -1847,6 +1857,13 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             batchFolderNumber = batchFolderNumber,
                             batchFolderCount = batchFolderCount
                         )
+                        if (acceptedPreviewCount != null &&
+                            acceptedPreviewCount.incrementAndGet() > MAX_SMS_IMPORT_ACCEPTED_FILES
+                        ) {
+                            throw SmsArchiveAcceptedFileLimitException()
+                        }
+                        retainedForWorker = true
+                        preview
                     }
                 }
             )
