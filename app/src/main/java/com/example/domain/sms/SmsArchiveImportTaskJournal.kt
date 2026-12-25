@@ -285,15 +285,8 @@ class SmsArchiveImportTaskJournal(context: Context) {
         if (!safeIdRegex.matches(batchId) || getBatchManifest(batchId) == null) {
             return SmsArchiveProgressSnapshot()
         }
-        val checkpoint = progressCache[batchId] ?: runCatching {
-            val file = progressFile(batchId)
-            if (!file.isFile) return@runCatching null
-            AtomicFile(file).openRead().use { input ->
-                json.decodeFromString<SmsArchiveImportBatchProgress>(
-                    input.readBytes().toString(Charsets.UTF_8)
-                )
-            }.takeIf { it.batchId == batchId }
-        }.getOrNull()?.also { progressCache[batchId] = it }
+        val checkpoint = progressCache[batchId] ?: readProgressCheckpoint(batchId)
+            ?.also { progressCache[batchId] = it }
         return checkpoint?.toSnapshot() ?: SmsArchiveProgressSnapshot()
     }
 
@@ -309,14 +302,9 @@ class SmsArchiveImportTaskJournal(context: Context) {
         require(safeIdRegex.matches(batchId) && getBatchManifest(batchId) != null) {
             "سجل دفعة استيراد SMS غير موجود."
         }
-        val current = progressCache[batchId] ?: runCatching {
-            val file = progressFile(batchId)
-            if (!file.isFile) null else AtomicFile(file).openRead().use { input ->
-                json.decodeFromString<SmsArchiveImportBatchProgress>(
-                    input.readBytes().toString(Charsets.UTF_8)
-                )
-            }.takeIf { it.batchId == batchId }
-        }.getOrNull() ?: SmsArchiveImportBatchProgress(batchId)
+        val current = progressCache[batchId]
+            ?: readProgressCheckpoint(batchId)
+            ?: SmsArchiveImportBatchProgress(batchId)
         val updated = current.copy(
             totalRows = maxOf(current.totalRows, candidate.totalRows),
             importedRows = maxOf(current.importedRows, candidate.importedRows),
@@ -330,6 +318,26 @@ class SmsArchiveImportTaskJournal(context: Context) {
             progressCache[batchId] = updated
         }
         return updated.toSnapshot()
+    }
+
+
+    /**
+     * Do not silently reset a previously published high-water mark when its atomic sidecar
+     * is damaged or belongs to another batch. A visible progress rollback is worse than an
+     * explicit retry/failure that preserves the diagnostic evidence.
+     */
+    private fun readProgressCheckpoint(batchId: String): SmsArchiveImportBatchProgress? {
+        val file = progressFile(batchId)
+        if (!file.isFile) return null
+        val checkpoint = AtomicFile(file).openRead().use { input ->
+            json.decodeFromString<SmsArchiveImportBatchProgress>(
+                input.readBytes().toString(Charsets.UTF_8)
+            )
+        }
+        require(checkpoint.batchId == batchId) {
+            "ملف تقدم دفعة SMS لا يطابق معرّف الدفعة؛ رُفضت استعادة تقدم غير موثوق."
+        }
+        return checkpoint
     }
 
     private fun SmsArchiveImportBatchProgress.toSnapshot() = SmsArchiveProgressSnapshot(
