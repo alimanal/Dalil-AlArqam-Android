@@ -1564,7 +1564,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 val omittedByBatchLimit = (allDistinctUris.size - distinctUris.size).coerceAtLeast(0)
                 val skippedIssues = preSkippedFileIssues.toMutableList()
                 if (omittedByBatchLimit > 0) {
-                    skippedIssues += "تم فحص أول 500 ملف فقط من أصل \${allDistinctUris.size}؛ لم تدخل \${omittedByBatchLimit} ملفات متبقية في هذه الدفعة."
+                    skippedIssues += "تم فحص أول 500 ملف فقط من أصل ${allDistinctUris.size}؛ لم تدخل ${omittedByBatchLimit} ملفات متبقية في هذه الدفعة."
                 }
                 var skippedFileCount = omittedByBatchLimit
                 data class InspectionOutcome(
@@ -1663,7 +1663,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         skippedFileIssues = skippedIssues.distinct().take(100),
                         skippedFileCount = skippedFileCount,
                         infoMessage = buildString {
-                            append("نتيجة فحص ملفات SMS: نجح \${stagedPreviews.size} ملفاً، وتم تخطي \${skippedFileCount} ملفاً من أصل \${allDistinctUris.size}. ")
+                            append("نتيجة فحص ملفات SMS: نجح ${stagedPreviews.size} ملفاً، وتم تخطي ${skippedFileCount} ملفاً من أصل ${allDistinctUris.size}. ")
                             if (preSkippedFileIssues.isNotEmpty()) {
                                 append("تعذر فحص ${preSkippedFileIssues.size} مجلداً أو عنصراً أثناء مسح الشجرة. ")
                             }
