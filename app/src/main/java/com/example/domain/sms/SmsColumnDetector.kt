@@ -36,6 +36,15 @@ data class SmsColumnDetection(
  * and distinguishes message timestamps from conversation-level dates.
  */
 object SmsColumnDetector {
+    private val FULL_DATETIME_UTC_SUFFIX_REGEX =
+        Regex("""\s*\(UTC[+-]\d{1,2}(?::?\d{2})?\)\s*$""", RegexOption.IGNORE_CASE)
+    private val FULL_DATETIME_PATTERN_REGEX =
+        Regex("""(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})\s+\d{1,2}:\d{2}""", RegexOption.IGNORE_CASE)
+    private val PURE_TIME_PATTERN_REGEX =
+        Regex("""^\s*\d{1,2}:\d{2}(:\d{2})?\s*([AP]M|ص|م)?\s*(\(UTC[+-]\d{1,2}(:?\d{2})?\))?\s*$""", RegexOption.IGNORE_CASE)
+    private val EXPLICIT_UTC_OFFSET_REGEX =
+        Regex("""\(UTC[+-]\d{1,2}(?::?\d{2})?\)""", RegexOption.IGNORE_CASE)
+
     private val senderHeaders = listOf(
         "المرسل", "رقم المرسل", "رقم المتصل", "من",
         "sender", "sender from", "sender phone", "sender number", "from", "from number", "sends", "calling number",
@@ -539,11 +548,8 @@ object SmsColumnDetector {
 
     private fun isFullDateTimeCell(value: String): Boolean {
         val normalized = ArabicNormalizer.normalizeDigitsToAscii(value)
-            .replace(Regex("""\s*\(UTC[+-]\d{1,2}(?::?\d{2})?\)\s*$""", RegexOption.IGNORE_CASE), "")
-        return Regex(
-            """(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})\s+\d{1,2}:\d{2}""",
-            RegexOption.IGNORE_CASE
-        ).containsMatchIn(normalized)
+.replace(FULL_DATETIME_UTC_SUFFIX_REGEX, "")
+        return FULL_DATETIME_PATTERN_REGEX.containsMatchIn(normalized)
     }
 
     private fun isEncodedHexPayload(value: String): Boolean {
@@ -560,11 +566,10 @@ object SmsColumnDetector {
     }
 
     private fun isPureTimeCell(value: String): Boolean =
-        Regex("""^\s*\d{1,2}:\d{2}(:\d{2})?\s*([AP]M|ص|م)?\s*(\(UTC[+-]\d{1,2}(:?\d{2})?\))?\s*$""", RegexOption.IGNORE_CASE)
-            .matches(ArabicNormalizer.normalizeDigitsToAscii(value))
+        PURE_TIME_PATTERN_REGEX.matches(ArabicNormalizer.normalizeDigitsToAscii(value))
 
     private fun hasExplicitUtcOffset(value: String): Boolean =
-        Regex("""\(UTC[+-]\d{1,2}(?::?\d{2})?\)""", RegexOption.IGNORE_CASE).containsMatchIn(value)
+        EXPLICIT_UTC_OFFSET_REGEX.containsMatchIn(value)
 
     private fun isTimestampCell(value: String): Boolean =
         SmsImportPipeline.parseTimestamp(value) != null ||
