@@ -58,6 +58,77 @@ class SmsArchiveImportQueueJournalTests {
             journal.deleteBatch(batchId)
         }
     }
+
+    @Test
+    fun completionIdsAppendWithoutRewritingManifestAndRecoverAfterWorkerRestart() {
+        val context = RuntimeEnvironment.getApplication()
+        val batchId = UUID.randomUUID().toString()
+        val tasks = (1..100).map { index ->
+            SmsArchiveImportTask(
+                taskId = UUID.randomUUID().toString(),
+                archiveId = 99L,
+                fileName = "append-$index.xlsx",
+                stagedFilePath = context.filesDir.resolve("append-stage-$index.xlsx").absolutePath,
+                contentHash = "append-hash-$index",
+                mappingsJson = "[]",
+                batchId = batchId,
+                batchIndex = index,
+                batchCount = 100
+            )
+        }
+        val journal = SmsArchiveImportTaskJournal(context)
+        val journalDirectory = context.filesDir.resolve("sms-archive-import-journal")
+        val manifestFile = journalDirectory.resolve("$batchId.batch.json")
+        val logFile = journalDirectory.resolve("$batchId.completed_ids.log")
+        try {
+            journal.saveBatch(tasks)
+            val initialManifestBytes = manifestFile.readBytes()
+            tasks.dropLast(1).forEachIndexed { index, task ->
+                journal.recordTaskCompletion(
+                    batchId,
+                    task.taskId,
+                    SmsArchiveImportTaskResult(
+                        importedFiles = 1,
+                        importedRows = (index + 1).toLong(),
+                        totalRows = (index + 1).toLong(),
+                        lastFileName = task.fileName
+                    )
+                )
+            }
+
+            assertTrue("The initial manifest must remain unchanged during per-file checkpoints.",
+                initialManifestBytes.contentEquals(manifestFile.readBytes()))
+            assertEquals(99, logFile.readLines().size)
+
+            // A new journal object simulates process death and worker recreation.
+            val restoredJournal = SmsArchiveImportTaskJournal(context)
+            val recovered = restoredJournal.getBatchManifest(batchId)!!
+            assertEquals(99, recovered.completedTaskIds.size)
+            assertEquals((1L..99L).sum(), recovered.importedRows)
+            assertEquals(false, recovered.isComplete)
+
+            restoredJournal.recordTaskCompletion(
+                batchId,
+                tasks.last().taskId,
+                SmsArchiveImportTaskResult(
+                    importedFiles = 1,
+                    importedRows = 100,
+                    totalRows = 100,
+                    lastFileName = tasks.last().fileName
+                )
+            )
+            val finalManifest = SmsArchiveImportTaskJournal(context).getBatchManifest(batchId)!!
+            assertEquals(100, finalManifest.completedTaskIds.size)
+            assertEquals(5050L, finalManifest.importedRows)
+            assertEquals(true, finalManifest.isComplete)
+            assertTrue("Only the final checkpoint should replace the manifest.", !initialManifestBytes.contentEquals(manifestFile.readBytes()))
+            assertEquals(100, logFile.readLines().size)
+        } finally {
+            tasks.forEach { journal.delete(it.taskId) }
+            journal.deleteBatch(batchId)
+        }
+    }
+
     @Test
     fun attemptCountsAreIndependentPerTaskAndPersistAcrossJournalInstances() {
         val context = RuntimeEnvironment.getApplication()
