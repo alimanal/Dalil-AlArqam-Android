@@ -272,6 +272,18 @@ class SmsArchiveImportWorker(
             return Result.failure(workDataOf(KEY_ERROR to "لم يتبق أي ملف صالح للمعالجة في دفعة SMS."))
         }
 
+        // Validate the durable progress sidecar before consuming any per-file retry budget.
+        // Corrupt/mismatched checkpoints are terminal recovery errors, not failed file attempts.
+        val persistedProgress = try {
+            journal.getProgressHighWater(batchId)
+        } catch (error: Exception) {
+            return Result.failure(
+                workDataOf(
+                    KEY_ERROR to "تعذرت استعادة تقدم دفعة SMS الآمن؛ حُفظ سجل الملفات دون استهلاك محاولات جديدة. ${error.message.orEmpty()}"
+                )
+            )
+        }
+
         // Count an attempt only after source files and archive records have passed preflight.
         // A transient database/preflight failure must not consume every file's retry budget.
         for (index in preparedTasks.indices) {
@@ -284,16 +296,14 @@ class SmsArchiveImportWorker(
         }
 
         val monotonicProgress = SmsArchiveMonotonicProgress(
-            journal.getProgressHighWater(batchId).let { persisted ->
-                SmsArchiveProgressSnapshot(
-                    totalRows = maxOf(manifest.totalRows, persisted.totalRows),
-                    importedRows = maxOf(manifest.importedRows, persisted.importedRows),
-                    duplicateRows = maxOf(manifest.duplicateRows, persisted.duplicateRows),
-                    excludedRows = maxOf(manifest.excludedRows, persisted.excludedRows),
-                    invalidRows = maxOf(manifest.invalidRows, persisted.invalidRows),
-                    reviewRows = maxOf(manifest.reviewRows, persisted.reviewRows)
-                )
-            }
+            SmsArchiveProgressSnapshot(
+                totalRows = maxOf(manifest.totalRows, persistedProgress.totalRows),
+                importedRows = maxOf(manifest.importedRows, persistedProgress.importedRows),
+                duplicateRows = maxOf(manifest.duplicateRows, persistedProgress.duplicateRows),
+                excludedRows = maxOf(manifest.excludedRows, persistedProgress.excludedRows),
+                invalidRows = maxOf(manifest.invalidRows, persistedProgress.invalidRows),
+                reviewRows = maxOf(manifest.reviewRows, persistedProgress.reviewRows)
+            )
         )
         val preparedById = preparedTasks.associateBy { it.task.taskId }
         var retryRequired = false
