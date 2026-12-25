@@ -18,6 +18,45 @@ import java.util.zip.ZipOutputStream
 @Config(sdk = [35])
 class SmsXlsxStreamingReaderTests {
     @Test
+    fun fullReaderDoesNotExpandDocumentTypeEntitiesInWorksheetXml() = runBlocking {
+        val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-no-docdecl").toFile()
+        val file = File(directory, "doctype-entity.xlsx")
+        try {
+            val worksheet = """<?xml version="1.0" encoding="UTF-8"?>
+                <!DOCTYPE worksheet [<!ENTITY injected "Sends">]>
+                <worksheet><sheetData>
+                  <row r="1"><c r="A1" t="inlineStr"><is><t>&injected;</t></is></c></row>
+                </sheetData></worksheet>""".trimIndent()
+            ZipOutputStream(file.outputStream()).use { zip ->
+                addEntry(zip, "xl/workbook.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>""")
+                addEntry(zip, "xl/_rels/workbook.xml.rels",
+                    """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>""")
+                addEntry(zip, "xl/worksheets/sheet1.xml", worksheet)
+            }
+
+            val reader = SmsStreamingReaderFactory.open(file, directory)
+            try {
+                var expandedEntityValueObserved = false
+                runCatching {
+                    reader.forEachRow(reader.sheets().single()) { row ->
+                        expandedEntityValueObserved = row.cells.singleOrNull() == "Sends"
+                        false
+                    }
+                }
+                assertFalse(
+                    "Untrusted worksheet DTD entities must not be expanded into semantic header values.",
+                    expandedEntityValueObserved
+                )
+            } finally {
+                reader.close()
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun rejectsRowsWhoseCombinedCellTextExceedsTheBoundEvenWhenEachCellIsValid() = runBlocking {
         val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-row-budget").toFile()
         val file = File(directory, "oversized-row.xlsx")
