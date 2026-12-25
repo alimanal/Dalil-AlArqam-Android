@@ -287,6 +287,79 @@ class SmsRealWorldTemplatesTests {
         assertEquals("بلعيد عبدالله", result.message?.peerNameRaw)
     }
 
+
+    @Test
+    fun backupTemplateAcceptsAllNumberAndDateSynonymsWithPunctuation() {
+        val numberHeaders = listOf("Number", "Mobile", "Phone No")
+        val dateHeaders = listOf("Date/Time", "DateTime")
+        for (numberHeader in numberHeaders) {
+            for (dateHeader in dateHeaders) {
+                val rows = listOf(
+                    row("Backup", 1, "SNo", "Name", numberHeader, "Body", dateHeader, "Type"),
+                    row("Backup", 2, "1", "Ahmed", "771234567", "hello", "2022-04-03 10:00:00", "inbox")
+                )
+                val detection = SmsColumnDetector.detect(rows)
+                assertEquals(1, detection.mapping?.peerPhoneColumn)
+                assertEquals(4, detection.mapping?.dateColumn)
+                assertEquals(SheetContentType.SMS, classify(rows).type)
+            }
+        }
+    }
+
+    @Test
+    fun laboratoryTemplateAcceptsExpandedArabicAndMessageDataSynonyms() {
+        val rows = listOf(
+            row("Lab", 1, "وقت الاستلام", "المستلم", "رقم المرسل", "الحالة", "وقت الإرسال", "محتوى الرسالة"),
+            row("Lab", 2, "20:32:07", "777123456", "711234567", "received", "2020-01-06 20:32:00", "رسالة واضحة")
+        )
+        val detection = SmsColumnDetector.detect(rows)
+
+        assertEquals(SheetContentType.SMS, classify(rows).type)
+        assertEquals(2, detection.mapping?.senderColumn)
+        assertEquals(1, detection.mapping?.receiverColumn)
+        assertEquals(5, detection.mapping?.bodyColumn)
+    }
+
+    @Test
+    fun directAndCellebriteTemplatesAcceptArabicAliasesAndPunctuationVariants() {
+        val directRows = listOf(
+            row("Instant", 1, "المرسل", "رقم المستلم", "نص الرسالة", "التاريخ"),
+            row("Instant", 2, "771234567", "712345678", "رسالة مباشرة", "2022-04-03 10:00:00")
+        )
+        val direct = SmsColumnDetector.detect(directRows)
+        assertEquals(SheetContentType.SMS, classify(directRows).type)
+        assertEquals(0, direct.mapping?.senderColumn)
+        assertEquals(1, direct.mapping?.receiverColumn)
+        assertEquals(2, direct.mapping?.bodyColumn)
+        assertEquals(3, direct.mapping?.dateColumn)
+
+        val cellebriteRows = listOf(
+            row("Cellebrite", 1, "Sender (From)", "إلى", "Message Data", "Date/Time", "نوع الرسالة", "المجلد"),
+            row("Cellebrite", 2, "771234567", "712345678", "رسالة", "2022-04-03 10:00:00", "SMS", "Inbox")
+        )
+        val cellebrite = SmsColumnDetector.detect(cellebriteRows)
+        assertEquals(SheetContentType.SMS, classify(cellebriteRows).type)
+        assertEquals(0, cellebrite.mapping?.senderColumn)
+        assertEquals(1, cellebrite.mapping?.receiverColumn)
+        assertEquals(2, cellebrite.mapping?.bodyColumn)
+        assertEquals(3, cellebrite.mapping?.dateColumn)
+    }
+
+    @Test
+    fun messageDataTemplateDoesNotRequireIndexScNoOrMsgId() {
+        val rows = listOf(
+            row("Message Data", 1, "Calling Number", "Called Number", "Submit Time", "Message Data"),
+            row("Message Data", 2, "771234567", "712345678", "2022-04-03 20:03:15", "رسالة دون معرّف اختياري")
+        )
+        val detection = SmsColumnDetector.detect(rows)
+
+        assertEquals(SheetContentType.SMS, classify(rows).type)
+        assertEquals(0, detection.mapping?.senderColumn)
+        assertEquals(1, detection.mapping?.receiverColumn)
+        assertEquals(3, detection.mapping?.bodyColumn)
+        assertEquals(2, detection.mapping?.dateColumn)
+    }
+
     @Test
     fun rejectsCompactMobileHeadersInContactsWithCreatedDate() {
         val result = SheetContentClassifier.classifySmsSheet(
