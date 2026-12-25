@@ -59,7 +59,9 @@ object SmsImportFilter {
             allowedSenders.map { SmsImportFilter.normalizeToken(it) }.filter(String::isNotEmpty).toSet()
         }
         internal val normalizedAllowedPhrases: List<String> by lazy(LazyThreadSafetyMode.NONE) {
-            allowedPhrases.map { SmsImportFilter.normalizeBody(it) }.filter(String::isNotEmpty)
+            allowedPhrases.map {
+                SmsImportFilter.normalizeBody(ArabicNormalizer.normalize(it))
+            }.filter(String::isNotEmpty)
         }
     }
 
@@ -126,7 +128,7 @@ object SmsImportFilter {
         }
 
         val senderToken = if (peerIsSender) normalizeToken(peerPhone) else ""
-        val normalizedBody = normalizeBody(body)
+        val normalizedBody = normalizeBody(ArabicNormalizer.normalize(body))
         if (settings.excludeKnownCarriers && peerIsSender && isKnownCarrierSender(senderToken)) {
             return Result(Decision.EXCLUDE, Reason.KNOWN_CARRIER_SENDER, "رسالة واردة من معرّف معروف لشركة اتصالات.")
         }
@@ -173,7 +175,7 @@ object SmsImportFilter {
 
     fun classify(message: Message, settings: Settings = Settings()): Result {
         val sender = normalizeToken(message.sender)
-        val body = normalizeBody(message.body)
+        val body = normalizeBody(ArabicNormalizer.normalize(message.body))
 
         if (settings.excludeKnownCarriers && isKnownCarrierSender(sender)) {
             return Result(Decision.EXCLUDE, Reason.KNOWN_CARRIER_SENDER, "رسالة واردة من معرّف معروف لشركة اتصالات.")
