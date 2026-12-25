@@ -415,8 +415,7 @@ object SmsImportPipeline {
             .replace("ص", "AM").replace("م", "PM").trim()
 
     private fun explicitUtcOffsetTimeZone(value: String): TimeZone? {
-        val match = Regex("""\(UTC([+-])(\d{1,2})(?::?(\d{2}))?\)""", RegexOption.IGNORE_CASE)
-            .find(value) ?: return null
+        val match = UTC_OFFSET_REGEX.find(value) ?: return null
         val hours = match.groupValues[2].toIntOrNull() ?: return null
         val minutes = match.groupValues[3].takeIf(String::isNotBlank)?.toIntOrNull() ?: 0
         if (hours > 14 || minutes > 59) return null
@@ -450,9 +449,10 @@ object SmsImportPipeline {
         val withoutPhone = ArabicNormalizer.normalizeDigitsToAscii(value)
             .replace("_x000d_", " ", ignoreCase = true)
             .replace(
-                Regex("""(?<![\p{L}\p{N}])\+?[0-9][0-9\s().,/-]*[0-9](?![\p{L}\p{N}])"""),
-                " "
-            )
+            .replace(EMBEDDED_PHONE_REGEX, " ")
+            .replace(PHONE_LABEL_REGEX, " ")
+            .replace(EMBEDDED_NAME_PUNCTUATION_REGEX, " ")
+            .replace(COLLAPSE_WHITESPACE_REGEX, " ")
             .replace(Regex("""(?iu)\b(?:رقم|هاتف|phone|number|mobile)\b"""), " ")
             .replace(Regex("""[|,;:()\[\]{}]+"""), " ")
             .replace(Regex("""\s+"""), " ")
