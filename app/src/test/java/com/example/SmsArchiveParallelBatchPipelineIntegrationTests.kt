@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.db.DaleelDatabase
-import com.example.data.db.dao.SmsArchiveDuplicateIndex
 import com.example.data.db.dao.insertMessagesDeduplicatedFast
 import com.example.data.db.entity.SmsArchiveEntity
 import com.example.data.db.entity.SmsArchiveFileEntity
@@ -29,7 +28,7 @@ class SmsArchiveParallelBatchPipelineIntegrationTests {
     )
 
     @Test
-    fun fourProducersFeedOneRoomWriterAndSharedDuplicateIndexAcrossSources() = runBlocking {
+    fun fourProducersFeedOneRoomWriterAndDatabaseDeduplicatesAcrossSources() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val database = Room.inMemoryDatabaseBuilder(context, DaleelDatabase::class.java)
             .addCallback(DaleelDatabase.SEED_CALLBACK)
@@ -58,12 +57,6 @@ class SmsArchiveParallelBatchPipelineIntegrationTests {
                     )
                 )
             }
-            val duplicateIndex = SmsArchiveDuplicateIndex(
-                archiveId = archiveId,
-                ownerPhone = ownerPhone,
-                existing = dao.loadArchiveDuplicateMetadata(archiveId)
-            )
-
             val activeProducers = AtomicInteger()
             val maximumProducers = AtomicInteger()
             val activeConsumers = AtomicInteger()
@@ -105,8 +98,7 @@ class SmsArchiveParallelBatchPipelineIntegrationTests {
                         val result = dao.insertMessagesDeduplicatedFast(
                             database = database,
                             messages = chunk.messages,
-                            ownerPhone = ownerPhone,
-                            duplicateIndex = duplicateIndex
+                            ownerPhone = ownerPhone
                         )
                         insertedRows.addAndGet(result.inserted)
                         duplicateRows.addAndGet(
