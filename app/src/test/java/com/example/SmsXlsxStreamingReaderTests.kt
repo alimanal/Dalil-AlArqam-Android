@@ -444,10 +444,20 @@ class SmsXlsxStreamingReaderTests {
                 repeat(cellCount) { append("<si><t>$sharedValue</t></si>") }
                 append("</sst>")
             }
+            fun columnName(zeroBasedIndex: Int): String {
+                var value = zeroBasedIndex + 1
+                val result = StringBuilder()
+                while (value > 0) {
+                    val remainder = (value - 1) % 26
+                    result.insert(0, ('A'.code + remainder).toChar())
+                    value = (value - 1) / 26
+                }
+                return result.toString()
+            }
             val cells = buildString {
                 repeat(cellCount) { index ->
-                    val column = ('A'.code + index).toChar()
-                    append("""<c r="$column" t="s"><v>$index</v></c>""")
+                    val reference = columnName(index)
+                    append("""<c r="$reference" t="s"><v>$index</v></c>""")
                 }
             }
             ZipOutputStream(file.outputStream()).use { zip ->
