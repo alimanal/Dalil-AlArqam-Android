@@ -57,8 +57,8 @@ class SmsXlsxStreamingReaderTests {
         try {
             val sharedValues = buildList {
                 repeat(1_000) { add("unused shared value $it") }
-                addAll(listOf("Sender", "Receiver", "Message Body", "Date",
-                    "712345678", "771234567", "Hello from SMS", "2022-01-01"))
+                addAll(listOf("Sends", "Receives", "DateSend", "DateReceive", "Messages",
+                    "712345678", "771234567", "2022-01-01", "2022-01-01", "Hello from SMS"))
             }
             val sharedXml = buildString {
                 append("""<?xml version="1.0" encoding="UTF-8"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">""")
@@ -76,21 +76,21 @@ class SmsXlsxStreamingReaderTests {
                     """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>""")
                 addEntry(zip, "xl/sharedStrings.xml", sharedXml)
                 val dataRows = (2..40).joinToString("") { rowNumber ->
-                    """<row r="$rowNumber"><c r="A$rowNumber" t="s"><v>1004</v></c><c r="B$rowNumber" t="s"><v>1005</v></c><c r="C$rowNumber" t="s"><v>1006</v></c><c r="D$rowNumber" t="s"><v>1007</v></c></row>"""
+                    """<row r="$rowNumber"><c r="A$rowNumber" t="s"><v>1005</v></c><c r="B$rowNumber" t="s"><v>1006</v></c><c r="C$rowNumber" t="s"><v>1007</v></c><c r="D$rowNumber" t="s"><v>1008</v></c><c r="E$rowNumber" t="s"><v>1009</v></c></row>"""
                 }
                 addEntry(zip, "xl/worksheets/sheet1.xml",
-                    """<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="s"><v>1000</v></c><c r="B1" t="s"><v>1001</v></c><c r="C1" t="s"><v>1002</v></c><c r="D1" t="s"><v>1003</v></c></row>$dataRows</sheetData></worksheet>""")
+                    """<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="s"><v>1000</v></c><c r="B1" t="s"><v>1001</v></c><c r="C1" t="s"><v>1002</v></c><c r="D1" t="s"><v>1003</v></c><c r="E1" t="s"><v>1004</v></c></row>$dataRows</sheetData></worksheet>""")
             }
             val reader = SmsStreamingReaderFactory.open(file, directory, previewMode = true)
             try {
                 val sample = reader.readSampleRows(reader.sheets().single(), 10)
                 assertEquals(6, sample.size)
-                assertEquals(listOf("Sender", "Receiver", "Message Body", "Date"), sample[0].cells)
-                assertEquals(listOf("712345678", "771234567", "Hello from SMS", "2022-01-01"), sample[1].cells)
+                assertEquals(listOf("Sends", "Receives", "DateSend", "DateReceive", "Messages"), sample[0].cells)
+                assertEquals(listOf("712345678", "771234567", "2022-01-01", "2022-01-01", "Hello from SMS"), sample[1].cells)
                 val resolvedStrings = reader.javaClass.getDeclaredField("previewSharedStrings")
                     .apply { isAccessible = true }
                     .get(reader) as Map<*, *>
-                assertEquals((1_000L..1_007L).toSet(), resolvedStrings.keys)
+                assertEquals((1_000L..1_009L).toSet(), resolvedStrings.keys)
                 assertTrue(directory.listFiles()?.none { it.name.startsWith("sms-shared-strings-") } == true)
             } finally {
                 reader.close()
