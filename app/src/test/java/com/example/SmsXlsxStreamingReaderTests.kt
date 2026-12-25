@@ -118,8 +118,9 @@ class SmsXlsxStreamingReaderTests {
             val reader = SmsStreamingReaderFactory.open(file, directory, previewMode = true)
             try {
                 val sample = reader.readSampleRows(reader.sheets().single(), 10)
-                assertEquals(8, sample.size)
+                assertEquals(6, sample.size)
                 assertEquals(3L, SmsColumnDetector.detect(sample).headerRowNumber)
+                assertEquals(3L, sample.first().rowNumber)
                 assertEquals(8L, sample.last().rowNumber)
             } finally {
                 reader.close()
