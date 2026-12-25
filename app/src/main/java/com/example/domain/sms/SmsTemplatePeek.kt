@@ -21,8 +21,8 @@ import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 
 /**
- * Random-access SMS template gate. XLSX worksheet streams are opened directly from ZipFile,
- * so closing a partially consumed XML entry never drains/decompresses the remaining worksheet.
+ * Content-first SMS template gate. File-backed XLSX uses ZipFile; SAF streams use a bounded
+ * ZipInputStream peek. Both paths avoid loading complete worksheet XML into heap.
  */
 internal object SmsTemplatePeek {
     private const val HEADER_SCAN_ROWS = 60
