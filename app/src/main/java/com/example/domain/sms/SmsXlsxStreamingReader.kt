@@ -120,6 +120,7 @@ class SmsXlsxStreamingReader(
                 true
             }
             val resolved = resolvePreviewSharedStrings(rawSample)
+            validateResolvedPreviewTextBudget(resolved)
             val detection = SmsColumnDetector.detect(resolved)
             val headerRow = detection.headerRowNumber
             val resolvedHeaderIndex = if (headerRow == null) -1 else
@@ -150,6 +151,21 @@ class SmsXlsxStreamingReader(
             }
         }
         return sample
+    }
+
+    private fun validateResolvedPreviewTextBudget(rows: List<SmsRawSpreadsheetRow>) {
+        rows.forEach { row ->
+            var rowTextChars = 0L
+            row.cells.forEach { cell ->
+                if (cell.length > MAX_CELL_TEXT_CHARS) {
+                    throw IOException("تجاوزت خلية معاينة XLSX الحد الآمن بعد فك السلسلة المشتركة.")
+                }
+                if (cell.length.toLong() > MAX_PREVIEW_ROW_TEXT_CHARS - rowTextChars) {
+                    throw IOException("تجاوز إجمالي نص صف XLSX حد المعاينة بعد فك السلاسل المشتركة.")
+                }
+                rowTextChars += cell.length.toLong()
+            }
+        }
     }
 
     /**
@@ -294,6 +310,9 @@ class SmsXlsxStreamingReader(
                         "c" -> if (insideCell) {
                             if (cellIndex >= 0) {
                                 val cellValue = resolveCellValue(cellType, cellText.toString())
+                                if (cellValue.length > MAX_CELL_TEXT_CHARS) {
+                                    throw IOException("تجاوزت خلية XLSX الحد الآمن بعد فك السلسلة المشتركة.")
+                                }
                                 if (cellValue.length.toLong() > MAX_ROW_TEXT_CHARS - rowTextChars) {
                                     throw IOException("تجاوز إجمالي نص صف XLSX الحد الآمن.")
                                 }
@@ -498,6 +517,7 @@ class SmsXlsxStreamingReader(
         private const val MAX_COLUMNS = 512
         private const val MAX_CELL_TEXT_CHARS = 1_048_576
         private const val MAX_ROW_TEXT_CHARS = 8L * 1024L * 1024L
+        private const val MAX_PREVIEW_ROW_TEXT_CHARS = 2L * 1024L * 1024L
         private const val MAX_SHARED_STRING_CHARS = 4 * 1024 * 1024
         private const val MAX_PREVIEW_SHARED_STRINGS_BYTES = 24L * 1024L * 1024L
         private const val MAX_PREVIEW_SHARED_STRING_CHARS = 16 * 1024
