@@ -250,7 +250,7 @@ class SmsArchiveImportQueueJournalTests {
             // was checkpointed but before WorkManager received Result.success().
             val restored = SmsArchiveImportTaskJournal(context).getBatchManifest(batchId)!!
             assertEquals(true, restored.isComplete)
-            assertEquals(listOf(tasks[0].taskId, tasks[1].taskId, tasks[2].taskId), restored.completedTaskIds)
+            assertEquals(tasks.map { it.taskId }, restored.completedTaskIds)
             assertEquals(1, restored.importedFiles)
             assertEquals(1, restored.duplicateFiles)
             assertEquals(1, restored.skippedFiles)
