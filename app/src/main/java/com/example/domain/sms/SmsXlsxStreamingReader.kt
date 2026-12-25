@@ -105,7 +105,10 @@ class SmsXlsxStreamingReader(
             minOf(requestedSampleLimit, PREVIEW_DATA_SAMPLE_ROWS)
         } else requestedSampleLimit
         if (previewMode) {
+            // Preview shared strings are scoped to one worksheet sample. Retaining previous
+            // sheets here would make the 24 MiB per-sample budget accumulate across the book.
             previewSharedStringIndexes.clear()
+            previewSharedStrings.clear()
             val rawSample = ArrayList<SmsRawSpreadsheetRow>(PREVIEW_HEADER_SCAN_ROWS + dataSampleLimit)
             val maximumPreviewRow = PREVIEW_HEADER_SCAN_ROWS + dataSampleLimit
             forEachRow(sheet) { row ->
