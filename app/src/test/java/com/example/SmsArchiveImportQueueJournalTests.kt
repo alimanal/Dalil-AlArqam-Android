@@ -3,6 +3,7 @@ package com.example
 import com.example.domain.sms.SmsArchiveImportTask
 import com.example.domain.sms.SmsArchiveImportTaskJournal
 import com.example.domain.sms.SmsArchiveImportTaskResult
+import com.example.domain.sms.SmsArchiveProgressSnapshot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -276,4 +277,86 @@ class SmsArchiveImportQueueJournalTests {
             journal.deleteBatch(batchId)
         }
     }
+    @Test
+    fun progressHighWaterSurvivesRetryWithoutDoubleCountingRecoveredTaskResults() {
+        val context = RuntimeEnvironment.getApplication()
+        val batchId = UUID.randomUUID().toString()
+        val tasks = (1..2).map { index ->
+            SmsArchiveImportTask(
+                taskId = UUID.randomUUID().toString(),
+                archiveId = 300L,
+                fileName = "progress-$index.xlsx",
+                stagedFilePath = context.filesDir.resolve("progress-stage-$index.xlsx").absolutePath,
+                contentHash = "progress-hash-$index",
+                mappingsJson = "[]",
+                batchId = batchId,
+                batchIndex = index,
+                batchCount = 2
+            )
+        }
+        val journal = SmsArchiveImportTaskJournal(context)
+        try {
+            journal.saveBatch(tasks)
+            journal.recordTaskCompletion(
+                batchId,
+                tasks.first().taskId,
+                SmsArchiveImportTaskResult(
+                    importedFiles = 1,
+                    importedRows = 10,
+                    totalRows = 25,
+                    excludedRows = 5,
+                    lastFileName = tasks.first().fileName
+                )
+            )
+
+            val visible = SmsArchiveProgressSnapshot(
+                totalRows = 350,
+                importedRows = 280,
+                duplicateRows = 20,
+                excludedRows = 30,
+                invalidRows = 10,
+                reviewRows = 10
+            )
+            assertEquals(visible, journal.updateProgressHighWater(batchId, visible))
+            assertEquals(
+                "A stale snapshot from a restarted/rolled-back parser must not lower visible progress.",
+                visible,
+                journal.updateProgressHighWater(
+                    batchId,
+                    SmsArchiveProgressSnapshot(totalRows = 120, importedRows = 80)
+                )
+            )
+
+            // Simulate process death: result records rebuild the manifest, while the
+            // independent sidecar restores the last user-visible progress snapshot.
+            val restoredJournal = SmsArchiveImportTaskJournal(context)
+            val recovered = restoredJournal.getBatchManifest(batchId)!!
+            assertEquals(1, recovered.importedFiles)
+            assertEquals(10L, recovered.importedRows)
+            assertEquals(25L, recovered.totalRows)
+            assertEquals(5L, recovered.excludedRows)
+            assertEquals(visible, restoredJournal.getProgressHighWater(batchId))
+
+            restoredJournal.recordTaskCompletion(
+                batchId,
+                tasks.last().taskId,
+                SmsArchiveImportTaskResult(
+                    importedFiles = 1,
+                    importedRows = 20,
+                    totalRows = 40,
+                    lastFileName = tasks.last().fileName
+                )
+            )
+            val completedJournal = SmsArchiveImportTaskJournal(context)
+            val completed = completedJournal.getBatchManifest(batchId)!!
+            assertEquals(2, completed.importedFiles)
+            assertEquals(30L, completed.importedRows)
+            assertEquals(65L, completed.totalRows)
+            assertEquals(visible, completedJournal.getProgressHighWater(batchId))
+        } finally {
+            tasks.forEach { journal.delete(it.taskId) }
+            journal.deleteBatch(batchId)
+        }
+    }
+
 }
