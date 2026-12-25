@@ -1606,7 +1606,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 // StorageManager includes cache space Android can reclaim for this app.
                 // Use StatFs only as a compatibility fallback on API 24–25 or if the system
                 // storage query is unavailable; never use File.usableSpace for allocation decisions.
-                val allocatableStagingBytes = querySmsStagingAllocatableBytes()
+                val allocatableStagingBytes = withContext(Dispatchers.IO) {
+                    querySmsStagingAllocatableBytes()
+                }
                 val stagingByteBudget = SmsArchiveStagingByteBudget(
                     calculateSmsStagingBudgetLimitBytes(allocatableStagingBytes)
                 )
