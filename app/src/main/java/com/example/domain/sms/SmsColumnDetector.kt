@@ -397,8 +397,8 @@ object SmsColumnDetector {
             }
         }
 
-    private val HEADER_SEPARATOR_REGEX = Regex("[^\\\\p{L}\\\\p{N}]+")
-    private val HEADER_WHITESPACE_REGEX = Regex("\\\\s+")
+    private val HEADER_SEPARATOR_REGEX = Regex("""[^\p{L}\p{N}]+""")
+    private val HEADER_WHITESPACE_REGEX = Regex("""\s+""")
 
     private fun normalizeHeader(value: String): String =
         ArabicNormalizer.normalize(ArabicNormalizer.normalizeDigitsToAscii(value))
