@@ -69,7 +69,14 @@ data class SmsArchiveImportBatchManifest(
     val lastFileName: String = "",
     val isComplete: Boolean = false,
     val resultAcknowledged: Boolean = false,
-    val duplicateRows: Long = 0L
+    val duplicateRows: Long = 0L,
+    // Last progress snapshot published to WorkManager; survives a Worker retry/process death.
+    val progressTotalRows: Long = 0L,
+    val progressImportedRows: Long = 0L,
+    val progressDuplicateRows: Long = 0L,
+    val progressExcludedRows: Long = 0L,
+    val progressInvalidRows: Long = 0L,
+    val progressReviewRows: Long = 0L
 )
 
 @Serializable
@@ -263,6 +270,55 @@ class SmsArchiveImportTaskJournal(context: Context) {
     fun completedTaskCount(batchId: String): Int {
         if (getBatchManifest(batchId) == null) return 0
         return completedIdCache[batchId]?.size ?: 0
+    }
+
+    /** Last progress snapshot published by the previous/current Worker attempt. */
+    @Synchronized
+    fun getProgressHighWater(batchId: String): SmsArchiveProgressSnapshot {
+        val manifest = getBatchManifest(batchId) ?: return SmsArchiveProgressSnapshot()
+        return SmsArchiveProgressSnapshot(
+            totalRows = manifest.progressTotalRows,
+            importedRows = manifest.progressImportedRows,
+            duplicateRows = manifest.progressDuplicateRows,
+            excludedRows = manifest.progressExcludedRows,
+            invalidRows = manifest.progressInvalidRows,
+            reviewRows = manifest.progressReviewRows
+        )
+    }
+
+    /**
+     * Persists only monotonically increasing counters immediately before publishing the
+     * same snapshot to WorkManager. This prevents a retry from restarting at the last
+     * completed-file total and moving the user's progress backwards.
+     */
+    @Synchronized
+    fun updateProgressHighWater(
+        batchId: String,
+        candidate: SmsArchiveProgressSnapshot
+    ): SmsArchiveProgressSnapshot {
+        val manifest = requireNotNull(getBatchManifest(batchId)) {
+            "سجل دفعة استيراد SMS غير موجود."
+        }
+        val updated = manifest.copy(
+            progressTotalRows = maxOf(manifest.progressTotalRows, candidate.totalRows),
+            progressImportedRows = maxOf(manifest.progressImportedRows, candidate.importedRows),
+            progressDuplicateRows = maxOf(manifest.progressDuplicateRows, candidate.duplicateRows),
+            progressExcludedRows = maxOf(manifest.progressExcludedRows, candidate.excludedRows),
+            progressInvalidRows = maxOf(manifest.progressInvalidRows, candidate.invalidRows),
+            progressReviewRows = maxOf(manifest.progressReviewRows, candidate.reviewRows)
+        )
+        if (updated != manifest) {
+            saveManifest(updated)
+            manifestCache[batchId] = updated
+        }
+        return SmsArchiveProgressSnapshot(
+            totalRows = updated.progressTotalRows,
+            importedRows = updated.progressImportedRows,
+            duplicateRows = updated.progressDuplicateRows,
+            excludedRows = updated.progressExcludedRows,
+            invalidRows = updated.progressInvalidRows,
+            reviewRows = updated.progressReviewRows
+        )
     }
 
     @Synchronized
