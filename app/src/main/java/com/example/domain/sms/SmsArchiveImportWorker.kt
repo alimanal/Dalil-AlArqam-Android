@@ -15,7 +15,6 @@ import androidx.work.workDataOf
 import com.example.DaleelApplication
 import com.example.R
 import com.example.data.db.entity.SmsArchiveFileEntity
-import com.example.data.db.dao.SmsArchiveDuplicateIndex
 import com.example.data.db.dao.insertMessagesDeduplicatedFast
 import com.example.data.db.entity.SmsMessageEntity
 import kotlinx.coroutines.CancellationException
@@ -68,14 +67,14 @@ class SmsArchiveImportWorker(
             processBatch(batchId, journal)
         } else {
             val taskId = inputData.getString(KEY_TASK_ID) ?: return Result.failure()
-            processTask(taskId, journal, mutableMapOf()).result
+            processTask(taskId, journal).result
         }
     }
 
     /**
      * One durable WorkManager request owns the whole staged queue. Four spreadsheet producers
      * parse independently; the bounded chunk channel has exactly one SQLCipher consumer.
-     * Only that consumer mutates duplicate indexes, inserts messages, updates file statistics,
+     * Only that consumer inserts messages and updates file statistics,
      * and commits task completion to the recovery journal.
      */
     private suspend fun processBatch(
@@ -659,8 +658,7 @@ class SmsArchiveImportWorker(
 
     private suspend fun processTask(
         taskId: String,
-        journal: SmsArchiveImportTaskJournal,
-        duplicateIndexes: MutableMap<Long, SmsArchiveDuplicateIndex>
+        journal: SmsArchiveImportTaskJournal
     ): TaskOutcome {
         // Count every actual execution of this file, including WorkManager restarts after
         // OS stops. The persisted count is task-local; the shared Worker counter is not used.
@@ -752,15 +750,6 @@ class SmsArchiveImportWorker(
                 .associateBy { it.sheetName }
             require(mappings.isNotEmpty()) { "لم يتم تعيين أعمدة رسائل لأي ورقة." }
             val archiveOwnerPhone = withPersistenceFailure { dao.getArchive(task.archiveId)?.ownerPhone }
-            suspend fun duplicateIndexForFirstMessageBatch(): SmsArchiveDuplicateIndex {
-                duplicateIndexes[task.archiveId]?.let { return it }
-                val existingMetadata = withPersistenceFailure {
-                    dao.loadArchiveDuplicateMetadata(task.archiveId)
-                }
-                return SmsArchiveDuplicateIndex(task.archiveId, archiveOwnerPhone, existingMetadata)
-                    .also { duplicateIndexes[task.archiveId] = it }
-            }
-
             var totalRows = 0L
             var excludedRows = 0L
             var invalidRows = 0L
@@ -854,8 +843,7 @@ class SmsArchiveImportWorker(
                                                 dao.insertMessagesDeduplicatedFast(
                                                 database,
                                                 batch,
-                                                archiveOwnerPhone,
-                                                duplicateIndexForFirstMessageBatch()
+                                                archiveOwnerPhone
                                             )
                                             }
                                             duplicateRows += batchResult.duplicateInBatch +
@@ -887,8 +875,7 @@ class SmsArchiveImportWorker(
                             dao.insertMessagesDeduplicatedFast(
                                 database,
                                 batch,
-                                archiveOwnerPhone,
-                                duplicateIndexForFirstMessageBatch()
+                                archiveOwnerPhone
                             )
                         }
                         duplicateRows += batchResult.duplicateInBatch +
