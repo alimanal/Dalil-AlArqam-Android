@@ -234,6 +234,7 @@ class SmsXlsxStreamingReader(
             var cellIndex = -1
             var nextRowNumber = 0L
             var currentRowNumber = 0L
+            var rowTextChars = 0L
             val row = TreeMap<Int, String>()
             val cellText = StringBuilder()
 
@@ -243,6 +244,7 @@ class SmsXlsxStreamingReader(
                         "row" -> {
                             insideRow = true
                             row.clear()
+                            rowTextChars = 0L
                             currentRowNumber = parser.getAttributeValue(null, "r")?.toLongOrNull()
                                 ?: (nextRowNumber + 1L)
                             nextRowNumber = currentRowNumber
@@ -270,7 +272,12 @@ class SmsXlsxStreamingReader(
                         "t" -> insideInlineText = false
                         "c" -> if (insideCell) {
                             if (cellIndex >= 0) {
-                                row[cellIndex] = resolveCellValue(cellType, cellText.toString())
+                                val cellValue = resolveCellValue(cellType, cellText.toString())
+                                if (cellValue.length.toLong() > MAX_ROW_TEXT_CHARS - rowTextChars) {
+                                    throw IOException("تجاوز إجمالي نص صف XLSX الحد الآمن.")
+                                }
+                                rowTextChars += cellValue.length.toLong()
+                                row[cellIndex] = cellValue
                             }
                             insideCell = false
                         }
@@ -469,6 +476,7 @@ class SmsXlsxStreamingReader(
         private const val MAX_HEADER_PREAMBLE_ROWS = 200
         private const val MAX_COLUMNS = 512
         private const val MAX_CELL_TEXT_CHARS = 1_048_576
+        private const val MAX_ROW_TEXT_CHARS = 8L * 1024L * 1024L
         private const val MAX_SHARED_STRING_CHARS = 4 * 1024 * 1024
         private const val MAX_PREVIEW_SHARED_STRINGS_BYTES = 24L * 1024L * 1024L
         private const val MAX_PREVIEW_SHARED_STRING_CHARS = 16 * 1024
