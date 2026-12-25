@@ -248,9 +248,36 @@ class SmsArchiveImportTaskJournal(context: Context) {
         appendCompletionIds(batchId, listOf(taskId))
 
         completed += taskId
-        val updated = applyResult(manifest, taskId, result)
+
+        // Keep the per-task hot path O(1): do not copy the completed-ID list for
+        // every file. The append-only log and in-memory set are the checkpoint.
+        // Materialize the completed IDs into JSON exactly once, for the final task.
+        val skippedIssues = if (result.skippedIssue.isNullOrBlank()) {
+            manifest.skippedIssues
+        } else {
+            val mutableIssues = manifest.skippedIssues as? MutableList<String>
+                ?: manifest.skippedIssues.toMutableList()
+            mutableIssues.add(result.skippedIssue)
+            mutableIssues
+        }
+        val isComplete = completed.size == manifest.taskIds.size
+        val updated = manifest.copy(
+            completedTaskIds = if (isComplete) completed.toList() else manifest.completedTaskIds,
+            importedFiles = manifest.importedFiles + result.importedFiles,
+            skippedFiles = manifest.skippedFiles + result.skippedFiles,
+            duplicateFiles = manifest.duplicateFiles + result.duplicateFiles,
+            importedRows = manifest.importedRows + result.importedRows,
+            duplicateRows = manifest.duplicateRows + result.duplicateRows,
+            totalRows = manifest.totalRows + result.totalRows,
+            excludedRows = manifest.excludedRows + result.excludedRows,
+            invalidRows = manifest.invalidRows + result.invalidRows,
+            reviewRows = manifest.reviewRows + result.reviewRows,
+            skippedIssues = skippedIssues,
+            lastFileName = result.lastFileName.ifBlank { manifest.lastFileName },
+            isComplete = isComplete
+        )
         manifestCache[batchId] = updated
-        if (updated.isComplete) saveManifest(updated)
+        if (isComplete) saveManifest(updated)
         return updated
     }
 
