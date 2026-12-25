@@ -162,11 +162,14 @@ class SmsXlsxStreamingReader(
             parser.setInput(input, "UTF-8")
             var event = parser.eventType
             var stringIndex = 0L
+            var unresolvedRequestedCount = requested.size
             var estimatedMemoryBytes = 0L
             var insideString = false
             var insideText = false
             val value = StringBuilder()
-            while (event != XmlPullParser.END_DOCUMENT && requested.any { it !in previewSharedStrings }) {
+            // O(1) stop check per XML event. Re-scanning every requested index here
+            // made sparse high-index previews quadratic in the number of shared strings.
+            while (event != XmlPullParser.END_DOCUMENT && unresolvedRequestedCount > 0) {
                 when (event) {
                     XmlPullParser.START_TAG -> when (parser.name) {
                         "si" -> {
@@ -190,7 +193,9 @@ class SmsXlsxStreamingReader(
                                 if (estimatedMemoryBytes > MAX_PREVIEW_SHARED_STRINGS_BYTES) {
                                     throw IOException("تجاوزت سلاسل معاينة XLSX حد الذاكرة المؤقتة.")
                                 }
-                                previewSharedStrings[stringIndex] = sharedString
+                                if (previewSharedStrings.put(stringIndex, sharedString) == null) {
+                                    unresolvedRequestedCount--
+                                }
                             }
                             stringIndex++
                             insideString = false
