@@ -296,6 +296,7 @@ class SmsArchiveImportWorker(
         val preparedById = preparedTasks.associateBy { it.task.taskId }
         var retryRequired = false
         var lastForegroundAtMs = SystemClock.elapsedRealtime()
+        var lastUiProgressAtMs = lastForegroundAtMs
 
         try {
             SmsArchiveParallelBatchPipeline.run(
@@ -430,21 +431,24 @@ class SmsArchiveImportWorker(
                             reviewRows = manifest.reviewRows + visibleReviewRows
                         )
                     )
-                    setProgress(
-                        workDataOf(
-                            KEY_BATCH_INDEX to journal.completedTaskCount(batchId),
-                            KEY_BATCH_COUNT to batchCount,
-                            KEY_TOTAL_ROWS to progress.totalRows,
-                            KEY_IMPORTED_ROWS to progress.importedRows,
-                            KEY_DUPLICATE_ROWS to progress.duplicateRows,
-                            KEY_EXCLUDED_ROWS to progress.excludedRows,
-                            KEY_INVALID_ROWS to progress.invalidRows,
-                            KEY_REVIEW_ROWS to progress.reviewRows,
-                            KEY_STAGE to stage
-                        )
-                    )
                     val nowMs = SystemClock.elapsedRealtime()
-                    if (nowMs - lastForegroundAtMs >= FOREGROUND_UPDATE_INTERVAL_MS) {
+                    if (chunk.isTerminal || nowMs - lastUiProgressAtMs >= UI_PROGRESS_INTERVAL_MS) {
+                        setProgress(
+                            workDataOf(
+                                KEY_BATCH_INDEX to journal.completedTaskCount(batchId),
+                                KEY_BATCH_COUNT to batchCount,
+                                KEY_TOTAL_ROWS to progress.totalRows,
+                                KEY_IMPORTED_ROWS to progress.importedRows,
+                                KEY_DUPLICATE_ROWS to progress.duplicateRows,
+                                KEY_EXCLUDED_ROWS to progress.excludedRows,
+                                KEY_INVALID_ROWS to progress.invalidRows,
+                                KEY_REVIEW_ROWS to progress.reviewRows,
+                                KEY_STAGE to stage
+                            )
+                        )
+                        lastUiProgressAtMs = nowMs
+                    }
+                    if (chunk.isTerminal || nowMs - lastForegroundAtMs >= FOREGROUND_UPDATE_INTERVAL_MS) {
                         setForeground(createForegroundInfo(stage))
                         lastForegroundAtMs = nowMs
                     }
@@ -1042,7 +1046,8 @@ class SmsArchiveImportWorker(
         internal const val BATCH_SIZE = 2_000
         private const val PROGRESS_INTERVAL = 2_000L
         private const val PROGRESS_INTERVAL_MS = 500L
-        private const val FOREGROUND_UPDATE_INTERVAL_MS = 2_500L
+        private const val UI_PROGRESS_INTERVAL_MS = 350L
+        private const val FOREGROUND_UPDATE_INTERVAL_MS = 500L
         private const val MAX_RETRIES = 4
         private const val MAX_BATCH_RETRIES = 4
     }
