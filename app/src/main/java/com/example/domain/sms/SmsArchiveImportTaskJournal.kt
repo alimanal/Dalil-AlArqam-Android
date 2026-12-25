@@ -207,13 +207,50 @@ class SmsArchiveImportTaskJournal(context: Context) {
         val missingLogIds = records.keys.filterNot(loggedIds::contains)
         if (missingLogIds.isNotEmpty()) appendCompletionIds(batchId, missingLogIds)
 
-        var rebuilt = stored.copy(completedTaskIds = emptyList())
+        val recoveredIds = ArrayList<String>(records.size)
+        val recoveredIssues = ArrayList<String>()
+        var importedFiles = stored.importedFiles
+        var skippedFiles = stored.skippedFiles
+        var duplicateFiles = stored.duplicateFiles
+        var importedRows = stored.importedRows
+        var duplicateRows = stored.duplicateRows
+        var totalRows = stored.totalRows
+        var excludedRows = stored.excludedRows
+        var invalidRows = stored.invalidRows
+        var reviewRows = stored.reviewRows
+        var lastFileName = stored.lastFileName
         for (taskId in stored.taskIds) {
             val result = records[taskId] ?: continue
-            rebuilt = applyResult(rebuilt, taskId, result)
+            recoveredIds += taskId
+            importedFiles += result.importedFiles
+            skippedFiles += result.skippedFiles
+            duplicateFiles += result.duplicateFiles
+            importedRows += result.importedRows
+            duplicateRows += result.duplicateRows
+            totalRows += result.totalRows
+            excludedRows += result.excludedRows
+            invalidRows += result.invalidRows
+            reviewRows += result.reviewRows
+            if (!result.skippedIssue.isNullOrBlank()) recoveredIssues += result.skippedIssue
+            if (result.lastFileName.isNotBlank()) lastFileName = result.lastFileName
         }
+        val rebuilt = stored.copy(
+            completedTaskIds = recoveredIds,
+            importedFiles = importedFiles,
+            skippedFiles = skippedFiles,
+            duplicateFiles = duplicateFiles,
+            importedRows = importedRows,
+            duplicateRows = duplicateRows,
+            totalRows = totalRows,
+            excludedRows = excludedRows,
+            invalidRows = invalidRows,
+            reviewRows = reviewRows,
+            skippedIssues = recoveredIssues,
+            lastFileName = lastFileName,
+            isComplete = recoveredIds.size == stored.taskIds.size
+        )
         manifestCache[batchId] = rebuilt
-        completedIdCache[batchId] = rebuilt.completedTaskIds.toMutableSet()
+        completedIdCache[batchId] = recoveredIds.toHashSet()
         if (rebuilt.isComplete) saveManifest(rebuilt)
         return rebuilt
     }
