@@ -56,6 +56,29 @@ class SmsArchivePrecheckTests {
     }
 
     @Test
+    fun xlsxStreamPeekBoundsCombinedCellTextWithinOneRow() {
+        val cellText = "x".repeat(900_000)
+        val cells = buildString {
+            repeat(3) { column ->
+                val letter = ('A'.code + column).toChar()
+                append("""<c r="$letter" t="inlineStr"><is><t>""")
+                append(cellText)
+                append("</t></is></c>")
+            }
+        }
+        val worksheet = """<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData><row r="1">$cells</row></sheetData></worksheet>"""
+        val peek = SmsTemplatePeek.inspect(
+            "messages.xlsx",
+            ByteArrayInputStream(workbookWithWorksheet(worksheet))
+        )
+        assertEquals(
+            "An oversized uncertain row must take the safe full-inspection fallback, not exceed the peek heap budget.",
+            SmsTemplatePeekResult.INDETERMINATE,
+            peek
+        )
+    }
+
+    @Test
     fun rejectsGenericArabicFourColumnSchemaOutsideApprovedTemplates() {
         val csv = "من,إلى,المضمون,التاريخ\n712345678,771234567,رسالة,2026-12-01"
         assertEquals(
