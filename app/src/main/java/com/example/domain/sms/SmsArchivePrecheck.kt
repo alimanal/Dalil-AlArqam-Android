@@ -25,8 +25,8 @@ internal object SmsArchivePrecheck {
     }
 
     /**
-     * Runs a bounded pool while preserving source order in the returned results (awaitAll keeps
-     * the original Deferred order even when individual inspections finish out of order).
+     * Runs a fixed worker pool and writes results into source-indexed slots, preserving input
+     * order without allocating one Deferred per selected file.
      */
     suspend fun <T, R> mapOrderedWithLimit(
         items: List<T>,
