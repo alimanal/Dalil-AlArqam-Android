@@ -455,6 +455,8 @@ class SmsXlsxStreamingReader(
         private const val MAX_COLUMNS = 512
         private const val MAX_CELL_TEXT_CHARS = 1_048_576
         private const val MAX_SHARED_STRING_CHARS = 4 * 1024 * 1024
+        private const val MAX_PREVIEW_SHARED_STRINGS_BYTES = 24L * 1024L * 1024L
+        private const val MAX_PREVIEW_SHARED_STRING_CHARS = 16 * 1024
         private const val PREVIEW_HEADER_SCAN_ROWS = 60
         private const val PREVIEW_DATA_SAMPLE_ROWS = 5
         private const val SHARED_STRINGS_MEMORY_LIMIT_BYTES = 24L * 1024L * 1024L
