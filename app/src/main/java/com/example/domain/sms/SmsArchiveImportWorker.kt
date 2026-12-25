@@ -414,12 +414,14 @@ class SmsArchiveImportWorker(
                     val visibleExcludedRows = taskCounters.values.sumOf { it.excludedRows }
                     val visibleInvalidRows = taskCounters.values.sumOf { it.invalidRows }
                     val visibleReviewRows = taskCounters.values.sumOf { it.reviewRows }
-                    val stage = if (terminalCheckpointed) {
-                        "اكتمل ${taskDisplayLabel(preparedTask.task, batchCount)} • " +
-                            "تمت معالجة ${manifest.totalRows} صفاً"
-                    } else {
-                        "قراءة ${taskDisplayLabel(preparedTask.task, batchCount)} • " +
-                            "تمت معالجة ${counters.totalRows} صفاً"
+                    val completedTaskCount = journal.completedTaskCount(batchId)
+                    val batchComplete = completedTaskCount >= batchCount
+                    val stage = when {
+                        batchComplete -> "اكتملت دفعة SMS • تمت معالجة ${manifest.totalRows} صفاً"
+                        terminalCheckpointed ->
+                            "اكتمل ${taskDisplayLabel(preparedTask.task, batchCount)} • تمت معالجة ${manifest.totalRows} صفاً"
+                        else ->
+                            "قراءة ${taskDisplayLabel(preparedTask.task, batchCount)} • تمت معالجة ${counters.totalRows} صفاً"
                     }
                     val progress = monotonicProgress.update(
                         SmsArchiveProgressSnapshot(
@@ -432,10 +434,10 @@ class SmsArchiveImportWorker(
                         )
                     )
                     val nowMs = SystemClock.elapsedRealtime()
-                    if (chunk.isTerminal || nowMs - lastUiProgressAtMs >= UI_PROGRESS_INTERVAL_MS) {
+                    if (batchComplete || nowMs - lastUiProgressAtMs >= UI_PROGRESS_INTERVAL_MS) {
                         setProgress(
                             workDataOf(
-                                KEY_BATCH_INDEX to journal.completedTaskCount(batchId),
+                                KEY_BATCH_INDEX to completedTaskCount,
                                 KEY_BATCH_COUNT to batchCount,
                                 KEY_TOTAL_ROWS to progress.totalRows,
                                 KEY_IMPORTED_ROWS to progress.importedRows,
@@ -448,7 +450,7 @@ class SmsArchiveImportWorker(
                         )
                         lastUiProgressAtMs = nowMs
                     }
-                    if (chunk.isTerminal || nowMs - lastForegroundAtMs >= FOREGROUND_UPDATE_INTERVAL_MS) {
+                    if (batchComplete || nowMs - lastForegroundAtMs >= FOREGROUND_UPDATE_INTERVAL_MS) {
                         setForeground(createForegroundInfo(stage))
                         lastForegroundAtMs = nowMs
                     }
