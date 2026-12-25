@@ -4,7 +4,6 @@ import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.data.db.DaleelDatabase
-import com.example.data.db.dao.SmsArchiveDuplicateIndex
 import com.example.data.db.dao.insertMessagesDeduplicatedFast
 import com.example.data.db.entity.SmsArchiveEntity
 import com.example.data.db.entity.SmsArchiveFileEntity
@@ -75,12 +74,6 @@ class SmsArchiveParallelPipelineSqlCipherTests {
             val maximumConsumers = AtomicInteger()
             val inserted = AtomicInteger()
             val duplicates = AtomicInteger()
-            val duplicateIndex = SmsArchiveDuplicateIndex(
-                archiveId = archiveId,
-                ownerPhone = ownerPhone,
-                existing = dao.loadArchiveDuplicateMetadata(archiveId)
-            )
-
             SmsArchiveParallelBatchPipeline.run(
                 items = sourceFileIds,
                 producer = { sourceFileId, emit ->
@@ -116,8 +109,7 @@ class SmsArchiveParallelPipelineSqlCipherTests {
                         val result = dao.insertMessagesDeduplicatedFast(
                             database = database,
                             messages = messages,
-                            ownerPhone = ownerPhone,
-                            duplicateIndex = duplicateIndex
+                            ownerPhone = ownerPhone
                         )
                         inserted.addAndGet(result.inserted)
                         duplicates.addAndGet(
