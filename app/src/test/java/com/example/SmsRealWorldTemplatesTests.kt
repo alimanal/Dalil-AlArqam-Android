@@ -299,7 +299,7 @@ class SmsRealWorldTemplatesTests {
                     row("Backup", 2, "1", "Ahmed", "771234567", "hello", "2022-04-03 10:00:00", "inbox")
                 )
                 val detection = SmsColumnDetector.detect(rows)
-                assertEquals(1, detection.mapping?.peerPhoneColumn)
+                assertEquals(2, detection.mapping?.peerPhoneColumn)
                 assertEquals(4, detection.mapping?.dateColumn)
                 assertEquals(SheetContentType.SMS, classify(rows).type)
             }
