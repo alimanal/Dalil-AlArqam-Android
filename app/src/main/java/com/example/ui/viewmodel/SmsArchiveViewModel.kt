@@ -1670,7 +1670,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         skippedFileIssues = skippedIssues.distinct().take(100),
                         skippedFileCount = skippedFileCount,
                         infoMessage = buildString {
-                            append("نتيجة فحص ملفات SMS: نجح ${stagedPreviews.size} ملفاً، وتم تخطي ${skippedFileCount} ملفاً من أصل ${allDistinctUris.size}. ")
+                            append("نتيجة فحص ملفات SMS: نجح ${stagedPreviews.size} ملفاً، وتم تخطي ${skippedFileCount} ملفاً من أصل ${distinctUris.size}. ")
                             if (preSkippedFileIssues.isNotEmpty()) {
                                 append("تعذر فحص ${preSkippedFileIssues.size} مجلداً أو عنصراً أثناء مسح الشجرة. ")
                             }
