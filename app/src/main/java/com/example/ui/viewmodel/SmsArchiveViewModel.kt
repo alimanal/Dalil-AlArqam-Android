@@ -2118,8 +2118,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         isImporting = true,
                         skippedFileIssues = emptyList(),
                         skippedFileCount = 0,
-                        importProgressDone = active.progress.getLong(SmsArchiveImportWorker.KEY_TOTAL_ROWS, 0L),
-                        importProgressTotal = 0L,
+                        importProgressDone = active.progress.getInt(SmsArchiveImportWorker.KEY_BATCH_INDEX, 0).toLong(),
+                        importProgressTotal = active.progress.getInt(SmsArchiveImportWorker.KEY_BATCH_COUNT, 0).toLong(),
+                        importProgressIsFileCount = true,
                         importStage = active.progress.getString(SmsArchiveImportWorker.KEY_STAGE)
                             ?: "تستمر معالجة دفعة رسائل SMS في الخلفية."
                     )
@@ -2477,11 +2478,14 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 _state.update {
                     it.copy(
                         isImporting = true,
-                        // Producer completion order is not file order. Never expose batchIndex
-                        // as a progress numerator; keep the committed row high-water monotonic.
-                        importProgressDone = maxOf(it.importProgressDone, processed),
-                        importProgressTotal = 0L,
-                        importProgressIsFileCount = false,
+                        // Worker publishes completed-file count from the durable manifest,
+                        // not producer ordering; the numerator is monotonic across retries.
+                        importProgressDone = maxOf(
+                            if (it.importProgressIsFileCount) it.importProgressDone else 0L,
+                            info.progress.getInt(SmsArchiveImportWorker.KEY_BATCH_INDEX, 0).toLong()
+                        ),
+                        importProgressTotal = info.progress.getInt(SmsArchiveImportWorker.KEY_BATCH_COUNT, 0).toLong(),
+                        importProgressIsFileCount = true,
                         importStage = stage ?: if (processed > 0L) "تمت معالجة $processed صفاً…" else it.importStage
                     )
                 }
