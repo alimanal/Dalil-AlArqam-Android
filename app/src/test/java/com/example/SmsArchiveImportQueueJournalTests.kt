@@ -6,7 +6,6 @@ import com.example.domain.sms.SmsArchiveImportTaskResult
 import com.example.domain.sms.SmsArchiveProgressSnapshot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
