@@ -205,9 +205,8 @@ internal object SmsTemplatePeek {
         var cellIndex = -1
         var previousRowNumber = 0L
         var currentRowNumber = 0L
-        var headerFound = false
-        var dataRowsAfterHeader = 0
         var done = false
+        val maximumPreviewRow = HEADER_SCAN_ROWS + VALID_DATA_ROWS_AFTER_HEADER
 
         while (event != XmlPullParser.END_DOCUMENT && !done) {
             when (event) {
@@ -216,7 +215,7 @@ internal object SmsTemplatePeek {
                         currentRowNumber = parser.getAttributeValue(null, "r")?.toLongOrNull()
                             ?: (previousRowNumber + 1L)
                         previousRowNumber = currentRowNumber
-                        if (!headerFound && currentRowNumber > HEADER_SCAN_ROWS) {
+                        if (currentRowNumber > maximumPreviewRow) {
                             done = true
                         } else {
                             insideRow = true
@@ -255,11 +254,12 @@ internal object SmsTemplatePeek {
                                 (0..maxColumn).map { cells[it].orEmpty() }
                             val row = SmsRawSpreadsheetRow(sheetName, currentRowNumber, values)
                             rows += row
-                            if (!headerFound && SmsColumnDetector.isSmsHeaderRow(values)) {
-                                headerFound = true
-                            } else if (headerFound) {
-                                dataRowsAfterHeader++
-                                if (dataRowsAfterHeader >= VALID_DATA_ROWS_AFTER_HEADER) done = true
+                            val detection = SmsColumnDetector.detect(rows)
+                            val headerRow = detection.headerRowNumber
+                            if (detection.mapping != null && headerRow != null &&
+                                rows.count { it.rowNumber > headerRow } >= VALID_DATA_ROWS_AFTER_HEADER
+                            ) {
+                                done = true
                             }
                         }
                         insideRow = false
