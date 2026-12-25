@@ -278,6 +278,50 @@ class SmsArchiveImportQueueJournalTests {
         }
     }
     @Test
+    fun corruptedProgressCheckpointIsNotSilentlyResetToZero() {
+        val context = RuntimeEnvironment.getApplication()
+        val batchId = UUID.randomUUID().toString()
+        val task = SmsArchiveImportTask(
+            taskId = UUID.randomUUID().toString(),
+            archiveId = 301L,
+            fileName = "corrupt-progress.xlsx",
+            stagedFilePath = context.filesDir.resolve("corrupt-progress-stage.xlsx").absolutePath,
+            contentHash = "corrupt-progress-hash",
+            mappingsJson = "[]",
+            batchId = batchId,
+            batchIndex = 1,
+            batchCount = 1
+        )
+        val journal = SmsArchiveImportTaskJournal(context)
+        val checkpoint = context.filesDir.resolve("sms-archive-import-journal/$batchId.progress.json")
+        try {
+            journal.saveBatch(listOf(task))
+            journal.updateProgressHighWater(
+                batchId,
+                SmsArchiveProgressSnapshot(totalRows = 500, importedRows = 420)
+            )
+            checkpoint.writeText(
+                """{"batchId":"different-batch","totalRows":1,"importedRows":1}""",
+                Charsets.UTF_8
+            )
+
+            var rejected = false
+            try {
+                SmsArchiveImportTaskJournal(context).getProgressHighWater(batchId)
+            } catch (error: IllegalArgumentException) {
+                rejected = error.message.orEmpty().contains("لا يطابق معرّف الدفعة")
+            }
+            assertTrue(
+                "A mismatched checkpoint must fail explicitly instead of resetting visible progress to zero.",
+                rejected
+            )
+        } finally {
+            task.let { journal.delete(it.taskId) }
+            journal.deleteBatch(batchId)
+        }
+    }
+
+    @Test
     fun progressHighWaterSurvivesRetryWithoutDoubleCountingRecoveredTaskResults() {
         val context = RuntimeEnvironment.getApplication()
         val batchId = UUID.randomUUID().toString()
