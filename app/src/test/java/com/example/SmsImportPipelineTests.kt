@@ -410,9 +410,11 @@ class SmsImportPipelineTests {
         assertFalse(d4.requiresOwnerPhone)
 
         val m5Headers = MutableList(42) { "" }
+        m5Headers[0] = "#"; m5Headers[1] = "دردشة #"
         m5Headers[18] = "من"; m5Headers[19] = "إلى"; m5Headers[25] = "المضمون"
         m5Headers[30] = "الختم الزمني: التاريخ"; m5Headers[31] = "الختم الزمني: الوقت"
         val m5Data = MutableList(42) { "" }
+        m5Data[0] = "1"; m5Data[1] = "98"
         m5Data[18] = "Owner (المالك)"; m5Data[19] = "711234567"
         m5Data[25] = "رسالة داخل دردشة"; m5Data[30] = "45200.5"
         m5Data[31] = "23/01/2021 06:19:00 PM(UTC+3)"
