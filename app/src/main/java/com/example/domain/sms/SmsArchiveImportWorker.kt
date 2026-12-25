@@ -761,6 +761,13 @@ class SmsArchiveImportWorker(
             var duplicateRows = 0L
             var batch = ArrayList<SmsMessageEntity>(BATCH_SIZE)
             val importedAt = System.currentTimeMillis()
+            val filterSettings = SmsImportFilter.Settings(
+                allowedSenders = task.allowedSenders.toSet(),
+                allowedPhrases = task.allowedPhrases.toSet(),
+                excludeKnownCarriers = task.excludeKnownCarriers,
+                excludeAdvertisements = task.excludeAdvertisements,
+                excludeMissedCallNotifications = task.excludeMissedCallNotifications
+            )
             var lastProgressRows = 0L
             var lastProgressAtMs = SystemClock.elapsedRealtime()
             var lastForegroundAtMs = lastProgressAtMs
@@ -816,7 +823,7 @@ class SmsArchiveImportWorker(
                 val selectedSheets = sheets.filter { it.name in mappings.keys }
                 require(selectedSheets.isNotEmpty()) { "لم يتم اختيار أي ورقة لها تعيين أعمدة." }
                 for (sheet in selectedSheets) {
-                    val mapping = mappings.getValue(sheet.name)
+                    val sheetMapping = mappings.getValue(sheet.name).toDomain()
                     try {
                         reader.forEachRow(sheet) { row ->
                             if ((mapping.hasHeaderRow && row.rowNumber <= mapping.headerRowNumber) || SmsColumnDetector.isRepeatedHeaderRow(row.cells)) {
@@ -825,17 +832,11 @@ class SmsArchiveImportWorker(
                                 totalRows++
                                 val result = SmsImportPipeline.mapRow(
                                     row = row,
-                                    mapping = mapping.toDomain(),
+                                    mapping = sheetMapping,
                                     archiveId = task.archiveId,
                                     sourceFileId = resolvedSourceFileId,
                                     importedAt = importedAt,
-                                    filterSettings = SmsImportFilter.Settings(
-                                        allowedSenders = task.allowedSenders.toSet(),
-                                        allowedPhrases = task.allowedPhrases.toSet(),
-                                        excludeKnownCarriers = task.excludeKnownCarriers,
-                                        excludeAdvertisements = task.excludeAdvertisements,
-                                        excludeMissedCallNotifications = task.excludeMissedCallNotifications
-                                    )
+                                    filterSettings = filterSettings
                                 )
                                 when {
                                     result.excluded -> excludedRows++
