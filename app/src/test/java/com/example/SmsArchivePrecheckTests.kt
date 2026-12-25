@@ -25,10 +25,11 @@ import java.util.zip.ZipOutputStream
 class SmsArchivePrecheckTests {
 
     @Test
-    fun rejectsNonTemplateWorkbookBeforeStagingOrHashing() = runBlocking {
+    fun rejectsNonTemplateDelimitedFileBeforeStagingOrHashing() = runBlocking {
+        val contactsCsv = "Full Name,Mobile1,Mobile2,Email\\nAhmed,771234567,712345678,ahmed@example.com"
         val peek = SmsTemplatePeek.inspect(
-            "unrelated.xlsx",
-            ByteArrayInputStream(workbookWithWorksheet(nonSmsWorksheet()))
+            "contacts.csv",
+            ByteArrayInputStream(contactsCsv.toByteArray(Charsets.UTF_8))
         )
         assertEquals(SmsTemplatePeekResult.NO_MATCH, peek)
 
@@ -49,13 +50,13 @@ class SmsArchivePrecheckTests {
     }
 
     @Test
-    fun matchesStrictTemplateWhenSharedStringsFollowTheWorksheetEntry() {
+    fun nonSeekableXlsxPrecheckReturnsIndeterminateForSafeStagingFallback() {
         val bytes = workbookWithWorksheet(
             worksheet = sharedStringWorksheet(),
             sharedStrings = sharedStrings()
         )
         assertEquals(
-            SmsTemplatePeekResult.MATCH,
+            SmsTemplatePeekResult.INDETERMINATE,
             SmsTemplatePeek.inspect("export.xlsx", ByteArrayInputStream(bytes))
         )
     }
@@ -92,9 +93,14 @@ class SmsArchivePrecheckTests {
             }
             append("</sheetData></worksheet>")
         }
+        val csv = buildString {
+            for (row in 1..59) append("Report preamble\\n")
+            append("Sends,Receives,DateSend,DateReceive,Messages\\n")
+            for (row in 61..65) append("771234567,712345678,2022-04-03,2022-04-03,Message $row\\n")
+        }
         assertEquals(
             SmsTemplatePeekResult.MATCH,
-            SmsTemplatePeek.inspect("row-60.xlsx", ByteArrayInputStream(workbookWithWorksheet(rows)))
+            SmsTemplatePeek.inspect("row-60.csv", ByteArrayInputStream(csv.toByteArray(Charsets.UTF_8)))
         )
     }
 
