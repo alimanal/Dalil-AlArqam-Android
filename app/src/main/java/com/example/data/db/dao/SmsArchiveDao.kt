@@ -91,7 +91,10 @@ data class SmsMessageDuplicateKey(
     val senderNormalized: String,
     val receiverNormalized: String,
     val timestampMs: Long,
-    val body: String
+    val body: String,
+    val sourceFileId: Long,
+    val sheetName: String,
+    val rowNumber: Long
 )
 
 data class SmsMessageDuplicateMetadata(
@@ -584,6 +587,7 @@ internal suspend fun SmsArchiveDao.insertMessagesDeduplicatedFast(
         // Query only endpoint/timestamp tuples present in this bounded input batch.
         // The composite Room indexes narrow each lookup to matching conversations; unlike
         // the former session index this never loads all SMS metadata for a 20M-row archive.
+        var duplicateInArchive = 0
         val notYetStored = candidates.values.chunked(DUPLICATE_LOOKUP_CHUNK_SIZE).flatMap { chunk ->
             val args = ArrayList<Any>(1 + chunk.size * 3)
             args += archiveId
@@ -595,26 +599,39 @@ internal suspend fun SmsArchiveDao.insertMessagesDeduplicatedFast(
             }
             val query = SimpleSQLiteQuery(
                 """
-                SELECT senderNormalized, receiverNormalized, timestampMs, body
+                SELECT senderNormalized, receiverNormalized, timestampMs, body,
+                       sourceFileId, sheetName, rowNumber
                 FROM sms_messages
                 WHERE archiveId = ? AND ($predicates)
                 """.trimIndent(),
                 args.toTypedArray()
             )
-            val existing = findDuplicateCandidates(query)
-                .map {
-                    smsContentIdentity(
-                        it.senderNormalized,
-                        it.receiverNormalized,
-                        it.timestampMs,
-                        it.body,
-                        ownerPhone
-                    )
+            val existingByIdentity = findDuplicateCandidates(query).groupBy {
+                smsContentIdentity(
+                    it.senderNormalized,
+                    it.receiverNormalized,
+                    it.timestampMs,
+                    it.body,
+                    ownerPhone
+                )
+            }
+            chunk.filter { candidate ->
+                val matches = existingByIdentity[candidate.contentIdentity(ownerPhone)]
+                if (matches.isNullOrEmpty()) {
+                    true
+                } else {
+                    // A WorkManager retry may replay rows already committed by this same
+                    // source file. They are not archive duplicates and must not inflate counts.
+                    val isExactReplay = matches.any {
+                        it.sourceFileId == candidate.sourceFileId &&
+                            it.sheetName == candidate.sheetName &&
+                            it.rowNumber == candidate.rowNumber
+                    }
+                    if (!isExactReplay) duplicateInArchive++
+                    false
                 }
-                .toHashSet()
-            chunk.filter { it.contentIdentity(ownerPhone) !in existing }
+            }
         }
-        val duplicateInArchive = candidates.size - notYetStored.size
         if (notYetStored.isEmpty()) {
             return@withTransaction SmsBatchInsertResult(0, duplicateInBatch, duplicateInArchive, 0)
         }
