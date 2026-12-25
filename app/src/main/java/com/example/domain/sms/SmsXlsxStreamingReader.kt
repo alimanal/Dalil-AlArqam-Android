@@ -170,7 +170,11 @@ class SmsXlsxStreamingReader(
                         "t" -> if (insideString) insideText = true
                     }
                     XmlPullParser.TEXT -> if (insideString && insideText) {
-                        value.append(parser.text.orEmpty())
+                        val text = parser.text.orEmpty()
+                        if (value.length.toLong() + text.length > MAX_SHARED_STRING_CHARS) {
+                            throw IOException("تجاوز نص مشترك في معاينة XLSX الحد الآمن.")
+                        }
+                        value.append(text)
                     }
                     XmlPullParser.END_TAG -> when (parser.name) {
                         "t" -> insideText = false
@@ -334,9 +338,9 @@ class SmsXlsxStreamingReader(
                                 } else {
                                     if (diskStore == null) {
                                         val created = SmsSharedStringsDiskStore(cacheDirectory)
+                                        diskStore = created
                                         values.forEach(created::append)
                                         values.clear()
-                                        diskStore = created
                                     }
                                     diskStore.append(sharedString)
                                 }
