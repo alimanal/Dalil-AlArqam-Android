@@ -50,6 +50,15 @@ class SmsArchivePrecheckTests {
     }
 
     @Test
+    fun rejectsGenericArabicFourColumnSchemaOutsideApprovedTemplates() {
+        val csv = "من,إلى,المضمون,التاريخ\\n712345678,771234567,رسالة,2026-12-01"
+        assertEquals(
+            SmsTemplatePeekResult.NO_MATCH,
+            SmsTemplatePeek.inspect("generic.csv", ByteArrayInputStream(csv.toByteArray(Charsets.UTF_8)))
+        )
+    }
+
+    @Test
     fun nonSeekableXlsxPrecheckReturnsIndeterminateForSafeStagingFallback() {
         val bytes = workbookWithWorksheet(
             worksheet = sharedStringWorksheet(),
