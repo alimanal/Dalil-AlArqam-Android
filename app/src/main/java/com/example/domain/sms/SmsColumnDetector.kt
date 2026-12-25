@@ -136,6 +136,14 @@ object SmsColumnDetector {
             val accepted = names.map(::normalizeHeader).toSet()
             return headers.indexOfFirst { normalizeHeader(it) in accepted }.takeIf { it >= 0 }
         }
+        fun preferredIndex(vararg names: String): Int? {
+            for (name in names) {
+                val normalized = normalizeHeader(name)
+                val index = headers.indexOfFirst { normalizeHeader(it) == normalized }
+                if (index >= 0) return index
+            }
+            return null
+        }
         val dataRows = ordered.filter { it.rowNumber > headerRow.rowNumber }.take(30)
         if (dataRows.isEmpty()) return null
 
@@ -179,7 +187,11 @@ object SmsColumnDetector {
         val labSender = exactIndex("المرسل", "رقم المرسل", "Sender Number")
         val labStatus = exactIndex("الحالة", "Status")
         val labSent = exactIndex("وقت الإرسال", "وقت الارسال", "Sent Time")
-        val labBody = exactIndex("الرسالة", "Message", "Messages", "Message Data", "نص الرسالة", "محتوى الرسالة")
+        // Prefer explicit Arabic message text over a secondary Message Data field;
+        // real exports may place an encoded/hex payload in the latter.
+        val labBody = preferredIndex(
+            "الرسالة", "نص الرسالة", "محتوى الرسالة", "Message", "Messages", "Message Data"
+        )
         if (labReceived != null && labReceiver != null && labSender != null &&
             labStatus != null && labSent != null && labBody != null
         ) {
