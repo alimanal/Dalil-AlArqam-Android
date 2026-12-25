@@ -65,7 +65,6 @@ import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.atomic.AtomicLong
 
 enum class SmsColumnRole { SENDER, RECEIVER, SENDER_NAME, RECEIVER_NAME, PEER_PHONE, DIRECTION, PEER_NAME, BODY, DATE, TIME }
 
