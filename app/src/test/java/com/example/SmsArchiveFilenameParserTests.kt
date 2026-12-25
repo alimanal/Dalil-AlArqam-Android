@@ -160,7 +160,12 @@ class SmsArchiveFilenameParserTests {
             "Contact List 2024.xls",
             "phonebook.xlsm",
             "دليل الهاتف.xlsx",
-            "جهات الاتصال.xlsx"
+            "جهات الاتصال.xlsx",
+            "2024_Contacts.xlsx",
+            "Backup_Contacts.xls",
+            "Export_Phonebook.xlsx",
+            "نسخة_دليل_الهاتف_2024.xlsx",
+            "2025_جهات_الاتصال.xlsm"
         ).forEach { name ->
             assertTrue("$name must be excluded from SMS folder import", SmsArchiveFilenameParser.isExcludedNonSmsFileName(name))
         }
