@@ -305,8 +305,6 @@ object SmsColumnDetector {
                         .thenByDescending { directionCoverage(dataRows, it) }
                 )
                 .firstOrNull()
-        val conversationStartDate = exactIndex("وقت البدء: التاريخ")
-        val conversationStartTime = exactIndex("وقت البدء: الوقت")
         val chatNumber = exactIndex("دردشة #", "Chat #", "Chat Number")
         val hasApprovedCellebriteChatStructure =
             exactIndex("#") != null && chatNumber != null && arabicTime != null
@@ -321,31 +319,14 @@ object SmsColumnDetector {
         if (arabicSender != null && arabicReceiver != null && arabicBody != null &&
             arabicDate != null && hasApprovedCellebriteStructure
         ) {
-            // Template 5: full Cellebrite chat export; conversation start values are metadata.
-            if (hasApprovedCellebriteChatStructure ||
-                (conversationStartDate != null && conversationStartTime != null &&
-                    arabicTime != null && messageFormat != null && folder != null)
-            ) {
-                return directDetection(
-                    arabicSender, arabicReceiver, arabicBody, arabicSentDate ?: arabicDate,
-                    time = arabicTime, direction = resolveDirectDirection(arabicSender, arabicReceiver),
-                    receivedDate = arabicReadDate, sentDate = arabicSentDate
-                )
-            }
-            // Template 4: message format and folder are separate columns.
-            if (messageFormat != null && folder != null) {
-                return directDetection(
-                    arabicSender, arabicReceiver, arabicBody, arabicSentDate ?: arabicDate,
-                    time = arabicTime,
-                    direction = resolveDirectDirection(arabicSender, arabicReceiver),
-                    receivedDate = arabicReadDate, sentDate = arabicSentDate
-                )
-            }
+            // Approved Cellebrite chat/message templates share the same message-column mapping.
+            // Their required structure is enforced above; extra conversation metadata is optional.
             return directDetection(
                 arabicSender, arabicReceiver, arabicBody, arabicSentDate ?: arabicDate,
                 time = arabicTime,
                 direction = resolveDirectDirection(arabicSender, arabicReceiver),
-                receivedDate = arabicReadDate, sentDate = arabicSentDate
+                receivedDate = arabicReadDate,
+                sentDate = arabicSentDate
             )
         }
 
