@@ -59,6 +59,35 @@ class SmsArchivePrecheckTests {
     }
 
     @Test
+    fun rejectsSingleSheetContactXlsxFromSourceStreamWithoutStaging() {
+        val bytes = workbookWithWorksheet(nonSmsWorksheet())
+        assertEquals(
+            SmsTemplatePeekResult.NO_MATCH,
+            SmsTemplatePeek.inspect("contacts.xlsx", ByteArrayInputStream(bytes))
+        )
+    }
+
+    @Test
+    fun xlsxHeaderBeyondFirstFifteenRowsFallsBackInsteadOfBeingRejected() {
+        val rows = buildString {
+            repeat(15) { row ->
+                append("""<row r="${row + 1}"><c r="A${row + 1}" t="inlineStr"><is><t>Report preamble</t></is></c></row>""")
+            }
+            append("""<row r="16"><c r="A16" t="inlineStr"><is><t>Sends</t></is></c><c r="B16" t="inlineStr"><is><t>Receives</t></is></c><c r="C16" t="inlineStr"><is><t>DateSend</t></is></c><c r="D16" t="inlineStr"><is><t>DateReceive</t></is></c><c r="E16" t="inlineStr"><is><t>Messages</t></is></c></row>""")
+            repeat(5) { index ->
+                val row = index + 17
+                append("""<row r="$row"><c r="A$row" t="inlineStr"><is><t>771234567</t></is></c><c r="B$row" t="inlineStr"><is><t>712345678</t></is></c><c r="C$row" t="inlineStr"><is><t>2022-04-03</t></is></c><c r="D$row" t="inlineStr"><is><t>2022-04-03</t></is></c><c r="E$row" t="inlineStr"><is><t>مرحبا</t></is></c></row>""")
+            }
+        }
+        assertEquals(
+            SmsTemplatePeekResult.INDETERMINATE,
+            SmsTemplatePeek.inspect("late-header.xlsx", ByteArrayInputStream(workbookWithWorksheet(
+                """<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>$rows</sheetData></worksheet>"""
+            )))
+        )
+    }
+
+    @Test
     fun nonSeekableXlsxPrecheckReturnsIndeterminateForSafeStagingFallback() {
         val bytes = workbookWithWorksheet(
             worksheet = sharedStringWorksheet(),
