@@ -812,13 +812,13 @@ class SmsArchiveImportWorker(
             } catch (error: IllegalArgumentException) {
                 // Signature, extension and package validation belongs to this source boundary.
                 // Mapping/Room IllegalArgumentException elsewhere must never skip a valid file.
-                throw IOException(error.message ?: "بنية ملف SMS غير صالحة.", error)
+                throw SmsArchivePermanentReadException(error.message ?: "بنية ملف SMS غير صالحة.", error)
             }
             openedReader.use { reader ->
                 val sheets = try {
                     reader.sheets()
                 } catch (error: IllegalArgumentException) {
-                    throw IOException(error.message ?: "تعذر قراءة بنية أوراق ملف SMS.", error)
+                    throw SmsArchivePermanentReadException(error.message ?: "تعذر قراءة بنية أوراق ملف SMS.", error)
                 }
                 val selectedSheets = sheets.filter { it.name in mappings.keys }
                 require(selectedSheets.isNotEmpty()) { "لم يتم اختيار أي ورقة لها تعيين أعمدة." }
@@ -874,7 +874,7 @@ class SmsArchiveImportWorker(
     
                     } catch (error: IllegalArgumentException) {
                         if (error === persistenceFailure) throw error
-                        throw IOException(error.message ?: "بنية صفوف ملف SMS غير صالحة.", error)
+                        throw SmsArchivePermanentReadException(error.message ?: "بنية صفوف ملف SMS غير صالحة.", error)
                     }
                     if (batch.isNotEmpty()) {
                         val batchResult = withPersistenceFailure {
