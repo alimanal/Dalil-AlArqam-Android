@@ -74,7 +74,7 @@ object SmsColumnDetector {
         "sent timestamp", "sent at", "datesend", "أرسل-التاريخ"
     )
     private val peerPhoneHeaders = listOf(
-        "phone", "رقم الهاتف", "الهاتف", "phone number", "phone no",
+        "phone", "number", "mobile", "رقم الهاتف", "الهاتف", "phone number", "phone no",
         "peer phone", "contact phone", "contact number", "رقم جهة الاتصال", "رقم الطرف الآخر"
     )
     private val directionHeaders = listOf(
