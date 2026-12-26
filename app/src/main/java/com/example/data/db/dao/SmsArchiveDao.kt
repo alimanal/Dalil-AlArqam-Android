@@ -7,6 +7,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.RawQuery
 import androidx.room.RoomDatabase
+import androidx.room.Transaction
 import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteQuery
 import androidx.sqlite.db.SimpleSQLiteQuery
@@ -121,6 +122,95 @@ interface SmsArchiveDao {
 
     @Query("SELECT * FROM sms_archives WHERE id = :archiveId LIMIT 1")
     suspend fun getArchive(archiveId: Long): SmsArchiveEntity?
+
+    @Query("SELECT * FROM sms_archives WHERE id IN (:archiveIds)")
+    suspend fun getArchivesByIds(archiveIds: List<Long>): List<SmsArchiveEntity>
+
+    @Query("SELECT COUNT(*) FROM sms_archives WHERE archiveYear = :year AND isPeriodContainer = 0")
+    suspend fun countNonContainerArchivesInYear(year: Int): Int
+
+    @Query("SELECT COUNT(*) FROM sms_archive_files WHERE archiveId = :archiveId")
+    suspend fun countFilesForArchive(archiveId: Long): Int
+
+    @Query("SELECT COUNT(*) FROM sms_messages WHERE archiveId = :archiveId")
+    suspend fun countMessagesForArchive(archiveId: Long): Int
+
+    @Query("""
+        SELECT DISTINCT a.archiveYear FROM sms_archives a
+        WHERE a.archiveYear IS NOT NULL AND a.isPeriodContainer = 0
+          AND NOT EXISTS (
+            SELECT 1 FROM sms_archives c
+            WHERE c.isPeriodContainer = 1
+              AND c.archiveYear = a.archiveYear
+              AND c.archiveMonth IS NULL
+          )
+    """)
+    suspend fun findYearsMissingYearContainer(): List<Int>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertArchiveIfAbsent(archive: SmsArchiveEntity): Long
+
+    /** Ensures legacy year-group markers exist without changing any restored archive identity. */
+    @Transaction
+    suspend fun ensureYearContainersForClassifiedArchives() {
+        val now = System.currentTimeMillis()
+        findYearsMissingYearContainer().forEach { year ->
+            insertArchiveIfAbsent(
+                SmsArchiveEntity(
+                    name = "أرشيف عام $year",
+                    createdAt = now,
+                    updatedAt = now,
+                    isPeriodContainer = true,
+                    archiveYear = year,
+                    archiveMonth = null
+                )
+            )
+        }
+    }
+
+    /**
+     * Reclassifies selected handset archives atomically. Month, owner, collection,
+     * source-folder and child-row identities are intentionally untouched.
+     */
+    @Transaction
+    suspend fun moveArchivesToYear(archiveIds: List<Long>, targetYear: Int): Int {
+        require(targetYear in 1900..2200) { "السنة خارج النطاق المقبول." }
+        val ids = archiveIds.distinct()
+        require(ids.isNotEmpty()) { "حدد أرشيفاً واحداً على الأقل." }
+        val selected = getArchivesByIds(ids).filterNot { it.isPeriodContainer }
+        require(selected.isNotEmpty()) { "لم يتم العثور على أرشيفات قابلة للنقل." }
+        val now = System.currentTimeMillis()
+        if (findPeriodContainer(targetYear, null) == null) {
+            insertArchiveIfAbsent(
+                SmsArchiveEntity(
+                    name = "أرشيف عام $targetYear",
+                    createdAt = now,
+                    updatedAt = now,
+                    isPeriodContainer = true,
+                    archiveYear = targetYear,
+                    archiveMonth = null
+                )
+            )
+        }
+        selected.forEach { archive ->
+            updateArchivePeriod(
+                archiveId = archive.id,
+                year = targetYear,
+                month = archive.archiveMonth,
+                note = archive.archiveNote,
+                isPeriodContainer = false,
+                updatedAt = now
+            )
+        }
+        selected.mapNotNull { it.archiveYear }.filter { it != targetYear }.distinct().forEach { oldYear ->
+            val oldContainer = findPeriodContainer(oldYear, null) ?: return@forEach
+            val hasArchives = countNonContainerArchivesInYear(oldYear) > 0
+            val hasFiles = countFilesForArchive(oldContainer.id) > 0
+            val hasMessages = countMessagesForArchive(oldContainer.id) > 0
+            if (!hasArchives && !hasFiles && !hasMessages) deleteArchive(oldContainer.id)
+        }
+        return selected.size
+    }
 
     @Query("SELECT * FROM sms_archives WHERE isPeriodContainer = 1 AND archiveYear = :year AND ((archiveMonth IS NULL AND :month IS NULL) OR archiveMonth = :month) ORDER BY id DESC LIMIT 1")
     suspend fun findPeriodContainer(year: Int, month: Int?): SmsArchiveEntity?
