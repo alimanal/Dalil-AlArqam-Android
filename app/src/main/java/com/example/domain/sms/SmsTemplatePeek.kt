@@ -27,6 +27,7 @@ import java.util.zip.ZipInputStream
 internal object SmsTemplatePeek {
     private const val HEADER_SCAN_ROWS = 200
     private const val VALID_DATA_ROWS_AFTER_HEADER = 5
+    private const val HEADER_DATA_LOOKAHEAD_ROWS = 30
     private const val MAX_DELIMITED_PEEK_BYTES = 128 * 1024
     private const val MAX_STREAM_XLSX_PEEK_ROWS = 15
     private const val MAX_SHARED_STRINGS = 1_000
@@ -158,7 +159,7 @@ internal object SmsTemplatePeek {
                 while (true) {
                     val line = reader.readLine() ?: break
                     physicalLine++
-                    if (detectedHeaderRow == null && physicalLine > HEADER_SCAN_ROWS) break
+                    if (physicalLine > HEADER_SCAN_ROWS + HEADER_DATA_LOOKAHEAD_ROWS) break
                     val cells = splitDelimitedLine(
                         if (physicalLine == 1L) line.removePrefix("\uFEFF") else line,
                         delimiter
@@ -373,12 +374,11 @@ internal object SmsTemplatePeek {
             try {
                 workbook.sheets.forEachIndexed { sheetIndex, sheet ->
                     val rows = ArrayList<SmsRawSpreadsheetRow>(HEADER_SCAN_ROWS + VALID_DATA_ROWS_AFTER_HEADER)
-                    val rowLimit = minOf(sheet.rows, HEADER_SCAN_ROWS + VALID_DATA_ROWS_AFTER_HEADER)
+                    val rowLimit = minOf(sheet.rows, HEADER_SCAN_ROWS + HEADER_DATA_LOOKAHEAD_ROWS)
                     val columnLimit = minOf(sheet.columns, MAX_COLUMNS)
                     var detectedHeaderRow: Long? = null
                     var potentialHeaderSeen = false
                     for (rowIndex in 0 until rowLimit) {
-                        if (detectedHeaderRow == null && rowIndex >= HEADER_SCAN_ROWS) break
                         val cells = (0 until columnLimit).map { column ->
                             sheet.getCell(column, rowIndex).contents.orEmpty()
                         }
