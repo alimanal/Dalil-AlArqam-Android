@@ -18,27 +18,34 @@ import java.util.zip.ZipOutputStream
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class SpreadsheetSourceDetectionTests {
-    @Test fun detectsExtensionlessCsvAndTsvByContent() {
-        val csv = tempFile("name,phone\nMohammed,712345678\n")
-        val tsv = tempFile("name\tphone\nMohammed\t712345678\n")
+    @Test fun rejectsCsvTsvVcfAndExtensionlessFilesEvenWhenTheirContentsLookImportable() {
+        val csv = tempFile("name,phone\\nMohammed,712345678\\n")
+        val tsv = tempFile("name\\tphone\\nMohammed\\t712345678\\n")
+        val vcf = tempFile("BEGIN:VCARD\\nVERSION:3.0\\nFN:Mohammed\\nTEL:712345678\\nEND:VCARD\\n")
+        val workbook = tempFile()
         try {
-            assertEquals(ImportSourceType.CSV, SpreadsheetImporter.detectSourceType("contacts", "application/octet-stream", csv))
-            assertEquals(ImportSourceType.CSV, SpreadsheetImporter.detectSourceType("export", "application/octet-stream", tsv))
-            assertTrue(SpreadsheetImporter.parseFile(csv, ImportSourceType.CSV).isNotEmpty())
-            assertTrue(SpreadsheetImporter.parseFile(tsv, ImportSourceType.CSV).isNotEmpty())
+            ZipOutputStream(workbook.outputStream()).use { out ->
+                out.putNextEntry(ZipEntry("xl/workbook.xml"))
+                out.write("<workbook/>".toByteArray())
+                out.closeEntry()
+            }
+            assertNull(SpreadsheetImporter.detectSourceType("contacts.csv", "text/csv", csv))
+            assertNull(SpreadsheetImporter.detectSourceType("export.tsv", "text/tab-separated-values", tsv))
+            assertNull(SpreadsheetImporter.detectSourceType("contacts.vcf", "text/vcard", vcf))
+            assertNull(SpreadsheetImporter.detectSourceType("workbook", "application/octet-stream", workbook))
+            assertNull(SpreadsheetImporter.detectSourceType("renamed.zip", "application/zip", workbook))
+            listOf(ImportSourceType.CSV, ImportSourceType.VCF).forEach { unsupported ->
+                try {
+                    SpreadsheetImporter.parseFile(csv, unsupported)
+                    throw AssertionError("$unsupported must not be parsed by the contacts importer")
+                } catch (_: IllegalArgumentException) { }
+                try {
+                    SpreadsheetImporter.parsePreviewFile(csv, unsupported)
+                    throw AssertionError("$unsupported must not be previewed by the contacts importer")
+                } catch (_: IllegalArgumentException) { }
+            }
         } finally {
-            csv.delete()
-            tsv.delete()
-        }
-    }
-
-    @Test fun detectsExtensionlessVCardByBeginVcard() {
-        val vcf = tempFile("BEGIN:VCARD\nVERSION:3.0\nFN:Mohammed\nTEL:712345678\nEND:VCARD\n")
-        try {
-            assertEquals(ImportSourceType.VCF, SpreadsheetImporter.detectSourceType("contacts", "application/octet-stream", vcf))
-            assertTrue(SpreadsheetImporter.parseFile(vcf, ImportSourceType.VCF).isNotEmpty())
-        } finally {
-            vcf.delete()
+            csv.delete(); tsv.delete(); vcf.delete(); workbook.delete()
         }
     }
 
@@ -56,8 +63,8 @@ class SpreadsheetSourceDetectionTests {
                 out.write("not an excel workbook".toByteArray())
                 out.closeEntry()
             }
-            assertEquals(ImportSourceType.XLSX, SpreadsheetImporter.detectSourceType("book", "application/octet-stream", xlsx))
-            assertNull(SpreadsheetImporter.detectSourceType("archive", "application/zip", zip))
+            assertEquals(ImportSourceType.XLSX, SpreadsheetImporter.detectSourceType("book.xlsx", "application/octet-stream", xlsx))
+            assertNull(SpreadsheetImporter.detectSourceType("archive.zip", "application/zip", zip))
             assertNull(SpreadsheetImporter.detectSourceType("archive.zip", "application/zip", xlsx))
         } finally {
             xlsx.delete()
@@ -151,7 +158,7 @@ class SpreadsheetSourceDetectionTests {
             }
             assertEquals(
                 ImportSourceType.XLSX,
-                SpreadsheetImporter.detectSourceType("workbook-without-extension", "application/octet-stream", file)
+                SpreadsheetImporter.detectSourceType("workbook.xlsx", "application/octet-stream", file)
             )
             val sheets = SpreadsheetImporter.parseFile(file, ImportSourceType.XLSX)
             assertEquals(3, sheets.size)
@@ -163,20 +170,13 @@ class SpreadsheetSourceDetectionTests {
         }
     }
 
-    @Test fun csvFolderPreviewStreamsRowsAndKeepsBoundedDistributedSample() {
-        val file = tempFile()
+    @Test fun csvPreviewIsRejectedEvenWhenTheFileContainsContactRows() {
+        val file = tempFile("Name,Phone Number\\nPerson,712345678\\n")
         try {
-            file.bufferedWriter().use { writer ->
-                writer.append("Name,Phone Number\n")
-                repeat(1_000) { index ->
-                    writer.append("Person ").append(index.toString()).append(",")
-                        .append("712").append(index.toString().padStart(6, '0')).append("\n")
-                }
-            }
-            val preview = SpreadsheetImporter.parsePreviewFile(file, ImportSourceType.CSV).single()
-            assertEquals(1_000L, preview.sourceRowCount)
-            assertTrue(preview.rows.size <= 100)
-            assertTrue(preview.rows.size >= 90)
+            try {
+                SpreadsheetImporter.parsePreviewFile(file, ImportSourceType.CSV)
+                throw AssertionError("CSV preview must be disabled")
+            } catch (_: IllegalArgumentException) { }
         } finally {
             file.delete()
         }
