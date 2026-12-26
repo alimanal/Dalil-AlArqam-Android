@@ -9,6 +9,35 @@ import org.junit.Test
 class SmsImportFilterTests {
 
     @Test
+    fun excludesLogGmailAndReportFilenameTokensBeforeReadingContent() {
+        val excludedNames = listOf(
+            "sms_LOGS_2026.xlsx",
+            "MyLogsBackup.xlsx",
+            "phoneGmailExport.csv",
+            "SMSLogsExport.xlsm",
+            "monthlyReport.xlsx",
+            "Report2026.xlsx"
+        )
+
+        excludedNames.forEach { fileName ->
+            assertTrue("$fileName should be excluded before content inspection", SmsImportFilter.isExcludedFileName(fileName))
+        }
+    }
+
+    @Test
+    fun filenameMarkerMatchingDoesNotRejectWordsThatOnlyContainTheSameLetters() {
+        val validNames = listOf(
+            "catalogs.xlsx",
+            "reportage.xlsx",
+            "my-catalogs-backup.csv"
+        )
+
+        validNames.forEach { fileName ->
+            assertFalse("$fileName must not be rejected by a partial-word match", SmsImportFilter.isExcludedFileName(fileName))
+        }
+    }
+
+    @Test
     fun knownYemeniCarrierSenderIsExcluded() {
         val result = SmsImportFilter.classify(
             SmsImportFilter.Message(
