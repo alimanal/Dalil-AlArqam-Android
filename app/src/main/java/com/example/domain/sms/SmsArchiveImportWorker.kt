@@ -566,13 +566,17 @@ class SmsArchiveImportWorker(
                 throw SmsArchivePermanentReadException(error.message ?: "بنية ملف SMS غير صالحة.", error)
             }
             reader.use { openedReader ->
-                val sheets = try {
-                    openedReader.sheets()
+                val sheet = try {
+                    openedReader.sheets().singleOrNull()
+                        ?: throw IllegalArgumentException("يجب أن يحتوي ملف SMS على ورقة عمل واحدة فقط.")
                 } catch (error: IllegalArgumentException) {
-                    throw SmsArchivePermanentReadException(error.message ?: "تعذر قراءة بنية أوراق ملف SMS.", error)
+                    throw SmsArchivePermanentReadException(error.message ?: "تعذر قراءة ورقة ملف SMS الوحيدة.", error)
                 }
-                val selectedSheets = sheets.filter { it.name in mappings.keys }
-                require(selectedSheets.isNotEmpty()) { "لم يتم اختيار أي ورقة لها تعيين أعمدة." }
+                require(mappings.size == 1) { "يجب أن يحتوي تعيين ملف SMS على نموذج واحد فقط." }
+                val sheetMapping = mappings.values.single()
+                require(sheetMapping.sheetName == sheet.name) {
+                    "اسم ورقة ملف SMS لا يطابق الورقة التي تم فحصها."
+                }
                 val importedAt = System.currentTimeMillis()
                 val filterSettings = SmsImportFilter.Settings(
                     allowedSenders = task.allowedSenders.toSet(),
@@ -582,8 +586,7 @@ class SmsArchiveImportWorker(
                     excludeMissedCallNotifications = task.excludeMissedCallNotifications
                 )
 
-                for (sheet in selectedSheets) {
-                    val sheetMapping = mappings.getValue(sheet.name)
+                run {
                     val mapping = sheetMapping.toDomain()
                     try {
                         openedReader.forEachRow(sheet) { row ->
