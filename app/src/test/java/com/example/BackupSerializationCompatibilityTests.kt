@@ -82,6 +82,9 @@ class BackupSerializationCompatibilityTests {
               "ownerPhone": "777123456",
               "createdAt": 1700000000000,
               "updatedAt": 1700000001000,
+              "archiveYear": 2020,
+              "archiveMonth": 4,
+              "archiveNote": "تصنيف قديم بلا حاوية سنة",
               "fieldFromNewerBackup": "must be ignored"
             }
         """.trimIndent()
@@ -92,6 +95,10 @@ class BackupSerializationCompatibilityTests {
         assertEquals("مالك الهاتف", decoded.ownerName)
         assertEquals("777123456", decoded.ownerPhone)
         assertNull(decoded.collectionName)
+        assertEquals(false, decoded.isPeriodContainer)
+        assertEquals(2020, decoded.archiveYear)
+        assertEquals(4, decoded.archiveMonth)
+        assertEquals("تصنيف قديم بلا حاوية سنة", decoded.archiveNote)
     }
 
     @Test
@@ -104,12 +111,29 @@ class BackupSerializationCompatibilityTests {
             ownerPhone = "711234567",
             createdAt = 1700000000000L,
             updatedAt = 1700000002000L,
-            collectionName = "تفريغات عام 2026"
+            collectionName = "تفريغات عام 2026",
+            collectionId = "collection-2026",
+            ownerPhoneAliases = "|+967711111111|",
+            isPeriodContainer = true,
+            archiveYear = 2026,
+            archiveMonth = 4,
+            archiveNote = "نسخة تصنيف زمني"
         )
 
         val encoded = backupJson.encodeToString(current)
         val decoded = backupJson.decodeFromString<BackupSmsArchiveDto>(encoded)
 
+        listOf(
+            "\"collectionName\"",
+            "\"collectionId\"",
+            "\"ownerPhoneAliases\"",
+            "\"isPeriodContainer\"",
+            "\"archiveYear\"",
+            "\"archiveMonth\"",
+            "\"archiveNote\""
+        ).forEach { field -> assertTrue("Missing required backup field $field", encoded.contains(field)) }
+        assertTrue(encoded.contains("\"archiveYear\":2026"))
+        assertTrue(encoded.contains("\"archiveMonth\":4"))
         assertEquals(current, decoded)
     }
 

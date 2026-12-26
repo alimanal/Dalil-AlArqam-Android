@@ -3,6 +3,9 @@ package com.example
 import com.example.domain.sms.SmsArchiveImportTask
 import com.example.domain.sms.SmsArchiveImportTaskJournal
 import com.example.domain.sms.SmsArchiveImportTaskResult
+import com.example.domain.sms.SmsArchiveProgressSnapshot
+import com.example.domain.sms.SmsArchiveParallelBatchPipeline
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -11,6 +14,12 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.ConcurrentLinkedQueue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.withContext
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -124,6 +133,66 @@ class SmsArchiveImportQueueJournalTests {
             assertTrue("Only the final checkpoint should replace the manifest.", !initialManifestBytes.contentEquals(manifestFile.readBytes()))
             assertEquals(100, logFile.readLines().size)
         } finally {
+            tasks.forEach { journal.delete(it.taskId) }
+            journal.deleteBatch(batchId)
+        }
+    }
+
+    @Test
+    fun queuedFilesDoNotConsumeRetryAttemptsBeforeAProducerStartsThem() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val batchId = UUID.randomUUID().toString()
+        val tasks = (1..5).map { index ->
+            SmsArchiveImportTask(
+                taskId = UUID.randomUUID().toString(),
+                archiveId = 401L,
+                fileName = "queued-$index.xlsx",
+                stagedFilePath = context.filesDir.resolve("queued-stage-$index.xlsx").absolutePath,
+                contentHash = "queued-hash-$index",
+                mappingsJson = "[]",
+                batchId = batchId,
+                batchIndex = index,
+                batchCount = 5
+            )
+        }
+        val journal = SmsArchiveImportTaskJournal(context)
+        val firstWaveStarted = CountDownLatch(4)
+        val releaseFirstWave = CountDownLatch(1)
+        val startedIds = ConcurrentLinkedQueue<String>()
+        try {
+            journal.saveBatch(tasks)
+            val pipeline = async(Dispatchers.IO) {
+                SmsArchiveParallelBatchPipeline.run(
+                    items = tasks,
+                    producer = { task, emit ->
+                        journal.incrementAttemptCount(task.taskId)
+                            ?: error("Missing task journal: ${task.taskId}")
+                        startedIds += task.taskId
+                        firstWaveStarted.countDown()
+                        check(releaseFirstWave.await(10, TimeUnit.SECONDS))
+                        emit(task.taskId)
+                    },
+                    consume = {}
+                )
+            }
+
+            val fourStarted = withContext(Dispatchers.IO) {
+                firstWaveStarted.await(10, TimeUnit.SECONDS)
+            }
+            assertTrue("Exactly four producer slots should start before the fifth file is dequeued.", fourStarted)
+            assertEquals(4, startedIds.size)
+            val queuedTask = tasks.single { it.taskId !in startedIds }
+            assertEquals(
+                "A file still waiting in the producer queue must not consume an attempt.",
+                0,
+                journal.get(queuedTask.taskId)?.attemptCount
+            )
+
+            releaseFirstWave.countDown()
+            pipeline.await()
+            assertEquals(tasks.size, tasks.count { journal.get(it.taskId)?.attemptCount == 1 })
+        } finally {
+            releaseFirstWave.countDown()
             tasks.forEach { journal.delete(it.taskId) }
             journal.deleteBatch(batchId)
         }
@@ -276,4 +345,130 @@ class SmsArchiveImportQueueJournalTests {
             journal.deleteBatch(batchId)
         }
     }
+    @Test
+    fun corruptedProgressCheckpointIsNotSilentlyResetToZero() {
+        val context = RuntimeEnvironment.getApplication()
+        val batchId = UUID.randomUUID().toString()
+        val task = SmsArchiveImportTask(
+            taskId = UUID.randomUUID().toString(),
+            archiveId = 301L,
+            fileName = "corrupt-progress.xlsx",
+            stagedFilePath = context.filesDir.resolve("corrupt-progress-stage.xlsx").absolutePath,
+            contentHash = "corrupt-progress-hash",
+            mappingsJson = "[]",
+            batchId = batchId,
+            batchIndex = 1,
+            batchCount = 1
+        )
+        val journal = SmsArchiveImportTaskJournal(context)
+        val checkpoint = context.filesDir.resolve("sms-archive-import-journal/$batchId.progress.json")
+        try {
+            journal.saveBatch(listOf(task))
+            journal.updateProgressHighWater(
+                batchId,
+                SmsArchiveProgressSnapshot(totalRows = 500, importedRows = 420)
+            )
+            checkpoint.writeText(
+                """{"batchId":"different-batch","totalRows":1,"importedRows":1}""",
+                Charsets.UTF_8
+            )
+
+            var rejected = false
+            try {
+                SmsArchiveImportTaskJournal(context).getProgressHighWater(batchId)
+            } catch (error: IllegalArgumentException) {
+                rejected = error.message.orEmpty().contains("لا يطابق معرّف الدفعة")
+            }
+            assertTrue(
+                "A mismatched checkpoint must fail explicitly instead of resetting visible progress to zero.",
+                rejected
+            )
+        } finally {
+            task.let { journal.delete(it.taskId) }
+            journal.deleteBatch(batchId)
+        }
+    }
+
+    @Test
+    fun progressHighWaterSurvivesRetryWithoutDoubleCountingRecoveredTaskResults() {
+        val context = RuntimeEnvironment.getApplication()
+        val batchId = UUID.randomUUID().toString()
+        val tasks = (1..2).map { index ->
+            SmsArchiveImportTask(
+                taskId = UUID.randomUUID().toString(),
+                archiveId = 300L,
+                fileName = "progress-$index.xlsx",
+                stagedFilePath = context.filesDir.resolve("progress-stage-$index.xlsx").absolutePath,
+                contentHash = "progress-hash-$index",
+                mappingsJson = "[]",
+                batchId = batchId,
+                batchIndex = index,
+                batchCount = 2
+            )
+        }
+        val journal = SmsArchiveImportTaskJournal(context)
+        try {
+            journal.saveBatch(tasks)
+            journal.recordTaskCompletion(
+                batchId,
+                tasks.first().taskId,
+                SmsArchiveImportTaskResult(
+                    importedFiles = 1,
+                    importedRows = 10,
+                    totalRows = 25,
+                    excludedRows = 5,
+                    lastFileName = tasks.first().fileName
+                )
+            )
+
+            val visible = SmsArchiveProgressSnapshot(
+                totalRows = 350,
+                importedRows = 280,
+                duplicateRows = 20,
+                excludedRows = 30,
+                invalidRows = 10,
+                reviewRows = 10
+            )
+            assertEquals(visible, journal.updateProgressHighWater(batchId, visible))
+            assertEquals(
+                "A stale snapshot from a restarted/rolled-back parser must not lower visible progress.",
+                visible,
+                journal.updateProgressHighWater(
+                    batchId,
+                    SmsArchiveProgressSnapshot(totalRows = 120, importedRows = 80)
+                )
+            )
+
+            // Simulate process death: result records rebuild the manifest, while the
+            // independent sidecar restores the last user-visible progress snapshot.
+            val restoredJournal = SmsArchiveImportTaskJournal(context)
+            val recovered = restoredJournal.getBatchManifest(batchId)!!
+            assertEquals(1, recovered.importedFiles)
+            assertEquals(10L, recovered.importedRows)
+            assertEquals(25L, recovered.totalRows)
+            assertEquals(5L, recovered.excludedRows)
+            assertEquals(visible, restoredJournal.getProgressHighWater(batchId))
+
+            restoredJournal.recordTaskCompletion(
+                batchId,
+                tasks.last().taskId,
+                SmsArchiveImportTaskResult(
+                    importedFiles = 1,
+                    importedRows = 20,
+                    totalRows = 40,
+                    lastFileName = tasks.last().fileName
+                )
+            )
+            val completedJournal = SmsArchiveImportTaskJournal(context)
+            val completed = completedJournal.getBatchManifest(batchId)!!
+            assertEquals(2, completed.importedFiles)
+            assertEquals(30L, completed.importedRows)
+            assertEquals(65L, completed.totalRows)
+            assertEquals(visible, completedJournal.getProgressHighWater(batchId))
+        } finally {
+            tasks.forEach { journal.delete(it.taskId) }
+            journal.deleteBatch(batchId)
+        }
+    }
+
 }

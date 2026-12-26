@@ -2,10 +2,32 @@ package com.example.domain.sms
 
 import android.util.Xml
 import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserException
+import java.io.Closeable
 import java.io.File
+import java.io.IOException
+import java.io.RandomAccessFile
 import java.math.BigDecimal
+import java.nio.charset.StandardCharsets
+import java.util.LinkedHashMap
+import java.util.UUID
 import java.util.TreeMap
 import java.util.zip.ZipFile
+
+/**
+ * Spreadsheet XML is untrusted. AOSP Xml.newPullParser() enables document declarations,
+ * while some test parsers do not implement this feature and default to disabled. Explicitly
+ * disable DTD processing where supported; tolerate only an unsupported feature that reports
+ * itself as disabled.
+ */
+internal fun XmlPullParser.configureSmsSpreadsheetParser() {
+    setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+    try {
+        setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
+    } catch (error: XmlPullParserException) {
+        if (getFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL)) throw error
+    }
+}
 
 data class SmsWorkbookSheet(
     val name: String,
@@ -15,20 +37,34 @@ data class SmsWorkbookSheet(
 /** Reads XLSX worksheets one row at a time with shared strings held in memory. */
 class SmsXlsxStreamingReader(
     private val file: File,
-    @Suppress("UNUSED_PARAMETER") cacheDirectory: File,
+    private val cacheDirectory: File,
     private val previewMode: Boolean = false
 ) : SmsStreamingSpreadsheetReader {
 
     private val zip = ZipFile(file)
     private var inMemorySharedStrings: List<String>? = null
+    private var spilledSharedStrings: SmsSharedStringsDiskStore? = null
     private val previewSharedStringIndexes = LinkedHashSet<Long>()
     private val previewSharedStrings = HashMap<Long, String>()
-    private var previewSharedStringsLoaded = false
 
     init {
         require(file.isFile) { "ملف Excel غير موجود." }
         if (!previewMode) {
-            inMemorySharedStrings = loadSharedStringsInMemory()
+            try {
+                loadSharedStrings()
+            } catch (error: Exception) {
+                try {
+                    spilledSharedStrings?.close()
+                } catch (_: Exception) {
+                    // Preserve the original workbook parse failure.
+                }
+                try {
+                    zip.close()
+                } catch (_: Exception) {
+                    // Preserve the original workbook parse failure.
+                }
+                throw error
+            }
         }
     }
 
@@ -38,7 +74,7 @@ class SmsXlsxStreamingReader(
         val entry = zip.getEntry("xl/workbook.xml") ?: return result
         zip.getInputStream(entry).use { input ->
             val parser = Xml.newPullParser()
-            parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+            parser.configureSmsSpreadsheetParser()
             parser.setInput(input, "UTF-8")
             var event = parser.eventType
             var fallbackIndex = 1
@@ -65,95 +101,89 @@ class SmsXlsxStreamingReader(
 
     override suspend fun readSampleRows(sheet: SmsWorkbookSheet, maxRows: Int): List<SmsRawSpreadsheetRow> {
         val requestedSampleLimit = maxRows.coerceAtLeast(1)
-        val dataSampleLimit = if (previewMode) {
+        var dataSampleLimit = if (previewMode) {
             minOf(requestedSampleLimit, PREVIEW_DATA_SAMPLE_ROWS)
         } else requestedSampleLimit
         if (previewMode) {
+            // Preview shared strings are scoped to one worksheet sample. Retaining previous
+            // sheets here would make the 24 MiB per-sample budget accumulate across the book.
             previewSharedStringIndexes.clear()
-            loadPreviewSharedStrings()
-            val rawSample = ArrayList<SmsRawSpreadsheetRow>(PREVIEW_HEADER_SCAN_ROWS + dataSampleLimit)
-            var detectedHeaderRow: Long? = null
-            var rowsAfterHeader = 0
+            previewSharedStrings.clear()
+            val maximumRequestedPreviewRows = minOf(requestedSampleLimit, MAX_PREVIEW_DATA_SAMPLE_ROWS)
+            val rawSample = ArrayList<SmsRawSpreadsheetRow>(PREVIEW_HEADER_SCAN_ROWS + maximumRequestedPreviewRows)
+            // Reserve room for the approved laboratory template, but keep ordinary schemas
+            // at five data rows. The strict header signature below is the only expansion gate.
+            val maximumPreviewRow = PREVIEW_HEADER_SCAN_ROWS + maximumRequestedPreviewRows
             forEachRow(sheet) { row ->
-                if (detectedHeaderRow == null && row.rowNumber > PREVIEW_HEADER_SCAN_ROWS) {
-                    return@forEachRow false
-                }
+                if (row.rowNumber > maximumPreviewRow) return@forEachRow false
                 rawSample += row
-                if (detectedHeaderRow == null && SmsColumnDetector.isSmsHeaderRow(row.cells)) {
-                    detectedHeaderRow = row.rowNumber
+                val detection = SmsColumnDetector.detect(rawSample)
+                if (requestedSampleLimit > PREVIEW_DATA_SAMPLE_ROWS &&
+                    dataSampleLimit == PREVIEW_DATA_SAMPLE_ROWS &&
+                    detection.mapping == null &&
+                    SmsColumnDetector.requiresLaboratoryDirectionLookahead(rawSample)
+                ) {
+                    dataSampleLimit = minOf(requestedSampleLimit, MAX_PREVIEW_DATA_SAMPLE_ROWS)
                 }
-                val headerRow = detectedHeaderRow
-                if (headerRow != null) {
-                    if (row.rowNumber > headerRow) rowsAfterHeader++
-                    rowsAfterHeader < dataSampleLimit
-                } else {
-                    row.rowNumber < PREVIEW_HEADER_SCAN_ROWS
+                val headerRow = detection.headerRowNumber
+                if (detection.mapping != null && headerRow != null) {
+                    val dataRowsAfterHeader = rawSample.count { it.rowNumber > headerRow }
+                    if (dataRowsAfterHeader >= dataSampleLimit) return@forEachRow false
                 }
+                true
             }
             val resolved = resolvePreviewSharedStrings(rawSample)
-            val resolvedHeaderIndex = resolved.indexOfFirst { SmsColumnDetector.isSmsHeaderRow(it.cells) }
+            validateResolvedPreviewTextBudget(resolved)
+            val detection = SmsColumnDetector.detect(resolved)
+            val headerRow = detection.headerRowNumber
+            val resolvedHeaderIndex = if (headerRow == null) -1 else
+                resolved.indexOfFirst { it.rowNumber == headerRow }
             return if (resolvedHeaderIndex < 0) {
                 resolved
             } else {
-                // Keep only the detected header and its bounded data sample. The
-                // original worksheet row numbers remain intact for diagnostics.
+                // Keep the first complete approved header and its bounded data sample.
+                // Physical row numbers are retained for the worker's header skip logic.
                 resolved.drop(resolvedHeaderIndex)
                     .take((1 + dataSampleLimit).coerceAtMost(resolved.size - resolvedHeaderIndex))
             }
         }
         val sample = ArrayList<SmsRawSpreadsheetRow>(MAX_HEADER_PREAMBLE_ROWS + dataSampleLimit)
         var detectedHeaderRow: Long? = null
+        var potentialHeaderSeen = false
         var rowsAfterHeader = 0
         forEachRow(sheet) { row ->
             sample += row
-            if (detectedHeaderRow == null && SmsColumnDetector.isSmsHeaderRow(row.cells)) {
-                detectedHeaderRow = row.rowNumber
+            if (SmsColumnDetector.isSmsHeaderRow(row.cells)) potentialHeaderSeen = true
+            // A semantic-looking row is only a candidate. Continue scanning until one of the
+            // seven approved templates produces a complete deterministic mapping; otherwise an
+            // early near-match could hide the real header later in the 200-row preamble window.
+            if (detectedHeaderRow == null && potentialHeaderSeen) {
+                detectedHeaderRow = SmsColumnDetector.detect(sample).headerRowNumber
             }
             val headerRow = detectedHeaderRow
             if (headerRow != null) {
                 if (row.rowNumber > headerRow) rowsAfterHeader++
                 rowsAfterHeader < dataSampleLimit
             } else {
-                sample.size < MAX_HEADER_PREAMBLE_ROWS
+                // Header candidates are limited to physical rows 1..200. Permit a bounded
+                // data look-ahead so a row-200 header can be validated against row 201+.
+                row.rowNumber <= MAX_HEADER_PREAMBLE_ROWS + MAX_HEADER_DATA_LOOKAHEAD_ROWS
             }
         }
         return sample
     }
 
-    /** Preview loads at most the first 1,000 shared strings so header detection can stop early. */
-    private fun loadPreviewSharedStrings() {
-        if (previewSharedStringsLoaded) return
-        previewSharedStringsLoaded = true
-        val entry = zip.getEntry("xl/sharedStrings.xml") ?: return
-        val parser = Xml.newPullParser()
-        parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-        zip.getInputStream(entry).use { input ->
-            parser.setInput(input, "UTF-8")
-            var event = parser.eventType
-            var stringIndex = 0L
-            var insideString = false
-            var insideText = false
-            val value = StringBuilder()
-            while (event != XmlPullParser.END_DOCUMENT && stringIndex < MAX_PREVIEW_SHARED_STRINGS) {
-                when (event) {
-                    XmlPullParser.START_TAG -> when (parser.name) {
-                        "si" -> {
-                            insideString = true
-                            value.setLength(0)
-                        }
-                        "t" -> if (insideString) insideText = true
-                    }
-                    XmlPullParser.TEXT -> if (insideString && insideText) value.append(parser.text.orEmpty())
-                    XmlPullParser.END_TAG -> when (parser.name) {
-                        "t" -> insideText = false
-                        "si" -> if (insideString) {
-                            previewSharedStrings[stringIndex] = value.toString()
-                            stringIndex++
-                            insideString = false
-                        }
-                    }
+    private fun validateResolvedPreviewTextBudget(rows: List<SmsRawSpreadsheetRow>) {
+        rows.forEach { row ->
+            var rowTextChars = 0L
+            row.cells.forEach { cell ->
+                if (cell.length > MAX_CELL_TEXT_CHARS) {
+                    throw IOException("تجاوزت خلية معاينة XLSX الحد الآمن بعد فك السلسلة المشتركة.")
                 }
-                event = parser.next()
+                if (cell.length.toLong() > MAX_PREVIEW_ROW_TEXT_CHARS - rowTextChars) {
+                    throw IOException("تجاوز إجمالي نص صف XLSX حد المعاينة بعد فك السلاسل المشتركة.")
+                }
+                rowTextChars += cell.length.toLong()
             }
         }
     }
@@ -179,15 +209,19 @@ class SmsXlsxStreamingReader(
             }
         }
         val parser = Xml.newPullParser()
-        parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+        parser.configureSmsSpreadsheetParser()
         zip.getInputStream(entry).use { input ->
             parser.setInput(input, "UTF-8")
             var event = parser.eventType
             var stringIndex = 0L
+            var unresolvedRequestedCount = requested.size
+            var estimatedMemoryBytes = 0L
             var insideString = false
             var insideText = false
             val value = StringBuilder()
-            while (event != XmlPullParser.END_DOCUMENT && stringIndex < MAX_PREVIEW_SHARED_STRINGS && requested.any { it !in previewSharedStrings }) {
+            // O(1) stop check per XML event. Re-scanning every requested index here
+            // made sparse high-index previews quadratic in the number of shared strings.
+            while (event != XmlPullParser.END_DOCUMENT && unresolvedRequestedCount > 0) {
                 when (event) {
                     XmlPullParser.START_TAG -> when (parser.name) {
                         "si" -> {
@@ -197,12 +231,24 @@ class SmsXlsxStreamingReader(
                         "t" -> if (insideString) insideText = true
                     }
                     XmlPullParser.TEXT -> if (insideString && insideText) {
-                        value.append(parser.text.orEmpty())
+                        val text = parser.text.orEmpty()
+                        if (value.length < MAX_PREVIEW_SHARED_STRING_CHARS) {
+                            value.append(text, 0, minOf(text.length, MAX_PREVIEW_SHARED_STRING_CHARS - value.length))
+                        }
                     }
                     XmlPullParser.END_TAG -> when (parser.name) {
                         "t" -> insideText = false
                         "si" -> if (insideString) {
-                            if (stringIndex in requested) previewSharedStrings[stringIndex] = value.toString()
+                            if (stringIndex in requested) {
+                                val sharedString = value.toString()
+                                estimatedMemoryBytes += sharedString.length.toLong() * 2L + 40L
+                                if (estimatedMemoryBytes > MAX_PREVIEW_SHARED_STRINGS_BYTES) {
+                                    throw IOException("تجاوزت سلاسل معاينة XLSX حد الذاكرة المؤقتة.")
+                                }
+                                if (previewSharedStrings.put(stringIndex, sharedString) == null) {
+                                    unresolvedRequestedCount--
+                                }
+                            }
                             stringIndex++
                             insideString = false
                         }
@@ -233,7 +279,7 @@ class SmsXlsxStreamingReader(
         var delivered = 0L
         zip.getInputStream(entry).use { input ->
             val parser = Xml.newPullParser()
-            parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+            parser.configureSmsSpreadsheetParser()
             parser.setInput(input, "UTF-8")
 
             var event = parser.eventType
@@ -245,6 +291,7 @@ class SmsXlsxStreamingReader(
             var cellIndex = -1
             var nextRowNumber = 0L
             var currentRowNumber = 0L
+            var rowTextChars = 0L
             val row = TreeMap<Int, String>()
             val cellText = StringBuilder()
 
@@ -254,6 +301,7 @@ class SmsXlsxStreamingReader(
                         "row" -> {
                             insideRow = true
                             row.clear()
+                            rowTextChars = 0L
                             currentRowNumber = parser.getAttributeValue(null, "r")?.toLongOrNull()
                                 ?: (nextRowNumber + 1L)
                             nextRowNumber = currentRowNumber
@@ -263,20 +311,33 @@ class SmsXlsxStreamingReader(
                             cellType = parser.getAttributeValue(null, "t").orEmpty()
                             val cellReference = parser.getAttributeValue(null, "r").orEmpty()
                             cellIndex = columnReferenceToIndex(cellReference)
+                                .takeIf { it in 0 until MAX_COLUMNS } ?: -1
                             cellText.setLength(0)
                         }
                         "v" -> if (insideCell) insideValue = true
                         "t" -> if (insideCell && cellType == "inlineStr") insideInlineText = true
                     }
                     XmlPullParser.TEXT -> if (insideValue || insideInlineText) {
-                        cellText.append(parser.text.orEmpty())
+                        val text = parser.text.orEmpty()
+                        if (cellText.length.toLong() + text.length > MAX_CELL_TEXT_CHARS) {
+                            throw IOException("تجاوزت خلية XLSX الحد الآمن لحجم النص.")
+                        }
+                        cellText.append(text)
                     }
                     XmlPullParser.END_TAG -> when (parser.name) {
                         "v" -> insideValue = false
                         "t" -> insideInlineText = false
                         "c" -> if (insideCell) {
                             if (cellIndex >= 0) {
-                                row[cellIndex] = resolveCellValue(cellType, cellText.toString())
+                                val cellValue = resolveCellValue(cellType, cellText.toString())
+                                if (cellValue.length > MAX_CELL_TEXT_CHARS) {
+                                    throw IOException("تجاوزت خلية XLSX الحد الآمن بعد فك السلسلة المشتركة.")
+                                }
+                                if (cellValue.length.toLong() > MAX_ROW_TEXT_CHARS - rowTextChars) {
+                                    throw IOException("تجاوز إجمالي نص صف XLSX الحد الآمن.")
+                                }
+                                rowTextChars += cellValue.length.toLong()
+                                row[cellIndex] = cellValue
                             }
                             insideCell = false
                         }
@@ -300,45 +361,85 @@ class SmsXlsxStreamingReader(
         return delivered
     }
 
-    private fun loadSharedStringsInMemory(): List<String> {
-        val entry = zip.getEntry("xl/sharedStrings.xml") ?: return emptyList()
+    /**
+     * Keep shared strings in heap only while their estimated object footprint stays under
+     * 24 MiB. Larger tables spill to a temporary indexed binary store (not a per-file SQLite
+     * database); random lookup remains O(1), and close() removes both temporary files.
+     */
+    private fun loadSharedStrings() {
+        val entry = zip.getEntry("xl/sharedStrings.xml")
+        if (entry == null) {
+            inMemorySharedStrings = emptyList()
+            return
+        }
         val estimatedCapacity = if (entry.size > 0L) {
             (entry.size / 64L).coerceAtMost(SHARED_STRINGS_MEMORY_LIMIT_BYTES / 64L)
                 .coerceAtLeast(16L).toInt()
-        } else {
-            16
-        }
+        } else 16
         val values = ArrayList<String>(estimatedCapacity)
+        var estimatedMemoryBytes = 0L
+        var diskStore: SmsSharedStringsDiskStore? = null
         val parser = Xml.newPullParser()
-        parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-        zip.getInputStream(entry).use { input ->
-            parser.setInput(input, "UTF-8")
-            var event = parser.eventType
-            var inString = false
-            var inText = false
-            val value = StringBuilder()
-            while (event != XmlPullParser.END_DOCUMENT) {
-                when (event) {
-                    XmlPullParser.START_TAG -> when (parser.name) {
-                        "si" -> {
-                            inString = true
-                            value.setLength(0)
+        parser.configureSmsSpreadsheetParser()
+        try {
+            zip.getInputStream(entry).use { input ->
+                parser.setInput(input, "UTF-8")
+                var event = parser.eventType
+                var inString = false
+                var inText = false
+                val value = StringBuilder()
+                while (event != XmlPullParser.END_DOCUMENT) {
+                    when (event) {
+                        XmlPullParser.START_TAG -> when (parser.name) {
+                            "si" -> {
+                                inString = true
+                                value.setLength(0)
+                            }
+                            "t" -> if (inString) inText = true
                         }
-                        "t" -> if (inString) inText = true
-                    }
-                    XmlPullParser.TEXT -> if (inString && inText) value.append(parser.text.orEmpty())
-                    XmlPullParser.END_TAG -> when (parser.name) {
-                        "t" -> inText = false
-                        "si" -> if (inString) {
-                            values += value.toString()
-                            inString = false
+                        XmlPullParser.TEXT -> if (inString && inText) {
+                            val text = parser.text.orEmpty()
+                            if (value.length.toLong() + text.length > MAX_SHARED_STRING_CHARS) {
+                                throw IOException("تجاوز نص مشترك في XLSX الحد الآمن.")
+                            }
+                            value.append(text)
+                        }
+                        XmlPullParser.END_TAG -> when (parser.name) {
+                            "t" -> inText = false
+                            "si" -> if (inString) {
+                                val sharedString = value.toString()
+                                val estimatedStringBytes = sharedString.length.toLong() * 2L + 40L
+                                if (diskStore == null &&
+                                    estimatedMemoryBytes + estimatedStringBytes <= SHARED_STRINGS_MEMORY_LIMIT_BYTES
+                                ) {
+                                    values += sharedString
+                                    estimatedMemoryBytes += estimatedStringBytes
+                                } else {
+                                    if (diskStore == null) {
+                                        val created = SmsSharedStringsDiskStore(cacheDirectory)
+                                        diskStore = created
+                                        values.forEach(created::append)
+                                        values.clear()
+                                    }
+                                    diskStore.append(sharedString)
+                                }
+                                inString = false
+                            }
                         }
                     }
+                    event = parser.next()
                 }
-                event = parser.next()
             }
+            if (diskStore == null) {
+                inMemorySharedStrings = values
+            } else {
+                spilledSharedStrings = diskStore
+                inMemorySharedStrings = null
+            }
+        } catch (error: Exception) {
+            diskStore?.close()
+            throw error
         }
-        return values
     }
 
     private fun resolveCellValue(type: String, raw: String): String {
@@ -352,7 +453,12 @@ class SmsXlsxStreamingReader(
                         "$PREVIEW_SHARED_STRING_PREFIX$index"
                     }
                 } else {
-                    inMemorySharedStrings?.getOrNull(index.toInt()).orEmpty()
+                    if (index <= Int.MAX_VALUE.toLong()) {
+                        inMemorySharedStrings?.getOrNull(index.toInt())
+                            ?: spilledSharedStrings?.get(index).orEmpty()
+                    } else {
+                        spilledSharedStrings?.get(index).orEmpty()
+                    }
                 }
             }.orEmpty()
             "inlineStr", "str", "e" -> raw
@@ -366,7 +472,7 @@ class SmsXlsxStreamingReader(
         val entry = zip.getEntry("xl/_rels/workbook.xml.rels") ?: return result
         zip.getInputStream(entry).use { input ->
             val parser = Xml.newPullParser()
-            parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+            parser.configureSmsSpreadsheetParser()
             parser.setInput(input, "UTF-8")
             var event = parser.eventType
             while (event != XmlPullParser.END_DOCUMENT) {
@@ -421,15 +527,116 @@ class SmsXlsxStreamingReader(
         if (isEmpty()) null else lastKey()
 
     override fun close() {
+        runCatching { spilledSharedStrings?.close() }.fold(onSuccess = {}, onFailure = {})
+        spilledSharedStrings = null
         runCatching { zip.close() }.fold(onSuccess = {}, onFailure = {})
     }
 
     companion object {
         private const val MAX_HEADER_PREAMBLE_ROWS = 200
-        private const val PREVIEW_HEADER_SCAN_ROWS = 60
+        private const val MAX_HEADER_DATA_LOOKAHEAD_ROWS = 30
+        private const val MAX_COLUMNS = 512
+        private const val MAX_CELL_TEXT_CHARS = 1_048_576
+        private const val MAX_ROW_TEXT_CHARS = 8L * 1024L * 1024L
+        private const val MAX_PREVIEW_ROW_TEXT_CHARS = 2L * 1024L * 1024L
+        private const val MAX_SHARED_STRING_CHARS = 4 * 1024 * 1024
+        private const val MAX_PREVIEW_SHARED_STRINGS_BYTES = 24L * 1024L * 1024L
+        private const val MAX_PREVIEW_SHARED_STRING_CHARS = 16 * 1024
+        private const val PREVIEW_HEADER_SCAN_ROWS = 200
         private const val PREVIEW_DATA_SAMPLE_ROWS = 5
-        private const val MAX_PREVIEW_SHARED_STRINGS = 1_000
+        private const val MAX_PREVIEW_DATA_SAMPLE_ROWS = 20
         private const val SHARED_STRINGS_MEMORY_LIMIT_BYTES = 24L * 1024L * 1024L
         private const val PREVIEW_SHARED_STRING_PREFIX = "\\u0001SMS_SHARED:"
+    }
+}
+
+
+/**
+ * Disk-backed random-access shared-string table. The fixed-width offset file allows O(1)
+ * lookup without retaining a Long offset for every unique string in heap.
+ */
+private class SmsSharedStringsDiskStore(cacheDirectory: File) : Closeable {
+    private val directory = cacheDirectory.apply {
+        if (!exists() && !mkdirs()) {
+            throw IOException("تعذر إنشاء مجلد التخزين المؤقت لسلاسل XLSX.")
+        }
+    }
+    private val token = UUID.randomUUID().toString()
+    private val indexFile = File(directory, "sms-shared-strings-index-$token.bin")
+    private val dataFile = File(directory, "sms-shared-strings-data-$token.bin")
+    private val index = RandomAccessFile(indexFile, "rw")
+    private val data = RandomAccessFile(dataFile, "rw")
+    private var count = 0L
+    private val cache = LinkedHashMap<Long, String>(CACHE_CAPACITY, 0.75f, true)
+    private var cacheMemoryBytes = 0L
+
+
+    @Synchronized
+    fun append(value: String) {
+        val bytes = value.toByteArray(StandardCharsets.UTF_8)
+        if (bytes.size > MAX_SHARED_STRING_BYTES) {
+            throw IOException("تجاوزت قيمة نصية واحدة في XLSX الحد الآمن البالغ 16 MiB.")
+        }
+        val offset = data.length()
+        data.seek(offset)
+        data.writeInt(bytes.size)
+        data.write(bytes)
+        index.seek(count * Long.SIZE_BYTES)
+        index.writeLong(offset)
+        count++
+    }
+
+    @Synchronized
+    fun get(stringIndex: Long): String? {
+        if (stringIndex < 0L || stringIndex >= count) return null
+        cache[stringIndex]?.let { return it }
+        index.seek(stringIndex * Long.SIZE_BYTES)
+        val offset = index.readLong()
+        if (offset < 0L || offset >= data.length()) return null
+        data.seek(offset)
+        val length = data.readInt()
+        if (length < 0 || length > MAX_SHARED_STRING_BYTES) return null
+        val bytes = ByteArray(length)
+        data.readFully(bytes)
+        val value = String(bytes, StandardCharsets.UTF_8)
+        val estimatedBytes = value.length.toLong() * 2L + STRING_OBJECT_OVERHEAD_BYTES
+        // Large cells remain usable but bypass the cache; otherwise 256 legal 16 MiB
+        // values could retain several GiB after the initial shared-string spill.
+        if (estimatedBytes <= CACHE_MEMORY_LIMIT_BYTES) {
+            cache[stringIndex] = value
+            cacheMemoryBytes += estimatedBytes
+            val iterator = cache.entries.iterator()
+            while ((cacheMemoryBytes > CACHE_MEMORY_LIMIT_BYTES || cache.size > CACHE_CAPACITY) &&
+                iterator.hasNext()
+            ) {
+                val eldest = iterator.next()
+                cacheMemoryBytes -= eldest.value.length.toLong() * 2L + STRING_OBJECT_OVERHEAD_BYTES
+                iterator.remove()
+            }
+        }
+        return value
+    }
+
+    override fun close() {
+        try {
+            index.close()
+        } catch (_: Exception) {
+            // Best-effort cleanup; the caller owns the original import result.
+        }
+        try {
+            data.close()
+        } catch (_: Exception) {
+            // Best-effort cleanup; the caller owns the original import result.
+        }
+        indexFile.delete()
+        dataFile.delete()
+        cache.clear()
+    }
+
+    private companion object {
+        const val CACHE_CAPACITY = 256
+        const val CACHE_MEMORY_LIMIT_BYTES = 8L * 1024L * 1024L
+        const val STRING_OBJECT_OVERHEAD_BYTES = 40L
+        const val MAX_SHARED_STRING_BYTES = 16 * 1024 * 1024
     }
 }

@@ -2,20 +2,109 @@ package com.example
 
 import com.example.domain.sms.SmsColumnDetector
 import com.example.domain.sms.SmsStreamingReaderFactory
+import com.example.domain.sms.SmsTemplatePeek
+import com.example.domain.sms.SmsTemplatePeekResult
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.io.IOException
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class SmsXlsxStreamingReaderTests {
+    @Test
+    fun fullReaderDoesNotExpandDocumentTypeEntitiesInWorksheetXml() = runBlocking {
+        val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-no-docdecl").toFile()
+        val file = File(directory, "doctype-entity.xlsx")
+        try {
+            val worksheet = """<?xml version="1.0" encoding="UTF-8"?>
+                <!DOCTYPE worksheet [<!ENTITY injected "Sends">]>
+                <worksheet><sheetData>
+                  <row r="1"><c r="A1" t="inlineStr"><is><t>&injected;</t></is></c></row>
+                </sheetData></worksheet>""".trimIndent()
+            ZipOutputStream(file.outputStream()).use { zip ->
+                addEntry(zip, "xl/workbook.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>""")
+                addEntry(zip, "xl/_rels/workbook.xml.rels",
+                    """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>""")
+                addEntry(zip, "xl/worksheets/sheet1.xml", worksheet)
+            }
+
+            val reader = SmsStreamingReaderFactory.open(file, directory)
+            try {
+                var expandedEntityValueObserved = false
+                try {
+                    reader.forEachRow(reader.sheets().single()) { row ->
+                        expandedEntityValueObserved = row.cells.singleOrNull() == "Sends"
+                        false
+                    }
+                } catch (_: Exception) {
+                    // Rejecting a DTD-bearing worksheet outright is also a safe outcome.
+                }
+                assertFalse(
+                    "Untrusted worksheet DTD entities must not be expanded into semantic header values.",
+                    expandedEntityValueObserved
+                )
+            } finally {
+                reader.close()
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun rejectsRowsWhoseCombinedCellTextExceedsTheBoundEvenWhenEachCellIsValid() = runBlocking {
+        val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-row-budget").toFile()
+        val file = File(directory, "oversized-row.xlsx")
+        try {
+            val cellText = "x".repeat(900_000)
+            val row = buildString {
+                repeat(10) { column ->
+                    val letter = ('A'.code + column).toChar()
+                    append("""<c r="$letter" t="inlineStr"><is><t>""")
+                    append(cellText)
+                    append("</t></is></c>")
+                }
+            }
+            ZipOutputStream(file.outputStream()).use { zip ->
+                addEntry(zip, "xl/workbook.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>""")
+                addEntry(zip, "xl/_rels/workbook.xml.rels",
+                    """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>""")
+                addEntry(zip, "xl/worksheets/sheet1.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData><row r="1">$row</row></sheetData></worksheet>""")
+            }
+
+            val reader = SmsStreamingReaderFactory.open(file, directory)
+            try {
+                var rejected = false
+                try {
+                    reader.forEachRow(reader.sheets().single()) { true }
+                } catch (error: IOException) {
+                    rejected = error.message.orEmpty().contains("إجمالي نص صف")
+                }
+                assertTrue(
+                    "Ten individually valid cells must not bypass the aggregate 8 MiB row limit.",
+                    rejected
+                )
+            } finally {
+                reader.close()
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     @Test
     fun scansTheFirstTwoHundredRowsForHeadersAfterMultiCellPreamble() = runBlocking {
         val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-header-scan").toFile()
@@ -45,50 +134,178 @@ class SmsXlsxStreamingReaderTests {
             } finally {
                 reader.close()
             }
+
+            assertEquals(
+                "Seekable XLSX precheck must recognize an approved SMS header at physical row 200.",
+                SmsTemplatePeekResult.MATCH,
+                SmsTemplatePeek.inspect(file.name, file)
+            )
+            val previewReader = SmsStreamingReaderFactory.open(file, directory, previewMode = true)
+            try {
+                val previewSample = previewReader.readSampleRows(previewReader.sheets().single(), 40)
+                assertEquals(200L, SmsColumnDetector.detect(previewSample).headerRowNumber)
+                assertEquals(201L, previewSample.last().rowNumber)
+            } finally {
+                previewReader.close()
+            }
         } finally {
             directory.deleteRecursively()
         }
     }
 
     @Test
-    fun previewModeCapsSharedStringsAtOneThousandAndAvoidsSqliteSpool() = runBlocking {
+    fun csvAndTsvAreRejectedBeforeSmsPrecheckReadsTheirContent() {
+        val directory = java.nio.file.Files.createTempDirectory("sms-delimited-rejected").toFile()
+        val file = File(directory, "messages.csv")
+        try {
+            file.writeText("Sends,Receives,DateSend,DateReceive,Messages\n771234567,712345678,2022-04-03,2022-04-03,مرحبا", Charsets.UTF_8)
+            assertFalse(SmsStreamingReaderFactory.isSupportedExtension(file.name))
+            assertFalse(SmsStreamingReaderFactory.isSupportedExtension("Contacts.xlsx"))
+            assertEquals(SmsTemplatePeekResult.NO_MATCH, SmsTemplatePeek.inspect(file.name, file))
+            assertEquals(SmsTemplatePeekResult.NO_MATCH, SmsTemplatePeek.inspect("جهات الاتصال.xlsx", file))
+            val bytes = "Sends,Receives,DateSend,DateReceive,Messages".toByteArray(Charsets.UTF_8)
+            val input = java.io.ByteArrayInputStream(bytes)
+            assertEquals(SmsTemplatePeekResult.NO_MATCH, SmsTemplatePeek.inspect(file.name, input))
+            assertEquals("Rejected formats must not be read by the precheck.", bytes.size, input.available())
+            try {
+                SmsStreamingReaderFactory.open(file, directory)
+                throw AssertionError("CSV must not open in the SMS streaming reader")
+            } catch (_: IllegalArgumentException) { }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun previewUsesTwentyDataRowsToResolveLaboratoryRoleColumnBeyondInitialFive() = runBlocking {
+        val directory = java.nio.file.Files.createTempDirectory("sms-lab-preview-window").toFile()
+        val file = File(directory, "laboratory.xlsx")
+        try {
+            ZipOutputStream(file.outputStream()).use { zip ->
+                addEntry(zip, "xl/workbook.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>""")
+                addEntry(zip, "xl/_rels/workbook.xml.rels",
+                    """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>""")
+                val rows = buildString {
+                    append("""<row r="1"><c r="A1" t="inlineStr"><is><t>Received Time</t></is></c><c r="B1" t="inlineStr"><is><t>Receiver Number</t></is></c><c r="C1" t="inlineStr"><is><t>Sender Number</t></is></c><c r="D1" t="inlineStr"><is><t>Status</t></is></c><c r="E1" t="inlineStr"><is><t>Sent Time</t></is></c><c r="F1" t="inlineStr"><is><t>Message</t></is></c><c r="G1" t="inlineStr"><is><t></t></is></c></row>""")
+                    for (row in 2..21) {
+                        val role = if (row in 2..11) "pending" else "receiver"
+                        append("""<row r="$row"><c r="A$row" t="inlineStr"><is><t>10:00:00</t></is></c><c r="B$row" t="inlineStr"><is><t>771234567</t></is></c><c r="C$row" t="inlineStr"><is><t>712345678</t></is></c><c r="D$row" t="inlineStr"><is><t>pending</t></is></c><c r="E$row" t="inlineStr"><is><t>2022-04-03 10:00</t></is></c><c r="F$row" t="inlineStr"><is><t>Hello $row</t></is></c><c r="G$row" t="inlineStr"><is><t>$role</t></is></c></row>""")
+                    }
+                }
+                addEntry(zip, "xl/worksheets/sheet1.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>$rows</sheetData></worksheet>""")
+            }
+
+            assertEquals(
+                "File-backed precheck must collect enough post-header data to resolve the laboratory role column.",
+                SmsTemplatePeekResult.MATCH,
+                SmsTemplatePeek.inspect(file.name, file)
+            )
+
+            val fiveRowPreviewReader = SmsStreamingReaderFactory.open(file, directory, previewMode = true)
+            try {
+                val firstFiveRows = fiveRowPreviewReader.readSampleRows(fiveRowPreviewReader.sheets().single(), 5)
+                assertEquals(
+                    "The first five data rows intentionally do not establish the laboratory role column.",
+                    null,
+                    SmsColumnDetector.detect(firstFiveRows).mapping
+                )
+            } finally {
+                fiveRowPreviewReader.close()
+            }
+
+            val reader = SmsStreamingReaderFactory.open(file, directory, previewMode = true)
+            try {
+                val sample = reader.readSampleRows(reader.sheets().single(), 20)
+                val detection = SmsColumnDetector.detect(sample)
+                assertEquals(1L, detection.headerRowNumber)
+                assertEquals(6, detection.mapping?.directionColumn)
+                assertEquals(21, sample.size)
+            } finally {
+                reader.close()
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun fullSampleContinuesPastIncompleteSemanticHeaderUntilApprovedTemplateIsFound() = runBlocking {
+        val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-near-header").toFile()
+        val file = File(directory, "messages.xlsx")
+        try {
+            ZipOutputStream(file.outputStream()).use { zip ->
+                addEntry(zip, "xl/workbook.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>""")
+                addEntry(zip, "xl/_rels/workbook.xml.rels",
+                    """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>""")
+                val rows = buildString {
+                    append("""<row r="1"><c r="A1" t="inlineStr"><is><t>من</t></is></c><c r="B1" t="inlineStr"><is><t>إلى</t></is></c><c r="C1" t="inlineStr"><is><t>المضمون</t></is></c><c r="D1" t="inlineStr"><is><t>الختم الزمني: التاريخ</t></is></c></row>""")
+                    for (row in 2..7) {
+                        append("""<row r="$row"><c r="A$row" t="inlineStr"><is><t>Report metadata $row</t></is></c></row>""")
+                    }
+                    append("""<row r="8"><c r="A8" t="inlineStr"><is><t>Sends</t></is></c><c r="B8" t="inlineStr"><is><t>Receives</t></is></c><c r="C8" t="inlineStr"><is><t>DateSend</t></is></c><c r="D8" t="inlineStr"><is><t>DateReceive</t></is></c><c r="E8" t="inlineStr"><is><t>Messages</t></is></c></row>""")
+                    append("""<row r="9"><c r="A9" t="inlineStr"><is><t>771234567</t></is></c><c r="B9" t="inlineStr"><is><t>712345678</t></is></c><c r="C9" t="inlineStr"><is><t>2022-04-03 10:00</t></is></c><c r="D9" t="inlineStr"><is><t>2022-04-03 10:01</t></is></c><c r="E9" t="inlineStr"><is><t>مرحبا</t></is></c></row>""")
+                }
+                addEntry(zip, "xl/worksheets/sheet1.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>$rows</sheetData></worksheet>""")
+            }
+
+            val reader = SmsStreamingReaderFactory.open(file, directory)
+            try {
+                val sample = reader.readSampleRows(reader.sheets().single(), 5)
+                assertEquals(8L, SmsColumnDetector.detect(sample).headerRowNumber)
+            } finally {
+                reader.close()
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun previewResolvesRequestedSharedStringsBeyondFirstThousandWithoutSqliteSpool() = runBlocking {
         val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-preview-shared").toFile()
         val file = File(directory, "Messages.xlsx")
         try {
+            val sharedValues = buildList {
+                repeat(1_000) { add("unused shared value $it") }
+                addAll(listOf("Sends", "Receives", "DateSend", "DateReceive", "Messages",
+                    "712345678", "771234567", "2022-01-01", "2022-01-01", "Hello from SMS"))
+            }
+            val sharedXml = buildString {
+                append("""<?xml version="1.0" encoding="UTF-8"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">""")
+                sharedValues.forEach { value ->
+                    append("<si><t>")
+                    append(value)
+                    append("</t></si>")
+                }
+                append("</sst>")
+            }
             ZipOutputStream(file.outputStream()).use { zip ->
                 addEntry(zip, "xl/workbook.xml",
                     """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>""")
                 addEntry(zip, "xl/_rels/workbook.xml.rels",
                     """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>""")
-                addEntry(zip, "xl/sharedStrings.xml",
-                    """<?xml version="1.0" encoding="UTF-8"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="8" uniqueCount="8"><si><t>Sender</t></si><si><t>Receiver</t></si><si><t>Message Body</t></si><si><t>Date</t></si><si><t>712345678</t></si><si><t>771234567</t></si><si><t>Hello from SMS</t></si><si><t>2022-01-01</t></si><si><t>unused text far beyond the sample</t></si></sst>""")
+                addEntry(zip, "xl/sharedStrings.xml", sharedXml)
                 val dataRows = (2..40).joinToString("") { rowNumber ->
-                    """<row r="$rowNumber"><c r="A$rowNumber" t="s"><v>4</v></c><c r="B$rowNumber" t="s"><v>5</v></c><c r="C$rowNumber" t="s"><v>6</v></c><c r="D$rowNumber" t="s"><v>7</v></c></row>"""
+                    """<row r="$rowNumber"><c r="A$rowNumber" t="s"><v>1005</v></c><c r="B$rowNumber" t="s"><v>1006</v></c><c r="C$rowNumber" t="s"><v>1007</v></c><c r="D$rowNumber" t="s"><v>1008</v></c><c r="E$rowNumber" t="s"><v>1009</v></c></row>"""
                 }
                 addEntry(zip, "xl/worksheets/sheet1.xml",
-                    """<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c><c r="D1" t="s"><v>3</v></c></row>$dataRows</sheetData></worksheet>""")
+                    """<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="s"><v>1000</v></c><c r="B1" t="s"><v>1001</v></c><c r="C1" t="s"><v>1002</v></c><c r="D1" t="s"><v>1003</v></c><c r="E1" t="s"><v>1004</v></c></row>$dataRows</sheetData></worksheet>""")
             }
             val reader = SmsStreamingReaderFactory.open(file, directory, previewMode = true)
             try {
-                assertTrue(
-                    "Preview mode must not create the full shared-string SQLite database.",
-                    directory.listFiles()?.none { it.name.startsWith("sms-shared-strings-") } == true
-                )
                 val sample = reader.readSampleRows(reader.sheets().single(), 10)
-                assertEquals("Preview must retain one header and five valid data rows.", 6, sample.size)
-                assertEquals(1L, sample.first().rowNumber)
-                assertEquals(6L, sample.last().rowNumber)
-                assertEquals(listOf("Sender", "Receiver", "Message Body", "Date"), sample[0].cells)
-                assertEquals(listOf("712345678", "771234567", "Hello from SMS", "2022-01-01"), sample[1].cells)
+                assertEquals(6, sample.size)
+                assertEquals(listOf("Sends", "Receives", "DateSend", "DateReceive", "Messages"), sample[0].cells)
+                assertEquals(listOf("712345678", "771234567", "2022-01-01", "2022-01-01", "Hello from SMS"), sample[1].cells)
                 val resolvedStrings = reader.javaClass.getDeclaredField("previewSharedStrings")
                     .apply { isAccessible = true }
                     .get(reader) as Map<*, *>
-                assertEquals((0L..8L).toSet(), resolvedStrings.keys)
-                assertEquals("The preview may retain only its bounded first 1,000 strings.", 9, resolvedStrings.size)
-                assertTrue(
-                    "Preview must retain requested strings in memory rather than spooling to disk.",
-                    directory.listFiles()?.none { it.name.startsWith("sms-shared-strings-") } == true
-                )
+                assertEquals((1_000L..1_009L).toSet(), resolvedStrings.keys)
+                assertTrue(directory.listFiles()?.none { it.name.startsWith("sms-shared-strings-") } == true)
             } finally {
                 reader.close()
             }
@@ -189,6 +406,267 @@ class SmsXlsxStreamingReaderTests {
                 assertTrue(
                     "Small sharedStrings.xml must bypass the temporary SQLite database.",
                     directory.listFiles()?.none { it.name.startsWith("sms-shared-strings-") } == true
+                )
+            } finally {
+                reader.close()
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun spilledSharedStringLruIsBoundedByBytesNotOnlyEntryCount() = runBlocking {
+        val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-shared-cache-budget").toFile()
+        val file = File(directory, "many-large-shared-strings.xlsx")
+        try {
+            val sharedValue = "x".repeat(1_000_000)
+            ZipOutputStream(file.outputStream()).use { zip ->
+                addEntry(zip, "xl/workbook.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>""")
+                addEntry(zip, "xl/_rels/workbook.xml.rels",
+                    """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>""")
+                zip.putNextEntry(ZipEntry("xl/sharedStrings.xml"))
+                zip.write("""<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">""".toByteArray())
+                repeat(30) {
+                    zip.write("<si><t>".toByteArray())
+                    zip.write(sharedValue.toByteArray(Charsets.UTF_8))
+                    zip.write("</t></si>".toByteArray())
+                }
+                zip.write("</sst>".toByteArray())
+                zip.closeEntry()
+                val rows = buildString {
+                    for (rowNumber in 1..30) {
+                        val stringIndex = rowNumber - 1
+                        append("""<row r="$rowNumber"><c r="A$rowNumber" t="s"><v>$stringIndex</v></c></row>""")
+                    }
+                }
+                addEntry(zip, "xl/worksheets/sheet1.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>$rows</sheetData></worksheet>""")
+            }
+
+            val reader = SmsStreamingReaderFactory.open(file, directory)
+            try {
+                var rowsRead = 0
+                reader.forEachRow(reader.sheets().single()) {
+                    rowsRead++
+                    assertEquals(sharedValue, it.cells.single())
+                    true
+                }
+                assertEquals(30, rowsRead)
+                val spilledStore = reader.javaClass.getDeclaredField("spilledSharedStrings")
+                    .apply { isAccessible = true }.get(reader)
+                assertNotNull("Large shared strings should use the disk-backed table.", spilledStore)
+                val retainedBytes = spilledStore.javaClass.getDeclaredField("cacheMemoryBytes")
+                    .apply { isAccessible = true }.getLong(spilledStore)
+                assertTrue(
+                    "The LRU must stay within its 8 MiB byte budget even when each cached cell is large.",
+                    retainedBytes <= 8L * 1024L * 1024L
+                )
+            } finally {
+                reader.close()
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun fullImportSpillsLargeSharedStringsToIndexedBinaryFilesAndCleansThemUp() = runBlocking {
+        val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-shared-spill").toFile()
+        val file = File(directory, "large-shared-strings.xlsx")
+        try {
+            ZipOutputStream(file.outputStream()).use { zip ->
+                addEntry(zip, "xl/workbook.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>""")
+                addEntry(zip, "xl/_rels/workbook.xml.rels",
+                    """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>""")
+                zip.putNextEntry(ZipEntry("xl/sharedStrings.xml"))
+                zip.write("""<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">""".toByteArray(Charsets.UTF_8))
+                val filler = "unused shared string " + "x".repeat(100)
+                repeat(200_000) {
+                    zip.write("<si><t>$filler</t></si>".toByteArray(Charsets.UTF_8))
+                }
+                listOf("Sends", "Receives", "DateSend", "DateReceive", "Messages",
+                    "771234567", "712345678", "2022-04-03", "2022-04-03", "مرحبا").forEach { value ->
+                    zip.write("<si><t>$value</t></si>".toByteArray(Charsets.UTF_8))
+                }
+                zip.write("</sst>".toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+                addEntry(zip, "xl/worksheets/sheet1.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+                    <row r="1"><c r="A1" t="s"><v>200000</v></c><c r="B1" t="s"><v>200001</v></c><c r="C1" t="s"><v>200002</v></c><c r="D1" t="s"><v>200003</v></c><c r="E1" t="s"><v>200004</v></c></row>
+                    <row r="2"><c r="A2" t="s"><v>200005</v></c><c r="B2" t="s"><v>200006</v></c><c r="C2" t="s"><v>200007</v></c><c r="D2" t="s"><v>200008</v></c><c r="E2" t="s"><v>200009</v></c></row>
+                    </sheetData></worksheet>""".trimIndent())
+            }
+
+            val reader = SmsStreamingReaderFactory.open(file, directory)
+            val spillFiles = directory.listFiles()?.filter { it.name.startsWith("sms-shared-strings-") }.orEmpty()
+            try {
+                assertEquals(listOf("Sends", "Receives", "DateSend", "DateReceive", "Messages"),
+                    reader.readSampleRows(reader.sheets().single(), 10).first().cells)
+                val inMemory = reader.javaClass.getDeclaredField("inMemorySharedStrings")
+                    .apply { isAccessible = true }.get(reader)
+                val diskStore = reader.javaClass.getDeclaredField("spilledSharedStrings")
+                    .apply { isAccessible = true }.get(reader)
+                assertEquals(null, inMemory)
+                org.junit.Assert.assertNotNull("Large shared strings must spill instead of growing heap.", diskStore)
+                assertEquals("Both indexed data and offset files should be present.", 2, spillFiles.size)
+                assertTrue("Shared strings must not create per-file SQLite databases.",
+                    spillFiles.none { it.extension == "db" })
+                assertEquals(listOf("771234567", "712345678", "2022-04-03", "2022-04-03", "مرحبا"),
+                    reader.readSampleRows(reader.sheets().single(), 10)[1].cells)
+            } finally {
+                reader.close()
+            }
+            assertTrue("Temporary shared-string files must be deleted when the reader closes.",
+                directory.listFiles()?.none { it.name.startsWith("sms-shared-strings-") } == true)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun fullImportAppliesCellLimitAfterResolvingSharedStrings() = runBlocking {
+        val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-shared-cell-limit").toFile()
+        val file = File(directory, "oversized-shared-cell.xlsx")
+        try {
+            val largeValue = "x".repeat(1_100_000)
+            ZipOutputStream(file.outputStream()).use { zip ->
+                addEntry(zip, "xl/workbook.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>""")
+                addEntry(zip, "xl/_rels/workbook.xml.rels",
+                    """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>""")
+                addEntry(zip, "xl/sharedStrings.xml",
+                    """<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>$largeValue</t></si></sst>""")
+                addEntry(zip, "xl/worksheets/sheet1.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row></sheetData></worksheet>""")
+            }
+
+            val reader = SmsStreamingReaderFactory.open(file, directory)
+            try {
+                var rejected = false
+                try {
+                    reader.forEachRow(reader.sheets().single()) { true }
+                } catch (error: IOException) {
+                    rejected = error.message.orEmpty().contains("بعد فك السلسلة المشتركة")
+                }
+                assertTrue(
+                    "A large shared-string value must not bypass the 1 MiB resolved-cell limit.",
+                    rejected
+                )
+            } finally {
+                reader.close()
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun previewAppliesAggregateRowLimitAfterResolvingSharedStrings() = runBlocking {
+        val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-preview-shared-row").toFile()
+        val file = File(directory, "oversized-shared-preview-row.xlsx")
+        try {
+            val sharedValue = "x".repeat(16_000)
+            val cellCount = 140
+            val sharedValues = buildString {
+                append("""<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">""")
+                repeat(cellCount) { append("<si><t>$sharedValue</t></si>") }
+                append("</sst>")
+            }
+            fun columnName(zeroBasedIndex: Int): String {
+                var value = zeroBasedIndex + 1
+                val result = StringBuilder()
+                while (value > 0) {
+                    val remainder = (value - 1) % 26
+                    result.insert(0, ('A'.code + remainder).toChar())
+                    value = (value - 1) / 26
+                }
+                return result.toString()
+            }
+            val cells = buildString {
+                repeat(cellCount) { index ->
+                    val reference = columnName(index)
+                    append("""<c r="$reference" t="s"><v>$index</v></c>""")
+                }
+            }
+            ZipOutputStream(file.outputStream()).use { zip ->
+                addEntry(zip, "xl/workbook.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>""")
+                addEntry(zip, "xl/_rels/workbook.xml.rels",
+                    """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>""")
+                addEntry(zip, "xl/sharedStrings.xml", sharedValues)
+                addEntry(zip, "xl/worksheets/sheet1.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData><row r="1">$cells</row></sheetData></worksheet>""")
+            }
+
+            val reader = SmsStreamingReaderFactory.open(file, directory, previewMode = true)
+            try {
+                var rejected = false
+                try {
+                    reader.readSampleRows(reader.sheets().single(), 5)
+                } catch (error: IOException) {
+                    rejected = error.message.orEmpty().contains("بعد فك السلاسل المشتركة")
+                }
+                assertTrue(
+                    "Resolved shared-string cells must count toward the 2 MiB preview row limit.",
+                    rejected
+                )
+            } finally {
+                reader.close()
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun previewSharedStringMemoryIsResetBetweenWorksheetSamples() = runBlocking {
+        val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-preview-sheet-cache").toFile()
+        val file = File(directory, "multiple-preview-sheets.xlsx")
+        try {
+            val sharedStrings = buildString {
+                append("""<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">""")
+                repeat(10) { append("<si><t>header-$it</t></si>") }
+                append("</sst>")
+            }
+            fun headerRow(startIndex: Int): String = buildString {
+                append("""<row r="1">""")
+                repeat(5) { column ->
+                    val letter = ('A'.code + column).toChar()
+                    append("""<c r="$letter" t="s"><v>${startIndex + column}</v></c>""")
+                }
+                append("</row>")
+            }
+            ZipOutputStream(file.outputStream()).use { zip ->
+                addEntry(zip, "xl/workbook.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="First" sheetId="1" r:id="rId1"/><sheet name="Second" sheetId="2" r:id="rId2"/></sheets></workbook>""")
+                addEntry(zip, "xl/_rels/workbook.xml.rels",
+                    """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/></Relationships>""")
+                addEntry(zip, "xl/sharedStrings.xml", sharedStrings)
+                addEntry(zip, "xl/worksheets/sheet1.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>${headerRow(0)}</sheetData></worksheet>""")
+                addEntry(zip, "xl/worksheets/sheet2.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>${headerRow(5)}</sheetData></worksheet>""")
+            }
+
+            val reader = SmsStreamingReaderFactory.open(file, directory, previewMode = true)
+            try {
+                val sheets = reader.sheets()
+                assertEquals(2, sheets.size)
+                reader.readSampleRows(sheets[0], 5)
+                val cachedAfterFirst = reader.javaClass.getDeclaredField("previewSharedStrings")
+                    .apply { isAccessible = true }.get(reader) as Map<*, *>
+                assertEquals((0L..4L).toSet(), cachedAfterFirst.keys)
+
+                reader.readSampleRows(sheets[1], 5)
+                val cachedAfterSecond = reader.javaClass.getDeclaredField("previewSharedStrings")
+                    .apply { isAccessible = true }.get(reader) as Map<*, *>
+                assertEquals(
+                    "Resolved strings from a prior sheet must not accumulate in the next worksheet preview cache.",
+                    (5L..9L).toSet(),
+                    cachedAfterSecond.keys
                 )
             } finally {
                 reader.close()

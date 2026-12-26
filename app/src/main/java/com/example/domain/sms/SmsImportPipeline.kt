@@ -28,6 +28,11 @@ data class SmsColumnMapping(
     val senderNameColumn: Int? = null,
     val receiverNameColumn: Int? = null
 ) {
+    /** Normalized once per immutable sheet mapping, not once per imported row. */
+    internal val normalizedOwnerPhone by lazy(LazyThreadSafetyMode.NONE) {
+        PhoneNormalizer.normalize(ownerPhone.orEmpty(), "YE")
+    }
+
     init {
         val direct = senderColumn != null && receiverColumn != null
         val handsetDump = peerPhoneColumn != null && directionColumn != null
@@ -75,7 +80,7 @@ object SmsImportPipeline {
             PhoneCellValueExtractor.extractDistinctValid(raw, "YE").singleOrNull()
         val ownerRaw = mapping.ownerPhone.orEmpty().trim()
         val ownerLabel = mapping.ownerName.orEmpty().trim().ifBlank { "صاحب الهاتف غير محدد" }
-        val ownerPhone = PhoneNormalizer.normalize(ownerRaw, "YE")
+        val ownerPhone = mapping.normalizedOwnerPhone
         val ownerHasVerifiedPhone = ownerPhone.isValid
         val ownerEndpoint = if (ownerHasVerifiedPhone) ownerRaw else ownerLabel
         var inferredPeerName = ""
@@ -350,10 +355,10 @@ object SmsImportPipeline {
         }
 
     private fun dateFormatter(pattern: String, zone: TimeZone): SimpleDateFormat =
-        requireNotNull(DATE_FORMATTERS.get()[pattern]).apply { timeZone = zone }
+        requireNotNull(DATE_FORMATTERS.get()).getValue(pattern).apply { timeZone = zone }
 
     private fun timeFormatter(pattern: String): SimpleDateFormat =
-        requireNotNull(TIME_FORMATTERS.get()[pattern])
+        requireNotNull(TIME_FORMATTERS.get()).getValue(pattern)
 
     fun parseTimestamp(
         dateValue: String,
@@ -410,8 +415,7 @@ object SmsImportPipeline {
             .replace("ص", "AM").replace("م", "PM").trim()
 
     private fun explicitUtcOffsetTimeZone(value: String): TimeZone? {
-        val match = Regex("""\(UTC([+-])(\d{1,2})(?::?(\d{2}))?\)""", RegexOption.IGNORE_CASE)
-            .find(value) ?: return null
+        val match = UTC_OFFSET_REGEX.find(value) ?: return null
         val hours = match.groupValues[2].toIntOrNull() ?: return null
         val minutes = match.groupValues[3].takeIf(String::isNotBlank)?.toIntOrNull() ?: 0
         if (hours > 14 || minutes > 59) return null
@@ -444,13 +448,10 @@ object SmsImportPipeline {
         if (value.isBlank()) return ""
         val withoutPhone = ArabicNormalizer.normalizeDigitsToAscii(value)
             .replace("_x000d_", " ", ignoreCase = true)
-            .replace(
-                Regex("""(?<![\p{L}\p{N}])\+?[0-9][0-9\s().,/-]*[0-9](?![\p{L}\p{N}])"""),
-                " "
-            )
-            .replace(Regex("""(?iu)\b(?:رقم|هاتف|phone|number|mobile)\b"""), " ")
-            .replace(Regex("""[|,;:()\[\]{}]+"""), " ")
-            .replace(Regex("""\s+"""), " ")
+            .replace(EMBEDDED_PHONE_REGEX, " ")
+            .replace(PHONE_LABEL_REGEX, " ")
+            .replace(EMBEDDED_NAME_PUNCTUATION_REGEX, " ")
+            .replace(COLLAPSE_WHITESPACE_REGEX, " ")
             .trim()
         return withoutPhone.takeIf { name ->
             name.length <= 120 && name.any(Char::isLetter) && name.none(Char::isDigit)

@@ -1,15 +1,10 @@
 package com.example
 
 import android.database.sqlite.SQLiteDatabase
-import android.content.Context
-import androidx.room.Room
-import androidx.test.core.app.ApplicationProvider
-import com.example.data.db.DaleelDatabase
-import com.example.domain.importer.ImportEngine
-import com.example.domain.importer.SqliteDbImporter
-import kotlinx.coroutines.runBlocking
+import com.example.domain.importer.SqliteSourceSearchEngine
 import java.io.File
 import java.nio.file.Files
+import java.security.MessageDigest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -19,40 +14,33 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * Synthetic source-generation and native-index lookup benchmark.
+ * Opt-in 20-million-row benchmark for the production external-SQLite lookup engine.
+ *
+ * This deliberately benchmarks the supported external-source architecture: original source
+ * file + original native B-tree index + bounded indexed lookup. It does not import external
+ * contacts into Room, create/alter source indexes after fixture creation, or build a copy/sidecar.
  *
  * Run with:
  * DALEEL_SQLITE_BENCHMARK_ROWS=20000000 ./gradlew testDebugUnitTest --tests '*SqliteScaleBenchmarkTests'
- *
- * This fixture does not call SqliteDbImporter, scan the full source through the production
- * streaming pipeline, build the app's external sidecar index, or import rows into Room.
- * It creates synthetic rows, creates a native index in that test-only fixture, and verifies
- * that an exact phone lookup uses that index. It never touches user data.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class SqliteScaleBenchmarkTests {
 
     @Test
-    fun twentyMillionSyntheticRowsAreQueriedThroughTheOriginalNativeIndex() {
+    fun twentyMillionRowsUseProductionExternalSqliteIndexedLookupWithoutMutatingSource() {
         val rowCount = System.getenv("DALEEL_SQLITE_BENCHMARK_ROWS")?.toLongOrNull() ?: 0L
         assumeTrue("Set DALEEL_SQLITE_BENCHMARK_ROWS to opt in to the scale benchmark.", rowCount > 0L)
 
-        val directory = Files.createTempDirectory("daleel-sqlite-scale").toFile()
+        val directory = Files.createTempDirectory("daleel-external-sqlite-scale").toFile()
         try {
-            val sourceFile = File(directory, "synthetic-source.sqlite")
+            val sourceFile = File(directory, "synthetic-external-source.sqlite")
             val createStarted = System.nanoTime()
-
             SQLiteDatabase.openOrCreateDatabase(sourceFile, null).use { source ->
                 source.execSQL(
-                    "CREATE TABLE contacts (" +
-                        "id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL)"
+                    "CREATE TABLE contacts (id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL)"
                 )
-                // Reuse one compiled statement: the benchmark should measure SQLite's
-                // bulk-write path, not allocate 20 million ContentValues objects.
-                val insert = source.compileStatement(
-                    "INSERT INTO contacts(name, phone) VALUES (?, ?)"
-                )
+                val insert = source.compileStatement("INSERT INTO contacts(name, phone) VALUES (?, ?)")
                 try {
                     var inserted = 0L
                     while (inserted < rowCount) {
@@ -61,10 +49,10 @@ class SqliteScaleBenchmarkTests {
                             val end = minOf(inserted + INSERT_BATCH_SIZE, rowCount)
                             while (inserted < end) {
                                 insert.clearBindings()
-                                insert.bindString(1, "Name-${inserted % 1000L}")
+                                insert.bindString(1, "Name-${(inserted / TARGET_STRIDE) % NAME_CARDINALITY}")
                                 insert.bindString(
                                     2,
-                                    if (inserted % 10L == 0L) TARGET_PHONE
+                                    if (inserted % TARGET_STRIDE == 0L) TARGET_PHONE
                                     else "778" + (inserted % 1_000_000L).toString().padStart(6, '0')
                                 )
                                 insert.executeInsert()
@@ -75,43 +63,61 @@ class SqliteScaleBenchmarkTests {
                             source.endTransaction()
                         }
                     }
+                    // The benchmark fixture owns its original index; production lookup never
+                    // creates or modifies indexes in the caller's source file.
+                    source.execSQL("CREATE INDEX idx_contacts_phone_native ON contacts(phone)")
                 } finally {
                     insert.close()
                 }
             }
-            val createMillis = elapsedMillis(createStarted)
+            val createAndIndexMillis = elapsedMillis(createStarted)
+            val sourceHashBefore = sha256(sourceFile)
 
-            // Build a native index inside the synthetic source fixture only. Production imports
-            // never create or modify indexes in user-supplied external databases.
-            sourceFile.let { file ->
-                SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READWRITE).use { source ->
-                    source.execSQL("CREATE INDEX idx_contacts_phone_native ON contacts(phone)")
-                    val plan = source.rawQuery(
-                        "EXPLAIN QUERY PLAN SELECT id, name, phone FROM contacts WHERE phone = ?",
-                        arrayOf(TARGET_PHONE)
-                    ).use { cursor ->
-                        buildString {
-                            while (cursor.moveToNext()) append(cursor.getString(3)).append('\n')
-                        }
-                    }
-                    assertTrue(
-                        "Exact-phone lookup must use the source DB's native index, not a sidecar or table scan: $plan",
-                        plan.contains("idx_contacts_phone_native", ignoreCase = true)
-                    )
-                    val lookupStarted = System.nanoTime()
-                    val matchingRows = source.rawQuery(
-                        "SELECT COUNT(*) FROM contacts WHERE phone = ?",
-                        arrayOf(TARGET_PHONE)
-                    ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
-                    val lookupMillis = elapsedMillis(lookupStarted)
-                    assertEquals((rowCount + 9L) / 10L, matchingRows)
-                    println(
-                        "DALEEL_SQLITE_SCALE rows=$rowCount sourceBytes=${file.length()} " +
-                            "nativeIndex=idx_contacts_phone_native lookupMs=$lookupMillis"
-                    )
-                }
-            }
+            val indexes = SqliteSourceSearchEngine.inspectIndexes(sourceFile, "contacts")
+            assertTrue(indexes.any { it.name == "idx_contacts_phone_native" && it.columns.firstOrNull() == "phone" })
+            assertTrue(SqliteSourceSearchEngine.hasLeadingIndex(sourceFile, "contacts", "phone"))
 
+            val lookupStarted = System.nanoTime()
+            val page = SqliteSourceSearchEngine.searchPage(
+                file = sourceFile,
+                tableName = "contacts",
+                nameColumn = "name",
+                valueColumn = "phone",
+                queryText = TARGET_PHONE,
+                mode = SqliteSourceSearchEngine.MatchMode.EXACT,
+                pageSize = 100,
+                requireIndex = true
+            )
+            val indexedPageMillis = elapsedMillis(lookupStarted)
+            assertTrue("Production lookup must report a native index plan: ${page.queryPlan}", page.usesIndex)
+            assertEquals(100, page.rows.size)
+            assertTrue(page.nextAfterRowId != null)
+
+            val aggregateStarted = System.nanoTime()
+            val frequencies = SqliteSourceSearchEngine.exactNameFrequencies(
+                file = sourceFile,
+                tableName = "contacts",
+                nameColumn = "name",
+                valueColumn = "phone",
+                queryText = TARGET_PHONE,
+                limit = 2_000,
+                requireIndex = true
+            )
+            val aggregateMillis = elapsedMillis(aggregateStarted)
+            assertEquals(NAME_CARDINALITY.toInt(), frequencies.size)
+            assertEquals(rowCount / TARGET_STRIDE, frequencies.sumOf { it.occurrences })
+
+            val sourceHashAfter = sha256(sourceFile)
+            assertEquals("Production lookup must not modify the original external SQLite source.", sourceHashBefore, sourceHashAfter)
+
+            println(
+                "DALEEL_EXTERNAL_SQLITE_PRODUCTION_BENCHMARK " +
+                    "rows=$rowCount sourceBytes=${sourceFile.length()} " +
+                    "createAndIndexMs=$createAndIndexMillis indexedPageMs=$indexedPageMillis " +
+                    "aggregateMs=$aggregateMillis matchedRows=${frequencies.sumOf { it.occurrences }} " +
+                    "pageRows=${page.rows.size} nativeIndex=idx_contacts_phone_native " +
+                    "sourceSha256=$sourceHashAfter"
+            )
         } finally {
             directory.deleteRecursively()
         }
@@ -120,9 +126,23 @@ class SqliteScaleBenchmarkTests {
     private fun elapsedMillis(startNanos: Long): Long =
         (System.nanoTime() - startNanos) / 1_000_000L
 
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(1024 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
     private companion object {
         const val TARGET_PHONE = "777000001"
+        const val TARGET_STRIDE = 10L
+        const val NAME_CARDINALITY = 1_000L
         const val INSERT_BATCH_SIZE = 2_000L
-        const val SCAN_BATCH_SIZE = 20_000
     }
 }

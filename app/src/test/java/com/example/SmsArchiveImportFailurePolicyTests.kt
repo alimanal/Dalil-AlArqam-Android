@@ -9,9 +9,32 @@ import java.util.zip.ZipException
 
 class SmsArchiveImportFailurePolicyTests {
     @Test
-    fun corruptZipAndIoFailuresAreClassifiedAsSkippableSourceReadErrors() {
+    fun corruptZipIsPermanentButGenericIoFailureRemainsRetryable() {
         assertTrue(SmsArchiveImportFailurePolicy.isPermanentReadFailure(ZipException("invalid ZIP signature")))
-        assertTrue(SmsArchiveImportFailurePolicy.isPermanentReadFailure(IOException("empty or unreadable source")))
+        assertFalse(SmsArchiveImportFailurePolicy.isPermanentReadFailure(IOException("temporary SAF read failure")))
+    }
+
+    @Test
+    fun malformedXmlAndRejectedDtdParserErrorsArePermanent() {
+        assertTrue(
+            SmsArchiveImportFailurePolicy.isPermanentReadFailure(
+                org.xmlpull.v1.XmlPullParserException("DOCTYPE is disabled or XML is malformed")
+            )
+        )
+        assertFalse(
+            SmsArchiveImportFailurePolicy.isPermanentReadFailure(
+                IOException("temporary SAF stream failure")
+            )
+        )
+    }
+
+    @Test
+    fun explicitWorkbookFormatFailuresArePermanent() {
+        assertTrue(
+            SmsArchiveImportFailurePolicy.isPermanentReadFailure(
+                com.example.domain.sms.SmsArchivePermanentReadException("malformed workbook")
+            )
+        )
     }
 
     @Test

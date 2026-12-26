@@ -22,7 +22,7 @@ interface SmsStreamingSpreadsheetReader : Closeable {
 /** Chooses a reader from verified file signatures, not the display-name extension alone. */
 object SmsStreamingReaderFactory {
     // [معدل] استيراد SMS يقبل مصنفات Excel فقط؛ CSV وTSV والملفات بلا امتداد معطلة.
-    private val extensions = setOf("xlsx", "xlsm", "xls", "csv", "tsv")
+    private val extensions = setOf("xlsx", "xlsm", "xls")
     private val zipSignature = byteArrayOf(0x50, 0x4b, 0x03, 0x04)
     private val oleSignature = byteArrayOf(0xd0.toByte(), 0xcf.toByte(), 0x11, 0xe0.toByte(), 0xa1.toByte(), 0xb1.toByte(), 0x1a, 0xe1.toByte())
 
@@ -45,11 +45,14 @@ object SmsStreamingReaderFactory {
         cacheDirectory: File,
         previewMode: Boolean = false
     ): SmsStreamingSpreadsheetReader {
-        require(file.isFile && file.length() > 0L) { "ملف التفريغ فارغ أو غير موجود." }
+        require(!SmsArchiveFilenameParser.isExcludedNonSmsFileName(file.name)) {
+            "تم استبعاد ملف جهات الاتصال أو الملف غير المخصص لأرشيف SMS قبل قراءة محتواه."
+        }
         val extension = file.extension.lowercase(Locale.ROOT)
         require(extension in extensions) {
             "يُسمح باستيراد ملفات SMS بصيغ Excel فقط: XLSX أو XLS أو XLSM."
         }
+        require(file.isFile && file.length() > 0L) { "ملف التفريغ فارغ أو غير موجود." }
         val prefix = readPrefix(file)
         val isZip = prefix.size >= 4 && prefix.copyOfRange(0, 4).contentEquals(zipSignature)
         val isOle = prefix.size >= 8 && prefix.copyOfRange(0, 8).contentEquals(oleSignature)
@@ -67,13 +70,13 @@ object SmsStreamingReaderFactory {
                 }
                 SmsLegacyXlsStreamingReader(file, previewMode)
             }
-            "csv", "tsv" -> SmsDelimitedStreamingReader(file)
             else -> throw IllegalArgumentException("صيغة الملف غير مدعومة في استيراد SMS.")
         }
     }
 
     fun isSupportedExtension(name: String): Boolean =
-        name.substringAfterLast('.', "").lowercase(Locale.ROOT) in extensions
+        !SmsArchiveFilenameParser.isExcludedNonSmsFileName(name) &&
+            name.substringAfterLast('.', "").lowercase(Locale.ROOT) in extensions
 
 
     fun shouldSkipLegacyXls(name: String, prefix: ByteArray, sizeBytes: Long): Boolean {

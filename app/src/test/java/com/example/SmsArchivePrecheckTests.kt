@@ -1,6 +1,10 @@
 package com.example
 
 import com.example.domain.sms.SmsArchivePrecheck
+import com.example.ui.viewmodel.SmsArchiveStagingByteBudget
+import com.example.ui.viewmodel.SmsArchiveAcceptedPreviewSlots
+import com.example.ui.viewmodel.calculateSmsStagingBudgetLimitBytes
+import com.example.ui.viewmodel.resolveSmsArchiveProgressDisplay
 import com.example.domain.sms.SmsArchiveMonotonicProgress
 import com.example.domain.sms.SmsArchiveProgressSnapshot
 import com.example.domain.sms.SmsTemplatePeek
@@ -8,6 +12,7 @@ import com.example.domain.sms.SmsTemplatePeekResult
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -16,7 +21,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -25,10 +33,55 @@ import java.util.zip.ZipOutputStream
 class SmsArchivePrecheckTests {
 
     @Test
-    fun rejectsNonTemplateWorkbookBeforeStagingOrHashing() = runBlocking {
+    fun batchProgressUsesOneStableUnitFromTheFirstUpdate() {
+        val beforeAnyFileCompletes = resolveSmsArchiveProgressDisplay(
+            batchIndex = 0,
+            batchCount = 500,
+            processedRows = 12_000L,
+            fallbackTotal = 500L
+        )
+        assertEquals(0L, beforeAnyFileCompletes.done)
+        assertEquals(500L, beforeAnyFileCompletes.total)
+        assertTrue(beforeAnyFileCompletes.isFileCount)
+
+        val afterOneFileCompletes = resolveSmsArchiveProgressDisplay(
+            batchIndex = 1,
+            batchCount = 500,
+            processedRows = 24_000L,
+            fallbackTotal = 500L
+        )
+        assertEquals(1L, afterOneFileCompletes.done)
+        assertEquals(beforeAnyFileCompletes.total, afterOneFileCompletes.total)
+        assertEquals(beforeAnyFileCompletes.isFileCount, afterOneFileCompletes.isFileCount)
+
+        val beforeFirstWorkerCheckpoint = resolveSmsArchiveProgressDisplay(
+            batchIndex = 0,
+            batchCount = 0,
+            processedRows = 0L,
+            fallbackTotal = 500L,
+            fallbackIsFileCount = true
+        )
+        assertEquals(0L, beforeFirstWorkerCheckpoint.done)
+        assertEquals(500L, beforeFirstWorkerCheckpoint.total)
+        assertTrue(beforeFirstWorkerCheckpoint.isFileCount)
+
+        val singleFileProgress = resolveSmsArchiveProgressDisplay(
+            batchIndex = 0,
+            batchCount = 0,
+            processedRows = 375L,
+            fallbackTotal = 0L
+        )
+        assertEquals(375L, singleFileProgress.done)
+        assertEquals(0L, singleFileProgress.total)
+        assertFalse(singleFileProgress.isFileCount)
+    }
+
+    @Test
+    fun rejectsNonTemplateDelimitedFileBeforeStagingOrHashing() = runBlocking {
+        val contactsCsv = "Full Name,Mobile1,Mobile2,Email\nAhmed,771234567,712345678,ahmed@example.com"
         val peek = SmsTemplatePeek.inspect(
-            "unrelated.xlsx",
-            ByteArrayInputStream(workbookWithWorksheet(nonSmsWorksheet()))
+            "contacts.csv",
+            ByteArrayInputStream(contactsCsv.toByteArray(Charsets.UTF_8))
         )
         assertEquals(SmsTemplatePeekResult.NO_MATCH, peek)
 
@@ -49,33 +102,179 @@ class SmsArchivePrecheckTests {
     }
 
     @Test
-    fun matchesStrictTemplateWhenSharedStringsFollowTheWorksheetEntry() {
+    fun xlsxStreamPeekBoundsCombinedCellTextWithinOneRow() {
+        val cellText = "x".repeat(900_000)
+        val cells = buildString {
+            repeat(3) { column ->
+                val letter = ('A'.code + column).toChar()
+                append("""<c r="$letter" t="inlineStr"><is><t>""")
+                append(cellText)
+                append("</t></is></c>")
+            }
+        }
+        val worksheet = """<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData><row r="1">$cells</row></sheetData></worksheet>"""
+        val peek = SmsTemplatePeek.inspect(
+            "messages.xlsx",
+            ByteArrayInputStream(workbookWithWorksheet(worksheet))
+        )
+        assertEquals(
+            "An oversized uncertain row must take the safe full-inspection fallback, not exceed the peek heap budget.",
+            SmsTemplatePeekResult.INDETERMINATE,
+            peek
+        )
+    }
+
+    @Test
+    fun xlsxPrecheckNeverExpandsDocumentTypeEntitiesIntoApprovedSmsHeaders() {
+        val worksheet = """<?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE worksheet [
+                <!ENTITY h1 "Sends">
+                <!ENTITY h2 "Receives">
+                <!ENTITY h3 "DateSend">
+                <!ENTITY h4 "DateReceive">
+                <!ENTITY h5 "Messages">
+            ]>
+            <worksheet><sheetData>
+              <row r="1">
+                <c r="A1" t="inlineStr"><is><t>&h1;</t></is></c>
+                <c r="B1" t="inlineStr"><is><t>&h2;</t></is></c>
+                <c r="C1" t="inlineStr"><is><t>&h3;</t></is></c>
+                <c r="D1" t="inlineStr"><is><t>&h4;</t></is></c>
+                <c r="E1" t="inlineStr"><is><t>&h5;</t></is></c>
+              </row>
+              <row r="2">
+                <c r="A2" t="inlineStr"><is><t>771234567</t></is></c>
+                <c r="B2" t="inlineStr"><is><t>712345678</t></is></c>
+                <c r="C2" t="inlineStr"><is><t>2022-04-03</t></is></c>
+                <c r="D2" t="inlineStr"><is><t>2022-04-03</t></is></c>
+                <c r="E2" t="inlineStr"><is><t>مرحبا</t></is></c>
+              </row>
+            </sheetData></worksheet>""".trimIndent()
+
+        assertEquals(
+            "DOCTYPE entities must not be expanded into a valid-looking allowlisted SMS schema.",
+            SmsTemplatePeekResult.INDETERMINATE,
+            SmsTemplatePeek.inspect("malicious.xlsx", ByteArrayInputStream(workbookWithWorksheet(worksheet)))
+        )
+    }
+
+    @Test
+    fun rejectsGenericArabicFourColumnSchemaOutsideApprovedTemplates() {
+        val csv = "من,إلى,المضمون,التاريخ\n712345678,771234567,رسالة,2026-12-01"
+        assertEquals(
+            SmsTemplatePeekResult.NO_MATCH,
+            SmsTemplatePeek.inspect("generic.csv", ByteArrayInputStream(csv.toByteArray(Charsets.UTF_8)))
+        )
+    }
+
+    @Test
+    fun stagingByteBudgetNeverReservesBeyondItsLimitAndReleasesFailedCopies() {
+        val budget = SmsArchiveStagingByteBudget(100L)
+        assertTrue(budget.tryReserve(60L))
+        assertFalse(budget.tryReserve(50L))
+        budget.release(20L)
+        assertTrue(budget.tryReserve(40L))
+        assertFalse(budget.tryReserve(21L))
+        budget.release(80L)
+        assertTrue(budget.tryReserve(100L))
+    }
+
+    @Test
+    fun acceptedPreviewSlotsEnforceThe500FileCapUnderConcurrentPrechecks() {
+        val capacity = 500
+        val slots = SmsArchiveAcceptedPreviewSlots(capacity)
+        val pool = Executors.newFixedThreadPool(16)
+        val start = CountDownLatch(1)
+        try {
+            val attempts = (0 until 1_000).map {
+                pool.submit<Boolean> {
+                    start.await()
+                    slots.tryReserve()
+                }
+            }
+            start.countDown()
+            val accepted = attempts.count { it.get() }
+            assertEquals("Concurrent inspection must never reserve more than the configured cap.", capacity, accepted)
+            repeat(capacity) { slots.release() }
+            assertTrue("A released slot must be available for the next accepted file.", slots.tryReserve())
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun stagingBudgetUsesAllocatableBytesWithSafetyReserveAndHardBatchCap() {
+        val safetyReserve = 256L * 1024L * 1024L
+        val maxBatchBytes = 4L * 1024L * 1024L * 1024L
+
+        assertEquals(0L, calculateSmsStagingBudgetLimitBytes(0L))
+        assertEquals(0L, calculateSmsStagingBudgetLimitBytes(safetyReserve))
+        assertEquals(1L, calculateSmsStagingBudgetLimitBytes(safetyReserve + 1L))
+        assertEquals(
+            maxBatchBytes,
+            calculateSmsStagingBudgetLimitBytes(safetyReserve + maxBatchBytes)
+        )
+        assertEquals(maxBatchBytes, calculateSmsStagingBudgetLimitBytes(Long.MAX_VALUE))
+        assertEquals(0L, calculateSmsStagingBudgetLimitBytes(Long.MIN_VALUE))
+    }
+
+    @Test
+    fun rejectsSingleSheetContactXlsxFromSourceStreamWithoutStaging() = runBlocking {
+        val bytes = workbookWithWorksheet(nonSmsWorksheet())
+        val peek = SmsTemplatePeek.inspect("contacts.xlsx", ByteArrayInputStream(bytes))
+        assertEquals(SmsTemplatePeekResult.NO_MATCH, peek)
+        val stageCount = AtomicInteger(0)
+        val staged = SmsArchivePrecheck.stageIfAccepted(
+            peek = { peek },
+            stage = { stageCount.incrementAndGet() }
+        )
+        assertNull(staged)
+        assertEquals(0, stageCount.get())
+    }
+
+    @Test
+    fun xlsxHeaderBeyondFirstFifteenRowsFallsBackInsteadOfBeingRejected() {
+        val rows = buildString {
+            repeat(15) { row ->
+                append("""<row r="${row + 1}"><c r="A${row + 1}" t="inlineStr"><is><t>Report preamble</t></is></c></row>""")
+            }
+            append("""<row r="16"><c r="A16" t="inlineStr"><is><t>Sends</t></is></c><c r="B16" t="inlineStr"><is><t>Receives</t></is></c><c r="C16" t="inlineStr"><is><t>DateSend</t></is></c><c r="D16" t="inlineStr"><is><t>DateReceive</t></is></c><c r="E16" t="inlineStr"><is><t>Messages</t></is></c></row>""")
+            repeat(5) { index ->
+                val row = index + 17
+                append("""<row r="$row"><c r="A$row" t="inlineStr"><is><t>771234567</t></is></c><c r="B$row" t="inlineStr"><is><t>712345678</t></is></c><c r="C$row" t="inlineStr"><is><t>2022-04-03</t></is></c><c r="D$row" t="inlineStr"><is><t>2022-04-03</t></is></c><c r="E$row" t="inlineStr"><is><t>مرحبا</t></is></c></row>""")
+            }
+        }
+        assertEquals(
+            SmsTemplatePeekResult.INDETERMINATE,
+            SmsTemplatePeek.inspect("late-header.xlsx", ByteArrayInputStream(workbookWithWorksheet(
+                """<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>$rows</sheetData></worksheet>"""
+            )))
+        )
+    }
+
+    @Test
+    fun nonSeekableXlsxPrecheckReturnsIndeterminateForSafeStagingFallback() {
         val bytes = workbookWithWorksheet(
             worksheet = sharedStringWorksheet(),
             sharedStrings = sharedStrings()
         )
         assertEquals(
-            SmsTemplatePeekResult.MATCH,
+            SmsTemplatePeekResult.INDETERMINATE,
             SmsTemplatePeek.inspect("export.xlsx", ByteArrayInputStream(bytes))
         )
     }
 
     @Test
-    fun rejectsHeaderOutsideFirstSixtyWorksheetRows() {
-        val rows = buildString {
-            append("""<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>""")
-            for (row in 1..60) {
-                append("""<row r="$row"><c r="A$row" t="inlineStr"><is><t>Report preamble</t></is></c></row>""")
-            }
-            append("""<row r="61"><c r="A61" t="inlineStr"><is><t>Sends</t></is></c><c r="B61" t="inlineStr"><is><t>Receives</t></is></c><c r="C61" t="inlineStr"><is><t>DateSend</t></is></c><c r="D61" t="inlineStr"><is><t>DateReceive</t></is></c><c r="E61" t="inlineStr"><is><t>Messages</t></is></c></row>""")
-            append("""<row r="62"><c r="A62" t="inlineStr"><is><t>771234567</t></is></c><c r="B62" t="inlineStr"><is><t>712345678</t></is></c><c r="C62" t="inlineStr"><is><t>2022-04-03</t></is></c><c r="D62" t="inlineStr"><is><t>2022-04-03</t></is></c><c r="E62" t="inlineStr"><is><t>مرحبا</t></is></c></row>""")
-            append("</sheetData></worksheet>")
+    fun rejectsDelimitedHeaderOutsideFirstTwoHundredPhysicalLines() {
+        val csv = buildString {
+            repeat(200) { append("Report preamble\n") }
+            append("Sends,Receives,DateSend,DateReceive,Messages\n")
+            append("771234567,712345678,2022-04-03,2022-04-03,مرحبا\n")
         }
-        val result = SmsTemplatePeek.inspect(
-            "export.xlsx",
-            ByteArrayInputStream(workbookWithWorksheet(rows))
+        assertEquals(
+            SmsTemplatePeekResult.NO_MATCH,
+            SmsTemplatePeek.inspect("late-header.csv", ByteArrayInputStream(csv.toByteArray(Charsets.UTF_8)))
         )
-        assertEquals(SmsTemplatePeekResult.NO_MATCH, result)
     }
 
 
@@ -92,10 +291,16 @@ class SmsArchivePrecheckTests {
             }
             append("</sheetData></worksheet>")
         }
-        assertEquals(
-            SmsTemplatePeekResult.MATCH,
-            SmsTemplatePeek.inspect("row-60.xlsx", ByteArrayInputStream(workbookWithWorksheet(rows)))
-        )
+        val file = File.createTempFile("sms-row-60", ".xlsx")
+        try {
+            file.writeBytes(workbookWithWorksheet(rows))
+            assertEquals(
+                SmsTemplatePeekResult.MATCH,
+                SmsTemplatePeek.inspect("row-60.xlsx", file)
+            )
+        } finally {
+            file.delete()
+        }
     }
 
 
@@ -139,7 +344,7 @@ class SmsArchivePrecheckTests {
     }
 
     @Test
-    fun precheckAcceptsBothCsvAndTsvUsingTheFirstSixtyLines() {
+    fun precheckRejectsCsvAndTsvBeforeReadingTheirContents() {
         val csv = buildString {
             append("Sends,Receives,DateSend,DateReceive,Messages\n")
             for (index in 1..5) {
@@ -157,11 +362,11 @@ class SmsArchivePrecheckTests {
             }
         }
         assertEquals(
-            SmsTemplatePeekResult.MATCH,
+            SmsTemplatePeekResult.NO_MATCH,
             SmsTemplatePeek.inspect("export.csv", ByteArrayInputStream(csv.toByteArray(Charsets.UTF_8)))
         )
         assertEquals(
-            SmsTemplatePeekResult.MATCH,
+            SmsTemplatePeekResult.NO_MATCH,
             SmsTemplatePeek.inspect("export.tsv", ByteArrayInputStream(tsv.toByteArray(Charsets.UTF_8)))
         )
     }
@@ -187,6 +392,18 @@ class SmsArchivePrecheckTests {
         assertEquals((0 until 20).map { "file-$it" }, results)
         assertTrue("The pool should use more than one worker.", peak.get() > 1)
         assertTrue("The pool must never exceed four active inspections.", peak.get() <= 4)
+    }
+
+    @Test
+    fun boundedParallelInspectionPreservesNullableResults() = runBlocking {
+        val results: List<String?> = SmsArchivePrecheck.mapOrderedWithLimit(
+            items = listOf(0, 1, 2, 3),
+            maxParallelism = 2
+        ) { index ->
+            if (index % 2 == 0) null else "file-$index"
+        }
+
+        assertEquals(listOf(null, "file-1", null, "file-3"), results)
     }
 
     @Test

@@ -41,18 +41,15 @@ class SmsRealWorldTemplatesTests {
     }
 
     @Test
-    fun detectsInstantMessagesModel1087WithDirectArabicEndpoints() {
+    fun rejectsDirectArabicEndpointsWithoutFullCellebriteMarkers() {
         val rows = listOf(
             row("رسائل فورية", 1, "رسائل فورية (1087)"),
             row("رسائل فورية", 2, "من", "إلى", "المضمون", "الختم الزمني: التاريخ"),
             row("رسائل فورية", 3, "712345678", "777123456", "رسالة بين طرفين", "2020-05-22 10:57:15")
         )
         val detection = SmsColumnDetector.detect(rows)
-
-        assertEquals(SheetContentType.SMS, classify(rows).type)
-        assertEquals(1, detection.mapping?.receiverColumn)
-        assertEquals(2, detection.mapping?.bodyColumn)
-        assertEquals(3, detection.mapping?.dateColumn)
+        assertEquals(SheetContentType.UNCERTAIN, classify(rows).type)
+        assertNull(detection.mapping)
     }
 
     @Test
@@ -141,45 +138,29 @@ class SmsRealWorldTemplatesTests {
     }
 
     @Test
-    fun distinguishesMessageFormatSmsMmsFromFolderDirection() {
+    fun rejectsMessageFormatAndFolderWithoutApprovedCellebriteStructure() {
         val rows = listOf(
-            row(
-                "Cellebrite", 1,
-                "من", "إلى", "المضمون", "الختم الزمني-التاريخ",
-                "نوع الرسالة", "المجلد"
-            ),
-            row(
-                "Cellebrite", 2,
-                "712345678", "777123456", "رسالة", "2020-05-22 10:57:15",
-                "MMS", "Sent"
-            )
+            row("Cellebrite", 1, "من", "إلى", "المضمون", "الختم الزمني-التاريخ",
+                "نوع الرسالة", "المجلد"),
+            row("Cellebrite", 2, "712345678", "777123456", "رسالة", "2020-05-22 10:57:15",
+                "MMS", "Sent")
         )
         val detection = SmsColumnDetector.detect(rows)
-
-        assertEquals(SheetContentType.SMS, classify(rows).type)
-        assertEquals(5, detection.mapping?.directionColumn)
+        assertEquals(SheetContentType.UNCERTAIN, classify(rows).type)
+        assertNull(detection.mapping)
     }
 
     @Test
-    fun recognizesSentAndReadDateHeadersAsTimestampCandidates() {
+    fun rejectsSentAndReadDateColumnsWithoutApprovedCellebriteStructure() {
         val rows = listOf(
-            row(
-                "Cellebrite", 1,
-                "من", "إلى", "المضمون", "مقروءة-التاريخ",
-                "أرسل-التاريخ", "نوع الرسالة", "المجلد"
-            ),
-            row(
-                "Cellebrite", 2,
-                "712345678", "777123456", "رسالة",
-                "2020-05-22 10:58:00", "2020-05-22 10:57:15", "SMS", "Inbox"
-            )
+            row("Cellebrite", 1, "من", "إلى", "المضمون", "مقروءة-التاريخ",
+                "أرسل-التاريخ", "نوع الرسالة", "المجلد"),
+            row("Cellebrite", 2, "712345678", "777123456", "رسالة",
+                "2020-05-22 10:58:00", "2020-05-22 10:57:15", "SMS", "Inbox")
         )
         val detection = SmsColumnDetector.detect(rows)
-
-        assertEquals(SheetContentType.SMS, classify(rows).type)
-        assertEquals(listOf(3), detection.receivedTimestampCandidates)
-        assertEquals(listOf(4), detection.sentTimestampCandidates)
-        assertTrue(detection.requiresOwnerPhoneForTimestampSelection)
+        assertEquals(SheetContentType.UNCERTAIN, classify(rows).type)
+        assertNull(detection.mapping)
     }
 
     @Test
@@ -321,28 +302,24 @@ class SmsRealWorldTemplatesTests {
     }
 
     @Test
-    fun directAndCellebriteTemplatesAcceptArabicAliasesAndPunctuationVariants() {
+    fun rejectsGenericDirectAndIncompleteCellebriteLayoutsOutsideSevenTemplates() {
         val directRows = listOf(
             row("Instant", 1, "المرسل", "رقم المستلم", "نص الرسالة", "التاريخ"),
             row("Instant", 2, "771234567", "712345678", "رسالة مباشرة", "2022-04-03 10:00:00")
         )
         val direct = SmsColumnDetector.detect(directRows)
-        assertEquals(SheetContentType.SMS, classify(directRows).type)
-        assertEquals(0, direct.mapping?.senderColumn)
-        assertEquals(1, direct.mapping?.receiverColumn)
-        assertEquals(2, direct.mapping?.bodyColumn)
-        assertEquals(3, direct.mapping?.dateColumn)
+        assertEquals(SheetContentType.UNCERTAIN, classify(directRows).type)
+        assertNull(direct.mapping)
 
         val cellebriteRows = listOf(
-            row("Cellebrite", 1, "Sender (From)", "إلى", "Message Data", "Date/Time", "نوع الرسالة", "المجلد"),
-            row("Cellebrite", 2, "771234567", "712345678", "رسالة", "2022-04-03 10:00:00", "SMS", "Inbox")
+            row("Cellebrite", 1, "Sender (From)", "إلى", "Message Data", "Date/Time",
+                "نوع الرسالة", "المجلد"),
+            row("Cellebrite", 2, "771234567", "712345678", "رسالة", "2022-04-03 10:00:00",
+                "SMS", "Inbox")
         )
         val cellebrite = SmsColumnDetector.detect(cellebriteRows)
-        assertEquals(SheetContentType.SMS, classify(cellebriteRows).type)
-        assertEquals(0, cellebrite.mapping?.senderColumn)
-        assertEquals(1, cellebrite.mapping?.receiverColumn)
-        assertEquals(2, cellebrite.mapping?.bodyColumn)
-        assertEquals(3, cellebrite.mapping?.dateColumn)
+        assertEquals(SheetContentType.UNCERTAIN, classify(cellebriteRows).type)
+        assertNull(cellebrite.mapping)
     }
 
     @Test

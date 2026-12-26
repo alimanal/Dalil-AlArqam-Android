@@ -57,6 +57,12 @@ class SmsArchiveRepository(
         smsDao.updateArchivePeriod(archiveId, year, month, null, false, System.currentTimeMillis())
     }
 
+    /** Moves existing handset archives to a year without touching their month or child rows. */
+    suspend fun moveArchivesToYear(archiveIds: List<Long>, targetYear: Int): Int {
+        validateArchivePeriod(targetYear, null)
+        return smsDao.moveArchivesToYear(archiveIds, targetYear)
+    }
+
     companion object {
         val SMS_MONTH_NAMES = listOf("يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر")
     }

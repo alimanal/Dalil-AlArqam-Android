@@ -1,13 +1,16 @@
 package com.example.data.db.dao
 
+import android.database.Cursor
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.RawQuery
 import androidx.room.RoomDatabase
+import androidx.room.Transaction
 import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteQuery
+import androidx.sqlite.db.SimpleSQLiteQuery
 import java.text.Normalizer
 import java.util.Locale
 import com.example.data.db.entity.SmsArchiveEntity
@@ -119,6 +122,109 @@ interface SmsArchiveDao {
 
     @Query("SELECT * FROM sms_archives WHERE id = :archiveId LIMIT 1")
     suspend fun getArchive(archiveId: Long): SmsArchiveEntity?
+
+    @Query("SELECT * FROM sms_archives WHERE id IN (:archiveIds)")
+    suspend fun getArchivesByIds(archiveIds: List<Long>): List<SmsArchiveEntity>
+
+    @Query("SELECT COUNT(*) FROM sms_archives WHERE archiveYear = :year AND id != :containerId")
+    suspend fun countOtherArchivesInYear(year: Int, containerId: Long): Int
+
+    @Query("SELECT COUNT(*) FROM sms_archive_files WHERE archiveId = :archiveId")
+    suspend fun countFilesForArchive(archiveId: Long): Int
+
+    @Query("SELECT COUNT(*) FROM sms_messages WHERE archiveId = :archiveId")
+    suspend fun countMessagesForArchive(archiveId: Long): Int
+
+    @Query("""
+        SELECT DISTINCT a.archiveYear FROM sms_archives a
+        WHERE a.archiveYear IS NOT NULL
+          AND NOT (a.isPeriodContainer = 1 AND a.archiveMonth IS NULL)
+          AND NOT EXISTS (
+            SELECT 1 FROM sms_archives c
+            WHERE c.isPeriodContainer = 1
+              AND c.archiveYear = a.archiveYear
+              AND c.archiveMonth IS NULL
+          )
+    """)
+    suspend fun findYearsMissingYearContainer(): List<Int>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertArchiveIfAbsent(archive: SmsArchiveEntity): Long
+
+    /** Ensures legacy year-group markers exist without changing any restored archive identity. */
+    @Transaction
+    suspend fun ensureYearContainersForClassifiedArchives() {
+        val now = System.currentTimeMillis()
+        findYearsMissingYearContainer().forEach { year ->
+            insertArchiveIfAbsent(
+                SmsArchiveEntity(
+                    name = "أرشيف عام $year",
+                    createdAt = now,
+                    updatedAt = now,
+                    isPeriodContainer = true,
+                    archiveYear = year,
+                    archiveMonth = null
+                )
+            )
+        }
+    }
+
+    /**
+     * Reclassifies selected handset archives atomically. Month, owner, collection,
+     * source-folder and child-row identities are intentionally untouched.
+     */
+    @Transaction
+    suspend fun moveArchivesToYear(archiveIds: List<Long>, targetYear: Int): Int {
+        require(targetYear in 1900..2200) { "السنة خارج النطاق المقبول." }
+        val ids = archiveIds.distinct()
+        require(ids.isNotEmpty()) { "حدد أرشيفاً واحداً على الأقل." }
+        // Stay below SQLite's bind-parameter ceiling even when the user selects a very large archive set.
+        val selected = ids.chunked(500).flatMap { getArchivesByIds(it) }.filterNot { it.isPeriodContainer }
+        require(selected.size == ids.size) {
+            "تغيرت قائمة الأرشيفات المحددة أو لم تعد بعض السجلات متاحة؛ لم يُنقل أي أرشيف."
+        }
+        require(selected.isNotEmpty()) { "لم يتم العثور على أرشيفات قابلة للنقل." }
+        val now = System.currentTimeMillis()
+        if (findPeriodContainer(targetYear, null) == null) {
+            insertArchiveIfAbsent(
+                SmsArchiveEntity(
+                    name = "أرشيف عام $targetYear",
+                    createdAt = now,
+                    updatedAt = now,
+                    isPeriodContainer = true,
+                    archiveYear = targetYear,
+                    archiveMonth = null
+                )
+            )
+        }
+        selected.forEach { archive ->
+            updateArchivePeriod(
+                archiveId = archive.id,
+                year = targetYear,
+                month = archive.archiveMonth,
+                note = archive.archiveNote,
+                isPeriodContainer = false,
+                updatedAt = now
+            )
+        }
+        selected.mapNotNull { it.archiveYear }.filter { it != targetYear }.distinct().forEach { oldYear ->
+            val oldContainer = findPeriodContainer(oldYear, null) ?: return@forEach
+            val hasArchives = countOtherArchivesInYear(oldYear, oldContainer.id) > 0
+            val hasFiles = countFilesForArchive(oldContainer.id) > 0
+            val hasMessages = countMessagesForArchive(oldContainer.id) > 0
+            val hasPreservedMetadata = !oldContainer.folderUri.isNullOrBlank() ||
+                !oldContainer.collectionName.isNullOrBlank() ||
+                !oldContainer.collectionId.isNullOrBlank() ||
+                !oldContainer.archiveNote.isNullOrBlank() ||
+                !oldContainer.ownerName.isNullOrBlank() ||
+                !oldContainer.ownerPhone.isNullOrBlank() ||
+                oldContainer.ownerPhoneAliases.isNotBlank()
+            if (!hasArchives && !hasFiles && !hasMessages && !hasPreservedMetadata) {
+                deleteArchive(oldContainer.id)
+            }
+        }
+        return selected.size
+    }
 
     @Query("SELECT * FROM sms_archives WHERE isPeriodContainer = 1 AND archiveYear = :year AND ((archiveMonth IS NULL AND :month IS NULL) OR archiveMonth = :month) ORDER BY id DESC LIMIT 1")
     suspend fun findPeriodContainer(year: Int, month: Int?): SmsArchiveEntity?
@@ -234,12 +340,11 @@ interface SmsArchiveDao {
         status: String
     )
 
-    @Query("""
-        SELECT id, senderNormalized, receiverNormalized, timestampMs
-        FROM sms_messages
-        WHERE archiveId = :archiveId
-    """)
-    suspend fun loadArchiveDuplicateMetadata(archiveId: Long): List<SmsMessageDuplicateMetadata>
+    @RawQuery
+    fun findDuplicateCandidatesCursor(query: SupportSQLiteQuery): Cursor
+
+    @RawQuery
+    fun findSourceRowCandidatesCursor(query: SupportSQLiteQuery): Cursor
 
     @Query("SELECT id, body FROM sms_messages WHERE id IN (:messageIds)")
     suspend fun loadDuplicateMessageBodies(messageIds: List<Long>): List<SmsMessageDuplicateBody>
@@ -566,8 +671,7 @@ suspend fun SmsArchiveDao.insertMessagesDeduplicated(
 internal suspend fun SmsArchiveDao.insertMessagesDeduplicatedFast(
     database: RoomDatabase,
     messages: List<SmsMessageEntity>,
-    ownerPhone: String? = null,
-    duplicateIndex: SmsArchiveDuplicateIndex? = null
+    ownerPhone: String? = null
 ): SmsBatchInsertResult {
     if (messages.isEmpty()) return SmsBatchInsertResult(0, 0, 0, 0)
     val archiveId = messages.first().archiveId
@@ -585,25 +689,92 @@ internal suspend fun SmsArchiveDao.insertMessagesDeduplicatedFast(
             return@withTransaction SmsBatchInsertResult(0, duplicateInBatch, 0, 0)
         }
 
-        val notYetStored = if (duplicateIndex != null) {
-            require(duplicateIndex.archiveId == archiveId) { "فهرس منع التكرار لا يخص هذا الأرشيف." }
-            val possibleMatches = duplicateIndex.candidateMessageIds(candidates.keys)
-            val existingBodiesById = possibleMatches
-                .distinct()
-                .chunked(DUPLICATE_LOOKUP_CHUNK_SIZE)
-                .flatMap { ids -> loadDuplicateMessageBodies(ids) }
-                .associate { it.id to it.body }
-            candidates.filterKeys { !duplicateIndex.contains(it, existingBodiesById) }.values
-        } else {
-            val minTimestamp = candidates.keys.minOf { it.timestampMs }
-            val maxTimestamp = candidates.keys.maxOf { it.timestampMs }
-            val existing: HashSet<SmsContentIdentity> =
-                findExistingMessagesInTimestampRange(archiveId, minTimestamp, maxTimestamp)
-                    .map { smsContentIdentity(it.senderNormalized, it.receiverNormalized, it.timestampMs, it.body, ownerPhone) }
-                    .toHashSet()
-            candidates.filterKeys { it !in existing }.values
+        // Query only endpoint/timestamp tuples present in this bounded input batch.
+        // The composite Room indexes narrow each lookup to matching conversations; unlike
+        // the former session index this never loads all SMS metadata for a 20M-row archive.
+        // First recognize exact physical-row replays from a prior WorkManager attempt.
+        // The source-row unique index keeps this lookup bounded to at most one row per candidate.
+        val replayedIdentities = HashSet<SmsContentIdentity>()
+        val identityByMessage = candidates.entries.associate { (identity, message) -> message to identity }
+        candidates.values.chunked(DUPLICATE_LOOKUP_CHUNK_SIZE).forEach { chunk ->
+            val candidatesBySourceRow = chunk.associate { message ->
+                Triple(message.sourceFileId, message.sheetName, message.rowNumber) to identityByMessage.getValue(message)
+            }
+            val args = ArrayList<Any>(chunk.size * 3)
+            val predicates = chunk.joinToString(" OR ") {
+                args += it.sourceFileId
+                args += it.sheetName
+                args += it.rowNumber
+                "(sourceFileId = ? AND sheetName = ? AND rowNumber = ?)"
+            }
+            val query = SimpleSQLiteQuery(
+                """
+                SELECT sourceFileId, sheetName, rowNumber,
+                       senderNormalized, receiverNormalized, timestampMs, body
+                FROM sms_messages
+                WHERE $predicates
+                """.trimIndent(),
+                args.toTypedArray()
+            )
+            findSourceRowCandidatesCursor(query).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val sourceKey = Triple(cursor.getLong(0), cursor.getString(1), cursor.getLong(2))
+                    val candidateIdentity = candidatesBySourceRow[sourceKey] ?: continue
+                    val identity = smsContentIdentity(
+                        cursor.getString(3),
+                        cursor.getString(4),
+                        cursor.getLong(5),
+                        cursor.getString(6),
+                        ownerPhone
+                    )
+                    if (identity == candidateIdentity) {
+                        replayedIdentities += candidateIdentity
+                    }
+                }
+            }
         }
-        val duplicateInArchive = candidates.size - notYetStored.size
+
+        var duplicateInArchive = 0
+        val remainingCandidates = candidates.values.filter {
+            identityByMessage.getValue(it) !in replayedIdentities
+        }
+        val notYetStored = remainingCandidates.chunked(DUPLICATE_LOOKUP_CHUNK_SIZE).flatMap { chunk ->
+            val candidatesByIdentity = chunk.associateBy { identityByMessage.getValue(it) }
+            val args = ArrayList<Any>(1 + chunk.size * 3)
+            args += archiveId
+            val predicates = chunk.joinToString(" OR ") {
+                args += it.senderNormalized
+                args += it.receiverNormalized
+                args += it.timestampMs
+                "(senderNormalized = ? AND receiverNormalized = ? AND timestampMs = ?)"
+            }
+            val query = SimpleSQLiteQuery(
+                """
+                SELECT senderNormalized, receiverNormalized, timestampMs, body
+                FROM sms_messages
+                WHERE archiveId = ? AND ($predicates)
+                """.trimIndent(),
+                args.toTypedArray()
+            )
+            val existingIdentities = HashSet<SmsContentIdentity>()
+            findDuplicateCandidatesCursor(query).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val identity = smsContentIdentity(
+                        cursor.getString(0),
+                        cursor.getString(1),
+                        cursor.getLong(2),
+                        cursor.getString(3),
+                        ownerPhone
+                    )
+                    if (identity in candidatesByIdentity) {
+                        existingIdentities += identity
+                        if (existingIdentities.size == candidatesByIdentity.size) break
+                    }
+                }
+            }
+            duplicateInArchive += existingIdentities.size
+            chunk.filter { identityByMessage.getValue(it) !in existingIdentities }
+        }
         if (notYetStored.isEmpty()) {
             return@withTransaction SmsBatchInsertResult(0, duplicateInBatch, duplicateInArchive, 0)
         }
@@ -646,7 +817,6 @@ internal suspend fun SmsArchiveDao.insertMessagesDeduplicatedFast(
                     ignoredSourceRowConflicts++
                 } else {
                     inserted++
-                    duplicateIndex?.add(insertedId, message)
                 }
             }
         } finally {
@@ -656,7 +826,7 @@ internal suspend fun SmsArchiveDao.insertMessagesDeduplicatedFast(
     }
 }
 
-private const val DUPLICATE_LOOKUP_CHUNK_SIZE = 500
+private const val DUPLICATE_LOOKUP_CHUNK_SIZE = 200
 private val DUPLICATE_BODY_WHITESPACE_REGEX = Regex("""\s+""")
 /**
  * Session-scoped archive duplicate index.

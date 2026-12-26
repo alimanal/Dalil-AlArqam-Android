@@ -13,8 +13,64 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.TimeZone
+import java.util.Locale
 
 class SmsImportPipelineTests {
+
+    @Test
+    fun excludesLogsGmailAndReportFromAnyFilenamePositionAndCasing() {
+        val excludedNames = listOf(
+            "LOGS.xlsx",
+            "Logs2025.xlsx",
+            "CallLogs2025.xlsx",
+            "app_logs.xlsx",
+            "prefix-LoGs_2026-final.xlsx",
+            "GMAIL.xlsx",
+            "GmailExport.xlsx",
+            "my_gmail_backup.xlsx",
+            "prefix-GmAiL99!.xlsx",
+            "Report.xlsx",
+            "REPORTS.xlsx",
+            "MonthlyReport.xlsx",
+            "SummaryReport2026.xlsx",
+            "prefix-rEpOrT-final.xlsx"
+        )
+
+        excludedNames.forEach { fileName ->
+            assertTrue(
+                "The filename marker must be matched partially and case-insensitively: $fileName",
+                SmsImportFilter.isExcludedFileName(fileName)
+            )
+        }
+    }
+
+    @Test
+    fun filenameExclusionUsesRootLocaleRatherThanDeviceLocale() {
+        val previousLocale = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"))
+            assertTrue(SmsImportFilter.isExcludedFileName("GMAIL-EXPORT.xlsx"))
+            assertTrue(SmsImportFilter.isExcludedFileName("LOGS2025.xlsx"))
+            assertTrue(SmsImportFilter.isExcludedFileName("MONTHLYREPORT.xlsx"))
+        } finally {
+            Locale.setDefault(previousLocale)
+        }
+    }
+
+    @Test
+    fun filenameExclusionDoesNotRejectUnrelatedSmsExports() {
+        listOf(
+            "sms-export.xlsx",
+            "messages_2025.xlsx",
+            "chat-history.xlsx",
+            "conversation-archive.xlsm"
+        ).forEach { fileName ->
+            assertFalse(
+                "Unrelated SMS export names must remain eligible: $fileName",
+                SmsImportFilter.isExcludedFileName(fileName)
+            )
+        }
+    }
 
     @Test
     fun twoThousandRowWorkerBatchesPreserveEveryMappedMessageAndFilteringDecision() {
@@ -410,9 +466,11 @@ class SmsImportPipelineTests {
         assertFalse(d4.requiresOwnerPhone)
 
         val m5Headers = MutableList(42) { "" }
+        m5Headers[0] = "#"; m5Headers[1] = "دردشة #"
         m5Headers[18] = "من"; m5Headers[19] = "إلى"; m5Headers[25] = "المضمون"
         m5Headers[30] = "الختم الزمني: التاريخ"; m5Headers[31] = "الختم الزمني: الوقت"
         val m5Data = MutableList(42) { "" }
+        m5Data[0] = "1"; m5Data[1] = "98"
         m5Data[18] = "Owner (المالك)"; m5Data[19] = "711234567"
         m5Data[25] = "رسالة داخل دردشة"; m5Data[30] = "45200.5"
         m5Data[31] = "23/01/2021 06:19:00 PM(UTC+3)"
@@ -451,6 +509,58 @@ class SmsImportPipelineTests {
         assertFalse(d7.requiresOwnerPhone)
     }
 
+
+    @Test
+    fun skipsNearMatchHeaderAndFindsTheFollowingApprovedTemplate() {
+        val rows = listOf(
+            SmsRawSpreadsheetRow("Export", 1, listOf("من", "إلى", "المضمون", "التاريخ")),
+            SmsRawSpreadsheetRow("Export", 2, listOf("SNo", "Name", "Phone", "Body", "Date", "Type")),
+            SmsRawSpreadsheetRow("Export", 3, listOf("1", "أحمد", "770250520", "رسالة", "2026-12-01", "inbox"))
+        )
+
+        val detection = SmsColumnDetector.detect(rows)
+        assertEquals(2L, detection.headerRowNumber)
+        assertNotNull(detection.mapping)
+        assertEquals(3, detection.mapping?.bodyColumn)
+    }
+
+    @Test
+    fun rejectsGenericArabicFourColumnLayoutOutsideTheSevenApprovedTemplates() {
+        val rows = listOf(
+            SmsRawSpreadsheetRow(
+                "أي ورقة",
+                1,
+                listOf("من", "إلى", "المضمون", "التاريخ")
+            ),
+            SmsRawSpreadsheetRow(
+                "أي ورقة",
+                2,
+                listOf("712345678", "771234567", "رسالة عادية", "2026-12-01")
+            )
+        )
+
+        val detection = SmsColumnDetector.detect(rows)
+        assertFalse(detection.hasHeaderRow && detection.mapping != null)
+        assertNull(detection.mapping)
+    }
+
+    @Test
+    fun rejectsArabicEndpointsWithTimestampButWithoutApprovedCellebriteMarkers() {
+        val rows = listOf(
+            SmsRawSpreadsheetRow(
+                "Messages",
+                1,
+                listOf("من", "إلى", "المضمون", "التاريخ", "الوقت")
+            ),
+            SmsRawSpreadsheetRow(
+                "Messages",
+                2,
+                listOf("712345678", "771234567", "رسالة", "2026-12-01", "10:00")
+            )
+        )
+
+        assertNull(SmsColumnDetector.detect(rows).mapping)
+    }
 
     @Test
     fun detectsLaboratoryRoleColumnFromFirstTwentyRowsAndUsesSentTimeWithoutOwner() {
@@ -625,7 +735,7 @@ class SmsImportPipelineTests {
     }
 
     @Test
-    fun prefersTheFirstRowAsHeadersWhenNoTitleOrDescriptionPrecedesIt() {
+    fun rejectsFourColumnArabicNearMatchEvenWhenItIsTheFirstHeaderRow() {
         val firstHeader = SmsRawSpreadsheetRow(
             "NormalExport", 1, listOf("من", "إلى", "المضمون", "الختم الزمني: التاريخ")
         )
@@ -636,9 +746,8 @@ class SmsImportPipelineTests {
             "NormalExport", 3, listOf("من", "إلى", "المضمون", "الختم الزمني: التاريخ")
         )
         val detected = SmsColumnDetector.detect(listOf(firstHeader, data, laterHeaderLikeRow))
-        assertEquals(1L, detected.headerRowNumber)
-        assertEquals(0, detected.mapping?.senderColumn)
-        assertEquals(1, detected.mapping?.receiverColumn)
+        assertNull(detected.mapping)
+        assertNull(detected.headerRowNumber)
     }
 
     @Test

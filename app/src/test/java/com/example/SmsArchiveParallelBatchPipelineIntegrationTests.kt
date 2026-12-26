@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.db.DaleelDatabase
-import com.example.data.db.dao.SmsArchiveDuplicateIndex
 import com.example.data.db.dao.insertMessagesDeduplicatedFast
 import com.example.data.db.entity.SmsArchiveEntity
 import com.example.data.db.entity.SmsArchiveFileEntity
@@ -29,7 +28,72 @@ class SmsArchiveParallelBatchPipelineIntegrationTests {
     )
 
     @Test
-    fun fourProducersFeedOneRoomWriterAndSharedDuplicateIndexAcrossSources() = runBlocking {
+    fun retryReplayDoesNotInflateArchiveDuplicatesButOtherSourcesStillDo() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val database = Room.inMemoryDatabaseBuilder(context, DaleelDatabase::class.java)
+            .addCallback(DaleelDatabase.SEED_CALLBACK)
+            .build()
+        try {
+            val dao = database.smsArchiveDao()
+            val archiveId = dao.insertArchive(
+                SmsArchiveEntity(
+                    name = "اختبار إعادة المحاولة",
+                    ownerName = "اختبار",
+                    ownerPhone = "+967771234567",
+                    createdAt = 1L,
+                    updatedAt = 1L
+                )
+            )
+            val firstSource = dao.insertArchiveFile(
+                SmsArchiveFileEntity(archiveId = archiveId, fileName = "first.xlsx",
+                    contentHash = "first", importedAt = 1L, status = "IMPORTING")
+            )
+            val secondSource = dao.insertArchiveFile(
+                SmsArchiveFileEntity(archiveId = archiveId, fileName = "second.xlsx",
+                    contentHash = "second", importedAt = 2L, status = "IMPORTING")
+            )
+            fun message(sourceId: Long, row: Long, body: String) = SmsMessageEntity(
+                archiveId = archiveId,
+                sourceFileId = sourceId,
+                sheetName = "Messages",
+                rowNumber = row,
+                senderRaw = "+967771234567",
+                receiverRaw = "+967770000001",
+                senderNormalized = "+967771234567",
+                receiverNormalized = "+967770000001",
+                body = body,
+                timestampMs = 1_800_000_000_000L,
+                importedAt = 1_800_000_000_100L
+            )
+
+            val original = message(firstSource, 7L, "مرحبا   بك")
+            assertEquals(1, dao.insertMessagesDeduplicatedFast(database, listOf(original)).inserted)
+
+            val replay = dao.insertMessagesDeduplicatedFast(database, listOf(original))
+            assertEquals(0, replay.inserted)
+            assertEquals("A replay of the same source row is not a new archive duplicate.", 0, replay.duplicateInArchive)
+
+            val crossSourceDuplicate = dao.insertMessagesDeduplicatedFast(
+                database,
+                listOf(message(secondSource, 3L, "مرحبا بك"))
+            )
+            assertEquals(0, crossSourceDuplicate.inserted)
+            assertEquals(1, crossSourceDuplicate.duplicateInArchive)
+
+            val distinctBodySameTimestamp = dao.insertMessagesDeduplicatedFast(
+                database,
+                listOf(message(secondSource, 4L, "رسالة أخرى مختلفة"))
+            )
+            assertEquals(1, distinctBodySameTimestamp.inserted)
+            assertEquals(0, distinctBodySameTimestamp.duplicateInArchive)
+            assertEquals(2L, dao.countArchiveMessages(archiveId))
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun fourProducersFeedOneRoomWriterAndDatabaseDeduplicatesAcrossSources() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val database = Room.inMemoryDatabaseBuilder(context, DaleelDatabase::class.java)
             .addCallback(DaleelDatabase.SEED_CALLBACK)
@@ -58,12 +122,6 @@ class SmsArchiveParallelBatchPipelineIntegrationTests {
                     )
                 )
             }
-            val duplicateIndex = SmsArchiveDuplicateIndex(
-                archiveId = archiveId,
-                ownerPhone = ownerPhone,
-                existing = dao.loadArchiveDuplicateMetadata(archiveId)
-            )
-
             val activeProducers = AtomicInteger()
             val maximumProducers = AtomicInteger()
             val activeConsumers = AtomicInteger()
@@ -105,8 +163,7 @@ class SmsArchiveParallelBatchPipelineIntegrationTests {
                         val result = dao.insertMessagesDeduplicatedFast(
                             database = database,
                             messages = chunk.messages,
-                            ownerPhone = ownerPhone,
-                            duplicateIndex = duplicateIndex
+                            ownerPhone = ownerPhone
                         )
                         insertedRows.addAndGet(result.inserted)
                         duplicateRows.addAndGet(

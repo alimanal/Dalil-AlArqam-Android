@@ -8,49 +8,189 @@ import org.xmlpull.v1.XmlPullParser
 import java.io.BufferedReader
 import java.io.File
 import java.io.FileInputStream
+import java.io.FilterInputStream
 import java.io.InputStream
+import java.io.IOException
 import java.io.InputStreamReader
+import java.io.ByteArrayOutputStream
+import java.io.StringReader
 import java.math.BigDecimal
 import java.nio.charset.StandardCharsets
 import java.util.TreeMap
 import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
 
 /**
- * Random-access SMS template gate. XLSX worksheet streams are opened directly from ZipFile,
- * so closing a partially consumed XML entry never drains/decompresses the remaining worksheet.
+ * Excel-only SMS template gate. File-backed XLSX uses ZipFile; SAF streams use a bounded
+ * ZipInputStream peek. Unsupported extensions and contact-named workbooks return NO_MATCH
+ * before reading the supplied file or stream.
  */
 internal object SmsTemplatePeek {
-    private const val HEADER_SCAN_ROWS = 60
+    private const val HEADER_SCAN_ROWS = 200
     private const val VALID_DATA_ROWS_AFTER_HEADER = 5
+    private const val HEADER_DATA_LOOKAHEAD_ROWS = 30
+    private const val MAX_DELIMITED_PEEK_BYTES = 128 * 1024
+    private const val MAX_STREAM_XLSX_PEEK_ROWS = 15
     private const val MAX_SHARED_STRINGS = 1_000
+    private const val MAX_PEEK_SHARED_STRINGS_BYTES = 8L * 1024L * 1024L
+    private const val MAX_PEEK_SHARED_STRING_CHARS = 16 * 1024
     private const val MAX_COLUMNS = 256
+    private const val MAX_CELL_TEXT_CHARS = 1_048_576
+    private const val MAX_PEEK_ROW_TEXT_CHARS = 2L * 1024L * 1024L
     private const val SHARED_PREFIX = "__SMS_SHARED_INDEX__:"
     private val worksheetPath = Regex("""xl/worksheets/[^/]+\.xml""")
 
     fun inspect(fileName: String, file: File): SmsTemplatePeekResult {
+        if (!isExcelWorkbookName(fileName)) return SmsTemplatePeekResult.NO_MATCH
         if (!file.isFile || file.length() <= 0L) return SmsTemplatePeekResult.NO_MATCH
         return when (fileName.substringAfterLast('.', "").lowercase()) {
             "xlsx", "xlsm" -> inspectXlsx(fileName, file)
             "xls" -> inspectXls(fileName, file)
-            "csv", "tsv" -> inspectDelimited(fileName, file)
             else -> SmsTemplatePeekResult.NO_MATCH
         }
     }
 
-    /** Compatibility overload for callers/tests that supply a byte stream. */
+    /**
+     * Fast non-seekable Excel precheck. XLSX uses ZipInputStream and inspects at most
+     * the first 15 worksheet rows. XLS remains indeterminate because the legacy JXL reader
+     * requires random access.
+     */
     fun inspect(fileName: String, input: InputStream): SmsTemplatePeekResult {
-        val extension = fileName.substringAfterLast('.', "xlsx").lowercase()
-            .takeIf { it.matches(Regex("[a-z0-9]{1,8}")) } ?: "xlsx"
-        val temporary = runCatching { File.createTempFile("sms-template-peek-", ".$extension") }
-            .getOrElse { return SmsTemplatePeekResult.NO_MATCH }
+        if (!isExcelWorkbookName(fileName)) return SmsTemplatePeekResult.NO_MATCH
+        return when (fileName.substringAfterLast('.', "").lowercase()) {
+            "xlsx", "xlsm" -> inspectXlsxStream(fileName, input)
+            "xls" -> SmsTemplatePeekResult.INDETERMINATE
+            else -> SmsTemplatePeekResult.NO_MATCH
+        }
+    }
+
+    private fun isExcelWorkbookName(fileName: String): Boolean =
+        !SmsArchiveFilenameParser.isExcludedNonSmsFileName(fileName) &&
+            fileName.substringAfterLast('.', "").lowercase() in setOf("xlsx", "xlsm", "xls")
+
+    private fun inspectXlsxStream(fileName: String, input: InputStream): SmsTemplatePeekResult {
         return try {
-            FileInputStream(temporary).close()
-            temporary.outputStream().use { output -> input.copyTo(output, 64 * 1024) }
-            inspect(fileName, temporary)
+            ZipInputStream(input).use { zip ->
+                var workbookSheetCount: Int? = null
+                var sharedStrings: Map<Long, String> = emptyMap()
+                var sawWorksheet = false
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    when {
+                        entry.name == "xl/workbook.xml" -> {
+                            workbookSheetCount = readWorkbookSheetCount(NonClosingInputStream(zip))
+                            zip.closeEntry()
+                        }
+                        entry.name == "xl/sharedStrings.xml" -> {
+                            sharedStrings = readSharedStrings(NonClosingInputStream(zip))
+                            // More than the bounded peek table is a safe staging fallback.
+                            if (sharedStrings.size >= MAX_SHARED_STRINGS) {
+                                return SmsTemplatePeekResult.INDETERMINATE
+                            }
+                            zip.closeEntry()
+                        }
+                        worksheetPath.matches(entry.name) -> {
+                            sawWorksheet = true
+                            val sheetName = entry.name.substringAfterLast('/').substringBeforeLast('.')
+                            val rows = readWorksheetPrefix(
+                                NonClosingInputStream(zip),
+                                sheetName,
+                                sharedStrings,
+                                maxPreviewRows = MAX_STREAM_XLSX_PEEK_ROWS
+                            )
+                            val unresolved = rows.any { row ->
+                                row.cells.any { it.startsWith(SHARED_PREFIX) }
+                            }
+                            if (unresolved) return SmsTemplatePeekResult.INDETERMINATE
+                            if (isStrictSmsTemplate(fileName, rows)) return SmsTemplatePeekResult.MATCH
+                            val contentType = SheetContentClassifier.classifySmsSheet(
+                                rows = rows.map { it.cells },
+                                fileName = fileName,
+                                sheetName = sheetName
+                            ).type
+                            return if (workbookSheetCount == 1 &&
+                                contentType in setOf(SheetContentType.CONTACTS, SheetContentType.CALL_LOG)
+                            ) {
+                                SmsTemplatePeekResult.NO_MATCH
+                            } else {
+                                SmsTemplatePeekResult.INDETERMINATE
+                            }
+                        }
+                    }
+                }
+                if (!sawWorksheet) SmsTemplatePeekResult.NO_MATCH
+                else SmsTemplatePeekResult.INDETERMINATE
+            }
         } catch (_: Exception) {
-            SmsTemplatePeekResult.NO_MATCH
-        } finally {
-            temporary.delete()
+            SmsTemplatePeekResult.INDETERMINATE
+        }
+    }
+
+    private fun readWorkbookSheetCount(input: InputStream): Int {
+        val parser = Xml.newPullParser()
+        parser.configureSmsSpreadsheetParser()
+        parser.setInput(input, "UTF-8")
+        var event = parser.eventType
+        var count = 0
+        while (event != XmlPullParser.END_DOCUMENT) {
+            if (event == XmlPullParser.START_TAG && parser.name == "sheet") count++
+            event = parser.next()
+        }
+        return count
+    }
+
+    private fun inspectDelimitedStream(fileName: String, input: InputStream): SmsTemplatePeekResult {
+        return try {
+            val output = ByteArrayOutputStream(MAX_DELIMITED_PEEK_BYTES)
+            val buffer = ByteArray(8 * 1024)
+            var reachedEof = false
+            while (output.size() < MAX_DELIMITED_PEEK_BYTES) {
+                val remaining = MAX_DELIMITED_PEEK_BYTES - output.size()
+                val count = input.read(buffer, 0, minOf(buffer.size, remaining))
+                if (count < 0) {
+                    reachedEof = true
+                    break
+                }
+                if (count == 0) continue
+                output.write(buffer, 0, count)
+            }
+            val text = output.toString(StandardCharsets.UTF_8.name())
+            val delimiter = if (fileName.endsWith(".tsv", ignoreCase = true)) '\t' else ','
+            val rows = ArrayList<SmsRawSpreadsheetRow>(HEADER_SCAN_ROWS + VALID_DATA_ROWS_AFTER_HEADER)
+            var physicalLine = 0L
+            var detectedHeaderRow: Long? = null
+            var potentialHeaderSeen = false
+            BufferedReader(StringReader(text)).use { reader ->
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    physicalLine++
+                    if (physicalLine > HEADER_SCAN_ROWS + HEADER_DATA_LOOKAHEAD_ROWS) break
+                    val cells = splitDelimitedLine(
+                        if (physicalLine == 1L) line.removePrefix("\uFEFF") else line,
+                        delimiter
+                    )
+                    if (cells.any(String::isNotBlank)) {
+                        rows += SmsRawSpreadsheetRow(fileName.substringBeforeLast('.'), physicalLine, cells)
+                        if (SmsColumnDetector.isSmsHeaderRow(cells)) potentialHeaderSeen = true
+                        // A semantic-looking row is only a candidate. Do not stop at a
+                        // near-match until the strict seven-template detector has a mapping.
+                        if (detectedHeaderRow == null && potentialHeaderSeen) {
+                            detectedHeaderRow = SmsColumnDetector.detect(rows).headerRowNumber
+                        }
+                        val headerRow = detectedHeaderRow
+                        if (headerRow != null &&
+                            rows.count { it.rowNumber > headerRow } >= VALID_DATA_ROWS_AFTER_HEADER
+                        ) break
+                    }
+                }
+            }
+            when {
+                isStrictSmsTemplate(fileName, rows) -> SmsTemplatePeekResult.MATCH
+                reachedEof -> SmsTemplatePeekResult.NO_MATCH
+                else -> SmsTemplatePeekResult.INDETERMINATE
+            }
+        } catch (_: Exception) {
+            SmsTemplatePeekResult.INDETERMINATE
         }
     }
 
@@ -88,18 +228,19 @@ internal object SmsTemplatePeek {
                 }
             }
         } catch (_: Exception) {
-            SmsTemplatePeekResult.NO_MATCH
+            SmsTemplatePeekResult.INDETERMINATE
         }
     }
 
     private fun readSharedStrings(input: InputStream): Map<Long, String> {
         val result = HashMap<Long, String>(MAX_SHARED_STRINGS)
         val parser = Xml.newPullParser()
-        parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+        parser.configureSmsSpreadsheetParser()
         input.use { source ->
             parser.setInput(source, "UTF-8")
             var event = parser.eventType
             var index = 0L
+            var estimatedMemoryBytes = 0L
             var insideString = false
             var insideText = false
             val value = StringBuilder()
@@ -112,11 +253,21 @@ internal object SmsTemplatePeek {
                         }
                         "t" -> if (insideString) insideText = true
                     }
-                    XmlPullParser.TEXT -> if (insideString && insideText) value.append(parser.text.orEmpty())
+                    XmlPullParser.TEXT -> if (insideString && insideText) {
+                        val text = parser.text.orEmpty()
+                        if (value.length < MAX_PEEK_SHARED_STRING_CHARS) {
+                            value.append(text, 0, minOf(text.length, MAX_PEEK_SHARED_STRING_CHARS - value.length))
+                        }
+                    }
                     XmlPullParser.END_TAG -> when (parser.name) {
                         "t" -> insideText = false
                         "si" -> if (insideString) {
-                            result[index++] = value.toString()
+                            val sharedString = value.toString()
+                            estimatedMemoryBytes += sharedString.length.toLong() * 2L + 40L
+                            if (estimatedMemoryBytes > MAX_PEEK_SHARED_STRINGS_BYTES) {
+                                throw IOException("تجاوزت سلاسل المعاينة حد الذاكرة المؤقتة.")
+                            }
+                            result[index++] = sharedString
                             insideString = false
                         }
                     }
@@ -130,10 +281,11 @@ internal object SmsTemplatePeek {
     private fun readWorksheetPrefix(
         input: InputStream,
         sheetName: String,
-        sharedStrings: Map<Long, String>
+        sharedStrings: Map<Long, String>,
+        maxPreviewRows: Int = HEADER_SCAN_ROWS + HEADER_DATA_LOOKAHEAD_ROWS
     ): List<SmsRawSpreadsheetRow> {
         val parser = Xml.newPullParser()
-        parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+        parser.configureSmsSpreadsheetParser()
         parser.setInput(input, "UTF-8")
         val rows = ArrayList<SmsRawSpreadsheetRow>(HEADER_SCAN_ROWS + VALID_DATA_ROWS_AFTER_HEADER)
         val cells = TreeMap<Int, String>()
@@ -145,11 +297,11 @@ internal object SmsTemplatePeek {
         var insideInlineText = false
         var cellType = ""
         var cellIndex = -1
+        var rowTextChars = 0L
         var previousRowNumber = 0L
         var currentRowNumber = 0L
-        var headerFound = false
-        var dataRowsAfterHeader = 0
         var done = false
+        val maximumPreviewRow = maxPreviewRows
 
         while (event != XmlPullParser.END_DOCUMENT && !done) {
             when (event) {
@@ -158,29 +310,42 @@ internal object SmsTemplatePeek {
                         currentRowNumber = parser.getAttributeValue(null, "r")?.toLongOrNull()
                             ?: (previousRowNumber + 1L)
                         previousRowNumber = currentRowNumber
-                        if (!headerFound && currentRowNumber > HEADER_SCAN_ROWS) {
+                        if (currentRowNumber > maximumPreviewRow) {
                             done = true
                         } else {
                             insideRow = true
                             cells.clear()
+                            rowTextChars = 0L
                         }
                     }
                     "c" -> if (insideRow) {
                         insideCell = true
                         cellType = parser.getAttributeValue(null, "t").orEmpty()
                         cellIndex = columnReferenceToIndex(parser.getAttributeValue(null, "r").orEmpty())
+                            .takeIf { it in 0 until MAX_COLUMNS } ?: -1
                         cellText.setLength(0)
                     }
                     "v" -> if (insideCell) insideValue = true
                     "t" -> if (insideCell && cellType == "inlineStr") insideInlineText = true
                 }
-                XmlPullParser.TEXT -> if (insideValue || insideInlineText) cellText.append(parser.text.orEmpty())
+                XmlPullParser.TEXT -> if (insideValue || insideInlineText) {
+                    val text = parser.text.orEmpty()
+                    if (cellText.length.toLong() + text.length > MAX_CELL_TEXT_CHARS) {
+                        throw IOException("تجاوزت خلية XLSX حد المعاينة الآمن.")
+                    }
+                    cellText.append(text)
+                }
                 XmlPullParser.END_TAG -> when (parser.name) {
                     "v" -> insideValue = false
                     "t" -> insideInlineText = false
                     "c" -> if (insideCell) {
                         if (cellIndex in 0 until MAX_COLUMNS) {
-                            cells[cellIndex] = resolveCell(cellType, cellText.toString(), sharedStrings)
+                            val cellValue = resolveCell(cellType, cellText.toString(), sharedStrings)
+                            if (cellValue.length.toLong() > MAX_PEEK_ROW_TEXT_CHARS - rowTextChars) {
+                                throw IOException("تجاوز إجمالي نص صف XLSX حد المعاينة الآمن.")
+                            }
+                            rowTextChars += cellValue.length.toLong()
+                            cells[cellIndex] = cellValue
                         }
                         insideCell = false
                     }
@@ -191,11 +356,12 @@ internal object SmsTemplatePeek {
                                 (0..maxColumn).map { cells[it].orEmpty() }
                             val row = SmsRawSpreadsheetRow(sheetName, currentRowNumber, values)
                             rows += row
-                            if (!headerFound && SmsColumnDetector.isSmsHeaderRow(values)) {
-                                headerFound = true
-                            } else if (headerFound) {
-                                dataRowsAfterHeader++
-                                if (dataRowsAfterHeader >= VALID_DATA_ROWS_AFTER_HEADER) done = true
+                            val detection = SmsColumnDetector.detect(rows)
+                            val headerRow = detection.headerRowNumber
+                            if (detection.mapping != null && headerRow != null &&
+                                rows.count { it.rowNumber > headerRow } >= VALID_DATA_ROWS_AFTER_HEADER
+                            ) {
+                                done = true
                             }
                         }
                         insideRow = false
@@ -213,12 +379,11 @@ internal object SmsTemplatePeek {
             try {
                 workbook.sheets.forEachIndexed { sheetIndex, sheet ->
                     val rows = ArrayList<SmsRawSpreadsheetRow>(HEADER_SCAN_ROWS + VALID_DATA_ROWS_AFTER_HEADER)
-                    val rowLimit = minOf(sheet.rows, HEADER_SCAN_ROWS + VALID_DATA_ROWS_AFTER_HEADER)
+                    val rowLimit = minOf(sheet.rows, HEADER_SCAN_ROWS + HEADER_DATA_LOOKAHEAD_ROWS)
                     val columnLimit = minOf(sheet.columns, MAX_COLUMNS)
-                    var headerFound = false
-                    var dataRowsAfterHeader = 0
+                    var detectedHeaderRow: Long? = null
+                    var potentialHeaderSeen = false
                     for (rowIndex in 0 until rowLimit) {
-                        if (!headerFound && rowIndex >= HEADER_SCAN_ROWS) break
                         val cells = (0 until columnLimit).map { column ->
                             sheet.getCell(column, rowIndex).contents.orEmpty()
                         }
@@ -228,12 +393,14 @@ internal object SmsTemplatePeek {
                                 rowIndex + 1L,
                                 cells
                             )
-                            if (!headerFound && SmsColumnDetector.isSmsHeaderRow(cells)) {
-                                headerFound = true
-                            } else if (headerFound) {
-                                dataRowsAfterHeader++
-                                if (dataRowsAfterHeader >= VALID_DATA_ROWS_AFTER_HEADER) break
+                            if (SmsColumnDetector.isSmsHeaderRow(cells)) potentialHeaderSeen = true
+                            if (detectedHeaderRow == null && potentialHeaderSeen) {
+                                detectedHeaderRow = SmsColumnDetector.detect(rows).headerRowNumber
                             }
+                            val headerRow = detectedHeaderRow
+                            if (headerRow != null &&
+                                rows.count { it.rowNumber > headerRow } >= VALID_DATA_ROWS_AFTER_HEADER
+                            ) break
                         }
                     }
                     if (isStrictSmsTemplate(fileName, rows)) return SmsTemplatePeekResult.MATCH
@@ -243,7 +410,7 @@ internal object SmsTemplatePeek {
                 workbook.close()
             }
         } catch (_: Exception) {
-            SmsTemplatePeekResult.NO_MATCH
+            SmsTemplatePeekResult.INDETERMINATE
         }
     }
 
@@ -253,27 +420,29 @@ internal object SmsTemplatePeek {
                 val rows = ArrayList<SmsRawSpreadsheetRow>(HEADER_SCAN_ROWS + VALID_DATA_ROWS_AFTER_HEADER)
                 val delimiter = if (fileName.endsWith(".tsv", ignoreCase = true)) '\t' else ','
                 var physicalLine = 0L
-                var headerFound = false
-                var dataRowsAfterHeader = 0
+                var detectedHeaderRow: Long? = null
+                var potentialHeaderSeen = false
                 while (true) {
                     val line = reader.readLine() ?: break
                     physicalLine++
-                    if (!headerFound && physicalLine > HEADER_SCAN_ROWS) break
+                    if (physicalLine > HEADER_SCAN_ROWS + HEADER_DATA_LOOKAHEAD_ROWS) break
                     val cells = splitDelimitedLine(if (physicalLine == 1L) line.removePrefix("\uFEFF") else line, delimiter)
                     if (cells.any(String::isNotBlank)) {
                         rows += SmsRawSpreadsheetRow(file.nameWithoutExtension, physicalLine, cells)
-                        if (!headerFound && SmsColumnDetector.isSmsHeaderRow(cells)) {
-                            headerFound = true
-                        } else if (headerFound) {
-                            dataRowsAfterHeader++
-                            if (dataRowsAfterHeader >= VALID_DATA_ROWS_AFTER_HEADER) break
+                        if (SmsColumnDetector.isSmsHeaderRow(cells)) potentialHeaderSeen = true
+                        if (detectedHeaderRow == null && potentialHeaderSeen) {
+                            detectedHeaderRow = SmsColumnDetector.detect(rows).headerRowNumber
                         }
+                        val headerRow = detectedHeaderRow
+                        if (headerRow != null &&
+                            rows.count { it.rowNumber > headerRow } >= VALID_DATA_ROWS_AFTER_HEADER
+                        ) break
                     }
                 }
                 if (isStrictSmsTemplate(fileName, rows)) SmsTemplatePeekResult.MATCH else SmsTemplatePeekResult.NO_MATCH
             }
         } catch (_: Exception) {
-            SmsTemplatePeekResult.NO_MATCH
+            SmsTemplatePeekResult.INDETERMINATE
         }
     }
 
@@ -304,11 +473,12 @@ internal object SmsTemplatePeek {
 
     private fun isStrictSmsTemplate(fileName: String, rows: List<SmsRawSpreadsheetRow>): Boolean {
         if (rows.isEmpty()) return false
-        return SheetContentClassifier.classifySmsSheet(
+        val contentType = SheetContentClassifier.classifySmsSheet(
             rows = rows.map { it.cells },
             fileName = fileName,
             sheetName = rows.first().sheetName
-        ).type == SheetContentType.SMS
+        ).type
+        return contentType == SheetContentType.SMS && SmsColumnDetector.detect(rows).mapping != null
     }
 
     private fun resolveCell(type: String, raw: String, sharedStrings: Map<Long, String>): String {
@@ -348,4 +518,9 @@ internal enum class SmsTemplatePeekResult {
     MATCH,
     NO_MATCH,
     INDETERMINATE
+}
+
+
+private class NonClosingInputStream(input: InputStream) : FilterInputStream(input) {
+    override fun close() = Unit
 }

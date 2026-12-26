@@ -19,6 +19,21 @@ data class SheetContentClassification(
  * aliases such as "to" can never match unrelated labels such as "Photo" or "Location".
  */
 object SheetContentClassifier {
+    private val supportedExcelImportExtensions = setOf("xlsx", "xlsm", "xls")
+
+    /** Only explicitly named Excel workbooks are eligible for inspection or import. */
+    fun isSupportedExcelImportFileName(fileName: String): Boolean {
+        val leaf = fileName.substringAfterLast('/').substringAfterLast(92.toChar())
+        return leaf.substringAfterLast('.', "").lowercase(Locale.ROOT) in supportedExcelImportExtensions
+    }
+
+    /** Contact-export workbooks are rejected from the filename alone, before any file I/O. */
+    fun isContactSpreadsheetFileName(fileName: String): Boolean {
+        val leaf = fileName.substringAfterLast('/').substringAfterLast(92.toChar())
+        val normalized = leaf.lowercase(Locale.ROOT).filter(Char::isLetterOrDigit)
+        return normalized.contains("contact") || normalized.contains("جهاتالاتصال")
+    }
+
     private val callLogHeaders = setOf(
         "called no", "calling no", "duration sec kb", "cell id", "cell name",
         "imei", "usage start time", "service type", "call type"
@@ -133,11 +148,16 @@ object SheetContentClassifier {
             SheetContentType.UNCERTAIN, 0, listOf("لا توجد صفوف لمطابقة أحد قوالب SMS السبعة.")
         )
 
-        val sample = rows.take(200).mapIndexed { index, cells ->
+        // Keep candidate headers bounded to the first 200 physical rows, but retain a
+        // small data look-ahead so a valid header on row 200 can still be verified. The
+        // detector itself only considers header candidates from rows 1..200.
+        val sample = rows.take(SMS_HEADER_SCAN_ROWS + SMS_DATA_LOOKAHEAD_ROWS).mapIndexed { index, cells ->
             SmsRawSpreadsheetRow("SMS", index + 1L, cells)
         }
         val detection = SmsColumnDetector.detect(sample)
-        val normalizedRows = rows.take(200).map { row -> row.map(::normalizeHeader).toSet() }
+        // Contact/call-log classification remains limited to header-window rows; message
+        // body values in the look-ahead must not masquerade as structural column names.
+        val normalizedRows = rows.take(SMS_HEADER_SCAN_ROWS).map { row -> row.map(::normalizeHeader).toSet() }
         val callMarkers = setOf(
             "duration", "duration sec kb", "call duration", "cell id", "cell name",
             "imei", "usage start time", "service type", "call type", "calling no", "called no"
@@ -338,6 +358,8 @@ object SheetContentClassifier {
         "رسائل"
     )
 
+    private const val SMS_HEADER_SCAN_ROWS = 200
+    private const val SMS_DATA_LOOKAHEAD_ROWS = 30
     private const val SAMPLE_LIMIT = 100
     private const val LONG_TEXT_LENGTH = 75
     private const val LONG_TEXT_RATIO_THRESHOLD = 0.15

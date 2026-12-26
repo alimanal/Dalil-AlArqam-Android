@@ -6,6 +6,9 @@ import android.net.Uri
 import android.content.Intent
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import android.os.Build
+import android.os.StatFs
+import android.os.storage.StorageManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.Observer
@@ -58,7 +61,6 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.ArrayDeque
 import java.io.FileOutputStream
-import java.security.DigestOutputStream
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.Calendar
@@ -68,6 +70,89 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 enum class SmsColumnRole { SENDER, RECEIVER, SENDER_NAME, RECEIVER_NAME, PEER_PHONE, DIRECTION, PEER_NAME, BODY, DATE, TIME }
+
+private class SmsArchiveAcceptedFileLimitException : Exception()
+private class SmsArchiveStagingBudgetExceededException : Exception(
+    "تجاوزت الدفعة مساحة التخزين المؤقت المسموح بها أو مساحة التخزين المتاحة."
+)
+
+internal data class SmsArchiveProgressDisplay(
+    val done: Long,
+    val total: Long,
+    val isFileCount: Boolean
+)
+
+/**
+ * Batch progress is measured in completed files from the first WorkManager update.
+ * Never start with processed rows and then switch units after the first file completes.
+ */
+internal fun resolveSmsArchiveProgressDisplay(
+    batchIndex: Int,
+    batchCount: Int,
+    processedRows: Long,
+    fallbackTotal: Long,
+    fallbackIsFileCount: Boolean = false
+): SmsArchiveProgressDisplay {
+    return if (batchCount > 0 || fallbackIsFileCount) {
+        val totalFiles = if (batchCount > 0) batchCount.toLong() else fallbackTotal.coerceAtLeast(0L)
+        SmsArchiveProgressDisplay(
+            done = batchIndex.toLong().coerceIn(0L, totalFiles),
+            total = totalFiles,
+            isFileCount = true
+        )
+    } else {
+        SmsArchiveProgressDisplay(
+            done = processedRows.coerceAtLeast(0L),
+            total = fallbackTotal.coerceAtLeast(0L),
+            isFileCount = false
+        )
+    }
+}
+
+internal class SmsArchiveStagingByteBudget(private val limitBytes: Long) {
+    private val reservedBytes = AtomicLong(0L)
+
+    fun tryReserve(bytes: Long): Boolean {
+        if (bytes <= 0L) return true
+        while (true) {
+            val current = reservedBytes.get()
+            if (bytes > limitBytes - current) return false
+            if (reservedBytes.compareAndSet(current, current + bytes)) return true
+        }
+    }
+
+    fun release(bytes: Long) {
+        if (bytes > 0L) reservedBytes.addAndGet(-bytes)
+    }
+}
+
+/**
+ * Reserves an accepted-file slot before copying a positive template candidate.
+ * This makes the 500-file cap exact even when several precheck workers finish together.
+ */
+internal class SmsArchiveAcceptedPreviewSlots(private val capacity: Int) {
+    private val reservedSlots = AtomicInteger(0)
+
+    init {
+        require(capacity >= 0) { "Preview capacity cannot be negative." }
+    }
+
+    fun tryReserve(): Boolean {
+        while (true) {
+            val current = reservedSlots.get()
+            if (current >= capacity) return false
+            if (reservedSlots.compareAndSet(current, current + 1)) return true
+        }
+    }
+
+    fun release() {
+        while (true) {
+            val current = reservedSlots.get()
+            check(current > 0) { "No accepted preview slot is reserved." }
+            if (reservedSlots.compareAndSet(current, current - 1)) return
+        }
+    }
+}
 
 data class SmsSheetMappingDraft(
     val sheetName: String,
@@ -148,8 +233,22 @@ data class SmsSheetMappingDraft(
     }
 }
 
-private const val MAX_SMS_FOLDER_SCAN_DIRECTORIES = 5_000
-private const val MAX_SMS_FOLDER_SCAN_FILES = 20_000
+private const val MAX_SMS_FOLDER_SCAN_DIRECTORIES = 2_000
+private const val MAX_SMS_FOLDER_SCAN_FILES = 2_000
+private const val MAX_SMS_IMPORT_ACCEPTED_FILES = 500
+private const val MAX_SMS_STAGED_FILE_BYTES = 4L * 1024L * 1024L * 1024L
+private const val MAX_SMS_STAGED_BATCH_BYTES = 4L * 1024L * 1024L * 1024L
+private const val MIN_SMS_STAGING_FREE_RESERVE_BYTES = 256L * 1024L * 1024L
+
+/**
+ * Converts the system-reported allocatable capacity into the bounded staging budget.
+ * Keep the safety reserve: SQLCipher and the app still need working space while files stage.
+ */
+internal fun calculateSmsStagingBudgetLimitBytes(allocatableBytes: Long): Long =
+    minOf(
+        MAX_SMS_STAGED_BATCH_BYTES,
+        (allocatableBytes.coerceAtLeast(0L) - MIN_SMS_STAGING_FREE_RESERVE_BYTES).coerceAtLeast(0L)
+    )
 
 private data class SmsFolderScanResult(
     val files: List<SmsFolderImportFile>,
@@ -292,7 +391,9 @@ data class SmsArchiveUiState(
     val folderBatchItems: List<SmsFolderBatchItemUi> = emptyList(),
     val folderBatchUseCommonPeriod: Boolean = false,
     val folderBatchCommonYear: Int? = null,
-    val folderBatchCommonMonth: Int? = null
+    val folderBatchCommonMonth: Int? = null,
+    val isArchiveManagementMode: Boolean = false,
+    val selectedArchiveIds: Set<Long> = emptySet()
 )
 
 class SmsArchiveViewModel(application: Application) : AndroidViewModel(application) {
@@ -508,6 +609,69 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             runCatching { repository.updateArchivePeriod(archiveId, year, month) }
                 .onSuccess { _state.update { it.copy(infoMessage = "تم تحديث تصنيف الأرشيف الزمني.") } }
                 .onFailure { error -> _state.update { it.copy(errorMessage = error.message ?: "تعذر تحديث تصنيف الأرشيف.") } }
+        }
+    }
+
+    fun setArchiveManagementMode(enabled: Boolean) {
+        _state.update { current ->
+            current.copy(
+                isArchiveManagementMode = enabled,
+                selectedArchiveIds = if (enabled) current.selectedArchiveIds else emptySet()
+            )
+        }
+    }
+
+    fun selectAllArchivesForManagement() {
+        _state.update { current ->
+            current.copy(
+                isArchiveManagementMode = true,
+                selectedArchiveIds = current.archives.asSequence()
+                    .filterNot { it.isPeriodContainer }
+                    .map { it.id }
+                    .toSet()
+            )
+        }
+    }
+
+    fun clearArchiveManagementSelection() {
+        _state.update { it.copy(selectedArchiveIds = emptySet()) }
+    }
+
+    /** A month row passes all its handset archive IDs; an individual archive passes a singleton. */
+    fun toggleArchiveManagementSelection(archiveIds: List<Long>) {
+        val ids = archiveIds.filter { id -> _state.value.archives.any { it.id == id && !it.isPeriodContainer } }.toSet()
+        if (ids.isEmpty()) return
+        _state.update { current ->
+            val next = if (current.selectedArchiveIds.containsAll(ids)) {
+                current.selectedArchiveIds - ids
+            } else {
+                current.selectedArchiveIds + ids
+            }
+            current.copy(isArchiveManagementMode = true, selectedArchiveIds = next)
+        }
+    }
+
+    fun moveSelectedArchivesToYear(targetYear: Int) {
+        if (!userAccounts.isAllowed(OwnerPermission.IMPORT_DATA)) return
+        val ids = _state.value.selectedArchiveIds.toList()
+        if (ids.isEmpty()) {
+            _state.update { it.copy(errorMessage = "حدد الأشهر أو الأرشيفات المراد نقلها أولاً.") }
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repository.moveArchivesToYear(ids, targetYear) }
+                .onSuccess { moved ->
+                    _state.update {
+                        it.copy(
+                            isArchiveManagementMode = false,
+                            selectedArchiveIds = emptySet(),
+                            infoMessage = "تم نقل $moved أرشيفاً إلى سنة $targetYear دون تغيير الرسائل أو الملفات المصدرية."
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    _state.update { it.copy(errorMessage = error.message ?: "تعذر نقل الأرشيفات المحددة.") }
+                }
         }
     }
 
@@ -1421,15 +1585,18 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                                 } else {
                                     directoryLimitReached = true
                                 }
-                            } else if (SmsArchiveFilenameParser.isExcludedNonSmsFileName(name)) {
-                                // Call-history exports are excluded before staging or parsing.
+                            } else if (
+                                SmsImportFilter.isExcludedFileName(name) ||
+                                SmsArchiveFilenameParser.isExcludedNonSmsFileName(name)
+                            ) {
+                                // Filename-only exclusions are silent and happen before file-content I/O.
                             } else if (SmsStreamingReaderFactory.isSupportedExtension(name)) {
                                 if (SmsStreamingReaderFactory.shouldSkipLegacyXls(name, ByteArray(0), sizeBytes)) {
                                     issues += "$name: تم تخطي ملف XLS القديم وفق حد الحجم الآمن."
                                 } else {
                                     if (result.size >= MAX_SMS_FOLDER_SCAN_FILES) {
                                         throw IllegalStateException(
-                                            "تجاوز المجلد حد 20,000 ملف؛ اختر مجلداً فرعياً أصغر حتى لا تُستورد بيانات ناقصة."
+                                            "تجاوز المجلد حد 2,000 ملف مرشح؛ اختر مجلداً فرعياً أصغر حتى لا تُستورد بيانات ناقصة."
                                         )
                                     }
                                     result += SmsFolderImportFile(
@@ -1455,7 +1622,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         }
 
         if (pending.isNotEmpty() || directoryLimitReached) {
-            throw IllegalStateException("تجاوز المجلد حد 5,000 مجلد فرعي؛ اختر مستوى أعمق حتى لا تُهمل ملفات بصمت.")
+            throw IllegalStateException("تجاوز المجلد حد 2,000 مجلد فرعي؛ اختر مستوى أعمق حتى لا تُهمل ملفات بصمت.")
         }
         emitScanProgress("اكتمل مسح المجلدات: ${result.size} ملفاً مرشحاً.", force = true)
         return SmsFolderScanResult(result, issues.distinct().take(100))
@@ -1542,8 +1709,27 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         viewModelScope.launch {
+            // Resolve only document metadata first. Excluded names never reach content
+            // prechecks, openInputStream, staging, hashing, or the skipped-file counters.
+            val indexedUris = SmsArchivePrecheck.mapOrderedWithLimit(
+                items = uris.distinct().mapIndexed { index, uri -> IndexedValue(index, uri) },
+                maxParallelism = 4,
+                dispatcher = Dispatchers.IO
+            ) { item ->
+                val key = item.value.toString()
+                val displayName = displayNamesByUri[key]?.takeIf(String::isNotBlank)
+                    ?: runCatching { queryDisplayName(item.value) }.getOrNull()?.takeIf(String::isNotBlank)
+                    ?: item.value.lastPathSegment?.substringAfterLast('/')?.takeIf(String::isNotBlank)
+                    ?: "ملف ${item.index + 1}"
+                if (SmsImportFilter.isExcludedFileName(displayName)) {
+                    null
+                } else {
+                    IndexedValue(item.index, item.value to displayName)
+                }
+            }.filterNotNull()
+
             cleanupPendingPreviews(_state.value)
-            val stagedPreviews = ArrayList<SmsArchiveImportPreview>(uris.distinct().size)
+            val stagedPreviews = ArrayList<SmsArchiveImportPreview>(minOf(indexedUris.size, MAX_SMS_IMPORT_ACCEPTED_FILES))
             _state.update {
                 it.copy(
                     isInspectingFile = true,
@@ -1553,15 +1739,45 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     infoMessage = null,
                     preview = null,
                     queuedPreviews = emptyList(),
-                    skippedFileIssues = emptyList(),
+                    skippedFileIssues = preSkippedFileIssues.distinct().take(100),
                     skippedFileCount = 0,
-                    importedFileCount = 0
+                    importedFileCount = 0,
+                    importProgressDone = 0,
+                    importProgressTotal = 0
                 )
             }
             try {
-                val distinctUris = uris.distinct()
+                if (indexedUris.isEmpty()) {
+                    _state.update {
+                        it.copy(
+                            isInspectingFile = false,
+                            importStage = null,
+                            infoMessage = "لم يتم العثور على ملفات SMS قابلة للاستيراد.",
+                            skippedFileIssues = preSkippedFileIssues.distinct().take(100),
+                            skippedFileCount = 0
+                        )
+                    }
+                    if (clearArchiveScreenWhenIdle) {
+                        clearArchiveScreenWhenIdle = false
+                        clearArchiveScreenStateOnExit()
+                    }
+                    return@launch
+                }
+
                 val skippedIssues = preSkippedFileIssues.toMutableList()
                 var skippedFileCount = 0
+                var acceptedLimitSkippedCount = 0
+                var stagingBudgetSkippedCount = 0
+                val acceptedPreviewSlots = SmsArchiveAcceptedPreviewSlots(MAX_SMS_IMPORT_ACCEPTED_FILES)
+                // StorageManager includes cache space Android can reclaim for this app.
+                // Use StatFs only as a compatibility fallback on API 24–25 or if the system
+                // storage query is unavailable; never use File.usableSpace for allocation decisions.
+                val allocatableStagingBytes = withContext(Dispatchers.IO) {
+                    querySmsStagingAllocatableBytes()
+                }
+                val stagingByteBudget = SmsArchiveStagingByteBudget(
+                    calculateSmsStagingBudgetLimitBytes(allocatableStagingBytes)
+                )
                 data class InspectionOutcome(
                     val displayName: String,
                     val attempt: Result<SmsArchiveImportPreview?>
@@ -1571,17 +1787,13 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 val lastProgressUpdate = AtomicLong(android.os.SystemClock.elapsedRealtime())
                 val targetYearAtStart = _state.value.targetArchiveYear
                 val targetMonthAtStart = _state.value.targetArchiveMonth
-                val indexedUris = distinctUris.mapIndexed { index, uri -> IndexedValue(index, uri) }
                 val outcomes = SmsArchivePrecheck.mapOrderedWithLimit(
                     items = indexedUris,
                     maxParallelism = 4,
                     dispatcher = Dispatchers.IO
                 ) { item ->
-                    val index = item.index
-                    val uri = item.value
-                    val displayName = displayNamesByUri[uri.toString()]?.takeIf(String::isNotBlank)
-                        ?: runCatching { queryDisplayName(uri) }.getOrNull()
-                        ?: "ملف ${index + 1}"
+                    val uri = item.value.first
+                    val displayName = item.value.second
                     val key = uri.toString()
                     val perUriCollectionName = if (collectionNamesByUri.containsKey(key)) collectionNamesByUri[key] else collectionName
                     val perUriCollectionId = if (collectionIdsByUri.containsKey(key)) collectionIdsByUri[key] else collectionId
@@ -1599,21 +1811,23 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             if (hasExplicitTargetPeriod) targetPeriod?.second else targetMonthAtStart,
                             batchFolderNumbersByUri[key]?.first,
                             batchFolderNumbersByUri[key]?.second,
-                            displayName
+                            displayName,
+                            acceptedPreviewSlots,
+                            stagingByteBudget
                         )
                     }
 
                     val completed = completedCount.incrementAndGet()
                     val now = android.os.SystemClock.elapsedRealtime()
                     val previous = lastProgressUpdate.get()
-                    val publishProgress = completed == distinctUris.size ||
+                    val publishProgress = completed == indexedUris.size ||
                         (now - previous >= 150L && lastProgressUpdate.compareAndSet(previous, now))
                     if (publishProgress) {
                         _state.update { state ->
                             state.copy(
                                 importProgressDone = completed.toLong(),
-                                importProgressTotal = distinctUris.size.toLong(),
-                                importStage = "اكتمل فحص ${completed} من ${distinctUris.size}: $displayName"
+                                importProgressTotal = indexedUris.size.toLong(),
+                                importStage = "اكتمل فحص ${completed} من ${indexedUris.size}: $displayName"
                             )
                         }
                     }
@@ -1639,7 +1853,11 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     when {
                         failure != null -> {
                             skippedFileCount++
-                            skippedIssues += "${outcome.displayName}: تعذر فتح الملف أو تحليله — ${failure.message ?: failure.javaClass.simpleName}"
+                            when (failure) {
+                                is SmsArchiveAcceptedFileLimitException -> acceptedLimitSkippedCount++
+                                is SmsArchiveStagingBudgetExceededException -> stagingBudgetSkippedCount++
+                                else -> skippedIssues += "${outcome.displayName}: تعذر فتح الملف أو تحليله — ${failure.message ?: failure.javaClass.simpleName}"
+                            }
                         }
                         outcome.attempt.getOrNull() != null ->
                             stagedPreviews.add(requireNotNull(outcome.attempt.getOrNull()))
@@ -1648,6 +1866,12 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             skippedIssues += "${outcome.displayName}: لم يُعثر على ورقة SMS قابلة للقراءة أو التعيين."
                         }
                     }
+                }
+                if (acceptedLimitSkippedCount > 0) {
+                    skippedIssues += "تم بلوغ حد 500 ملف SMS صالح؛ تم تخطي ${acceptedLimitSkippedCount} ملفات إضافية دون نسخها إلى التخزين المؤقت."
+                }
+                if (stagingBudgetSkippedCount > 0) {
+                    skippedIssues += "تم تخطي ${stagingBudgetSkippedCount} ملفات لأن مساحة التخزين المتاحة لم تسمح بنسخها بأمان."
                 }
                 _state.update {
                     it.copy(
@@ -1658,7 +1882,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         skippedFileIssues = skippedIssues.distinct().take(100),
                         skippedFileCount = skippedFileCount,
                         infoMessage = buildString {
-                            append("نتيجة فحص ملفات SMS: نجح ${stagedPreviews.size} ملفاً، وتم تخطي ${skippedFileCount} ملفاً من أصل ${distinctUris.size}. ")
+                            append("نتيجة فحص ملفات SMS: نجح ${stagedPreviews.size} ملفاً، وتم تخطي ${skippedFileCount} ملفاً من أصل ${indexedUris.size}. ")
                             if (preSkippedFileIssues.isNotEmpty()) {
                                 append("تعذر فحص ${preSkippedFileIssues.size} مجلداً أو عنصراً أثناء مسح الشجرة. ")
                             }
@@ -1702,10 +1926,13 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         archiveMonth: Int? = null,
         batchFolderNumber: Int? = null,
         batchFolderCount: Int? = null,
-        displayNameOverride: String? = null
+        displayNameOverride: String? = null,
+        acceptedPreviewSlots: SmsArchiveAcceptedPreviewSlots? = null,
+        stagingByteBudget: SmsArchiveStagingByteBudget? = null
     ): SmsArchiveImportPreview? {
         val name = displayNameOverride ?: queryDisplayName(uri) ?: "sms-export"
-        if (SmsArchiveFilenameParser.isExcludedNonSmsFileName(name) ||
+        if (SmsImportFilter.isExcludedFileName(name) ||
+            SmsArchiveFilenameParser.isExcludedNonSmsFileName(name) ||
             !SmsStreamingReaderFactory.isSupportedExtension(name)
         ) return null
 
@@ -1716,35 +1943,60 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         var stagedFile: File? = null
         var stagedHash: String? = null
         var retainedForWorker = false
+        var reservedStagingBytes = 0L
+        var acceptedSlotReserved = false
         return try {
             SmsArchivePrecheck.stageIfAccepted(
                 peek = {
+                    val input = app.contentResolver.openInputStream(uri)
+                        ?: throw IllegalArgumentException("تعذر فتح ملف Excel المحدد: " + name)
+                    input.use { source -> SmsTemplatePeek.inspect(name, source) }
+                },
+                stage = {
+                    if (acceptedPreviewSlots != null) {
+                        if (!acceptedPreviewSlots.tryReserve()) {
+                            throw SmsArchiveAcceptedFileLimitException()
+                        }
+                        acceptedSlotReserved = true
+                    }
                     val stagingDirectory = File(app.filesDir, "sms-archive-staging").apply { mkdirs() }
                     val staged = File(stagingDirectory, UUID.randomUUID().toString() + "-" + safeFileName(name))
                     stagedFile = staged
                     val digest = MessageDigest.getInstance("SHA-256")
-                    try {
-                        val input = app.contentResolver.openInputStream(uri)
-                            ?: throw IllegalArgumentException("تعذر فتح ملف Excel المحدد: " + name)
-                        input.use { source ->
-                            FileOutputStream(staged).use { fileOutput ->
-                                DigestOutputStream(fileOutput, digest).use { output ->
-                                    source.copyTo(output, 64 * 1024)
+                    val input = app.contentResolver.openInputStream(uri)
+                        ?: throw IllegalArgumentException("تعذر فتح ملف Excel المحدد: " + name)
+                    input.use { source ->
+                        FileOutputStream(staged).use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            var totalBytes = 0L
+                            val maxBytes = if (name.endsWith(".xls", ignoreCase = true)) {
+                                15L * 1024L * 1024L
+                            } else MAX_SMS_STAGED_FILE_BYTES
+                            while (true) {
+                                val count = source.read(buffer)
+                                if (count < 0) break
+                                if (count == 0) continue
+                                totalBytes += count
+                                if (totalBytes > maxBytes) {
+                                    if (name.endsWith(".xls", ignoreCase = true)) {
+                                        throw IllegalArgumentException("ملف XLS يتجاوز حد المعاينة الآمن البالغ 15 MiB.")
+                                    }
+                                    throw SmsArchiveStagingBudgetExceededException()
                                 }
+                                if (stagingByteBudget != null &&
+                                    !stagingByteBudget.tryReserve(count.toLong())
+                                ) {
+                                    throw SmsArchiveStagingBudgetExceededException()
+                                }
+                                reservedStagingBytes += count
+                                digest.update(buffer, 0, count)
+                                output.write(buffer, 0, count)
                             }
                         }
-                        stagedHash = digest.digest().joinToString("") { byte ->
-                            (byte.toInt() and 0xff).toString(16).padStart(2, '0')
-                        }
-                        // The staged, hashed copy is the only input to the precheck.
-                        SmsTemplatePeek.inspect(name, staged)
-                    } catch (error: Exception) {
-                        staged.delete()
-                        throw error
                     }
-                },
-                stage = {
-                    val staged = requireNotNull(stagedFile) { "لم يتم إنشاء نسخة المعاينة المؤقتة." }
+                    stagedHash = digest.digest().joinToString("") { byte ->
+                        (byte.toInt() and 0xff).toString(16).padStart(2, '0')
+                    }
                     val hash = requireNotNull(stagedHash) { "تعذر حساب بصمة ملف SMS." }
                     val fallbackDisplayName = SmsArchiveFilenameParser.fallbackDisplayName(name)
                     val ownerSuggestion = if (ownerFolderSegments.isNullOrEmpty()) {
@@ -1759,7 +2011,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     val drafts = SmsStreamingReaderFactory.open(staged, app.cacheDir, previewMode = true).use { reader ->
                         val result = ArrayList<SmsSheetMappingDraft>()
                         for (sheet in reader.sheets()) {
-                            val sample = reader.readSampleRows(sheet, 5)
+                            val sample = reader.readSampleRows(sheet, 20)
                             val classification = SheetContentClassifier.classifySmsSheet(
                                 sample.map { it.cells },
                                 fileName = name,
@@ -1767,25 +2019,25 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             )
                             if (classification.type != SheetContentType.SMS) continue
                             val detected = SmsColumnDetector.detect(sample)
-                            val auto = detected.mapping
+                            val auto = detected.mapping ?: continue
                             result += SmsSheetMappingDraft(
                                 sheetName = sheet.name,
                                 headers = detected.headers,
                                 include = true,
                                 hasHeaderRow = detected.hasHeaderRow,
                                 headerRowNumber = detected.headerRowNumber ?: sample.firstOrNull()?.rowNumber ?: 1L,
-                                senderColumn = auto?.senderColumn,
-                                receiverColumn = auto?.receiverColumn,
-                                senderNameColumn = auto?.senderNameColumn,
-                                receiverNameColumn = auto?.receiverNameColumn,
-                                bodyColumn = auto?.bodyColumn,
-                                dateColumn = auto?.dateColumn,
-                                timeColumn = auto?.timeColumn,
-                                peerPhoneColumn = auto?.peerPhoneColumn,
-                                directionColumn = auto?.directionColumn,
-                                peerNameColumn = auto?.peerNameColumn,
-                                receivedTimestampColumn = auto?.receivedTimestampColumn,
-                                sentTimestampColumn = auto?.sentTimestampColumn,
+                                senderColumn = auto.senderColumn,
+                                receiverColumn = auto.receiverColumn,
+                                senderNameColumn = auto.senderNameColumn,
+                                receiverNameColumn = auto.receiverNameColumn,
+                                bodyColumn = auto.bodyColumn,
+                                dateColumn = auto.dateColumn,
+                                timeColumn = auto.timeColumn,
+                                peerPhoneColumn = auto.peerPhoneColumn,
+                                directionColumn = auto.directionColumn,
+                                peerNameColumn = auto.peerNameColumn,
+                                receivedTimestampColumn = auto.receivedTimestampColumn,
+                                sentTimestampColumn = auto.sentTimestampColumn,
                                 messageIdColumn = detected.messageIdCandidates.firstOrNull(),
                                 serviceCenterColumn = detected.serviceCenterCandidates.firstOrNull(),
                                 requiresOwnerPhone = detected.requiresOwnerPhone,
@@ -1807,8 +2059,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                                 OwnerFolderNameResolver.identityFolderKey(ownerFolderSegments.orEmpty(), id)
                             }
                         }
-                        retainedForWorker = true
-                        SmsArchiveImportPreview(
+                        val preview = SmsArchiveImportPreview(
                             fileName = name,
                             stagedFilePath = staged.absolutePath,
                             contentHash = hash,
@@ -1829,11 +2080,17 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             batchFolderNumber = batchFolderNumber,
                             batchFolderCount = batchFolderCount
                         )
+                        retainedForWorker = true
+                        preview
                     }
                 }
             )
         } finally {
-            if (!retainedForWorker) stagedFile?.delete()
+            if (!retainedForWorker) {
+                val deleted = stagedFile?.delete() ?: true
+                if (deleted) stagingByteBudget?.release(reservedStagingBytes)
+                if (acceptedSlotReserved) acceptedPreviewSlots?.release()
+            }
         }
     }
 
@@ -2099,6 +2356,16 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         }.getOrDefault(emptyList()).firstOrNull { !it.state.isFinished }
         if (active != null) {
             withContext(Dispatchers.Main.immediate) {
+                val restoredBatchCount = active.progress.getInt(
+                    SmsArchiveImportWorker.KEY_BATCH_COUNT,
+                    activeBatchTask?.batchCount ?: 0
+                )
+                val restoredProgress = resolveSmsArchiveProgressDisplay(
+                    batchIndex = active.progress.getInt(SmsArchiveImportWorker.KEY_BATCH_INDEX, 0),
+                    batchCount = restoredBatchCount,
+                    processedRows = active.progress.getLong(SmsArchiveImportWorker.KEY_TOTAL_ROWS, 0L),
+                    fallbackTotal = 0L
+                )
                 _state.update {
                     it.copy(
                         selectedArchiveId = activeBatchTask?.archiveId ?: it.selectedArchiveId,
@@ -2108,8 +2375,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         isImporting = true,
                         skippedFileIssues = emptyList(),
                         skippedFileCount = 0,
-                        importProgressDone = active.progress.getLong(SmsArchiveImportWorker.KEY_TOTAL_ROWS, 0L),
-                        importProgressTotal = 0L,
+                        importProgressDone = restoredProgress.done,
+                        importProgressTotal = restoredProgress.total,
+                        importProgressIsFileCount = restoredProgress.isFileCount,
                         importStage = active.progress.getString(SmsArchiveImportWorker.KEY_STAGE)
                             ?: "تستمر معالجة دفعة رسائل SMS في الخلفية."
                     )
@@ -2217,6 +2485,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 importedFileCount = 0,
                 importProgressDone = 0L,
                 importProgressTotal = previews.size.toLong(),
+                importProgressIsFileCount = true,
                 importStage = "جارٍ تثبيت مهام دفعة الاستيراد في سجل المهام الخلفي…",
                 errorMessage = null,
                 infoMessage = null
@@ -2388,6 +2657,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                                 autoImportQueue = false,
                                 importProgressDone = 0L,
                                 importProgressTotal = 0L,
+                                importProgressIsFileCount = false,
                                 importStage = null,
                                 skippedFileIssues = emptyList(),
                                 skippedFileCount = 0,
@@ -2410,6 +2680,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             isImporting = true,
                             importProgressDone = 0L,
                             importProgressTotal = previews.size.toLong(),
+                            importProgressIsFileCount = true,
                             skippedFileIssues = emptyList(),
                             skippedFileCount = 0,
                             importStage = "بدأت الدفعة الخلفية؛ يجري استيراد الملفات بالتتابع دون الاعتماد على الشاشة.",
@@ -2464,13 +2735,20 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             val batchIndex = info.progress.getInt(SmsArchiveImportWorker.KEY_BATCH_INDEX, 0)
             val batchCount = info.progress.getInt(SmsArchiveImportWorker.KEY_BATCH_COUNT, 0)
             if (!info.state.isFinished) {
-                _state.update {
-                    it.copy(
+                _state.update { current ->
+                    val progressDisplay = resolveSmsArchiveProgressDisplay(
+                        batchIndex = batchIndex,
+                        batchCount = batchCount,
+                        processedRows = processed,
+                        fallbackTotal = current.importProgressTotal,
+                        fallbackIsFileCount = current.importProgressIsFileCount
+                    )
+                    current.copy(
                         isImporting = true,
-                        importProgressDone = if (batchIndex > 0) batchIndex.toLong() else processed,
-                        importProgressTotal = if (batchCount > 0) batchCount.toLong() else it.importProgressTotal,
-                        importProgressIsFileCount = batchIndex > 0,
-                        importStage = stage ?: if (processed > 0L) "تمت معالجة $processed صفاً…" else it.importStage
+                        importProgressDone = progressDisplay.done,
+                        importProgressTotal = progressDisplay.total,
+                        importProgressIsFileCount = progressDisplay.isFileCount,
+                        importStage = stage ?: if (processed > 0L) "تمت معالجة $processed صفاً…" else current.importStage
                     )
                 }
             }
@@ -2504,6 +2782,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                                 autoImportQueue = false,
                                 importProgressDone = 0L,
                                 importProgressTotal = 0L,
+                                importProgressIsFileCount = false,
                                 importStage = null,
                                 importedFileCount = importedCount,
                                 skippedFileCount = skippedCount,
@@ -2525,6 +2804,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         _state.update {
                             it.copy(
                                 isImporting = false,
+                                importProgressDone = 0L,
+                                importProgressTotal = 0L,
+                                importProgressIsFileCount = false,
                                 importStage = null,
                                 errorMessage = reason,
                                 infoMessage = "توقفت الدفعة عند خطأ تشغيلي؛ لم تُصنّف الملفات الأخرى على أنها تالفة."
@@ -2535,6 +2817,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         _state.update {
                             it.copy(
                                 isImporting = false,
+                                importProgressDone = 0L,
+                                importProgressTotal = 0L,
+                                importProgressIsFileCount = false,
                                 importStage = null,
                                 infoMessage = "أُلغي عامل استيراد رسائل SMS؛ لم يُلغَ تلقائياً عند مغادرة الشاشة."
                             )
@@ -2914,6 +3199,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 archiveBrowseLevel = 0,
                 archiveBrowseYear = null,
                 archiveBrowseMonth = null,
+                isArchiveManagementMode = false,
+                selectedArchiveIds = emptySet(),
                 selectedArchiveCollectionName = null,
                 selectedArchiveId = null,
                 selectedArchiveName = null,
@@ -3018,6 +3305,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 isImporting = false,
                 importProgressDone = 0L,
                 importProgressTotal = 0L,
+                importProgressIsFileCount = false,
                 importStage = null,
                 isSearching = false,
                 isLoadingMoreMessages = false,
@@ -3051,6 +3339,26 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
             if (cursor.moveToFirst()) cursor.getString(0) else null
         }
+
+    /**
+     * Returns the number of bytes the app can safely allocate in its private data volume.
+     * API 26+ accounts for cache files Android may reclaim; API 24–25 retain a StatFs fallback.
+     * This is a single preflight snapshot for the whole staged batch, not a per-row hot-path call.
+     */
+    private fun querySmsStagingAllocatableBytes(): Long {
+        val directory = app.filesDir
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val storageManager = app.getSystemService(StorageManager::class.java)
+            if (storageManager != null) {
+                try {
+                    return storageManager.getAllocatableBytes(storageManager.getUuidForPath(directory))
+                } catch (_: Exception) {
+                    // Fall through to a conservative filesystem snapshot if the framework query fails.
+                }
+            }
+        }
+        return StatFs(directory.absolutePath).availableBytes
+    }
 
     private fun safeFileName(name: String): String =
         name.substringAfterLast('/').replace(Regex("[^\\p{L}\\p{N}._-]"), "_").take(100)
