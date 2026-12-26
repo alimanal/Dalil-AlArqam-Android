@@ -158,7 +158,7 @@ class SmsXlsxStreamingReaderTests {
         val directory = java.nio.file.Files.createTempDirectory("sms-delimited-rejected").toFile()
         val file = File(directory, "messages.csv")
         try {
-            file.writeText("Sends,Receives,DateSend,DateReceive,Messages\\n771234567,712345678,2022-04-03,2022-04-03,مرحبا", Charsets.UTF_8)
+            file.writeText("Sends,Receives,DateSend,DateReceive,Messages\n771234567,712345678,2022-04-03,2022-04-03,مرحبا", Charsets.UTF_8)
             assertFalse(SmsStreamingReaderFactory.isSupportedExtension(file.name))
             assertFalse(SmsStreamingReaderFactory.isSupportedExtension("Contacts.xlsx"))
             assertEquals(SmsTemplatePeekResult.NO_MATCH, SmsTemplatePeek.inspect(file.name, file))
