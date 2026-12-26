@@ -848,11 +848,13 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                             // ZIP archives are intentionally ignored, not extracted or parsed.
                             continue
                         }
-                        if (SheetContentClassifier.isExcludedContactImportFileName(name)) {
+                        if (SheetContentClassifier.isContactSpreadsheetFileName(name) ||
+                            SheetContentClassifier.isExcludedContactImportFileName(name)
+                        ) {
                             skippedUnsupportedCount++
                             continue
                         }
-                        if (isPotentialSpreadsheetDocument(name, mime)) {
+                        if (isPotentialSpreadsheetDocument(name)) {
                             found += DiscoveredSpreadsheetFile(
                                 uri = DocumentsContract.buildDocumentUriUsingTree(session.treeUri, documentId),
                                 fileName = name.ifBlank { "ملف بلا اسم" },
@@ -911,16 +913,8 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             normalized.contains("directory") || normalized == "inode/dir"
     }
 
-    private fun isPotentialSpreadsheetDocument(name: String, mime: String): Boolean {
-        val lowerName = name.lowercase(java.util.Locale.ROOT)
-        if (lowerName.endsWith(".zip")) return false
-        if (SUPPORTED_SPREADSHEET_EXTENSIONS.any(lowerName::endsWith)) return true
-        val lowerMime = mime.lowercase(java.util.Locale.ROOT)
-        if (listOf("spreadsheetml", "ms-excel", "text/csv", "csv", "tab-separated", "vcard")
-                .any(lowerMime::contains)
-        ) return true
-        return lowerName.substringAfterLast('.', "").isBlank()
-    }
+    private fun isPotentialSpreadsheetDocument(name: String): Boolean =
+        SheetContentClassifier.isSupportedExcelImportFileName(name)
 
     private suspend fun processSpreadsheetUris(
         discoveredFiles: List<DiscoveredSpreadsheetFile>,
@@ -982,8 +976,17 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 coroutineContext.ensureActive()
                 val order = nextOrder + index
                 val fileName = discovered.fileName
-                if (SheetContentClassifier.isExcludedContactImportFileName(fileName)) {
+                // Filename-only exclusions run before opening the SAF URI, copying,
+                // signature inspection, staging, or preview creation.
+                if (SheetContentClassifier.isContactSpreadsheetFileName(fileName) ||
+                    SheetContentClassifier.isExcludedContactImportFileName(fileName)
+                ) {
                     skippedFiles += fileName
+                    return@forEachIndexed
+                }
+                if (!SheetContentClassifier.isSupportedExcelImportFileName(fileName)) {
+                    skippedFiles += fileName
+                    folderIssues += fileName + ": تم تجاوز الملف؛ يُسمح بملفات Excel فقط (XLSX/XLSM/XLS)."
                     return@forEachIndexed
                 }
                 // Resolve each file against its complete relative folder path. Technical export
@@ -1979,7 +1982,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         private const val MAX_FOLDER_DOCUMENTS = 2_000
         private const val MAX_FOLDER_ISSUES = 200
         private val SUPPORTED_SPREADSHEET_EXTENSIONS =
-            listOf(".xlsx", ".xlsm", ".xls", ".csv", ".tsv", ".vcf")
+            listOf(".xlsx", ".xlsm", ".xls")
         private const val MIN_FREE_SPACE_AFTER_STAGING_BYTES = 128L * 1024L * 1024L
     }
 }
