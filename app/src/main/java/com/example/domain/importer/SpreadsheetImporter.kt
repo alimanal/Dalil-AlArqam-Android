@@ -222,13 +222,12 @@ object SpreadsheetImporter {
         }
 
         val textPrefix = String(header, Charsets.UTF_8).trimStart()
-        return if (textPrefix.startsWith("<?xml", ignoreCase = true) ||
+        if (textPrefix.startsWith("<?xml", ignoreCase = true) ||
             textPrefix.startsWith("<Workbook", ignoreCase = true)
         ) {
-            parseSpreadsheetMlXmlPreview(file)
-        } else {
-            parseCsvPreview(file)
+            return parseSpreadsheetMlXmlPreview(file)
         }
+        throw IllegalArgumentException("محتوى الملف لا يطابق صيغة XLS؛ لن تتم معاملته كملف CSV.")
     }
 
     private fun parseBinaryXlsPreview(file: File): List<ParsedSheetTable> {
@@ -524,10 +523,21 @@ object SpreadsheetImporter {
 
     fun detectSourceType(fileName: String, headerBytes: ByteArray): ImportSourceType? {
         val lower = fileName.lowercase(Locale.ROOT)
-        if (SheetContentClassifier.isContactSpreadsheetFileName(fileName)) return null
+        if (!SheetContentClassifier.isSupportedExcelImportFileName(fileName) ||
+            SheetContentClassifier.isContactSpreadsheetFileName(fileName)
+        ) return null
+        val isZip = headerBytes.size >= 2 && headerBytes[0] == 0x50.toByte() && headerBytes[1] == 0x4B.toByte()
+        val isOle = headerBytes.size >= 8 && headerBytes.copyOfRange(0, 8).contentEquals(
+            byteArrayOf(0xD0.toByte(), 0xCF.toByte(), 0x11.toByte(), 0xE0.toByte(),
+                0xA1.toByte(), 0xB1.toByte(), 0x1A.toByte(), 0xE1.toByte())
+        )
+        val text = String(headerBytes, Charsets.UTF_8).trimStart()
         return when {
-            lower.endsWith(".xlsx") || lower.endsWith(".xlsm") -> ImportSourceType.XLSX
-            lower.endsWith(".xls") -> ImportSourceType.XLS
+            lower.endsWith(".xlsx") || lower.endsWith(".xlsm") -> ImportSourceType.XLSX.takeIf { isZip }
+            lower.endsWith(".xls") -> ImportSourceType.XLS.takeIf {
+                isOle || text.startsWith("<?xml", ignoreCase = true) ||
+                    text.startsWith("<Workbook", ignoreCase = true)
+            }
             else -> null
         }
     }
@@ -852,21 +862,22 @@ object SpreadsheetImporter {
             val read = input.read(buf)
             if (read > 0) buf.copyOf(read) else ByteArray(0)
         }
-        // Check if file with .xls extension is actually PKZIP (.xlsx)
-        if (header.size >= 2 && header[0] == 0x50.toByte() && header[1] == 0x4B.toByte()) {
-            return parseXlsx(file)
-        }
-        // Check if OLE2 BIFF8 (.xls)
-        if (header.size >= 4 && header[0] == 0xD0.toByte() && header[1] == 0xCF.toByte()) {
+        // OLE2 BIFF8 is the binary .xls format. Do not reinterpret ZIP or delimited
+        // content with an .xls suffix as a different file type.
+        if (header.size >= 8 && header.copyOfRange(0, 8).contentEquals(
+                byteArrayOf(0xD0.toByte(), 0xCF.toByte(), 0x11.toByte(), 0xE0.toByte(),
+                    0xA1.toByte(), 0xB1.toByte(), 0x1A.toByte(), 0xE1.toByte())
+            )
+        ) {
             return parseBinaryXls(file)
         }
-        // Fallback for XML Spreadsheet / CSV disguised as .xls
         val textPrefix = String(header, Charsets.UTF_8).trimStart()
-        return if (textPrefix.startsWith("<?xml", ignoreCase = true) || textPrefix.startsWith("<Workbook", ignoreCase = true)) {
-            parseSpreadsheetMlXml(file)
-        } else {
-            parseCsv(file)
+        if (textPrefix.startsWith("<?xml", ignoreCase = true) ||
+            textPrefix.startsWith("<Workbook", ignoreCase = true)
+        ) {
+            return parseSpreadsheetMlXml(file)
         }
+        throw IllegalArgumentException("محتوى الملف لا يطابق صيغة XLS؛ لن تتم معاملته كملف CSV أو XLSX.")
     }
 
     private fun parseBinaryXls(file: File): List<ParsedSheetTable> {
