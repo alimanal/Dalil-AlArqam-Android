@@ -1036,6 +1036,7 @@ jobs:
             if (( gradle_status == 0 )); then
               if grep -Eq 'started: .*Android15StartupSmokeTest' "$RUNNER_TEMP/android15-startup-logcat.txt" &&
                  grep -Eq 'started: .*SmsArchiveParallelPipelineSqlCipherTests' "$RUNNER_TEMP/android15-startup-logcat.txt" &&
+          grep -Eq 'started: .*ExternalSqliteSourceSqlCipherTests' "$RUNNER_TEMP/android15-startup-logcat.txt"
                  grep -Eq 'started: .*ExternalSqliteSourceSqlCipherTests' "$RUNNER_TEMP/android15-startup-logcat.txt" &&
                  grep -Eq 'run finished:[[:space:]]*3 tests?,[[:space:]]*0 failed,[[:space:]]*0 ignored' "$RUNNER_TEMP/android15-startup-logcat.txt"; then
                 break
@@ -1079,7 +1080,7 @@ jobs:
             fi
 
             instrumentation_started=false
-            if grep -Eq 'started: .*Android15StartupSmokeTest|started: .*SmsArchiveParallelPipelineSqlCipherTests' \
+            if grep -Eq 'started: .*Android15StartupSmokeTest|started: .*SmsArchiveParallelPipelineSqlCipherTests|started: .*ExternalSqliteSourceSqlCipherTests' \
                  "$RUNNER_TEMP/android15-startup-logcat.txt"; then
               instrumentation_started=true
             fi
@@ -1110,13 +1111,13 @@ jobs:
           done
 
           if (( gradle_status != 0 )); then
-            echo "::error::Android 15 startup smoke test still failed after the single infrastructure retry."
+            echo "::error::Android 15 startup/SQLCipher integration suite still failed after the single infrastructure retry."
             exit "$gradle_status"
           fi
 
           grep -Eq 'started: .*Android15StartupSmokeTest' "$RUNNER_TEMP/android15-startup-logcat.txt"
           grep -Eq 'started: .*SmsArchiveParallelPipelineSqlCipherTests' "$RUNNER_TEMP/android15-startup-logcat.txt"
-          grep -Eq 'run finished:[[:space:]]*2 tests?,[[:space:]]*0 failed,[[:space:]]*0 ignored' \
+          grep -Eq 'run finished:[[:space:]]*3 tests?,[[:space:]]*0 failed,[[:space:]]*0 ignored' \
             "$RUNNER_TEMP/android15-startup-logcat.txt"
           echo "Android 15 startup, SQLCipher SMS pipeline, and encrypted external-source lookup tests passed on a 16 KB page-size emulator."
 
