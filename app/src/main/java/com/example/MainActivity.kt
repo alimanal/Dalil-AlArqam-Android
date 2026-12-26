@@ -980,6 +980,16 @@ fun DaleelRootApp(
                                             subtitle = "أدخل رمز المالك لتعيين السنة والشهر لهذا الأرشيف"
                                         ) { smsVm.assignArchivePeriod(archiveId, year, month) }
                                     },
+                                    onSetArchiveManagementMode = { smsVm.setArchiveManagementMode(it) },
+                                    onSelectAllArchivesForManagement = { smsVm.selectAllArchivesForManagement() },
+                                    onClearArchiveManagementSelection = { smsVm.clearArchiveManagementSelection() },
+                                    onToggleArchiveManagementSelection = { smsVm.toggleArchiveManagementSelection(it) },
+                                    onMoveSelectedArchivesToYear = { year ->
+                                        pendingPinAction = PendingPinAction(
+                                            title = "تأكيد نقل أرشيفات SMS",
+                                            subtitle = "أدخل رمز المالك لنقل الأرشيفات المحددة إلى سنة $year مع الحفاظ على الرسائل والملفات"
+                                        ) { smsVm.moveSelectedArchivesToYear(year) }
+                                    },
                                     onOpenArchiveYear = { smsVm.openArchiveYear(it) },
                                     onOpenArchiveMonth = { year, month -> smsVm.openArchiveMonth(year, month) },
                                     onBackArchivePeriod = { smsVm.backArchivePeriod() },
