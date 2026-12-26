@@ -45,8 +45,14 @@ object SmsStreamingReaderFactory {
         cacheDirectory: File,
         previewMode: Boolean = false
     ): SmsStreamingSpreadsheetReader {
-        require(file.isFile && file.length() > 0L) { "ملف التفريغ فارغ أو غير موجود." }
+        require(!SmsArchiveFilenameParser.isExcludedNonSmsFileName(file.name)) {
+            "تم استبعاد ملف جهات الاتصال أو الملف غير المخصص لأرشيف SMS قبل قراءة محتواه."
+        }
         val extension = file.extension.lowercase(Locale.ROOT)
+        require(extension in extensions) {
+            "يُسمح باستيراد ملفات SMS بصيغ Excel فقط: XLSX أو XLS أو XLSM."
+        }
+        require(file.isFile && file.length() > 0L) { "ملف التفريغ فارغ أو غير موجود." }
         require(extension in extensions) {
             "يُسمح باستيراد ملفات SMS بصيغ Excel فقط: XLSX أو XLS أو XLSM."
         }
@@ -72,7 +78,8 @@ object SmsStreamingReaderFactory {
     }
 
     fun isSupportedExtension(name: String): Boolean =
-        name.substringAfterLast('.', "").lowercase(Locale.ROOT) in extensions
+        !SmsArchiveFilenameParser.isExcludedNonSmsFileName(name) &&
+            name.substringAfterLast('.', "").lowercase(Locale.ROOT) in extensions
 
 
     fun shouldSkipLegacyXls(name: String, prefix: ByteArray, sizeBytes: Long): Boolean {
