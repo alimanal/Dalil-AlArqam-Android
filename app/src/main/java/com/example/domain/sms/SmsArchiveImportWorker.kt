@@ -29,7 +29,8 @@ private data class PreparedBatchTask(
     val task: SmsArchiveImportTask,
     val sourceFile: File,
     val sourceFileId: Long,
-    val ownerPhone: String?
+    val ownerPhone: String?,
+    val checkSourceRowReplay: Boolean
 )
 
 private fun isExcludedSmsImportFileName(fileName: String): Boolean =
@@ -271,7 +272,8 @@ class SmsArchiveImportWorker(
                         task = task.copy(sourceFileId = sourceFileId),
                         sourceFile = File(task.stagedFilePath),
                         sourceFileId = sourceFileId,
-                        ownerPhone = ownerPhone
+                        ownerPhone = ownerPhone,
+                        checkSourceRowReplay = task.sourceFileId != null
                     )
                     taskCounters[task.taskId] = BatchTaskCounters()
                 }
@@ -353,7 +355,8 @@ class SmsArchiveImportWorker(
                         val insertResult = dao.insertMessagesDeduplicatedFast(
                             database = database,
                             messages = chunk.messages,
-                            ownerPhone = preparedTask.ownerPhone
+                            ownerPhone = preparedTask.ownerPhone,
+                            detectSourceRowReplay = preparedTask.checkSourceRowReplay
                         )
                         counters.insertedRows += insertResult.inserted
                         counters.duplicateRows += insertResult.duplicateInBatch +
@@ -706,6 +709,8 @@ class SmsArchiveImportWorker(
         // Load the durable task first. Preflight failures must not consume a file-read attempt.
         var task = journal.get(taskId)
             ?: return TaskOutcome(Result.failure(workDataOf(KEY_ERROR to "بيانات مهمة أرشيف الرسائل غير موجودة.")))
+        // Capture before a newly assigned source ID is saved and the incremented task is reloaded.
+        val shouldDetectSourceRowReplay = task.sourceFileId != null
         val sourceFile = File(task.stagedFilePath)
         val app = applicationContext as? DaleelApplication
             ?: return TaskOutcome(Result.failure(workDataOf(KEY_ERROR to "تعذر تهيئة التطبيق.")))
@@ -911,7 +916,8 @@ class SmsArchiveImportWorker(
                                                 dao.insertMessagesDeduplicatedFast(
                                                 database,
                                                 batch,
-                                                archiveOwnerPhone
+                                                archiveOwnerPhone,
+                                                detectSourceRowReplay = shouldDetectSourceRowReplay
                                             )
                                             }
                                             duplicateRows += batchResult.duplicateInBatch +
@@ -943,7 +949,8 @@ class SmsArchiveImportWorker(
                             dao.insertMessagesDeduplicatedFast(
                                 database,
                                 batch,
-                                archiveOwnerPhone
+                                archiveOwnerPhone,
+                                detectSourceRowReplay = shouldDetectSourceRowReplay
                             )
                         }
                         duplicateRows += batchResult.duplicateInBatch +

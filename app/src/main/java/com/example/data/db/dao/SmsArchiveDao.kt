@@ -671,7 +671,8 @@ suspend fun SmsArchiveDao.insertMessagesDeduplicated(
 internal suspend fun SmsArchiveDao.insertMessagesDeduplicatedFast(
     database: RoomDatabase,
     messages: List<SmsMessageEntity>,
-    ownerPhone: String? = null
+    ownerPhone: String? = null,
+    detectSourceRowReplay: Boolean = true
 ): SmsBatchInsertResult {
     if (messages.isEmpty()) return SmsBatchInsertResult(0, 0, 0, 0)
     val archiveId = messages.first().archiveId
@@ -696,39 +697,44 @@ internal suspend fun SmsArchiveDao.insertMessagesDeduplicatedFast(
         // The source-row unique index keeps this lookup bounded to at most one row per candidate.
         val replayedIdentities = HashSet<SmsContentIdentity>()
         val identityByMessage = candidates.entries.associate { (identity, message) -> message to identity }
-        candidates.values.chunked(DUPLICATE_LOOKUP_CHUNK_SIZE).forEach { chunk ->
-            val candidatesBySourceRow = chunk.associate { message ->
-                Triple(message.sourceFileId, message.sheetName, message.rowNumber) to identityByMessage.getValue(message)
-            }
-            val args = ArrayList<Any>(chunk.size * 3)
-            val predicates = chunk.joinToString(" OR ") {
-                args += it.sourceFileId
-                args += it.sheetName
-                args += it.rowNumber
-                "(sourceFileId = ? AND sheetName = ? AND rowNumber = ?)"
-            }
-            val query = SimpleSQLiteQuery(
-                """
-                SELECT sourceFileId, sheetName, rowNumber,
-                       senderNormalized, receiverNormalized, timestampMs, body
-                FROM sms_messages
-                WHERE $predicates
-                """.trimIndent(),
-                args.toTypedArray()
-            )
-            findSourceRowCandidatesCursor(query).use { cursor ->
-                while (cursor.moveToNext()) {
-                    val sourceKey = Triple(cursor.getLong(0), cursor.getString(1), cursor.getLong(2))
-                    val candidateIdentity = candidatesBySourceRow[sourceKey] ?: continue
-                    val identity = smsContentIdentity(
-                        cursor.getString(3),
-                        cursor.getString(4),
-                        cursor.getLong(5),
-                        cursor.getString(6),
-                        ownerPhone
-                    )
-                    if (identity == candidateIdentity) {
-                        replayedIdentities += candidateIdentity
+        if (detectSourceRowReplay) {
+            // A source-file ID restored from the journal may already own committed rows after
+            // interruption. Fresh source IDs were inserted by this Worker run and cannot have
+            // message rows yet, so skip these indexed replay queries on that first attempt only.
+            candidates.values.chunked(DUPLICATE_LOOKUP_CHUNK_SIZE).forEach { chunk ->
+                val candidatesBySourceRow = chunk.associate { message ->
+                    Triple(message.sourceFileId, message.sheetName, message.rowNumber) to identityByMessage.getValue(message)
+                }
+                val args = ArrayList<Any>(chunk.size * 3)
+                val predicates = chunk.joinToString(" OR ") {
+                    args += it.sourceFileId
+                    args += it.sheetName
+                    args += it.rowNumber
+                    "(sourceFileId = ? AND sheetName = ? AND rowNumber = ?)"
+                }
+                val query = SimpleSQLiteQuery(
+                    """
+                    SELECT sourceFileId, sheetName, rowNumber,
+                           senderNormalized, receiverNormalized, timestampMs, body
+                    FROM sms_messages
+                    WHERE $predicates
+                    """.trimIndent(),
+                    args.toTypedArray()
+                )
+                findSourceRowCandidatesCursor(query).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val sourceKey = Triple(cursor.getLong(0), cursor.getString(1), cursor.getLong(2))
+                        val candidateIdentity = candidatesBySourceRow[sourceKey] ?: continue
+                        val identity = smsContentIdentity(
+                            cursor.getString(3),
+                            cursor.getString(4),
+                            cursor.getLong(5),
+                            cursor.getString(6),
+                            ownerPhone
+                        )
+                        if (identity == candidateIdentity) {
+                            replayedIdentities += candidateIdentity
+                        }
                     }
                 }
             }

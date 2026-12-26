@@ -67,9 +67,23 @@ class SmsArchiveParallelBatchPipelineIntegrationTests {
             )
 
             val original = message(firstSource, 7L, "مرحبا   بك")
-            assertEquals(1, dao.insertMessagesDeduplicatedFast(database, listOf(original)).inserted)
+            // A newly allocated source ID has no prior message rows; the first import can skip
+            // the source-row replay lookup without weakening the unique source-row constraint.
+            assertEquals(
+                1,
+                dao.insertMessagesDeduplicatedFast(
+                    database,
+                    listOf(original),
+                    detectSourceRowReplay = false
+                ).inserted
+            )
 
-            val replay = dao.insertMessagesDeduplicatedFast(database, listOf(original))
+            // A journal-restored source must still use replay detection after interruption.
+            val replay = dao.insertMessagesDeduplicatedFast(
+                database,
+                listOf(original),
+                detectSourceRowReplay = true
+            )
             assertEquals(0, replay.inserted)
             assertEquals("A replay of the same source row is not a new archive duplicate.", 0, replay.duplicateInArchive)
 
