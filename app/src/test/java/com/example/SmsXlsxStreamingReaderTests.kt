@@ -160,7 +160,9 @@ class SmsXlsxStreamingReaderTests {
         try {
             file.writeText("Sends,Receives,DateSend,DateReceive,Messages\\n771234567,712345678,2022-04-03,2022-04-03,مرحبا", Charsets.UTF_8)
             assertFalse(SmsStreamingReaderFactory.isSupportedExtension(file.name))
+            assertFalse(SmsStreamingReaderFactory.isSupportedExtension("Contacts.xlsx"))
             assertEquals(SmsTemplatePeekResult.NO_MATCH, SmsTemplatePeek.inspect(file.name, file))
+            assertEquals(SmsTemplatePeekResult.NO_MATCH, SmsTemplatePeek.inspect("جهات الاتصال.xlsx", file))
             val bytes = "Sends,Receives,DateSend,DateReceive,Messages".toByteArray(Charsets.UTF_8)
             val input = java.io.ByteArrayInputStream(bytes)
             assertEquals(SmsTemplatePeekResult.NO_MATCH, SmsTemplatePeek.inspect(file.name, input))
