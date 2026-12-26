@@ -126,8 +126,8 @@ interface SmsArchiveDao {
     @Query("SELECT * FROM sms_archives WHERE id IN (:archiveIds)")
     suspend fun getArchivesByIds(archiveIds: List<Long>): List<SmsArchiveEntity>
 
-    @Query("SELECT COUNT(*) FROM sms_archives WHERE archiveYear = :year AND isPeriodContainer = 0")
-    suspend fun countNonContainerArchivesInYear(year: Int): Int
+    @Query("SELECT COUNT(*) FROM sms_archives WHERE archiveYear = :year AND id != :containerId")
+    suspend fun countOtherArchivesInYear(year: Int, containerId: Long): Int
 
     @Query("SELECT COUNT(*) FROM sms_archive_files WHERE archiveId = :archiveId")
     suspend fun countFilesForArchive(archiveId: Long): Int
@@ -137,7 +137,8 @@ interface SmsArchiveDao {
 
     @Query("""
         SELECT DISTINCT a.archiveYear FROM sms_archives a
-        WHERE a.archiveYear IS NOT NULL AND a.isPeriodContainer = 0
+        WHERE a.archiveYear IS NOT NULL
+          AND NOT (a.isPeriodContainer = 1 AND a.archiveMonth IS NULL)
           AND NOT EXISTS (
             SELECT 1 FROM sms_archives c
             WHERE c.isPeriodContainer = 1
@@ -204,7 +205,7 @@ interface SmsArchiveDao {
         }
         selected.mapNotNull { it.archiveYear }.filter { it != targetYear }.distinct().forEach { oldYear ->
             val oldContainer = findPeriodContainer(oldYear, null) ?: return@forEach
-            val hasArchives = countNonContainerArchivesInYear(oldYear) > 0
+            val hasArchives = countOtherArchivesInYear(oldYear, oldContainer.id) > 0
             val hasFiles = countFilesForArchive(oldContainer.id) > 0
             val hasMessages = countMessagesForArchive(oldContainer.id) > 0
             if (!hasArchives && !hasFiles && !hasMessages) deleteArchive(oldContainer.id)
