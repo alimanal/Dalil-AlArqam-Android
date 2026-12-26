@@ -13,15 +13,27 @@ import com.example.domain.normalization.ArabicNormalizer
 object SmsImportFilter {
 
     private val excludedFileNameMarkers = listOf("logs", "gmail", "report")
+    private val filenameLowerToUpperBoundary = Regex("(?<=[a-z])(?=[A-Z])")
+    private val filenameAcronymBoundary = Regex("(?<=[A-Z])(?=[A-Z][a-z])")
+    private val filenameLetterDigitBoundary = Regex("(?<=[A-Za-z])(?=\\d)|(?<=\\d)(?=[A-Za-z])")
+    private val excludedFileNameMarkerPatterns = excludedFileNameMarkers.map { marker ->
+        Regex("(?<![a-z0-9])${Regex.escape(marker)}(?![a-z0-9])")
+    }
 
     /**
      * Fast filename-only exclusion for known non-SMS exports.
-     * Uses partial matching deliberately, so separators and adjacent letters/digits
-     * do not bypass the guard. This must run before opening or staging file content.
+     * Match complete filename tokens, including camel-case and letter/digit boundaries,
+     * so names such as "MyLogsBackup.xlsx" are caught without rejecting "catalogs.xlsx".
+     * This check must run before opening or staging file content.
      */
     fun isExcludedFileName(fileName: String): Boolean {
-        val normalizedName = fileName.lowercase(Locale.ROOT)
-        return excludedFileNameMarkers.any { marker -> normalizedName.contains(marker) }
+        val leafName = fileName.substringAfterLast('/').substringAfterLast('\\\\')
+        val searchableName = leafName
+            .replace(filenameLowerToUpperBoundary, " ")
+            .replace(filenameAcronymBoundary, " ")
+            .replace(filenameLetterDigitBoundary, " ")
+            .lowercase(Locale.ROOT)
+        return excludedFileNameMarkerPatterns.any { pattern -> pattern.containsMatchIn(searchableName) }
     }
 
     private val MISSED_CALL_NUMBER_REGEX = Regex("""(?<!\d)\d{7,15}(?!\d)""")
