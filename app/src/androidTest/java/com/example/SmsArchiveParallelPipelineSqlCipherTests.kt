@@ -139,6 +139,9 @@ class SmsArchiveParallelPipelineSqlCipherTests {
             context.deleteDatabase(databaseName)
             File(databaseFile.path + "-wal").delete()
             File(databaseFile.path + "-shm").delete()
+            passphrase.fill(0)
+        }
+    }
 
     @Test
     fun bulkYearMovePreservesMessagesFilesOwnersAndRemovesOnlyEmptyOldContainers() = runBlocking {
@@ -220,10 +223,11 @@ class SmsArchiveParallelPipelineSqlCipherTests {
 
             assertEquals(1, dao.moveArchivesToYear(listOf(remainingArchive), 2026))
             assertNotNull("The existing target year container must be reused.", dao.findPeriodContainer(2026, null))
-            assertEquals(3L, dao.countArchiveFiles())
-                .also { /* file count is asserted below from the unchanged rows */ }
+            assertEquals(2L, dao.countArchiveFiles())
+            assertEquals(2L, dao.countAllMessages())
         } finally {
             database.close()
+            passphrase.fill(0)
             databaseFile.delete()
             context.deleteDatabase(databaseName)
         }
@@ -278,7 +282,11 @@ class SmsArchiveParallelPipelineSqlCipherTests {
                     senderNormalized = "+967777000002", receiverNormalized = "+967770000002",
                     body = "رسالة ديسمبر", timestampMs = now + 1, importedAt = now)
             ))
-            val engine = BackupEngine(database, context.filesDir) { ByteArray(32) { 0x5A.toByte() } }
+            val engine = BackupEngine(
+                database = database,
+                filesDir = context.filesDir,
+                deviceKeyProvider = { ByteArray(32) { 0x5A.toByte() } }
+            )
             val manifest = FileOutputStream(backupFile).use {
                 engine.createEncryptedSmsArchiveBackup(it, "93817362", "A1B2-C3D4-E5F6")
             }
@@ -326,11 +334,10 @@ class SmsArchiveParallelPipelineSqlCipherTests {
                 .filter { it.isPeriodContainer }.mapNotNull { it.archiveYear }.toSet())
         } finally {
             database.close()
+            passphrase.fill(0)
             databaseFile.delete()
             backupFile.delete()
             context.deleteDatabase(databaseName)
-        }
-    }
         }
     }
 }
