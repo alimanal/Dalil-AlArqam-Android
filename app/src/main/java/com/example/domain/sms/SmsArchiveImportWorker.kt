@@ -549,7 +549,9 @@ class SmsArchiveImportWorker(
             sendChunk(
                 SmsArchiveBatchChunk(
                     taskId = task.taskId,
-                    messages = messages.toList(),
+                    // Ownership transfers to the consumer; the producer replaces this list
+                    // after send and never mutates it, avoiding a second copy per batch.
+                    messages = messages,
                     totalRows = deltaTotalRows,
                     excludedRows = deltaExcludedRows,
                     invalidRows = deltaInvalidRows,
@@ -559,6 +561,25 @@ class SmsArchiveImportWorker(
                 )
             )
             messages = ArrayList(BATCH_SIZE)
+            deltaTotalRows = 0L
+            deltaExcludedRows = 0L
+            deltaInvalidRows = 0L
+            deltaReviewRows = 0L
+        }
+
+        suspend fun emitProgressChunk() {
+            if (deltaTotalRows == 0L && deltaExcludedRows == 0L &&
+                deltaInvalidRows == 0L && deltaReviewRows == 0L
+            ) return
+            sendChunk(
+                SmsArchiveBatchChunk(
+                    taskId = task.taskId,
+                    totalRows = deltaTotalRows,
+                    excludedRows = deltaExcludedRows,
+                    invalidRows = deltaInvalidRows,
+                    reviewRows = deltaReviewRows
+                )
+            )
             deltaTotalRows = 0L
             deltaExcludedRows = 0L
             deltaInvalidRows = 0L
@@ -640,7 +661,13 @@ class SmsArchiveImportWorker(
                                     totalRows - lastPublishedRows >= PROGRESS_INTERVAL ||
                                     nowMs - lastPublishedAtMs >= PROGRESS_INTERVAL_MS
                                 ) {
-                                    emitChunk()
+                                    // A progress tick must not force a partial SQLCipher write.
+                                    // Flush only full batches; send counters separately otherwise.
+                                    if (messages.size >= BATCH_SIZE) {
+                                        emitChunk()
+                                    } else {
+                                        emitProgressChunk()
+                                    }
                                     lastPublishedRows = totalRows
                                     lastPublishedAtMs = nowMs
                                 }
