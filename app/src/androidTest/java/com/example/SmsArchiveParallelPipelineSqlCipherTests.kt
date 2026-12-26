@@ -167,6 +167,14 @@ class SmsArchiveParallelPipelineSqlCipherTests {
                 SmsArchiveEntity(name = "أرشيف عام 2022", createdAt = now, updatedAt = now,
                     isPeriodContainer = true, archiveYear = 2022)
             )
+            val yearWithMonthMarker = dao.insertArchive(
+                SmsArchiveEntity(name = "أرشيف عام 2019", createdAt = now, updatedAt = now,
+                    isPeriodContainer = true, archiveYear = 2019)
+            )
+            val monthMarker = dao.insertArchive(
+                SmsArchiveEntity(name = "أرشيف شهر 3 2019", createdAt = now, updatedAt = now,
+                    isPeriodContainer = true, archiveYear = 2019, archiveMonth = 3)
+            )
             val firstArchive = dao.insertArchive(
                 SmsArchiveEntity(name = "أحمد", ownerName = "أحمد", ownerPhone = "+967777000001",
                     ownerPhoneAliases = "|+967711111111|", folderUri = "content://folder/first",
@@ -177,6 +185,10 @@ class SmsArchiveParallelPipelineSqlCipherTests {
             val secondArchive = dao.insertArchive(
                 SmsArchiveEntity(name = "محمد", ownerName = "محمد", ownerPhone = "+967777000002",
                     createdAt = now, updatedAt = now, archiveYear = 2022, archiveMonth = 11)
+            )
+            val archiveIn2019 = dao.insertArchive(
+                SmsArchiveEntity(name = "سالم", ownerName = "سالم", ownerPhone = "+967777000004",
+                    createdAt = now, updatedAt = now, archiveYear = 2019, archiveMonth = 3)
             )
             val remainingArchive = dao.insertArchive(
                 SmsArchiveEntity(name = "علي", ownerName = "علي", ownerPhone = "+967777000003",
@@ -201,7 +213,7 @@ class SmsArchiveParallelPipelineSqlCipherTests {
                     body = "رسالة محمد", timestampMs = now + 1, importedAt = now)
             ))
 
-            assertEquals(2, dao.moveArchivesToYear(listOf(firstArchive, secondArchive), 2026))
+            assertEquals(3, dao.moveArchivesToYear(listOf(firstArchive, secondArchive, archiveIn2019), 2026))
             val movedFirst = dao.getArchive(firstArchive)!!
             val movedSecond = dao.getArchive(secondArchive)!!
             assertEquals(2026, movedFirst.archiveYear)
@@ -217,6 +229,10 @@ class SmsArchiveParallelPipelineSqlCipherTests {
             assertNotNull(dao.findPeriodContainer(2026, null))
             assertNull("An emptied 2020 year container should be removed.", dao.getArchive(oldYearContainer))
             assertNotNull("A year with another month archive must retain its container.", dao.getArchive(retainedYearContainer))
+            assertNotNull("A year with a remaining month marker must retain its container.", dao.getArchive(yearWithMonthMarker))
+            assertNotNull("Moving a month must not delete its month marker.", dao.getArchive(monthMarker))
+            assertEquals(2026, dao.getArchive(archiveIn2019)!!.archiveYear)
+            assertEquals(3, dao.moveArchivesToYear(listOf(firstArchive, secondArchive, archiveIn2019), 2026))
             assertEquals(remainingArchive, dao.getArchive(remainingArchive)!!.id)
             assertEquals(2L, dao.countArchiveFiles())
             assertEquals(2L, dao.countAllMessages())
