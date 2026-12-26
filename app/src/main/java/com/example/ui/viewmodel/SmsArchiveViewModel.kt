@@ -90,9 +90,10 @@ internal fun resolveSmsArchiveProgressDisplay(
     batchIndex: Int,
     batchCount: Int,
     processedRows: Long,
-    fallbackTotal: Long
+    fallbackTotal: Long,
+    fallbackIsFileCount: Boolean = false
 ): SmsArchiveProgressDisplay {
-    return if (batchCount > 0) {
+    return if (batchCount > 0 || fallbackIsFileCount) {
         SmsArchiveProgressDisplay(
             done = batchIndex.coerceIn(0, batchCount).toLong(),
             total = batchCount.toLong(),
@@ -2636,7 +2637,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         batchIndex = batchIndex,
                         batchCount = batchCount,
                         processedRows = processed,
-                        fallbackTotal = current.importProgressTotal
+                        fallbackTotal = current.importProgressTotal,
+                        fallbackIsFileCount = current.importProgressIsFileCount
                     )
                     current.copy(
                         isImporting = true,
