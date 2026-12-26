@@ -14,7 +14,8 @@ data class SmsArchiveOwnerSuggestion(
 object SmsArchiveFilenameParser {
     /**
      * Filenames are only an early exclusion hint; workbook contents are still classified
-     * independently. Call-history exports are never SMS sources and should not be staged.
+     * independently. Call-history and contact-export files are never SMS sources and must
+     * be excluded before staging or content inspection.
      */
     fun isExcludedNonSmsFileName(fileName: String): Boolean {
         val leaf = fileName.substringAfterLast('/').substringAfterLast('\\')
