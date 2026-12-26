@@ -556,7 +556,7 @@ object SpreadsheetImporter {
             runCatching {
                 val (charset, offset) = detectCharset(prefix)
                 String(prefix, offset, prefix.size - offset, charset)
-                    .trimStart('\\uFEFF', '\\u0000', ' ', '\\t', '\\r', '\\n')
+                    .trimStart('\uFEFF', '\u0000', ' ', '\t', '\r', '\n')
             }.getOrDefault("")
         } else ""
         val xlsxPackage = isZip && isXlsxWorkbookPackage(file)
