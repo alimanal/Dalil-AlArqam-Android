@@ -9,6 +9,7 @@ object ContactsOnlyFileFilter {
         }
 
     fun isContactsOnlyCandidate(fileName: String, sheets: List<ParsedSheetTable>): Boolean {
+        if (SheetContentClassifier.isContactSpreadsheetFileName(fileName)) return false
         if (isSmsLikeFile(fileName, sheets)) return false
         if (SheetContentClassifier.isContactFileName(fileName)) return true
         return sheets.any { sheet ->
