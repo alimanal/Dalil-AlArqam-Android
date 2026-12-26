@@ -101,7 +101,7 @@ class SmsXlsxStreamingReader(
 
     override suspend fun readSampleRows(sheet: SmsWorkbookSheet, maxRows: Int): List<SmsRawSpreadsheetRow> {
         val requestedSampleLimit = maxRows.coerceAtLeast(1)
-        val dataSampleLimit = if (previewMode) {
+        var dataSampleLimit = if (previewMode) {
             minOf(requestedSampleLimit, PREVIEW_DATA_SAMPLE_ROWS)
         } else requestedSampleLimit
         if (previewMode) {
@@ -109,12 +109,22 @@ class SmsXlsxStreamingReader(
             // sheets here would make the 24 MiB per-sample budget accumulate across the book.
             previewSharedStringIndexes.clear()
             previewSharedStrings.clear()
-            val rawSample = ArrayList<SmsRawSpreadsheetRow>(PREVIEW_HEADER_SCAN_ROWS + dataSampleLimit)
-            val maximumPreviewRow = PREVIEW_HEADER_SCAN_ROWS + dataSampleLimit
+            val maximumRequestedPreviewRows = minOf(requestedSampleLimit, MAX_PREVIEW_DATA_SAMPLE_ROWS)
+            val rawSample = ArrayList<SmsRawSpreadsheetRow>(PREVIEW_HEADER_SCAN_ROWS + maximumRequestedPreviewRows)
+            // Reserve room for the approved laboratory template, but keep ordinary schemas
+            // at five data rows. The strict header signature below is the only expansion gate.
+            val maximumPreviewRow = PREVIEW_HEADER_SCAN_ROWS + maximumRequestedPreviewRows
             forEachRow(sheet) { row ->
                 if (row.rowNumber > maximumPreviewRow) return@forEachRow false
                 rawSample += row
                 val detection = SmsColumnDetector.detect(rawSample)
+                if (requestedSampleLimit > PREVIEW_DATA_SAMPLE_ROWS &&
+                    dataSampleLimit == PREVIEW_DATA_SAMPLE_ROWS &&
+                    detection.mapping == null &&
+                    SmsColumnDetector.requiresLaboratoryDirectionLookahead(rawSample)
+                ) {
+                    dataSampleLimit = minOf(requestedSampleLimit, MAX_PREVIEW_DATA_SAMPLE_ROWS)
+                }
                 val headerRow = detection.headerRowNumber
                 if (detection.mapping != null && headerRow != null) {
                     val dataRowsAfterHeader = rawSample.count { it.rowNumber > headerRow }
@@ -155,7 +165,9 @@ class SmsXlsxStreamingReader(
                 if (row.rowNumber > headerRow) rowsAfterHeader++
                 rowsAfterHeader < dataSampleLimit
             } else {
-                sample.size < MAX_HEADER_PREAMBLE_ROWS
+                // Header candidates are limited to physical rows 1..200. Permit a bounded
+                // data look-ahead so a row-200 header can be validated against row 201+.
+                row.rowNumber <= MAX_HEADER_PREAMBLE_ROWS + MAX_HEADER_DATA_LOOKAHEAD_ROWS
             }
         }
         return sample
@@ -522,6 +534,7 @@ class SmsXlsxStreamingReader(
 
     companion object {
         private const val MAX_HEADER_PREAMBLE_ROWS = 200
+        private const val MAX_HEADER_DATA_LOOKAHEAD_ROWS = 30
         private const val MAX_COLUMNS = 512
         private const val MAX_CELL_TEXT_CHARS = 1_048_576
         private const val MAX_ROW_TEXT_CHARS = 8L * 1024L * 1024L
@@ -530,7 +543,8 @@ class SmsXlsxStreamingReader(
         private const val MAX_PREVIEW_SHARED_STRINGS_BYTES = 24L * 1024L * 1024L
         private const val MAX_PREVIEW_SHARED_STRING_CHARS = 16 * 1024
         private const val PREVIEW_HEADER_SCAN_ROWS = 200
-        private const val PREVIEW_DATA_SAMPLE_ROWS = 20
+        private const val PREVIEW_DATA_SAMPLE_ROWS = 5
+        private const val MAX_PREVIEW_DATA_SAMPLE_ROWS = 20
         private const val SHARED_STRINGS_MEMORY_LIMIT_BYTES = 24L * 1024L * 1024L
         private const val PREVIEW_SHARED_STRING_PREFIX = "\\u0001SMS_SHARED:"
     }
