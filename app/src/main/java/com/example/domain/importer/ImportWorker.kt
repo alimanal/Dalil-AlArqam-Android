@@ -51,10 +51,14 @@ class ImportWorker(
         val file = File(tempFilePath)
         val sourceType = runCatching { ImportSourceType.valueOf(sourceTypeName) }.getOrNull()
             ?: return Result.failure(workDataOf(KEY_ERROR to "نوع ملف غير مدعوم"))
-        if (sourceType !in setOf(ImportSourceType.XLSX, ImportSourceType.XLS, ImportSourceType.BATCH)) {
+        if (sourceType !in setOf(
+                ImportSourceType.XLSX, ImportSourceType.XLS,
+                ImportSourceType.BATCH, ImportSourceType.SQLITE_DB
+            )
+        ) {
             return Result.failure(workDataOf(KEY_ERROR to "يُسمح باستيراد ملفات Excel فقط (XLSX/XLSM/XLS)."))
         }
-        if (sourceType != ImportSourceType.BATCH &&
+        if (sourceType != ImportSourceType.BATCH && sourceType != ImportSourceType.SQLITE_DB &&
             (!SheetContentClassifier.isSupportedExcelImportFileName(fileName) ||
                 SheetContentClassifier.isContactSpreadsheetFileName(fileName))
         ) {
