@@ -25,9 +25,7 @@ object SpreadsheetImporter {
         return when (sourceType) {
             ImportSourceType.XLSX -> parseXlsx(file)
             ImportSourceType.XLS -> parseXlsWithFallback(file)
-            ImportSourceType.CSV -> parseCsv(file)
-            ImportSourceType.VCF -> parseVcf(file)
-            ImportSourceType.SQLITE_DB, ImportSourceType.BATCH -> emptyList()
+            else -> emptyList()
         }
     }
 
@@ -42,9 +40,7 @@ object SpreadsheetImporter {
         return when (sourceType) {
             ImportSourceType.XLSX -> parseXlsxPreview(file)
             ImportSourceType.XLS -> parseXlsPreview(file)
-            ImportSourceType.CSV -> parseCsvPreview(file)
-            ImportSourceType.VCF -> parseVcfInternal(file, previewOnly = true)
-            ImportSourceType.SQLITE_DB, ImportSourceType.BATCH -> emptyList()
+            else -> emptyList()
         }
     }
 
