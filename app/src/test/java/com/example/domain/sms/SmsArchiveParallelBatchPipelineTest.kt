@@ -1,10 +1,14 @@
 package com.example.domain.sms
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
@@ -35,6 +39,40 @@ class SmsArchiveParallelBatchPipelineTest {
         assertEquals(ITEM_COUNT * CHUNKS_PER_ITEM, consumed.size)
         assertEquals(consumed.size, consumed.toSet().size)
         assertEquals(1, maximumConcurrentConsumers.get())
+    }
+
+    @Test
+    fun boundedChannelAppliesBackpressureWhenConsumerIsBusy() = runBlocking {
+        val consumerEntered = CompletableDeferred<Unit>()
+        val releaseConsumer = CompletableDeferred<Unit>()
+        val producerCompleted = CompletableDeferred<Unit>()
+
+        val pipelineJob = launch {
+            SmsArchiveParallelBatchPipeline.run(
+                items = listOf(Unit),
+                producer = { _, emit ->
+                    repeat(SmsArchiveParallelBatchPipeline.CHANNEL_CAPACITY + 2) { emit(it) }
+                    producerCompleted.complete(Unit)
+                },
+                consume = { chunk ->
+                    if (chunk == 0) {
+                        consumerEntered.complete(Unit)
+                        releaseConsumer.await()
+                    }
+                }
+            )
+        }
+
+        try {
+            withTimeout(TEST_TIMEOUT_MS) { consumerEntered.await() }
+            delay(CONSUMER_DELAY_MS * 50)
+            assertFalse("Producer must block when the bounded channel is full", producerCompleted.isCompleted)
+        } finally {
+            releaseConsumer.complete(Unit)
+        }
+
+        withTimeout(TEST_TIMEOUT_MS) { pipelineJob.join() }
+        assertTrue(producerCompleted.isCompleted)
     }
 
     @Test
