@@ -21,6 +21,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -290,15 +291,16 @@ class SmsArchivePrecheckTests {
             }
             append("</sheetData></worksheet>")
         }
-        val csv = buildString {
-            for (row in 1..59) append("Report preamble\n")
-            append("Sends,Receives,DateSend,DateReceive,Messages\n")
-            for (row in 61..65) append("771234567,712345678,2022-04-03,2022-04-03,Message $row\n")
+        val file = File.createTempFile("sms-row-60", ".xlsx")
+        try {
+            file.writeBytes(workbookWithWorksheet(rows))
+            assertEquals(
+                SmsTemplatePeekResult.MATCH,
+                SmsTemplatePeek.inspect("row-60.xlsx", file)
+            )
+        } finally {
+            file.delete()
         }
-        assertEquals(
-            SmsTemplatePeekResult.MATCH,
-            SmsTemplatePeek.inspect("row-60.csv", ByteArrayInputStream(csv.toByteArray(Charsets.UTF_8)))
-        )
     }
 
 
@@ -342,7 +344,7 @@ class SmsArchivePrecheckTests {
     }
 
     @Test
-    fun precheckAcceptsBothCsvAndTsvUsingTheFirstSixtyLines() {
+    fun precheckRejectsCsvAndTsvBeforeReadingTheirContents() {
         val csv = buildString {
             append("Sends,Receives,DateSend,DateReceive,Messages\n")
             for (index in 1..5) {
@@ -360,11 +362,11 @@ class SmsArchivePrecheckTests {
             }
         }
         assertEquals(
-            SmsTemplatePeekResult.MATCH,
+            SmsTemplatePeekResult.NO_MATCH,
             SmsTemplatePeek.inspect("export.csv", ByteArrayInputStream(csv.toByteArray(Charsets.UTF_8)))
         )
         assertEquals(
-            SmsTemplatePeekResult.MATCH,
+            SmsTemplatePeekResult.NO_MATCH,
             SmsTemplatePeek.inspect("export.tsv", ByteArrayInputStream(tsv.toByteArray(Charsets.UTF_8)))
         )
     }
