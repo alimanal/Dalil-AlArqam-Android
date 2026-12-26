@@ -12,6 +12,8 @@ import com.example.security.BackupEngine
 import com.example.domain.sms.SmsArchiveParallelBatchPipeline
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
+import com.example.ui.viewmodel.SmsArchiveHierarchyBuilder
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -315,8 +317,12 @@ class SmsArchiveParallelPipelineSqlCipherTests {
             assertEquals(12, dao.getArchive(december)!!.archiveMonth)
             assertEquals(setOf("رسالة أبريل", "رسالة ديسمبر"),
                 dao.exportMessagesAfter(0L, 10).map { it.body }.toSet())
-            assertNotNull(dao.findPeriodContainer(2020, null))
-            assertNotNull(dao.findPeriodContainer(2026, null))
+            assertNotNull(dao.findPeriodContainer(dao.getArchive(april)!!.archiveYear!!, null))
+            assertNotNull(dao.findPeriodContainer(dao.getArchive(december)!!.archiveYear!!, null))
+            val restoredHierarchy = SmsArchiveHierarchyBuilder.build(dao.observeArchives().first())
+            assertEquals(setOf(2020, 2026), restoredHierarchy.years.map { it.year }.toSet())
+            assertEquals(1, restoredHierarchy.years.first { it.year == 2020 }.months.single { it.month == 4 }.archiveCount)
+            assertEquals(1, restoredHierarchy.years.first { it.year == 2026 }.months.single { it.month == 12 }.archiveCount)
 
             // Simulate a pre-container backup restore: classified person archives exist,
             // but the old format did not serialize explicit annual marker rows.
