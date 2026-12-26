@@ -1876,7 +1876,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     val drafts = SmsStreamingReaderFactory.open(staged, app.cacheDir, previewMode = true).use { reader ->
                         val result = ArrayList<SmsSheetMappingDraft>()
                         for (sheet in reader.sheets()) {
-                            val sample = reader.readSampleRows(sheet, 5)
+                            val sample = reader.readSampleRows(sheet, 20)
                             val classification = SheetContentClassifier.classifySmsSheet(
                                 sample.map { it.cells },
                                 fileName = name,
