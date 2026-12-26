@@ -1585,8 +1585,11 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                                 } else {
                                     directoryLimitReached = true
                                 }
-                            } else if (SmsArchiveFilenameParser.isExcludedNonSmsFileName(name)) {
-                                // Call-history exports are excluded before staging or parsing.
+                            } else if (
+                                SmsImportFilter.isExcludedFileName(name) ||
+                                SmsArchiveFilenameParser.isExcludedNonSmsFileName(name)
+                            ) {
+                                // Filename-only exclusions are silent and happen before file-content I/O.
                             } else if (SmsStreamingReaderFactory.isSupportedExtension(name)) {
                                 if (SmsStreamingReaderFactory.shouldSkipLegacyXls(name, ByteArray(0), sizeBytes)) {
                                     issues += "$name: تم تخطي ملف XLS القديم وفق حد الحجم الآمن."
@@ -1706,8 +1709,26 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         viewModelScope.launch {
+            // Resolve only document metadata first. Excluded names never reach content
+            // prechecks, openInputStream, staging, hashing, or the skipped-file counters.
+            val distinctUris = uris.distinct()
+            val indexedUris = withContext(Dispatchers.IO) {
+                distinctUris.mapIndexedNotNull { index, uri ->
+                    val key = uri.toString()
+                    val displayName = displayNamesByUri[key]?.takeIf(String::isNotBlank)
+                        ?: runCatching { queryDisplayName(uri) }.getOrNull()?.takeIf(String::isNotBlank)
+                        ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf(String::isNotBlank)
+                        ?: "ملف ${index + 1}"
+                    if (SmsImportFilter.isExcludedFileName(displayName)) {
+                        null
+                    } else {
+                        IndexedValue(index, uri to displayName)
+                    }
+                }
+            }
+
             cleanupPendingPreviews(_state.value)
-            val stagedPreviews = ArrayList<SmsArchiveImportPreview>(minOf(uris.distinct().size, MAX_SMS_IMPORT_ACCEPTED_FILES))
+            val stagedPreviews = ArrayList<SmsArchiveImportPreview>(minOf(indexedUris.size, MAX_SMS_IMPORT_ACCEPTED_FILES))
             _state.update {
                 it.copy(
                     isInspectingFile = true,
@@ -1717,13 +1738,31 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     infoMessage = null,
                     preview = null,
                     queuedPreviews = emptyList(),
-                    skippedFileIssues = emptyList(),
+                    skippedFileIssues = preSkippedFileIssues.distinct().take(100),
                     skippedFileCount = 0,
-                    importedFileCount = 0
+                    importedFileCount = 0,
+                    importProgressDone = 0,
+                    importProgressTotal = 0
                 )
             }
             try {
-                val distinctUris = uris.distinct()
+                if (indexedUris.isEmpty()) {
+                    _state.update {
+                        it.copy(
+                            isInspectingFile = false,
+                            importStage = null,
+                            infoMessage = "لم يتم العثور على ملفات SMS قابلة للاستيراد.",
+                            skippedFileIssues = preSkippedFileIssues.distinct().take(100),
+                            skippedFileCount = 0
+                        )
+                    }
+                    if (clearArchiveScreenWhenIdle) {
+                        clearArchiveScreenWhenIdle = false
+                        clearArchiveScreenStateOnExit()
+                    }
+                    return@launch
+                }
+
                 val skippedIssues = preSkippedFileIssues.toMutableList()
                 var skippedFileCount = 0
                 var acceptedLimitSkippedCount = 0
@@ -1747,17 +1786,13 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 val lastProgressUpdate = AtomicLong(android.os.SystemClock.elapsedRealtime())
                 val targetYearAtStart = _state.value.targetArchiveYear
                 val targetMonthAtStart = _state.value.targetArchiveMonth
-                val indexedUris = distinctUris.mapIndexed { index, uri -> IndexedValue(index, uri) }
                 val outcomes = SmsArchivePrecheck.mapOrderedWithLimit(
                     items = indexedUris,
                     maxParallelism = 4,
                     dispatcher = Dispatchers.IO
                 ) { item ->
-                    val index = item.index
-                    val uri = item.value
-                    val displayName = displayNamesByUri[uri.toString()]?.takeIf(String::isNotBlank)
-                        ?: runCatching { queryDisplayName(uri) }.getOrNull()
-                        ?: "ملف ${index + 1}"
+                    val uri = item.value.first
+                    val displayName = item.value.second
                     val key = uri.toString()
                     val perUriCollectionName = if (collectionNamesByUri.containsKey(key)) collectionNamesByUri[key] else collectionName
                     val perUriCollectionId = if (collectionIdsByUri.containsKey(key)) collectionIdsByUri[key] else collectionId
@@ -1784,13 +1819,13 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     val completed = completedCount.incrementAndGet()
                     val now = android.os.SystemClock.elapsedRealtime()
                     val previous = lastProgressUpdate.get()
-                    val publishProgress = completed == distinctUris.size ||
+                    val publishProgress = completed == indexedUris.size ||
                         (now - previous >= 150L && lastProgressUpdate.compareAndSet(previous, now))
                     if (publishProgress) {
                         _state.update { state ->
                             state.copy(
                                 importProgressDone = completed.toLong(),
-                                importProgressTotal = distinctUris.size.toLong(),
+                                importProgressTotal = indexedUris.size.toLong(),
                                 importStage = "اكتمل فحص ${completed} من ${distinctUris.size}: $displayName"
                             )
                         }
@@ -1846,7 +1881,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         skippedFileIssues = skippedIssues.distinct().take(100),
                         skippedFileCount = skippedFileCount,
                         infoMessage = buildString {
-                            append("نتيجة فحص ملفات SMS: نجح ${stagedPreviews.size} ملفاً، وتم تخطي ${skippedFileCount} ملفاً من أصل ${distinctUris.size}. ")
+                            append("نتيجة فحص ملفات SMS: نجح ${stagedPreviews.size} ملفاً، وتم تخطي ${skippedFileCount} ملفاً من أصل ${indexedUris.size}. ")
                             if (preSkippedFileIssues.isNotEmpty()) {
                                 append("تعذر فحص ${preSkippedFileIssues.size} مجلداً أو عنصراً أثناء مسح الشجرة. ")
                             }
@@ -1895,7 +1930,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         stagingByteBudget: SmsArchiveStagingByteBudget? = null
     ): SmsArchiveImportPreview? {
         val name = displayNameOverride ?: queryDisplayName(uri) ?: "sms-export"
-        if (SmsArchiveFilenameParser.isExcludedNonSmsFileName(name) ||
+        if (SmsImportFilter.isExcludedFileName(name) ||
+            SmsArchiveFilenameParser.isExcludedNonSmsFileName(name) ||
             !SmsStreamingReaderFactory.isSupportedExtension(name)
         ) return null
 
