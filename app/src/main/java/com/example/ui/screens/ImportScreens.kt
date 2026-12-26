@@ -173,11 +173,7 @@ fun ImportSpreadsheetScreen(
                                     arrayOf(
                                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                                         "application/vnd.ms-excel",
-                                        "text/csv",
-                                        "text/comma-separated-values",
-                                        "text/x-vcard",
-                                        "text/vcard",
-                                        "*/*"
+                                        "application/vnd.ms-excel.sheet.macroEnabled.12"
                                     )
                                 )
                             },
