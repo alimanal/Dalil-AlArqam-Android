@@ -51,6 +51,15 @@ class ImportWorker(
         val file = File(tempFilePath)
         val sourceType = runCatching { ImportSourceType.valueOf(sourceTypeName) }.getOrNull()
             ?: return Result.failure(workDataOf(KEY_ERROR to "نوع ملف غير مدعوم"))
+        if (sourceType !in setOf(ImportSourceType.XLSX, ImportSourceType.XLS, ImportSourceType.BATCH)) {
+            return Result.failure(workDataOf(KEY_ERROR to "يُسمح باستيراد ملفات Excel فقط (XLSX/XLSM/XLS)."))
+        }
+        if (sourceType != ImportSourceType.BATCH &&
+            (!SheetContentClassifier.isSupportedExcelImportFileName(fileName) ||
+                SheetContentClassifier.isContactSpreadsheetFileName(fileName))
+        ) {
+            return Result.failure(workDataOf(KEY_ERROR to "تم استبعاد الملف بالاسم أو الامتداد قبل الاستيراد."))
+        }
         val app = applicationContext as? DaleelApplication
             ?: return Result.failure(workDataOf(KEY_ERROR to "تعذر تهيئة التطبيق"))
         val secretId = inputData.getString(KEY_PASSPHRASE_SECRET_ID)
@@ -97,6 +106,13 @@ class ImportWorker(
                     }
                     val selectedSources = selectIncludedSources(manifestSources)
                     require(selectedSources.isNotEmpty()) { "لم يتم تحديد أي ملف للاستيراد." }
+                    require(selectedSources.all { source ->
+                        SheetContentClassifier.isSupportedExcelImportFileName(source.fileName) &&
+                            !SheetContentClassifier.isContactSpreadsheetFileName(source.fileName) &&
+                            ImportSourceType.valueOf(source.sourceType) in setOf(ImportSourceType.XLSX, ImportSourceType.XLS)
+                    }) {
+                        "يحتوي بيان الاستيراد على ملف غير Excel أو ملف جهات اتصال مستبعد."
+                    }
                     val mappingsProvided = !mappingsJson.isNullOrBlank()
                     val mappings = if (mappingsProvided) {
                         Json.decodeFromString<List<SerializableSheetMapping>>(requireNotNull(mappingsJson)).map {
@@ -129,7 +145,13 @@ class ImportWorker(
                             }
                             require(sourceFile.isFile) { "ملف مصدر مفقود: ${source.fileName}" }
                             additionalCleanupFiles.add(sourceFile)
+                            require(SheetContentClassifier.isSupportedExcelImportFileName(source.fileName) &&
+                                !SheetContentClassifier.isContactSpreadsheetFileName(source.fileName)
+                            ) { "تم استبعاد الملف قبل فحص محتواه: ${source.fileName}" }
                             val actualType = ImportSourceType.valueOf(source.sourceType)
+                            require(actualType == ImportSourceType.XLSX || actualType == ImportSourceType.XLS) {
+                                "يُسمح باستيراد ملفات Excel فقط: ${source.fileName}"
+                            }
                             val actualStagedHash = ImportEngine.sha256(sourceFile)
                             require(stagedFileMatchesFingerprint(source.stagedFileHash, actualStagedHash)) {
                                 "تغير محتوى الملف المرحلي بعد المعاينة: ${source.fileName}. أعد اختيار المجلد."
