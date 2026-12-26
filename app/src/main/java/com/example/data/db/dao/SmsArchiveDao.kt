@@ -180,6 +180,9 @@ interface SmsArchiveDao {
         require(ids.isNotEmpty()) { "حدد أرشيفاً واحداً على الأقل." }
         // Stay below SQLite's bind-parameter ceiling even when the user selects a very large archive set.
         val selected = ids.chunked(500).flatMap { getArchivesByIds(it) }.filterNot { it.isPeriodContainer }
+        require(selected.size == ids.size) {
+            "تغيرت قائمة الأرشيفات المحددة أو لم تعد بعض السجلات متاحة؛ لم يُنقل أي أرشيف."
+        }
         require(selected.isNotEmpty()) { "لم يتم العثور على أرشيفات قابلة للنقل." }
         val now = System.currentTimeMillis()
         if (findPeriodContainer(targetYear, null) == null) {
