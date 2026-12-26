@@ -709,6 +709,8 @@ class SmsArchiveImportWorker(
         // Load the durable task first. Preflight failures must not consume a file-read attempt.
         var task = journal.get(taskId)
             ?: return TaskOutcome(Result.failure(workDataOf(KEY_ERROR to "بيانات مهمة أرشيف الرسائل غير موجودة.")))
+        // Capture this before assigning a new source ID and reloading the incremented journal task.
+        val shouldDetectSourceRowReplay = task.sourceFileId != null
         val sourceFile = File(task.stagedFilePath)
         val app = applicationContext as? DaleelApplication
             ?: return TaskOutcome(Result.failure(workDataOf(KEY_ERROR to "تعذر تهيئة التطبيق.")))
@@ -915,7 +917,7 @@ class SmsArchiveImportWorker(
                                                 database,
                                                 batch,
                                                 archiveOwnerPhone,
-                                                detectSourceRowReplay = task.sourceFileId != null
+                                                detectSourceRowReplay = shouldDetectSourceRowReplay
                                             )
                                             }
                                             duplicateRows += batchResult.duplicateInBatch +
@@ -948,7 +950,7 @@ class SmsArchiveImportWorker(
                                 database,
                                 batch,
                                 archiveOwnerPhone,
-                                detectSourceRowReplay = task.sourceFileId != null
+                                detectSourceRowReplay = shouldDetectSourceRowReplay
                             )
                         }
                         duplicateRows += batchResult.duplicateInBatch +
