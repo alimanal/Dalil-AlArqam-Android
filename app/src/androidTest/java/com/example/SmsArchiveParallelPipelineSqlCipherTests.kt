@@ -116,7 +116,8 @@ class SmsArchiveParallelPipelineSqlCipherTests {
                         val result = dao.insertMessagesDeduplicatedFast(
                             database = database,
                             messages = messages,
-                            ownerPhone = ownerPhone
+                            ownerPhone = ownerPhone,
+                            detectSourceRowReplay = false
                         )
                         inserted.addAndGet(result.inserted)
                         duplicates.addAndGet(
@@ -124,6 +125,18 @@ class SmsArchiveParallelPipelineSqlCipherTests {
                                 result.duplicateInArchive +
                                 result.ignoredSourceRowConflicts
                         )
+                        if (result.inserted > 0) {
+                            // Exercise retry replay detection on the real SQLCipher driver.
+                            val replay = dao.insertMessagesDeduplicatedFast(
+                                database = database,
+                                messages = messages,
+                                ownerPhone = ownerPhone,
+                                detectSourceRowReplay = true
+                            )
+                            assertEquals(0, replay.inserted)
+                            assertEquals(0, replay.duplicateInArchive)
+                            assertEquals(0, replay.ignoredSourceRowConflicts)
+                        }
                     } finally {
                         activeConsumers.decrementAndGet()
                     }
