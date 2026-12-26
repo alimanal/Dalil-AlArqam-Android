@@ -594,7 +594,9 @@ class SmsArchiveImportWorker(
 
         try {
             val mappingList = Json.decodeFromString<List<SmsSheetImportMapping>>(task.mappingsJson)
-            require(mappingList.size == 1) { "يجب أن يحتوي تعيين ملف SMS على نموذج واحد فقط." }
+            if (mappingList.size != 1) {
+                throw SmsArchivePermanentReadException("يجب أن يحتوي تعيين ملف SMS على نموذج واحد فقط.")
+            }
             val sheetMapping = mappingList.single()
 
             val reader = try {
@@ -609,8 +611,8 @@ class SmsArchiveImportWorker(
                 } catch (error: IllegalArgumentException) {
                     throw SmsArchivePermanentReadException(error.message ?: "تعذر قراءة ورقة ملف SMS الوحيدة.", error)
                 }
-                require(sheetMapping.sheetName == sheet.name) {
-                    "اسم ورقة ملف SMS لا يطابق الورقة التي تم فحصها."
+                if (sheetMapping.sheetName != sheet.name) {
+                    throw SmsArchivePermanentReadException("اسم ورقة ملف SMS لا يطابق الورقة التي تم فحصها.")
                 }
                 val importedAt = System.currentTimeMillis()
                 val filterSettings = SmsImportFilter.Settings(
@@ -848,7 +850,9 @@ class SmsArchiveImportWorker(
             }
 
             val mappingList = Json.decodeFromString<List<SmsSheetImportMapping>>(task.mappingsJson)
-            require(mappingList.size == 1) { "يجب أن يحتوي تعيين ملف SMS على نموذج واحد فقط." }
+            if (mappingList.size != 1) {
+                throw SmsArchivePermanentReadException("يجب أن يحتوي تعيين ملف SMS على نموذج واحد فقط.")
+            }
             val sheetImportMapping = mappingList.single()
             val archiveOwnerPhone = withPersistenceFailure { dao.getArchive(task.archiveId)?.ownerPhone }
             var totalRows = 0L
@@ -922,8 +926,8 @@ class SmsArchiveImportWorker(
                 } catch (error: IllegalArgumentException) {
                     throw SmsArchivePermanentReadException(error.message ?: "تعذر قراءة ورقة ملف SMS الوحيدة.", error)
                 }
-                require(sheetImportMapping.sheetName == sheet.name) {
-                    "اسم ورقة ملف SMS لا يطابق الورقة التي تم فحصها."
+                if (sheetImportMapping.sheetName != sheet.name) {
+                    throw SmsArchivePermanentReadException("اسم ورقة ملف SMS لا يطابق الورقة التي تم فحصها.")
                 }
                 val sheetMapping = sheetImportMapping.toDomain()
                 run {
