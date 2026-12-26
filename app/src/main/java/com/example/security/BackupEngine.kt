@@ -23,6 +23,7 @@ import com.example.data.db.entity.SmsMessageEntity
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -223,12 +224,12 @@ data class BackupSmsArchiveDto(
     val ownerPhone: String?,
     val createdAt: Long,
     val updatedAt: Long,
-    val collectionName: String? = null,
-    val collectionId: String? = null,
-    val ownerPhoneAliases: String = "",
-    val isPeriodContainer: Boolean = false,
-    val archiveYear: Int? = null,
-    val archiveMonth: Int? = null,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val collectionName: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val collectionId: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val ownerPhoneAliases: String = "",
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val isPeriodContainer: Boolean = false,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val archiveYear: Int? = null,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val archiveMonth: Int? = null,
     val archiveNote: String? = null
 )
 @Serializable
