@@ -8,14 +8,19 @@ import com.example.data.db.dao.insertMessagesDeduplicatedFast
 import com.example.data.db.entity.SmsArchiveEntity
 import com.example.data.db.entity.SmsArchiveFileEntity
 import com.example.data.db.entity.SmsMessageEntity
+import com.example.security.BackupEngine
 import com.example.domain.sms.SmsArchiveParallelBatchPipeline
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -134,6 +139,198 @@ class SmsArchiveParallelPipelineSqlCipherTests {
             context.deleteDatabase(databaseName)
             File(databaseFile.path + "-wal").delete()
             File(databaseFile.path + "-shm").delete()
+
+    @Test
+    fun bulkYearMovePreservesMessagesFilesOwnersAndRemovesOnlyEmptyOldContainers() = runBlocking {
+        System.loadLibrary("sqlcipher")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val databaseName = "sms-year-move-${System.nanoTime()}.db"
+        val databaseFile = context.getDatabasePath(databaseName)
+        val passphrase = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        val database = Room.databaseBuilder(context, DaleelDatabase::class.java, databaseName)
+            .openHelperFactory(SupportOpenHelperFactory(passphrase))
+            .addCallback(DaleelDatabase.SEED_CALLBACK)
+            .build()
+        try {
+            val dao = database.smsArchiveDao()
+            val now = System.currentTimeMillis()
+            val oldYearContainer = dao.insertArchive(
+                SmsArchiveEntity(name = "أرشيف عام 2020", createdAt = now, updatedAt = now,
+                    isPeriodContainer = true, archiveYear = 2020)
+            )
+            val retainedYearContainer = dao.insertArchive(
+                SmsArchiveEntity(name = "أرشيف عام 2022", createdAt = now, updatedAt = now,
+                    isPeriodContainer = true, archiveYear = 2022)
+            )
+            val firstArchive = dao.insertArchive(
+                SmsArchiveEntity(name = "أحمد", ownerName = "أحمد", ownerPhone = "+967777000001",
+                    ownerPhoneAliases = "|+967711111111|", folderUri = "content://folder/first",
+                    collectionName = "تفريغات 2020", collectionId = "collection-2020",
+                    createdAt = now, updatedAt = now, archiveYear = 2020, archiveMonth = 4,
+                    archiveNote = "أبريل")
+            )
+            val secondArchive = dao.insertArchive(
+                SmsArchiveEntity(name = "محمد", ownerName = "محمد", ownerPhone = "+967777000002",
+                    createdAt = now, updatedAt = now, archiveYear = 2022, archiveMonth = 11)
+            )
+            val remainingArchive = dao.insertArchive(
+                SmsArchiveEntity(name = "علي", ownerName = "علي", ownerPhone = "+967777000003",
+                    createdAt = now, updatedAt = now, archiveYear = 2022, archiveMonth = 12)
+            )
+            val firstFile = dao.insertArchiveFile(
+                SmsArchiveFileEntity(archiveId = firstArchive, fileName = "first.xlsx",
+                    contentHash = "move-first", importedAt = now, totalRows = 1, importedRows = 1)
+            )
+            val secondFile = dao.insertArchiveFile(
+                SmsArchiveFileEntity(archiveId = secondArchive, fileName = "second.xls",
+                    contentHash = "move-second", importedAt = now, totalRows = 1, importedRows = 1)
+            )
+            dao.insertMessages(listOf(
+                SmsMessageEntity(archiveId = firstArchive, sourceFileId = firstFile, sheetName = "SMS",
+                    rowNumber = 1, senderRaw = "+967777000001", receiverRaw = "+967770000001",
+                    senderNormalized = "+967777000001", receiverNormalized = "+967770000001",
+                    body = "رسالة أحمد", timestampMs = now, importedAt = now),
+                SmsMessageEntity(archiveId = secondArchive, sourceFileId = secondFile, sheetName = "SMS",
+                    rowNumber = 1, senderRaw = "+967777000002", receiverRaw = "+967770000002",
+                    senderNormalized = "+967777000002", receiverNormalized = "+967770000002",
+                    body = "رسالة محمد", timestampMs = now + 1, importedAt = now)
+            ))
+
+            assertEquals(2, dao.moveArchivesToYear(listOf(firstArchive, secondArchive), 2026))
+            val movedFirst = dao.getArchive(firstArchive)!!
+            val movedSecond = dao.getArchive(secondArchive)!!
+            assertEquals(2026, movedFirst.archiveYear)
+            assertEquals(4, movedFirst.archiveMonth)
+            assertEquals("أبريل", movedFirst.archiveNote)
+            assertEquals("+967777000001", movedFirst.ownerPhone)
+            assertEquals("|+967711111111|", movedFirst.ownerPhoneAliases)
+            assertEquals("أحمد", movedFirst.ownerName)
+            assertEquals("content://folder/first", movedFirst.folderUri)
+            assertEquals("collection-2020", movedFirst.collectionId)
+            assertEquals(2026, movedSecond.archiveYear)
+            assertEquals(11, movedSecond.archiveMonth)
+            assertNotNull(dao.findPeriodContainer(2026, null))
+            assertNull("An emptied 2020 year container should be removed.", dao.getArchive(oldYearContainer))
+            assertNotNull("A year with another month archive must retain its container.", dao.getArchive(retainedYearContainer))
+            assertEquals(remainingArchive, dao.getArchive(remainingArchive)!!.id)
+            assertEquals(2L, dao.countArchiveFiles())
+            assertEquals(2L, dao.countAllMessages())
+            assertEquals(setOf("رسالة أحمد", "رسالة محمد"),
+                dao.exportMessagesAfter(0L, 10).map { it.body }.toSet())
+
+            assertEquals(1, dao.moveArchivesToYear(listOf(remainingArchive), 2026))
+            assertNotNull("The existing target year container must be reused.", dao.findPeriodContainer(2026, null))
+            assertEquals(3L, dao.countArchiveFiles())
+                .also { /* file count is asserted below from the unchanged rows */ }
+        } finally {
+            database.close()
+            databaseFile.delete()
+            context.deleteDatabase(databaseName)
+        }
+    }
+
+    @Test
+    fun sqlCipherSmsBackupRestorePreservesClassificationAndRepairsLegacyYearContainers() = runBlocking {
+        System.loadLibrary("sqlcipher")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val databaseName = "sms-classified-backup-${System.nanoTime()}.db"
+        val databaseFile = context.getDatabasePath(databaseName)
+        val backupFile = File(context.cacheDir, "sms-classified-backup-${System.nanoTime()}.daleel")
+        val passphrase = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        val database = Room.databaseBuilder(context, DaleelDatabase::class.java, databaseName)
+            .openHelperFactory(SupportOpenHelperFactory(passphrase))
+            .addCallback(DaleelDatabase.SEED_CALLBACK)
+            .build()
+        try {
+            val dao = database.smsArchiveDao()
+            val now = System.currentTimeMillis()
+            dao.insertArchive(SmsArchiveEntity(name = "أرشيف عام 2020", createdAt = now,
+                updatedAt = now, isPeriodContainer = true, archiveYear = 2020))
+            dao.insertArchive(SmsArchiveEntity(name = "أرشيف عام 2026", createdAt = now,
+                updatedAt = now, isPeriodContainer = true, archiveYear = 2026))
+            val april = dao.insertArchive(SmsArchiveEntity(
+                name = "أحمد", folderUri = "content://sms/folder/ahmed",
+                ownerName = "أحمد", ownerPhone = "+967777000001",
+                ownerPhoneAliases = "|+967711111111|", createdAt = now, updatedAt = now,
+                collectionName = "تفريغات 2020", collectionId = "collection-2020",
+                archiveYear = 2020, archiveMonth = 4, archiveNote = "تفريغ أبريل"
+            ))
+            val december = dao.insertArchive(SmsArchiveEntity(
+                name = "محمد", folderUri = "content://sms/folder/mohamed",
+                ownerName = "محمد", ownerPhone = "+967777000002",
+                createdAt = now, updatedAt = now, archiveYear = 2026, archiveMonth = 12
+            ))
+            val aprilFile = dao.insertArchiveFile(SmsArchiveFileEntity(
+                archiveId = april, fileName = "ahmed.xlsx", contentHash = "backup-ahmed",
+                importedAt = now, totalRows = 1, importedRows = 1
+            ))
+            val decemberFile = dao.insertArchiveFile(SmsArchiveFileEntity(
+                archiveId = december, fileName = "mohamed.xlsm", contentHash = "backup-mohamed",
+                importedAt = now, totalRows = 1, importedRows = 1
+            ))
+            dao.insertMessages(listOf(
+                SmsMessageEntity(archiveId = april, sourceFileId = aprilFile, sheetName = "SMS",
+                    rowNumber = 1, senderRaw = "+967777000001", receiverRaw = "+967770000001",
+                    senderNormalized = "+967777000001", receiverNormalized = "+967770000001",
+                    body = "رسالة أبريل", timestampMs = now, importedAt = now),
+                SmsMessageEntity(archiveId = december, sourceFileId = decemberFile, sheetName = "SMS",
+                    rowNumber = 1, senderRaw = "+967777000002", receiverRaw = "+967770000002",
+                    senderNormalized = "+967777000002", receiverNormalized = "+967770000002",
+                    body = "رسالة ديسمبر", timestampMs = now + 1, importedAt = now)
+            ))
+            val engine = BackupEngine(database, context.filesDir) { ByteArray(32) { 0x5A.toByte() } }
+            val manifest = FileOutputStream(backupFile).use {
+                engine.createEncryptedSmsArchiveBackup(it, "93817362", "A1B2-C3D4-E5F6")
+            }
+            assertEquals(4L, manifest.smsArchivesCount)
+            assertEquals(2L, manifest.smsArchiveFilesCount)
+            assertEquals(2L, manifest.smsMessagesCount)
+
+            dao.deleteAllMessages()
+            dao.deleteAllArchiveFiles()
+            dao.deleteAllArchives()
+            val preview = FileInputStream(backupFile).use {
+                engine.inspectAndVerifyBackup(it, "93817362", "A1B2-C3D4-E5F6")
+            }
+            engine.restoreVerifiedBackup(preview)
+            assertEquals(4L, dao.countArchives())
+            assertEquals(2L, dao.countArchiveFiles())
+            assertEquals(2L, dao.countAllMessages())
+            val restoredApril = dao.getArchive(april)!!
+            assertEquals(2020, restoredApril.archiveYear)
+            assertEquals(4, restoredApril.archiveMonth)
+            assertEquals("تفريغ أبريل", restoredApril.archiveNote)
+            assertEquals("collection-2020", restoredApril.collectionId)
+            assertEquals("|+967711111111|", restoredApril.ownerPhoneAliases)
+            assertEquals("content://sms/folder/ahmed", restoredApril.folderUri)
+            assertEquals(2026, dao.getArchive(december)!!.archiveYear)
+            assertEquals(12, dao.getArchive(december)!!.archiveMonth)
+            assertEquals(setOf("رسالة أبريل", "رسالة ديسمبر"),
+                dao.exportMessagesAfter(0L, 10).map { it.body }.toSet())
+            assertNotNull(dao.findPeriodContainer(2020, null))
+            assertNotNull(dao.findPeriodContainer(2026, null))
+
+            // Simulate a pre-container backup restore: classified person archives exist,
+            // but the old format did not serialize explicit annual marker rows.
+            dao.deleteAllMessages()
+            dao.deleteAllArchiveFiles()
+            dao.deleteAllArchives()
+            dao.insertArchive(SmsArchiveEntity(name = "قديم 2024", ownerName = "قديم",
+                createdAt = now, updatedAt = now, archiveYear = 2024, archiveMonth = 2))
+            dao.insertArchive(SmsArchiveEntity(name = "قديم 2025", ownerName = "قديم آخر",
+                createdAt = now, updatedAt = now, archiveYear = 2025, archiveMonth = 8))
+            dao.ensureYearContainersForClassifiedArchives()
+            assertNotNull(dao.findPeriodContainer(2024, null))
+            assertNotNull(dao.findPeriodContainer(2025, null))
+            assertEquals(setOf(2024, 2025), dao.exportArchivesAfter(0L, 20)
+                .filter { it.isPeriodContainer }.mapNotNull { it.archiveYear }.toSet())
+        } finally {
+            database.close()
+            databaseFile.delete()
+            backupFile.delete()
+            context.deleteDatabase(databaseName)
+        }
+    }
         }
     }
 }
