@@ -593,9 +593,9 @@ class SmsArchiveImportWorker(
         }
 
         try {
-            val mappings = Json.decodeFromString<List<SmsSheetImportMapping>>(task.mappingsJson)
-                .associateBy { it.sheetName }
-            require(mappings.isNotEmpty()) { "لم يتم تعيين أعمدة رسائل لأي ورقة." }
+            val mappingList = Json.decodeFromString<List<SmsSheetImportMapping>>(task.mappingsJson)
+            require(mappingList.size == 1) { "يجب أن يحتوي تعيين ملف SMS على نموذج واحد فقط." }
+            val sheetMapping = mappingList.single()
 
             val reader = try {
                 SmsStreamingReaderFactory.open(preparedTask.sourceFile, applicationContext.cacheDir)
@@ -609,8 +609,6 @@ class SmsArchiveImportWorker(
                 } catch (error: IllegalArgumentException) {
                     throw SmsArchivePermanentReadException(error.message ?: "تعذر قراءة ورقة ملف SMS الوحيدة.", error)
                 }
-                require(mappings.size == 1) { "يجب أن يحتوي تعيين ملف SMS على نموذج واحد فقط." }
-                val sheetMapping = mappings.values.single()
                 require(sheetMapping.sheetName == sheet.name) {
                     "اسم ورقة ملف SMS لا يطابق الورقة التي تم فحصها."
                 }
@@ -849,9 +847,9 @@ class SmsArchiveImportWorker(
                 }
             }
 
-            val mappings = Json.decodeFromString<List<SmsSheetImportMapping>>(task.mappingsJson)
-                .associateBy { it.sheetName }
-            require(mappings.isNotEmpty()) { "لم يتم تعيين أعمدة رسائل لأي ورقة." }
+            val mappingList = Json.decodeFromString<List<SmsSheetImportMapping>>(task.mappingsJson)
+            require(mappingList.size == 1) { "يجب أن يحتوي تعيين ملف SMS على نموذج واحد فقط." }
+            val sheetImportMapping = mappingList.single()
             val archiveOwnerPhone = withPersistenceFailure { dao.getArchive(task.archiveId)?.ownerPhone }
             var totalRows = 0L
             var excludedRows = 0L
@@ -924,8 +922,6 @@ class SmsArchiveImportWorker(
                 } catch (error: IllegalArgumentException) {
                     throw SmsArchivePermanentReadException(error.message ?: "تعذر قراءة ورقة ملف SMS الوحيدة.", error)
                 }
-                require(mappings.size == 1) { "يجب أن يحتوي تعيين ملف SMS على نموذج واحد فقط." }
-                val sheetImportMapping = mappings.values.single()
                 require(sheetImportMapping.sheetName == sheet.name) {
                     "اسم ورقة ملف SMS لا يطابق الورقة التي تم فحصها."
                 }
