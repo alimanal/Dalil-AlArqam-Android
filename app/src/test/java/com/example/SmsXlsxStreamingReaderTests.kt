@@ -167,7 +167,7 @@ class SmsXlsxStreamingReaderTests {
                         append("""<row r="$row"><c r="A$row" t="inlineStr"><is><t>Report metadata $row</t></is></c></row>""")
                     }
                     append("""<row r="8"><c r="A8" t="inlineStr"><is><t>Sends</t></is></c><c r="B8" t="inlineStr"><is><t>Receives</t></is></c><c r="C8" t="inlineStr"><is><t>DateSend</t></is></c><c r="D8" t="inlineStr"><is><t>DateReceive</t></is></c><c r="E8" t="inlineStr"><is><t>Messages</t></is></c></row>""")
-                    append("""<row r="9"><c r="A9" t="inlineStr"><is><t>771234567</t></is></c><c r="B9" t="inlineStr"><is><t>712345678</t></is><c r="C9" t="inlineStr"><is><t>2022-04-03 10:00</t></is></c><c r="D9" t="inlineStr"><is><t>2022-04-03 10:01</t></is></c><c r="E9" t="inlineStr"><is><t>مرحبا</t></is></c></row>""")
+                    append("""<row r="9"><c r="A9" t="inlineStr"><is><t>771234567</t></is></c><c r="B9" t="inlineStr"><is><t>712345678</t></is></c><c r="C9" t="inlineStr"><is><t>2022-04-03 10:00</t></is></c><c r="D9" t="inlineStr"><is><t>2022-04-03 10:01</t></is></c><c r="E9" t="inlineStr"><is><t>مرحبا</t></is></c></row>""")
                 }
                 addEntry(zip, "xl/worksheets/sheet1.xml",
                     """<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>$rows</sheetData></worksheet>""")
