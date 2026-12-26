@@ -12,6 +12,18 @@ import com.example.domain.normalization.ArabicNormalizer
  */
 object SmsImportFilter {
 
+    private val excludedFileNameMarkers = listOf("logs", "gmail", "report")
+
+    /**
+     * Fast filename-only exclusion for known non-SMS exports.
+     * Uses partial matching deliberately, so separators and adjacent letters/digits
+     * do not bypass the guard. This must run before opening or staging file content.
+     */
+    fun isExcludedFileName(fileName: String): Boolean {
+        val normalizedName = fileName.lowercase(Locale.ROOT)
+        return excludedFileNameMarkers.any(normalizedName::contains)
+    }
+
     private val MISSED_CALL_NUMBER_REGEX = Regex("""(?<!\d)\d{7,15}(?!\d)""")
     private val YOU_MTN_NOTICE_REGEX = Regex("""^\d{7,15}\s+اتصل بك في\b""")
     private val BODY_WHITESPACE_REGEX = Regex("""\s+""")
