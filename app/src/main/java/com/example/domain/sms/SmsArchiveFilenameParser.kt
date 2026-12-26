@@ -20,7 +20,8 @@ object SmsArchiveFilenameParser {
         val leaf = fileName.substringAfterLast('/').substringAfterLast('\\')
         val stem = leaf.substringBeforeLast('.', leaf)
         val token = stem.lowercase().filter(Char::isLetterOrDigit)
-        return token.startsWith("callhisto") ||
+        return token.contains("contact") || token.contains("جهاتالاتصال") ||
+            token.startsWith("callhisto") ||
             token.startsWith("callhistory") ||
             token.startsWith("calllog") ||
             token.startsWith("callrecord") ||
