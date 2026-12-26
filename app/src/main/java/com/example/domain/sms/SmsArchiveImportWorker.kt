@@ -446,12 +446,6 @@ class SmsArchiveImportWorker(
                     // Keep only unfinished producers in the live progress overlay so concurrent
                     // files contribute together and progress never jumps back to one file's count.
                     if (terminalCheckpointed) taskCounters.remove(chunk.taskId)
-                    val visibleRows = taskCounters.values.sumOf { it.totalRows }
-                    val visibleImportedRows = taskCounters.values.sumOf { it.insertedRows }
-                    val visibleDuplicateRows = taskCounters.values.sumOf { it.duplicateRows }
-                    val visibleExcludedRows = taskCounters.values.sumOf { it.excludedRows }
-                    val visibleInvalidRows = taskCounters.values.sumOf { it.invalidRows }
-                    val visibleReviewRows = taskCounters.values.sumOf { it.reviewRows }
                     val nowMs = SystemClock.elapsedRealtime()
                     // The manifest is updated synchronously when a task is checkpointed.
                     // Avoid a journal lookup on every chunk just to rediscover completion.
@@ -472,8 +466,7 @@ class SmsArchiveImportWorker(
 
                         if (shouldPublishUi) {
                             // Aggregate active files only at the actual UI publication cadence,
-                            // not once per producer chunk. This keeps large folder batches O(1)
-                            // between visible progress updates.
+                            // not once for every producer chunk.
                             val progress = monotonicProgress.update(
                                 SmsArchiveProgressSnapshot(
                                     totalRows = manifest.totalRows + taskCounters.values.sumOf { it.totalRows },
