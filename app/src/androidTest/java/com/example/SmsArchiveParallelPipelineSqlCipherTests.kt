@@ -232,12 +232,19 @@ class SmsArchiveParallelPipelineSqlCipherTests {
             assertNotNull("A year with a remaining month marker must retain its container.", dao.getArchive(yearWithMonthMarker))
             assertNotNull("Moving a month must not delete its month marker.", dao.getArchive(monthMarker))
             assertEquals(2026, dao.getArchive(archiveIn2019)!!.archiveYear)
-            assertEquals(3, dao.moveArchivesToYear(listOf(firstArchive, secondArchive, archiveIn2019), 2026))
             assertEquals(remainingArchive, dao.getArchive(remainingArchive)!!.id)
             assertEquals(2L, dao.countArchiveFiles())
             assertEquals(2L, dao.countAllMessages())
-            assertEquals(setOf("رسالة أحمد", "رسالة محمد"),
-                dao.exportMessagesAfter(0L, 10).map { it.body }.toSet())
+            val movedFiles = dao.exportFilesAfter(0L, 10)
+            assertEquals(setOf(firstFile, secondFile), movedFiles.map { it.id }.toSet())
+            assertEquals(mapOf(firstFile to firstArchive, secondFile to secondArchive),
+                movedFiles.associate { it.id to it.archiveId })
+            val movedMessages = dao.exportMessagesAfter(0L, 10)
+            assertEquals(setOf(firstFile, secondFile), movedMessages.map { it.sourceFileId }.toSet())
+            assertEquals(setOf("رسالة أحمد", "رسالة محمد"), movedMessages.map { it.body }.toSet())
+            val movedHierarchy = SmsArchiveHierarchyBuilder.build(dao.observeArchives().first())
+            assertEquals(3, movedHierarchy.years.first { it.year == 2026 }.months.sumOf { it.archiveCount })
+            assertEquals(1, movedHierarchy.years.first { it.year == 2022 }.months.sumOf { it.archiveCount })
 
             assertEquals(1, dao.moveArchivesToYear(listOf(remainingArchive), 2026))
             assertNotNull("The existing target year container must be reused.", dao.findPeriodContainer(2026, null))
