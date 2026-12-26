@@ -261,6 +261,8 @@ class SmsArchiveScreenUiTests {
         composeRule.onNodeWithTag("sms_archive_screen")
             .performScrollToNode(hasTestTag("sms_archive_general_header"))
         composeRule.onNodeWithText("أرشيفات عامة / بدون سنة").assertIsDisplayed()
+        composeRule.onNodeWithTag("sms_archive_screen")
+            .performScrollToNode(hasText("أرشيف قديم"))
         composeRule.onNodeWithText("أرشيف قديم").assertIsDisplayed()
         composeRule.onNodeWithTag("sms_archive_screen")
             .performScrollToNode(hasTestTag("sms_archive_year_2020"))
