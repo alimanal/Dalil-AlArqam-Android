@@ -219,9 +219,9 @@ class SmsArchivePrecheckTests {
     }
 
     @Test
-    fun rejectsDelimitedHeaderOutsideFirstSixtyPhysicalLines() {
+    fun rejectsDelimitedHeaderOutsideFirstTwoHundredPhysicalLines() {
         val csv = buildString {
-            repeat(60) { append("Report preamble\n") }
+            repeat(200) { append("Report preamble\n") }
             append("Sends,Receives,DateSend,DateReceive,Messages\n")
             append("771234567,712345678,2022-04-03,2022-04-03,مرحبا\n")
         }
