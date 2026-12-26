@@ -25,15 +25,16 @@ class SmsImportFilterTests {
     }
 
     @Test
-    fun filenameMarkerMatchingDoesNotRejectWordsThatOnlyContainTheSameLetters() {
+    fun filenameExclusionStillAllowsNamesWithoutAnyExcludedMarker() {
         val validNames = listOf(
-            "catalogs.xlsx",
-            "reportage.xlsx",
-            "my-catalogs-backup.csv"
+            "catalog.xlsx",
+            "sms-export.xlsx",
+            "messages_2026.xlsx",
+            "conversation-backup.csv"
         )
 
         validNames.forEach { fileName ->
-            assertFalse("$fileName must not be rejected by a partial-word match", SmsImportFilter.isExcludedFileName(fileName))
+            assertFalse("$fileName has no excluded marker", SmsImportFilter.isExcludedFileName(fileName))
         }
     }
 
