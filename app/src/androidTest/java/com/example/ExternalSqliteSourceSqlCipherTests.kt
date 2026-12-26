@@ -97,7 +97,6 @@ class ExternalSqliteSourceSqlCipherTests {
                 sha256(sourceFile)
             )
         } finally {
-            passphrase.toCharArray().fill('\u0000')
             sourceFile.delete()
             File(sourceFile.path + "-wal").delete()
             File(sourceFile.path + "-shm").delete()
