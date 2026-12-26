@@ -94,9 +94,10 @@ internal fun resolveSmsArchiveProgressDisplay(
     fallbackIsFileCount: Boolean = false
 ): SmsArchiveProgressDisplay {
     return if (batchCount > 0 || fallbackIsFileCount) {
+        val totalFiles = if (batchCount > 0) batchCount.toLong() else fallbackTotal.coerceAtLeast(0L)
         SmsArchiveProgressDisplay(
-            done = batchIndex.coerceIn(0, batchCount).toLong(),
-            total = batchCount.toLong(),
+            done = batchIndex.toLong().coerceIn(0L, totalFiles),
+            total = totalFiles,
             isFileCount = true
         )
     } else {
