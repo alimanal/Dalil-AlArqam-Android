@@ -360,20 +360,37 @@ class SmsArchiveParallelPipelineSqlCipherTests {
             assertEquals(1, restoredHierarchy.years.first { it.year == 2020 }.months.single { it.month == 4 }.archiveCount)
             assertEquals(1, restoredHierarchy.years.first { it.year == 2026 }.months.single { it.month == 12 }.archiveCount)
 
-            // Simulate a pre-container backup restore: classified person archives exist,
-            // but the old format did not serialize explicit annual marker rows.
+            // Simulate an older archive backup that includes archiveYear/archiveMonth
+            // on handset rows but has no explicit annual container records.
             dao.deleteAllMessages()
             dao.deleteAllArchiveFiles()
             dao.deleteAllArchives()
-            dao.insertArchive(SmsArchiveEntity(name = "قديم 2024", ownerName = "قديم",
+            val legacy2024 = dao.insertArchive(SmsArchiveEntity(name = "قديم 2024", ownerName = "قديم",
                 createdAt = now, updatedAt = now, archiveYear = 2024, archiveMonth = 2))
-            dao.insertArchive(SmsArchiveEntity(name = "قديم 2025", ownerName = "قديم آخر",
+            val legacy2025 = dao.insertArchive(SmsArchiveEntity(name = "قديم 2025", ownerName = "قديم آخر",
                 createdAt = now, updatedAt = now, archiveYear = 2025, archiveMonth = 8))
-            dao.ensureYearContainersForClassifiedArchives()
+            val legacyManifest = FileOutputStream(backupFile).use {
+                engine.createEncryptedSmsArchiveBackup(it, "93817362", "A1B2-C3D4-E5F6")
+            }
+            assertEquals(2L, legacyManifest.smsArchivesCount)
+            dao.deleteAllMessages()
+            dao.deleteAllArchiveFiles()
+            dao.deleteAllArchives()
+            val legacyPreview = FileInputStream(backupFile).use {
+                engine.inspectAndVerifyBackup(it, "93817362", "A1B2-C3D4-E5F6")
+            }
+            engine.restoreVerifiedBackup(legacyPreview)
+            assertEquals(4L, dao.countArchives())
+            assertEquals(2024, dao.getArchive(legacy2024)!!.archiveYear)
+            assertEquals(2, dao.getArchive(legacy2024)!!.archiveMonth)
+            assertEquals(2025, dao.getArchive(legacy2025)!!.archiveYear)
+            assertEquals(8, dao.getArchive(legacy2025)!!.archiveMonth)
             assertNotNull(dao.findPeriodContainer(2024, null))
             assertNotNull(dao.findPeriodContainer(2025, null))
             assertEquals(setOf(2024, 2025), dao.exportArchivesAfter(0L, 20)
                 .filter { it.isPeriodContainer }.mapNotNull { it.archiveYear }.toSet())
+            val legacyHierarchy = SmsArchiveHierarchyBuilder.build(dao.observeArchives().first())
+            assertEquals(setOf(2024, 2025), legacyHierarchy.years.map { it.year }.toSet())
         } finally {
             database.close()
             passphrase.fill(0)
