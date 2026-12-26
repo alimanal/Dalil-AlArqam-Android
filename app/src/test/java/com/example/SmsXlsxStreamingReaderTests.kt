@@ -152,6 +152,36 @@ class SmsXlsxStreamingReaderTests {
     }
 
     @Test
+    fun delimitedPrecheckFindsApprovedHeaderAtRowTwoHundredAfterIncompleteCandidate() = runBlocking {
+        val directory = java.nio.file.Files.createTempDirectory("sms-delimited-row-200").toFile()
+        val file = File(directory, "messages.csv")
+        try {
+            val lines = buildList {
+                add("من,إلى,المضمون,الختم الزمني: التاريخ")
+                for (row in 2..199) add("Report metadata $row")
+                add("Sends,Receives,DateSend,DateReceive,Messages")
+                add("771234567,712345678,2022-04-03 10:00,2022-04-03 10:01,مرحبا")
+            }
+            file.writeText(lines.joinToString("\n"), Charsets.UTF_8)
+
+            assertEquals(
+                "Seekable CSV precheck must ignore an incomplete semantic header and find row 200.",
+                SmsTemplatePeekResult.MATCH,
+                SmsTemplatePeek.inspect(file.name, file)
+            )
+            file.inputStream().use { input ->
+                assertEquals(
+                    "Non-seekable SAF precheck must apply the same strict row-200 decision.",
+                    SmsTemplatePeekResult.MATCH,
+                    SmsTemplatePeek.inspect(file.name, input)
+                )
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun fullSampleContinuesPastIncompleteSemanticHeaderUntilApprovedTemplateIsFound() = runBlocking {
         val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-near-header").toFile()
         val file = File(directory, "messages.xlsx")
