@@ -1381,6 +1381,7 @@ private fun ArchiveManagementToolbar(
     }
 }
 
+@Composable
 private fun ArchiveYearMonthSelector(
     yearText: String,
     onYearTextChange: (String) -> Unit,
