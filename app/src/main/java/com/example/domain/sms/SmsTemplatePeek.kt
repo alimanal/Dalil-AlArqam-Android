@@ -25,7 +25,7 @@ import java.util.zip.ZipInputStream
  * ZipInputStream peek. Both paths avoid loading complete worksheet XML into heap.
  */
 internal object SmsTemplatePeek {
-    private const val HEADER_SCAN_ROWS = 60
+    private const val HEADER_SCAN_ROWS = 200
     private const val VALID_DATA_ROWS_AFTER_HEADER = 5
     private const val MAX_DELIMITED_PEEK_BYTES = 128 * 1024
     private const val MAX_STREAM_XLSX_PEEK_ROWS = 15
