@@ -1152,7 +1152,7 @@ jobs:
       # The 20M production lookup benchmark is a release gate; PR quick checks defer it to main/manual verification.
       - name: Run 20-million-row production external-SQLite indexed-lookup benchmark
         id: sqlite-scale
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.run_sqlite_20m)) }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.run_sqlite_20m) || github.event_name == 'pull_request') }}
         timeout-minutes: 45
         env:
           DALEEL_SQLITE_BENCHMARK_ROWS: '20000000'
