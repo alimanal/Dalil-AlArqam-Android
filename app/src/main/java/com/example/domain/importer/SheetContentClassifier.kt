@@ -19,6 +19,21 @@ data class SheetContentClassification(
  * aliases such as "to" can never match unrelated labels such as "Photo" or "Location".
  */
 object SheetContentClassifier {
+    private val supportedExcelImportExtensions = setOf("xlsx", "xlsm", "xls")
+
+    /** Only explicitly named Excel workbooks are eligible for inspection or import. */
+    fun isSupportedExcelImportFileName(fileName: String): Boolean {
+        val leaf = fileName.substringAfterLast('/').substringAfterLast('\\\\')
+        return leaf.substringAfterLast('.', "").lowercase(Locale.ROOT) in supportedExcelImportExtensions
+    }
+
+    /** Contact-export workbooks are rejected from the filename alone, before any file I/O. */
+    fun isContactSpreadsheetFileName(fileName: String): Boolean {
+        val leaf = fileName.substringAfterLast('/').substringAfterLast('\\\\')
+        val normalized = leaf.lowercase(Locale.ROOT).filter(Char::isLetterOrDigit)
+        return normalized.contains("contact") || normalized.contains("جهاتالاتصال")
+    }
+
     private val callLogHeaders = setOf(
         "called no", "calling no", "duration sec kb", "cell id", "cell name",
         "imei", "usage start time", "service type", "call type"
