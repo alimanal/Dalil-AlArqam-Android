@@ -44,6 +44,12 @@ class ContactsOnlyFileFilterTests {
         }
     }
 
+    @Test fun refusesNonExcelSourcesAsContactImportCandidates() {
+        listOf("contacts.csv", "contacts.tsv", "contacts.vcf", "contacts", "contacts.xlsx.tmp").forEach { fileName ->
+            assertFalse(fileName, ContactsOnlyFileFilter.isContactsOnlyCandidate(fileName, contacts))
+        }
+    }
+
     @Test fun acceptsRandomlyNamedContactFileWithNameAndPhoneColumns() {
         assertTrue(ContactsOnlyFileFilter.isContactsOnlyCandidate("export_001.xlsx", contacts))
         assertEquals(SheetContentType.CONTACTS, SheetContentClassifier.classify(contacts.first()).type)
