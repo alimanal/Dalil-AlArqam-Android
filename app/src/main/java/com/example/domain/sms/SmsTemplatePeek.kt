@@ -277,7 +277,7 @@ internal object SmsTemplatePeek {
         input: InputStream,
         sheetName: String,
         sharedStrings: Map<Long, String>,
-        maxPreviewRows: Int = HEADER_SCAN_ROWS + VALID_DATA_ROWS_AFTER_HEADER
+        maxPreviewRows: Int = HEADER_SCAN_ROWS + HEADER_DATA_LOOKAHEAD_ROWS
     ): List<SmsRawSpreadsheetRow> {
         val parser = Xml.newPullParser()
         parser.configureSmsSpreadsheetParser()
