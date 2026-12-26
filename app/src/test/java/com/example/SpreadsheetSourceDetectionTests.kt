@@ -18,6 +18,15 @@ import java.util.zip.ZipOutputStream
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class SpreadsheetSourceDetectionTests {
+    @Test fun onlyXlsxXlsmAndXlsExtensionsAreEligible() {
+        listOf("records.xlsx", "records.XLSM", "records.xls").forEach { name ->
+            assertTrue(name, SheetContentClassifier.isSupportedExcelImportFileName(name))
+        }
+        listOf("records.csv", "records.tsv", "records.vcf", "records.zip", "records", "records.xlsx.tmp").forEach { name ->
+            assertTrue("$name must not be accepted", !SheetContentClassifier.isSupportedExcelImportFileName(name))
+        }
+    }
+
     @Test fun rejectsCsvTsvVcfAndExtensionlessFilesEvenWhenTheirContentsLookImportable() {
         val csv = tempFile("name,phone\\nMohammed,712345678\\n")
         val tsv = tempFile("name\\tphone\\nMohammed\\t712345678\\n")
@@ -49,7 +58,7 @@ class SpreadsheetSourceDetectionTests {
         }
     }
 
-    @Test fun recognizesExtensionlessXlsxOnlyWhenWorkbookEntryExists() {
+    @Test fun recognizesXlsxOnlyWhenWorkbookEntryExists() {
         val xlsx = tempFile()
         val zip = tempFile()
         try {
