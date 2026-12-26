@@ -182,6 +182,48 @@ class SmsXlsxStreamingReaderTests {
     }
 
     @Test
+    fun previewUsesTwentyDataRowsToResolveLaboratoryRoleColumnBeyondInitialFive() = runBlocking {
+        val directory = java.nio.file.Files.createTempDirectory("sms-lab-preview-window").toFile()
+        val file = File(directory, "laboratory.xlsx")
+        try {
+            ZipOutputStream(file.outputStream()).use { zip ->
+                addEntry(zip, "xl/workbook.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>""")
+                addEntry(zip, "xl/_rels/workbook.xml.rels",
+                    """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>""")
+                val rows = buildString {
+                    append("""<row r="1"><c r="A1" t="inlineStr"><is><t>Received Time</t></is></c><c r="B1" t="inlineStr"><is><t>Receiver Number</t></is></c><c r="C1" t="inlineStr"><is><t>Sender Number</t></is></c><c r="D1" t="inlineStr"><is><t>Status</t></is></c><c r="E1" t="inlineStr"><is><t>Sent Time</t></is></c><c r="F1" t="inlineStr"><is><t>Message</t></is></c><c r="G1" t="inlineStr"><is><t></t></is></c></row>""")
+                    for (row in 2..21) {
+                        val role = if (row == 7) "received" else ""
+                        append("""<row r="$row"><c r="A$row" t="inlineStr"><is><t>10:00:00</t></is></c><c r="B$row" t="inlineStr"><is><t>771234567</t></is></c><c r="C$row" t="inlineStr"><is><t>712345678</t></is></c><c r="D$row" t="inlineStr"><is><t>pending</t></is></c><c r="E$row" t="inlineStr"><is><t>2022-04-03 10:00</t></is></c><c r="F$row" t="inlineStr"><is><t>Hello $row</t></is></c><c r="G$row" t="inlineStr"><is><t>$role</t></is></c></row>""")
+                    }
+                }
+                addEntry(zip, "xl/worksheets/sheet1.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>$rows</sheetData></worksheet>""")
+            }
+
+            assertEquals(
+                "File-backed precheck must collect enough post-header data to resolve the laboratory role column.",
+                SmsTemplatePeekResult.MATCH,
+                SmsTemplatePeek.inspect(file.name, file)
+            )
+
+            val reader = SmsStreamingReaderFactory.open(file, directory, previewMode = true)
+            try {
+                val sample = reader.readSampleRows(reader.sheets().single(), 20)
+                val detection = SmsColumnDetector.detect(sample)
+                assertEquals(1L, detection.headerRowNumber)
+                assertEquals(6, detection.mapping?.directionColumn)
+                assertEquals(21, sample.size)
+            } finally {
+                reader.close()
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun fullSampleContinuesPastIncompleteSemanticHeaderUntilApprovedTemplateIsFound() = runBlocking {
         val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-near-header").toFile()
         val file = File(directory, "messages.xlsx")
