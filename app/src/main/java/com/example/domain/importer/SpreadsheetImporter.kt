@@ -32,8 +32,8 @@ object SpreadsheetImporter {
     }
 
     /**
-     * Bounded preview path for folder discovery. XLSX/CSV/VCF rows are sampled while
-     * streaming; the worker later reparses the staged source in full for actual import.
+     * Bounded preview path for folder discovery. Only XLSX/XLSM/XLS workbooks are
+     * accepted; the worker later reparses the staged workbook for actual import.
      */
     fun parsePreviewFile(file: File, sourceType: ImportSourceType): List<ParsedSheetTable> {
         require(sourceType == ImportSourceType.XLSX || sourceType == ImportSourceType.XLS) {
