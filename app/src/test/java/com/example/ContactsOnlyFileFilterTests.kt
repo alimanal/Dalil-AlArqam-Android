@@ -31,6 +31,19 @@ class ContactsOnlyFileFilterTests {
         assertFalse(ContactsOnlyFileFilter.isContactsOnlyCandidate("SMS_١٨-يونيو-٢٠٢٢-٠٥_٤٨.xlsx", listOf(messages)))
     }
 
+    @Test fun contactAndArabicContactsNamedExcelFilesAreSkippedByFilename() {
+        listOf(
+            "ContactList.xlsx",
+            "monthly_CONTACTS_export.XLSM",
+            "backup-contact-2026.XLS",
+            "جهات الاتصال.xlsx",
+            "تفريغ_جهات_الاتصال_2026.xlsm"
+        ).forEach { fileName ->
+            assertTrue(fileName, SheetContentClassifier.isContactSpreadsheetFileName(fileName))
+            assertFalse(fileName, ContactsOnlyFileFilter.isContactsOnlyCandidate(fileName, contacts))
+        }
+    }
+
     @Test fun acceptsRandomlyNamedContactFileWithNameAndPhoneColumns() {
         assertTrue(ContactsOnlyFileFilter.isContactsOnlyCandidate("export_001.xlsx", contacts))
         assertEquals(SheetContentType.CONTACTS, SheetContentClassifier.classify(contacts.first()).type)
