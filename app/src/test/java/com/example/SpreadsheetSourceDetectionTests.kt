@@ -28,9 +28,9 @@ class SpreadsheetSourceDetectionTests {
     }
 
     @Test fun rejectsCsvTsvVcfAndExtensionlessFilesEvenWhenTheirContentsLookImportable() {
-        val csv = tempFile("name,phone\\nMohammed,712345678\\n")
-        val tsv = tempFile("name\\tphone\\nMohammed\\t712345678\\n")
-        val vcf = tempFile("BEGIN:VCARD\\nVERSION:3.0\\nFN:Mohammed\\nTEL:712345678\\nEND:VCARD\\n")
+        val csv = tempFile("name,phone\nMohammed,712345678\n")
+        val tsv = tempFile("name\tphone\nMohammed\t712345678\n")
+        val vcf = tempFile("BEGIN:VCARD\nVERSION:3.0\nFN:Mohammed\nTEL:712345678\nEND:VCARD\n")
         val workbook = tempFile()
         try {
             ZipOutputStream(workbook.outputStream()).use { out ->
@@ -182,7 +182,7 @@ class SpreadsheetSourceDetectionTests {
     }
 
     @Test fun csvPreviewIsRejectedEvenWhenTheFileContainsContactRows() {
-        val file = tempFile("Name,Phone Number\\nPerson,712345678\\n")
+        val file = tempFile("Name,Phone Number\nPerson,712345678\n")
         try {
             try {
                 SpreadsheetImporter.parsePreviewFile(file, ImportSourceType.CSV)
