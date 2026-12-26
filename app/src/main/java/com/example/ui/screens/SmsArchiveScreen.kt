@@ -1180,7 +1180,7 @@ fun SmsArchiveScreen(
                         selectedTargetYearText.toIntOrNull()?.takeIf { it in 1900..2200 }?.let(onMoveSelectedArchivesToYear)
                         showMoveSelectedYearDialog = false
                     },
-                    enabled = selectedTargetYearText.toIntOrNull() in 1900..2200 && state.selectedArchiveIds.isNotEmpty(),
+                    enabled = selectedTargetYearText.toIntOrNull()?.let { it in 1900..2200 } == true && state.selectedArchiveIds.isNotEmpty(),
                     modifier = Modifier.testTag("sms_archive_move_selected_confirm")
                 ) { Text("نقل المحدد") }
             },
