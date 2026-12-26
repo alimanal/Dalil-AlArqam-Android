@@ -1070,11 +1070,26 @@ jobs:
               echo "::warning::Detected the exact Android 15 Google APIs PS16K system_server/libart PrintManager package-monitor SIGSEGV signature."
             fi
 
+            # A Google-provided on-device speech/AI process can crash independently
+            # while the emulator is under startup pressure. This is not the app process
+            # and is retryable only when no instrumentation test has started.
+            google_background_service_crash=false
+            if grep -Fq 'Process: com.google.android.as.oss' \
+                 "$RUNNER_TEMP/android15-startup-logcat.txt" &&
+               grep -Fq 'java.lang.reflect.Array.newArray(Array.java:776)' \
+                 "$RUNNER_TEMP/android15-startup-logcat.txt" &&
+               grep -Fq 'FATAL EXCEPTION: pool-2-thread-1' \
+                 "$RUNNER_TEMP/android15-startup-logcat.txt"; then
+              google_background_service_crash=true
+              echo "::warning::Detected the Android 15 Google on-device service reflection crash; this is external to the app and may be retried only before instrumentation starts."
+            fi
+
             retryable_infrastructure_detected=false
             if grep -Eq "$retryable_infrastructure_failure" \
                  "$RUNNER_TEMP/android15-startup-test.log" \
                  "$RUNNER_TEMP/android15-startup-logcat.txt" ||
-               [ "$platform_art_system_server_crash" = true ]; then
+               [ "$platform_art_system_server_crash" = true ] ||
+               [ "$google_background_service_crash" = true ]; then
               retryable_infrastructure_detected=true
             fi
 
