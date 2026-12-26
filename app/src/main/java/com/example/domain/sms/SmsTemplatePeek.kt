@@ -102,7 +102,13 @@ internal object SmsTemplatePeek {
                                 row.cells.any { it.startsWith(SHARED_PREFIX) }
                             }
                             if (unresolved) return SmsTemplatePeekResult.INDETERMINATE
-                            if (isStrictSmsTemplate(fileName, rows)) return SmsTemplatePeekResult.MATCH
+                            if (isStrictSmsTemplate(fileName, rows)) {
+                                return when (workbookSheetCount) {
+                                    1 -> SmsTemplatePeekResult.MATCH
+                                    null -> SmsTemplatePeekResult.INDETERMINATE
+                                    else -> SmsTemplatePeekResult.NO_MATCH
+                                }
+                            }
                             val contentType = SheetContentClassifier.classifySmsSheet(
                                 rows = rows.map { it.cells },
                                 fileName = fileName,
@@ -197,7 +203,10 @@ internal object SmsTemplatePeek {
     private fun inspectXlsx(fileName: String, file: File): SmsTemplatePeekResult {
         return try {
             ZipFile(file).use { zip ->
-                if (zip.getEntry("xl/workbook.xml") == null) return SmsTemplatePeekResult.NO_MATCH
+                val workbookEntry = zip.getEntry("xl/workbook.xml")
+                    ?: return SmsTemplatePeekResult.NO_MATCH
+                val sheetCount = zip.getInputStream(workbookEntry).use(::readWorkbookSheetCount)
+                if (sheetCount != 1) return SmsTemplatePeekResult.NO_MATCH
                 val sharedStringsEntry = zip.getEntry("xl/sharedStrings.xml")
                 val sharedStrings = if (sharedStringsEntry == null) emptyMap() else {
                     readSharedStrings(zip.getInputStream(sharedStringsEntry))
@@ -377,6 +386,7 @@ internal object SmsTemplatePeek {
         return try {
             val workbook = Workbook.getWorkbook(file)
             try {
+                if (workbook.sheets.size != 1) return SmsTemplatePeekResult.NO_MATCH
                 workbook.sheets.forEachIndexed { sheetIndex, sheet ->
                     val rows = ArrayList<SmsRawSpreadsheetRow>(HEADER_SCAN_ROWS + VALID_DATA_ROWS_AFTER_HEADER)
                     val rowLimit = minOf(sheet.rows, HEADER_SCAN_ROWS + HEADER_DATA_LOOKAHEAD_ROWS)
