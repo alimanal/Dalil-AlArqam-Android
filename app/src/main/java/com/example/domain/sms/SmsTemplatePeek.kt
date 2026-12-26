@@ -46,15 +46,14 @@ internal object SmsTemplatePeek {
         return when (fileName.substringAfterLast('.', "").lowercase()) {
             "xlsx", "xlsm" -> inspectXlsx(fileName, file)
             "xls" -> inspectXls(fileName, file)
-            "csv", "tsv" -> inspectDelimited(fileName, file)
             else -> SmsTemplatePeekResult.NO_MATCH
         }
     }
 
     /**
-     * Fast non-seekable precheck. CSV/TSV use a 128 KiB budget; XLSX uses ZipInputStream
-     * and inspects at most the first 15 worksheet rows. XLS remains indeterminate because
-     * the legacy JXL reader requires random access.
+     * Fast non-seekable Excel precheck. XLSX uses ZipInputStream and inspects at most
+     * the first 15 worksheet rows. XLS remains indeterminate because the legacy JXL reader
+     * requires random access.
      */
     fun inspect(fileName: String, input: InputStream): SmsTemplatePeekResult {
         if (!isExcelWorkbookName(fileName)) return SmsTemplatePeekResult.NO_MATCH
