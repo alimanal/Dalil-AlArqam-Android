@@ -3162,6 +3162,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 archiveBrowseLevel = 0,
                 archiveBrowseYear = null,
                 archiveBrowseMonth = null,
+                isArchiveManagementMode = false,
+                selectedArchiveIds = emptySet(),
                 selectedArchiveCollectionName = null,
                 selectedArchiveId = null,
                 selectedArchiveName = null,
