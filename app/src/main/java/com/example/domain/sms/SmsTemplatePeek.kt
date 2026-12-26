@@ -40,6 +40,7 @@ internal object SmsTemplatePeek {
     private val worksheetPath = Regex("""xl/worksheets/[^/]+\.xml""")
 
     fun inspect(fileName: String, file: File): SmsTemplatePeekResult {
+        if (!isExcelWorkbookName(fileName)) return SmsTemplatePeekResult.NO_MATCH
         if (!file.isFile || file.length() <= 0L) return SmsTemplatePeekResult.NO_MATCH
         return when (fileName.substringAfterLast('.', "").lowercase()) {
             "xlsx", "xlsm" -> inspectXlsx(fileName, file)
@@ -55,13 +56,16 @@ internal object SmsTemplatePeek {
      * the legacy JXL reader requires random access.
      */
     fun inspect(fileName: String, input: InputStream): SmsTemplatePeekResult {
+        if (!isExcelWorkbookName(fileName)) return SmsTemplatePeekResult.NO_MATCH
         return when (fileName.substringAfterLast('.', "").lowercase()) {
-            "csv", "tsv" -> inspectDelimitedStream(fileName, input)
             "xlsx", "xlsm" -> inspectXlsxStream(fileName, input)
             "xls" -> SmsTemplatePeekResult.INDETERMINATE
             else -> SmsTemplatePeekResult.NO_MATCH
         }
     }
+
+    private fun isExcelWorkbookName(fileName: String): Boolean =
+        fileName.substringAfterLast('.', "").lowercase() in setOf("xlsx", "xlsm", "xls")
 
     private fun inspectXlsxStream(fileName: String, input: InputStream): SmsTemplatePeekResult {
         return try {
