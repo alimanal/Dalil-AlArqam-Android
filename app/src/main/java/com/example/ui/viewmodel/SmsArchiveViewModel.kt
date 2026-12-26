@@ -76,6 +76,37 @@ private class SmsArchiveStagingBudgetExceededException : Exception(
     "تجاوزت الدفعة مساحة التخزين المؤقت المسموح بها أو مساحة التخزين المتاحة."
 )
 
+internal data class SmsArchiveProgressDisplay(
+    val done: Long,
+    val total: Long,
+    val isFileCount: Boolean
+)
+
+/**
+ * Batch progress is measured in completed files from the first WorkManager update.
+ * Never start with processed rows and then switch units after the first file completes.
+ */
+internal fun resolveSmsArchiveProgressDisplay(
+    batchIndex: Int,
+    batchCount: Int,
+    processedRows: Long,
+    fallbackTotal: Long
+): SmsArchiveProgressDisplay {
+    return if (batchCount > 0) {
+        SmsArchiveProgressDisplay(
+            done = batchIndex.coerceIn(0, batchCount).toLong(),
+            total = batchCount.toLong(),
+            isFileCount = true
+        )
+    } else {
+        SmsArchiveProgressDisplay(
+            done = processedRows.coerceAtLeast(0L),
+            total = fallbackTotal.coerceAtLeast(0L),
+            isFileCount = false
+        )
+    }
+}
+
 internal class SmsArchiveStagingByteBudget(private val limitBytes: Long) {
     private val reservedBytes = AtomicLong(0L)
 
@@ -2221,6 +2252,16 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         }.getOrDefault(emptyList()).firstOrNull { !it.state.isFinished }
         if (active != null) {
             withContext(Dispatchers.Main.immediate) {
+                val restoredBatchCount = active.progress.getInt(
+                    SmsArchiveImportWorker.KEY_BATCH_COUNT,
+                    activeBatchTask?.batchCount ?: 0
+                )
+                val restoredProgress = resolveSmsArchiveProgressDisplay(
+                    batchIndex = active.progress.getInt(SmsArchiveImportWorker.KEY_BATCH_INDEX, 0),
+                    batchCount = restoredBatchCount,
+                    processedRows = active.progress.getLong(SmsArchiveImportWorker.KEY_TOTAL_ROWS, 0L),
+                    fallbackTotal = 0L
+                )
                 _state.update {
                     it.copy(
                         selectedArchiveId = activeBatchTask?.archiveId ?: it.selectedArchiveId,
@@ -2230,8 +2271,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         isImporting = true,
                         skippedFileIssues = emptyList(),
                         skippedFileCount = 0,
-                        importProgressDone = active.progress.getLong(SmsArchiveImportWorker.KEY_TOTAL_ROWS, 0L),
-                        importProgressTotal = 0L,
+                        importProgressDone = restoredProgress.done,
+                        importProgressTotal = restoredProgress.total,
+                        importProgressIsFileCount = restoredProgress.isFileCount,
                         importStage = active.progress.getString(SmsArchiveImportWorker.KEY_STAGE)
                             ?: "تستمر معالجة دفعة رسائل SMS في الخلفية."
                     )
@@ -2339,6 +2381,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 importedFileCount = 0,
                 importProgressDone = 0L,
                 importProgressTotal = previews.size.toLong(),
+                importProgressIsFileCount = true,
                 importStage = "جارٍ تثبيت مهام دفعة الاستيراد في سجل المهام الخلفي…",
                 errorMessage = null,
                 infoMessage = null
@@ -2532,6 +2575,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             isImporting = true,
                             importProgressDone = 0L,
                             importProgressTotal = previews.size.toLong(),
+                            importProgressIsFileCount = true,
                             skippedFileIssues = emptyList(),
                             skippedFileCount = 0,
                             importStage = "بدأت الدفعة الخلفية؛ يجري استيراد الملفات بالتتابع دون الاعتماد على الشاشة.",
@@ -2586,13 +2630,19 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             val batchIndex = info.progress.getInt(SmsArchiveImportWorker.KEY_BATCH_INDEX, 0)
             val batchCount = info.progress.getInt(SmsArchiveImportWorker.KEY_BATCH_COUNT, 0)
             if (!info.state.isFinished) {
-                _state.update {
-                    it.copy(
+                _state.update { current ->
+                    val progressDisplay = resolveSmsArchiveProgressDisplay(
+                        batchIndex = batchIndex,
+                        batchCount = batchCount,
+                        processedRows = processed,
+                        fallbackTotal = current.importProgressTotal
+                    )
+                    current.copy(
                         isImporting = true,
-                        importProgressDone = if (batchIndex > 0) batchIndex.toLong() else processed,
-                        importProgressTotal = if (batchCount > 0) batchCount.toLong() else it.importProgressTotal,
-                        importProgressIsFileCount = batchIndex > 0,
-                        importStage = stage ?: if (processed > 0L) "تمت معالجة $processed صفاً…" else it.importStage
+                        importProgressDone = progressDisplay.done,
+                        importProgressTotal = progressDisplay.total,
+                        importProgressIsFileCount = progressDisplay.isFileCount,
+                        importStage = stage ?: if (processed > 0L) "تمت معالجة $processed صفاً…" else current.importStage
                     )
                 }
             }
