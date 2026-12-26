@@ -152,6 +152,40 @@ class SmsXlsxStreamingReaderTests {
     }
 
     @Test
+    fun fullSampleContinuesPastIncompleteSemanticHeaderUntilApprovedTemplateIsFound() = runBlocking {
+        val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-near-header").toFile()
+        val file = File(directory, "messages.xlsx")
+        try {
+            ZipOutputStream(file.outputStream()).use { zip ->
+                addEntry(zip, "xl/workbook.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>""")
+                addEntry(zip, "xl/_rels/workbook.xml.rels",
+                    """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>""")
+                val rows = buildString {
+                    append("""<row r="1"><c r="A1" t="inlineStr"><is><t>من</t></is></c><c r="B1" t="inlineStr"><is><t>إلى</t></is></c><c r="C1" t="inlineStr"><is><t>المضمون</t></is></c><c r="D1" t="inlineStr"><is><t>الختم الزمني: التاريخ</t></is></c></row>""")
+                    for (row in 2..7) {
+                        append("""<row r="$row"><c r="A$row" t="inlineStr"><is><t>Report metadata $row</t></is></c></row>""")
+                    }
+                    append("""<row r="8"><c r="A8" t="inlineStr"><is><t>Sends</t></is></c><c r="B8" t="inlineStr"><is><t>Receives</t></is></c><c r="C8" t="inlineStr"><is><t>DateSend</t></is></c><c r="D8" t="inlineStr"><is><t>DateReceive</t></is></c><c r="E8" t="inlineStr"><is><t>Messages</t></is></c></row>""")
+                    append("""<row r="9"><c r="A9" t="inlineStr"><is><t>771234567</t></is></c><c r="B9" t="inlineStr"><is><t>712345678</t></is><c r="C9" t="inlineStr"><is><t>2022-04-03 10:00</t></is></c><c r="D9" t="inlineStr"><is><t>2022-04-03 10:01</t></is></c><c r="E9" t="inlineStr"><is><t>مرحبا</t></is></c></row>""")
+                }
+                addEntry(zip, "xl/worksheets/sheet1.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>$rows</sheetData></worksheet>""")
+            }
+
+            val reader = SmsStreamingReaderFactory.open(file, directory)
+            try {
+                val sample = reader.readSampleRows(reader.sheets().single(), 5)
+                assertEquals(8L, SmsColumnDetector.detect(sample).headerRowNumber)
+            } finally {
+                reader.close()
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun previewResolvesRequestedSharedStringsBeyondFirstThousandWithoutSqliteSpool() = runBlocking {
         val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-preview-shared").toFile()
         val file = File(directory, "Messages.xlsx")
