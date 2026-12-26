@@ -391,7 +391,9 @@ data class SmsArchiveUiState(
     val folderBatchItems: List<SmsFolderBatchItemUi> = emptyList(),
     val folderBatchUseCommonPeriod: Boolean = false,
     val folderBatchCommonYear: Int? = null,
-    val folderBatchCommonMonth: Int? = null
+    val folderBatchCommonMonth: Int? = null,
+    val isArchiveManagementMode: Boolean = false,
+    val selectedArchiveIds: Set<Long> = emptySet()
 )
 
 class SmsArchiveViewModel(application: Application) : AndroidViewModel(application) {
@@ -607,6 +609,69 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             runCatching { repository.updateArchivePeriod(archiveId, year, month) }
                 .onSuccess { _state.update { it.copy(infoMessage = "تم تحديث تصنيف الأرشيف الزمني.") } }
                 .onFailure { error -> _state.update { it.copy(errorMessage = error.message ?: "تعذر تحديث تصنيف الأرشيف.") } }
+        }
+    }
+
+    fun setArchiveManagementMode(enabled: Boolean) {
+        _state.update { current ->
+            current.copy(
+                isArchiveManagementMode = enabled,
+                selectedArchiveIds = if (enabled) current.selectedArchiveIds else emptySet()
+            )
+        }
+    }
+
+    fun selectAllArchivesForManagement() {
+        _state.update { current ->
+            current.copy(
+                isArchiveManagementMode = true,
+                selectedArchiveIds = current.archives.asSequence()
+                    .filterNot { it.isPeriodContainer }
+                    .map { it.id }
+                    .toSet()
+            )
+        }
+    }
+
+    fun clearArchiveManagementSelection() {
+        _state.update { it.copy(selectedArchiveIds = emptySet()) }
+    }
+
+    /** A month row passes all its handset archive IDs; an individual archive passes a singleton. */
+    fun toggleArchiveManagementSelection(archiveIds: List<Long>) {
+        val ids = archiveIds.filter { id -> _state.value.archives.any { it.id == id && !it.isPeriodContainer } }.toSet()
+        if (ids.isEmpty()) return
+        _state.update { current ->
+            val next = if (current.selectedArchiveIds.containsAll(ids)) {
+                current.selectedArchiveIds - ids
+            } else {
+                current.selectedArchiveIds + ids
+            }
+            current.copy(isArchiveManagementMode = true, selectedArchiveIds = next)
+        }
+    }
+
+    fun moveSelectedArchivesToYear(targetYear: Int) {
+        if (!userAccounts.isAllowed(OwnerPermission.IMPORT_DATA)) return
+        val ids = _state.value.selectedArchiveIds.toList()
+        if (ids.isEmpty()) {
+            _state.update { it.copy(errorMessage = "حدد الأشهر أو الأرشيفات المراد نقلها أولاً.") }
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repository.moveArchivesToYear(ids, targetYear) }
+                .onSuccess { moved ->
+                    _state.update {
+                        it.copy(
+                            isArchiveManagementMode = false,
+                            selectedArchiveIds = emptySet(),
+                            infoMessage = "تم نقل $moved أرشيفاً إلى سنة $targetYear دون تغيير الرسائل أو الملفات المصدرية."
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    _state.update { it.copy(errorMessage = error.message ?: "تعذر نقل الأرشيفات المحددة.") }
+                }
         }
     }
 
