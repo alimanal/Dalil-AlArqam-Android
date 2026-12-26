@@ -132,6 +132,23 @@ class SmsArchiveImportWorker(
 
             val existingStageFiles = ArrayList<SmsArchiveImportTask>()
             for (task in loadedTasks) {
+                if (SmsArchiveFilenameParser.isExcludedNonSmsFileName(task.fileName) ||
+                    !SmsStreamingReaderFactory.isSupportedExtension(task.fileName)
+                ) {
+                    task.sourceFileId?.let { sourceId ->
+                        val savedRows = dao.countMessagesForSourceFile(sourceId)
+                        dao.updateFileStats(sourceId, savedRows, savedRows, 0, 0, 0, "SKIPPED")
+                    }
+                    checkpointTask(
+                        task = task,
+                        result = SmsArchiveImportTaskResult(
+                            skippedFiles = 1,
+                            skippedIssue = "تم تجاوز الملف قبل فحص محتواه: امتداد غير Excel أو اسم ملف جهات اتصال.",
+                            lastFileName = task.fileName
+                        )
+                    )
+                    continue
+                }
                 if (File(task.stagedFilePath).isFile) {
                     existingStageFiles += task
                 } else {
@@ -687,6 +704,24 @@ class SmsArchiveImportWorker(
             ?: return TaskOutcome(Result.failure(workDataOf(KEY_ERROR to "تعذر تهيئة التطبيق.")))
         val database = app.container.databaseManager.getDatabase()
         val dao = database.smsArchiveDao()
+        if (SmsArchiveFilenameParser.isExcludedNonSmsFileName(task.fileName) ||
+            !SmsStreamingReaderFactory.isSupportedExtension(task.fileName)
+        ) {
+            task.sourceFileId?.let { sourceId ->
+                val savedRows = dao.countMessagesForSourceFile(sourceId)
+                dao.updateFileStats(sourceId, savedRows, savedRows, 0, 0, 0, "SKIPPED")
+            }
+            sourceFile.delete()
+            if (task.batchId == null) journal.delete(taskId)
+            val output = workDataOf(
+                KEY_ERROR to "تم تجاوز الملف قبل فحص محتواه: امتداد غير Excel أو اسم ملف جهات اتصال.",
+                KEY_SKIP_FILE to true,
+                KEY_FILE_NAME to task.fileName,
+                KEY_IMPORTED_ROWS to 0L,
+                KEY_TOTAL_ROWS to 0L
+            )
+            return TaskOutcome(Result.success(output), output)
+        }
         if (!sourceFile.isFile) {
             task.sourceFileId?.let { missingSourceId ->
                 runCatching {
