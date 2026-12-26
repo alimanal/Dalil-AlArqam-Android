@@ -2,6 +2,8 @@ package com.example
 
 import com.example.domain.sms.SmsColumnDetector
 import com.example.domain.sms.SmsStreamingReaderFactory
+import com.example.domain.sms.SmsTemplatePeek
+import com.example.domain.sms.SmsTemplatePeekResult
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -129,6 +131,20 @@ class SmsXlsxStreamingReaderTests {
                 assertTrue(sample.any { it.rowNumber == 201L })
             } finally {
                 reader.close()
+            }
+
+            assertEquals(
+                "Seekable XLSX precheck must recognize an approved SMS header at physical row 200.",
+                SmsTemplatePeekResult.MATCH,
+                SmsTemplatePeek.inspect(file.name, file)
+            )
+            val previewReader = SmsStreamingReaderFactory.open(file, directory, previewMode = true)
+            try {
+                val previewSample = previewReader.readSampleRows(previewReader.sheets().single(), 40)
+                assertEquals(200L, SmsColumnDetector.detect(previewSample).headerRowNumber)
+                assertEquals(201L, previewSample.last().rowNumber)
+            } finally {
+                previewReader.close()
             }
         } finally {
             directory.deleteRecursively()
