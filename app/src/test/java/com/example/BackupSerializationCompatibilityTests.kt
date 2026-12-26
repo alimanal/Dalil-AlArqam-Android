@@ -82,6 +82,9 @@ class BackupSerializationCompatibilityTests {
               "ownerPhone": "777123456",
               "createdAt": 1700000000000,
               "updatedAt": 1700000001000,
+              "archiveYear": 2020,
+              "archiveMonth": 4,
+              "archiveNote": "تصنيف قديم بلا حاوية سنة",
               "fieldFromNewerBackup": "must be ignored"
             }
         """.trimIndent()
@@ -93,9 +96,9 @@ class BackupSerializationCompatibilityTests {
         assertEquals("777123456", decoded.ownerPhone)
         assertNull(decoded.collectionName)
         assertEquals(false, decoded.isPeriodContainer)
-        assertNull(decoded.archiveYear)
-        assertNull(decoded.archiveMonth)
-        assertNull(decoded.archiveNote)
+        assertEquals(2020, decoded.archiveYear)
+        assertEquals(4, decoded.archiveMonth)
+        assertEquals("تصنيف قديم بلا حاوية سنة", decoded.archiveNote)
     }
 
     @Test
