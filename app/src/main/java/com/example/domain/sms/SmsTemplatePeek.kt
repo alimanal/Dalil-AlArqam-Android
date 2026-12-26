@@ -65,7 +65,8 @@ internal object SmsTemplatePeek {
     }
 
     private fun isExcelWorkbookName(fileName: String): Boolean =
-        fileName.substringAfterLast('.', "").lowercase() in setOf("xlsx", "xlsm", "xls")
+        !SmsArchiveFilenameParser.isExcludedNonSmsFileName(fileName) &&
+            fileName.substringAfterLast('.', "").lowercase() in setOf("xlsx", "xlsm", "xls")
 
     private fun inspectXlsxStream(fileName: String, input: InputStream): SmsTemplatePeekResult {
         return try {
