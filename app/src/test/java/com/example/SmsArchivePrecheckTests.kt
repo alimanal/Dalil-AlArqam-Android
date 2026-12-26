@@ -372,6 +372,34 @@ class SmsArchivePrecheckTests {
     }
 
     @Test
+    fun multiSheetWorkbookIsRejectedBeforeStagingInStreamAndFilePeek() = runBlocking {
+        val bytes = workbookWithTwoSheets(strictTemplateWorksheet(), strictTemplateWorksheet())
+        assertEquals(
+            SmsTemplatePeekResult.NO_MATCH,
+            SmsTemplatePeek.inspect("messages.xlsx", ByteArrayInputStream(bytes))
+        )
+
+        val file = File.createTempFile("sms-multi-sheet-", ".xlsx")
+        try {
+            file.writeBytes(bytes)
+            assertEquals(SmsTemplatePeekResult.NO_MATCH, SmsTemplatePeek.inspect("messages.xlsx", file))
+        } finally {
+            file.delete()
+        }
+
+        var stageCalls = 0
+        val staged = SmsArchivePrecheck.stageIfAccepted(
+            peek = { SmsTemplatePeekResult.NO_MATCH },
+            stage = {
+                stageCalls++
+                "must-not-be-staged"
+            }
+        )
+        assertNull(staged)
+        assertEquals(0, stageCalls)
+    }
+
+    @Test
     fun boundedParallelInspectionReturnsOriginalInputOrder() = runBlocking {
         val active = AtomicInteger(0)
         val peak = AtomicInteger(0)
@@ -421,6 +449,20 @@ class SmsArchivePrecheckTests {
         )
         assertEquals(1, staged)
         assertEquals(1, copyCount.get())
+    }
+
+    private fun workbookWithTwoSheets(firstWorksheet: String, secondWorksheet: String): ByteArray {
+        val output = ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip ->
+            addEntry(
+                zip,
+                "xl/workbook.xml",
+                """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/><sheet name="Other" sheetId="2" r:id="rId2"/></sheets></workbook>"""
+            )
+            addEntry(zip, "xl/worksheets/sheet1.xml", firstWorksheet)
+            addEntry(zip, "xl/worksheets/sheet2.xml", secondWorksheet)
+        }
+        return output.toByteArray()
     }
 
     private fun workbookWithWorksheet(
