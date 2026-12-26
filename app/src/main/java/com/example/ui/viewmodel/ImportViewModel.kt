@@ -1981,8 +1981,6 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         private const val MAX_FOLDER_FILES = 500
         private const val MAX_FOLDER_DOCUMENTS = 2_000
         private const val MAX_FOLDER_ISSUES = 200
-        private val SUPPORTED_SPREADSHEET_EXTENSIONS =
-            listOf(".xlsx", ".xlsm", ".xls")
         private const val MIN_FREE_SPACE_AFTER_STAGING_BYTES = 128L * 1024L * 1024L
     }
 }
