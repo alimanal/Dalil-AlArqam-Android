@@ -230,7 +230,7 @@ data class BackupSmsArchiveDto(
     @EncodeDefault(EncodeDefault.Mode.ALWAYS) val isPeriodContainer: Boolean = false,
     @EncodeDefault(EncodeDefault.Mode.ALWAYS) val archiveYear: Int? = null,
     @EncodeDefault(EncodeDefault.Mode.ALWAYS) val archiveMonth: Int? = null,
-    val archiveNote: String? = null
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val archiveNote: String? = null
 )
 @Serializable
 data class BackupSmsArchiveFileDto(val id: Long, val archiveId: Long, val fileName: String, val contentHash: String, val importedAt: Long, val totalRows: Long, val importedRows: Long, val excludedRows: Long, val invalidRows: Long, val reviewRows: Long, val status: String)
