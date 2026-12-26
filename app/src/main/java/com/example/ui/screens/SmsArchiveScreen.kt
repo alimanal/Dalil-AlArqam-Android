@@ -1329,7 +1329,6 @@ fun SmsArchiveScreen(
 }
 
 @Composable
-@Composable
 private fun ArchiveManagementToolbar(
     state: SmsArchiveUiState,
     onToggleMode: (Boolean) -> Unit,
