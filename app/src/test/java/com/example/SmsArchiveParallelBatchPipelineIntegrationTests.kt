@@ -117,6 +117,95 @@ class SmsArchiveParallelBatchPipelineIntegrationTests {
         }
     }
 
+
+    @Test
+    fun duplicateLookupBatchesThreeHundredRowsWithinLegacySqliteBindLimit() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val database = Room.inMemoryDatabaseBuilder(context, DaleelDatabase::class.java)
+            .addCallback(DaleelDatabase.SEED_CALLBACK)
+            .build()
+        try {
+            val dao = database.smsArchiveDao()
+            val ownerPhone = "+967771234567"
+            val archiveId = dao.insertArchive(
+                SmsArchiveEntity(
+                    name = "اختبار تجميع استعلامات التكرار",
+                    ownerName = "اختبار",
+                    ownerPhone = ownerPhone,
+                    createdAt = 1L,
+                    updatedAt = 1L
+                )
+            )
+            val firstSource = dao.insertArchiveFile(
+                SmsArchiveFileEntity(
+                    archiveId = archiveId,
+                    fileName = "first-300.xlsx",
+                    contentHash = "first-300",
+                    importedAt = 1L,
+                    status = "IMPORTING"
+                )
+            )
+            val secondSource = dao.insertArchiveFile(
+                SmsArchiveFileEntity(
+                    archiveId = archiveId,
+                    fileName = "second-300.xlsx",
+                    contentHash = "second-300",
+                    importedAt = 2L,
+                    status = "IMPORTING"
+                )
+            )
+
+            fun message(sourceId: Long, row: Long) = SmsMessageEntity(
+                archiveId = archiveId,
+                sourceFileId = sourceId,
+                sheetName = "Messages",
+                rowNumber = row,
+                senderRaw = ownerPhone,
+                receiverRaw = "+967770000001",
+                senderNormalized = ownerPhone,
+                receiverNormalized = "+967770000001",
+                body = "رسالة اختبار $row",
+                timestampMs = 1_800_000_000_000L + row,
+                importedAt = 1_800_000_000_100L
+            )
+
+            val firstBatch = (1L..300L).map { message(firstSource, it) }
+            val inserted = dao.insertMessagesDeduplicatedFast(
+                database = database,
+                messages = firstBatch,
+                ownerPhone = ownerPhone,
+                detectSourceRowReplay = false
+            )
+            assertEquals(300, inserted.inserted)
+            assertEquals(0, inserted.duplicateInArchive)
+
+            // Exercises both 900-parameter source-row replay and 901-parameter archive
+            // duplicate lookups, without approaching SQLite's legacy 999-variable limit.
+            val crossSourceDuplicates = dao.insertMessagesDeduplicatedFast(
+                database = database,
+                messages = (1L..300L).map { message(secondSource, it) },
+                ownerPhone = ownerPhone,
+                detectSourceRowReplay = true
+            )
+            assertEquals(0, crossSourceDuplicates.inserted)
+            assertEquals(300, crossSourceDuplicates.duplicateInArchive)
+
+            // A retry of the original physical source rows is still classified as replay,
+            // not as 300 additional archive-level duplicates.
+            val replay = dao.insertMessagesDeduplicatedFast(
+                database = database,
+                messages = firstBatch,
+                ownerPhone = ownerPhone,
+                detectSourceRowReplay = true
+            )
+            assertEquals(0, replay.inserted)
+            assertEquals(0, replay.duplicateInArchive)
+            assertEquals(300L, dao.countArchiveMessages(archiveId))
+        } finally {
+            database.close()
+        }
+    }
+
     @Test
     fun fourProducersFeedOneRoomWriterAndDatabaseDeduplicatesAcrossSources() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()

@@ -25,7 +25,6 @@ object SpreadsheetImporter {
         return when (sourceType) {
             ImportSourceType.XLSX -> parseXlsx(file)
             ImportSourceType.XLS -> parseXlsWithFallback(file)
-            else -> emptyList()
         }
     }
 
@@ -40,7 +39,6 @@ object SpreadsheetImporter {
         return when (sourceType) {
             ImportSourceType.XLSX -> parseXlsxPreview(file)
             ImportSourceType.XLS -> parseXlsPreview(file)
-            else -> emptyList()
         }
     }
 
