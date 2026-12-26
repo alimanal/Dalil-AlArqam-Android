@@ -53,6 +53,17 @@ class SmsArchivePrecheckTests {
         assertEquals(beforeAnyFileCompletes.total, afterOneFileCompletes.total)
         assertEquals(beforeAnyFileCompletes.isFileCount, afterOneFileCompletes.isFileCount)
 
+        val beforeFirstWorkerCheckpoint = resolveSmsArchiveProgressDisplay(
+            batchIndex = 0,
+            batchCount = 0,
+            processedRows = 0L,
+            fallbackTotal = 500L,
+            fallbackIsFileCount = true
+        )
+        assertEquals(0L, beforeFirstWorkerCheckpoint.done)
+        assertEquals(500L, beforeFirstWorkerCheckpoint.total)
+        assertTrue(beforeFirstWorkerCheckpoint.isFileCount)
+
         val singleFileProgress = resolveSmsArchiveProgressDisplay(
             batchIndex = 0,
             batchCount = 0,
