@@ -530,7 +530,7 @@ class SmsXlsxStreamingReader(
         private const val MAX_PREVIEW_SHARED_STRINGS_BYTES = 24L * 1024L * 1024L
         private const val MAX_PREVIEW_SHARED_STRING_CHARS = 16 * 1024
         private const val PREVIEW_HEADER_SCAN_ROWS = 200
-        private const val PREVIEW_DATA_SAMPLE_ROWS = 5
+        private const val PREVIEW_DATA_SAMPLE_ROWS = 20
         private const val SHARED_STRINGS_MEMORY_LIMIT_BYTES = 24L * 1024L * 1024L
         private const val PREVIEW_SHARED_STRING_PREFIX = "\\u0001SMS_SHARED:"
     }
