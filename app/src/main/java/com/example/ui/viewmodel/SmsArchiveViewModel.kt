@@ -2677,6 +2677,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                                 autoImportQueue = false,
                                 importProgressDone = 0L,
                                 importProgressTotal = 0L,
+                                importProgressIsFileCount = false,
                                 importStage = null,
                                 importedFileCount = importedCount,
                                 skippedFileCount = skippedCount,
@@ -2711,6 +2712,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         _state.update {
                             it.copy(
                                 isImporting = false,
+                                importProgressDone = 0L,
+                                importProgressTotal = 0L,
+                                importProgressIsFileCount = false,
                                 importStage = null,
                                 infoMessage = "أُلغي عامل استيراد رسائل SMS؛ لم يُلغَ تلقائياً عند مغادرة الشاشة."
                             )
