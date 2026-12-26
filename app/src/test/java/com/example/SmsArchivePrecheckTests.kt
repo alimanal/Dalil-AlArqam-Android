@@ -4,6 +4,7 @@ import com.example.domain.sms.SmsArchivePrecheck
 import com.example.ui.viewmodel.SmsArchiveStagingByteBudget
 import com.example.ui.viewmodel.SmsArchiveAcceptedPreviewSlots
 import com.example.ui.viewmodel.calculateSmsStagingBudgetLimitBytes
+import com.example.ui.viewmodel.resolveSmsArchiveProgressDisplay
 import com.example.domain.sms.SmsArchiveMonotonicProgress
 import com.example.domain.sms.SmsArchiveProgressSnapshot
 import com.example.domain.sms.SmsTemplatePeek
@@ -29,6 +30,39 @@ import java.util.zip.ZipOutputStream
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class SmsArchivePrecheckTests {
+
+    @Test
+    fun batchProgressUsesOneStableUnitFromTheFirstUpdate() {
+        val beforeAnyFileCompletes = resolveSmsArchiveProgressDisplay(
+            batchIndex = 0,
+            batchCount = 500,
+            processedRows = 12_000L,
+            fallbackTotal = 500L
+        )
+        assertEquals(0L, beforeAnyFileCompletes.done)
+        assertEquals(500L, beforeAnyFileCompletes.total)
+        assertTrue(beforeAnyFileCompletes.isFileCount)
+
+        val afterOneFileCompletes = resolveSmsArchiveProgressDisplay(
+            batchIndex = 1,
+            batchCount = 500,
+            processedRows = 24_000L,
+            fallbackTotal = 500L
+        )
+        assertEquals(1L, afterOneFileCompletes.done)
+        assertEquals(beforeAnyFileCompletes.total, afterOneFileCompletes.total)
+        assertEquals(beforeAnyFileCompletes.isFileCount, afterOneFileCompletes.isFileCount)
+
+        val singleFileProgress = resolveSmsArchiveProgressDisplay(
+            batchIndex = 0,
+            batchCount = 0,
+            processedRows = 375L,
+            fallbackTotal = 0L
+        )
+        assertEquals(375L, singleFileProgress.done)
+        assertEquals(0L, singleFileProgress.total)
+        assertFalse(singleFileProgress.isFileCount)
+    }
 
     @Test
     fun rejectsNonTemplateDelimitedFileBeforeStagingOrHashing() = runBlocking {
