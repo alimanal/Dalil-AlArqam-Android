@@ -92,6 +92,10 @@ class BackupSerializationCompatibilityTests {
         assertEquals("مالك الهاتف", decoded.ownerName)
         assertEquals("777123456", decoded.ownerPhone)
         assertNull(decoded.collectionName)
+        assertEquals(false, decoded.isPeriodContainer)
+        assertNull(decoded.archiveYear)
+        assertNull(decoded.archiveMonth)
+        assertNull(decoded.archiveNote)
     }
 
     @Test
@@ -104,7 +108,13 @@ class BackupSerializationCompatibilityTests {
             ownerPhone = "711234567",
             createdAt = 1700000000000L,
             updatedAt = 1700000002000L,
-            collectionName = "تفريغات عام 2026"
+            collectionName = "تفريغات عام 2026",
+            collectionId = "collection-2026",
+            ownerPhoneAliases = "|+967711111111|",
+            isPeriodContainer = true,
+            archiveYear = 2026,
+            archiveMonth = 4,
+            archiveNote = "نسخة تصنيف زمني"
         )
 
         val encoded = backupJson.encodeToString(current)
