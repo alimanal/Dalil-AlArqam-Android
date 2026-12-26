@@ -13,8 +13,64 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.TimeZone
+import java.util.Locale
 
 class SmsImportPipelineTests {
+
+    @Test
+    fun excludesLogsGmailAndReportFromAnyFilenamePositionAndCasing() {
+        val excludedNames = listOf(
+            "LOGS.xlsx",
+            "Logs2025.xlsx",
+            "CallLogs2025.xlsx",
+            "app_logs.xlsx",
+            "prefix-LoGs_2026-final.xlsx",
+            "GMAIL.xlsx",
+            "GmailExport.xlsx",
+            "my_gmail_backup.xlsx",
+            "prefix-GmAiL99!.xlsx",
+            "Report.xlsx",
+            "REPORTS.xlsx",
+            "MonthlyReport.xlsx",
+            "SummaryReport2026.xlsx",
+            "prefix-rEpOrT-final.xlsx"
+        )
+
+        excludedNames.forEach { fileName ->
+            assertTrue(
+                "The filename marker must be matched partially and case-insensitively: $fileName",
+                SmsImportFilter.isExcludedFileName(fileName)
+            )
+        }
+    }
+
+    @Test
+    fun filenameExclusionUsesRootLocaleRatherThanDeviceLocale() {
+        val previousLocale = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"))
+            assertTrue(SmsImportFilter.isExcludedFileName("GMAIL-EXPORT.xlsx"))
+            assertTrue(SmsImportFilter.isExcludedFileName("LOGS2025.xlsx"))
+            assertTrue(SmsImportFilter.isExcludedFileName("MONTHLYREPORT.xlsx"))
+        } finally {
+            Locale.setDefault(previousLocale)
+        }
+    }
+
+    @Test
+    fun filenameExclusionDoesNotRejectUnrelatedSmsExports() {
+        listOf(
+            "sms-export.xlsx",
+            "messages_2025.xlsx",
+            "chat-history.xlsx",
+            "conversation-archive.xlsm"
+        ).forEach { fileName ->
+            assertFalse(
+                "Unrelated SMS export names must remain eligible: $fileName",
+                SmsImportFilter.isExcludedFileName(fileName)
+            )
+        }
+    }
 
     @Test
     fun twoThousandRowWorkerBatchesPreserveEveryMappedMessageAndFilteringDecision() {
