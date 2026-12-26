@@ -1711,21 +1711,22 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             // Resolve only document metadata first. Excluded names never reach content
             // prechecks, openInputStream, staging, hashing, or the skipped-file counters.
-            val distinctUris = uris.distinct()
-            val indexedUris = withContext(Dispatchers.IO) {
-                distinctUris.mapIndexedNotNull { index, uri ->
-                    val key = uri.toString()
-                    val displayName = displayNamesByUri[key]?.takeIf(String::isNotBlank)
-                        ?: runCatching { queryDisplayName(uri) }.getOrNull()?.takeIf(String::isNotBlank)
-                        ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf(String::isNotBlank)
-                        ?: "ملف ${index + 1}"
-                    if (SmsImportFilter.isExcludedFileName(displayName)) {
-                        null
-                    } else {
-                        IndexedValue(index, uri to displayName)
-                    }
+            val indexedUris = SmsArchivePrecheck.mapOrderedWithLimit(
+                items = uris.distinct().mapIndexed { index, uri -> IndexedValue(index, uri) },
+                maxParallelism = 4,
+                dispatcher = Dispatchers.IO
+            ) { item ->
+                val key = item.value.toString()
+                val displayName = displayNamesByUri[key]?.takeIf(String::isNotBlank)
+                    ?: runCatching { queryDisplayName(item.value) }.getOrNull()?.takeIf(String::isNotBlank)
+                    ?: item.value.lastPathSegment?.substringAfterLast('/')?.takeIf(String::isNotBlank)
+                    ?: "ملف ${item.index + 1}"
+                if (SmsImportFilter.isExcludedFileName(displayName)) {
+                    null
+                } else {
+                    IndexedValue(item.index, item.value to displayName)
                 }
-            }
+            }.filterNotNull()
 
             cleanupPendingPreviews(_state.value)
             val stagedPreviews = ArrayList<SmsArchiveImportPreview>(minOf(indexedUris.size, MAX_SMS_IMPORT_ACCEPTED_FILES))
