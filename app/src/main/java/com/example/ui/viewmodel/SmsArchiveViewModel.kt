@@ -1826,7 +1826,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             state.copy(
                                 importProgressDone = completed.toLong(),
                                 importProgressTotal = indexedUris.size.toLong(),
-                                importStage = "اكتمل فحص ${completed} من ${distinctUris.size}: $displayName"
+                                importStage = "اكتمل فحص ${completed} من ${indexedUris.size}: $displayName"
                             )
                         }
                     }
