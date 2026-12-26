@@ -16,11 +16,13 @@ object SmsImportFilter {
 
     /**
      * Fast filename-only exclusion for known non-SMS exports.
-     * Uses partial matching deliberately, so separators and adjacent letters/digits
-     * do not bypass the guard. This must run before opening or staging file content.
+     * Partial matching is intentional and case-insensitive: legacy exports commonly append
+     * years or other text directly to these markers (for example Logs2025 or MonthlyReport).
+     * Always use ROOT locale so device language cannot change the exclusion decision.
      */
     fun isExcludedFileName(fileName: String): Boolean {
-        val normalizedName = fileName.lowercase(Locale.ROOT)
+        val leafName = fileName.substringAfterLast('/').substringAfterLast('\\')
+        val normalizedName = leafName.lowercase(Locale.ROOT)
         return excludedFileNameMarkers.any { marker -> normalizedName.contains(marker) }
     }
 

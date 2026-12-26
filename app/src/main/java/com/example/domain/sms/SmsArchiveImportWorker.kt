@@ -32,6 +32,10 @@ private data class PreparedBatchTask(
     val ownerPhone: String?
 )
 
+private fun isExcludedSmsImportFileName(fileName: String): Boolean =
+    SmsImportFilter.isExcludedFileName(fileName) ||
+        SmsArchiveFilenameParser.isExcludedNonSmsFileName(fileName)
+
 private data class SmsArchiveBatchChunk(
     val taskId: String,
     val messages: List<SmsMessageEntity> = emptyList(),
@@ -132,18 +136,21 @@ class SmsArchiveImportWorker(
 
             val existingStageFiles = ArrayList<SmsArchiveImportTask>()
             for (task in loadedTasks) {
-                if (SmsArchiveFilenameParser.isExcludedNonSmsFileName(task.fileName) ||
+                if (isExcludedSmsImportFileName(task.fileName) ||
                     !SmsStreamingReaderFactory.isSupportedExtension(task.fileName)
                 ) {
                     task.sourceFileId?.let { sourceId ->
-                        val savedRows = dao.countMessagesForSourceFile(sourceId)
-                        dao.updateFileStats(sourceId, savedRows, savedRows, 0, 0, 0, "SKIPPED")
+                        // The exclusion policy also applies to tasks persisted by older app versions.
+                        // Remove any partial rows left by a previous attempt; a skipped source must
+                        // never remain partially represented in the archive.
+                        dao.deleteMessagesForSourceFile(sourceId)
+                        dao.updateFileStats(sourceId, 0, 0, 0, 0, 0, "SKIPPED")
                     }
                     checkpointTask(
                         task = task,
                         result = SmsArchiveImportTaskResult(
                             skippedFiles = 1,
-                            skippedIssue = "تم تجاوز الملف قبل فحص محتواه: امتداد غير Excel أو اسم ملف جهات اتصال.",
+                            skippedIssue = "تم تجاوز الملف قبل فحص محتواه: اسم الملف مستبعد أو امتداده غير مدعوم.",
                             lastFileName = task.fileName
                         )
                     )
@@ -704,17 +711,19 @@ class SmsArchiveImportWorker(
             ?: return TaskOutcome(Result.failure(workDataOf(KEY_ERROR to "تعذر تهيئة التطبيق.")))
         val database = app.container.databaseManager.getDatabase()
         val dao = database.smsArchiveDao()
-        if (SmsArchiveFilenameParser.isExcludedNonSmsFileName(task.fileName) ||
+        if (isExcludedSmsImportFileName(task.fileName) ||
             !SmsStreamingReaderFactory.isSupportedExtension(task.fileName)
         ) {
             task.sourceFileId?.let { sourceId ->
-                val savedRows = dao.countMessagesForSourceFile(sourceId)
-                dao.updateFileStats(sourceId, savedRows, savedRows, 0, 0, 0, "SKIPPED")
+                // A legacy/retried task can already have committed partial rows. Enforce the
+                // filename exclusion at execution time and clear those rows before skipping it.
+                dao.deleteMessagesForSourceFile(sourceId)
+                dao.updateFileStats(sourceId, 0, 0, 0, 0, 0, "SKIPPED")
             }
             sourceFile.delete()
             if (task.batchId == null) journal.delete(taskId)
             val output = workDataOf(
-                KEY_ERROR to "تم تجاوز الملف قبل فحص محتواه: امتداد غير Excel أو اسم ملف جهات اتصال.",
+                KEY_ERROR to "تم تجاوز الملف قبل فحص محتواه: اسم الملف مستبعد أو امتداده غير مدعوم.",
                 KEY_SKIP_FILE to true,
                 KEY_FILE_NAME to task.fileName,
                 KEY_IMPORTED_ROWS to 0L,
