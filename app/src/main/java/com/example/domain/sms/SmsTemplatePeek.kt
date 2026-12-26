@@ -21,8 +21,9 @@ import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 
 /**
- * Content-first SMS template gate. File-backed XLSX uses ZipFile; SAF streams use a bounded
- * ZipInputStream peek. Both paths avoid loading complete worksheet XML into heap.
+ * Excel-only SMS template gate. File-backed XLSX uses ZipFile; SAF streams use a bounded
+ * ZipInputStream peek. Unsupported extensions and contact-named workbooks return NO_MATCH
+ * before reading the supplied file or stream.
  */
 internal object SmsTemplatePeek {
     private const val HEADER_SCAN_ROWS = 200
