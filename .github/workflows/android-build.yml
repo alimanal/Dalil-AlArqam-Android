@@ -1070,9 +1070,24 @@ jobs:
               echo "::warning::Detected the exact Android 15 Google APIs PS16K system_server/libart PrintManager package-monitor SIGSEGV signature."
             fi
 
-            # A Google-provided on-device speech/AI process can crash independently
-            # while the emulator is under startup pressure. This is not the app process
-            # and is retryable only when no instrumentation test has started.
+            # Google Play system applications can independently SIGSEGV on this
+            # Google APIs PS16K guest. Accept only multiple crashes from this explicit
+            # external-process allowlist; never classify our app or instrumentation APK
+            # as infrastructure. A retry is still forbidden after a test-start marker.
+            google_platform_process_crashes="$(
+              grep -E 'Fatal signal 11 .*\(([^)]*apps[.]wellbeing|[^)]*apps[.]messaging|[^)]*gms[.]persistent)\)' \
+                "$RUNNER_TEMP/android15-startup-logcat.txt" |
+              sed -E 's/.*\(([^)]*)\).*/\1/' |
+              sort -u || true
+            )"
+            google_platform_process_crash_count="$(printf '%s\n' "$google_platform_process_crashes" | sed '/^$/d' | wc -l | tr -d ' ')"
+            google_platform_process_crash=false
+            if (( google_platform_process_crash_count >= 2 )); then
+              google_platform_process_crash=true
+              echo "::warning::Detected independent SIGSEGV crashes in multiple allowlisted Google platform processes (not the app or test APK):"
+              printf '%s\n' "$google_platform_process_crashes"
+            fi
+
             google_background_service_crash=false
             if grep -Fq 'Process: com.google.android.as.oss' \
                  "$RUNNER_TEMP/android15-startup-logcat.txt" &&
@@ -1089,7 +1104,8 @@ jobs:
                  "$RUNNER_TEMP/android15-startup-test.log" \
                  "$RUNNER_TEMP/android15-startup-logcat.txt" ||
                [ "$platform_art_system_server_crash" = true ] ||
-               [ "$google_background_service_crash" = true ]; then
+               [ "$google_background_service_crash" = true ] ||
+               [ "$google_platform_process_crash" = true ]; then
               retryable_infrastructure_detected=true
             fi
 
