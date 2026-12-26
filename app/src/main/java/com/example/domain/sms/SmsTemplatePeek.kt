@@ -420,7 +420,7 @@ internal object SmsTemplatePeek {
                 while (true) {
                     val line = reader.readLine() ?: break
                     physicalLine++
-                    if (detectedHeaderRow == null && physicalLine > HEADER_SCAN_ROWS) break
+                    if (physicalLine > HEADER_SCAN_ROWS + HEADER_DATA_LOOKAHEAD_ROWS) break
                     val cells = splitDelimitedLine(if (physicalLine == 1L) line.removePrefix("\uFEFF") else line, delimiter)
                     if (cells.any(String::isNotBlank)) {
                         rows += SmsRawSpreadsheetRow(file.nameWithoutExtension, physicalLine, cells)
