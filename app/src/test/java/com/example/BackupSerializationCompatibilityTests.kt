@@ -120,6 +120,17 @@ class BackupSerializationCompatibilityTests {
         val encoded = backupJson.encodeToString(current)
         val decoded = backupJson.decodeFromString<BackupSmsArchiveDto>(encoded)
 
+        listOf(
+            "\"collectionName\"",
+            "\"collectionId\"",
+            "\"ownerPhoneAliases\"",
+            "\"isPeriodContainer\"",
+            "\"archiveYear\"",
+            "\"archiveMonth\"",
+            "\"archiveNote\""
+        ).forEach { field -> assertTrue("Missing required backup field $field", encoded.contains(field)) }
+        assertTrue(encoded.contains("\"archiveYear\":2026"))
+        assertTrue(encoded.contains("\"archiveMonth\":4"))
         assertEquals(current, decoded)
     }
 
