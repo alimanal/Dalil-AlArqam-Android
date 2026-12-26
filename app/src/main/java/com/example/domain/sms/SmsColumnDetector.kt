@@ -110,7 +110,7 @@ object SmsColumnDetector {
         // [مُعدل] Search for a semantic SMS header before considering a generic header.
         // Report titles and labels such as "رسائل فورية (16)", "دردشة (98)" and
         // "Brief Message Export" are treated as preamble, not as column headers.
-        val boundedRows = ordered.take(200)
+        val boundedRows = ordered.filter { it.rowNumber in 1L..200L }
         // A title or near-match row can look semantic without being one of the seven schemas.
         // Keep searching within the bounded header window until a complete approved mapping fits.
         for (candidateHeader in boundedRows) {
@@ -391,6 +391,33 @@ object SmsColumnDetector {
             matches(it, dateHeaders + receivedTimestampHeaders + sentTimestampHeaders)
         }
         return hasBody && hasDate && ((hasSender && hasReceiver) || (hasPeerPhone && hasDirection))
+    }
+
+    /**
+     * A laboratory export may encode direction in a blank column. Its role is inferred
+     * from up to 20 data rows, so only this exact approved header signature can expand
+     * the otherwise five-row preview sample.
+     */
+    internal fun requiresLaboratoryDirectionLookahead(
+        sampleRows: List<SmsRawSpreadsheetRow>
+    ): Boolean {
+        return sampleRows.asSequence()
+            .filter { it.rowNumber in 1L..200L }
+            .any { row ->
+                val headers = row.cells.map(::normalizeHeader)
+                fun containsAny(vararg names: String): Boolean {
+                    val accepted = names.map(::normalizeHeader).toSet()
+                    return headers.any { it in accepted }
+                }
+                val hasLaboratoryColumns =
+                    containsAny("وقت الاستلام", "Received Time") &&
+                    containsAny("رقم المستقبل", "رقم المستلم", "المستلم", "Receiver Number") &&
+                    containsAny("المرسل", "رقم المرسل", "Sender Number") &&
+                    containsAny("الحالة", "Status") &&
+                    containsAny("وقت الإرسال", "وقت الارسال", "Sent Time") &&
+                    containsAny("الرسالة", "نص الرسالة", "محتوى الرسالة", "Message", "Messages", "Message Data")
+                hasLaboratoryColumns && headers.any { it.isBlank() || it == "-" }
+            }
     }
 
     fun isRepeatedHeaderRow(cells: List<String>): Boolean = isSmsHeaderRow(cells)
