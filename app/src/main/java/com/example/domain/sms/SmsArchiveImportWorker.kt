@@ -912,16 +912,19 @@ class SmsArchiveImportWorker(
                 throw SmsArchivePermanentReadException(error.message ?: "بنية ملف SMS غير صالحة.", error)
             }
             openedReader.use { reader ->
-                val sheets = try {
-                    reader.sheets()
+                val sheet = try {
+                    reader.sheets().singleOrNull()
+                        ?: throw IllegalArgumentException("يجب أن يحتوي ملف SMS على ورقة عمل واحدة فقط.")
                 } catch (error: IllegalArgumentException) {
-                    throw SmsArchivePermanentReadException(error.message ?: "تعذر قراءة بنية أوراق ملف SMS.", error)
+                    throw SmsArchivePermanentReadException(error.message ?: "تعذر قراءة ورقة ملف SMS الوحيدة.", error)
                 }
-                val selectedSheets = sheets.filter { it.name in mappings.keys }
-                require(selectedSheets.isNotEmpty()) { "لم يتم اختيار أي ورقة لها تعيين أعمدة." }
-                for (sheet in selectedSheets) {
-                    val sheetImportMapping = mappings.getValue(sheet.name)
-                    val sheetMapping = sheetImportMapping.toDomain()
+                require(mappings.size == 1) { "يجب أن يحتوي تعيين ملف SMS على نموذج واحد فقط." }
+                val sheetImportMapping = mappings.values.single()
+                require(sheetImportMapping.sheetName == sheet.name) {
+                    "اسم ورقة ملف SMS لا يطابق الورقة التي تم فحصها."
+                }
+                val sheetMapping = sheetImportMapping.toDomain()
+                run {
                     try {
                         reader.forEachRow(sheet) { row ->
                             if ((sheetImportMapping.hasHeaderRow && row.rowNumber <= sheetImportMapping.headerRowNumber) || SmsColumnDetector.isRepeatedHeaderRow(row.cells)) {
