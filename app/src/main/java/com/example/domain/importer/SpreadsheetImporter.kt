@@ -206,7 +206,7 @@ object SpreadsheetImporter {
     private fun parseXlsPreview(file: File): List<ParsedSheetTable> {
         val header = file.inputStream().use { input -> readPrefix(input, 64) }
         val isZip = header.size >= 2 && header[0] == 0x50.toByte() && header[1] == 0x4B.toByte()
-        if (isZip) return if (isXlsxWorkbookPackage(file)) parseXlsxPreview(file) else emptyList()
+        if (isZip) throw IllegalArgumentException("امتداد XLS لا يطابق محتوى XLSX؛ أعد تسمية الملف بصيغته الصحيحة قبل الاستيراد.")
 
         val oleSignature = byteArrayOf(
             0xD0.toByte(), 0xCF.toByte(), 0x11.toByte(), 0xE0.toByte(),
