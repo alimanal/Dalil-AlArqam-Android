@@ -215,7 +215,22 @@ data class BackupCompactOriginDto(val sourceId: Long, val nameId: Long)
 data class BackupCompactPhoneOriginDto(val sourceId: Long, val phoneKey: String, val rawPhone: String)
 
 @Serializable
-data class BackupSmsArchiveDto(val id: Long, val name: String, val folderUri: String?, val ownerName: String?, val ownerPhone: String?, val createdAt: Long, val updatedAt: Long, val collectionName: String? = null, val collectionId: String? = null, val ownerPhoneAliases: String = "")
+data class BackupSmsArchiveDto(
+    val id: Long,
+    val name: String,
+    val folderUri: String?,
+    val ownerName: String?,
+    val ownerPhone: String?,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val collectionName: String? = null,
+    val collectionId: String? = null,
+    val ownerPhoneAliases: String = "",
+    val isPeriodContainer: Boolean = false,
+    val archiveYear: Int? = null,
+    val archiveMonth: Int? = null,
+    val archiveNote: String? = null
+)
 @Serializable
 data class BackupSmsArchiveFileDto(val id: Long, val archiveId: Long, val fileName: String, val contentHash: String, val importedAt: Long, val totalRows: Long, val importedRows: Long, val excludedRows: Long, val invalidRows: Long, val reviewRows: Long, val status: String)
 @Serializable
@@ -1558,6 +1573,9 @@ class BackupEngine(
             require(archivesRestored == preview.manifest.smsArchivesCount) { "عدد أرشيفات الرسائل المستعادة غير مكتمل" }
             require(filesRestored == preview.manifest.smsArchiveFilesCount) { "عدد ملفات الرسائل المستعادة غير مكتمل" }
             require(messagesRestored == preview.manifest.smsMessagesCount) { "عدد الرسائل المستعادة غير مكتمل" }
+            // Old backups can contain classified month archives without an explicit year marker.
+            // Add only missing year containers after exact record-count verification; never rewrite IDs.
+            dao.ensureYearContainersForClassifiedArchives()
             requireBackupRestorePermission(BACKUP_TYPE_SMS)
         }
         disposePreview(preview)
@@ -2246,7 +2264,9 @@ class BackupEngine(
     private fun SmsArchiveEntity.toBackupDto() = BackupSmsArchiveDto(
         id = id, name = name, folderUri = folderUri, ownerName = ownerName, ownerPhone = ownerPhone,
         createdAt = createdAt, updatedAt = updatedAt, collectionName = collectionName,
-        collectionId = collectionId, ownerPhoneAliases = ownerPhoneAliases
+        collectionId = collectionId, ownerPhoneAliases = ownerPhoneAliases,
+        isPeriodContainer = isPeriodContainer, archiveYear = archiveYear,
+        archiveMonth = archiveMonth, archiveNote = archiveNote
     )
     private fun SmsArchiveFileEntity.toBackupDto() = BackupSmsArchiveFileDto(
         id, archiveId, fileName, contentHash, importedAt, totalRows, importedRows,
@@ -2261,7 +2281,9 @@ class BackupEngine(
     private fun BackupSmsArchiveDto.toEntity() = SmsArchiveEntity(
         id = id, name = name, folderUri = folderUri, ownerName = ownerName, ownerPhone = ownerPhone,
         createdAt = createdAt, updatedAt = updatedAt, collectionName = collectionName,
-        collectionId = collectionId, ownerPhoneAliases = ownerPhoneAliases
+        collectionId = collectionId, ownerPhoneAliases = ownerPhoneAliases,
+        isPeriodContainer = isPeriodContainer, archiveYear = archiveYear,
+        archiveMonth = archiveMonth, archiveNote = archiveNote
     )
     private fun BackupSmsArchiveFileDto.toEntity() = SmsArchiveFileEntity(
         id, archiveId, fileName, contentHash, importedAt, totalRows, importedRows,
