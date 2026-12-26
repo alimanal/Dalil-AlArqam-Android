@@ -1329,6 +1329,59 @@ fun SmsArchiveScreen(
 }
 
 @Composable
+@Composable
+private fun ArchiveManagementToolbar(
+    state: SmsArchiveUiState,
+    onToggleMode: (Boolean) -> Unit,
+    onSelectAll: () -> Unit,
+    onClear: () -> Unit,
+    onMove: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth().testTag("sms_archive_management_toolbar"),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("إدارة الأرشيف", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (state.isArchiveManagementMode) "المحدد: ${state.selectedArchiveIds.size} أرشيف" else "حدد الأشهر أو أرشيفات الهواتف لنقلها دفعة واحدة.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (state.isArchiveManagementMode) {
+                    TextButton(onClick = { onToggleMode(false) }, modifier = Modifier.testTag("sms_archive_management_done")) {
+                        Text("إنهاء")
+                    }
+                } else {
+                    Button(onClick = { onToggleMode(true) }, modifier = Modifier.testTag("sms_archive_management_start")) {
+                        Text("إدارة الأرشيف")
+                    }
+                }
+            }
+            if (state.isArchiveManagementMode) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = onSelectAll, modifier = Modifier.weight(1f).testTag("sms_archive_select_all")) {
+                        Text("تحديد الكل")
+                    }
+                    TextButton(onClick = onClear, modifier = Modifier.weight(1f).testTag("sms_archive_clear_selection")) {
+                        Text("إلغاء التحديد")
+                    }
+                    Button(
+                        onClick = onMove,
+                        enabled = state.selectedArchiveIds.isNotEmpty(),
+                        modifier = Modifier.weight(1.3f).testTag("sms_archive_move_selected")
+                    ) {
+                        Text("نقل المحدد إلى سنة…")
+                    }
+                }
+            }
+        }
+    }
+}
+
 private fun ArchiveYearMonthSelector(
     yearText: String,
     onYearTextChange: (String) -> Unit,
