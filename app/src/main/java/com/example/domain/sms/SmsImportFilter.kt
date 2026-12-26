@@ -23,7 +23,7 @@ object SmsImportFilter {
     fun isExcludedFileName(fileName: String): Boolean {
         val leafName = fileName.substringAfterLast('/').substringAfterLast('\\')
         val normalizedName = leafName.lowercase(Locale.ROOT)
-        return excludedFileNameMarkers.any(normalizedName::contains)
+        return excludedFileNameMarkers.any { marker -> normalizedName.contains(marker) }
     }
 
     private val MISSED_CALL_NUMBER_REGEX = Regex("""(?<!\d)\d{7,15}(?!\d)""")
