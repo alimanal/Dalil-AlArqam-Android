@@ -452,48 +452,61 @@ class SmsArchiveImportWorker(
                     val visibleExcludedRows = taskCounters.values.sumOf { it.excludedRows }
                     val visibleInvalidRows = taskCounters.values.sumOf { it.invalidRows }
                     val visibleReviewRows = taskCounters.values.sumOf { it.reviewRows }
-                    val completedTaskCount = journal.completedTaskCount(batchId)
-                    val batchComplete = completedTaskCount >= batchCount
-                    val stage = when {
-                        batchComplete -> "اكتملت دفعة SMS • تمت معالجة ${manifest.totalRows} صفاً"
-                        terminalCheckpointed ->
-                            "اكتمل ${taskDisplayLabel(preparedTask.task, batchCount)} • تمت معالجة ${manifest.totalRows} صفاً"
-                        else ->
-                            "قراءة ${taskDisplayLabel(preparedTask.task, batchCount)} • تمت معالجة ${counters.totalRows} صفاً"
-                    }
-                    val progress = monotonicProgress.update(
-                        SmsArchiveProgressSnapshot(
-                            totalRows = manifest.totalRows + visibleRows,
-                            importedRows = manifest.importedRows + visibleImportedRows,
-                            duplicateRows = manifest.duplicateRows + visibleDuplicateRows,
-                            excludedRows = manifest.excludedRows + visibleExcludedRows,
-                            invalidRows = manifest.invalidRows + visibleInvalidRows,
-                            reviewRows = manifest.reviewRows + visibleReviewRows
-                        )
-                    )
                     val nowMs = SystemClock.elapsedRealtime()
-                    if (batchComplete || nowMs - lastUiProgressAtMs >= UI_PROGRESS_INTERVAL_MS) {
-                        // Persist the exact high-water snapshot before exposing it to WorkManager.
-                        // A replacement Worker therefore starts from at least the last visible value.
-                        val publishedProgress = journal.updateProgressHighWater(batchId, progress)
-                        setProgress(
-                            workDataOf(
-                                KEY_BATCH_INDEX to completedTaskCount,
-                                KEY_BATCH_COUNT to batchCount,
-                                KEY_TOTAL_ROWS to publishedProgress.totalRows,
-                                KEY_IMPORTED_ROWS to publishedProgress.importedRows,
-                                KEY_DUPLICATE_ROWS to publishedProgress.duplicateRows,
-                                KEY_EXCLUDED_ROWS to publishedProgress.excludedRows,
-                                KEY_INVALID_ROWS to publishedProgress.invalidRows,
-                                KEY_REVIEW_ROWS to publishedProgress.reviewRows,
-                                KEY_STAGE to stage
+                    // The manifest is updated synchronously when a task is checkpointed.
+                    // Avoid a journal lookup on every chunk just to rediscover completion.
+                    val batchComplete = manifest.isComplete
+                    val shouldPublishUi =
+                        batchComplete || nowMs - lastUiProgressAtMs >= UI_PROGRESS_INTERVAL_MS
+                    val shouldUpdateForeground =
+                        batchComplete || nowMs - lastForegroundAtMs >= FOREGROUND_UPDATE_INTERVAL_MS
+
+                    if (shouldPublishUi || shouldUpdateForeground) {
+                        val stage = when {
+                            batchComplete -> "اكتملت دفعة SMS • تمت معالجة ${manifest.totalRows} صفاً"
+                            terminalCheckpointed ->
+                                "اكتمل ${taskDisplayLabel(preparedTask.task, batchCount)} • تمت معالجة ${manifest.totalRows} صفاً"
+                            else ->
+                                "قراءة ${taskDisplayLabel(preparedTask.task, batchCount)} • تمت معالجة ${counters.totalRows} صفاً"
+                        }
+
+                        if (shouldPublishUi) {
+                            // Aggregate active files only at the actual UI publication cadence,
+                            // not once per producer chunk. This keeps large folder batches O(1)
+                            // between visible progress updates.
+                            val progress = monotonicProgress.update(
+                                SmsArchiveProgressSnapshot(
+                                    totalRows = manifest.totalRows + taskCounters.values.sumOf { it.totalRows },
+                                    importedRows = manifest.importedRows + taskCounters.values.sumOf { it.insertedRows },
+                                    duplicateRows = manifest.duplicateRows + taskCounters.values.sumOf { it.duplicateRows },
+                                    excludedRows = manifest.excludedRows + taskCounters.values.sumOf { it.excludedRows },
+                                    invalidRows = manifest.invalidRows + taskCounters.values.sumOf { it.invalidRows },
+                                    reviewRows = manifest.reviewRows + taskCounters.values.sumOf { it.reviewRows }
+                                )
                             )
-                        )
-                        lastUiProgressAtMs = nowMs
-                    }
-                    if (batchComplete || nowMs - lastForegroundAtMs >= FOREGROUND_UPDATE_INTERVAL_MS) {
-                        setForeground(createForegroundInfo(stage))
-                        lastForegroundAtMs = nowMs
+                            // Persist the exact high-water snapshot before exposing it to WorkManager.
+                            // A replacement Worker therefore starts from at least the last visible value.
+                            val publishedProgress = journal.updateProgressHighWater(batchId, progress)
+                            setProgress(
+                                workDataOf(
+                                    KEY_BATCH_INDEX to journal.completedTaskCount(batchId),
+                                    KEY_BATCH_COUNT to batchCount,
+                                    KEY_TOTAL_ROWS to publishedProgress.totalRows,
+                                    KEY_IMPORTED_ROWS to publishedProgress.importedRows,
+                                    KEY_DUPLICATE_ROWS to publishedProgress.duplicateRows,
+                                    KEY_EXCLUDED_ROWS to publishedProgress.excludedRows,
+                                    KEY_INVALID_ROWS to publishedProgress.invalidRows,
+                                    KEY_REVIEW_ROWS to publishedProgress.reviewRows,
+                                    KEY_STAGE to stage
+                                )
+                            )
+                            lastUiProgressAtMs = nowMs
+                        }
+
+                        if (shouldUpdateForeground) {
+                            setForeground(createForegroundInfo(stage))
+                            lastForegroundAtMs = nowMs
+                        }
                     }
                 }
             )
