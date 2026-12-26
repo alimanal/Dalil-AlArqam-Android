@@ -1948,9 +1948,19 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         return try {
             SmsArchivePrecheck.stageIfAccepted(
                 peek = {
-                    val input = app.contentResolver.openInputStream(uri)
-                        ?: throw IllegalArgumentException("تعذر فتح ملف Excel المحدد: " + name)
-                    input.use { source -> SmsTemplatePeek.inspect(name, source) }
+                    // Inspect seekable SAF files in place: rejected workbooks avoid a full
+                    // staging copy and SHA-256 pass. Pipes/non-seekable providers fall back
+                    // to staging so a provider limitation cannot reject a valid workbook.
+                    runCatching {
+                        app.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
+                            val descriptorFile = File("/proc/self/fd/${descriptor.fd}")
+                            if (!descriptorFile.isFile || descriptorFile.length() <= 0L) {
+                                com.example.domain.sms.SmsTemplatePeekResult.INDETERMINATE
+                            } else {
+                                SmsTemplatePeek.inspect(name, descriptorFile)
+                            }
+                        } ?: com.example.domain.sms.SmsTemplatePeekResult.INDETERMINATE
+                    }.getOrDefault(com.example.domain.sms.SmsTemplatePeekResult.INDETERMINATE)
                 },
                 stage = {
                     if (acceptedPreviewSlots != null) {
@@ -2009,18 +2019,21 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     }
                     val archive = archiveId?.let { repository.getArchive(it) }
                     val drafts = SmsStreamingReaderFactory.open(staged, app.cacheDir, previewMode = true).use { reader ->
-                        val result = ArrayList<SmsSheetMappingDraft>()
-                        for (sheet in reader.sheets()) {
-                            val sample = reader.readSampleRows(sheet, 20)
-                            val classification = SheetContentClassifier.classifySmsSheet(
-                                sample.map { it.cells },
-                                fileName = name,
-                                sheetName = sheet.name
-                            )
-                            if (classification.type != SheetContentType.SMS) continue
-                            val detected = SmsColumnDetector.detect(sample)
-                            val auto = detected.mapping ?: continue
-                            result += SmsSheetMappingDraft(
+                        // The supported SMS export contract is one workbook sheet and one
+                        // detected mapping. Reject multi-sheet workbooks before presenting a
+                        // preview that the background worker would later reject.
+                        val sheet = reader.sheets().singleOrNull() ?: return@use emptyList()
+                        val sample = reader.readSampleRows(sheet, 5)
+                        val classification = SheetContentClassifier.classifySmsSheet(
+                            sample.map { it.cells },
+                            fileName = name,
+                            sheetName = sheet.name
+                        )
+                        if (classification.type != SheetContentType.SMS) return@use emptyList()
+                        val detected = SmsColumnDetector.detect(sample)
+                        val auto = detected.mapping ?: return@use emptyList()
+                        listOf(
+                            SmsSheetMappingDraft(
                                 sheetName = sheet.name,
                                 headers = detected.headers,
                                 include = true,
@@ -2044,8 +2057,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                                 requiresOwnerPhoneForDirection = detected.requiresOwnerPhoneForDirection,
                                 requiresOwnerPhoneForTimestampSelection = detected.requiresOwnerPhoneForTimestampSelection
                             )
-                        }
-                        result
+                        )
                     }
                     if (drafts.isEmpty()) {
                         null
