@@ -40,10 +40,12 @@ class SpreadsheetSourceDetectionTests {
             }
             assertNull(SpreadsheetImporter.detectSourceType("contacts.csv", "text/csv", csv))
             assertNull(SpreadsheetImporter.detectSourceType("export.tsv", "text/tab-separated-values", tsv))
+            assertNull(SpreadsheetImporter.detectSourceType("mislabelled.xls", "application/vnd.ms-excel", csv))
+            assertNull(SpreadsheetImporter.detectSourceType("mislabelled.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", csv))
             assertNull(SpreadsheetImporter.detectSourceType("contacts.vcf", "text/vcard", vcf))
             assertNull(SpreadsheetImporter.detectSourceType("workbook", "application/octet-stream", workbook))
             assertNull(SpreadsheetImporter.detectSourceType("renamed.zip", "application/zip", workbook))
-            listOf(ImportSourceType.CSV, ImportSourceType.VCF).forEach { unsupported ->
+            listOf(ImportSourceType.CSV, ImportSourceType.VCF, ImportSourceType.XLS).forEach { unsupported ->
                 try {
                     SpreadsheetImporter.parseFile(csv, unsupported)
                     throw AssertionError("$unsupported must not be parsed by the contacts importer")
