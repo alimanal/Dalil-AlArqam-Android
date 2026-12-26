@@ -19,6 +19,9 @@ import java.util.zip.ZipFile
 object SpreadsheetImporter {
 
     fun parseFile(file: File, sourceType: ImportSourceType): List<ParsedSheetTable> {
+        require(sourceType == ImportSourceType.XLSX || sourceType == ImportSourceType.XLS) {
+            "يُسمح باستيراد ملفات Excel فقط: XLSX أو XLSM أو XLS."
+        }
         return when (sourceType) {
             ImportSourceType.XLSX -> parseXlsx(file)
             ImportSourceType.XLS -> parseXlsWithFallback(file)
@@ -32,14 +35,18 @@ object SpreadsheetImporter {
      * Bounded preview path for folder discovery. XLSX/CSV/VCF rows are sampled while
      * streaming; the worker later reparses the staged source in full for actual import.
      */
-    fun parsePreviewFile(file: File, sourceType: ImportSourceType): List<ParsedSheetTable> =
-        when (sourceType) {
+    fun parsePreviewFile(file: File, sourceType: ImportSourceType): List<ParsedSheetTable> {
+        require(sourceType == ImportSourceType.XLSX || sourceType == ImportSourceType.XLS) {
+            "يُسمح بمعاينة ملفات Excel فقط: XLSX أو XLSM أو XLS."
+        }
+        return when (sourceType) {
             ImportSourceType.XLSX -> parseXlsxPreview(file)
             ImportSourceType.XLS -> parseXlsPreview(file)
             ImportSourceType.CSV -> parseCsvPreview(file)
             ImportSourceType.VCF -> parseVcfInternal(file, previewOnly = true)
             ImportSourceType.SQLITE_DB, ImportSourceType.BATCH -> emptyList()
         }
+    }
 
     private fun parseXlsxPreview(file: File): List<ParsedSheetTable> {
         val sheets = mutableListOf<ParsedSheetTable>()
@@ -516,23 +523,11 @@ object SpreadsheetImporter {
     }
 
     fun detectSourceType(fileName: String, headerBytes: ByteArray): ImportSourceType? {
-        val lower = fileName.lowercase(Locale.US)
+        val lower = fileName.lowercase(Locale.ROOT)
+        if (SheetContentClassifier.isContactSpreadsheetFileName(fileName)) return null
         return when {
-            lower.endsWith(".xlsx") -> ImportSourceType.XLSX
+            lower.endsWith(".xlsx") || lower.endsWith(".xlsm") -> ImportSourceType.XLSX
             lower.endsWith(".xls") -> ImportSourceType.XLS
-            lower.endsWith(".csv") || lower.endsWith(".tsv") -> ImportSourceType.CSV
-            lower.endsWith(".vcf") -> ImportSourceType.VCF
-            lower.endsWith(".db") || lower.endsWith(".sqlite") || lower.endsWith(".sqlite3") ->
-                ImportSourceType.SQLITE_DB
-            headerBytes.size >= 15 &&
-                String(headerBytes.copyOfRange(0, 15), Charsets.US_ASCII) == "SQLite format 3" ->
-                ImportSourceType.SQLITE_DB
-            headerBytes.size >= 4 &&
-                headerBytes[0] == 0x50.toByte() && headerBytes[1] == 0x4B.toByte() ->
-                ImportSourceType.XLSX
-            headerBytes.size >= 4 &&
-                headerBytes[0] == 0xD0.toByte() && headerBytes[1] == 0xCF.toByte() ->
-                ImportSourceType.XLS
             else -> null
         }
     }
@@ -542,8 +537,11 @@ object SpreadsheetImporter {
      * sources: a PK signature is accepted only after the Excel workbook entry is verified.
      */
     fun detectSourceType(fileName: String, mimeType: String?, file: File): ImportSourceType? {
+        // Filename-only rejection precedes opening the staged file or inspecting its signature.
+        if (!SheetContentClassifier.isSupportedExcelImportFileName(fileName) ||
+            SheetContentClassifier.isContactSpreadsheetFileName(fileName)
+        ) return null
         val lower = fileName.lowercase(Locale.ROOT)
-        if (lower.endsWith(".zip")) return null
         if (!file.isFile || file.length() <= 0L) return null
 
         val prefix = file.inputStream().use { input -> readPrefix(input, SNIFF_BYTES) }
@@ -554,42 +552,11 @@ object SpreadsheetImporter {
         val isOle = prefix.size >= oleSignature.size &&
             prefix.copyOfRange(0, oleSignature.size).contentEquals(oleSignature)
         val isZip = prefix.size >= 4 && prefix[0] == 0x50.toByte() && prefix[1] == 0x4B.toByte()
-        val mime = mimeType.orEmpty().lowercase(Locale.ROOT)
-        val text = runCatching {
-            val (charset, offset) = detectCharset(prefix)
-            String(prefix, offset, prefix.size - offset, charset)
-                .trimStart('\uFEFF', '\u0000', ' ', '\t', '\r', '\n')
-        }.getOrDefault("")
-
         val xlsxPackage = isZip && isXlsxWorkbookPackage(file)
-        val vCard = text.startsWith("BEGIN:VCARD", ignoreCase = true)
-        val delimited = looksLikeDelimitedText(text)
-
         return when {
             lower.endsWith(".xlsx") || lower.endsWith(".xlsm") ->
                 ImportSourceType.XLSX.takeIf { xlsxPackage }
-            lower.endsWith(".xls") -> when {
-                isOle -> ImportSourceType.XLS
-                text.startsWith("<?xml", ignoreCase = true) || text.startsWith("<Workbook", ignoreCase = true) ->
-                    ImportSourceType.XLS
-                else -> null
-            }
-            lower.endsWith(".csv") || lower.endsWith(".tsv") ->
-                ImportSourceType.CSV.takeIf { delimited }
-            lower.endsWith(".vcf") -> ImportSourceType.VCF.takeIf { vCard }
-            isZip -> ImportSourceType.XLSX.takeIf { xlsxPackage }
-            isOle -> ImportSourceType.XLS
-            vCard -> ImportSourceType.VCF
-            mime.contains("vcard") -> ImportSourceType.VCF.takeIf { vCard }
-            mime.contains("spreadsheetml") || mime.contains("ms-excel") ->
-                when {
-                    xlsxPackage -> ImportSourceType.XLSX
-                    isOle -> ImportSourceType.XLS
-                    else -> null
-                }
-            mime.contains("csv") || mime.contains("tab-separated") ->
-                ImportSourceType.CSV.takeIf { delimited }
-            delimited -> ImportSourceType.CSV
+            lower.endsWith(".xls") -> ImportSourceType.XLS.takeIf { isOle }
             else -> null
         }
     }
