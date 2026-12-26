@@ -53,9 +53,6 @@ object SmsStreamingReaderFactory {
             "يُسمح باستيراد ملفات SMS بصيغ Excel فقط: XLSX أو XLS أو XLSM."
         }
         require(file.isFile && file.length() > 0L) { "ملف التفريغ فارغ أو غير موجود." }
-        require(extension in extensions) {
-            "يُسمح باستيراد ملفات SMS بصيغ Excel فقط: XLSX أو XLS أو XLSM."
-        }
         val prefix = readPrefix(file)
         val isZip = prefix.size >= 4 && prefix.copyOfRange(0, 4).contentEquals(zipSignature)
         val isOle = prefix.size >= 8 && prefix.copyOfRange(0, 8).contentEquals(oleSignature)
