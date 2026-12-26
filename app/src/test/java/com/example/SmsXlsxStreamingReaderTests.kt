@@ -42,11 +42,13 @@ class SmsXlsxStreamingReaderTests {
             val reader = SmsStreamingReaderFactory.open(file, directory)
             try {
                 var expandedEntityValueObserved = false
-                runCatching {
+                try {
                     reader.forEachRow(reader.sheets().single()) { row ->
                         expandedEntityValueObserved = row.cells.singleOrNull() == "Sends"
                         false
                     }
+                } catch (_: Exception) {
+                    // Rejecting a DTD-bearing worksheet outright is also a safe outcome.
                 }
                 assertFalse(
                     "Untrusted worksheet DTD entities must not be expanded into semantic header values.",
