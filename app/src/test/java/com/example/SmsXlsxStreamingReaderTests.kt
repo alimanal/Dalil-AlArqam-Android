@@ -154,30 +154,21 @@ class SmsXlsxStreamingReaderTests {
     }
 
     @Test
-    fun delimitedPrecheckFindsApprovedHeaderAtRowTwoHundredAfterIncompleteCandidate() = runBlocking {
-        val directory = java.nio.file.Files.createTempDirectory("sms-delimited-row-200").toFile()
+    fun csvAndTsvAreRejectedBeforeSmsPrecheckReadsTheirContent() {
+        val directory = java.nio.file.Files.createTempDirectory("sms-delimited-rejected").toFile()
         val file = File(directory, "messages.csv")
         try {
-            val lines = buildList {
-                add("من,إلى,المضمون,الختم الزمني: التاريخ")
-                for (row in 2..199) add("Report metadata $row")
-                add("Sends,Receives,DateSend,DateReceive,Messages")
-                add("771234567,712345678,2022-04-03 10:00,2022-04-03 10:01,مرحبا")
-            }
-            file.writeText(lines.joinToString("\n"), Charsets.UTF_8)
-
-            assertEquals(
-                "Seekable CSV precheck must ignore an incomplete semantic header and find row 200.",
-                SmsTemplatePeekResult.MATCH,
-                SmsTemplatePeek.inspect(file.name, file)
-            )
-            file.inputStream().use { input ->
-                assertEquals(
-                    "Non-seekable SAF precheck must apply the same strict row-200 decision.",
-                    SmsTemplatePeekResult.MATCH,
-                    SmsTemplatePeek.inspect(file.name, input)
-                )
-            }
+            file.writeText("Sends,Receives,DateSend,DateReceive,Messages\\n771234567,712345678,2022-04-03,2022-04-03,مرحبا", Charsets.UTF_8)
+            assertFalse(SmsStreamingReaderFactory.isSupportedExtension(file.name))
+            assertEquals(SmsTemplatePeekResult.NO_MATCH, SmsTemplatePeek.inspect(file.name, file))
+            val bytes = "Sends,Receives,DateSend,DateReceive,Messages".toByteArray(Charsets.UTF_8)
+            val input = java.io.ByteArrayInputStream(bytes)
+            assertEquals(SmsTemplatePeekResult.NO_MATCH, SmsTemplatePeek.inspect(file.name, input))
+            assertEquals("Rejected formats must not be read by the precheck.", bytes.size, input.available())
+            try {
+                SmsStreamingReaderFactory.open(file, directory)
+                throw AssertionError("CSV must not open in the SMS streaming reader")
+            } catch (_: IllegalArgumentException) { }
         } finally {
             directory.deleteRecursively()
         }
