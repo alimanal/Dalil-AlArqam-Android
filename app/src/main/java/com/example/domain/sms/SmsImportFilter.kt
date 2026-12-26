@@ -27,7 +27,7 @@ object SmsImportFilter {
      * This check must run before opening or staging file content.
      */
     fun isExcludedFileName(fileName: String): Boolean {
-        val leafName = fileName.substringAfterLast('/').substringAfterLast('\\\\')
+        val leafName = fileName.substringAfterLast('/').substringAfterLast('\\')
         val searchableName = leafName
             .replace(filenameLowerToUpperBoundary, " ")
             .replace(filenameAcronymBoundary, " ")
