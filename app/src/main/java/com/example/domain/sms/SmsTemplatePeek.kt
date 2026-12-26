@@ -152,25 +152,29 @@ internal object SmsTemplatePeek {
             val delimiter = if (fileName.endsWith(".tsv", ignoreCase = true)) '\t' else ','
             val rows = ArrayList<SmsRawSpreadsheetRow>(HEADER_SCAN_ROWS + VALID_DATA_ROWS_AFTER_HEADER)
             var physicalLine = 0L
-            var headerFound = false
-            var dataRowsAfterHeader = 0
+            var detectedHeaderRow: Long? = null
+            var potentialHeaderSeen = false
             BufferedReader(StringReader(text)).use { reader ->
                 while (true) {
                     val line = reader.readLine() ?: break
                     physicalLine++
-                    if (!headerFound && physicalLine > HEADER_SCAN_ROWS) break
+                    if (detectedHeaderRow == null && physicalLine > HEADER_SCAN_ROWS) break
                     val cells = splitDelimitedLine(
                         if (physicalLine == 1L) line.removePrefix("\uFEFF") else line,
                         delimiter
                     )
                     if (cells.any(String::isNotBlank)) {
                         rows += SmsRawSpreadsheetRow(fileName.substringBeforeLast('.'), physicalLine, cells)
-                        if (!headerFound && SmsColumnDetector.isSmsHeaderRow(cells)) {
-                            headerFound = true
-                        } else if (headerFound) {
-                            dataRowsAfterHeader++
-                            if (dataRowsAfterHeader >= VALID_DATA_ROWS_AFTER_HEADER) break
+                        if (SmsColumnDetector.isSmsHeaderRow(cells)) potentialHeaderSeen = true
+                        // A semantic-looking row is only a candidate. Do not stop at a
+                        // near-match until the strict seven-template detector has a mapping.
+                        if (detectedHeaderRow == null && potentialHeaderSeen) {
+                            detectedHeaderRow = SmsColumnDetector.detect(rows).headerRowNumber
                         }
+                        val headerRow = detectedHeaderRow
+                        if (headerRow != null &&
+                            rows.count { it.rowNumber > headerRow } >= VALID_DATA_ROWS_AFTER_HEADER
+                        ) break
                     }
                 }
             }
@@ -371,10 +375,10 @@ internal object SmsTemplatePeek {
                     val rows = ArrayList<SmsRawSpreadsheetRow>(HEADER_SCAN_ROWS + VALID_DATA_ROWS_AFTER_HEADER)
                     val rowLimit = minOf(sheet.rows, HEADER_SCAN_ROWS + VALID_DATA_ROWS_AFTER_HEADER)
                     val columnLimit = minOf(sheet.columns, MAX_COLUMNS)
-                    var headerFound = false
-                    var dataRowsAfterHeader = 0
+                    var detectedHeaderRow: Long? = null
+                    var potentialHeaderSeen = false
                     for (rowIndex in 0 until rowLimit) {
-                        if (!headerFound && rowIndex >= HEADER_SCAN_ROWS) break
+                        if (detectedHeaderRow == null && rowIndex >= HEADER_SCAN_ROWS) break
                         val cells = (0 until columnLimit).map { column ->
                             sheet.getCell(column, rowIndex).contents.orEmpty()
                         }
@@ -384,12 +388,14 @@ internal object SmsTemplatePeek {
                                 rowIndex + 1L,
                                 cells
                             )
-                            if (!headerFound && SmsColumnDetector.isSmsHeaderRow(cells)) {
-                                headerFound = true
-                            } else if (headerFound) {
-                                dataRowsAfterHeader++
-                                if (dataRowsAfterHeader >= VALID_DATA_ROWS_AFTER_HEADER) break
+                            if (SmsColumnDetector.isSmsHeaderRow(cells)) potentialHeaderSeen = true
+                            if (detectedHeaderRow == null && potentialHeaderSeen) {
+                                detectedHeaderRow = SmsColumnDetector.detect(rows).headerRowNumber
                             }
+                            val headerRow = detectedHeaderRow
+                            if (headerRow != null &&
+                                rows.count { it.rowNumber > headerRow } >= VALID_DATA_ROWS_AFTER_HEADER
+                            ) break
                         }
                     }
                     if (isStrictSmsTemplate(fileName, rows)) return SmsTemplatePeekResult.MATCH
@@ -409,21 +415,23 @@ internal object SmsTemplatePeek {
                 val rows = ArrayList<SmsRawSpreadsheetRow>(HEADER_SCAN_ROWS + VALID_DATA_ROWS_AFTER_HEADER)
                 val delimiter = if (fileName.endsWith(".tsv", ignoreCase = true)) '\t' else ','
                 var physicalLine = 0L
-                var headerFound = false
-                var dataRowsAfterHeader = 0
+                var detectedHeaderRow: Long? = null
+                var potentialHeaderSeen = false
                 while (true) {
                     val line = reader.readLine() ?: break
                     physicalLine++
-                    if (!headerFound && physicalLine > HEADER_SCAN_ROWS) break
+                    if (detectedHeaderRow == null && physicalLine > HEADER_SCAN_ROWS) break
                     val cells = splitDelimitedLine(if (physicalLine == 1L) line.removePrefix("\uFEFF") else line, delimiter)
                     if (cells.any(String::isNotBlank)) {
                         rows += SmsRawSpreadsheetRow(file.nameWithoutExtension, physicalLine, cells)
-                        if (!headerFound && SmsColumnDetector.isSmsHeaderRow(cells)) {
-                            headerFound = true
-                        } else if (headerFound) {
-                            dataRowsAfterHeader++
-                            if (dataRowsAfterHeader >= VALID_DATA_ROWS_AFTER_HEADER) break
+                        if (SmsColumnDetector.isSmsHeaderRow(cells)) potentialHeaderSeen = true
+                        if (detectedHeaderRow == null && potentialHeaderSeen) {
+                            detectedHeaderRow = SmsColumnDetector.detect(rows).headerRowNumber
                         }
+                        val headerRow = detectedHeaderRow
+                        if (headerRow != null &&
+                            rows.count { it.rowNumber > headerRow } >= VALID_DATA_ROWS_AFTER_HEADER
+                        ) break
                     }
                 }
                 if (isStrictSmsTemplate(fileName, rows)) SmsTemplatePeekResult.MATCH else SmsTemplatePeekResult.NO_MATCH
