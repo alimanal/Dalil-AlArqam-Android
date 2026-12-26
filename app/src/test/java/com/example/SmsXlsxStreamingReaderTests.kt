@@ -194,7 +194,7 @@ class SmsXlsxStreamingReaderTests {
                 val rows = buildString {
                     append("""<row r="1"><c r="A1" t="inlineStr"><is><t>Received Time</t></is></c><c r="B1" t="inlineStr"><is><t>Receiver Number</t></is></c><c r="C1" t="inlineStr"><is><t>Sender Number</t></is></c><c r="D1" t="inlineStr"><is><t>Status</t></is></c><c r="E1" t="inlineStr"><is><t>Sent Time</t></is></c><c r="F1" t="inlineStr"><is><t>Message</t></is></c><c r="G1" t="inlineStr"><is><t></t></is></c></row>""")
                     for (row in 2..21) {
-                        val role = if (row in 2..11) "pending" else "received"
+                        val role = if (row in 2..11) "pending" else "receiver"
                         append("""<row r="$row"><c r="A$row" t="inlineStr"><is><t>10:00:00</t></is></c><c r="B$row" t="inlineStr"><is><t>771234567</t></is></c><c r="C$row" t="inlineStr"><is><t>712345678</t></is></c><c r="D$row" t="inlineStr"><is><t>pending</t></is></c><c r="E$row" t="inlineStr"><is><t>2022-04-03 10:00</t></is></c><c r="F$row" t="inlineStr"><is><t>Hello $row</t></is></c><c r="G$row" t="inlineStr"><is><t>$role</t></is></c></row>""")
                     }
                 }
