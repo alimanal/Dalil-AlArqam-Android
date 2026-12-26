@@ -23,13 +23,13 @@ object SheetContentClassifier {
 
     /** Only explicitly named Excel workbooks are eligible for inspection or import. */
     fun isSupportedExcelImportFileName(fileName: String): Boolean {
-        val leaf = fileName.substringAfterLast('/').substringAfterLast('\\\\')
+        val leaf = fileName.substringAfterLast('/').substringAfterLast(92.toChar())
         return leaf.substringAfterLast('.', "").lowercase(Locale.ROOT) in supportedExcelImportExtensions
     }
 
     /** Contact-export workbooks are rejected from the filename alone, before any file I/O. */
     fun isContactSpreadsheetFileName(fileName: String): Boolean {
-        val leaf = fileName.substringAfterLast('/').substringAfterLast('\\\\')
+        val leaf = fileName.substringAfterLast('/').substringAfterLast(92.toChar())
         val normalized = leaf.lowercase(Locale.ROOT).filter(Char::isLetterOrDigit)
         return normalized.contains("contact") || normalized.contains("جهاتالاتصال")
     }
