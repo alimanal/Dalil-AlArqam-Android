@@ -41,8 +41,13 @@ internal object SmsArchiveParallelBatchPipeline {
             }
         }
 
-        producerJobs.joinAll()
-        chunkQueue.close()
+        try {
+            producerJobs.joinAll()
+        } finally {
+            // Close even when a producer or the consumer fails. coroutineScope still
+            // propagates the original failure and cancels sibling jobs.
+            chunkQueue.close()
+        }
         consumerJob.join()
     }
 }
