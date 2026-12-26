@@ -552,11 +552,23 @@ object SpreadsheetImporter {
         val isOle = prefix.size >= oleSignature.size &&
             prefix.copyOfRange(0, oleSignature.size).contentEquals(oleSignature)
         val isZip = prefix.size >= 4 && prefix[0] == 0x50.toByte() && prefix[1] == 0x4B.toByte()
+        val text = if (!isOle && !isZip && lower.endsWith(".xls")) {
+            runCatching {
+                val (charset, offset) = detectCharset(prefix)
+                String(prefix, offset, prefix.size - offset, charset)
+                    .trimStart('\\uFEFF', '\\u0000', ' ', '\\t', '\\r', '\\n')
+            }.getOrDefault("")
+        } else ""
         val xlsxPackage = isZip && isXlsxWorkbookPackage(file)
         return when {
             lower.endsWith(".xlsx") || lower.endsWith(".xlsm") ->
                 ImportSourceType.XLSX.takeIf { xlsxPackage }
-            lower.endsWith(".xls") -> ImportSourceType.XLS.takeIf { isOle }
+            lower.endsWith(".xls") -> when {
+                isOle -> ImportSourceType.XLS
+                text.startsWith("<?xml", ignoreCase = true) || text.startsWith("<Workbook", ignoreCase = true) ->
+                    ImportSourceType.XLS
+                else -> null
+            }
             else -> null
         }
     }
