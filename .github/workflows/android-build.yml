@@ -1075,7 +1075,7 @@ jobs:
             # external-process allowlist; never classify our app or instrumentation APK
             # as infrastructure. A retry is still forbidden after a test-start marker.
             google_platform_process_crashes="$(
-              grep -E 'Fatal signal 11 .*\(([^)]*apps[.]wellbeing|[^)]*apps[.]messaging|[^)]*gms[.]persistent)\)' \
+              grep -E 'Fatal signal 11 .*pid [0-9]+ \(([^)]*apps[.]wellbeing|[^)]*apps[.]messaging|[^)]*gms[.]persistent)\)' \
                 "$RUNNER_TEMP/android15-startup-logcat.txt" |
               sed -E 's/.*\(([^)]*)\).*/\1/' |
               sort -u || true
