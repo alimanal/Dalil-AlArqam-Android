@@ -273,9 +273,9 @@ class SmsArchiveParallelPipelineSqlCipherTests {
         try {
             val dao = database.smsArchiveDao()
             val now = System.currentTimeMillis()
-            dao.insertArchive(SmsArchiveEntity(name = "أرشيف عام 2020", createdAt = now,
+            val year2020Container = dao.insertArchive(SmsArchiveEntity(name = "أرشيف عام 2020", createdAt = now,
                 updatedAt = now, isPeriodContainer = true, archiveYear = 2020))
-            dao.insertArchive(SmsArchiveEntity(name = "أرشيف عام 2026", createdAt = now,
+            val year2026Container = dao.insertArchive(SmsArchiveEntity(name = "أرشيف عام 2026", createdAt = now,
                 updatedAt = now, isPeriodContainer = true, archiveYear = 2026))
             val april = dao.insertArchive(SmsArchiveEntity(
                 name = "أحمد", folderUri = "content://sms/folder/ahmed",
@@ -330,16 +330,29 @@ class SmsArchiveParallelPipelineSqlCipherTests {
             assertEquals(2L, dao.countArchiveFiles())
             assertEquals(2L, dao.countAllMessages())
             val restoredApril = dao.getArchive(april)!!
+            assertEquals(april, restoredApril.id)
             assertEquals(2020, restoredApril.archiveYear)
             assertEquals(4, restoredApril.archiveMonth)
             assertEquals("تفريغ أبريل", restoredApril.archiveNote)
+            assertEquals("تفريغات 2020", restoredApril.collectionName)
             assertEquals("collection-2020", restoredApril.collectionId)
             assertEquals("|+967711111111|", restoredApril.ownerPhoneAliases)
+            assertEquals("أحمد", restoredApril.ownerName)
+            assertEquals("+967777000001", restoredApril.ownerPhone)
             assertEquals("content://sms/folder/ahmed", restoredApril.folderUri)
+            assertEquals(december, dao.getArchive(december)!!.id)
             assertEquals(2026, dao.getArchive(december)!!.archiveYear)
             assertEquals(12, dao.getArchive(december)!!.archiveMonth)
-            assertEquals(setOf("رسالة أبريل", "رسالة ديسمبر"),
-                dao.exportMessagesAfter(0L, 10).map { it.body }.toSet())
+            assertEquals(true, dao.getArchive(year2020Container)!!.isPeriodContainer)
+            assertEquals(2020, dao.getArchive(year2020Container)!!.archiveYear)
+            assertEquals(true, dao.getArchive(year2026Container)!!.isPeriodContainer)
+            val restoredFiles = dao.exportFilesAfter(0L, 10)
+            assertEquals(setOf(aprilFile, decemberFile), restoredFiles.map { it.id }.toSet())
+            assertEquals(mapOf(aprilFile to april, decemberFile to december),
+                restoredFiles.associate { it.id to it.archiveId })
+            val restoredMessages = dao.exportMessagesAfter(0L, 10)
+            assertEquals(setOf(aprilFile, decemberFile), restoredMessages.map { it.sourceFileId }.toSet())
+            assertEquals(setOf("رسالة أبريل", "رسالة ديسمبر"), restoredMessages.map { it.body }.toSet())
             assertNotNull(dao.findPeriodContainer(dao.getArchive(april)!!.archiveYear!!, null))
             assertNotNull(dao.findPeriodContainer(dao.getArchive(december)!!.archiveYear!!, null))
             val restoredHierarchy = SmsArchiveHierarchyBuilder.build(dao.observeArchives().first())
