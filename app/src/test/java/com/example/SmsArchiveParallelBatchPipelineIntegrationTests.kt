@@ -78,6 +78,17 @@ class SmsArchiveParallelBatchPipelineIntegrationTests {
                 ).inserted
             )
 
+            // Even when the replay query is skipped, the unique source-row index remains
+            // authoritative if the same physical row is presented with changed parsed content.
+            val changedPhysicalSourceRow = dao.insertMessagesDeduplicatedFast(
+                database,
+                listOf(message(firstSource, 7L, "محتوى معدل للصف نفسه")),
+                detectSourceRowReplay = false
+            )
+            assertEquals(0, changedPhysicalSourceRow.inserted)
+            assertEquals(0, changedPhysicalSourceRow.duplicateInArchive)
+            assertEquals(1, changedPhysicalSourceRow.ignoredSourceRowConflicts)
+
             // A journal-restored source must still use replay detection after interruption.
             val replay = dao.insertMessagesDeduplicatedFast(
                 database,
