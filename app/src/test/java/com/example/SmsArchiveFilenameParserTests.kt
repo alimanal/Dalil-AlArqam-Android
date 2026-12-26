@@ -148,6 +148,19 @@ class SmsArchiveFilenameParserTests {
     }
 
     @Test
+    fun excludesContactNamedWorkbooksBeforeSmsStaging() {
+        listOf(
+            "ContactList.xlsx",
+            "monthly_CONTACTS.xlsm",
+            "backup-contact-2026.xls",
+            "جهات الاتصال.xlsx",
+            "جهات_الاتصال_2026.xlsm"
+        ).forEach { name ->
+            assertTrue("$name must be excluded before SMS staging", SmsArchiveFilenameParser.isExcludedNonSmsFileName(name))
+        }
+    }
+
+    @Test
     fun excludesCallHistoryWorkbookNamesBeforeSmsStaging() {
         listOf(
             "Call Histo.xlsx",
