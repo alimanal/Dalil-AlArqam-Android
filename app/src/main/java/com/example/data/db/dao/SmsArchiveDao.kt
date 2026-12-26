@@ -178,7 +178,8 @@ interface SmsArchiveDao {
         require(targetYear in 1900..2200) { "السنة خارج النطاق المقبول." }
         val ids = archiveIds.distinct()
         require(ids.isNotEmpty()) { "حدد أرشيفاً واحداً على الأقل." }
-        val selected = getArchivesByIds(ids).filterNot { it.isPeriodContainer }
+        // Stay below SQLite's bind-parameter ceiling even when the user selects a very large archive set.
+        val selected = ids.chunked(500).flatMap { getArchivesByIds(it) }.filterNot { it.isPeriodContainer }
         require(selected.isNotEmpty()) { "لم يتم العثور على أرشيفات قابلة للنقل." }
         val now = System.currentTimeMillis()
         if (findPeriodContainer(targetYear, null) == null) {
@@ -208,7 +209,16 @@ interface SmsArchiveDao {
             val hasArchives = countOtherArchivesInYear(oldYear, oldContainer.id) > 0
             val hasFiles = countFilesForArchive(oldContainer.id) > 0
             val hasMessages = countMessagesForArchive(oldContainer.id) > 0
-            if (!hasArchives && !hasFiles && !hasMessages) deleteArchive(oldContainer.id)
+            val hasPreservedMetadata = !oldContainer.folderUri.isNullOrBlank() ||
+                !oldContainer.collectionName.isNullOrBlank() ||
+                !oldContainer.collectionId.isNullOrBlank() ||
+                !oldContainer.archiveNote.isNullOrBlank() ||
+                !oldContainer.ownerName.isNullOrBlank() ||
+                !oldContainer.ownerPhone.isNullOrBlank() ||
+                oldContainer.ownerPhoneAliases.isNotBlank()
+            if (!hasArchives && !hasFiles && !hasMessages && !hasPreservedMetadata) {
+                deleteArchive(oldContainer.id)
+            }
         }
         return selected.size
     }
