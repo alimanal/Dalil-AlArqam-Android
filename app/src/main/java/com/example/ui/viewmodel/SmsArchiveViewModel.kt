@@ -2553,6 +2553,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                                 autoImportQueue = false,
                                 importProgressDone = 0L,
                                 importProgressTotal = 0L,
+                                importProgressIsFileCount = false,
                                 importStage = null,
                                 skippedFileIssues = emptyList(),
                                 skippedFileCount = 0,
@@ -2697,6 +2698,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         _state.update {
                             it.copy(
                                 isImporting = false,
+                                importProgressDone = 0L,
+                                importProgressTotal = 0L,
+                                importProgressIsFileCount = false,
                                 importStage = null,
                                 errorMessage = reason,
                                 infoMessage = "توقفت الدفعة عند خطأ تشغيلي؛ لم تُصنّف الملفات الأخرى على أنها تالفة."
@@ -3190,6 +3194,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 isImporting = false,
                 importProgressDone = 0L,
                 importProgressTotal = 0L,
+                importProgressIsFileCount = false,
                 importStage = null,
                 isSearching = false,
                 isLoadingMoreMessages = false,
