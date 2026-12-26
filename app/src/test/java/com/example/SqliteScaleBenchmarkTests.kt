@@ -2,7 +2,6 @@ package com.example
 
 import android.database.sqlite.SQLiteDatabase
 import com.example.domain.importer.SqliteSourceSearchEngine
-import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.nio.file.Files
 import java.security.MessageDigest
@@ -50,7 +49,7 @@ class SqliteScaleBenchmarkTests {
                             val end = minOf(inserted + INSERT_BATCH_SIZE, rowCount)
                             while (inserted < end) {
                                 insert.clearBindings()
-                                insert.bindString(1, "Name-${inserted % NAME_CARDINALITY}")
+                                insert.bindString(1, "Name-${(inserted / TARGET_STRIDE) % NAME_CARDINALITY}")
                                 insert.bindString(
                                     2,
                                     if (inserted % TARGET_STRIDE == 0L) TARGET_PHONE
