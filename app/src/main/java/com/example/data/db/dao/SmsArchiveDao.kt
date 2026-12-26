@@ -12,6 +12,7 @@ import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteQuery
 import androidx.sqlite.db.SimpleSQLiteQuery
 import java.text.Normalizer
+import java.util.IdentityHashMap
 import java.util.Locale
 import com.example.data.db.entity.SmsArchiveEntity
 import com.example.data.db.entity.SmsArchiveFileEntity
@@ -696,7 +697,8 @@ internal suspend fun SmsArchiveDao.insertMessagesDeduplicatedFast(
         // First recognize exact physical-row replays from a prior WorkManager attempt.
         // The source-row unique index keeps this lookup bounded to at most one row per candidate.
         val replayedIdentities = HashSet<SmsContentIdentity>()
-        val identityByMessage = candidates.entries.associate { (identity, message) -> message to identity }
+        val identityByMessage = IdentityHashMap<SmsMessageEntity, SmsContentIdentity>(candidates.size)
+        candidates.forEach { (identity, message) -> identityByMessage[message] = identity }
         if (detectSourceRowReplay) {
             // A source-file ID restored from the journal may already own committed rows after
             // interruption. Fresh source IDs were inserted by this Worker run and cannot have
@@ -832,7 +834,11 @@ internal suspend fun SmsArchiveDao.insertMessagesDeduplicatedFast(
     }
 }
 
-private const val DUPLICATE_LOOKUP_CHUNK_SIZE = 200
+/**
+ * Three bind variables per candidate plus archiveId for the archive query: 300 rows use
+ * 901 parameters, below SQLite's legacy 999-variable ceiling while reducing query round-trips.
+ */
+private const val DUPLICATE_LOOKUP_CHUNK_SIZE = 300
 private val DUPLICATE_BODY_WHITESPACE_REGEX = Regex("""\s+""")
 /**
  * Session-scoped archive duplicate index.
