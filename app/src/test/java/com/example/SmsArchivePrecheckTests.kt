@@ -3,6 +3,7 @@ package com.example
 import com.example.domain.sms.SmsArchivePrecheck
 import com.example.ui.viewmodel.SmsArchiveStagingByteBudget
 import com.example.ui.viewmodel.SmsArchiveAcceptedPreviewSlots
+import com.example.ui.viewmodel.withInputClosedOnCancellation
 import com.example.ui.viewmodel.calculateSmsStagingBudgetLimitBytes
 import com.example.ui.viewmodel.resolveSmsArchiveProgressDisplay
 import com.example.domain.sms.SmsArchiveImportTask
@@ -13,6 +14,9 @@ import com.example.domain.sms.SmsTemplatePeek
 import com.example.domain.sms.SmsTemplatePeekResult
 import com.example.domain.sms.SmsStreamingReaderFactory
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import org.robolectric.RuntimeEnvironment
 import org.junit.Assert.assertEquals
@@ -25,6 +29,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.io.IOException
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.CountDownLatch
@@ -35,6 +41,47 @@ import java.util.zip.ZipOutputStream
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class SmsArchivePrecheckTests {
+
+    @Test
+    fun cancellingSafReadClosesTheBlockedInputStreamImmediately() = runBlocking {
+        val closed = CountDownLatch(1)
+        val enteredRead = CountDownLatch(1)
+        val blockingInput = object : InputStream() {
+            @Volatile private var isClosed = false
+
+            override fun read(): Int {
+                enteredRead.countDown()
+                while (!isClosed) {
+                    try {
+                        closed.await(25, TimeUnit.MILLISECONDS)
+                    } catch (interrupted: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw IOException("Read interrupted.", interrupted)
+                    }
+                }
+                return -1
+            }
+
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int = read()
+
+            override fun close() {
+                isClosed = true
+                closed.countDown()
+            }
+        }
+
+        val reader = launch(Dispatchers.IO) {
+            withInputClosedOnCancellation(blockingInput) {
+                blockingInput.read()
+            }
+        }
+        assertTrue("The provider stream should enter its blocking read.", enteredRead.await(2, TimeUnit.SECONDS))
+        reader.cancelAndJoin()
+        assertTrue(
+            "Cancellation must close the source stream so the provider read can unblock.",
+            closed.await(2, TimeUnit.SECONDS)
+        )
+    }
 
     @Test
     fun terminalBatchFailureIsPersistedAsPausedAndNeverAutoRequeued() {
