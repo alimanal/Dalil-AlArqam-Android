@@ -686,7 +686,9 @@ class SmsArchiveParallelPipelineSqlCipherTests {
             val workResult = worker.doWork()
 
             assertTrue("The real SMS batch worker must finish successfully.", workResult is ListenableWorker.Result.Success)
-            val completed = requireNotNull(journal.getBatchManifest(batchId))
+            // The Worker owns a separate journal instance; reopen after doWork() to
+            // assert the manifest persisted to disk rather than the pre-run in-memory cache.
+            val completed = requireNotNull(SmsArchiveImportTaskJournal(context).getBatchManifest(batchId))
             assertEquals(true, completed.isComplete)
             assertEquals(1, completed.importedFiles)
             assertEquals(2L, completed.totalRows)
