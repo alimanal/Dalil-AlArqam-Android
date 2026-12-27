@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.domain.sms.SmsStreamingReaderFactory
+import com.example.domain.sms.SmsArchivePrecheck
 import com.example.domain.sms.SmsTemplatePeek
 import com.example.domain.sms.SmsTemplatePeekResult
 import com.example.domain.sms.SmsXlsStreamingReader
@@ -30,7 +31,7 @@ import java.io.File
 class SmsXlsStreamingReaderTests {
 
     @Test
-    fun previewStopsAtPhysicalRowSixtyFiveForTenThousandRowXlsUnderTwoHundredMs() = runBlocking {
+    fun previewStopsAtPhysicalRowTwoHundredForTenThousandRowXlsUnderTwoHundredMs() = runBlocking {
         val directory = java.nio.file.Files.createTempDirectory("sms-xls-event-preview").toFile()
         val warmup = File(directory, "warmup.xls")
         val fileName = "SMS_٠١-فبراير-٢٠٢٤-٠٧-٥١.xls"
@@ -53,9 +54,9 @@ class SmsXlsStreamingReaderTests {
                     openElapsedMs < 200L
                 )
                 val eventReader = reader as SmsXlsStreamingReader
-                assertEquals(66L, eventReader.abortedAtPhysicalRowNumberForTest)
-                assertEquals(65L, eventReader.maxProcessedPhysicalRowNumberForTest)
-                assertEquals(65L, eventReader.previewRowsSnapshot.last().rowNumber)
+                assertEquals(201L, eventReader.abortedAtPhysicalRowNumberForTest)
+                assertEquals(200L, eventReader.maxProcessedPhysicalRowNumberForTest)
+                assertEquals(200L, eventReader.previewRowsSnapshot.last().rowNumber)
 
                 val sheet = reader.sheets().single()
                 val rows = reader.readSampleRows(sheet, 60)
@@ -72,6 +73,37 @@ class SmsXlsStreamingReaderTests {
             } finally {
                 reader.close()
             }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun threeStagedXlsFilesPassAfterNonSeekableProcFdPeekFallsBackUnderOneSecond() {
+        val directory = java.nio.file.Files.createTempDirectory("sms-xls-three-preview").toFile()
+        val files = (1..3).map { File(directory, "sms-$it.xls") }
+        try {
+            files.forEach { file -> writeFullHssfWorkbook(file, messageRows = 5, styledBlankRows = 0) }
+            // Warm POI class loading and OLE2 metadata parsing outside the measured batch.
+            assertEquals(SmsTemplatePeekResult.MATCH, SmsTemplatePeek.inspectWithSnapshot(files.first().name, files.first()).result)
+            val safStreams = files.map { ByteArrayInputStream(it.readBytes()) }
+            val startedNanos = System.nanoTime()
+            files.forEachIndexed { index, stagedFile ->
+                // This INDETERMINATE SAF peek is the branch stageAndInspect uses when
+                // /proc/self/fd is unavailable or cannot provide a seekable XLS handle.
+                val stagedInspection = runBlocking {
+                    SmsArchivePrecheck.stageIfAccepted(
+                        peek = { SmsTemplatePeek.inspect(stagedFile.name, safStreams[index]) },
+                        stage = { SmsTemplatePeek.inspectWithSnapshot(stagedFile.name, stagedFile) }
+                    )
+                }
+                assertEquals("Every valid staged XLS must pass the /proc fallback preview: ${stagedFile.name}",
+                    SmsTemplatePeekResult.MATCH, stagedInspection?.result)
+                assertEquals(6, stagedInspection?.sampleRows?.size)
+            }
+            val elapsedMs = (System.nanoTime() - startedNanos) / 1_000_000L
+            assertTrue("Three staged XLS previews must complete below 1,000ms; actual ${elapsedMs}ms.",
+                elapsedMs < 1_000L)
         } finally {
             directory.deleteRecursively()
         }
@@ -138,6 +170,12 @@ class SmsXlsStreamingReaderTests {
                     true
                 }
                 assertEquals(listOf("first-sheet-message"), values)
+            }
+            SmsStreamingReaderFactory.open(file, directory, previewMode = true).use { previewReader ->
+                assertEquals("Preview must retain the same first-sheet-only behavior as Worker.",
+                    listOf("First"), previewReader.sheets().map { it.name })
+                val previewRows = previewReader.readSampleRows(previewReader.sheets().single(), 5)
+                assertEquals("first-sheet-message", previewRows.single().cells.first())
             }
         } finally {
             directory.deleteRecursively()

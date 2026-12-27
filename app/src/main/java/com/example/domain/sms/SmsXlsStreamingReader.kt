@@ -2,9 +2,7 @@ package com.example.domain.sms
 
 import android.os.SystemClock
 import org.apache.poi.hssf.eventusermodel.AbortableHSSFListener
-import org.apache.poi.hssf.eventusermodel.FormatTrackingHSSFListener
 import org.apache.poi.hssf.eventusermodel.HSSFEventFactory
-import org.apache.poi.hssf.eventusermodel.HSSFListener
 import org.apache.poi.hssf.eventusermodel.HSSFRequest
 import org.apache.poi.hssf.record.BOFRecord
 import org.apache.poi.hssf.record.BoolErrRecord
@@ -21,14 +19,11 @@ import org.apache.poi.hssf.record.Record
 import org.apache.poi.hssf.record.SSTRecord
 import org.apache.poi.hssf.record.StringRecord
 import org.apache.poi.poifs.filesystem.POIFSFileSystem
-import org.apache.poi.ss.usermodel.DataFormatter
 import java.io.FilterInputStream
-import java.io.FileInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.File
 import java.math.BigDecimal
-import java.util.Locale
 import java.util.TreeMap
 
 /**
@@ -45,7 +40,6 @@ internal class SmsXlsStreamingReader(
 
     private val rows = ArrayList<SmsRawSpreadsheetRow>(MAX_PREVIEW_PHYSICAL_ROW.toInt())
     private val workbookSheets = ArrayList<String>(1)
-    private val formatter = DataFormatter(Locale.US)
     private val deadlineMs = SystemClock.elapsedRealtime() + timeoutMs.coerceIn(1L, DEFAULT_PREVIEW_TIMEOUT_MS)
 
     private var sharedStringTable: SSTRecord? = null
@@ -54,7 +48,7 @@ internal class SmsXlsStreamingReader(
     private var currentCells = TreeMap<Int, String>()
     private var pendingStringFormula: FormulaRecord? = null
 
-    /** First physical row outside the retained 1..65 preview window; null if EOF arrived first. */
+    /** First physical row outside the retained 1..200 preview window; null if EOF arrived first. */
     internal var abortedAtPhysicalRowNumberForTest: Long? = null
         private set
 
@@ -72,7 +66,7 @@ internal class SmsXlsStreamingReader(
     }
 
     override fun sheets(): List<SmsWorkbookSheet> =
-        if (worksheetStarted && workbookSheets.size == 1) {
+        if (worksheetStarted && workbookSheets.isNotEmpty()) {
             listOf(SmsWorkbookSheet(workbookSheets.single().ifBlank { "ورقة 1" }, "0"))
         } else {
             emptyList()
@@ -119,26 +113,22 @@ internal class SmsXlsStreamingReader(
     }
 
     private fun readBoundedFirstSheet(file: File) {
-        val formatTracker = FormatTrackingHSSFListener(HSSFListener { })
         val listener = object : AbortableHSSFListener() {
             override fun abortableProcessRecord(record: Record): Short {
                 // This guard runs for every BIFF record, including workbook metadata.
                 if (SystemClock.elapsedRealtime() >= deadlineMs) {
                     throw SmsXlsPreviewDeadlineExceededException("انتهت مهلة معاينة ملف XLS بعد 10 ثوانٍ.")
                 }
-                formatTracker.processRecord(record)
 
                 when (record) {
                     is BoundSheetRecord -> {
-                        workbookSheets += record.sheetname
-                        if (workbookSheets.size > 1) return STOP_PROCESSING
+                        if (workbookSheets.isEmpty()) workbookSheets += record.sheetname
                     }
                     is SSTRecord -> sharedStringTable = record
                     is BOFRecord -> {
                         if (record.type != BOFRecord.TYPE_WORKBOOK && !worksheetStarted) {
-                            // Only a single worksheet is accepted by the strict SMS templates.
-                            // Chart, macro, and multi-sheet workbooks fail closed.
-                            if (record.type != BOFRecord.TYPE_WORKSHEET || workbookSheets.size != 1) {
+                            // Match the import worker: use the first worksheet and ignore later sheets.
+                            if (record.type != BOFRecord.TYPE_WORKSHEET || workbookSheets.isEmpty()) {
                                 return STOP_PROCESSING
                             }
                             worksheetStarted = true
@@ -158,11 +148,11 @@ internal class SmsXlsStreamingReader(
                     }
                     is NumberRecord -> if (worksheetStarted) {
                         if (!moveToCell(record)) return STOP_PROCESSING
-                        putCell(record.column.toInt(), formatNumber(record, record.value, formatTracker))
+                        putCell(record.column.toInt(), decimalText(record.value))
                     }
                     is RKRecord -> if (worksheetStarted) {
                         if (!moveToCell(record)) return STOP_PROCESSING
-                        putCell(record.column.toInt(), formatNumber(record, record.getRKNumber(), formatTracker))
+                        putCell(record.column.toInt(), decimalText(record.getRKNumber()))
                     }
                     is MulRKRecord -> if (worksheetStarted) {
                         if (!moveToRow(record.row)) return STOP_PROCESSING
@@ -170,15 +160,7 @@ internal class SmsXlsStreamingReader(
                         repeat(record.numColumns) { offset ->
                             val column = firstColumn + offset
                             if (column in 0 until MAX_PREVIEW_COLUMNS) {
-                                val formatIndex = record.getXFAt(offset).toInt()
-                                val formatString = formatTracker.getFormatString(formatIndex)
-                                val value = record.getRKNumberAt(offset)
-                                val text = if (formatString != null && formatIndex >= 0) {
-                                    formatter.formatRawCellContents(value, formatIndex, formatString)
-                                } else {
-                                    decimalText(value)
-                                }
-                                putCell(column, text)
+                                putCell(column, decimalText(record.getRKNumberAt(offset)))
                             }
                         }
                     }
@@ -194,7 +176,7 @@ internal class SmsXlsStreamingReader(
                             pendingStringFormula = record
                         } else {
                             pendingStringFormula = null
-                            putCell(record.column.toInt(), formatNumber(record, record.value, formatTracker))
+                            putCell(record.column.toInt(), decimalText(record.value))
                         }
                     }
                     is StringRecord -> {
@@ -214,25 +196,23 @@ internal class SmsXlsStreamingReader(
         }
 
         val request = HSSFRequest().apply { addListenerForAllRecords(listener) }
-        FileInputStream(file).use { source ->
-            SmsXlsDeadlineInputStream(source, deadlineMs).use { deadlineSource ->
-                POIFSFileSystem(deadlineSource).use { fileSystem ->
-                    val workbookStreamName = when {
-                        fileSystem.root.hasEntry("Workbook") -> "Workbook"
-                        fileSystem.root.hasEntry("Book") -> "Book"
-                        else -> throw IOException("لا يحتوي ملف XLS على تدفق Workbook صالح.")
-                    }
-                    // Keep the same deadline while processing the workbook stream after OLE2 opens.
-                    fileSystem.createDocumentInputStream(workbookStreamName).use { document ->
-                        SmsXlsDeadlineInputStream(document, deadlineMs).use { deadlineWorkbook ->
-                            HSSFEventFactory().abortableProcessEvents(request, deadlineWorkbook)
-                        }
-                    }
-                }
+        // Use the same random-access, file-backed POIFS path as the import worker.
+        // POIFSFileSystem(InputStream) buffers the complete OLE2 workbook before parsing.
+        POIFSFileSystem(file, true).use { fileSystem ->
+            if (SystemClock.elapsedRealtime() >= deadlineMs) {
+                throw SmsXlsPreviewDeadlineExceededException("انتهت مهلة معاينة ملف XLS بعد 10 ثوانٍ.")
+            }
+            val workbookStreamName = when {
+                fileSystem.root.hasEntry("Workbook") -> "Workbook"
+                fileSystem.root.hasEntry("Book") -> "Book"
+                else -> throw IOException("لا يحتوي ملف XLS على تدفق Workbook صالح.")
+            }
+            fileSystem.createDocumentInputStream(workbookStreamName).use { document ->
+                HSSFEventFactory().abortableProcessEvents(request, document)
             }
         }
         flushCurrentRow()
-        if (!worksheetStarted || workbookSheets.size != 1) rows.clear()
+        if (!worksheetStarted || workbookSheets.isEmpty()) rows.clear()
     }
 
     private fun moveToRow(rowIndex: Int): Boolean {
@@ -278,29 +258,12 @@ internal class SmsXlsStreamingReader(
         currentCells.clear()
     }
 
-    private fun formatNumber(
-        cell: CellValueRecordInterface,
-        value: Double,
-        tracker: FormatTrackingHSSFListener
-    ): String {
-        if (cell is NumberRecord || cell is FormulaRecord) {
-            return runCatching { tracker.formatNumberDateCell(cell) }.getOrElse { decimalText(value) }
-        }
-        val formatIndex = tracker.getFormatIndex(cell)
-        val formatString = tracker.getFormatString(cell)
-        return if (formatIndex >= 0 && formatString != null) {
-            formatter.formatRawCellContents(value, formatIndex, formatString)
-        } else {
-            decimalText(value)
-        }
-    }
-
     private fun decimalText(value: Double): String = runCatching {
         BigDecimal.valueOf(value).stripTrailingZeros().toPlainString()
     }.getOrDefault(value.toString())
 
     private companion object {
-        private const val MAX_PREVIEW_PHYSICAL_ROW = 65L
+        private const val MAX_PREVIEW_PHYSICAL_ROW = 200L
         private const val MAX_PREVIEW_COLUMNS = 64
         private const val MAX_CELL_CHARS = 262_144
         private const val MAX_PREVIEW_ROW_TEXT_CHARS = 2L * 1024L * 1024L
