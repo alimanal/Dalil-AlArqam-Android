@@ -413,6 +413,8 @@ data class SmsArchiveUiState(
     val skippedFileIssues: List<String> = emptyList(),
     val skippedFileCount: Int = 0,
     val importedFileCount: Int = 0,
+    /** Non-null only when a durable batch exhausted retries and awaits explicit owner action. */
+    val pausedImportBatchId: String? = null,
     val archiveBrowseLevel: Int = 0,
     val archiveBrowseYear: Int? = null,
     val archiveBrowseMonth: Int? = null,
@@ -2532,6 +2534,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     it.copy(
                         isImporting = false,
                         importStage = null,
+                        pausedImportBatchId = pausedBatchId,
                         errorMessage = paused?.pausedFailure ?: "توقفت دفعة SMS مع الاحتفاظ بملفات الاستعادة؛ يلزم استئنافها يدوياً."
                     )
                 }
@@ -2563,6 +2566,55 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 )
             }
             observeWork(legacyId)
+        }
+    }
+
+    /** Explicitly requeues a paused batch while retaining its committed SQLCipher rows. */
+    fun retryPausedSmsImport() {
+        if (!userAccounts.isAllowed(OwnerPermission.IMPORT_DATA)) {
+            _state.update { it.copy(errorMessage = "استئناف استيراد الرسائل متاح للمالك فقط.") }
+            return
+        }
+        if (_state.value.isImporting) return
+        val pausedBatchId = _state.value.pausedImportBatchId
+            ?: journal.getPausedBatchIds().firstOrNull()
+            ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val resumed = journal.preparePausedBatchForRetry(pausedBatchId)
+                val pendingTasks = journal.getBatch(pausedBatchId)
+                if (pendingTasks.isEmpty()) {
+                    throw IllegalStateException("لا توجد ملفات غير مكتملة في دفعة SMS المتوقفة.")
+                }
+                val workId = enqueueSmsBatchWork(pausedBatchId)
+                val firstTask = pendingTasks.minByOrNull { it.batchIndex }
+                withContext(Dispatchers.Main.immediate) {
+                    _state.update {
+                        it.copy(
+                            selectedArchiveId = firstTask?.archiveId ?: it.selectedArchiveId,
+                            pausedImportBatchId = null,
+                            isImporting = true,
+                            importProgressDone = 0L,
+                            importProgressTotal = resumed.taskIds.size.toLong(),
+                            importProgressIsFileCount = true,
+                            importStage = "استؤنفت دفعة SMS من آخر صف محفوظ؛ لن تُعاد كتابة الرسائل المثبتة.",
+                            errorMessage = null,
+                            infoMessage = null
+                        )
+                    }
+                    observeWork(workId)
+                }
+            } catch (error: Exception) {
+                withContext(Dispatchers.Main.immediate) {
+                    _state.update {
+                        it.copy(
+                            isImporting = false,
+                            pausedImportBatchId = pausedBatchId,
+                            errorMessage = error.message ?: "تعذر استئناف دفعة SMS المتوقفة."
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -2932,6 +2984,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     WorkInfo.State.FAILED -> {
                         val reason = info.outputData.getString(SmsArchiveImportWorker.KEY_ERROR)
                             ?: "فشلت دفعة استيراد رسائل SMS بعد محاولات الاستعادة."
+                        val pausedBatchId = journal.getPausedBatchIds().firstOrNull()
                         _state.update {
                             it.copy(
                                 isImporting = false,
@@ -2939,8 +2992,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                                 importProgressTotal = 0L,
                                 importProgressIsFileCount = false,
                                 importStage = null,
+                                pausedImportBatchId = pausedBatchId,
                                 errorMessage = reason,
-                                infoMessage = "توقفت الدفعة عند خطأ تشغيلي؛ لم تُصنّف الملفات الأخرى على أنها تالفة."
+                                infoMessage = "توقفت الدفعة عند خطأ تشغيلي؛ حُفظت نقاط الاستعادة ويمكن إعادة المحاولة يدوياً."
                             )
                         }
                     }
