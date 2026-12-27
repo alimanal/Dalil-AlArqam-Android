@@ -239,8 +239,6 @@ object SmsImportFilter {
             return Result(Decision.EXCLUDE, Reason.KNOWN_CARRIER_SENDER, "رسالة واردة من معرّف معروف لشركة اتصالات.")
         }
 
-        val senderPhone = PhoneNormalizer.normalize(message.sender, "YE")
-        val receiverPhone = PhoneNormalizer.normalize(message.receiver, "YE")
         if (!senderPhone.isValid || !receiverPhone.isValid) {
             return Result(
                 Decision.EXCLUDE,
