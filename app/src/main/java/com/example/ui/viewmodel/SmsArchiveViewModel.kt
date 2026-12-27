@@ -2197,7 +2197,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             // after the staged workbook independently passes the same seven-template
                             // allowlist and exactly-one-sheet rule. Never fall back to generic SMS classification.
                             val sheet = reader.sheets().singleOrNull() ?: return@use null
-                            val stagedSample = reader.readSampleRows(sheet, 5)
+                            val stagedSample = reader.readSampleRows(sheet, 60)
                             if (!SmsTemplatePeek.matchesStrictSmsTemplate(name, stagedSample)) {
                                 return@use null
                             }
