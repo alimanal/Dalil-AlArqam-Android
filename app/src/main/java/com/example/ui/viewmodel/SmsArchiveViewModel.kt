@@ -2107,7 +2107,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                                 !it.sheetName.isNullOrBlank() && it.sampleRows.isNotEmpty()
                         }
                         ?.let { it.sheetName!! to it.sampleRows }
-                        ?: SmsStreamingReaderFactory.open(staged, app.cacheDir, previewMode = true).use { reader ->
+                        ?: SmsStreamingReaderFactory.open(staged, app.cacheDir, previewMode = true, diskSpaceGuard = AndroidSmsSharedStringsDiskSpaceGuard(app)).use { reader ->
                             // A non-seekable or temporarily indeterminate source is accepted only
                             // after the staged workbook independently passes the same seven-template
                             // allowlist and exactly-one-sheet rule. Never fall back to generic SMS classification.
