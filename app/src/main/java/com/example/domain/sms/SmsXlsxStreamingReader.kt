@@ -174,13 +174,6 @@ internal class SmsXlsxStreamingReader(
                 if (row.rowNumber > maximumPreviewRow) return@forEachRow false
                 rawSample += row
                 val detection = SmsColumnDetector.detect(rawSample)
-                if (requestedSampleLimit > PREVIEW_DATA_SAMPLE_ROWS &&
-                    dataSampleLimit == PREVIEW_DATA_SAMPLE_ROWS &&
-                    detection.mapping == null &&
-                    SmsColumnDetector.requiresLaboratoryDirectionLookahead(rawSample)
-                ) {
-                    dataSampleLimit = minOf(requestedSampleLimit, MAX_PREVIEW_DATA_SAMPLE_ROWS)
-                }
                 val headerRow = detection.headerRowNumber
                 if (detection.mapping != null && headerRow != null) {
                     val dataRowsAfterHeader = rawSample.count { it.rowNumber > headerRow }

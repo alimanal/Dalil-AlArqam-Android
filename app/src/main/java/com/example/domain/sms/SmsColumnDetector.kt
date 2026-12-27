@@ -127,8 +127,8 @@ object SmsColumnDetector {
 
     /**
      * Exact matcher for the seven stable Yemeni export layouts. It uses normalized
-     * header identity and (for the laboratory template) the first 20 data rows to
-     * recognize the direction-role column whose header is blank or "-".
+     * header identity and (for the laboratory template) its unique trailing blank
+     * column to recognize the direction-role column without an extended row scan.
      */
     private fun detectDeterministicTemplate(
         ordered: List<SmsRawSpreadsheetRow>,
@@ -207,12 +207,22 @@ object SmsColumnDetector {
                 }
                 values.isNotEmpty() && values.count { labDirectionKind(it) != null }.toDouble() / values.size >= 0.5
             }
-            val statusDirectionCoverage = dataRows.take(20).let { rows ->
+            val statusDirectionCoverage = dataRows.take(5).let { rows ->
                 if (rows.isEmpty()) 0.0 else rows.count {
                     directionKind(it.cells.getOrNull(labStatus).orEmpty()) != null
                 }.toDouble() / rows.size
             }
-            val resolvedDirectionColumn = roleColumn ?: labStatus.takeIf { statusDirectionCoverage >= 0.5 }
+            // The approved laboratory export has one final blank-headed role column directly
+            // after its named Message field. Its position is part of this exact schema, so
+            // preview can resolve it without reading 20 message rows just to observe values.
+            val trailingBlankRoleColumns = (labBody + 1 until headers.size).filter { column ->
+                headers[column].isBlank() || headers[column] == "-"
+            }
+            val structuralRoleColumn = trailingBlankRoleColumns.singleOrNull()
+                ?.takeIf { it == headers.lastIndex }
+            val resolvedDirectionColumn = roleColumn
+                ?: labStatus.takeIf { statusDirectionCoverage >= 0.5 }
+                ?: structuralRoleColumn
             val receivedValues = dataRows.mapNotNull {
                 it.cells.getOrNull(labReceived)?.trim()?.takeIf(String::isNotEmpty)
             }
@@ -393,32 +403,6 @@ object SmsColumnDetector {
         return hasBody && hasDate && ((hasSender && hasReceiver) || (hasPeerPhone && hasDirection))
     }
 
-    /**
-     * A laboratory export may encode direction in a blank column. Its role is inferred
-     * from up to 20 data rows, so only this exact approved header signature can expand
-     * the otherwise five-row preview sample.
-     */
-    internal fun requiresLaboratoryDirectionLookahead(
-        sampleRows: List<SmsRawSpreadsheetRow>
-    ): Boolean {
-        return sampleRows.asSequence()
-            .filter { it.rowNumber in 1L..200L }
-            .any { row ->
-                val headers = row.cells.map(::normalizeHeader)
-                fun containsAny(vararg names: String): Boolean {
-                    val accepted = names.map(::normalizeHeader).toSet()
-                    return headers.any { it in accepted }
-                }
-                val hasLaboratoryColumns =
-                    containsAny("وقت الاستلام", "Received Time") &&
-                    containsAny("رقم المستقبل", "رقم المستلم", "المستلم", "Receiver Number") &&
-                    containsAny("المرسل", "رقم المرسل", "Sender Number") &&
-                    containsAny("الحالة", "Status") &&
-                    containsAny("وقت الإرسال", "وقت الارسال", "Sent Time") &&
-                    containsAny("الرسالة", "نص الرسالة", "محتوى الرسالة", "Message", "Messages", "Message Data")
-                hasLaboratoryColumns && headers.any { it.isBlank() || it == "-" }
-            }
-    }
 
     fun isRepeatedHeaderRow(cells: List<String>): Boolean = isSmsHeaderRow(cells)
 

@@ -337,15 +337,13 @@ internal object SmsTemplatePeek {
 
     private data class SharedStringsStreamPeek(
         val values: Map<Long, String>,
-        val exceededLimits: Boolean,
-        val hasSmsHeaderCandidate: Boolean
+        val exceededLimits: Boolean
     )
 
     /**
-     * A non-seekable SAF stream cannot jump over a large sharedStrings entry. Retain only
-     * a bounded prefix; if it contains a plausible approved SMS header, drain the remaining XML
-     * without retaining it so workbook.xml and the first worksheet can still be classified.
-     * Non-SMS shared-string tables are rejected as soon as the bounded prefix proves no candidate.
+     * A non-seekable SAF stream cannot jump within sharedStrings.xml. Retain only a small
+     * prefix; if the table exceeds the prefix/count/memory budget, stop immediately and return
+     * INDETERMINATE so the staged random-access inspector can resolve worksheet indexes safely.
      */
     private fun readSharedStringsForStream(input: InputStream): SharedStringsStreamPeek {
         val result = LinkedHashMap<Long, String>(MAX_SHARED_STRINGS)
@@ -355,13 +353,14 @@ internal object SmsTemplatePeek {
         var event = parser.eventType
         var index = 0L
         var estimatedMemoryBytes = 0L
-        var exceededLimits = false
-        var hasSmsHeaderCandidate = false
         var insideString = false
         var insideText = false
         val value = StringBuilder()
 
         while (event != XmlPullParser.END_DOCUMENT) {
+            if (Thread.currentThread().isInterrupted) {
+                throw java.io.InterruptedIOException("تم إلغاء فحص سلاسل XLSX المشتركة.")
+            }
             when (event) {
                 XmlPullParser.START_TAG -> when (parser.name) {
                     "si" -> {
@@ -380,24 +379,19 @@ internal object SmsTemplatePeek {
                     "t" -> insideText = false
                     "si" -> if (insideString) {
                         val sharedString = value.toString()
-                        if (!exceededLimits) {
-                            estimatedMemoryBytes += sharedString.length.toLong() * 2L + 40L
-                            if (index >= MAX_SHARED_STRINGS || estimatedMemoryBytes > MAX_PEEK_SHARED_STRINGS_BYTES) {
-                                hasSmsHeaderCandidate = SmsColumnDetector.isSmsHeaderRow(result.values.toList())
-                                return SharedStringsStreamPeek(result, true, hasSmsHeaderCandidate)
-                            } else {
-                                result[index++] = sharedString
-                            }
+                        estimatedMemoryBytes += sharedString.length.toLong() * 2L + 40L
+                        if (index >= MAX_SHARED_STRINGS || estimatedMemoryBytes > MAX_PEEK_SHARED_STRINGS_BYTES) {
+                            return SharedStringsStreamPeek(result, true)
                         }
+                        result[index++] = sharedString
                         insideString = false
                     }
                 }
             }
             event = parser.next()
         }
-        return SharedStringsStreamPeek(result, exceededLimits, hasSmsHeaderCandidate)
+        return SharedStringsStreamPeek(result, false)
     }
-
     private fun collectSharedStringIndexes(rows: List<SmsRawSpreadsheetRow>): Set<Long> {
         val indexes = LinkedHashSet<Long>()
         rows.forEach { row ->

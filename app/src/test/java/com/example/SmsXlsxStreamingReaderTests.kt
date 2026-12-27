@@ -174,7 +174,7 @@ class SmsXlsxStreamingReaderTests {
     }
 
     @Test
-    fun scansTheFirstTwoHundredRowsForHeadersAfterMultiCellPreamble() = runBlocking {
+    fun fullReaderCanScanTwoHundredRowsButPrecheckAndPreviewStopAtSixty() = runBlocking {
         val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-header-scan").toFile()
         val file = File(directory, "messages.xlsx")
         try {
@@ -204,15 +204,16 @@ class SmsXlsxStreamingReaderTests {
             }
 
             assertEquals(
-                "Seekable XLSX precheck must recognize an approved SMS header at physical row 200.",
-                SmsTemplatePeekResult.MATCH,
+                "The fast seekable precheck must reject headers beyond its first 60 rows.",
+                SmsTemplatePeekResult.NO_MATCH,
                 SmsTemplatePeek.inspect(file.name, file)
             )
             val previewReader = SmsStreamingReaderFactory.open(file, directory, previewMode = true)
             try {
                 val previewSample = previewReader.readSampleRows(previewReader.sheets().single(), 40)
-                assertEquals(200L, SmsColumnDetector.detect(previewSample).headerRowNumber)
-                assertEquals(201L, previewSample.last().rowNumber)
+                assertNull(SmsColumnDetector.detect(previewSample).headerRowNumber)
+                assertEquals(65L, previewSample.last().rowNumber)
+                assertTrue(previewSample.none { it.rowNumber >= 200L })
             } finally {
                 previewReader.close()
             }
@@ -245,8 +246,8 @@ class SmsXlsxStreamingReaderTests {
     }
 
     @Test
-    fun previewUsesTwentyDataRowsToResolveLaboratoryRoleColumnBeyondInitialFive() = runBlocking {
-        val directory = java.nio.file.Files.createTempDirectory("sms-lab-preview-window").toFile()
+    fun laboratoryTemplatePreviewUsesOnlyFiveDataRowsAndFixedTrailingDirectionColumn() = runBlocking {
+        val directory = java.nio.file.Files.createTempDirectory("sms-lab-preview-five-rows").toFile()
         val file = File(directory, "laboratory.xlsx")
         try {
             ZipOutputStream(file.outputStream()).use { zip ->
@@ -265,39 +266,18 @@ class SmsXlsxStreamingReaderTests {
                     """<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>$rows</sheetData></worksheet>""")
             }
 
-            assertEquals(
-                "File-backed precheck must collect enough post-header data to resolve the laboratory role column.",
-                SmsTemplatePeekResult.MATCH,
-                SmsTemplatePeek.inspect(file.name, file)
-            )
-
-            val fiveRowPreviewReader = SmsStreamingReaderFactory.open(file, directory, previewMode = true)
-            try {
-                val firstFiveRows = fiveRowPreviewReader.readSampleRows(fiveRowPreviewReader.sheets().single(), 5)
-                assertEquals(
-                    "The first five data rows intentionally do not establish the laboratory role column.",
-                    null,
-                    SmsColumnDetector.detect(firstFiveRows).mapping
-                )
-            } finally {
-                fiveRowPreviewReader.close()
-            }
-
-            val reader = SmsStreamingReaderFactory.open(file, directory, previewMode = true)
-            try {
-                val sample = reader.readSampleRows(reader.sheets().single(), 20)
-                val detection = SmsColumnDetector.detect(sample)
-                assertEquals(1L, detection.headerRowNumber)
-                assertEquals(6, detection.mapping?.directionColumn)
-                assertEquals(21, sample.size)
-            } finally {
-                reader.close()
+            assertEquals(SmsTemplatePeekResult.MATCH, SmsTemplatePeek.inspect(file.name, file))
+            SmsStreamingReaderFactory.open(file, directory, previewMode = true).use { reader ->
+                val sample = reader.readSampleRows(reader.sheets().single(), 60)
+                assertEquals(6, sample.size)
+                assertEquals(1L, SmsColumnDetector.detect(sample).headerRowNumber)
+                assertEquals(6, SmsColumnDetector.detect(sample).mapping?.directionColumn)
+                assertEquals(6L, sample.last().rowNumber)
             }
         } finally {
             directory.deleteRecursively()
         }
     }
-
     @Test
     fun fullSampleContinuesPastIncompleteSemanticHeaderUntilApprovedTemplateIsFound() = runBlocking {
         val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-near-header").toFile()
@@ -826,14 +806,14 @@ class SmsXlsxStreamingReaderTests {
                 reader.readSampleRows(sheets[0], 5)
                 val cachedAfterFirst = reader.javaClass.getDeclaredField("previewSharedStrings")
                     .apply { isAccessible = true }.get(reader) as Map<*, *>
-                assertEquals((0L..4L).toSet(), cachedAfterFirst.keys)
+                assertEquals((0..4).toSet(), cachedAfterFirst.keys)
 
                 reader.readSampleRows(sheets[1], 5)
                 val cachedAfterSecond = reader.javaClass.getDeclaredField("previewSharedStrings")
                     .apply { isAccessible = true }.get(reader) as Map<*, *>
                 assertEquals(
                     "Resolved strings from a prior sheet must not accumulate in the next worksheet preview cache.",
-                    (5L..9L).toSet(),
+                    (5..9).toSet(),
                     cachedAfterSecond.keys
                 )
             } finally {

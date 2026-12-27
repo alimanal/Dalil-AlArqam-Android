@@ -194,8 +194,8 @@ class SmsArchivePrecheckTests {
             SmsTemplatePeek.inspect("false-positive-sst.xlsx", ByteArrayInputStream(nonSmsWithSmsWordsInSharedStrings))
         )
         assertEquals(
-            "An oversized SST-only SAF prefix is conservatively staged because worksheet references are not yet known.",
-            SmsTemplatePeekResult.INDETERMINATE,
+            "Contact-named workbooks are rejected before reading their shared strings.",
+            SmsTemplatePeekResult.NO_MATCH,
             SmsTemplatePeek.inspect("large-contacts.xlsx", ByteArrayInputStream(nonSmsWorkbook))
         )
         assertEquals(
