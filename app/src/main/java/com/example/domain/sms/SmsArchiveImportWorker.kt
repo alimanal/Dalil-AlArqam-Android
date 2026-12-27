@@ -289,7 +289,11 @@ class SmsArchiveImportWorker(
             return if (runAttemptCount < MAX_BATCH_RETRIES) {
                 Result.retry()
             } else {
-                runCatching { journal.pauseBatch(batchId, error.message ?: "تعذر تجهيز دفعة SMS.") }
+                try {
+                    journal.pauseBatch(batchId, error.message ?: "تعذر تجهيز دفعة SMS.")
+                } catch (pauseError: Exception) {
+                    error.addSuppressed(pauseError)
+                }
                 Result.failure(workDataOf(
                     KEY_ERROR to "تعذر تجهيز دفعة SMS بعد $MAX_BATCH_RETRIES محاولات. بقيت ملفات الاستعادة محفوظة."
                 ))
@@ -569,7 +573,11 @@ class SmsArchiveImportWorker(
             return if (runAttemptCount < MAX_BATCH_RETRIES) {
                 Result.retry()
             } else {
-                runCatching { journal.pauseBatch(batchId, error.message ?: "تعذر إكمال دفعة SMS.") }
+                try {
+                    journal.pauseBatch(batchId, error.message ?: "تعذر إكمال دفعة SMS.")
+                } catch (pauseError: Exception) {
+                    error.addSuppressed(pauseError)
+                }
                 Result.failure(workDataOf(
                     KEY_ERROR to "تعذر إكمال دفعة SMS بعد $MAX_BATCH_RETRIES محاولات. احتُفظ بنقاط الاستعادة والبيانات المحفوظة."
                 ))
@@ -683,7 +691,7 @@ class SmsArchiveImportWorker(
             val sheetMapping = mappingList.single()
 
             val reader = try {
-                SmsStreamingReaderFactory.open(preparedTask.sourceFile, applicationContext.cacheDir)
+                SmsStreamingReaderFactory.open(preparedTask.sourceFile, applicationContext.cacheDir, diskSpaceGuard = AndroidSmsSharedStringsDiskSpaceGuard(applicationContext))
             } catch (error: IllegalArgumentException) {
                 throw SmsArchivePermanentReadException(error.message ?: "بنية ملف SMS غير صالحة.", error)
             }
@@ -1041,7 +1049,7 @@ class SmsArchiveImportWorker(
             task = journal.incrementAttemptCount(taskId)
                 ?: return TaskOutcome(Result.failure(workDataOf(KEY_ERROR to "تعذر تحديث محاولة استيراد ملف SMS.")))
             val openedReader = try {
-                SmsStreamingReaderFactory.open(sourceFile, applicationContext.cacheDir)
+                SmsStreamingReaderFactory.open(sourceFile, applicationContext.cacheDir, diskSpaceGuard = AndroidSmsSharedStringsDiskSpaceGuard(applicationContext))
             } catch (error: IllegalArgumentException) {
                 // Signature, extension and package validation belongs to this source boundary.
                 // Mapping/Room IllegalArgumentException elsewhere must never skip a valid file.
