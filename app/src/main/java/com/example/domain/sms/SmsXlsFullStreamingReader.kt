@@ -209,8 +209,13 @@ internal class SmsXlsFullStreamingReader(
                             }
                         }
                     }
-                    is BlankRecord -> if (currentWorksheetStarted) {
-                        if (!moveToCell(record)) return STOP_PROCESSING
+                    is BlankRecord -> if (
+                        currentWorksheetStarted &&
+                        record.row == currentRowIndex &&
+                        currentCells.isNotEmpty()
+                    ) {
+                        // Preserve trailing blank columns only after this row already contains
+                        // values. Standalone styled blank rows are ignored without allocating a row.
                         putCell(record.column.toInt(), "")
                     }
                     is BoolErrRecord -> if (currentWorksheetStarted) {
