@@ -31,7 +31,8 @@ internal object SmsTemplatePeek {
     private const val HEADER_DATA_LOOKAHEAD_ROWS = 30
     private const val MAX_DELIMITED_PEEK_BYTES = 128 * 1024
     private const val MAX_TEMPLATE_PEEK_ROWS = 60
-    private const val MAX_STREAM_XLSX_PEEK_ROWS = MAX_TEMPLATE_PEEK_ROWS
+    private const val MAX_STREAM_XLSX_PEEK_ROWS =
+        MAX_TEMPLATE_PEEK_ROWS + VALID_DATA_ROWS_AFTER_HEADER
     private const val MAX_SHARED_STRINGS = 1_000
     private const val MAX_PEEK_SHARED_STRINGS_BYTES = 8L * 1024L * 1024L
     private const val MAX_PEEK_SHARED_STRING_CHARS = 16 * 1024
@@ -64,9 +65,9 @@ internal object SmsTemplatePeek {
     }
 
     /**
-     * Fast non-seekable Excel precheck. XLSX uses ZipInputStream and inspects at most
-     * the first 60 worksheet rows. XLS remains indeterminate because the legacy JXL reader
-     * requires random access.
+     * Fast non-seekable Excel precheck. XLSX uses ZipInputStream, identifies a header only
+     * within the first 60 worksheet rows, and reads up to five following data rows for validation.
+     * XLS remains indeterminate because the legacy JXL reader requires random access.
      */
     fun inspect(fileName: String, input: InputStream): SmsTemplatePeekResult {
         if (!isExcelWorkbookName(fileName)) return SmsTemplatePeekResult.NO_MATCH
@@ -157,7 +158,7 @@ internal object SmsTemplatePeek {
             }
         } catch (_: Exception) {
             // This is a strict template allowlist: malformed/incomplete peeks are not candidates.
-            SmsTemplatePeekResult.NO_MATCH
+            SmsTemplatePeekResult.INDETERMINATE
         }
     }
 
@@ -256,7 +257,7 @@ internal object SmsTemplatePeek {
                 }
                 val sheetName = sheetReference.name.ifBlank { "ورقة 1" }
                 val sample = zip.getInputStream(worksheetEntry).use { input ->
-                    readWorksheetPrefix(input, sheetName, sharedStrings, maxPreviewRows = MAX_TEMPLATE_PEEK_ROWS)
+                    readWorksheetPrefix(input, sheetName, sharedStrings)
                 }
                 val unresolved = sample.any { row ->
                     row.cells.any { it.startsWith(SHARED_PREFIX) }
@@ -652,14 +653,21 @@ internal object SmsTemplatePeek {
         rows: List<SmsRawSpreadsheetRow>
     ): Boolean = isStrictSmsTemplate(fileName, rows)
 
-    private fun isStrictSmsTemplate(fileName: String, rows: List<SmsRawSpreadsheetRow>): Boolean {
+    private fun isStrictSmsTemplate(
+        fileName: String,
+        rows: List<SmsRawSpreadsheetRow>,
+        maximumHeaderRow: Long? = null
+    ): Boolean {
         if (rows.isEmpty()) return false
+        val detection = SmsColumnDetector.detect(rows)
+        val headerRow = detection.headerRowNumber ?: return false
+        if (maximumHeaderRow != null && headerRow > maximumHeaderRow) return false
         val contentType = SheetContentClassifier.classifySmsSheet(
             rows = rows.map { it.cells },
             fileName = fileName,
             sheetName = rows.first().sheetName
         ).type
-        return contentType == SheetContentType.SMS && SmsColumnDetector.detect(rows).mapping != null
+        return contentType == SheetContentType.SMS && detection.mapping != null
     }
 
     private fun resolveCell(type: String, raw: String, sharedStrings: Map<Long, String>): String {
