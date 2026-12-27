@@ -103,17 +103,13 @@ internal object SmsTemplatePeek {
                                 return@use SmsTemplatePeekResult.NO_MATCH
                             }
                             val peek = readSharedStringsForStream(NonClosingInputStream(zip))
-                            if (peek.exceededLimits) {
-                                // In large workbooks, the template header must occur early in the
-                                // shared-string table because it is encountered before message data.
-                                // Only a plausible SMS header is allowed to stage for the seekable
-                                // strict check; non-SMS workbooks stop here without copying.
-                                return@use if (peek.hasSmsHeaderCandidate) {
-                                    SmsTemplatePeekResult.INDETERMINATE
-                                } else {
-                                    SmsTemplatePeekResult.NO_MATCH
-                                }
+                            if (peek.exceededLimits && !peek.hasSmsHeaderCandidate) {
+                                // A non-SMS shared-string table is rejected at the bounded prefix.
+                                return@use SmsTemplatePeekResult.NO_MATCH
                             }
+                            // For a plausible SMS header, the helper has streamed the remainder
+                            // of this ZIP member without retaining it. Keep its bounded prefix so
+                            // we can still reach workbook.xml and classify the first 60 rows.
                             sharedStrings = peek.values
                             zip.closeEntry()
                         }
@@ -341,9 +337,10 @@ internal object SmsTemplatePeek {
     )
 
     /**
-     * A non-seekable SAF stream cannot jump over a large sharedStrings entry. Read only a
-     * bounded prefix, and stage only when that prefix already contains a plausible approved
-     * SMS header signature. Non-SMS shared-string tables are rejected without inflating the rest.
+     * A non-seekable SAF stream cannot jump over a large sharedStrings entry. Retain only
+     * a bounded prefix; if it contains a plausible approved SMS header, drain the remaining XML
+     * without retaining it so workbook.xml and the first worksheet can still be classified.
+     * Non-SMS shared-string tables are rejected as soon as the bounded prefix proves no candidate.
      */
     private fun readSharedStringsForStream(input: InputStream): SharedStringsStreamPeek {
         val result = LinkedHashMap<Long, String>(MAX_SHARED_STRINGS)
@@ -353,6 +350,8 @@ internal object SmsTemplatePeek {
         var event = parser.eventType
         var index = 0L
         var estimatedMemoryBytes = 0L
+        var exceededLimits = false
+        var hasSmsHeaderCandidate = false
         var insideString = false
         var insideText = false
         val value = StringBuilder()
@@ -376,19 +375,25 @@ internal object SmsTemplatePeek {
                     "t" -> insideText = false
                     "si" -> if (insideString) {
                         val sharedString = value.toString()
-                        estimatedMemoryBytes += sharedString.length.toLong() * 2L + 40L
-                        if (index >= MAX_SHARED_STRINGS || estimatedMemoryBytes > MAX_PEEK_SHARED_STRINGS_BYTES) {
-                            val candidate = SmsColumnDetector.isSmsHeaderRow(result.values.toList())
-                            return SharedStringsStreamPeek(result, true, candidate)
+                        if (!exceededLimits) {
+                            estimatedMemoryBytes += sharedString.length.toLong() * 2L + 40L
+                            if (index >= MAX_SHARED_STRINGS || estimatedMemoryBytes > MAX_PEEK_SHARED_STRINGS_BYTES) {
+                                hasSmsHeaderCandidate = SmsColumnDetector.isSmsHeaderRow(result.values.toList())
+                                if (!hasSmsHeaderCandidate) {
+                                    return SharedStringsStreamPeek(result, true, false)
+                                }
+                                exceededLimits = true
+                            } else {
+                                result[index++] = sharedString
+                            }
                         }
-                        result[index++] = sharedString
                         insideString = false
                     }
                 }
             }
             event = parser.next()
         }
-        return SharedStringsStreamPeek(result, false, false)
+        return SharedStringsStreamPeek(result, exceededLimits, hasSmsHeaderCandidate)
     }
 
     private fun readSharedStrings(input: InputStream): Map<Long, String> {
