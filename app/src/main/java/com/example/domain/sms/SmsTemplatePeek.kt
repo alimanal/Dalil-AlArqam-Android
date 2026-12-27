@@ -30,7 +30,8 @@ internal object SmsTemplatePeek {
     private const val VALID_DATA_ROWS_AFTER_HEADER = 5
     private const val HEADER_DATA_LOOKAHEAD_ROWS = 30
     private const val MAX_DELIMITED_PEEK_BYTES = 128 * 1024
-    private const val MAX_STREAM_XLSX_PEEK_ROWS = 15
+    private const val MAX_TEMPLATE_PEEK_ROWS = 60
+    private const val MAX_STREAM_XLSX_PEEK_ROWS = MAX_TEMPLATE_PEEK_ROWS
     private const val MAX_SHARED_STRINGS = 1_000
     private const val MAX_PEEK_SHARED_STRINGS_BYTES = 8L * 1024L * 1024L
     private const val MAX_PEEK_SHARED_STRING_CHARS = 16 * 1024
@@ -77,24 +78,28 @@ internal object SmsTemplatePeek {
             ZipInputStream(input).use { zip ->
                 var workbookSheetCount: Int? = null
                 var sharedStrings: Map<Long, String> = emptyMap()
-                var sawWorksheet = false
+
                 while (true) {
-                    val entry = zip.nextEntry ?: break
+                    val entry = zip.nextEntry ?: return@use SmsTemplatePeekResult.NO_MATCH
                     when {
                         entry.name == "xl/workbook.xml" -> {
-                            workbookSheetCount = readWorkbookSheetCount(NonClosingInputStream(zip))
+                            val sheetCount = readWorkbookSheetCount(NonClosingInputStream(zip))
+                            workbookSheetCount = sheetCount
+                            // Fail closed immediately. Returning from use closes the ZIP stream
+                            // without advancing to, or inflating, any following ZIP entry.
+                            if (sheetCount != 1) return@use SmsTemplatePeekResult.NO_MATCH
                             zip.closeEntry()
                         }
                         entry.name == "xl/sharedStrings.xml" -> {
+                            if (workbookSheetCount != 1) return@use SmsTemplatePeekResult.NO_MATCH
                             sharedStrings = readSharedStrings(NonClosingInputStream(zip))
-                            // More than the bounded peek table is a safe staging fallback.
                             if (sharedStrings.size >= MAX_SHARED_STRINGS) {
-                                return SmsTemplatePeekResult.INDETERMINATE
+                                return@use SmsTemplatePeekResult.NO_MATCH
                             }
                             zip.closeEntry()
                         }
                         worksheetPath.matches(entry.name) -> {
-                            sawWorksheet = true
+                            if (workbookSheetCount != 1) return@use SmsTemplatePeekResult.NO_MATCH
                             val sheetName = entry.name.substringAfterLast('/').substringBeforeLast('.')
                             val rows = readWorksheetPrefix(
                                 NonClosingInputStream(zip),
@@ -105,34 +110,29 @@ internal object SmsTemplatePeek {
                             val unresolved = rows.any { row ->
                                 row.cells.any { it.startsWith(SHARED_PREFIX) }
                             }
-                            if (unresolved) return SmsTemplatePeekResult.INDETERMINATE
-                            if (isStrictSmsTemplate(fileName, rows)) {
-                                return when (workbookSheetCount) {
-                                    1 -> SmsTemplatePeekResult.MATCH
-                                    null -> SmsTemplatePeekResult.INDETERMINATE
-                                    else -> SmsTemplatePeekResult.NO_MATCH
-                                }
-                            }
-                            val contentType = SheetContentClassifier.classifySmsSheet(
-                                rows = rows.map { it.cells },
-                                fileName = fileName,
-                                sheetName = sheetName
-                            ).type
-                            return if (workbookSheetCount == 1 &&
-                                contentType in setOf(SheetContentType.CONTACTS, SheetContentType.CALL_LOG)
-                            ) {
-                                SmsTemplatePeekResult.NO_MATCH
+                            if (unresolved) return@use SmsTemplatePeekResult.NO_MATCH
+
+                            // Terminal decision: do not call nextEntry/closeEntry after the first
+                            // worksheet. A non-match must not inflate its remaining bytes or any
+                            // following workbook member.
+                            return@use if (isStrictSmsTemplate(fileName, rows)) {
+                                SmsTemplatePeekResult.MATCH
                             } else {
-                                SmsTemplatePeekResult.INDETERMINATE
+                                SmsTemplatePeekResult.NO_MATCH
                             }
                         }
+                        workbookSheetCount == null -> {
+                            // A non-standard ZIP member before workbook.xml cannot be skipped
+                            // on a one-pass SAF stream without inflating it.
+                            return@use SmsTemplatePeekResult.NO_MATCH
+                        }
+                        else -> zip.closeEntry()
                     }
                 }
-                if (!sawWorksheet) SmsTemplatePeekResult.NO_MATCH
-                else SmsTemplatePeekResult.INDETERMINATE
             }
         } catch (_: Exception) {
-            SmsTemplatePeekResult.INDETERMINATE
+            // This is a strict template allowlist: malformed/incomplete peeks are not candidates.
+            SmsTemplatePeekResult.NO_MATCH
         }
     }
 
@@ -143,7 +143,10 @@ internal object SmsTemplatePeek {
         var event = parser.eventType
         var count = 0
         while (event != XmlPullParser.END_DOCUMENT) {
-            if (event == XmlPullParser.START_TAG && parser.name == "sheet") count++
+            if (event == XmlPullParser.START_TAG && parser.name == "sheet") {
+                count++
+                if (count > 1) return count
+            }
             event = parser.next()
         }
         return count
@@ -228,7 +231,7 @@ internal object SmsTemplatePeek {
                 }
                 val sheetName = sheetReference.name.ifBlank { "ورقة 1" }
                 val sample = zip.getInputStream(worksheetEntry).use { input ->
-                    readWorksheetPrefix(input, sheetName, sharedStrings)
+                    readWorksheetPrefix(input, sheetName, sharedStrings, maxPreviewRows = MAX_TEMPLATE_PEEK_ROWS)
                 }
                 val unresolved = sample.any { row ->
                     row.cells.any { it.startsWith(SHARED_PREFIX) }
