@@ -2425,6 +2425,21 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
 
+        val pausedBatchId = journal.getPausedBatchIds().firstOrNull()
+        if (pausedBatchId != null) {
+            val paused = journal.getBatchManifest(pausedBatchId)
+            withContext(Dispatchers.Main.immediate) {
+                _state.update {
+                    it.copy(
+                        isImporting = false,
+                        importStage = null,
+                        errorMessage = paused?.pausedFailure ?: "توقفت دفعة SMS مع الاحتفاظ بملفات الاستعادة؛ يلزم استئنافها يدوياً."
+                    )
+                }
+            }
+            return
+        }
+
         // Compatibility: recover tasks written by the previous single-file worker.
         val legacyTask = journal.getAllTasks().firstOrNull { it.batchId == null } ?: return
         val legacyId = runCatching { UUID.fromString(legacyTask.taskId) }.getOrNull() ?: return
@@ -2771,15 +2786,20 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 when (info.state) {
                     WorkInfo.State.SUCCEEDED -> {
                         val output = info.outputData
+                        val isLegacySkipped = output.getBoolean(SmsArchiveImportWorker.KEY_SKIP_FILE, false)
+                        val isLegacyDuplicate = output.getBoolean(SmsArchiveImportWorker.KEY_DUPLICATE_SOURCE, false)
                         val importedCount = output.getInt(
                             SmsArchiveImportWorker.KEY_IMPORTED_FILES_COUNT,
-                            if (output.getString(SmsArchiveImportWorker.KEY_FILE_NAME).isNullOrBlank()) 0 else 1
+                            if (isLegacySkipped || isLegacyDuplicate || output.getString(SmsArchiveImportWorker.KEY_FILE_NAME).isNullOrBlank()) 0 else 1
                         )
-                        val skippedCount = output.getInt(SmsArchiveImportWorker.KEY_SKIPPED_FILES_COUNT, 0)
-                        val duplicateCount = output.getInt(SmsArchiveImportWorker.KEY_DUPLICATE_FILES_COUNT, 0)
+                        val skippedCount = output.getInt(SmsArchiveImportWorker.KEY_SKIPPED_FILES_COUNT, if (isLegacySkipped) 1 else 0)
+                        val duplicateCount = output.getInt(SmsArchiveImportWorker.KEY_DUPLICATE_FILES_COUNT, if (isLegacyDuplicate) 1 else 0)
                         val duplicateRows = output.getLong(SmsArchiveImportWorker.KEY_DUPLICATE_ROWS, 0L)
                         val issues = output.getString(SmsArchiveImportWorker.KEY_SKIPPED_FILE_ISSUES)
-                            ?.lines()?.filter(String::isNotBlank).orEmpty()
+                            ?.lines()?.filter(String::isNotBlank).orEmpty().ifEmpty {
+                                if (isLegacySkipped) listOf(output.getString(SmsArchiveImportWorker.KEY_ERROR) ?: "تم تخطي ملف دون تفاصيل.")
+                                else emptyList()
+                            }
                         output.getString(SmsArchiveImportWorker.KEY_BATCH_ID)?.let { completedBatchId ->
                             viewModelScope.launch(Dispatchers.IO) {
                                 journal.markBatchResultAcknowledged(completedBatchId)
@@ -2804,7 +2824,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                                     append("اكتمل استيراد دفعة SMS: نجح $importedCount ملفاً")
                                     if (duplicateCount > 0) append("، وتجاوزنا $duplicateCount ملفاً مكرراً")
                                     if (duplicateRows > 0L) append("، وتجاوزنا $duplicateRows رسالة مكررة")
-                                    if (skippedCount > 0) append("، وتم تخطي $skippedCount ملفاً تالفاً؛ راجع تفاصيلها أدناه")
+                                    if (skippedCount > 0) append("، وتم تخطي $skippedCount ملفاً مستبعداً؛ راجع تفاصيلها أدناه")
                                     append(".")
                                 }
                             )
