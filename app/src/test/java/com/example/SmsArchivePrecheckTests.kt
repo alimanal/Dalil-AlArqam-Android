@@ -59,52 +59,67 @@ class SmsArchivePrecheckTests {
             worksheet = strictTemplateWorksheet(),
             trailingPayload = trailingPayload
         )
+        val directory = java.nio.file.Files.createTempDirectory("sms-small-folder-19").toFile()
+        try {
+            repeat(16) { index ->
+                val bytes = if (index < 8) multiSheetWorkbook else nonMatchingSingleSheet
+                File(directory, "non-sms-" + index + ".xlsx").writeBytes(bytes)
+            }
+            repeat(3) { index ->
+                File(directory, "sms-" + index + ".xlsx").writeBytes(
+                    workbookWithWorksheet(strictTemplateWorksheet())
+                )
+            }
 
-        val startedNanos = System.nanoTime()
-        repeat(16) { index ->
-            val bytes = if (index < 8) multiSheetWorkbook else nonMatchingSingleSheet
-            var bytesRead = 0L
-            val counted = object : FilterInputStream(ByteArrayInputStream(bytes)) {
-                override fun read(): Int {
-                    val value = super.read()
-                    if (value >= 0) bytesRead++
-                    return value
+            val files = directory.listFiles().orEmpty().sortedBy { it.name }
+            assertEquals("The fixture must represent the reported 19-file folder.", 19, files.size)
+
+            val startedNanos = System.nanoTime()
+            files.filter { it.name.startsWith("non-sms-") }.forEach { file ->
+                var bytesRead = 0L
+                val counted = object : FilterInputStream(java.io.FileInputStream(file)) {
+                    override fun read(): Int {
+                        val value = super.read()
+                        if (value >= 0) bytesRead++
+                        return value
+                    }
+
+                    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                        val count = super.read(buffer, offset, length)
+                        if (count > 0) bytesRead += count
+                        return count
+                    }
                 }
 
-                override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-                    val count = super.read(buffer, offset, length)
-                    if (count > 0) bytesRead += count
-                    return count
+                assertEquals(
+                    "Every non-SMS workbook must be rejected before staging: " + file.name,
+                    SmsTemplatePeekResult.NO_MATCH,
+                    SmsTemplatePeek.inspect(file.name, counted)
+                )
+                assertTrue(
+                    "Rejected workbook " + file.name + " must leave its large ZIP remainder unread (read=" + bytesRead + " total=" + file.length() + ").",
+                    bytesRead < file.length() - trailingPayload.size / 2
+                )
+            }
+
+            files.filter { it.name.startsWith("sms-") }.forEach { file ->
+                java.io.FileInputStream(file).use { input ->
+                    assertEquals(
+                        "All three approved SMS workbooks must pass the strict gate.",
+                        SmsTemplatePeekResult.MATCH,
+                        SmsTemplatePeek.inspect(file.name, input)
+                    )
                 }
             }
 
-            assertEquals(
-                "Every non-SMS workbook must be rejected before staging.",
-                SmsTemplatePeekResult.NO_MATCH,
-                SmsTemplatePeek.inspect("non-sms-$index.xlsx", counted)
-            )
+            val elapsedMs = (System.nanoTime() - startedNanos) / 1_000_000L
             assertTrue(
-                "Rejected workbook $index must leave its large ZIP remainder unread (read=$bytesRead total=${bytes.size}).",
-                bytesRead < bytes.size - trailingPayload.size / 2
+                "The 19-file folder precheck should complete in less than one second (actual=" + elapsedMs + "ms).",
+                elapsedMs < 1_000L
             )
+        } finally {
+            directory.deleteRecursively()
         }
-
-        repeat(3) { index ->
-            assertEquals(
-                "The three allowed SMS templates must still pass the strict gate.",
-                SmsTemplatePeekResult.MATCH,
-                SmsTemplatePeek.inspect(
-                    "sms-$index.xlsx",
-                    ByteArrayInputStream(workbookWithWorksheet(strictTemplateWorksheet()))
-                )
-            )
-        }
-
-        val elapsedMs = (System.nanoTime() - startedNanos) / 1_000_000L
-        assertTrue(
-            "The 19-file precheck fixture should complete in less than one second (actual=${elapsedMs}ms).",
-            elapsedMs < 1_000L
-        )
     }
 
     @Test
