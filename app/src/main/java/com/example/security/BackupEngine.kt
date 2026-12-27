@@ -1577,6 +1577,9 @@ class BackupEngine(
             // Old backups can contain classified month archives without an explicit year marker.
             // Add only missing year containers after exact record-count verification; never rewrite IDs.
             dao.ensureYearContainersForClassifiedArchives()
+            // Archive overview queries no longer observe child message/file tables during imports.
+            // Invalidate exactly once after the complete backup restore, without rewriting timestamps.
+            dao.invalidateArchiveOverview()
             requireBackupRestorePermission(BACKUP_TYPE_SMS)
         }
         disposePreview(preview)
