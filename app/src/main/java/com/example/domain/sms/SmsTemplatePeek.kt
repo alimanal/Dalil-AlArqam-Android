@@ -44,7 +44,9 @@ internal object SmsTemplatePeek {
         "[Content_Types].xml",
         "_rels/.rels",
         "docProps/app.xml",
-        "docProps/core.xml"
+        "docProps/core.xml",
+        "xl/styles.xml",
+        "xl/theme/theme1.xml"
     )
 
     fun inspect(fileName: String, file: File): SmsTemplatePeekResult =
@@ -97,7 +99,9 @@ internal object SmsTemplatePeek {
                             zip.closeEntry()
                         }
                         entry.name == "xl/sharedStrings.xml" -> {
-                            if (workbookSheetCount != 1) return@use SmsTemplatePeekResult.NO_MATCH
+                            if (workbookSheetCount != null && workbookSheetCount != 1) {
+                                return@use SmsTemplatePeekResult.NO_MATCH
+                            }
                             val peek = readSharedStringsForStream(NonClosingInputStream(zip))
                             if (peek.exceededLimits) {
                                 // In large workbooks, the template header must occur early in the
