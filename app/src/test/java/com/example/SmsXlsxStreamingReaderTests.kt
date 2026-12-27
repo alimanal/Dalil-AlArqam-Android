@@ -25,13 +25,14 @@ class SmsXlsxStreamingReaderTests {
     @Test
     fun sharedStringDiskSpillStopsAtCumulativeByteLimitAndCleansFiles() {
         val directory = java.nio.file.Files.createTempDirectory("sms-shared-spill-limit").toFile()
-        val store = SmsSharedStringsDiskStore(directory, maxDiskBytes = 11L)
+        val store = SmsSharedStringsDiskStore(directory, maxDiskBytes = 23L)
         try {
-            store.append("abc") // 4-byte length prefix + 3 UTF-8 bytes.
+            // 4-byte length prefix + 3 UTF-8 bytes + one 8-byte index entry.
+            store.append("abc")
             assertEquals("abc", store.get(0L))
             var rejected = false
             try {
-                store.append("12345") // Would make the spill 16 bytes in total.
+                store.append("12345") // Data record plus another 8-byte index entry exceeds 23 bytes.
             } catch (_: IOException) {
                 rejected = true
             }
