@@ -566,7 +566,7 @@ class SmsArchiveImportWorker(
         } catch (error: Exception) {
             // A failed writer transaction rolls back. Earlier committed chunks remain safe:
             // the indexed duplicate lookup recognizes them on resume. Preserve journal/files.
-            if (runAttemptCount < MAX_BATCH_RETRIES) {
+            return if (runAttemptCount < MAX_BATCH_RETRIES) {
                 Result.retry()
             } else {
                 runCatching { journal.pauseBatch(batchId, error.message ?: "تعذر إكمال دفعة SMS.") }
