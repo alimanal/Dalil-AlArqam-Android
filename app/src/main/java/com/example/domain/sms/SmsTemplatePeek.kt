@@ -3,7 +3,6 @@ package com.example.domain.sms
 import android.util.Xml
 import com.example.domain.importer.SheetContentClassifier
 import com.example.domain.importer.SheetContentType
-import jxl.Workbook
 import org.xmlpull.v1.XmlPullParser
 import java.io.BufferedReader
 import java.io.File
@@ -69,7 +68,7 @@ internal object SmsTemplatePeek {
     /**
      * Fast non-seekable Excel precheck. XLSX uses ZipInputStream, identifies a header only
      * within the first 60 worksheet rows, and reads up to five following data rows for validation.
-     * XLS remains indeterminate because the legacy JXL reader requires random access.
+     * Binary XLS remains indeterminate on a non-seekable stream; its staged seekable copy is inspected with the bounded HSSF event reader.
      */
     fun inspect(fileName: String, input: InputStream): SmsTemplatePeekResult =
         inspectWithSnapshot(fileName, input).result
@@ -621,48 +620,29 @@ internal object SmsTemplatePeek {
 
     private fun inspectXls(fileName: String, file: File): SmsTemplatePeekInspection {
         return try {
-            val workbook = Workbook.getWorkbook(file)
-            try {
-                if (workbook.sheets.size != 1) {
-                    return SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
-                }
-                val sheet = workbook.sheets.single()
-                val rows = ArrayList<SmsRawSpreadsheetRow>(HEADER_SCAN_ROWS + VALID_DATA_ROWS_AFTER_HEADER)
-                val rowLimit = minOf(sheet.rows, HEADER_SCAN_ROWS + HEADER_DATA_LOOKAHEAD_ROWS)
-                val columnLimit = minOf(sheet.columns, MAX_COLUMNS)
-                var detectedHeaderRow: Long? = null
-                var potentialHeaderSeen = false
-                for (rowIndex in 0 until rowLimit) {
-                    val cells = (0 until columnLimit).map { column ->
-                        sheet.getCell(column, rowIndex).contents.orEmpty()
-                    }
-                    if (cells.any(String::isNotBlank)) {
-                        rows += SmsRawSpreadsheetRow(
-                            sheet.name.ifBlank { "ورقة 1" },
-                            rowIndex + 1L,
-                            cells
-                        )
-                        if (SmsColumnDetector.isSmsHeaderRow(cells)) potentialHeaderSeen = true
-                        if (detectedHeaderRow == null && potentialHeaderSeen) {
-                            detectedHeaderRow = SmsColumnDetector.detect(rows).headerRowNumber
-                        }
-                        val headerRow = detectedHeaderRow
-                        if (headerRow != null &&
-                            rows.count { it.rowNumber > headerRow } >= VALID_DATA_ROWS_AFTER_HEADER
-                        ) break
-                    }
-                }
-                if (isStrictSmsTemplate(fileName, rows)) {
+            SmsXlsStreamingReader(file).use { reader ->
+                val sheet = reader.sheets().singleOrNull()
+                    ?: return SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
+                val rows = reader.previewRowsSnapshot
+                val headerRow = SmsColumnDetector.detect(rows).headerRowNumber
+                if (headerRow != null && isStrictSmsTemplate(
+                        fileName,
+                        rows,
+                        maximumHeaderRow = MAX_TEMPLATE_PEEK_ROWS.toLong()
+                    )
+                ) {
+                    val boundedSample = rows.asSequence()
+                        .filter { it.rowNumber >= headerRow }
+                        .take(VALID_DATA_ROWS_AFTER_HEADER + 1)
+                        .toList()
                     SmsTemplatePeekInspection(
                         result = SmsTemplatePeekResult.MATCH,
-                        sheetName = sheet.name.ifBlank { "ورقة 1" },
-                        sampleRows = rows
+                        sheetName = sheet.name,
+                        sampleRows = boundedSample
                     )
                 } else {
                     SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
                 }
-            } finally {
-                workbook.close()
             }
         } catch (_: Exception) {
             SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)

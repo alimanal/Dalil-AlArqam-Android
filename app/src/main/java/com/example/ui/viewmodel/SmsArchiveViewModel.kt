@@ -2132,7 +2132,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                                     // ZipFile("/proc/self/fd/...") may fail for genuine SAF providers.
                                     // Retry with the provider stream instead of copying an indeterminate file.
                                     if (descriptorResult == com.example.domain.sms.SmsTemplatePeekResult.INDETERMINATE &&
-                                        name.substringAfterLast('.', "").lowercase() in setOf("xlsx", "xlsm")
+                                        name.substringAfterLast('.', "").lowercase() in setOf("xlsx", "xlsm", "xls")
                                     ) {
                                         useSafStream = true
                                     }
@@ -2246,7 +2246,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         ?.let { Triple(it.sheetName!!, it.sheetEntryPath, it.sampleRows) }
                     // A usable SAF stream can return MATCH without a /proc/self/fd seekable handle.
                     // Keep that already-classified sample. If the stream was INDETERMINATE, retry
-                    // the staged seekable XLSX snapshot once before using the general row reader.
+                    // the staged seekable XLS/XLSX snapshot once before using the general row reader.
                     val stagedPeekInspection = if (
                         reusablePeekSample == null &&
                         name.substringAfterLast('.', "").lowercase() in setOf("xlsx", "xlsm")
@@ -2277,7 +2277,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             }
                             Triple(
                                 sheet.name,
-                                sheet.entryPath.takeIf { name.substringAfterLast('.', "").lowercase() in setOf("xlsx", "xlsm") },
+                                sheet.entryPath.takeIf { name.substringAfterLast('.', "").lowercase() in setOf("xlsx", "xlsm", "xls") },
                                 stagedSample
                             )
                         }

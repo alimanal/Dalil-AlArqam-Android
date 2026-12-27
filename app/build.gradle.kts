@@ -158,6 +158,7 @@ dependencies {
   implementation(libs.bcprov.jdk18on)
   implementation(libs.libphonenumber)
   implementation(libs.jxl)
+  implementation(libs.apache.poi)
   implementation(libs.androidx.work.runtime)
   implementation(libs.kotlinx.serialization.json)
   implementation(libs.coil.compose)
