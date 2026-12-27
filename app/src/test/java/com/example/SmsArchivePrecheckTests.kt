@@ -11,6 +11,7 @@ import com.example.domain.sms.SmsArchiveMonotonicProgress
 import com.example.domain.sms.SmsArchiveProgressSnapshot
 import com.example.domain.sms.SmsTemplatePeek
 import com.example.domain.sms.SmsTemplatePeekResult
+import com.example.domain.sms.SmsStreamingReaderFactory
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.robolectric.RuntimeEnvironment
@@ -462,6 +463,71 @@ class SmsArchivePrecheckTests {
         }
 
         assertEquals(listOf(null, "file-1", null, "file-3"), results)
+    }
+
+    @Test
+    fun sharedStringsBeyondMemoryBudgetSpillToBoundedDiskStoreAndCleanUp() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val cacheDirectory = File(context.cacheDir, "sms-shared-strings-test-${System.nanoTime()}")
+        assertTrue(cacheDirectory.mkdirs())
+        val file = File.createTempFile("sms-shared-strings-large-", ".xlsx", context.cacheDir)
+        val expected = "value-21000-" + "x".repeat(600)
+        try {
+            ZipOutputStream(file.outputStream().buffered()).use { zip ->
+                addEntry(
+                    zip,
+                    "xl/workbook.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>"""
+                )
+                addEntry(
+                    zip,
+                    "xl/_rels/workbook.xml.rels",
+                    """<?xml version="1.0" encoding="UTF-8"?><Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"""
+                )
+                zip.putNextEntry(ZipEntry("xl/sharedStrings.xml"))
+                zip.write("<sst>".toByteArray(Charsets.UTF_8))
+                repeat(21_001) { index ->
+                    val value = if (index == 21_000) expected else "value-$index-" + "x".repeat(600)
+                    zip.write("<si><t>".toByteArray(Charsets.UTF_8))
+                    zip.write(value.toByteArray(Charsets.UTF_8))
+                    zip.write("</t></si>".toByteArray(Charsets.UTF_8))
+                }
+                zip.write("</sst>".toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+                addEntry(
+                    zip,
+                    "xl/worksheets/sheet1.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData><row r="1"><c r="A1" t="s"><v>21000</v></c></row></sheetData></worksheet>"""
+                )
+            }
+
+            val reader = SmsStreamingReaderFactory.open(file, cacheDirectory, previewMode = false)
+            try {
+                val sheet = reader.sheets().single()
+                var resolvedValue = ""
+                reader.forEachRow(sheet) { row ->
+                    resolvedValue = row.cells.singleOrNull().orEmpty()
+                    true
+                }
+                assertEquals(expected, resolvedValue)
+                assertTrue(
+                    "The over-budget shared-string table must use its disk-backed index.",
+                    cacheDirectory.listFiles().orEmpty().any { it.name.startsWith("sms-shared-strings-index-") }
+                )
+            } finally {
+                reader.close()
+            }
+            assertFalse(
+                "Closing the reader must remove both shared-string spill files.",
+                cacheDirectory.listFiles().orEmpty().any {
+                    it.name.startsWith("sms-shared-strings-index-") ||
+                        it.name.startsWith("sms-shared-strings-data-")
+                }
+            )
+        } finally {
+            file.delete()
+            cacheDirectory.deleteRecursively()
+        }
     }
 
     @Test
