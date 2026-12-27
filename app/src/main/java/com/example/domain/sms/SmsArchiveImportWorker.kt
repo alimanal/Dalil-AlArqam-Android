@@ -46,6 +46,7 @@ private data class SmsArchiveBatchChunk(
     val excludedRows: Long = 0L,
     val invalidRows: Long = 0L,
     val reviewRows: Long = 0L,
+    val lastRowNumber: Long = 0L,
     val isTerminal: Boolean = false,
     val failure: Exception? = null,
     val enqueuedAtNanos: Long = 0L
@@ -370,6 +371,9 @@ class SmsArchiveImportWorker(
                         metricQueueWaitNanos.addAndGet((System.nanoTime() - chunk.enqueuedAtNanos).coerceAtLeast(0L))
                     }
                     val counters = taskCounters.getValue(chunk.taskId)
+                    if (chunk.lastRowNumber > preparedTask.task.lastCommittedRowNumber) {
+                        journal.save(preparedTask.task.copy(lastCommittedRowNumber = chunk.lastRowNumber))
+                    }
                     counters.totalRows += chunk.totalRows
                     counters.excludedRows += chunk.excludedRows
                     counters.invalidRows += chunk.invalidRows
@@ -579,6 +583,7 @@ class SmsArchiveImportWorker(
         var deltaInvalidRows = 0L
         var deltaReviewRows = 0L
         var lastPublishedRows = 0L
+        var lastProcessedRowNumber = task.lastCommittedRowNumber
         var lastPublishedAtMs = SystemClock.elapsedRealtime()
 
         suspend fun emitChunk(
@@ -600,6 +605,7 @@ class SmsArchiveImportWorker(
                     excludedRows = deltaExcludedRows,
                     invalidRows = deltaInvalidRows,
                     reviewRows = deltaReviewRows,
+                    lastRowNumber = lastProcessedRowNumber,
                     isTerminal = isTerminal,
                     failure = failure
                 )
@@ -621,7 +627,8 @@ class SmsArchiveImportWorker(
                     totalRows = deltaTotalRows,
                     excludedRows = deltaExcludedRows,
                     invalidRows = deltaInvalidRows,
-                    reviewRows = deltaReviewRows
+                    reviewRows = deltaReviewRows,
+                    lastRowNumber = lastProcessedRowNumber
                 )
             )
             deltaTotalRows = 0L
@@ -665,12 +672,15 @@ class SmsArchiveImportWorker(
                     val mapping = sheetMapping.toDomain()
                     try {
                         openedReader.forEachRow(sheet) { row ->
-                            if (
+                            if (row.rowNumber <= task.lastCommittedRowNumber) {
+                                true
+                            } else if (
                                 (sheetMapping.hasHeaderRow && row.rowNumber <= sheetMapping.headerRowNumber) ||
                                 SmsColumnDetector.isRepeatedHeaderRow(row.cells)
                             ) {
                                 true
                             } else {
+                                lastProcessedRowNumber = row.rowNumber
                                 totalRows++
                                 deltaTotalRows++
                                 val result = SmsImportPipeline.mapRow(
