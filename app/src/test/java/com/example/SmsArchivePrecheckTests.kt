@@ -5,12 +5,16 @@ import com.example.ui.viewmodel.SmsArchiveStagingByteBudget
 import com.example.ui.viewmodel.SmsArchiveAcceptedPreviewSlots
 import com.example.ui.viewmodel.calculateSmsStagingBudgetLimitBytes
 import com.example.ui.viewmodel.resolveSmsArchiveProgressDisplay
+import com.example.domain.sms.SmsArchiveImportTask
+import com.example.domain.sms.SmsArchiveImportTaskJournal
 import com.example.domain.sms.SmsArchiveMonotonicProgress
 import com.example.domain.sms.SmsArchiveProgressSnapshot
 import com.example.domain.sms.SmsTemplatePeek
 import com.example.domain.sms.SmsTemplatePeekResult
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import androidx.test.core.app.ApplicationProvider
+import android.content.Context
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -31,6 +35,33 @@ import java.util.zip.ZipOutputStream
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class SmsArchivePrecheckTests {
+
+    @Test
+    fun terminalBatchFailureIsPersistedAsPausedAndNeverAutoRequeued() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val journal = SmsArchiveImportTaskJournal(context)
+        val task = SmsArchiveImportTask(
+            taskId = "paused-task-test",
+            archiveId = 1L,
+            fileName = "messages.xlsx",
+            stagedFilePath = context.cacheDir.resolve("paused-messages.xlsx").absolutePath,
+            contentHash = "test-hash",
+            mappingsJson = "[]",
+            batchId = "paused-batch-test"
+        )
+        journal.saveBatch(listOf(task))
+        assertEquals(listOf("paused-batch-test"), journal.getPendingBatchIds())
+
+        journal.pauseBatch("paused-batch-test", "messages.xlsx: injected read failure")
+
+        val recoveredJournal = SmsArchiveImportTaskJournal(context)
+        assertTrue(recoveredJournal.getPendingBatchIds().isEmpty())
+        assertEquals(listOf("paused-batch-test"), recoveredJournal.getPausedBatchIds())
+        val manifest = recoveredJournal.getBatchManifest("paused-batch-test")
+        assertEquals(false, manifest?.isComplete)
+        assertEquals("messages.xlsx: injected read failure", manifest?.pausedFailure)
+        assertEquals("paused-task-test", recoveredJournal.get("paused-task-test")?.taskId)
+    }
 
     @Test
     fun batchProgressUsesOneStableUnitFromTheFirstUpdate() {
