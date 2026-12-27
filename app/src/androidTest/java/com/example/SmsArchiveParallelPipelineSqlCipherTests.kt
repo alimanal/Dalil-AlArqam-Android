@@ -28,6 +28,13 @@ import com.example.domain.sms.SmsArchiveImportTask
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import com.example.data.db.dao.SmsArchiveOverview
 import com.example.ui.viewmodel.SmsArchiveHierarchyBuilder
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 import org.junit.Assert.assertEquals
@@ -49,6 +56,97 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 @RunWith(AndroidJUnit4::class)
 class SmsArchiveParallelPipelineSqlCipherTests {
+
+    @Test
+    fun archiveOverviewDoesNotRecountMessageRowsUntilSourceFileCompletion() = runBlocking {
+        System.loadLibrary("sqlcipher")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val databaseName = "sms-overview-invalidation-\${System.nanoTime()}.db"
+        val databaseFile = context.getDatabasePath(databaseName)
+        val passphrase = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        val database = Room.databaseBuilder(context, DaleelDatabase::class.java, databaseName)
+            .openHelperFactory(SupportOpenHelperFactory(passphrase))
+            .addCallback(DaleelDatabase.SEED_CALLBACK)
+            .build()
+        val emissions = Channel<List<SmsArchiveOverview>>(Channel.UNLIMITED)
+        var observer: kotlinx.coroutines.Job? = null
+        var archiveId = 0L
+        try {
+            database.openHelper.writableDatabase
+            val dao = database.smsArchiveDao()
+            archiveId = dao.insertArchive(
+                SmsArchiveEntity(
+                    name = "SQLCipher archive overview invalidation",
+                    ownerName = "CI",
+                    ownerPhone = "+967771234567",
+                    createdAt = 1L,
+                    updatedAt = 1L
+                )
+            )
+            val sourceFileId = dao.insertArchiveFile(
+                SmsArchiveFileEntity(
+                    archiveId = archiveId,
+                    fileName = "overview-invalidation.xlsx",
+                    contentHash = "overview-invalidation-\${System.nanoTime()}",
+                    importedAt = 1L,
+                    status = "IMPORTING"
+                )
+            )
+
+            observer = launch(Dispatchers.IO) {
+                dao.observeArchives().collect { snapshot -> emissions.send(snapshot) }
+            }
+            val initial = withTimeout(5_000L) { emissions.receive().single() }
+            assertEquals(0L, initial.messageCount)
+
+            // Only sms_messages changes here. It must not invalidate the overview query.
+            dao.restoreMessages(
+                listOf(
+                    SmsMessageEntity(
+                        archiveId = archiveId,
+                        sourceFileId = sourceFileId,
+                        sheetName = "Messages",
+                        rowNumber = 1L,
+                        senderRaw = "+967771234567",
+                        receiverRaw = "+967770000001",
+                        senderNormalized = "+967771234567",
+                        receiverNormalized = "+967770000001",
+                        body = "SQLCipher invalidation test message",
+                        timestampMs = 1_800_000_000_001L,
+                        importedAt = 1_800_000_000_100L
+                    )
+                )
+            )
+            val unexpectedMessageWriteEmission = withTimeoutOrNull(750L) { emissions.receive() }
+            assertEquals(
+                "An SMS insert transaction must not re-run the archive overview COUNT(*) query.",
+                null,
+                unexpectedMessageWriteEmission
+            )
+
+            // File completion is the deliberate refresh boundary; the final count must now appear.
+            dao.updateFileStats(
+                fileId = sourceFileId,
+                totalRows = 1L,
+                importedRows = 1L,
+                excludedRows = 0L,
+                invalidRows = 0L,
+                reviewRows = 0L,
+                status = "COMPLETED"
+            )
+            val completed = withTimeout(5_000L) { emissions.receive().single() }
+            assertEquals(1L, completed.messageCount)
+            assertEquals(1, completed.fileCount)
+        } finally {
+            observer?.cancelAndJoin()
+            emissions.close()
+            database.close()
+            passphrase.fill(0)
+            if (archiveId > 0L) context.deleteDatabase(databaseName)
+            File(databaseFile.path + "-wal").delete()
+            File(databaseFile.path + "-shm").delete()
+        }
+    }
 
     @Test
     fun parallelProducersUseOneSqlCipherWriterAndDeduplicateAcrossSources() = runBlocking {
