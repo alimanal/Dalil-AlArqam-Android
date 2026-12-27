@@ -628,7 +628,7 @@ internal object SmsTemplatePeek {
                 if (headerRow != null && isStrictSmsTemplate(
                         fileName,
                         rows,
-                        maximumHeaderRow = MAX_TEMPLATE_PEEK_ROWS.toLong()
+                        maximumHeaderRow = HEADER_SCAN_ROWS.toLong()
                     )
                 ) {
                     val boundedSample = rows.asSequence()
