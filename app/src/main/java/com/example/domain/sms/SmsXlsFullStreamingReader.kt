@@ -114,6 +114,7 @@ internal class SmsXlsFullStreamingReader(
         var pendingStringFormula: FormulaRecord? = null
         var sharedStringTable: SSTRecord? = null
         var recordCount = 0L
+        var currentWorksheetStarted = false
 
         fun flushCurrentRow(): Boolean {
             if (currentRowIndex < 0 || currentCells.isEmpty()) return true
@@ -137,7 +138,10 @@ internal class SmsXlsFullStreamingReader(
         fun moveToRow(rowIndex: Int): Boolean {
             if (rowIndex < 0) return true
             if (currentRowIndex != rowIndex) {
-                if (!flushCurrentRow()) return false
+                if (!flushCurrentRow()) {
+                    currentRowKeepGoing = false
+                    return false
+                }
                 currentRowIndex = rowIndex
                 currentCells = TreeMap()
             }
@@ -167,27 +171,27 @@ internal class SmsXlsFullStreamingReader(
 
                 when (record) {
                     is SSTRecord -> sharedStringTable = record
-                    is BOFRecord -> Unit
-                    is LabelSSTRecord -> if (worksheetStarted) {
+                    is BOFRecord -> if (record.type == BOFRecord.TYPE_WORKSHEET) currentWorksheetStarted = true
+                    is LabelSSTRecord -> if (currentWorksheetStarted) {
                         if (!moveToCell(record)) return STOP_PROCESSING
                         putCell(
                             record.column.toInt(),
                             sharedStringTable?.getString(record.getSSTIndex())?.toString().orEmpty()
                         )
                     }
-                    is LabelRecord -> if (worksheetStarted) {
+                    is LabelRecord -> if (currentWorksheetStarted) {
                         if (!moveToCell(record)) return STOP_PROCESSING
                         putCell(record.column.toInt(), record.value.orEmpty())
                     }
-                    is NumberRecord -> if (worksheetStarted) {
+                    is NumberRecord -> if (currentWorksheetStarted) {
                         if (!moveToCell(record)) return STOP_PROCESSING
                         putCell(record.column.toInt(), formatNumber(record, record.value, formatTracker))
                     }
-                    is RKRecord -> if (worksheetStarted) {
+                    is RKRecord -> if (currentWorksheetStarted) {
                         if (!moveToCell(record)) return STOP_PROCESSING
                         putCell(record.column.toInt(), formatNumber(record, record.getRKNumber(), formatTracker))
                     }
-                    is MulRKRecord -> if (worksheetStarted) {
+                    is MulRKRecord -> if (currentWorksheetStarted) {
                         if (!moveToRow(record.row)) return STOP_PROCESSING
                         val firstColumn = record.firstColumn
                         repeat(record.numColumns) { offset ->
@@ -205,17 +209,17 @@ internal class SmsXlsFullStreamingReader(
                             }
                         }
                     }
-                    is BlankRecord -> if (worksheetStarted) {
+                    is BlankRecord -> if (currentWorksheetStarted) {
                         if (!moveToCell(record)) return STOP_PROCESSING
                         putCell(record.column.toInt(), "")
                     }
-                    is BoolErrRecord -> if (worksheetStarted) {
+                    is BoolErrRecord -> if (currentWorksheetStarted) {
                         if (!moveToCell(record)) return STOP_PROCESSING
                         if (record.isBoolean()) {
                             putCell(record.column.toInt(), record.getBooleanValue().toString())
                         }
                     }
-                    is FormulaRecord -> if (worksheetStarted) {
+                    is FormulaRecord -> if (currentWorksheetStarted) {
                         if (!moveToCell(record)) return STOP_PROCESSING
                         if (record.hasCachedResultString()) {
                             pendingStringFormula = record
@@ -226,12 +230,12 @@ internal class SmsXlsFullStreamingReader(
                     }
                     is StringRecord -> {
                         val formula = pendingStringFormula
-                        if (formula != null && worksheetStarted) {
+                        if (formula != null && currentWorksheetStarted) {
                             putCell(formula.column.toInt(), record.string.orEmpty())
                             pendingStringFormula = null
                         }
                     }
-                    is EOFRecord -> if (worksheetStarted) {
+                    is EOFRecord -> if (currentWorksheetStarted) {
                         currentRowKeepGoing = flushCurrentRow()
                         return STOP_PROCESSING
                     }
