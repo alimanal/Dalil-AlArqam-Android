@@ -13,8 +13,7 @@ import com.example.domain.sms.SmsTemplatePeek
 import com.example.domain.sms.SmsTemplatePeekResult
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import androidx.test.core.app.ApplicationProvider
-import android.content.Context
+import org.robolectric.RuntimeEnvironment
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -38,7 +37,7 @@ class SmsArchivePrecheckTests {
 
     @Test
     fun terminalBatchFailureIsPersistedAsPausedAndNeverAutoRequeued() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
+        val context = RuntimeEnvironment.getApplication()
         val journal = SmsArchiveImportTaskJournal(context)
         val task = SmsArchiveImportTask(
             taskId = "paused-task-test",
