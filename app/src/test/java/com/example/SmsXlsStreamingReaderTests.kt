@@ -135,12 +135,14 @@ class SmsXlsStreamingReaderTests {
         val sourceBytes = output.toByteArray()
         val slowSource = object : ByteArrayInputStream(sourceBytes) {
             override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-                Thread.sleep(25L)
-                return super.read(buffer, offset, minOf(length, 4 * 1024))
+                // POIFS requests bounded header blocks. Return tiny chunks slowly so its
+                // constructor must request another chunk after the shared deadline has elapsed.
+                Thread.sleep(200L)
+                return super.read(buffer, offset, minOf(length, 16))
             }
 
             override fun read(): Int {
-                Thread.sleep(25L)
+                Thread.sleep(200L)
                 return super.read()
             }
         }
