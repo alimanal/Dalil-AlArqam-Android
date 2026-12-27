@@ -106,14 +106,10 @@ internal object SmsTemplatePeek {
                             }
                             val peek = readSharedStringsForStream(NonClosingInputStream(zip))
                             if (peek.exceededLimits) {
-                                // A one-pass SAF stream cannot jump to worksheet-referenced
-                                // indexes once its shared-string prefix is too large. Stop now;
-                                // stage once, then resolve exactly the required indexes via ZipFile.
-                                return@use if (peek.hasSmsHeaderCandidate) {
-                                    SmsTemplatePeekResult.INDETERMINATE
-                                } else {
-                                    SmsTemplatePeekResult.NO_MATCH
-                                }
+                                // A valid SMS workbook may reference a header at a high SST
+                                // index. Without the worksheet we cannot safely reject it here.
+                                // Stop draining the non-seekable SST and classify after staging.
+                                return@use SmsTemplatePeekResult.INDETERMINATE
                             }
                             sharedStrings = peek.values
                             zip.closeEntry()

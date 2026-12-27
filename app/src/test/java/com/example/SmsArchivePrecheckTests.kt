@@ -189,13 +189,13 @@ class SmsArchivePrecheckTests {
             stringsBeforeWorksheet = true
         )
         assertEquals(
-            "SMS-like words outside the worksheet header must still be rejected after checking the first 60 worksheet rows.",
-            SmsTemplatePeekResult.NO_MATCH,
+            "A one-pass peek cannot reject an oversized SST-only prefix; the staged worksheet-first check decides it.",
+            SmsTemplatePeekResult.INDETERMINATE,
             SmsTemplatePeek.inspect("false-positive-sst.xlsx", ByteArrayInputStream(nonSmsWithSmsWordsInSharedStrings))
         )
         assertEquals(
-            "A large non-SMS shared-string table is rejected before any full-file staging.",
-            SmsTemplatePeekResult.NO_MATCH,
+            "An oversized SST-only SAF prefix is conservatively staged because worksheet references are not yet known.",
+            SmsTemplatePeekResult.INDETERMINATE,
             SmsTemplatePeek.inspect("large-contacts.xlsx", ByteArrayInputStream(nonSmsWorkbook))
         )
         assertEquals(

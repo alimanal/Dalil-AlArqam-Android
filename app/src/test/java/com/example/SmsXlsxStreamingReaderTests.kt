@@ -449,6 +449,13 @@ class SmsXlsxStreamingReaderTests {
                 assertEquals(SmsTemplatePeekResult.NO_MATCH, SmsTemplatePeek.inspect(file.name, file))
             }
             smsFiles.forEach { file ->
+                java.io.FileInputStream(file).use { safInput ->
+                    assertEquals(
+                        "Huge non-seekable shared-string prefixes must return to staging without draining the SST.",
+                        SmsTemplatePeekResult.INDETERMINATE,
+                        SmsTemplatePeek.inspect(file.name, safInput)
+                    )
+                }
                 val inspection = SmsTemplatePeek.inspectWithSnapshot(file.name, file)
                 assertEquals(SmsTemplatePeekResult.MATCH, inspection.result)
                 assertEquals(6, inspection.sampleRows.size)

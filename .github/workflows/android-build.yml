@@ -1237,6 +1237,15 @@ jobs:
           ! grep -q 'android.permission.BIND_CALL_SCREENING_SERVICE' "$manifest_dump"
           echo "Packaged APK manifest caller-screening registration and offline permissions verified."
 
+      - name: Report debug APK SHA-256
+        if: ${{ always() && steps.verify-offline-manifest.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$apk"
+          sha256sum "$apk" | tee "$RUNNER_TEMP/app-debug-apk.sha256"
+          sha256sum "$apk" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload debug APK
         # Preserve a usable debug build even when an emulator-only test fails.
         if: always() && steps.build.outcome == 'success' && steps.verify-offline-manifest.outcome == 'success'
