@@ -6,6 +6,7 @@ import com.example.ui.viewmodel.SmsArchiveAcceptedPreviewSlots
 import com.example.ui.viewmodel.withInputClosedOnCancellation
 import com.example.ui.viewmodel.calculateSmsStagingBudgetLimitBytes
 import com.example.ui.viewmodel.resolveSmsArchiveProgressDisplay
+import com.example.ui.viewmodel.isSmsFolderCandidateMetadataSupported
 import com.example.domain.sms.SmsArchiveImportTask
 import com.example.domain.sms.SmsArchiveImportTaskJournal
 import com.example.domain.sms.SmsArchiveMonotonicProgress
@@ -31,6 +32,7 @@ import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.io.FilterInputStream
 import java.io.IOException
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
@@ -43,6 +45,99 @@ import java.util.zip.ZipOutputStream
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class SmsArchivePrecheckTests {
+
+    @Test
+    fun nineteenFileFolderPrecheckRejectsSixteenWithoutInflatingTheirZipRemainders() {
+        val trailingPayload = ByteArray(256 * 1024).also { java.util.Random(41L).nextBytes(it) }
+        val nonMatchingSingleSheet = workbookWithLargeTrailingEntry(
+            workbookXml = """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Contacts" sheetId="1" r:id="rId1"/></sheets></workbook>""",
+            worksheet = nonSmsWorksheet(),
+            trailingPayload = trailingPayload
+        )
+        val multiSheetWorkbook = workbookWithLargeTrailingEntry(
+            workbookXml = """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/><sheet name="Other" sheetId="2" r:id="rId2"/></sheets></workbook>""",
+            worksheet = strictTemplateWorksheet(),
+            trailingPayload = trailingPayload
+        )
+
+        val startedNanos = System.nanoTime()
+        repeat(16) { index ->
+            val bytes = if (index < 8) multiSheetWorkbook else nonMatchingSingleSheet
+            var bytesRead = 0L
+            val counted = object : FilterInputStream(ByteArrayInputStream(bytes)) {
+                override fun read(): Int {
+                    val value = super.read()
+                    if (value >= 0) bytesRead++
+                    return value
+                }
+
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                    val count = super.read(buffer, offset, length)
+                    if (count > 0) bytesRead += count
+                    return count
+                }
+            }
+
+            assertEquals(
+                "Every non-SMS workbook must be rejected before staging.",
+                SmsTemplatePeekResult.NO_MATCH,
+                SmsTemplatePeek.inspect("non-sms-$index.xlsx", counted)
+            )
+            assertTrue(
+                "Rejected workbook $index must leave its large ZIP remainder unread (read=\$bytesRead total=\${bytes.size}).",
+                bytesRead < bytes.size - trailingPayload.size / 2
+            )
+        }
+
+        repeat(3) { index ->
+            assertEquals(
+                "The three allowed SMS templates must still pass the strict gate.",
+                SmsTemplatePeekResult.MATCH,
+                SmsTemplatePeek.inspect(
+                    "sms-$index.xlsx",
+                    ByteArrayInputStream(workbookWithWorksheet(strictTemplateWorksheet()))
+                )
+            )
+        }
+
+        val elapsedMs = (System.nanoTime() - startedNanos) / 1_000_000L
+        assertTrue(
+            "The 19-file precheck fixture should complete in less than one second (actual=\${elapsedMs}ms).",
+            elapsedMs < 1_000L
+        )
+    }
+
+    @Test
+    fun safFolderMetadataRejectsUnsupportedAndImpossibleSizesBeforeOpeningStreams() {
+        assertTrue(isSmsFolderCandidateMetadataSupported("messages.xlsx", 1024L))
+        assertTrue(isSmsFolderCandidateMetadataSupported("messages.xlsm", 1024L))
+        assertTrue(isSmsFolderCandidateMetadataSupported("messages.xlsx", -1L))
+        assertFalse(isSmsFolderCandidateMetadataSupported("messages.txt", 1024L))
+        assertFalse(isSmsFolderCandidateMetadataSupported("messages.xlsx", 0L))
+        assertFalse(isSmsFolderCandidateMetadataSupported("messages.xlsx", 5L * 1024L * 1024L * 1024L))
+        assertFalse(isSmsFolderCandidateMetadataSupported("messages.xls", 16L * 1024L * 1024L))
+    }
+
+    private fun workbookWithLargeTrailingEntry(
+        workbookXml: String,
+        worksheet: String,
+        trailingPayload: ByteArray
+    ): ByteArray {
+        val output = ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip ->
+            addEntry(zip, "xl/workbook.xml", workbookXml)
+            addEntry(
+                zip,
+                "xl/_rels/workbook.xml.rels",
+                """<?xml version="1.0" encoding="UTF-8"?><Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="worksheets/sheet2.xml"/></Relationships>"""
+            )
+            addEntry(zip, "xl/worksheets/sheet1.xml", worksheet)
+            zip.putNextEntry(ZipEntry("custom/trailing.bin"))
+            zip.write(trailingPayload)
+            zip.closeEntry()
+        }
+        return output.toByteArray()
+    }
 
     @Test
     fun cancellingSafReadClosesTheBlockedInputStreamImmediately() = runBlocking {
