@@ -84,7 +84,7 @@ private class SmsArchiveStagingBudgetExceededException : Exception(
 )
 
 @OptIn(kotlinx.coroutines.InternalCoroutinesApi::class)
-private suspend fun <T> withInputClosedOnCancellation(
+internal suspend fun <T> withInputClosedOnCancellation(
     input: java.io.InputStream,
     block: suspend () -> T
 ): T {
