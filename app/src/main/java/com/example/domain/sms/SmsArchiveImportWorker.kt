@@ -576,24 +576,24 @@ class SmsArchiveImportWorker(
             journal.pauseBatch(batchId, reason)
             logBatchMetrics(batchId, batchStartedNanos, metricRows, metricCandidates, metricInserted, metricChunks,
                 metricSendWaitNanos, metricQueueWaitNanos, metricSqlNanos, metricSqlTransactions,
-                metricSqlDurationsMs, metricPeakHeapBytes, metricProducerElapsedNanos, "paused")
+                metricSqlDurationsMs, metricPeakHeapBytes, metricProducerElapsedNanos, "paused", preparedTasks.size)
             return Result.failure(workDataOf(KEY_ERROR to "توقفت دفعة SMS دون حذف ملفات الاستعادة أو الرسائل المحفوظة. " + reason))
         }
         if (retryRequired) {
             logBatchMetrics(batchId, batchStartedNanos, metricRows, metricCandidates, metricInserted, metricChunks,
                 metricSendWaitNanos, metricQueueWaitNanos, metricSqlNanos, metricSqlTransactions,
-                metricSqlDurationsMs, metricPeakHeapBytes, metricProducerElapsedNanos, "retry")
+                metricSqlDurationsMs, metricPeakHeapBytes, metricProducerElapsedNanos, "retry", preparedTasks.size)
             return Result.retry()
         }
         if (!manifest.isComplete) {
             logBatchMetrics(batchId, batchStartedNanos, metricRows, metricCandidates, metricInserted, metricChunks,
                 metricSendWaitNanos, metricQueueWaitNanos, metricSqlNanos, metricSqlTransactions,
-                metricSqlDurationsMs, metricPeakHeapBytes, metricProducerElapsedNanos, "incomplete")
+                metricSqlDurationsMs, metricPeakHeapBytes, metricProducerElapsedNanos, "incomplete", preparedTasks.size)
             return Result.failure(workDataOf(KEY_ERROR to "توقفت دفعة SMS قبل اكتمال جميع ملفاتها."))
         }
         logBatchMetrics(batchId, batchStartedNanos, metricRows, metricCandidates, metricInserted, metricChunks,
             metricSendWaitNanos, metricQueueWaitNanos, metricSqlNanos, metricSqlTransactions,
-                metricSqlDurationsMs, metricPeakHeapBytes, metricProducerElapsedNanos, "success")
+                metricSqlDurationsMs, metricPeakHeapBytes, metricProducerElapsedNanos, "success", preparedTasks.size)
         return batchSuccessResult(manifest)
     }
 
@@ -777,17 +777,23 @@ class SmsArchiveImportWorker(
         batchId: String, startedNanos: Long, rows: AtomicLong, candidates: AtomicLong, inserted: AtomicLong,
         chunks: AtomicLong, sendWaitNanos: AtomicLong, queueWaitNanos: AtomicLong, sqlNanos: AtomicLong,
         sqlTransactions: AtomicLong, sqlDurationsMs: List<Long>, peakHeapBytes: AtomicLong,
-        producerElapsedNanos: AtomicLong, outcome: String
+        producerElapsedNanos: AtomicLong, outcome: String, taskCount: Int
     ) {
         val elapsedNanos = (System.nanoTime() - startedNanos).coerceAtLeast(1L)
         val rowCount = rows.get()
         val rowsPerSecond = rowCount * 1_000_000_000.0 / elapsedNanos
+        val insertedPerSecond = inserted.get() * 1_000_000_000.0 / elapsedNanos
+        val filesPerMinute = taskCount * 60_000_000_000.0 / elapsedNanos
         val rate = String.format(java.util.Locale.ROOT, "%.1f", rowsPerSecond)
+        val insertedRate = String.format(java.util.Locale.ROOT, "%.1f", insertedPerSecond)
+        val filesRate = String.format(java.util.Locale.ROOT, "%.2f", filesPerMinute)
         val sortedDurations = sqlDurationsMs.sorted()
         val sqlP50Ms = percentile(sortedDurations, 0.50)
         val sqlP95Ms = percentile(sortedDurations, 0.95)
-        Log.i(METRICS_TAG, "batch=" + batchId + " outcome=" + outcome + " rows=" + rowCount +
-            " rowsPerSec=" + rate + " candidates=" + candidates.get() + " inserted=" + inserted.get() +
+        Log.i(METRICS_TAG, "batch=" + batchId + " outcome=" + outcome + " files=" + taskCount +
+            " filesPerMin=" + filesRate + " rows=" + rowCount +
+            " rowsPerSec=" + rate + " insertedPerSec=" + insertedRate +
+            " candidates=" + candidates.get() + " inserted=" + inserted.get() +
             " chunks=" + chunks.get() + " sqlTransactions=" + sqlTransactions.get() +
             " sqlMs=" + sqlNanos.get() / 1_000_000L + " sqlP50Ms=" + sqlP50Ms + " sqlP95Ms=" + sqlP95Ms +
             " sendWaitMs=" + sendWaitNanos.get() / 1_000_000L +
