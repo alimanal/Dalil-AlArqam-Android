@@ -552,6 +552,11 @@ internal object SmsTemplatePeek {
         return result
     }
 
+    internal fun matchesStrictSmsTemplate(
+        fileName: String,
+        rows: List<SmsRawSpreadsheetRow>
+    ): Boolean = isStrictSmsTemplate(fileName, rows)
+
     private fun isStrictSmsTemplate(fileName: String, rows: List<SmsRawSpreadsheetRow>): Boolean {
         if (rows.isEmpty()) return false
         val contentType = SheetContentClassifier.classifySmsSheet(
