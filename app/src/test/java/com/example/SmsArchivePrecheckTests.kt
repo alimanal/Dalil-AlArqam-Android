@@ -602,7 +602,7 @@ class SmsArchivePrecheckTests {
     }
 
     @Test
-    fun xlsxHeaderBeyondFirstFifteenRowsFallsBackInsteadOfBeingRejected() {
+    fun xlsxHeaderWithinFirstSixtyRowsMatchesOnSafStream() {
         val rows = buildString {
             repeat(15) { row ->
                 append("""<row r="${row + 1}"><c r="A${row + 1}" t="inlineStr"><is><t>Report preamble</t></is></c></row>""")
@@ -614,7 +614,7 @@ class SmsArchivePrecheckTests {
             }
         }
         assertEquals(
-            SmsTemplatePeekResult.INDETERMINATE,
+            SmsTemplatePeekResult.MATCH,
             SmsTemplatePeek.inspect("late-header.xlsx", ByteArrayInputStream(workbookWithWorksheet(
                 """<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>$rows</sheetData></worksheet>"""
             )))
