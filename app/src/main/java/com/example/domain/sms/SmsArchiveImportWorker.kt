@@ -120,6 +120,9 @@ class SmsArchiveImportWorker(
             task: SmsArchiveImportTask,
             result: SmsArchiveImportTaskResult
         ) {
+            // Archive overviews intentionally observe only sms_archives. Touch the archive once
+            // at this terminal task boundary so its final COUNT(*) values become visible.
+            dao.touchArchive(task.archiveId, System.currentTimeMillis())
             manifest = journal.recordTaskCompletion(batchId, task.taskId, result)
             File(task.stagedFilePath).delete()
             journal.delete(task.taskId)
@@ -499,6 +502,7 @@ class SmsArchiveImportWorker(
                                     reviewRows = counters.reviewRows,
                                     status = "FAILED"
                                 )
+                                dao.touchArchive(task.archiveId, System.currentTimeMillis())
                                 terminalFailure = terminalFailure ?: task.fileName + ": " + reason
                             }
                         }
@@ -1182,6 +1186,7 @@ class SmsArchiveImportWorker(
                     runCatching {
                         dao.updateFileStats(failedFileId, totalRows, dao.countMessagesForSourceFile(failedFileId),
                             excludedRows, invalidRows, reviewRows, "FAILED")
+                        dao.touchArchive(task.archiveId, System.currentTimeMillis())
                     }.fold(onSuccess = {}, onFailure = {})
                 }
                 // Preserve the staged source and journal; failure is never reported as a successful skip.
@@ -1214,6 +1219,7 @@ class SmsArchiveImportWorker(
                     runCatching {
                         dao.updateFileStats(failedFileId, totalRows, dao.countMessagesForSourceFile(failedFileId),
                             excludedRows, invalidRows, reviewRows, "FAILED")
+                        dao.touchArchive(task.archiveId, System.currentTimeMillis())
                     }.fold(onSuccess = {}, onFailure = {})
                 }
                 val output = workDataOf(
