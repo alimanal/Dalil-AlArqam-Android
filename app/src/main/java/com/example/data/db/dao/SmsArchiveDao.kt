@@ -742,7 +742,9 @@ internal suspend fun SmsArchiveDao.insertMessagesDeduplicatedFast(
             }
         }
 
-        var duplicateInArchive = replayedIdentities.size
+        // Replaying the same physical source row after a Worker retry is not a
+        // new archive-level duplicate. It is ignored as an already committed row.
+        var duplicateInArchive = 0
         val remainingCandidates = candidates.values.filter {
             identityByMessage.getValue(it) !in replayedIdentities
         }
