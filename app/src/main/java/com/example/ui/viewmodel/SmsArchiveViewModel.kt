@@ -1993,7 +1993,6 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             SmsArchivePrecheck.stageIfAccepted(
                 peek = {
                     val precheckStartedNanos = System.nanoTime()
-                    try {
                     // Hold a seekable descriptor through staging so the precheck and copy
                     // read the same opened source. Non-seekable providers retain the safe
                     // indeterminate -> stream-to-stage path.
@@ -2187,7 +2186,11 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 }
             )
         } finally {
-            runCatching { peekDescriptor?.close() }
+            try {
+                peekDescriptor?.close()
+            } catch (_: Exception) {
+                // The descriptor may already have been closed after a failed precheck.
+            }
             Log.i(
                 "SmsArchiveImportMetrics",
                 "phase=file_inspection format=${name.substringAfterLast('.', "").lowercase()} " +
