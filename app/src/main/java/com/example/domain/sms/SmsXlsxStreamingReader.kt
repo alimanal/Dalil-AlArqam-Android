@@ -38,10 +38,11 @@ data class SmsWorkbookSheet(
 class SmsXlsxStreamingReader(
     private val file: File,
     private val cacheDirectory: File,
-    private val previewMode: Boolean = false
+    private val previewMode: Boolean = false,
+    suppliedZipFile: ZipFile? = null
 ) : SmsStreamingSpreadsheetReader {
 
-    private val zip = ZipFile(file)
+    private val zip = suppliedZipFile ?: ZipFile(file)
     private var inMemorySharedStrings: List<String>? = null
     private var spilledSharedStrings: SmsSharedStringsDiskStore? = null
     private val previewSharedStringIndexes = LinkedHashSet<Long>()
