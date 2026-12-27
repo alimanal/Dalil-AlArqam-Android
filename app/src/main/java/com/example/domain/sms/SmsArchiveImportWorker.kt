@@ -327,7 +327,12 @@ class SmsArchiveImportWorker(
             )
         )
         val preparedById = preparedTasks.associateBy { it.task.taskId }
-        val durableTasksById = preparedTasks.associate { it.task.taskId to it.task }.toMutableMap()
+        // Producers increment attemptCount before sending a chunk; the consumer then
+        // advances row checkpoints. Use a concurrent map so both durable updates compose
+        // instead of the consumer persisting a stale pre-attempt task snapshot.
+        val durableTasksById = ConcurrentHashMap<String, SmsArchiveImportTask>().apply {
+            preparedTasks.forEach { put(it.task.taskId, it.task) }
+        }
         // Increment only when a bounded producer actually starts this source file.
         // Files still waiting in the producer queue must not burn retry attempts.
         val startedAttemptCounts = ConcurrentHashMap<String, Int>()
@@ -356,6 +361,7 @@ class SmsArchiveImportWorker(
                         ?: throw IllegalStateException(
                             "تعذر تحديث سجل محاولة ملف SMS: ${preparedTask.task.fileName}"
                         )
+                    durableTasksById[preparedTask.task.taskId] = attemptedTask
                     startedAttemptCounts[preparedTask.task.taskId] = attemptedTask.attemptCount
                     val producerStartedNanos = System.nanoTime()
                     produceBatchTask(preparedTask.copy(task = attemptedTask)) { chunk ->
