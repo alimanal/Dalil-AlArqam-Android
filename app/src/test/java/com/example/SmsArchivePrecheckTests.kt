@@ -179,9 +179,19 @@ class SmsArchivePrecheckTests {
         )
 
         assertEquals(
-            "A large shared-string table with a plausible SMS header is staged for the seekable strict check, not rejected.",
-            SmsTemplatePeekResult.INDETERMINATE,
+            "A large shared-string table with a plausible SMS header must remain classifiable from the bounded prefix.",
+            SmsTemplatePeekResult.MATCH,
             SmsTemplatePeek.inspect("large-sms.xlsx", ByteArrayInputStream(largeSmsWorkbook))
+        )
+        val nonSmsWithSmsWordsInSharedStrings = workbookWithSharedStrings(
+            worksheet = nonSmsWorksheet(),
+            sharedStrings = largeSmsStrings,
+            stringsBeforeWorksheet = true
+        )
+        assertEquals(
+            "SMS-like words outside the worksheet header must still be rejected after checking the first 60 worksheet rows.",
+            SmsTemplatePeekResult.NO_MATCH,
+            SmsTemplatePeek.inspect("false-positive-sst.xlsx", ByteArrayInputStream(nonSmsWithSmsWordsInSharedStrings))
         )
         assertEquals(
             "A large non-SMS shared-string table is rejected before any full-file staging.",
