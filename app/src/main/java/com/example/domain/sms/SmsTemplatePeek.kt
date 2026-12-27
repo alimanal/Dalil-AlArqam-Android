@@ -40,6 +40,12 @@ internal object SmsTemplatePeek {
     private const val MAX_PEEK_ROW_TEXT_CHARS = 2L * 1024L * 1024L
     private const val SHARED_PREFIX = "__SMS_SHARED_INDEX__:"
     private val worksheetPath = Regex("""xl/worksheets/[^/]+\.xml""")
+    private val SAF_PRE_WORKBOOK_METADATA_ENTRIES = setOf(
+        "[Content_Types].xml",
+        "_rels/.rels",
+        "docProps/app.xml",
+        "docProps/core.xml"
+    )
 
     fun inspect(fileName: String, file: File): SmsTemplatePeekResult =
         inspectWithSnapshot(fileName, file).result
@@ -121,11 +127,14 @@ internal object SmsTemplatePeek {
                                 SmsTemplatePeekResult.NO_MATCH
                             }
                         }
-                        workbookSheetCount == null -> {
-                            // A non-standard ZIP member before workbook.xml cannot be skipped
-                            // on a one-pass SAF stream without inflating it.
-                            return@use SmsTemplatePeekResult.NO_MATCH
+                        workbookSheetCount == null &&
+                            entry.name in SAF_PRE_WORKBOOK_METADATA_ENTRIES -> {
+                            // Standard XLSX packages put small OPC metadata before workbook.xml.
+                            // Skip only this finite metadata allowlist; never inflate an arbitrary
+                            // pre-workbook member while trying to locate the SMS workbook.
+                            zip.closeEntry()
                         }
+                        workbookSheetCount == null -> return@use SmsTemplatePeekResult.NO_MATCH
                         else -> zip.closeEntry()
                     }
                 }
