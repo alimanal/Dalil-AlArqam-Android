@@ -473,9 +473,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private fun publishSmsTelemetry(sqlCipherElapsedMs: Long? = null) {
-        val sql = sqlCipherElapsedMs?.takeIf { it >= 0L }?.let { "\${it}ms" } ?: "بانتظار الأرشفة"
-        val summary = "المسح \${telemetryScanMs.get()}ms | الفحص الأولي \${telemetryPrecheckMs.get()}ms | " +
-            "فشل /proc/self/fd \${telemetryProcFdFailures.get()} | النسخ \${telemetryCopyMs.get()}ms | SQLCipher \$sql"
+        val sql = sqlCipherElapsedMs?.takeIf { it >= 0L }?.let { "${it}ms" } ?: "بانتظار الأرشفة"
+        val summary = "المسح ${telemetryScanMs.get()}ms | الفحص الأولي ${telemetryPrecheckMs.get()}ms | " +
+            "فشل /proc/self/fd ${telemetryProcFdFailures.get()} | النسخ ${telemetryCopyMs.get()}ms | SQLCipher $sql"
         _state.update { it.copy(importTelemetrySummary = summary) }
     }
 
@@ -2067,7 +2067,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             if (descriptor == null) {
                                 useSafStream = true
                             } else {
-                                val descriptorFile = File("/proc/self/fd/\${descriptor.fd}")
+                                val descriptorFile = File("/proc/self/fd/${descriptor.fd}")
                                 if (!descriptorFile.isFile || descriptorFile.length() <= 0L) {
                                     useSafStream = true
                                 } else {
