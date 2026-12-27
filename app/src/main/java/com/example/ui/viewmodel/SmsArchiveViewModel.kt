@@ -82,6 +82,30 @@ private class SmsArchiveStagingBudgetExceededException : Exception(
     "تجاوزت الدفعة مساحة التخزين المؤقت المسموح بها أو مساحة التخزين المتاحة."
 )
 
+@OptIn(kotlinx.coroutines.InternalCoroutinesApi::class)
+private suspend fun <T> withInputClosedOnCancellation(
+    input: java.io.InputStream,
+    block: suspend () -> T
+): T {
+    val cancellationHandle = currentCoroutineContext()[Job]?.invokeOnCompletion(
+        onCancelling = true,
+        invokeImmediately = true
+    ) { cause ->
+        if (cause is CancellationException) {
+            try {
+                input.close()
+            } catch (_: Exception) {
+                // Cancellation is already active; closing is best-effort.
+            }
+        }
+    }
+    return try {
+        block()
+    } finally {
+        cancellationHandle?.dispose()
+    }
+}
+
 internal data class SmsArchiveProgressDisplay(
     val done: Long,
     val total: Long,
@@ -2011,32 +2035,34 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         ?: throw IllegalArgumentException("تعذر فتح ملف Excel المحدد: " + name)
                     withTimeout(5L * 60L * 1_000L) {
                         input.use { source ->
-                            FileOutputStream(staged).use { output ->
-                                val buffer = ByteArray(64 * 1024)
-                                var totalBytes = 0L
-                                val maxBytes = if (name.endsWith(".xls", ignoreCase = true)) {
-                                    15L * 1024L * 1024L
-                                } else MAX_SMS_STAGED_FILE_BYTES
-                                while (true) {
-                                    currentCoroutineContext().ensureActive()
-                                    val count = runInterruptible(Dispatchers.IO) { source.read(buffer) }
-                                    if (count < 0) break
-                                    if (count == 0) continue
-                                    totalBytes += count
-                                if (totalBytes > maxBytes) {
-                                    if (name.endsWith(".xls", ignoreCase = true)) {
-                                        throw IllegalArgumentException("ملف XLS يتجاوز حد المعاينة الآمن البالغ 15 MiB.")
+                            withInputClosedOnCancellation(source) {
+                                FileOutputStream(staged).use { output ->
+                                    val buffer = ByteArray(64 * 1024)
+                                    var totalBytes = 0L
+                                    val maxBytes = if (name.endsWith(".xls", ignoreCase = true)) {
+                                        15L * 1024L * 1024L
+                                    } else MAX_SMS_STAGED_FILE_BYTES
+                                    while (true) {
+                                        currentCoroutineContext().ensureActive()
+                                        val count = runInterruptible(Dispatchers.IO) { source.read(buffer) }
+                                        if (count < 0) break
+                                        if (count == 0) continue
+                                        totalBytes += count
+                                        if (totalBytes > maxBytes) {
+                                            if (name.endsWith(".xls", ignoreCase = true)) {
+                                                throw IllegalArgumentException("ملف XLS يتجاوز حد المعاينة الآمن البالغ 15 MiB.")
+                                            }
+                                            throw SmsArchiveStagingBudgetExceededException()
+                                        }
+                                        if (stagingByteBudget != null &&
+                                            !stagingByteBudget.tryReserve(count.toLong())
+                                        ) {
+                                            throw SmsArchiveStagingBudgetExceededException()
+                                        }
+                                        reservedStagingBytes += count
+                                        digest.update(buffer, 0, count)
+                                        output.write(buffer, 0, count)
                                     }
-                                    throw SmsArchiveStagingBudgetExceededException()
-                                }
-                                if (stagingByteBudget != null &&
-                                    !stagingByteBudget.tryReserve(count.toLong())
-                                ) {
-                                    throw SmsArchiveStagingBudgetExceededException()
-                                }
-                                reservedStagingBytes += count
-                                digest.update(buffer, 0, count)
-                                    output.write(buffer, 0, count)
                                 }
                             }
                         }
