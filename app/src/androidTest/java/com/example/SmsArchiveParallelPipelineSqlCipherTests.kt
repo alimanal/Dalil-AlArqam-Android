@@ -135,6 +135,13 @@ class SmsArchiveParallelPipelineSqlCipherTests {
                 reviewRows = 0L,
                 status = "COMPLETED"
             )
+            val fileOnlyEmission = withTimeoutOrNull(300L) { emissions.receive() }
+            assertEquals(
+                "File status writes alone must not run the archive overview COUNT(*) query.",
+                null,
+                fileOnlyEmission
+            )
+            dao.touchArchive(archiveId, System.currentTimeMillis())
             val completed = withTimeout(5_000L) { emissions.receive().single() }
             assertEquals(1L, completed.messageCount)
             assertEquals(1, completed.fileCount)
