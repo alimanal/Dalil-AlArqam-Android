@@ -469,6 +469,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     private val telemetryProcFdFailures = AtomicInteger(0)
     private val telemetryCopyMs = AtomicLong(0L)
     private val telemetryPreviewMs = AtomicLong(0L)
+    private val telemetrySqlCipherMs = AtomicLong(-1L)
+    private val telemetryWorkerMs = AtomicLong(-1L)
+    private val telemetryArchiveTotalMs = AtomicLong(-1L)
     private val telemetryCurrentFile = AtomicReference<String?>(null)
 
     private fun resetSmsTelemetry() {
@@ -477,16 +480,28 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         telemetryProcFdFailures.set(0)
         telemetryCopyMs.set(0L)
         telemetryPreviewMs.set(0L)
+        telemetrySqlCipherMs.set(-1L)
+        telemetryWorkerMs.set(-1L)
+        telemetryArchiveTotalMs.set(-1L)
         telemetryCurrentFile.set(null)
         publishSmsTelemetry()
     }
 
-    private fun publishSmsTelemetry(sqlCipherElapsedMs: Long? = null) {
-        val sql = sqlCipherElapsedMs?.takeIf { it >= 0L }?.let { "${it}ms" } ?: "بانتظار الأرشفة"
+    private fun publishSmsTelemetry(
+        sqlCipherElapsedMs: Long? = null,
+        workerElapsedMs: Long? = null,
+        archiveTotalElapsedMs: Long? = null
+    ) {
+        sqlCipherElapsedMs?.takeIf { it >= 0L }?.let(telemetrySqlCipherMs::set)
+        workerElapsedMs?.takeIf { it >= 0L }?.let(telemetryWorkerMs::set)
+        archiveTotalElapsedMs?.takeIf { it >= 0L }?.let(telemetryArchiveTotalMs::set)
+        val sql = telemetrySqlCipherMs.get().takeIf { it >= 0L }?.let { "${it}ms" } ?: "بانتظار الأرشفة"
+        val worker = telemetryWorkerMs.get().takeIf { it >= 0L }?.let { "${it}ms" } ?: "—"
+        val total = telemetryArchiveTotalMs.get().takeIf { it >= 0L }?.let { "${it}ms" } ?: "—"
         val currentFile = telemetryCurrentFile.get()?.let { " | الجاري تحليله: $it" }.orEmpty()
         val summary = "المسح ${telemetryScanMs.get()}ms | الفحص الأولي ${telemetryPrecheckMs.get()}ms | " +
             "فشل /proc/self/fd ${telemetryProcFdFailures.get()} | النسخ ${telemetryCopyMs.get()}ms | " +
-            "Preview ${telemetryPreviewMs.get()}ms | SQLCipher $sql$currentFile"
+            "Preview ${telemetryPreviewMs.get()}ms | SQLCipher $sql | Worker $worker | إجمالي الأرشفة $total$currentFile"
         _state.update { it.copy(importTelemetrySummary = summary) }
     }
 
@@ -2251,7 +2266,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         reusablePeekSample == null &&
                         name.substringAfterLast('.', "").lowercase() in setOf("xlsx", "xlsm", "xls")
                     ) {
-                        SmsTemplatePeek.inspectWithSnapshot(name, staged)
+                        runInterruptible(Dispatchers.IO) {
+                            SmsTemplatePeek.inspectWithSnapshot(name, staged)
+                        }
                     } else {
                         null
                     }
@@ -2613,13 +2630,21 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         return null
     }
 
-    private suspend fun enqueueSmsBatchWork(batchId: String): UUID {
+    private suspend fun enqueueSmsBatchWork(
+        batchId: String,
+        archiveStartedAtEpochMs: Long = System.currentTimeMillis()
+    ): UUID {
         val existing = workManager.getWorkInfosForUniqueWork(SMS_IMPORT_UNIQUE_WORK_NAME).get()
         if (existing.any { !it.state.isFinished }) {
             return requireNotNull(existing.first { !it.state.isFinished }.id)
         }
         val request = OneTimeWorkRequestBuilder<SmsArchiveImportWorker>()
-            .setInputData(workDataOf(SmsArchiveImportWorker.KEY_BATCH_ID to batchId))
+            .setInputData(
+                workDataOf(
+                    SmsArchiveImportWorker.KEY_BATCH_ID to batchId,
+                    SmsArchiveImportWorker.KEY_ARCHIVE_STARTED_AT_EPOCH_MS to archiveStartedAtEpochMs
+                )
+            )
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .addTag(SmsArchiveImportWorker.TAG)
             .build()
@@ -2818,6 +2843,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             }
             return
         }
+        val archiveStartedAtEpochMs = System.currentTimeMillis()
         val current = _state.value
         if (current.isImporting) return
         val previews = listOfNotNull(current.preview) + current.queuedPreviews
@@ -3035,7 +3061,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     return@launch
                 }
 
-                val activeWorkId = enqueueSmsBatchWork(requireNotNull(batchId))
+                val activeWorkId = enqueueSmsBatchWork(requireNotNull(batchId), archiveStartedAtEpochMs)
                 withContext(Dispatchers.Main.immediate) {
                     _state.update {
                         it.copy(
@@ -3136,7 +3162,11 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         val duplicateCount = output.getInt(SmsArchiveImportWorker.KEY_DUPLICATE_FILES_COUNT, if (isLegacyDuplicate) 1 else 0)
                         val duplicateRows = output.getLong(SmsArchiveImportWorker.KEY_DUPLICATE_ROWS, 0L)
                         val sqlCipherElapsedMs = output.getLong(SmsArchiveImportWorker.KEY_SQLCIPHER_MS, -1L)
-                        if (sqlCipherElapsedMs >= 0L) publishSmsTelemetry(sqlCipherElapsedMs)
+                        val workerElapsedMs = output.getLong(SmsArchiveImportWorker.KEY_WORKER_MS, -1L)
+                        val archiveTotalElapsedMs = output.getLong(SmsArchiveImportWorker.KEY_ARCHIVE_TOTAL_MS, -1L)
+                        if (sqlCipherElapsedMs >= 0L || workerElapsedMs >= 0L || archiveTotalElapsedMs >= 0L) {
+                            publishSmsTelemetry(sqlCipherElapsedMs, workerElapsedMs, archiveTotalElapsedMs)
+                        }
                         val issues = output.getString(SmsArchiveImportWorker.KEY_SKIPPED_FILE_ISSUES)
                             ?.lines()?.filter(String::isNotBlank).orEmpty().ifEmpty {
                                 if (isLegacySkipped) listOf(output.getString(SmsArchiveImportWorker.KEY_ERROR) ?: "تم تخطي ملف دون تفاصيل.")

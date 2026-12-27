@@ -644,6 +644,8 @@ internal object SmsTemplatePeek {
                     SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
                 }
             }
+        } catch (deadline: SmsXlsPreviewDeadlineExceededException) {
+            throw deadline
         } catch (_: Exception) {
             SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
         }

@@ -71,10 +71,12 @@ class SmsArchiveImportWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
+        val workerStartedAtMs = SystemClock.elapsedRealtime()
+        val archiveStartedAtEpochMs = inputData.getLong(KEY_ARCHIVE_STARTED_AT_EPOCH_MS, 0L)
         val journal = SmsArchiveImportTaskJournal(applicationContext)
         val batchId = inputData.getString(KEY_BATCH_ID)
         return if (batchId != null) {
-            processBatch(batchId, journal)
+            processBatch(batchId, journal, workerStartedAtMs, archiveStartedAtEpochMs)
         } else {
             val taskId = inputData.getString(KEY_TASK_ID) ?: return Result.failure()
             processTask(taskId, journal).result
@@ -89,7 +91,9 @@ class SmsArchiveImportWorker(
      */
     private suspend fun processBatch(
         batchId: String,
-        journal: SmsArchiveImportTaskJournal
+        journal: SmsArchiveImportTaskJournal,
+        workerStartedAtMs: Long,
+        archiveStartedAtEpochMs: Long
     ): Result {
         var manifest = journal.getBatchManifest(batchId)
             ?: return Result.failure(workDataOf(KEY_ERROR to "سجل دفعة استيراد SMS غير موجود."))
@@ -103,7 +107,13 @@ class SmsArchiveImportWorker(
         }
         manifest = journal.getBatchManifest(batchId) ?: manifest
         val batchCount = manifest.taskIds.size
-        if (manifest.isComplete) return batchSuccessResult(manifest)
+        if (manifest.isComplete) {
+            return batchSuccessResult(
+                manifest,
+                workerElapsedMs = (SystemClock.elapsedRealtime() - workerStartedAtMs).coerceAtLeast(0L),
+                archiveTotalElapsedMs = archiveTotalElapsedMs(archiveStartedAtEpochMs)
+            )
+        }
 
         val app = applicationContext as? DaleelApplication
             ?: return Result.failure(workDataOf(KEY_ERROR to "تعذر تهيئة التطبيق."))
@@ -306,7 +316,13 @@ class SmsArchiveImportWorker(
 
         manifest = journal.getBatchManifest(batchId)
             ?: return Result.failure(workDataOf(KEY_ERROR to "تعذر استعادة ملخص دفعة SMS."))
-        if (manifest.isComplete) return batchSuccessResult(manifest)
+        if (manifest.isComplete) {
+            return batchSuccessResult(
+                manifest,
+                workerElapsedMs = (SystemClock.elapsedRealtime() - workerStartedAtMs).coerceAtLeast(0L),
+                archiveTotalElapsedMs = archiveTotalElapsedMs(archiveStartedAtEpochMs)
+            )
+        }
         if (preparedTasks.isEmpty()) {
             return Result.failure(workDataOf(KEY_ERROR to "لم يتبق أي ملف صالح للمعالجة في دفعة SMS."))
         }
@@ -612,7 +628,12 @@ class SmsArchiveImportWorker(
         logBatchMetrics(batchId, batchStartedNanos, metricRows, metricCandidates, metricInserted, metricChunks,
             metricSendWaitNanos, metricQueueWaitNanos, metricSqlNanos, metricSqlTransactions,
                 metricSqlDurationsMs, metricPeakHeapBytes, metricProducerElapsedNanos, "success", preparedTasks.size)
-        return batchSuccessResult(manifest, metricSqlNanos.get() / 1_000_000L)
+        return batchSuccessResult(
+            manifest = manifest,
+            sqlCipherElapsedMs = metricSqlNanos.get() / 1_000_000L,
+            workerElapsedMs = (SystemClock.elapsedRealtime() - workerStartedAtMs).coerceAtLeast(0L),
+            archiveTotalElapsedMs = archiveTotalElapsedMs(archiveStartedAtEpochMs)
+        )
     }
 
     private suspend fun produceBatchTask(
@@ -829,9 +850,18 @@ class SmsArchiveImportWorker(
         return sorted[index]
     }
 
+    private fun archiveTotalElapsedMs(archiveStartedAtEpochMs: Long): Long =
+        if (archiveStartedAtEpochMs > 0L) {
+            (System.currentTimeMillis() - archiveStartedAtEpochMs).coerceAtLeast(0L)
+        } else {
+            -1L
+        }
+
     private fun batchSuccessResult(
         manifest: SmsArchiveImportBatchManifest,
-        sqlCipherElapsedMs: Long = -1L
+        sqlCipherElapsedMs: Long = -1L,
+        workerElapsedMs: Long = -1L,
+        archiveTotalElapsedMs: Long = -1L
     ): Result {
         val displayedIssues = manifest.skippedIssues
             .take(12)
@@ -854,6 +884,8 @@ class SmsArchiveImportWorker(
                 KEY_INVALID_ROWS to manifest.invalidRows,
                 KEY_REVIEW_ROWS to manifest.reviewRows,
                 KEY_SQLCIPHER_MS to sqlCipherElapsedMs,
+                KEY_WORKER_MS to workerElapsedMs,
+                KEY_ARCHIVE_TOTAL_MS to archiveTotalElapsedMs,
                 KEY_FILE_NAME to manifest.lastFileName,
                 KEY_BATCH_INDEX to manifest.taskIds.size,
                 KEY_BATCH_COUNT to manifest.taskIds.size
@@ -1275,6 +1307,9 @@ class SmsArchiveImportWorker(
         const val KEY_TOTAL_ROWS = "sms_archive_total_rows"
         const val KEY_IMPORTED_ROWS = "sms_archive_imported_rows"
         const val KEY_SQLCIPHER_MS = "sms_archive_sqlcipher_elapsed_ms"
+        const val KEY_WORKER_MS = "sms_archive_worker_elapsed_ms"
+        const val KEY_ARCHIVE_TOTAL_MS = "sms_archive_total_elapsed_ms"
+        const val KEY_ARCHIVE_STARTED_AT_EPOCH_MS = "sms_archive_started_at_epoch_ms"
         const val KEY_DUPLICATE_ROWS = "sms_archive_duplicate_rows"
         const val KEY_EXCLUDED_ROWS = "sms_archive_excluded_rows"
         const val KEY_INVALID_ROWS = "sms_archive_invalid_rows"
