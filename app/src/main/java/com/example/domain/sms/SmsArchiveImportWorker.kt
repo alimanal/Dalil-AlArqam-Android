@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.SystemClock
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.Data
@@ -23,6 +24,7 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /** Staged file metadata prepared before the bounded producer/consumer pipeline starts. */
 private data class PreparedBatchTask(
@@ -45,7 +47,8 @@ private data class SmsArchiveBatchChunk(
     val invalidRows: Long = 0L,
     val reviewRows: Long = 0L,
     val isTerminal: Boolean = false,
-    val failure: Exception? = null
+    val failure: Exception? = null,
+    val enqueuedAtNanos: Long = 0L
 )
 
 private class BatchTaskCounters {
@@ -327,6 +330,16 @@ class SmsArchiveImportWorker(
         val startedAttemptCounts = ConcurrentHashMap<String, Int>()
         var retryRequired = false
         var terminalFailure: String? = null
+        val batchStartedNanos = System.nanoTime()
+        val metricRows = AtomicLong()
+        val metricCandidates = AtomicLong()
+        val metricInserted = AtomicLong()
+        val metricChunks = AtomicLong()
+        val metricSendWaitNanos = AtomicLong()
+        val metricQueueWaitNanos = AtomicLong()
+        val metricSqlNanos = AtomicLong()
+        val metricSqlTransactions = AtomicLong()
+        val metricProducerElapsedNanos = AtomicLong()
         var lastForegroundAtMs = SystemClock.elapsedRealtime()
         var lastUiProgressAtMs = lastForegroundAtMs
 
@@ -339,11 +352,23 @@ class SmsArchiveImportWorker(
                             "تعذر تحديث سجل محاولة ملف SMS: ${preparedTask.task.fileName}"
                         )
                     startedAttemptCounts[preparedTask.task.taskId] = attemptedTask.attemptCount
-                    produceBatchTask(preparedTask.copy(task = attemptedTask), emit)
+                    val producerStartedNanos = System.nanoTime()
+                    produceBatchTask(preparedTask.copy(task = attemptedTask)) { chunk ->
+                        val sendStartedNanos = System.nanoTime()
+                        emit(chunk.copy(enqueuedAtNanos = System.nanoTime()))
+                        metricSendWaitNanos.addAndGet(System.nanoTime() - sendStartedNanos)
+                        metricChunks.incrementAndGet()
+                        metricRows.addAndGet(chunk.totalRows)
+                        metricCandidates.addAndGet(chunk.messages.size.toLong())
+                    }
+                    metricProducerElapsedNanos.addAndGet(System.nanoTime() - producerStartedNanos)
                 },
                 consume = { chunk ->
                     val preparedTask = preparedById[chunk.taskId]
                         ?: error("وصلت حزمة SMS لمهمة غير معروفة: ${chunk.taskId}")
+                    if (chunk.enqueuedAtNanos > 0L) {
+                        metricQueueWaitNanos.addAndGet((System.nanoTime() - chunk.enqueuedAtNanos).coerceAtLeast(0L))
+                    }
                     val counters = taskCounters.getValue(chunk.taskId)
                     counters.totalRows += chunk.totalRows
                     counters.excludedRows += chunk.excludedRows
@@ -353,12 +378,19 @@ class SmsArchiveImportWorker(
                     if (chunk.messages.isNotEmpty()) {
                         // The DAO checks only the bounded candidate tuples against the
                         // composite SQLCipher indexes; no whole-archive metadata preload.
-                        val insertResult = dao.insertMessagesDeduplicatedFast(
-                            database = database,
-                            messages = chunk.messages,
-                            ownerPhone = preparedTask.ownerPhone,
-                            detectSourceRowReplay = preparedTask.checkSourceRowReplay
-                        )
+                        val sqlStartedNanos = System.nanoTime()
+                        val insertResult = try {
+                            dao.insertMessagesDeduplicatedFast(
+                                database = database,
+                                messages = chunk.messages,
+                                ownerPhone = preparedTask.ownerPhone,
+                                detectSourceRowReplay = preparedTask.checkSourceRowReplay
+                            )
+                        } finally {
+                            metricSqlNanos.addAndGet(System.nanoTime() - sqlStartedNanos)
+                            metricSqlTransactions.incrementAndGet()
+                        }
+                        metricInserted.addAndGet(insertResult.inserted.toLong())
                         counters.insertedRows += insertResult.inserted
                         counters.duplicateRows += insertResult.duplicateInBatch +
                             insertResult.duplicateInArchive +
@@ -513,12 +545,22 @@ class SmsArchiveImportWorker(
             ?: return Result.failure(workDataOf(KEY_ERROR to "تعذر استعادة ملخص دفعة SMS."))
         terminalFailure?.let { reason ->
             journal.pauseBatch(batchId, reason)
+            logBatchMetrics(batchId, batchStartedNanos, metricRows, metricCandidates, metricInserted, metricChunks,
+                metricSendWaitNanos, metricQueueWaitNanos, metricSqlNanos, metricSqlTransactions, metricProducerElapsedNanos, "paused")
             return Result.failure(workDataOf(KEY_ERROR to "توقفت دفعة SMS دون حذف ملفات الاستعادة أو الرسائل المحفوظة. " + reason))
         }
-        if (retryRequired) return Result.retry()
+        if (retryRequired) {
+            logBatchMetrics(batchId, batchStartedNanos, metricRows, metricCandidates, metricInserted, metricChunks,
+                metricSendWaitNanos, metricQueueWaitNanos, metricSqlNanos, metricSqlTransactions, metricProducerElapsedNanos, "retry")
+            return Result.retry()
+        }
         if (!manifest.isComplete) {
+            logBatchMetrics(batchId, batchStartedNanos, metricRows, metricCandidates, metricInserted, metricChunks,
+                metricSendWaitNanos, metricQueueWaitNanos, metricSqlNanos, metricSqlTransactions, metricProducerElapsedNanos, "incomplete")
             return Result.failure(workDataOf(KEY_ERROR to "توقفت دفعة SMS قبل اكتمال جميع ملفاتها."))
         }
+        logBatchMetrics(batchId, batchStartedNanos, metricRows, metricCandidates, metricInserted, metricChunks,
+            metricSendWaitNanos, metricQueueWaitNanos, metricSqlNanos, metricSqlTransactions, metricProducerElapsedNanos, "success")
         return batchSuccessResult(manifest)
     }
 
@@ -687,6 +729,24 @@ class SmsArchiveImportWorker(
         } catch (error: Exception) {
             emitChunk(isTerminal = true, failure = error)
         }
+    }
+
+    private fun logBatchMetrics(
+        batchId: String, startedNanos: Long, rows: AtomicLong, candidates: AtomicLong, inserted: AtomicLong,
+        chunks: AtomicLong, sendWaitNanos: AtomicLong, queueWaitNanos: AtomicLong, sqlNanos: AtomicLong,
+        sqlTransactions: AtomicLong, producerElapsedNanos: AtomicLong, outcome: String
+    ) {
+        val elapsedNanos = (System.nanoTime() - startedNanos).coerceAtLeast(1L)
+        val rowCount = rows.get()
+        val rowsPerSecond = rowCount * 1_000_000_000.0 / elapsedNanos
+        val rate = String.format(java.util.Locale.ROOT, "%.1f", rowsPerSecond)
+        Log.i(METRICS_TAG, "batch=" + batchId + " outcome=" + outcome + " rows=" + rowCount +
+            " rowsPerSec=" + rate + " candidates=" + candidates.get() + " inserted=" + inserted.get() +
+            " chunks=" + chunks.get() + " sqlTransactions=" + sqlTransactions.get() +
+            " sqlMs=" + sqlNanos.get() / 1_000_000L + " sendWaitMs=" + sendWaitNanos.get() / 1_000_000L +
+            " queueWaitMs=" + queueWaitNanos.get() / 1_000_000L +
+            " producerElapsedMs=" + producerElapsedNanos.get() / 1_000_000L +
+            " wallMs=" + elapsedNanos / 1_000_000L)
     }
 
     private fun batchSuccessResult(manifest: SmsArchiveImportBatchManifest): Result {
@@ -1138,6 +1198,7 @@ class SmsArchiveImportWorker(
         const val KEY_DUPLICATE_SOURCE = "sms_archive_duplicate_source"
         private const val SOURCE_HASH_LOOKUP_CHUNK_SIZE = 500
         private const val CHANNEL_ID = "sms_archive_import"
+        private const val METRICS_TAG = "SmsArchiveImportMetrics"
         private const val NOTIFICATION_ID = 4207
         internal const val BATCH_SIZE = 2_000
         private const val PROGRESS_INTERVAL = 2_000L
