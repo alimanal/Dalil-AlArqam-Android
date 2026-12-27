@@ -473,6 +473,61 @@ class SmsArchiveImportQueueJournalTests {
 
 
     @Test
+    fun explicitPausedBatchRetryResetsOnlyUnfinishedAttemptBudgetAndKeepsRowCheckpoint() {
+        val context = RuntimeEnvironment.getApplication()
+        val batchId = UUID.randomUUID().toString()
+        val tasks = (1..2).map { index ->
+            SmsArchiveImportTask(
+                taskId = UUID.randomUUID().toString(),
+                archiveId = 890L + index,
+                fileName = "paused-retry-$index.xlsx",
+                stagedFilePath = context.cacheDir.resolve("paused-retry-$index.xlsx").absolutePath,
+                contentHash = "paused-retry-hash-$index",
+                mappingsJson = "[]",
+                batchId = batchId,
+                batchIndex = index,
+                batchCount = 2
+            )
+        }
+        val journal = SmsArchiveImportTaskJournal(context)
+        try {
+            journal.saveBatch(tasks)
+            repeat(3) { journal.incrementAttemptCount(tasks.first().taskId) }
+            repeat(4) { journal.incrementAttemptCount(tasks.last().taskId) }
+            journal.save(
+                journal.get(tasks.last().taskId)!!.copy(
+                    lastCommittedRowNumber = 12_345L,
+                    committedTotalRows = 12_345L,
+                    committedInsertedRows = 9_876L,
+                    committedDuplicateRows = 2_469L
+                )
+            )
+            journal.recordTaskCompletion(
+                batchId,
+                tasks.first().taskId,
+                SmsArchiveImportTaskResult(importedFiles = 1, importedRows = 10, totalRows = 10)
+            )
+            journal.pauseBatch(batchId, "Injected transient storage failure")
+
+            val resumed = SmsArchiveImportTaskJournal(context).preparePausedBatchForRetry(batchId)
+            assertNull(resumed.pausedFailure)
+            assertEquals(1, resumed.completedTaskIds.size)
+            assertEquals(3, journal.get(tasks.first().taskId)!!.attemptCount)
+            val pending = SmsArchiveImportTaskJournal(context).get(tasks.last().taskId)!!
+            assertEquals(0, pending.attemptCount)
+            assertEquals(12_345L, pending.lastCommittedRowNumber)
+            assertEquals(12_345L, pending.committedTotalRows)
+            assertEquals(9_876L, pending.committedInsertedRows)
+            assertEquals(2_469L, pending.committedDuplicateRows)
+            assertTrue(batchId in SmsArchiveImportTaskJournal(context).getPendingBatchIds())
+            assertFalse(batchId in SmsArchiveImportTaskJournal(context).getPausedBatchIds())
+        } finally {
+            tasks.forEach { journal.delete(it.taskId) }
+            journal.deleteBatch(batchId)
+        }
+    }
+
+    @Test
     fun durableRowCheckpointAndCommittedCountersSurviveJournalReopen() {
         val context = RuntimeEnvironment.getApplication()
         val batchId = "durable-row-checkpoint-${System.nanoTime()}"
