@@ -1958,7 +1958,11 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             state.copy(
                                 importProgressDone = completed.toLong(),
                                 importProgressTotal = indexedUris.size.toLong(),
-                                importStage = active ?: "اكتمل فحص $completed من ${indexedUris.size}: $displayName"
+                                importStage = active ?: if (completed < indexedUris.size) {
+                                    "جاري فحص الملفات المتبقية…"
+                                } else {
+                                    "اكتمل فحص $completed من ${indexedUris.size}: $displayName"
+                                }
                             )
                         }
                     }

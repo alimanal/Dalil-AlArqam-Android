@@ -86,6 +86,7 @@ internal object SmsTemplatePeek {
 
     private fun inspectXlsxStream(fileName: String, input: InputStream): SmsTemplatePeekResult {
         val boundedInput = BoundedInputStream(input, MAX_STREAM_XLSX_PEEK_BYTES.toLong())
+        val inflatedBudget = ZipEntryInflatedByteBudget(MAX_STREAM_XLSX_PEEK_BYTES.toLong())
         val result = try {
             ZipInputStream(boundedInput).use { zip ->
                 var workbookSheetCount: Int? = null
@@ -95,7 +96,7 @@ internal object SmsTemplatePeek {
                     val entry = zip.nextEntry ?: return@use SmsTemplatePeekResult.NO_MATCH
                     when {
                         entry.name == "xl/workbook.xml" -> {
-                            val sheetCount = readWorkbookSheetCount(NonClosingInputStream(zip))
+                            val sheetCount = readWorkbookSheetCount(inflatedBudget.wrap(NonClosingInputStream(zip)))
                             workbookSheetCount = sheetCount
                             if (sheetCount != 1) return@use SmsTemplatePeekResult.NO_MATCH
                             zip.closeEntry()
@@ -104,7 +105,7 @@ internal object SmsTemplatePeek {
                             if (workbookSheetCount != null && workbookSheetCount != 1) {
                                 return@use SmsTemplatePeekResult.NO_MATCH
                             }
-                            val peek = readSharedStringsForStream(NonClosingInputStream(zip))
+                            val peek = readSharedStringsForStream(inflatedBudget.wrap(NonClosingInputStream(zip)))
                             if (peek.exceededLimits) {
                                 // A valid SMS workbook may reference a header at a high SST
                                 // index. Without the worksheet we cannot safely reject it here.
@@ -118,7 +119,7 @@ internal object SmsTemplatePeek {
                             if (workbookSheetCount != 1) return@use SmsTemplatePeekResult.NO_MATCH
                             val sheetName = entry.name.substringAfterLast('/').substringBeforeLast('.')
                             val rows = readWorksheetPrefix(
-                                NonClosingInputStream(zip),
+                                inflatedBudget.wrap(NonClosingInputStream(zip)),
                                 sheetName,
                                 sharedStrings,
                                 maxPreviewRows = MAX_STREAM_XLSX_PEEK_ROWS
@@ -135,9 +136,9 @@ internal object SmsTemplatePeek {
                             )) SmsTemplatePeekResult.MATCH else SmsTemplatePeekResult.NO_MATCH
                         }
                         workbookSheetCount == null &&
-                            entry.name in SAF_PRE_WORKBOOK_METADATA_ENTRIES -> zip.closeEntry()
+                            entry.name in SAF_PRE_WORKBOOK_METADATA_ENTRIES -> drainZipEntry(zip, inflatedBudget)
                         workbookSheetCount == null -> return@use SmsTemplatePeekResult.NO_MATCH
-                        else -> zip.closeEntry()
+                        else -> drainZipEntry(zip, inflatedBudget)
                     }
                 }
                 SmsTemplatePeekResult.NO_MATCH
@@ -753,6 +754,43 @@ internal data class SmsTemplatePeekInspection(
     val sheetEntryPath: String? = null
 )
 
+
+    private fun drainZipEntry(zip: ZipInputStream, budget: ZipEntryInflatedByteBudget) {
+        val input = budget.wrap(NonClosingInputStream(zip))
+        val buffer = ByteArray(8 * 1024)
+        while (input.read(buffer) >= 0) {
+            // The shared budget covers all inflated ZIP members in this fallback pass.
+        }
+        zip.closeEntry()
+    }
+
+    private class ZipEntryInflatedByteBudget(private val maximumBytes: Long) {
+        private var totalBytesRead = 0L
+
+        fun wrap(input: InputStream): InputStream = object : FilterInputStream(input) {
+            override fun read(): Int {
+                if (totalBytesRead >= maximumBytes) {
+                    throw IOException("تجاوز مسار SAF حد 512 KiB للبيانات المفكوكة من ZIP.")
+                }
+                val value = super.read()
+                if (value >= 0) totalBytesRead++
+                return value
+            }
+
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                if (length == 0) return 0
+                val remaining = maximumBytes - totalBytesRead
+                if (remaining <= 0L) {
+                    throw IOException("تجاوز مسار SAF حد 512 KiB للبيانات المفكوكة من ZIP.")
+                }
+                val count = super.read(buffer, offset, minOf(length.toLong(), remaining).toInt())
+                if (count > 0) totalBytesRead += count.toLong()
+                return count
+            }
+
+            override fun close() = Unit
+        }
+    }
 
 private class BoundedInputStream(
     input: InputStream,
