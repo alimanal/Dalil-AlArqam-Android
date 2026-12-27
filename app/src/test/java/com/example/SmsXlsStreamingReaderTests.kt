@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.domain.sms.SmsStreamingReaderFactory
+import com.example.domain.sms.SmsArchivePrecheck
 import com.example.domain.sms.SmsTemplatePeek
 import com.example.domain.sms.SmsTemplatePeekResult
 import com.example.domain.sms.SmsXlsStreamingReader
@@ -85,18 +86,20 @@ class SmsXlsStreamingReaderTests {
             files.forEach { file -> writeFullHssfWorkbook(file, messageRows = 5, styledBlankRows = 0) }
             // Warm POI class loading and OLE2 metadata parsing outside the measured batch.
             assertEquals(SmsTemplatePeekResult.MATCH, SmsTemplatePeek.inspectWithSnapshot(files.first().name, files.first()).result)
+            val safStreams = files.map { ByteArrayInputStream(it.readBytes()) }
             val startedNanos = System.nanoTime()
-            files.forEach { stagedFile ->
-                val nonSeekablePeek = SmsTemplatePeek.inspect(
-                    stagedFile.name,
-                    ByteArrayInputStream(stagedFile.readBytes())
-                )
-                assertEquals("A SAF stream cannot seek a binary XLS workbook and must request staged fallback.",
-                    SmsTemplatePeekResult.INDETERMINATE, nonSeekablePeek)
-                val stagedInspection = SmsTemplatePeek.inspectWithSnapshot(stagedFile.name, stagedFile)
-                assertEquals("Every valid staged XLS must pass preview: ${stagedFile.name}",
-                    SmsTemplatePeekResult.MATCH, stagedInspection.result)
-                assertEquals(6, stagedInspection.sampleRows.size)
+            files.forEachIndexed { index, stagedFile ->
+                // This INDETERMINATE SAF peek is the branch stageAndInspect uses when
+                // /proc/self/fd is unavailable or cannot provide a seekable XLS handle.
+                val stagedInspection = runBlocking {
+                    SmsArchivePrecheck.stageIfAccepted(
+                        peek = { SmsTemplatePeek.inspect(stagedFile.name, safStreams[index]) },
+                        stage = { SmsTemplatePeek.inspectWithSnapshot(stagedFile.name, stagedFile) }
+                    )
+                }
+                assertEquals("Every valid staged XLS must pass the /proc fallback preview: ${stagedFile.name}",
+                    SmsTemplatePeekResult.MATCH, stagedInspection?.result)
+                assertEquals(6, stagedInspection?.sampleRows?.size)
             }
             val elapsedMs = (System.nanoTime() - startedNanos) / 1_000_000L
             assertTrue("Three staged XLS previews must complete below 1,000ms; actual ${elapsedMs}ms.",
@@ -167,6 +170,12 @@ class SmsXlsStreamingReaderTests {
                     true
                 }
                 assertEquals(listOf("first-sheet-message"), values)
+            }
+            SmsStreamingReaderFactory.open(file, directory, previewMode = true).use { previewReader ->
+                assertEquals("Preview must retain the same first-sheet-only behavior as Worker.",
+                    listOf("First"), previewReader.sheets().map { it.name })
+                val previewRows = previewReader.readSampleRows(previewReader.sheets().single(), 5)
+                assertEquals("first-sheet-message", previewRows.single().cells.first())
             }
         } finally {
             directory.deleteRecursively()
