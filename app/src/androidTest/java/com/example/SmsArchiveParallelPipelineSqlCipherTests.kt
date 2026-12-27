@@ -674,8 +674,10 @@ class SmsArchiveParallelPipelineSqlCipherTests {
                 )
             )
 
+            // The production Worker deliberately requires the Application type so it
+            // uses the real SQLCipher DatabaseManager and the app's encryption key.
             val worker = TestListenableWorkerBuilder<SmsArchiveImportWorker>(
-                context,
+                app,
                 inputData = workDataOf(SmsArchiveImportWorker.KEY_BATCH_ID to batchId)
             ).build()
             val workResult = worker.doWork()
