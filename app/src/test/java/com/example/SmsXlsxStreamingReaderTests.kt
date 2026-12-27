@@ -3,6 +3,7 @@ package com.example
 import com.example.domain.sms.SmsColumnDetector
 import com.example.domain.sms.SmsStreamingReaderFactory
 import com.example.domain.sms.SmsSharedStringsDiskStore
+import com.example.domain.sms.SmsSharedStringsDiskSpaceGuard
 import com.example.domain.sms.SmsTemplatePeek
 import com.example.domain.sms.SmsTemplatePeekResult
 import kotlinx.coroutines.runBlocking
@@ -56,6 +57,33 @@ class SmsXlsxStreamingReaderTests {
             }
         )
         directory.deleteRecursively()
+    }
+
+    @Test
+    fun sharedStringDiskStoreChecksAllocatableCapacityAtBoundedIntervals() {
+        val directory = java.nio.file.Files.createTempDirectory("sms-shared-space-guard").toFile()
+        val checkedReservations = ArrayList<Long>()
+        val guard = SmsSharedStringsDiskSpaceGuard { checkedDirectory, requiredBytes ->
+            assertEquals(directory.canonicalFile, checkedDirectory.canonicalFile)
+            checkedReservations += requiredBytes
+        }
+        val store = SmsSharedStringsDiskStore(
+            cacheDirectory = directory,
+            maxDiskBytes = 1_024L * 1_024L,
+            diskSpaceGuard = guard
+        )
+        try {
+            repeat(100) { index -> store.append("row-$index") }
+            assertEquals(
+                "The free-space guard must check once at the start, not once per shared string.",
+                listOf(144L * 1024L * 1024L),
+                checkedReservations
+            )
+            assertEquals(100, (0L until 100L).count { store.get(it) != null })
+        } finally {
+            store.close()
+            directory.deleteRecursively()
+        }
     }
 
     @Test
