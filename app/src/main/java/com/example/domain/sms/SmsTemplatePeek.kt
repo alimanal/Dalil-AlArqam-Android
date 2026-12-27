@@ -65,7 +65,7 @@ internal object SmsTemplatePeek {
 
     /**
      * Fast non-seekable Excel precheck. XLSX uses ZipInputStream and inspects at most
-     * the first 15 worksheet rows. XLS remains indeterminate because the legacy JXL reader
+     * the first 60 worksheet rows. XLS remains indeterminate because the legacy JXL reader
      * requires random access.
      */
     fun inspect(fileName: String, input: InputStream): SmsTemplatePeekResult {
@@ -134,11 +134,13 @@ internal object SmsTemplatePeek {
                             // Terminal decision: do not call nextEntry/closeEntry after the first
                             // worksheet. A non-match must not inflate its remaining bytes or any
                             // following workbook member.
-                            return@use if (isStrictSmsTemplate(fileName, rows)) {
-                                SmsTemplatePeekResult.MATCH
-                            } else {
-                                SmsTemplatePeekResult.NO_MATCH
-                            }
+                            val templateResult: SmsTemplatePeekResult =
+                                if (isStrictSmsTemplate(fileName, rows)) {
+                                    SmsTemplatePeekResult.MATCH
+                                } else {
+                                    SmsTemplatePeekResult.NO_MATCH
+                                }
+                            return@use templateResult
                         }
                         workbookSheetCount == null &&
                             entry.name in SAF_PRE_WORKBOOK_METADATA_ENTRIES -> {
