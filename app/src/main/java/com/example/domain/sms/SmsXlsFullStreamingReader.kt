@@ -4,6 +4,7 @@ import android.os.SystemClock
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.apache.poi.hssf.eventusermodel.AbortableHSSFListener
 import org.apache.poi.hssf.eventusermodel.FormatTrackingHSSFListener
 import org.apache.poi.hssf.eventusermodel.HSSFEventFactory
@@ -85,8 +86,9 @@ internal class SmsXlsFullStreamingReader(
             override fun abortableProcessRecord(record: Record): Short {
                 when (record) {
                     is BoundSheetRecord -> {
-                        sheetNames += record.sheetname
-                        if (sheetNames.size > 1) return STOP_PROCESSING
+                        // Keep the first worksheet name, but continue through workbook globals
+                        // until its BOF. Multi-sheet files are valid; import only the first sheet.
+                        if (sheetNames.isEmpty()) sheetNames += record.sheetname
                     }
                     is BOFRecord -> if (record.type == BOFRecord.TYPE_WORKSHEET) {
                         worksheetStarted = sheetNames.size == 1
@@ -133,7 +135,7 @@ internal class SmsXlsFullStreamingReader(
                 rowNumber = currentRowIndex.toLong() + 1L,
                 cells = cells
             )
-            val keepGoing = runBlocking { onRow(row) }
+            val keepGoing = runBlocking { withContext(callerContext) { onRow(row) } }
             if (keepGoing) deliveredRows++
             return keepGoing
         }

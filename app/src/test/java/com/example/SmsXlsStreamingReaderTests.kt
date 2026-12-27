@@ -116,6 +116,35 @@ class SmsXlsStreamingReaderTests {
     }
 
     @Test
+    fun fullXlsImportReadsOnlyFirstWorksheetWhenWorkbookContainsMultipleSheets() = runBlocking {
+        val directory = java.nio.file.Files.createTempDirectory("sms-xls-first-sheet").toFile()
+        val file = File(directory, "multiple-sheets.xls")
+        try {
+            HSSFWorkbook().use { workbook ->
+                val first = workbook.createSheet("First")
+                first.createRow(0).createCell(0).setCellValue("first-sheet-message")
+                val second = workbook.createSheet("Second")
+                second.createRow(0).createCell(0).setCellValue("second-sheet-must-not-import")
+                FileOutputStream(file).use(workbook::write)
+            }
+
+            SmsStreamingReaderFactory.open(file, directory, previewMode = false).use { reader ->
+                val sheets = reader.sheets()
+                assertEquals(1, sheets.size)
+                assertEquals("First", sheets.single().name)
+                val values = mutableListOf<String>()
+                reader.forEachRow(sheets.single()) { row ->
+                    values += row.cells.firstOrNull().orEmpty()
+                    true
+                }
+                assertEquals(listOf("first-sheet-message"), values)
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun deadlineInputStreamAbortsSlowPoifsConstructionBeforeFifteenSeconds() {
         val output = ByteArrayOutputStream()
         HSSFWorkbook().use { workbook ->
