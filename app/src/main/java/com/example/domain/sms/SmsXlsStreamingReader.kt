@@ -43,10 +43,10 @@ internal class SmsXlsStreamingReader(
     timeoutMs: Long = DEFAULT_PREVIEW_TIMEOUT_MS
 ) : SmsStreamingSpreadsheetReader {
 
-    private val rows = ArrayList<SmsRawSpreadsheetRow>(MAX_PREVIEW_PHYSICAL_ROW)
+    private val rows = ArrayList<SmsRawSpreadsheetRow>(MAX_PREVIEW_PHYSICAL_ROW.toInt())
     private val workbookSheets = ArrayList<String>(1)
     private val formatter = DataFormatter(Locale.US)
-    private val deadlineMs = SystemClock.elapsedRealtime() + timeoutMs.coerceAtLeast(1L)
+    private val deadlineMs = SystemClock.elapsedRealtime() + timeoutMs.coerceIn(1L, DEFAULT_PREVIEW_TIMEOUT_MS)
 
     private var sharedStringTable: SSTRecord? = null
     private var worksheetStarted = false
