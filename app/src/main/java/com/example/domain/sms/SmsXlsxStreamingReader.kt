@@ -84,8 +84,8 @@ internal class SmsXlsxStreamingReader(
     private val zip = suppliedZipFile ?: ZipFile(file)
     private var inMemorySharedStrings: List<String>? = null
     private var spilledSharedStrings: SmsSharedStringsDiskStore? = null
-    private val previewSharedStringIndexes = LinkedHashSet<Long>()
-    private val previewSharedStrings = HashMap<Long, String>()
+    private val previewSharedStringIndexes = LinkedHashSet<Int>()
+    private val previewSharedStrings = HashMap<Int, String>()
 
     init {
         require(file.isFile) { "ملف Excel غير موجود." }
@@ -245,39 +245,32 @@ internal class SmsXlsxStreamingReader(
     }
 
     /**
-     * Resolves only the shared-string indices referenced by the preview sample.
-     * It streams sharedStrings.xml in index order, retains requested values in memory,
-     * and stops as soon as every requested index has been found.
+     * Resolves only the shared-string indexes referenced by the bounded worksheet preview.
+     * Preview reads the worksheet first, opens sharedStrings.xml once, and stops at the
+     * greatest requested index. It never creates disk spill files or probes storage.
      */
-    private fun resolvePreviewSharedStrings(
+    private suspend fun resolvePreviewSharedStrings(
         sample: List<SmsRawSpreadsheetRow>
     ): List<SmsRawSpreadsheetRow> {
         if (previewSharedStringIndexes.isEmpty()) return sample
         val entry = zip.getEntry("xl/sharedStrings.xml") ?: return sample
-        val requested = previewSharedStringIndexes.filterNot(previewSharedStrings::containsKey).toSet()
-        if (requested.isEmpty()) {
-            return sample.map { row ->
-                row.copy(cells = row.cells.map { cell ->
-                    if (!cell.startsWith(PREVIEW_SHARED_STRING_PREFIX)) cell
-                    else cell.removePrefix(PREVIEW_SHARED_STRING_PREFIX).toLongOrNull()
-                        ?.let(previewSharedStrings::get).orEmpty()
-                })
-            }
-        }
+        val requested = previewSharedStringIndexes.toSet()
+        val maximumRequiredIndex = requested.maxOrNull() ?: return sample
         val parser = Xml.newPullParser()
         parser.configureSmsSpreadsheetParser()
+
         zip.getInputStream(entry).use { input ->
             parser.setInput(input, "UTF-8")
             var event = parser.eventType
-            var stringIndex = 0L
-            var unresolvedRequestedCount = requested.size
+            var stringIndex = 0
+            var parserEvents = 0L
             var estimatedMemoryBytes = 0L
             var insideString = false
             var insideText = false
             val value = StringBuilder()
-            // O(1) stop check per XML event. Re-scanning every requested index here
-            // made sparse high-index previews quadratic in the number of shared strings.
-            while (event != XmlPullParser.END_DOCUMENT && unresolvedRequestedCount > 0) {
+
+            while (event != XmlPullParser.END_DOCUMENT && stringIndex <= maximumRequiredIndex) {
+                if ((parserEvents++ and 0xFFL) == 0L) currentCoroutineContext().ensureActive()
                 when (event) {
                     XmlPullParser.START_TAG -> when (parser.name) {
                         "si" -> {
@@ -301,30 +294,26 @@ internal class SmsXlsxStreamingReader(
                                 if (estimatedMemoryBytes > MAX_PREVIEW_SHARED_STRINGS_BYTES) {
                                     throw IOException("تجاوزت سلاسل معاينة XLSX حد الذاكرة المؤقتة.")
                                 }
-                                if (previewSharedStrings.put(stringIndex, sharedString) == null) {
-                                    unresolvedRequestedCount--
-                                }
+                                previewSharedStrings[stringIndex] = sharedString
                             }
-                            stringIndex++
                             insideString = false
+                            if (stringIndex == maximumRequiredIndex) break
+                            stringIndex++
                         }
                     }
                 }
                 event = parser.next()
             }
         }
+
         return sample.map { row ->
             row.copy(cells = row.cells.map { cell ->
-                if (!cell.startsWith(PREVIEW_SHARED_STRING_PREFIX)) {
-                    cell
-                } else {
-                    cell.removePrefix(PREVIEW_SHARED_STRING_PREFIX).toLongOrNull()
-                        ?.let(previewSharedStrings::get).orEmpty()
-                }
+                if (!cell.startsWith(PREVIEW_SHARED_STRING_PREFIX)) cell
+                else cell.removePrefix(PREVIEW_SHARED_STRING_PREFIX).toIntOrNull()
+                    ?.let(previewSharedStrings::get).orEmpty()
             })
         }
     }
-
     /** Returns the number of non-empty worksheet rows delivered to the callback. */
     override suspend fun forEachRow(
         sheet: SmsWorkbookSheet,
@@ -503,22 +492,29 @@ internal class SmsXlsxStreamingReader(
     private fun resolveCellValue(type: String, raw: String): String {
         val value = raw.trim()
         return when (type) {
-            "s" -> value.toLongOrNull()?.let { index ->
-                if (previewMode) {
-                    if (index in previewSharedStrings) previewSharedStrings[index].orEmpty()
-                    else {
-                        previewSharedStringIndexes += index
-                        "$PREVIEW_SHARED_STRING_PREFIX$index"
+            "s" -> if (previewMode) {
+                val index = value.toIntOrNull()
+                    ?: throw IOException("مؤشر السلسلة المشتركة في معاينة XLSX غير صالح.")
+                if (index < 0) throw IOException("مؤشر السلسلة المشتركة في معاينة XLSX سالب.")
+                previewSharedStrings[index] ?: run {
+                    if (index !in previewSharedStringIndexes &&
+                        previewSharedStringIndexes.size >= MAX_PREVIEW_SHARED_STRING_INDEXES
+                    ) {
+                        throw IOException("تجاوزت معاينة XLSX حد 400 مؤشر سلسلة مشتركة.")
                     }
-                } else {
+                    previewSharedStringIndexes += index
+                    "$PREVIEW_SHARED_STRING_PREFIX$index"
+                }
+            } else {
+                value.toLongOrNull()?.let { index ->
                     if (index <= Int.MAX_VALUE.toLong()) {
                         inMemorySharedStrings?.getOrNull(index.toInt())
                             ?: spilledSharedStrings?.get(index).orEmpty()
                     } else {
                         spilledSharedStrings?.get(index).orEmpty()
                     }
-                }
-            }.orEmpty()
+                }.orEmpty()
+            }
             "inlineStr", "str", "e" -> raw
             "b" -> if (value == "1") "true" else "false"
             else -> normalizeNumeric(value)
@@ -600,9 +596,10 @@ internal class SmsXlsxStreamingReader(
         private const val MAX_SHARED_STRING_CHARS = 4 * 1024 * 1024
         private const val MAX_PREVIEW_SHARED_STRINGS_BYTES = 24L * 1024L * 1024L
         private const val MAX_PREVIEW_SHARED_STRING_CHARS = 16 * 1024
-        private const val PREVIEW_HEADER_SCAN_ROWS = 200
+        private const val MAX_PREVIEW_SHARED_STRING_INDEXES = 400
+        private const val PREVIEW_HEADER_SCAN_ROWS = 60
         private const val PREVIEW_DATA_SAMPLE_ROWS = 5
-        private const val MAX_PREVIEW_DATA_SAMPLE_ROWS = 20
+        private const val MAX_PREVIEW_DATA_SAMPLE_ROWS = 5
         private const val SHARED_STRINGS_MEMORY_LIMIT_BYTES = 24L * 1024L * 1024L
         private const val PREVIEW_SHARED_STRING_PREFIX = "\\u0001SMS_SHARED:"
     }

@@ -372,11 +372,104 @@ class SmsXlsxStreamingReaderTests {
                 val resolvedStrings = reader.javaClass.getDeclaredField("previewSharedStrings")
                     .apply { isAccessible = true }
                     .get(reader) as Map<*, *>
-                assertEquals((1_000L..1_009L).toSet(), resolvedStrings.keys)
+                assertEquals((1_000..1_009).toSet(), resolvedStrings.keys)
                 assertTrue(directory.listFiles()?.none { it.name.startsWith("sms-shared-strings-") } == true)
             } finally {
                 reader.close()
             }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun previewAndStrictPeekFinishThreeFiftyThousandStringWorkbooksWithoutSpillOrTailReads() = runBlocking {
+        val directory = java.nio.file.Files.createTempDirectory("sms-preview-50k-shared").toFile()
+        try {
+            val sharedXml = buildString {
+                append("""<?xml version="1.0" encoding="UTF-8"?><sst>""")
+                repeat(50_000) { index ->
+                    val value = when (index) {
+                        1000 -> "Sends"
+                        1001 -> "Receives"
+                        1002 -> "DateSend"
+                        1003 -> "DateReceive"
+                        1004 -> "Messages"
+                        1005 -> "712345678"
+                        1006 -> "771234567"
+                        1007 -> "2022-01-01"
+                        1008 -> "2022-01-01"
+                        1009 -> "Hello from SMS"
+                        else -> "unused shared value $index"
+                    }
+                    append("<si><t>")
+                    append(value)
+                    append("</t></si>")
+                    if (index == 1009) {
+                        // A parser that reads one more shared string must fail. The valid
+                        // preview is complete at index 1009 and must close the SST stream now.
+                        append("<!DOCTYPE tail [<!ENTITY neverRead 'tail'>]>")
+                    }
+                }
+                append("</sst>")
+            }
+            val worksheet = buildString {
+                append("""<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>""")
+                append("""<row r="1"><c r="A1" t="s"><v>1000</v></c><c r="B1" t="s"><v>1001</v></c><c r="C1" t="s"><v>1002</v></c><c r="D1" t="s"><v>1003</v></c><c r="E1" t="s"><v>1004</v></c></row>""")
+                for (row in 2..6) {
+                    append("""<row r="$row"><c r="A$row" t="s"><v>1005</v></c><c r="B$row" t="s"><v>1006</v></c><c r="C$row" t="s"><v>1007</v></c><c r="D$row" t="s"><v>1008</v></c><c r="E$row" t="s"><v>1009</v></c></row>""")
+                }
+                append("</sheetData></worksheet>")
+            }
+            fun writeWorkbook(file: File, sms: Boolean) {
+                ZipOutputStream(file.outputStream()).use { zip ->
+                    addEntry(zip, "xl/workbook.xml",
+                        """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>""")
+                    addEntry(zip, "xl/_rels/workbook.xml.rels",
+                        """<?xml version="1.0"?><Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>""")
+                    if (sms) {
+                        addEntry(zip, "xl/sharedStrings.xml", sharedXml)
+                        addEntry(zip, "xl/worksheets/sheet1.xml", worksheet)
+                    } else {
+                        addEntry(zip, "xl/worksheets/sheet1.xml",
+                            """<?xml version="1.0"?><worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Contact Name</t></is></c><c r="B1" t="inlineStr"><is><t>Mobile Number</t></is></c><c r="C1" t="inlineStr"><is><t>Email</t></is></c><c r="D1" t="inlineStr"><is><t>Address</t></is></c></row></sheetData></worksheet>""")
+                    }
+                }
+            }
+
+            val smsFiles = (1..3).map { index ->
+                File(directory, "SMS-large-$index.xlsx").also { writeWorkbook(it, true) }
+            }
+            val nonSmsFiles = (1..16).map { index ->
+                File(directory, "Workbook-$index.xlsx").also { writeWorkbook(it, false) }
+            }
+
+            val started = System.nanoTime()
+            nonSmsFiles.forEach { file ->
+                assertEquals(SmsTemplatePeekResult.NO_MATCH, SmsTemplatePeek.inspect(file.name, file))
+            }
+            smsFiles.forEach { file ->
+                val inspection = SmsTemplatePeek.inspectWithSnapshot(file.name, file)
+                assertEquals(SmsTemplatePeekResult.MATCH, inspection.result)
+                assertEquals(6, inspection.sampleRows.size)
+                assertEquals(1L, SmsColumnDetector.detect(inspection.sampleRows).headerRowNumber)
+
+                SmsStreamingReaderFactory.open(file, directory, previewMode = true).use { reader ->
+                    val sample = reader.readSampleRows(reader.sheets().single(), 60)
+                    assertEquals(6, sample.size)
+                    assertEquals(listOf("Sends", "Receives", "DateSend", "DateReceive", "Messages"), sample.first().cells)
+                    val resolved = reader.javaClass.getDeclaredField("previewSharedStrings")
+                        .apply { isAccessible = true }
+                        .get(reader) as Map<*, *>
+                    assertEquals((1000..1009).toSet(), resolved.keys)
+                }
+            }
+            val elapsedMs = (System.nanoTime() - started) / 1_000_000L
+            assertTrue("All 19 large-folder prechecks and three staged previews must finish below 2s (actual=${elapsedMs}ms).", elapsedMs < 2_000L)
+            assertTrue(
+                "Preview must not leave shared-string spill files behind.",
+                directory.listFiles().orEmpty().none { it.name.startsWith("sms-shared-strings-") }
+            )
         } finally {
             directory.deleteRecursively()
         }
