@@ -2581,12 +2581,23 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             ?: return
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val resumed = journal.preparePausedBatchForRetry(pausedBatchId)
                 val pendingTasks = journal.getBatch(pausedBatchId)
                 if (pendingTasks.isEmpty()) {
                     throw IllegalStateException("لا توجد ملفات غير مكتملة في دفعة SMS المتوقفة.")
                 }
-                val workId = enqueueSmsBatchWork(pausedBatchId)
+                val resumed = journal.preparePausedBatchForRetry(pausedBatchId)
+                val workId = try {
+                    enqueueSmsBatchWork(pausedBatchId)
+                } catch (enqueueError: Exception) {
+                    // If WorkManager cannot accept the retry, keep the durable batch paused
+                    // so app-start recovery never turns an enqueue error into an auto-retry loop.
+                    try {
+                        journal.pauseBatch(pausedBatchId, enqueueError.message ?: "تعذر جدولة إعادة المحاولة.")
+                    } catch (pauseError: Exception) {
+                        enqueueError.addSuppressed(pauseError)
+                    }
+                    throw enqueueError
+                }
                 val firstTask = pendingTasks.minByOrNull { it.batchIndex }
                 withContext(Dispatchers.Main.immediate) {
                     _state.update {
