@@ -2272,6 +2272,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     } else {
                         null
                     }
+                    if (stagedPeekInspection != null) peekInspection = stagedPeekInspection
                     val stagedPeekSample = stagedPeekInspection
                         ?.takeIf {
                             it.result == com.example.domain.sms.SmsTemplatePeekResult.MATCH &&
