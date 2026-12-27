@@ -112,10 +112,10 @@ data class SmsMessageDuplicateBody(
 @Dao
 interface SmsArchiveDao {
 
-    // Message rows are intentionally not observed here. Room would otherwise rerun the
-    // correlated COUNT(*) over sms_messages after every SQLCipher insert transaction.
-    // Archive/file invalidation refreshes final counts when a file is completed.
-    @RawQuery(observedEntities = [SmsArchiveEntity::class, SmsArchiveFileEntity::class])
+    // Only the archive row invalidates this overview. The SQL below still calculates both
+    // counts, but the import worker calls touchArchive exactly once at each terminal file
+    // boundary. Message and archive-file write transactions therefore never re-run COUNT(*).
+    @RawQuery(observedEntities = [SmsArchiveEntity::class])
     fun observeArchives(query: SupportSQLiteQuery): Flow<List<SmsArchiveOverview>>
 
     fun observeArchives(): Flow<List<SmsArchiveOverview>> = observeArchives(
