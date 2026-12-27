@@ -331,6 +331,7 @@ internal class SmsXlsxStreamingReader(
             var currentRowNumber = 0L
             var rowTextChars = 0L
             var parserEvents = 0L
+            val maximumColumns = if (previewMode) MAX_PREVIEW_COLUMNS else MAX_COLUMNS
             val row = TreeMap<Int, String>()
             val cellText = StringBuilder()
 
@@ -339,11 +340,17 @@ internal class SmsXlsxStreamingReader(
                 when (event) {
                     XmlPullParser.START_TAG -> when (parser.name) {
                         "row" -> {
+                            val parsedRowNumber = parser.getAttributeValue(null, "r")?.toLongOrNull()
+                                ?: (nextRowNumber + 1L)
+                            // Dimensions are advisory metadata. Never parse cells beyond the
+                            // bounded physical-row window, even if a sparse tail row is enormous.
+                            if (previewMode && parsedRowNumber > MAX_PREVIEW_PHYSICAL_ROW) {
+                                return delivered
+                            }
                             insideRow = true
                             row.clear()
                             rowTextChars = 0L
-                            currentRowNumber = parser.getAttributeValue(null, "r")?.toLongOrNull()
-                                ?: (nextRowNumber + 1L)
+                            currentRowNumber = parsedRowNumber
                             nextRowNumber = currentRowNumber
                         }
                         "c" -> if (insideRow) {
@@ -351,11 +358,11 @@ internal class SmsXlsxStreamingReader(
                             cellType = parser.getAttributeValue(null, "t").orEmpty()
                             val cellReference = parser.getAttributeValue(null, "r").orEmpty()
                             cellIndex = columnReferenceToIndex(cellReference)
-                                .takeIf { it in 0 until MAX_COLUMNS } ?: -1
+                                .takeIf { it in 0 until maximumColumns } ?: -1
                             cellText.setLength(0)
                         }
-                        "v" -> if (insideCell) insideValue = true
-                        "t" -> if (insideCell && cellType == "inlineStr") insideInlineText = true
+                        "v" -> if (insideCell && cellIndex >= 0) insideValue = true
+                        "t" -> if (insideCell && cellIndex >= 0 && cellType == "inlineStr") insideInlineText = true
                     }
                     XmlPullParser.TEXT -> if (insideValue || insideInlineText) {
                         val text = parser.text.orEmpty()
@@ -377,7 +384,7 @@ internal class SmsXlsxStreamingReader(
                                     throw IOException("تجاوز إجمالي نص صف XLSX الحد الآمن.")
                                 }
                                 rowTextChars += cellValue.length.toLong()
-                                row[cellIndex] = cellValue
+                                if (cellValue.isNotBlank()) row[cellIndex] = cellValue
                             }
                             insideCell = false
                         }
@@ -554,7 +561,9 @@ internal class SmsXlsxStreamingReader(
         for (ch in reference) {
             if (ch in 'A'..'Z' || ch in 'a'..'z') {
                 found = true
-                index = index * 26 + (ch.uppercaseChar().code - 'A'.code + 1)
+                val digit = ch.uppercaseChar().code - 'A'.code + 1
+                if (index > (MAX_COLUMNS - digit) / 26) return MAX_COLUMNS
+                index = index * 26 + digit
             } else break
         }
         return if (found) index - 1 else -1
@@ -593,6 +602,8 @@ internal class SmsXlsxStreamingReader(
         private const val PREVIEW_HEADER_SCAN_ROWS = 60
         private const val PREVIEW_DATA_SAMPLE_ROWS = 5
         private const val MAX_PREVIEW_DATA_SAMPLE_ROWS = 5
+        private const val MAX_PREVIEW_PHYSICAL_ROW = PREVIEW_HEADER_SCAN_ROWS + MAX_PREVIEW_DATA_SAMPLE_ROWS
+        private const val MAX_PREVIEW_COLUMNS = 64
         private const val SHARED_STRINGS_MEMORY_LIMIT_BYTES = 24L * 1024L * 1024L
         private const val PREVIEW_SHARED_STRING_PREFIX = "\\u0001SMS_SHARED:"
     }

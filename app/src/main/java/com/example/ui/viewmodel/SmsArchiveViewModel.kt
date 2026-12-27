@@ -2091,16 +2091,16 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 peek = {
                     val precheckStartedNanos = System.nanoTime()
                     try {
-                        suspend fun inspectSafStream(): com.example.domain.sms.SmsTemplatePeekResult {
+                        suspend fun inspectSafStream(): SmsTemplatePeekInspection {
                             val source = withTimeout(5L * 60L * 1_000L) {
                                 runInterruptible(Dispatchers.IO) {
                                     app.contentResolver.openInputStream(uri)
                                 }
-                            } ?: return com.example.domain.sms.SmsTemplatePeekResult.NO_MATCH
+                            } ?: return SmsTemplatePeekInspection(com.example.domain.sms.SmsTemplatePeekResult.NO_MATCH)
                             return source.use { input ->
                                 withInputClosedOnCancellation(input) {
                                     runInterruptible(Dispatchers.IO) {
-                                        SmsTemplatePeek.inspect(name, input)
+                                        SmsTemplatePeek.inspectWithSnapshot(name, input)
                                     }
                                 }
                             }
@@ -2148,7 +2148,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             peekDescriptor = null
                             runCatching { descriptor?.close() }
                             telemetryProcFdFailures.incrementAndGet()
-                            inspectSafStream()
+                            peekInspection = inspectSafStream()
+                            peekInspection?.result ?: com.example.domain.sms.SmsTemplatePeekResult.NO_MATCH
                         } else {
                             requireNotNull(descriptorResult)
                         }
@@ -2237,13 +2238,35 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     }
                     val archive = archiveId?.let { repository.getArchive(it) }
                     previewStartedNanos = System.nanoTime()
-                    val sampleData = peekInspection
+                    val reusablePeekSample = peekInspection
                         ?.takeIf {
                             it.result == com.example.domain.sms.SmsTemplatePeekResult.MATCH &&
                                 !it.sheetName.isNullOrBlank() && it.sampleRows.isNotEmpty()
                         }
                         ?.let { Triple(it.sheetName!!, it.sheetEntryPath, it.sampleRows) }
-                        ?: SmsStreamingReaderFactory.open(staged, app.cacheDir, previewMode = true).use { reader ->
+                    // A usable SAF stream can return MATCH without a /proc/self/fd seekable handle.
+                    // Keep that already-classified sample. If the stream was INDETERMINATE, retry
+                    // the staged seekable XLSX snapshot once before using the general row reader.
+                    val stagedPeekInspection = if (
+                        reusablePeekSample == null &&
+                        name.substringAfterLast('.', "").lowercase() in setOf("xlsx", "xlsm")
+                    ) {
+                        SmsTemplatePeek.inspectWithSnapshot(name, staged)
+                    } else {
+                        null
+                    }
+                    val stagedPeekSample = stagedPeekInspection
+                        ?.takeIf {
+                            it.result == com.example.domain.sms.SmsTemplatePeekResult.MATCH &&
+                                !it.sheetName.isNullOrBlank() && it.sampleRows.isNotEmpty()
+                        }
+                        ?.let { Triple(it.sheetName!!, it.sheetEntryPath, it.sampleRows) }
+                    val sampleData = reusablePeekSample ?: stagedPeekSample ?: if (
+                        stagedPeekInspection?.result == com.example.domain.sms.SmsTemplatePeekResult.NO_MATCH
+                    ) {
+                        null
+                    } else {
+                        SmsStreamingReaderFactory.open(staged, app.cacheDir, previewMode = true).use { reader ->
                             // A non-seekable or temporarily indeterminate source is accepted only
                             // after the staged workbook independently passes the same seven-template
                             // allowlist and exactly-one-sheet rule. Never fall back to generic SMS classification.
@@ -2258,6 +2281,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                                 stagedSample
                             )
                         }
+                    }
                     val drafts = sampleData?.let { (sheetName, sheetEntryPath, sample) ->
                         val classification = SheetContentClassifier.classifySmsSheet(
                             sample.map { it.cells },
