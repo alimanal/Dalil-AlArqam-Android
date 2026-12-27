@@ -141,7 +141,7 @@ class SmsArchiveParallelPipelineSqlCipherTests {
                 null,
                 fileOnlyEmission
             )
-            dao.touchArchive(archiveId, System.currentTimeMillis())
+            dao.invalidateArchiveOverview()
             val completed = withTimeout(5_000L) { emissions.receive().single() }
             assertEquals(1L, completed.messageCount)
             assertEquals(1, completed.fileCount)
