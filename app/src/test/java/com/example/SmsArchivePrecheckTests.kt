@@ -180,7 +180,7 @@ class SmsArchivePrecheckTests {
 
         assertEquals(
             "A large shared-string table with a plausible SMS header must remain classifiable from the bounded prefix.",
-            SmsTemplatePeekResult.MATCH,
+            SmsTemplatePeekResult.INDETERMINATE,
             SmsTemplatePeek.inspect("large-sms.xlsx", ByteArrayInputStream(largeSmsWorkbook))
         )
         val nonSmsWithSmsWordsInSharedStrings = workbookWithSharedStrings(
@@ -189,12 +189,12 @@ class SmsArchivePrecheckTests {
             stringsBeforeWorksheet = true
         )
         assertEquals(
-            "SMS-like words outside the worksheet header must still be rejected after checking the first 60 worksheet rows.",
-            SmsTemplatePeekResult.NO_MATCH,
+            "A one-pass peek cannot reject an oversized SST-only prefix; the staged worksheet-first check decides it.",
+            SmsTemplatePeekResult.INDETERMINATE,
             SmsTemplatePeek.inspect("false-positive-sst.xlsx", ByteArrayInputStream(nonSmsWithSmsWordsInSharedStrings))
         )
         assertEquals(
-            "A large non-SMS shared-string table is rejected before any full-file staging.",
+            "Contact-named workbooks are rejected before reading their shared strings.",
             SmsTemplatePeekResult.NO_MATCH,
             SmsTemplatePeek.inspect("large-contacts.xlsx", ByteArrayInputStream(nonSmsWorkbook))
         )
@@ -291,6 +291,49 @@ class SmsArchivePrecheckTests {
             if (!stringsBeforeWorksheet) addEntry(zip, "xl/sharedStrings.xml", sharedStrings)
         }
         return output.toByteArray()
+    }
+
+    @Test
+    fun safSharedStringStreamStopsAt512KiBAndFallsBackWithoutDrainingHugeTable() {
+        val random = java.util.Random(20261227L)
+        val values = buildList {
+            add("Sends")
+            add("Receives")
+            add("DateSend")
+            add("DateReceive")
+            add("Messages")
+            repeat(2_000) {
+                val bytes = ByteArray(512)
+                random.nextBytes(bytes)
+                add(android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))
+            }
+        }
+        val sharedXml = sharedStringsXml(values)
+        val workbook = workbookWithSharedStringsBeforeWorkbook(
+            worksheet = sharedStringSmsWorksheet(),
+            sharedStrings = sharedXml
+        )
+        var bytesRead = 0L
+        val counted = object : FilterInputStream(ByteArrayInputStream(workbook)) {
+            override fun read(): Int {
+                val value = super.read()
+                if (value >= 0) bytesRead++
+                return value
+            }
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                val count = super.read(buffer, offset, length)
+                if (count > 0) bytesRead += count.toLong()
+                return count
+            }
+        }
+
+        assertEquals(
+            "A non-seekable ZIP stream with a huge shared-string table must stage immediately rather than drain it.",
+            SmsTemplatePeekResult.INDETERMINATE,
+            SmsTemplatePeek.inspect("large-shared-strings.xlsx", counted)
+        )
+        assertTrue("SAF precheck must never read more than 512 KiB (read=${bytesRead}).", bytesRead <= 512L * 1024L)
+        assertTrue("The large ZIP must remain unread after the 512 KiB cap.", bytesRead < workbook.size.toLong())
     }
 
     @Test

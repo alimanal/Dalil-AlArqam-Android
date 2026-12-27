@@ -42,7 +42,6 @@ import com.example.domain.sms.SmsArchiveImportWorker
 import com.example.domain.sms.SmsImportFilter
 import com.example.domain.sms.SmsColumnDetector
 import com.example.domain.sms.SmsSheetImportMapping
-import com.example.domain.sms.AndroidSmsSharedStringsDiskSpaceGuard
 import com.example.domain.sms.SmsStreamingReaderFactory
 import com.example.domain.sms.SmsArchivePrecheck
 import com.example.domain.sms.SmsTemplatePeek
@@ -60,6 +59,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -76,12 +76,17 @@ import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
 
 enum class SmsColumnRole { SENDER, RECEIVER, SENDER_NAME, RECEIVER_NAME, PEER_PHONE, DIRECTION, PEER_NAME, BODY, DATE, TIME }
 
 private class SmsArchiveAcceptedFileLimitException : Exception()
 private class SmsArchiveStagingBudgetExceededException : Exception(
     "تجاوزت الدفعة مساحة التخزين المؤقت المسموح بها أو مساحة التخزين المتاحة."
+)
+private class SmsArchiveFileInspectionTimeoutException(fileName: String) : Exception(
+    "تجاوز فحص الملف مهلة 15 ثانية وتم تخطيه بأمان: $fileName"
 )
 
 @OptIn(kotlinx.coroutines.InternalCoroutinesApi::class)
@@ -463,19 +468,25 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     private val telemetryPrecheckMs = AtomicLong(0L)
     private val telemetryProcFdFailures = AtomicInteger(0)
     private val telemetryCopyMs = AtomicLong(0L)
+    private val telemetryPreviewMs = AtomicLong(0L)
+    private val telemetryCurrentFile = AtomicReference<String?>(null)
 
     private fun resetSmsTelemetry() {
         telemetryScanMs.set(0L)
         telemetryPrecheckMs.set(0L)
         telemetryProcFdFailures.set(0)
         telemetryCopyMs.set(0L)
+        telemetryPreviewMs.set(0L)
+        telemetryCurrentFile.set(null)
         publishSmsTelemetry()
     }
 
     private fun publishSmsTelemetry(sqlCipherElapsedMs: Long? = null) {
         val sql = sqlCipherElapsedMs?.takeIf { it >= 0L }?.let { "${it}ms" } ?: "بانتظار الأرشفة"
+        val currentFile = telemetryCurrentFile.get()?.let { " | الجاري تحليله: $it" }.orEmpty()
         val summary = "المسح ${telemetryScanMs.get()}ms | الفحص الأولي ${telemetryPrecheckMs.get()}ms | " +
-            "فشل /proc/self/fd ${telemetryProcFdFailures.get()} | النسخ ${telemetryCopyMs.get()}ms | SQLCipher $sql"
+            "فشل /proc/self/fd ${telemetryProcFdFailures.get()} | النسخ ${telemetryCopyMs.get()}ms | " +
+            "Preview ${telemetryPreviewMs.get()}ms | SQLCipher $sql$currentFile"
         _state.update { it.copy(importTelemetrySummary = summary) }
     }
 
@@ -1869,6 +1880,10 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
 
                 val completedCount = AtomicInteger(0)
                 val lastProgressUpdate = AtomicLong(android.os.SystemClock.elapsedRealtime())
+                val fileNumberBySourceIndex = indexedUris.mapIndexed { position, item ->
+                    item.index to (position + 1)
+                }.toMap()
+                val activeInspections = ConcurrentHashMap<Int, String>()
                 val targetYearAtStart = _state.value.targetArchiveYear
                 val targetMonthAtStart = _state.value.targetArchiveMonth
                 val outcomes = SmsArchivePrecheck.mapOrderedWithLimit(
@@ -1878,30 +1893,62 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 ) { item ->
                     val uri = item.value.first
                     val displayName = item.value.second
+                    val fileNumber = fileNumberBySourceIndex[item.index] ?: (completedCount.get() + 1)
                     val key = uri.toString()
                     val perUriCollectionName = if (collectionNamesByUri.containsKey(key)) collectionNamesByUri[key] else collectionName
                     val perUriCollectionId = if (collectionIdsByUri.containsKey(key)) collectionIdsByUri[key] else collectionId
                     val hasExplicitTargetPeriod = targetPeriodsByUri.containsKey(key)
                     val targetPeriod = targetPeriodsByUri[key]
-                    val attempt = runCatching {
-                        stageAndInspect(
-                            uri,
-                            archiveId,
-                            perUriCollectionName,
-                            folderSegmentsByUri[key],
-                            perUriCollectionId,
-                            ownerOverridesByUri[key],
-                            if (hasExplicitTargetPeriod) targetPeriod?.first else targetYearAtStart,
-                            if (hasExplicitTargetPeriod) targetPeriod?.second else targetMonthAtStart,
-                            batchFolderNumbersByUri[key]?.first,
-                            batchFolderNumbersByUri[key]?.second,
-                            displayName,
-                            acceptedPreviewSlots,
-                            stagingByteBudget
+
+                    activeInspections[fileNumber] = displayName
+                    fun activeLabel(): String? = activeInspections.entries.minByOrNull { it.key }?.let {
+                        "جاري فحص الملف ${it.key} من ${indexedUris.size}: ${it.value}"
+                    }
+                    telemetryCurrentFile.set(activeLabel())
+                    publishSmsTelemetry()
+                    _state.update { state ->
+                        state.copy(
+                            importProgressDone = completedCount.get().toLong(),
+                            importProgressTotal = indexedUris.size.toLong(),
+                            importStage = activeLabel() ?: "جاري فحص الملف $fileNumber من ${indexedUris.size}: $displayName"
                         )
                     }
 
+                    val attempt: Result<SmsArchiveImportPreview?> = try {
+                        Result.success(
+                            withTimeout(15_000L) {
+                                stageAndInspect(
+                                    uri,
+                                    archiveId,
+                                    perUriCollectionName,
+                                    folderSegmentsByUri[key],
+                                    perUriCollectionId,
+                                    ownerOverridesByUri[key],
+                                    if (hasExplicitTargetPeriod) targetPeriod?.first else targetYearAtStart,
+                                    if (hasExplicitTargetPeriod) targetPeriod?.second else targetMonthAtStart,
+                                    batchFolderNumbersByUri[key]?.first,
+                                    batchFolderNumbersByUri[key]?.second,
+                                    displayName,
+                                    acceptedPreviewSlots,
+                                    stagingByteBudget
+                                )
+                            }
+                        )
+                    } catch (timeout: TimeoutCancellationException) {
+                        currentCoroutineContext().ensureActive()
+                        Result.failure(SmsArchiveFileInspectionTimeoutException(displayName))
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        Result.failure(error)
+                    } finally {
+                        activeInspections.remove(fileNumber)
+                    }
+
                     val completed = completedCount.incrementAndGet()
+                    val active = activeLabel()
+                    telemetryCurrentFile.set(active)
+                    publishSmsTelemetry()
                     val now = android.os.SystemClock.elapsedRealtime()
                     val previous = lastProgressUpdate.get()
                     val publishProgress = completed == indexedUris.size ||
@@ -1911,13 +1958,16 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             state.copy(
                                 importProgressDone = completed.toLong(),
                                 importProgressTotal = indexedUris.size.toLong(),
-                                importStage = "اكتمل فحص ${completed} من ${indexedUris.size}: $displayName"
+                                importStage = active ?: if (completed < indexedUris.size) {
+                                    "جاري فحص الملفات المتبقية…"
+                                } else {
+                                    "اكتمل فحص $completed من ${indexedUris.size}: $displayName"
+                                }
                             )
                         }
                     }
                     InspectionOutcome(displayName, attempt)
                 }
-
                 val fatalFailure = outcomes.asSequence()
                     .mapNotNull { it.attempt.exceptionOrNull() }
                     .firstOrNull { it is CancellationException || it is Error }
@@ -2035,6 +2085,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         var precheckElapsedMs = 0L
         var stagingCopyElapsedMs = 0L
         var previewElapsedMs = 0L
+        var previewStartedNanos = 0L
         return try {
             SmsArchivePrecheck.stageIfAccepted(
                 peek = {
@@ -2185,14 +2236,14 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         )
                     }
                     val archive = archiveId?.let { repository.getArchive(it) }
-                    val previewStartedNanos = System.nanoTime()
+                    previewStartedNanos = System.nanoTime()
                     val sampleData = peekInspection
                         ?.takeIf {
                             it.result == com.example.domain.sms.SmsTemplatePeekResult.MATCH &&
                                 !it.sheetName.isNullOrBlank() && it.sampleRows.isNotEmpty()
                         }
                         ?.let { Triple(it.sheetName!!, it.sheetEntryPath, it.sampleRows) }
-                        ?: SmsStreamingReaderFactory.openWithDiskSpaceGuard(staged, app.cacheDir, previewMode = true, diskSpaceGuard = AndroidSmsSharedStringsDiskSpaceGuard(app)).use { reader ->
+                        ?: SmsStreamingReaderFactory.open(staged, app.cacheDir, previewMode = true).use { reader ->
                             // A non-seekable or temporarily indeterminate source is accepted only
                             // after the staged workbook independently passes the same seven-template
                             // allowlist and exactly-one-sheet rule. Never fall back to generic SMS classification.
@@ -2284,6 +2335,12 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 }
             )
         } finally {
+            if (previewStartedNanos != 0L) {
+                if (previewElapsedMs == 0L) {
+                    previewElapsedMs = (System.nanoTime() - previewStartedNanos) / 1_000_000L
+                }
+                telemetryPreviewMs.addAndGet(previewElapsedMs)
+            }
             publishSmsTelemetry()
             try {
                 peekDescriptor?.close()
