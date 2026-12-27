@@ -112,14 +112,23 @@ data class SmsMessageDuplicateBody(
 @Dao
 interface SmsArchiveDao {
 
-    @Query("""
-        SELECT a.id, a.name, a.folderUri, a.createdAt, a.updatedAt, a.ownerName, a.ownerPhone, a.collectionName, a.collectionId, a.isPeriodContainer, a.archiveYear, a.archiveMonth, a.archiveNote,
-               (SELECT COUNT(*) FROM sms_archive_files f WHERE f.archiveId = a.id) AS fileCount,
-               (SELECT COUNT(*) FROM sms_messages m WHERE m.archiveId = a.id) AS messageCount
-        FROM sms_archives a
-        ORDER BY a.updatedAt DESC, a.id DESC
-    """)
-    fun observeArchives(): Flow<List<SmsArchiveOverview>>
+    // Message rows are intentionally not observed here. Room would otherwise rerun the
+    // correlated COUNT(*) over sms_messages after every SQLCipher insert transaction.
+    // Archive/file invalidation refreshes final counts when a file is completed.
+    @RawQuery(observedEntities = [SmsArchiveEntity::class, SmsArchiveFileEntity::class])
+    fun observeArchives(query: SupportSQLiteQuery): Flow<List<SmsArchiveOverview>>
+
+    fun observeArchives(): Flow<List<SmsArchiveOverview>> = observeArchives(
+        SimpleSQLiteQuery(
+            """
+                SELECT a.id, a.name, a.folderUri, a.createdAt, a.updatedAt, a.ownerName, a.ownerPhone, a.collectionName, a.collectionId, a.isPeriodContainer, a.archiveYear, a.archiveMonth, a.archiveNote,
+                       (SELECT COUNT(*) FROM sms_archive_files f WHERE f.archiveId = a.id) AS fileCount,
+                       (SELECT COUNT(*) FROM sms_messages m WHERE m.archiveId = a.id) AS messageCount
+                FROM sms_archives a
+                ORDER BY a.updatedAt DESC, a.id DESC
+            """.trimIndent()
+        )
+    )
 
     @Query("SELECT * FROM sms_archives WHERE id = :archiveId LIMIT 1")
     suspend fun getArchive(archiveId: Long): SmsArchiveEntity?
