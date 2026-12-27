@@ -824,6 +824,94 @@ class SmsXlsxStreamingReaderTests {
         }
     }
 
+    @Test
+    fun arabicNamedPreviewReusesSafSnapshotAndBoundsXfdDimensionsAndLateRows() = runBlocking {
+        val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-arabic-xfd-preview").toFile()
+        val fileName = "SMS_٣١-يناير-٢٠٢٤-١١-٣٢.xlsx"
+        val file = File(directory, fileName)
+        try {
+            val headers = listOf("Sends", "Receives", "DateSend", "DateReceive", "Messages")
+            fun cell(reference: String, value: String): String =
+                """<c r="$reference" t="inlineStr"><is><t>$value</t></is></c>"""
+            val headerCells = headers.mapIndexed { index, value ->
+                cell("${('A'.code + index).toChar()}1", value)
+            }.joinToString("") + cell("XFD1", "ignored-far-column")
+            val dataRows = (2..6).joinToString("") { row ->
+                val values = listOf(
+                    "712345678",
+                    "771234567",
+                    "2024-01-31 11:32:00",
+                    "2024-01-31 11:33:00",
+                    "SMS body $row"
+                )
+                "<row r=\"$row\">" + values.mapIndexed { index, value ->
+                    cell("${('A'.code + index).toChar()}$row", value)
+                }.joinToString("") + "</row>"
+            }
+            ZipOutputStream(file.outputStream()).use { zip ->
+                addEntry(zip, "xl/workbook.xml",
+                    """<?xml version="1.0"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>""")
+                addEntry(zip, "xl/_rels/workbook.xml.rels",
+                    """<?xml version="1.0"?><Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>""")
+                addEntry(zip, "xl/worksheets/sheet1.xml",
+                    """<?xml version="1.0"?><worksheet><dimension ref="A1:XFD1048576"/><sheetData><row r="1">$headerCells</row>$dataRows</sheetData></worksheet>""")
+            }
+
+            val inspection = SmsTemplatePeek.inspectWithSnapshot(fileName, file.inputStream())
+            assertEquals(SmsTemplatePeekResult.MATCH, inspection.result)
+            assertEquals("Messages", inspection.sheetName)
+            assertEquals(6, inspection.sampleRows.size)
+            assertEquals(headers, inspection.sampleRows.first().cells)
+            assertTrue(
+                "The XFD cell and worksheet dimension must not expand retained preview columns.",
+                inspection.sampleRows.all { it.cells.size <= 64 }
+            )
+
+            SmsStreamingReaderFactory.open(file, directory, previewMode = true).use { reader ->
+                val previewStarted = System.nanoTime()
+                val sample = reader.readSampleRows(
+                    SmsWorkbookSheet("Messages", "xl/worksheets/sheet1.xml"),
+                    60
+                )
+                val previewMs = (System.nanoTime() - previewStarted) / 1_000_000L
+                assertEquals(6, sample.size)
+                assertEquals(headers, sample.first().cells)
+                assertTrue(sample.all { it.cells.size <= 64 })
+                assertTrue(
+                    "The bounded synthetic preview must finish within 50 ms; actual ${previewMs}ms.",
+                    previewMs < 50L
+                )
+            }
+
+            val lateFile = File(directory, "late-row.xlsx")
+            val lateCells = buildString {
+                repeat(16_384) {
+                    append("""<c r="XFD1048576"><v></v></c>""")
+                }
+            }
+            ZipOutputStream(lateFile.outputStream()).use { zip ->
+                addEntry(zip, "xl/workbook.xml",
+                    """<?xml version="1.0"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>""")
+                addEntry(zip, "xl/_rels/workbook.xml.rels",
+                    """<?xml version="1.0"?><Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>""")
+                addEntry(zip, "xl/worksheets/sheet1.xml",
+                    """<worksheet><dimension ref="A1:XFD1048576"/><sheetData><row r="1048576">$lateCells</row></sheetData></worksheet>""")
+            }
+            SmsStreamingReaderFactory.open(lateFile, directory, previewMode = true).use { reader ->
+                val lateStarted = System.nanoTime()
+                val sample = reader.readSampleRows(
+                    SmsWorkbookSheet("Messages", "xl/worksheets/sheet1.xml"),
+                    60
+                )
+                val latePreviewMs = (System.nanoTime() - lateStarted) / 1_000_000L
+                assertTrue("A row after the physical preview window must be skipped at its opening tag.", sample.isEmpty())
+                assertTrue("A row numbered 1,048,576 must not consume the 15-second timeout.", latePreviewMs < 50L)
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     private fun addEntry(zip: ZipOutputStream, name: String, content: String) {
         zip.putNextEntry(ZipEntry(name))
         zip.write(content.toByteArray(Charsets.UTF_8))
