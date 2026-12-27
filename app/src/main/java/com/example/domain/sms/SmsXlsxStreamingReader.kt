@@ -579,6 +579,7 @@ internal class SmsSharedStringsDiskStore(
     private val data = RandomAccessFile(dataFile, "rw")
     private var count = 0L
     private var diskBytesWritten = 0L
+    private var nextFreeSpaceCheckAtBytes = 0L
     private val cache = LinkedHashMap<Long, String>(CACHE_CAPACITY, 0.75f, true)
     private var cacheMemoryBytes = 0L
 
@@ -593,11 +594,17 @@ internal class SmsSharedStringsDiskStore(
         if (recordBytes > maxDiskBytes - diskBytesWritten) {
             throw IOException("تجاوز فهرس السلاسل المشتركة في XLSX الحد التراكمي الآمن على القرص.")
         }
-        val usableBytes = directory.usableSpace
-        if (usableBytes <= DISK_SAFETY_RESERVE_BYTES ||
-            recordBytes > usableBytes - DISK_SAFETY_RESERVE_BYTES
-        ) {
-            throw IOException("لا توجد مساحة تخزين آمنة كافية لفهرس السلاسل المشتركة في XLSX.")
+        // Avoid one filesystem stat per shared string. Recheck free capacity at
+        // bounded 16 MiB intervals; the 128 MiB reserve absorbs the maximum interval
+        // between checks, while maxDiskBytes remains a strict per-workbook ceiling.
+        if (diskBytesWritten >= nextFreeSpaceCheckAtBytes) {
+            val usableBytes = directory.usableSpace
+            if (usableBytes <= DISK_SAFETY_RESERVE_BYTES ||
+                recordBytes > usableBytes - DISK_SAFETY_RESERVE_BYTES
+            ) {
+                throw IOException("لا توجد مساحة تخزين آمنة كافية لفهرس السلاسل المشتركة في XLSX.")
+            }
+            nextFreeSpaceCheckAtBytes = diskBytesWritten + FREE_SPACE_CHECK_INTERVAL_BYTES
         }
         val offset = data.length()
         data.seek(offset)
@@ -663,5 +670,6 @@ internal class SmsSharedStringsDiskStore(
         const val MAX_SHARED_STRING_BYTES = 16 * 1024 * 1024
         const val MAX_SHARED_STRINGS_DISK_LIMIT_BYTES = 1024L * 1024L * 1024L
         const val DISK_SAFETY_RESERVE_BYTES = 128L * 1024L * 1024L
+        const val FREE_SPACE_CHECK_INTERVAL_BYTES = 16L * 1024L * 1024L
     }
 }
