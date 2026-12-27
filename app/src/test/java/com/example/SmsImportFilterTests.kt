@@ -289,6 +289,27 @@ class SmsImportFilterTests {
                 assertEquals(SmsImportFilter.classify(message, options), fast)
             }
         }
+
+        listOf(
+            Triple("+967771234567", "مرحبا", true),
+            Triple("+966501234567", "عرض خاص", true),
+            Triple("+967770000001", "مكالمة فائتة من 771234567", false)
+        ).forEach { (peerRaw, body, peerIsSender) ->
+            val peer = PhoneNormalizer.normalize(peerRaw, "YE")
+            val senderToken = if (peerIsSender) SmsImportFilter.normalizedSenderToken(peerRaw) else ""
+            val normalizedBody = SmsImportFilter.normalizedBodyForFiltering(body)
+            val fast = SmsImportFilter.classifyWithUnknownOwnerNormalized(
+                peer = peer,
+                peerIsSender = peerIsSender,
+                senderToken = senderToken,
+                normalizedBody = normalizedBody,
+                settings = SmsImportFilter.Settings()
+            )
+            assertEquals(
+                SmsImportFilter.classifyWithUnknownOwner(peerRaw, body, peerIsSender),
+                fast
+            )
+        }
     }
 
 
