@@ -692,9 +692,9 @@ class SmsArchiveParallelPipelineSqlCipherTests {
             assertEquals(2L, completed.totalRows)
             assertEquals(2L, completed.importedRows)
             assertEquals(
+                "A replay of the committed row from this same source file is not an archive-level duplicate.",
                 0L,
-                completed.duplicateRows,
-                "A replay of the committed row from this same source file is not an archive-level duplicate."
+                completed.duplicateRows
             )
             assertEquals(2L, dao.countMessagesForSourceFile(sourceFileId))
             assertEquals("COMPLETED", dao.observeFiles(archiveId).first().single().status)
