@@ -1,6 +1,10 @@
 package com.example.domain.sms
 
 import android.util.Xml
+import android.content.Context
+import android.os.Build
+import android.os.StatFs
+import android.os.storage.StorageManager
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserException
 import java.io.Closeable
@@ -36,12 +40,45 @@ data class SmsWorkbookSheet(
     val entryPath: String
 )
 
+/**
+ * Uses Android's allocatable-space APIs where available so cached files may be cleared
+ * before an XLSX shared-string spill consumes the safety reserve. Android 7.x falls back
+ * to StatFs because StorageManager's allocation APIs start at API 26.
+ */
+internal fun interface SmsSharedStringsDiskSpaceGuard {
+    fun ensureAvailable(directory: File, requiredBytes: Long)
+}
+
+internal class AndroidSmsSharedStringsDiskSpaceGuard(context: Context) : SmsSharedStringsDiskSpaceGuard {
+    private val storageManager = context.applicationContext
+        .getSystemService(StorageManager::class.java)
+
+    override fun ensureAvailable(directory: File, requiredBytes: Long) {
+        if (requiredBytes < 0L) throw IOException("حجم التخزين المؤقت المطلوب غير صالح.")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && storageManager != null) {
+            val storageUuid = storageManager.getUuidForPath(directory)
+            val allocatableBytes = storageManager.getAllocatableBytes(storageUuid)
+            if (allocatableBytes < requiredBytes) {
+                throw IOException("لا توجد مساحة قابلة للتخصيص كافية لفهرس السلاسل المشتركة في XLSX.")
+            }
+            // This lets Android reclaim clearable cache before the worker grows the spill files.
+            storageManager.allocateBytes(storageUuid, requiredBytes)
+        } else {
+            val availableBytes = StatFs(directory.absolutePath).availableBytes
+            if (availableBytes < requiredBytes) {
+                throw IOException("لا توجد مساحة تخزين آمنة كافية لفهرس السلاسل المشتركة في XLSX.")
+            }
+        }
+    }
+}
+
 /** Reads XLSX worksheets one row at a time with shared strings held in memory. */
 class SmsXlsxStreamingReader(
     private val file: File,
     private val cacheDirectory: File,
     private val previewMode: Boolean = false,
-    suppliedZipFile: ZipFile? = null
+    suppliedZipFile: ZipFile? = null,
+    private val diskSpaceGuard: SmsSharedStringsDiskSpaceGuard? = null
 ) : SmsStreamingSpreadsheetReader {
 
     private val zip = suppliedZipFile ?: ZipFile(file)
@@ -421,7 +458,7 @@ class SmsXlsxStreamingReader(
                                     estimatedMemoryBytes += estimatedStringBytes
                                 } else {
                                     if (diskStore == null) {
-                                        val created = SmsSharedStringsDiskStore(cacheDirectory)
+                                        val created = SmsSharedStringsDiskStore(cacheDirectory, diskSpaceGuard = diskSpaceGuard)
                                         diskStore = created
                                         values.forEach(created::append)
                                         values.clear()
@@ -562,7 +599,8 @@ class SmsXlsxStreamingReader(
  */
 internal class SmsSharedStringsDiskStore(
     cacheDirectory: File,
-    private val maxDiskBytes: Long = MAX_SHARED_STRINGS_DISK_LIMIT_BYTES
+    private val maxDiskBytes: Long = MAX_SHARED_STRINGS_DISK_LIMIT_BYTES,
+    private val diskSpaceGuard: SmsSharedStringsDiskSpaceGuard? = null
 ) : Closeable {
     init {
         require(maxDiskBytes >= 0L) { "حد تخزين السلاسل المشتركة لا يجوز أن يكون سالباً." }
@@ -580,6 +618,7 @@ internal class SmsSharedStringsDiskStore(
     private var count = 0L
     private var diskBytesWritten = 0L
     private var nextFreeSpaceCheckAtBytes = 0L
+    private var nextFreeSpaceCheckAtNanos = 0L
     private val cache = LinkedHashMap<Long, String>(CACHE_CAPACITY, 0.75f, true)
     private var cacheMemoryBytes = 0L
 
@@ -597,17 +636,20 @@ internal class SmsSharedStringsDiskStore(
         if (totalBytes > maxDiskBytes - diskBytesWritten) {
             throw IOException("تجاوز فهرس السلاسل المشتركة في XLSX الحد التراكمي الآمن على القرص.")
         }
-        // Avoid one filesystem stat per shared string. Recheck free capacity at
-        // bounded 16 MiB intervals; the 128 MiB reserve absorbs the maximum interval
-        // between checks, while maxDiskBytes remains a strict per-workbook ceiling.
-        if (diskBytesWritten >= nextFreeSpaceCheckAtBytes) {
-            val usableBytes = directory.usableSpace
-            if (usableBytes <= DISK_SAFETY_RESERVE_BYTES ||
-                totalBytes > usableBytes - DISK_SAFETY_RESERVE_BYTES
-            ) {
-                throw IOException("لا توجد مساحة تخزين آمنة كافية لفهرس السلاسل المشتركة في XLSX.")
-            }
+        // Check capacity at bounded intervals and at most once per minute. Android's
+        // allocatable-space API can reclaim cached files; the byte cap remains strict even
+        // between checks and when the reader is used without an Android guard in unit tests.
+        val nowNanos = System.nanoTime()
+        if (diskSpaceGuard != null &&
+            diskBytesWritten >= nextFreeSpaceCheckAtBytes &&
+            nowNanos >= nextFreeSpaceCheckAtNanos
+        ) {
+            diskSpaceGuard.ensureAvailable(
+                directory,
+                DISK_SAFETY_RESERVE_BYTES + FREE_SPACE_CHECK_INTERVAL_BYTES
+            )
             nextFreeSpaceCheckAtBytes = diskBytesWritten + FREE_SPACE_CHECK_INTERVAL_BYTES
+            nextFreeSpaceCheckAtNanos = nowNanos + SPACE_CHECK_INTERVAL_NANOS
         }
         val offset = data.length()
         data.seek(offset)
@@ -674,5 +716,6 @@ internal class SmsSharedStringsDiskStore(
         const val MAX_SHARED_STRINGS_DISK_LIMIT_BYTES = 1024L * 1024L * 1024L
         const val DISK_SAFETY_RESERVE_BYTES = 128L * 1024L * 1024L
         const val FREE_SPACE_CHECK_INTERVAL_BYTES = 16L * 1024L * 1024L
+        const val SPACE_CHECK_INTERVAL_NANOS = 60_000_000_000L
     }
 }
