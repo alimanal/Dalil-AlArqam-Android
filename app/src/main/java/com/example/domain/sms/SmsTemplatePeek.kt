@@ -136,7 +136,11 @@ internal object SmsTemplatePeek {
                             // worksheet. A non-match must not inflate its remaining bytes or any
                             // following workbook member.
                             val templateResult: SmsTemplatePeekResult =
-                                if (isStrictSmsTemplate(fileName, rows)) {
+                                if (isStrictSmsTemplate(
+                                    fileName,
+                                    rows,
+                                    maximumHeaderRow = MAX_TEMPLATE_PEEK_ROWS.toLong()
+                                )) {
                                     SmsTemplatePeekResult.MATCH
                                 } else {
                                     SmsTemplatePeekResult.NO_MATCH
