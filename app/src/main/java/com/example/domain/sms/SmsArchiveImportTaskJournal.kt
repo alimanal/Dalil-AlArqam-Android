@@ -454,6 +454,29 @@ class SmsArchiveImportTaskJournal(context: Context) {
             manifest?.resultAcknowledged != true && manifest?.pausedFailure == null
         }
 
+    /**
+     * Explicit retry keeps committed row checkpoints and counters but resets the retry
+     * budget for unfinished tasks only. Completed task results remain untouched.
+     */
+    @Synchronized
+    fun preparePausedBatchForRetry(batchId: String): SmsArchiveImportBatchManifest {
+        val manifest = requireNotNull(getBatchManifest(batchId)) {
+            "سجل دفعة استيراد SMS غير موجود."
+        }
+        require(manifest.pausedFailure != null) { "دفعة SMS ليست متوقفة لإعادة المحاولة." }
+        manifest.taskIds.asSequence()
+            .filterNot { it in manifest.completedTaskIds }
+            .forEach { taskId ->
+                get(taskId)?.let { task ->
+                    if (task.attemptCount != 0) save(task.copy(attemptCount = 0))
+                }
+            }
+        val resumed = manifest.copy(pausedFailure = null)
+        saveManifest(resumed)
+        manifestCache[batchId] = resumed
+        return resumed
+    }
+
     /** A failed batch is retained for explicit recovery and must not auto-loop on app startup. */
     @Synchronized
     fun pauseBatch(batchId: String, reason: String) {
