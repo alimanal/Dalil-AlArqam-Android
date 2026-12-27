@@ -2,6 +2,7 @@ package com.example
 
 import com.example.domain.sms.SmsColumnDetector
 import com.example.domain.sms.SmsStreamingReaderFactory
+import com.example.domain.sms.SmsSharedStringsDiskStore
 import com.example.domain.sms.SmsTemplatePeek
 import com.example.domain.sms.SmsTemplatePeekResult
 import kotlinx.coroutines.runBlocking
@@ -21,6 +22,41 @@ import java.util.zip.ZipOutputStream
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class SmsXlsxStreamingReaderTests {
+    @Test
+    fun sharedStringDiskSpillStopsAtCumulativeByteLimitAndCleansFiles() {
+        val directory = java.nio.file.Files.createTempDirectory("sms-shared-spill-limit").toFile()
+        val store = SmsSharedStringsDiskStore(directory, maxDiskBytes = 11L)
+        try {
+            store.append("abc") // 4-byte length prefix + 3 UTF-8 bytes.
+            assertEquals("abc", store.get(0L))
+            var rejected = false
+            try {
+                store.append("12345") // Would make the spill 16 bytes in total.
+            } catch (_: IOException) {
+                rejected = true
+            }
+            assertTrue("Disk spill must reject writes beyond the cumulative limit.", rejected)
+            assertEquals("The first bounded entry must remain readable.", "abc", store.get(0L))
+            assertEquals("A rejected append must not publish a second index entry.", null, store.get(1L))
+            val indexFiles = directory.listFiles().orEmpty().filter { it.name.startsWith("sms-shared-strings-index-") }
+            val dataFiles = directory.listFiles().orEmpty().filter { it.name.startsWith("sms-shared-strings-data-") }
+            assertEquals(1, indexFiles.size)
+            assertEquals(1, dataFiles.size)
+            assertTrue(indexFiles.single().length() <= 8L)
+            assertTrue(dataFiles.single().length() <= 7L)
+        } finally {
+            store.close()
+        }
+        assertFalse(
+            "Closing the spill store must remove both temporary files.",
+            directory.listFiles().orEmpty().any {
+                it.name.startsWith("sms-shared-strings-index-") ||
+                    it.name.startsWith("sms-shared-strings-data-")
+            }
+        )
+        directory.deleteRecursively()
+    }
+
     @Test
     fun fullReaderDoesNotExpandDocumentTypeEntitiesInWorksheetXml() = runBlocking {
         val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-no-docdecl").toFile()
