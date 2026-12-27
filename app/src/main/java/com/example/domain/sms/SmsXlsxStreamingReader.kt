@@ -45,7 +45,7 @@ data class SmsWorkbookSheet(
  * before an XLSX shared-string spill consumes the safety reserve. Android 7.x falls back
  * to StatFs because StorageManager's allocation APIs start at API 26.
  */
-internal fun interface SmsSharedStringsDiskSpaceGuard {
+fun interface SmsSharedStringsDiskSpaceGuard {
     fun ensureAvailable(directory: File, requiredBytes: Long)
 }
 
