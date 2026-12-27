@@ -502,7 +502,8 @@ class SmsArchiveParallelPipelineSqlCipherTests {
                 detectSourceRowReplay = true
             )
             assertEquals(1, afterCrashReplay.inserted)
-            assertEquals(1, afterCrashReplay.duplicateInArchive)
+            assertEquals(0, afterCrashReplay.duplicateInArchive)
+            assertEquals(0, afterCrashReplay.ignoredSourceRowConflicts)
             assertEquals(2L, dao.countMessagesForSourceFile(sourceFileId))
 
             val recoveredTask = journal.get(taskId)!!
@@ -513,7 +514,7 @@ class SmsArchiveParallelPipelineSqlCipherTests {
                     lastCommittedRowNumber = 2L,
                     committedTotalRows = 2L,
                     committedInsertedRows = 1L,
-                    committedDuplicateRows = 1L
+                    committedDuplicateRows = 0L
                 )
             )
 
@@ -523,7 +524,7 @@ class SmsArchiveParallelPipelineSqlCipherTests {
             assertEquals(2L, resumed.lastCommittedRowNumber)
             assertEquals(2L, resumed.committedTotalRows)
             assertEquals(1L, resumed.committedInsertedRows)
-            assertEquals(1L, resumed.committedDuplicateRows)
+            assertEquals(0L, resumed.committedDuplicateRows)
             val finalChunk = dao.insertMessagesDeduplicatedFast(
                 database = database,
                 messages = listOf(message(3L, "third row after resume")),
@@ -536,7 +537,7 @@ class SmsArchiveParallelPipelineSqlCipherTests {
                     lastCommittedRowNumber = 3L,
                     committedTotalRows = 3L,
                     committedInsertedRows = 2L,
-                    committedDuplicateRows = 1L
+                    committedDuplicateRows = 0L
                 )
             )
             assertEquals(3L, dao.countMessagesForSourceFile(sourceFileId))
