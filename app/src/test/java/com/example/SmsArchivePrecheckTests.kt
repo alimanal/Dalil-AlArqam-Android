@@ -84,7 +84,7 @@ class SmsArchivePrecheckTests {
                 SmsTemplatePeek.inspect("non-sms-$index.xlsx", counted)
             )
             assertTrue(
-                "Rejected workbook $index must leave its large ZIP remainder unread (read=\$bytesRead total=\${bytes.size}).",
+                "Rejected workbook $index must leave its large ZIP remainder unread (read=$bytesRead total=${bytes.size}).",
                 bytesRead < bytes.size - trailingPayload.size / 2
             )
         }
@@ -102,7 +102,7 @@ class SmsArchivePrecheckTests {
 
         val elapsedMs = (System.nanoTime() - startedNanos) / 1_000_000L
         assertTrue(
-            "The 19-file precheck fixture should complete in less than one second (actual=\${elapsedMs}ms).",
+            "The 19-file precheck fixture should complete in less than one second (actual=${elapsedMs}ms).",
             elapsedMs < 1_000L
         )
     }
