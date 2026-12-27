@@ -718,8 +718,6 @@ class SmsArchiveImportWorker(
                             ) {
                                 true
                             } else {
-                                totalRows++
-                                deltaTotalRows++
                                 val result = SmsImportPipeline.mapRow(
                                     row = row,
                                     mapping = mapping,
@@ -728,6 +726,11 @@ class SmsArchiveImportWorker(
                                     importedAt = importedAt,
                                     filterSettings = filterSettings
                                 )
+                                // Count only rows whose mapping/normalization returned.
+                                // If conversion throws, the row cursor and committed counters
+                                // both stay before this row so a retry cannot double-count it.
+                                totalRows++
+                                deltaTotalRows++
                                 when {
                                     result.excluded -> {
                                         excludedRows++
