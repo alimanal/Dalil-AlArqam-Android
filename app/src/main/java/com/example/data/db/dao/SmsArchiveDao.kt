@@ -742,7 +742,7 @@ internal suspend fun SmsArchiveDao.insertMessagesDeduplicatedFast(
             }
         }
 
-        var duplicateInArchive = 0
+        var duplicateInArchive = replayedIdentities.size
         val remainingCandidates = candidates.values.filter {
             identityByMessage.getValue(it) !in replayedIdentities
         }
