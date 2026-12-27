@@ -45,7 +45,8 @@ object SmsStreamingReaderFactory {
     fun open(
         file: File,
         cacheDirectory: File,
-        previewMode: Boolean = false
+        previewMode: Boolean = false,
+        diskSpaceGuard: SmsSharedStringsDiskSpaceGuard? = null
     ): SmsStreamingSpreadsheetReader {
         require(!SmsArchiveFilenameParser.isExcludedNonSmsFileName(file.name)) {
             "تم استبعاد ملف جهات الاتصال أو الملف غير المخصص لأرشيف SMS قبل قراءة محتواه."
@@ -67,7 +68,7 @@ object SmsStreamingReaderFactory {
                         "الملف المضغوط المحدد ليس مصنف Excel صالحاً؛ تم استبعاده من استيراد SMS."
                     }
                     // Reuse this validated handle instead of opening the same XLSX ZIP twice.
-                    SmsXlsxStreamingReader(file, cacheDirectory, previewMode, zip)
+                    SmsXlsxStreamingReader(file, cacheDirectory, previewMode, zip, diskSpaceGuard)
                 } catch (error: Exception) {
                     try {
                         zip.close()
