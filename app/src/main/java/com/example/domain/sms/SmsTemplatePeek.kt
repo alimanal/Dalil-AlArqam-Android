@@ -238,7 +238,8 @@ internal object SmsTemplatePeek {
                     SmsTemplatePeekInspection(
                         result = SmsTemplatePeekResult.MATCH,
                         sheetName = sheetName,
-                        sampleRows = sample
+                        sampleRows = sample,
+                        sheetEntryPath = sheetPath
                     )
                 } else {
                     SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
@@ -609,7 +610,8 @@ internal enum class SmsTemplatePeekResult {
 internal data class SmsTemplatePeekInspection(
     val result: SmsTemplatePeekResult,
     val sheetName: String? = null,
-    val sampleRows: List<SmsRawSpreadsheetRow> = emptyList()
+    val sampleRows: List<SmsRawSpreadsheetRow> = emptyList(),
+    val sheetEntryPath: String? = null
 )
 
 

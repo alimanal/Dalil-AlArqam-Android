@@ -17,6 +17,21 @@ import java.util.Locale
 
 interface SmsStreamingSpreadsheetReader : Closeable {
     fun sheets(): List<SmsWorkbookSheet>
+
+    /**
+     * Reuses a worksheet entry path from the strict precheck. Legacy tasks omit the path
+     * and retain the original single-sheet enumeration/validation behavior.
+     */
+    fun resolveValidatedSingleSheet(
+        sheetName: String,
+        validatedEntryPath: String?
+    ): SmsWorkbookSheet? {
+        val sheet = sheets().singleOrNull() ?: return null
+        if (sheet.name != sheetName) return null
+        if (!validatedEntryPath.isNullOrBlank() && sheet.entryPath != validatedEntryPath) return null
+        return sheet
+    }
+
     suspend fun readSampleRows(sheet: SmsWorkbookSheet, maxRows: Int = 30): List<SmsRawSpreadsheetRow>
     suspend fun forEachRow(sheet: SmsWorkbookSheet, onRow: suspend (SmsRawSpreadsheetRow) -> Boolean): Long
 }
@@ -45,8 +60,22 @@ object SmsStreamingReaderFactory {
     fun open(
         file: File,
         cacheDirectory: File,
+        previewMode: Boolean = false
+    ): SmsStreamingSpreadsheetReader = openInternal(file, cacheDirectory, previewMode, null)
+
+    internal fun openWithDiskSpaceGuard(
+        file: File,
+        cacheDirectory: File,
         previewMode: Boolean = false,
-        diskSpaceGuard: SmsSharedStringsDiskSpaceGuard? = null
+        diskSpaceGuard: SmsSharedStringsDiskSpaceGuard
+    ): SmsStreamingSpreadsheetReader =
+        openInternal(file, cacheDirectory, previewMode, diskSpaceGuard)
+
+    private fun openInternal(
+        file: File,
+        cacheDirectory: File,
+        previewMode: Boolean,
+        diskSpaceGuard: SmsSharedStringsDiskSpaceGuard?
     ): SmsStreamingSpreadsheetReader {
         require(!SmsArchiveFilenameParser.isExcludedNonSmsFileName(file.name)) {
             "تم استبعاد ملف جهات الاتصال أو الملف غير المخصص لأرشيف SMS قبل قراءة محتواه."

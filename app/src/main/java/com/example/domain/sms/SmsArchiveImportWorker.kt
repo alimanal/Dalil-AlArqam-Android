@@ -691,19 +691,16 @@ class SmsArchiveImportWorker(
             val sheetMapping = mappingList.single()
 
             val reader = try {
-                SmsStreamingReaderFactory.open(preparedTask.sourceFile, applicationContext.cacheDir, diskSpaceGuard = AndroidSmsSharedStringsDiskSpaceGuard(applicationContext))
+                SmsStreamingReaderFactory.openWithDiskSpaceGuard(preparedTask.sourceFile, applicationContext.cacheDir, diskSpaceGuard = AndroidSmsSharedStringsDiskSpaceGuard(applicationContext))
             } catch (error: IllegalArgumentException) {
                 throw SmsArchivePermanentReadException(error.message ?: "بنية ملف SMS غير صالحة.", error)
             }
             reader.use { openedReader ->
                 val sheet = try {
-                    openedReader.sheets().singleOrNull()
-                        ?: throw IllegalArgumentException("يجب أن يحتوي ملف SMS على ورقة عمل واحدة فقط.")
+                    openedReader.resolveValidatedSingleSheet(sheetMapping.sheetName, sheetMapping.sheetEntryPath)
+                        ?: throw IllegalArgumentException("يجب أن يطابق ملف SMS الورقة الوحيدة التي اجتازت الفحص.")
                 } catch (error: IllegalArgumentException) {
                     throw SmsArchivePermanentReadException(error.message ?: "تعذر قراءة ورقة ملف SMS الوحيدة.", error)
-                }
-                if (sheetMapping.sheetName != sheet.name) {
-                    throw SmsArchivePermanentReadException("اسم ورقة ملف SMS لا يطابق الورقة التي تم فحصها.")
                 }
                 val importedAt = System.currentTimeMillis()
                 val filterSettings = SmsImportFilter.Settings(
@@ -1049,7 +1046,7 @@ class SmsArchiveImportWorker(
             task = journal.incrementAttemptCount(taskId)
                 ?: return TaskOutcome(Result.failure(workDataOf(KEY_ERROR to "تعذر تحديث محاولة استيراد ملف SMS.")))
             val openedReader = try {
-                SmsStreamingReaderFactory.open(sourceFile, applicationContext.cacheDir, diskSpaceGuard = AndroidSmsSharedStringsDiskSpaceGuard(applicationContext))
+                SmsStreamingReaderFactory.openWithDiskSpaceGuard(sourceFile, applicationContext.cacheDir, diskSpaceGuard = AndroidSmsSharedStringsDiskSpaceGuard(applicationContext))
             } catch (error: IllegalArgumentException) {
                 // Signature, extension and package validation belongs to this source boundary.
                 // Mapping/Room IllegalArgumentException elsewhere must never skip a valid file.
@@ -1057,13 +1054,10 @@ class SmsArchiveImportWorker(
             }
             openedReader.use { reader ->
                 val sheet = try {
-                    reader.sheets().singleOrNull()
-                        ?: throw IllegalArgumentException("يجب أن يحتوي ملف SMS على ورقة عمل واحدة فقط.")
+                    reader.resolveValidatedSingleSheet(sheetImportMapping.sheetName, sheetImportMapping.sheetEntryPath)
+                        ?: throw IllegalArgumentException("يجب أن يطابق ملف SMS الورقة الوحيدة التي اجتازت الفحص.")
                 } catch (error: IllegalArgumentException) {
                     throw SmsArchivePermanentReadException(error.message ?: "تعذر قراءة ورقة ملف SMS الوحيدة.", error)
-                }
-                if (sheetImportMapping.sheetName != sheet.name) {
-                    throw SmsArchivePermanentReadException("اسم ورقة ملف SMS لا يطابق الورقة التي تم فحصها.")
                 }
                 val sheetMapping = sheetImportMapping.toDomain()
                 run {

@@ -208,7 +208,8 @@ data class SmsSheetMappingDraft(
     val requiresOwnerPhoneForDirection: Boolean = false,
     val requiresOwnerPhoneForTimestampSelection: Boolean = requiresOwnerPhone,
     val senderNameColumn: Int? = null,
-    val receiverNameColumn: Int? = null
+    val receiverNameColumn: Int? = null,
+    val sheetEntryPath: String? = null
 ) {
     val isComplete: Boolean
         get() {
@@ -241,7 +242,8 @@ data class SmsSheetMappingDraft(
             messageIdColumn = messageIdColumn,
             serviceCenterColumn = serviceCenterColumn,
             ownerPhoneRequired = requiresOwnerPhone,
-            headerRowNumber = headerRowNumber
+            headerRowNumber = headerRowNumber,
+            sheetEntryPath = sheetEntryPath
         )
     }
 
@@ -2107,8 +2109,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             it.result == com.example.domain.sms.SmsTemplatePeekResult.MATCH &&
                                 !it.sheetName.isNullOrBlank() && it.sampleRows.isNotEmpty()
                         }
-                        ?.let { it.sheetName!! to it.sampleRows }
-                        ?: SmsStreamingReaderFactory.open(staged, app.cacheDir, previewMode = true, diskSpaceGuard = AndroidSmsSharedStringsDiskSpaceGuard(app)).use { reader ->
+                        ?.let { Triple(it.sheetName!!, it.sheetEntryPath, it.sampleRows) }
+                        ?: SmsStreamingReaderFactory.openWithDiskSpaceGuard(staged, app.cacheDir, previewMode = true, diskSpaceGuard = AndroidSmsSharedStringsDiskSpaceGuard(app)).use { reader ->
                             // A non-seekable or temporarily indeterminate source is accepted only
                             // after the staged workbook independently passes the same seven-template
                             // allowlist and exactly-one-sheet rule. Never fall back to generic SMS classification.
@@ -2117,9 +2119,13 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             if (!SmsTemplatePeek.matchesStrictSmsTemplate(name, stagedSample)) {
                                 return@use null
                             }
-                            sheet.name to stagedSample
+                            Triple(
+                                sheet.name,
+                                sheet.entryPath.takeIf { name.substringAfterLast('.', "").lowercase() in setOf("xlsx", "xlsm") },
+                                stagedSample
+                            )
                         }
-                    val drafts = sampleData?.let { (sheetName, sample) ->
+                    val drafts = sampleData?.let { (sheetName, sheetEntryPath, sample) ->
                         val classification = SheetContentClassifier.classifySmsSheet(
                             sample.map { it.cells },
                             fileName = name,
@@ -2131,6 +2137,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         listOf(
                             SmsSheetMappingDraft(
                                 sheetName = sheetName,
+                                sheetEntryPath = sheetEntryPath,
                                 headers = detected.headers,
                                 include = true,
                                 hasHeaderRow = detected.hasHeaderRow,

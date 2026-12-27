@@ -595,6 +595,7 @@ class SmsArchivePrecheckTests {
             val inspection = SmsTemplatePeek.inspectWithSnapshot("messages.xlsx", file)
             assertEquals(SmsTemplatePeekResult.MATCH, inspection.result)
             assertEquals("Messages", inspection.sheetName)
+            assertEquals("xl/worksheets/sheet1.xml", inspection.sheetEntryPath)
             assertTrue(inspection.sampleRows.isNotEmpty())
             assertEquals("Sends", inspection.sampleRows.first().cells.first())
             assertTrue(inspection.sampleRows.any { it.cells.contains("مرحبا") })

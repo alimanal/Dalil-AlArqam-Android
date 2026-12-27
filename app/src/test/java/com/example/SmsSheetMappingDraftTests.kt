@@ -64,4 +64,37 @@ class SmsSheetMappingDraftTests {
         assertEquals(true, manuallyOverridden.requiresOwnerPhoneForDirection)
         assertEquals(true, manuallyOverridden.requiresOwnerPhone)
     }
+
+    @Test
+    fun validatedWorksheetEntryPathSurvivesSerializableMapping() {
+        val draft = SmsSheetMappingDraft(
+            sheetName = "Messages",
+            headers = listOf("From", "To", "Body", "Date"),
+            include = true,
+            hasHeaderRow = true,
+            headerRowNumber = 1L,
+            senderColumn = 0,
+            receiverColumn = 1,
+            bodyColumn = 2,
+            dateColumn = 3,
+            timeColumn = null,
+            sheetEntryPath = "xl/worksheets/sheet1.xml"
+        )
+
+        val mapping = requireNotNull(draft.toSerializable("+967771234567", "CI"))
+
+        assertEquals("xl/worksheets/sheet1.xml", mapping.sheetEntryPath)
+    }
+
+    @Test
+    fun legacySerializableMappingDefaultsToSheetEnumeration() {
+        val mapping = com.example.domain.sms.SmsSheetImportMapping(
+            sheetName = "Messages",
+            bodyColumn = 2,
+            dateColumn = 3
+        )
+
+        assertNull(mapping.sheetEntryPath)
+    }
+
 }

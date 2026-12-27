@@ -639,6 +639,7 @@ class SmsArchiveParallelPipelineSqlCipherTests {
                 sentTimestampColumn = 2,
                 ownerPhone = ownerPhone,
                 ownerName = "CI Worker",
+                sheetEntryPath = "xl/worksheets/sheet1.xml",
                 hasHeaderRow = true,
                 headerRowNumber = 1L,
                 ownerPhoneRequired = true

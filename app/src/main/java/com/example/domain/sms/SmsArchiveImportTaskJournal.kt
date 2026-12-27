@@ -29,7 +29,9 @@ data class SmsSheetImportMapping(
     val messageIdColumn: Int? = null,
     val serviceCenterColumn: Int? = null,
     val senderNameColumn: Int? = null,
-    val receiverNameColumn: Int? = null
+    val receiverNameColumn: Int? = null,
+    /** Set only after strict precheck validated this one XLSX worksheet relationship. */
+    val sheetEntryPath: String? = null
 ) {
     fun toDomain(): SmsColumnMapping = SmsColumnMapping(
         senderColumn = senderColumn,

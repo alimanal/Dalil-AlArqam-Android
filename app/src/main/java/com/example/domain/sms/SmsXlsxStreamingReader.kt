@@ -45,7 +45,7 @@ data class SmsWorkbookSheet(
  * before an XLSX shared-string spill consumes the safety reserve. Android 7.x falls back
  * to StatFs because StorageManager's allocation APIs start at API 26.
  */
-fun interface SmsSharedStringsDiskSpaceGuard {
+internal fun interface SmsSharedStringsDiskSpaceGuard {
     fun ensureAvailable(directory: File, requiredBytes: Long)
 }
 
@@ -73,7 +73,7 @@ internal class AndroidSmsSharedStringsDiskSpaceGuard(context: Context) : SmsShar
 }
 
 /** Reads XLSX worksheets one row at a time with shared strings held in memory. */
-class SmsXlsxStreamingReader(
+internal class SmsXlsxStreamingReader(
     private val file: File,
     private val cacheDirectory: File,
     private val previewMode: Boolean = false,
@@ -106,6 +106,22 @@ class SmsXlsxStreamingReader(
                 throw error
             }
         }
+    }
+
+    override fun resolveValidatedSingleSheet(
+        sheetName: String,
+        validatedEntryPath: String?
+    ): SmsWorkbookSheet? {
+        if (validatedEntryPath.isNullOrBlank()) {
+            return super<SmsStreamingSpreadsheetReader>.resolveValidatedSingleSheet(sheetName, null)
+        }
+        val normalizedPath = normalizeSheetTarget(validatedEntryPath)
+        if (normalizedPath != validatedEntryPath ||
+            !normalizedPath.startsWith("xl/worksheets/") ||
+            !normalizedPath.endsWith(".xml") ||
+            normalizedPath.split('/').any { it.isBlank() || it == "." || it == ".." }
+        ) return null
+        return zip.getEntry(normalizedPath)?.let { SmsWorkbookSheet(sheetName, normalizedPath) }
     }
 
     override fun sheets(): List<SmsWorkbookSheet> {

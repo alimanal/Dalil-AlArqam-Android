@@ -6,10 +6,13 @@ import com.example.domain.sms.SmsSharedStringsDiskStore
 import com.example.domain.sms.SmsSharedStringsDiskSpaceGuard
 import com.example.domain.sms.SmsTemplatePeek
 import com.example.domain.sms.SmsTemplatePeekResult
+import com.example.domain.sms.SmsXlsxStreamingReader
+import com.example.domain.sms.SmsWorkbookSheet
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -746,4 +749,36 @@ class SmsXlsxStreamingReaderTests {
         zip.write(content.toByteArray(Charsets.UTF_8))
         zip.closeEntry()
     }
+
+    @Test
+    fun validatedWorksheetEntryPathDoesNotReopenWorkbookRelationships() {
+        val directory = java.nio.file.Files.createTempDirectory("sms-validated-entry").toFile()
+        val file = File.createTempFile("sms-validated-entry-", ".xlsx", directory)
+        try {
+            ZipOutputStream(file.outputStream().buffered()).use { zip ->
+                addEntry(
+                    zip,
+                    "xl/worksheets/sheet1.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData/></worksheet>"""
+                )
+            }
+
+            val reader = SmsXlsxStreamingReader(file, directory)
+            try {
+                assertEquals(
+                    SmsWorkbookSheet("Messages", "xl/worksheets/sheet1.xml"),
+                    reader.resolveValidatedSingleSheet("Messages", "xl/worksheets/sheet1.xml")
+                )
+                assertNull(reader.resolveValidatedSingleSheet("Messages", "xl/worksheets/missing.xml"))
+                assertNull(reader.resolveValidatedSingleSheet("Messages", "xl/worksheets/../workbook.xml"))
+                assertNull(reader.resolveValidatedSingleSheet("Messages", null))
+            } finally {
+                reader.close()
+            }
+        } finally {
+            file.delete()
+            directory.deleteRecursively()
+        }
+    }
+
 }
