@@ -560,7 +560,13 @@ class SmsXlsxStreamingReader(
  * Disk-backed random-access shared-string table. The fixed-width offset file allows O(1)
  * lookup without retaining a Long offset for every unique string in heap.
  */
-private class SmsSharedStringsDiskStore(cacheDirectory: File) : Closeable {
+internal class SmsSharedStringsDiskStore(
+    cacheDirectory: File,
+    private val maxDiskBytes: Long = MAX_SHARED_STRINGS_DISK_LIMIT_BYTES
+) : Closeable {
+    init {
+        require(maxDiskBytes >= 0L) { "حد تخزين السلاسل المشتركة لا يجوز أن يكون سالباً." }
+    }
     private val directory = cacheDirectory.apply {
         if (!exists() && !mkdirs()) {
             throw IOException("تعذر إنشاء مجلد التخزين المؤقت لسلاسل XLSX.")
@@ -572,6 +578,7 @@ private class SmsSharedStringsDiskStore(cacheDirectory: File) : Closeable {
     private val index = RandomAccessFile(indexFile, "rw")
     private val data = RandomAccessFile(dataFile, "rw")
     private var count = 0L
+    private var diskBytesWritten = 0L
     private val cache = LinkedHashMap<Long, String>(CACHE_CAPACITY, 0.75f, true)
     private var cacheMemoryBytes = 0L
 
@@ -582,6 +589,16 @@ private class SmsSharedStringsDiskStore(cacheDirectory: File) : Closeable {
         if (bytes.size > MAX_SHARED_STRING_BYTES) {
             throw IOException("تجاوزت قيمة نصية واحدة في XLSX الحد الآمن البالغ 16 MiB.")
         }
+        val recordBytes = Integer.BYTES.toLong() + bytes.size.toLong()
+        if (recordBytes > maxDiskBytes - diskBytesWritten) {
+            throw IOException("تجاوز فهرس السلاسل المشتركة في XLSX الحد التراكمي الآمن على القرص.")
+        }
+        val usableBytes = directory.usableSpace
+        if (usableBytes <= DISK_SAFETY_RESERVE_BYTES ||
+            recordBytes > usableBytes - DISK_SAFETY_RESERVE_BYTES
+        ) {
+            throw IOException("لا توجد مساحة تخزين آمنة كافية لفهرس السلاسل المشتركة في XLSX.")
+        }
         val offset = data.length()
         data.seek(offset)
         data.writeInt(bytes.size)
@@ -589,6 +606,7 @@ private class SmsSharedStringsDiskStore(cacheDirectory: File) : Closeable {
         index.seek(count * Long.SIZE_BYTES)
         index.writeLong(offset)
         count++
+        diskBytesWritten += recordBytes
     }
 
     @Synchronized
@@ -643,5 +661,7 @@ private class SmsSharedStringsDiskStore(cacheDirectory: File) : Closeable {
         const val CACHE_MEMORY_LIMIT_BYTES = 8L * 1024L * 1024L
         const val STRING_OBJECT_OVERHEAD_BYTES = 40L
         const val MAX_SHARED_STRING_BYTES = 16 * 1024 * 1024
+        const val MAX_SHARED_STRINGS_DISK_LIMIT_BYTES = 1024L * 1024L * 1024L
+        const val DISK_SAFETY_RESERVE_BYTES = 128L * 1024L * 1024L
     }
 }
