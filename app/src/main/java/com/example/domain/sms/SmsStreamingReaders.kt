@@ -9,6 +9,8 @@ import java.io.FileInputStream
 import java.io.InputStreamReader
 import java.io.PushbackReader
 import java.util.zip.ZipFile
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
 import java.util.Locale
@@ -210,6 +212,7 @@ private class SmsLegacyXlsStreamingReader(
         val columns = source.columns.coerceAtMost(MAX_COLUMNS)
         var delivered = 0L
         for (rowIndex in 0 until source.rows) {
+            if ((rowIndex and 0x7F) == 0) currentCoroutineContext().ensureActive()
             val cells = (0 until columns).map { column -> source.getCell(column, rowIndex).contents.orEmpty().take(MAX_CELL_CHARS) }
             if (cells.any(String::isNotBlank)) {
                 delivered++
