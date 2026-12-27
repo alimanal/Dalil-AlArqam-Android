@@ -108,6 +108,34 @@ class SmsArchivePrecheckTests {
     }
 
     @Test
+    fun safStreamPeekSkipsOnlyStandardOfficePreambleBeforeWorkbookXml() {
+        val output = ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip ->
+            addEntry(zip, "[Content_Types].xml", """<?xml version="1.0"?><Types/>""")
+            addEntry(zip, "_rels/.rels", """<?xml version="1.0"?><Relationships/>""")
+            addEntry(zip, "docProps/app.xml", """<?xml version="1.0"?><Properties/>""")
+            addEntry(zip, "docProps/core.xml", """<?xml version="1.0"?><coreProperties/>""")
+            addEntry(
+                zip,
+                "xl/workbook.xml",
+                """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>"""
+            )
+            addEntry(
+                zip,
+                "xl/_rels/workbook.xml.rels",
+                """<?xml version="1.0"?><Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"""
+            )
+            addEntry(zip, "xl/worksheets/sheet1.xml", strictTemplateWorksheet())
+        }
+
+        assertEquals(
+            "A normal Office ZIP metadata preamble must not cause the SAF strict template gate to reject a valid SMS workbook.",
+            SmsTemplatePeekResult.MATCH,
+            SmsTemplatePeek.inspect("valid-sms.xlsx", ByteArrayInputStream(output.toByteArray()))
+        )
+    }
+
+    @Test
     fun safFolderMetadataRejectsUnsupportedAndImpossibleSizesBeforeOpeningStreams() {
         assertTrue(isSmsFolderCandidateMetadataSupported("messages.xlsx", 1024L))
         assertTrue(isSmsFolderCandidateMetadataSupported("messages.xlsm", 1024L))
