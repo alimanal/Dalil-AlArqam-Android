@@ -30,7 +30,7 @@ import java.io.File
 class SmsXlsStreamingReaderTests {
 
     @Test
-    fun previewStopsAtPhysicalRowSixtyFiveForTenThousandRowXlsUnderTwoHundredMs() = runBlocking {
+    fun previewStopsAtPhysicalRowTwoHundredForTenThousandRowXlsUnderTwoHundredMs() = runBlocking {
         val directory = java.nio.file.Files.createTempDirectory("sms-xls-event-preview").toFile()
         val warmup = File(directory, "warmup.xls")
         val fileName = "SMS_٠١-فبراير-٢٠٢٤-٠٧-٥١.xls"
@@ -53,9 +53,9 @@ class SmsXlsStreamingReaderTests {
                     openElapsedMs < 200L
                 )
                 val eventReader = reader as SmsXlsStreamingReader
-                assertEquals(66L, eventReader.abortedAtPhysicalRowNumberForTest)
-                assertEquals(65L, eventReader.maxProcessedPhysicalRowNumberForTest)
-                assertEquals(65L, eventReader.previewRowsSnapshot.last().rowNumber)
+                assertEquals(201L, eventReader.abortedAtPhysicalRowNumberForTest)
+                assertEquals(200L, eventReader.maxProcessedPhysicalRowNumberForTest)
+                assertEquals(200L, eventReader.previewRowsSnapshot.last().rowNumber)
 
                 val sheet = reader.sheets().single()
                 val rows = reader.readSampleRows(sheet, 60)
@@ -72,6 +72,35 @@ class SmsXlsStreamingReaderTests {
             } finally {
                 reader.close()
             }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun threeStagedXlsFilesPassAfterNonSeekableProcFdPeekFallsBackUnderOneSecond() {
+        val directory = java.nio.file.Files.createTempDirectory("sms-xls-three-preview").toFile()
+        val files = (1..3).map { File(directory, "sms-$it.xls") }
+        try {
+            files.forEach { file -> writeFullHssfWorkbook(file, messageRows = 5, styledBlankRows = 0) }
+            // Warm POI class loading and OLE2 metadata parsing outside the measured batch.
+            assertEquals(SmsTemplatePeekResult.MATCH, SmsTemplatePeek.inspectWithSnapshot(files.first().name, files.first()).result)
+            val startedNanos = System.nanoTime()
+            files.forEach { stagedFile ->
+                val nonSeekablePeek = SmsTemplatePeek.inspect(
+                    stagedFile.name,
+                    ByteArrayInputStream(stagedFile.readBytes())
+                )
+                assertEquals("A SAF stream cannot seek a binary XLS workbook and must request staged fallback.",
+                    SmsTemplatePeekResult.INDETERMINATE, nonSeekablePeek)
+                val stagedInspection = SmsTemplatePeek.inspectWithSnapshot(stagedFile.name, stagedFile)
+                assertEquals("Every valid staged XLS must pass preview: ${stagedFile.name}",
+                    SmsTemplatePeekResult.MATCH, stagedInspection.result)
+                assertEquals(6, stagedInspection.sampleRows.size)
+            }
+            val elapsedMs = (System.nanoTime() - startedNanos) / 1_000_000L
+            assertTrue("Three staged XLS previews must complete below 1,000ms; actual ${elapsedMs}ms.",
+                elapsedMs < 1_000L)
         } finally {
             directory.deleteRecursively()
         }
