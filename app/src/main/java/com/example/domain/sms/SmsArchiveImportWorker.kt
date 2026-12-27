@@ -847,6 +847,12 @@ class SmsArchiveImportWorker(
         }
 
         var sourceFileId = task.sourceFileId
+        // Keep counters outside try so the outer catch can persist accurate failure diagnostics.
+        var totalRows = 0L
+        var excludedRows = 0L
+        var invalidRows = 0L
+        var reviewRows = 0L
+        var duplicateRows = 0L
         var persistenceFailure: Throwable? = null
         suspend fun <T> withPersistenceFailure(block: suspend () -> T): T {
             return try {
@@ -911,11 +917,6 @@ class SmsArchiveImportWorker(
             }
             val sheetImportMapping = mappingList.single()
             val archiveOwnerPhone = withPersistenceFailure { dao.getArchive(task.archiveId)?.ownerPhone }
-            var totalRows = 0L
-            var excludedRows = 0L
-            var invalidRows = 0L
-            var reviewRows = 0L
-            var duplicateRows = 0L
             var batch = ArrayList<SmsMessageEntity>(BATCH_SIZE)
             val importedAt = System.currentTimeMillis()
             val filterSettings = SmsImportFilter.Settings(
