@@ -2168,7 +2168,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
 
                         if (useSafStream) {
                             peekDescriptor = null
-                            runCatching { descriptor?.close() }
+                            runCatching { descriptor?.close() }.fold(onSuccess = {}, onFailure = {})
                             telemetryProcFdFailures.incrementAndGet()
                             peekInspection = inspectSafStream()
                             peekInspection?.result ?: com.example.domain.sms.SmsTemplatePeekResult.NO_MATCH
