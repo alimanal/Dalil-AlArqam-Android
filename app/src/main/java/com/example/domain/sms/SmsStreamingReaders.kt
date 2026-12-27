@@ -59,9 +59,17 @@ object SmsStreamingReaderFactory {
         return when (extension) {
             "xlsx", "xlsm" -> {
                 require(isZip) { "محتوى XLSX/XLSM غير صالح أو لا يطابق توقيع مصنف Excel." }
-                val isOoxmlWorkbook = ZipFile(file).use { zip -> zip.getEntry("xl/workbook.xml") != null }
-                require(isOoxmlWorkbook) { "الملف المضغوط المحدد ليس مصنف Excel صالحاً؛ تم استبعاده من استيراد SMS." }
-                SmsXlsxStreamingReader(file, cacheDirectory, previewMode)
+                val zip = ZipFile(file)
+                try {
+                    require(zip.getEntry("xl/workbook.xml") != null) {
+                        "الملف المضغوط المحدد ليس مصنف Excel صالحاً؛ تم استبعاده من استيراد SMS."
+                    }
+                    // Reuse this validated handle instead of opening the same XLSX ZIP twice.
+                    SmsXlsxStreamingReader(file, cacheDirectory, previewMode, zip)
+                } catch (error: Exception) {
+                    runCatching { zip.close() }
+                    throw error
+                }
             }
             "xls" -> {
                 require(isOle) { "محتوى XLS غير صالح أو لا يطابق توقيع مصنف Excel الثنائي." }
