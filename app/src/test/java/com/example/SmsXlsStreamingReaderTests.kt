@@ -21,6 +21,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSystemClock
+import java.util.concurrent.TimeUnit
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
@@ -137,12 +139,12 @@ class SmsXlsStreamingReaderTests {
             override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
                 // POIFS requests bounded header blocks. Return tiny chunks slowly so its
                 // constructor must request another chunk after the shared deadline has elapsed.
-                Thread.sleep(200L)
+                ShadowSystemClock.advanceBy(200L, TimeUnit.MILLISECONDS)
                 return super.read(buffer, offset, minOf(length, 16))
             }
 
             override fun read(): Int {
-                Thread.sleep(200L)
+                ShadowSystemClock.advanceBy(200L, TimeUnit.MILLISECONDS)
                 return super.read()
             }
         }
