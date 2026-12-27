@@ -46,6 +46,7 @@ internal class SmsXlsFullStreamingReader(
 
     init {
         require(file.isFile && file.length() > 0L) { "ملف XLS غير موجود أو فارغ." }
+        readSheetMetadata()
     }
 
     override fun sheets(): List<SmsWorkbookSheet> =
@@ -65,6 +66,37 @@ internal class SmsXlsFullStreamingReader(
             sample.size < maxRows.coerceAtLeast(1)
         }
         return sample
+    }
+
+    private fun readSheetMetadata() {
+        val listener = object : AbortableHSSFListener() {
+            override fun abortableProcessRecord(record: Record): Short {
+                when (record) {
+                    is BoundSheetRecord -> {
+                        sheetNames += record.sheetname
+                        if (sheetNames.size > 1) return STOP_PROCESSING
+                    }
+                    is BOFRecord -> if (record.type == BOFRecord.TYPE_WORKSHEET) {
+                        worksheetStarted = sheetNames.size == 1
+                        return STOP_PROCESSING
+                    }
+                }
+                return CONTINUE_PROCESSING
+            }
+        }
+        val request = HSSFRequest().apply { addListenerForAllRecords(listener) }
+        FileInputStream(file).use { source ->
+            POIFSFileSystem(source).use { fileSystem ->
+                val workbookStreamName = when {
+                    fileSystem.root.hasEntry("Workbook") -> "Workbook"
+                    fileSystem.root.hasEntry("Book") -> "Book"
+                    else -> throw IOException("لا يحتوي ملف XLS على تدفق Workbook صالح.")
+                }
+                fileSystem.createDocumentInputStream(workbookStreamName).use { workbookStream ->
+                    HSSFEventFactory().abortableProcessEvents(request, workbookStream)
+                }
+            }
+        }
     }
 
     override suspend fun forEachRow(
@@ -134,21 +166,8 @@ internal class SmsXlsFullStreamingReader(
                 formatTracker.processRecord(record)
 
                 when (record) {
-                    is BoundSheetRecord -> {
-                        sheetNames += record.sheetname
-                        // SMS approval is single-sheet; fail closed rather than silently mapping
-                        // rows from a different worksheet than the one shown in the preview.
-                        if (sheetNames.size > 1) return STOP_PROCESSING
-                    }
                     is SSTRecord -> sharedStringTable = record
-                    is BOFRecord -> {
-                        if (record.type != BOFRecord.TYPE_WORKBOOK && !worksheetStarted) {
-                            if (record.type != BOFRecord.TYPE_WORKSHEET || sheetNames.size != 1) {
-                                return STOP_PROCESSING
-                            }
-                            worksheetStarted = true
-                        }
-                    }
+                    is BOFRecord -> Unit
                     is LabelSSTRecord -> if (worksheetStarted) {
                         if (!moveToCell(record)) return STOP_PROCESSING
                         putCell(
