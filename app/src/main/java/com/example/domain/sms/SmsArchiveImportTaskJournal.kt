@@ -118,7 +118,8 @@ data class SmsArchiveImportTask(
     val batchCount: Int = 1,
     val batchFolderNumber: Int? = null,
     val batchFolderCount: Int? = null,
-    val attemptCount: Int = 0
+    val attemptCount: Int = 0,
+    val lastCommittedRowNumber: Long = 0L
 )
 
 /** Persists larger import metadata outside WorkManager Data, whose serialized payload is limited. */
