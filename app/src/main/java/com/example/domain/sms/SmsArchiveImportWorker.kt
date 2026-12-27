@@ -712,7 +712,6 @@ class SmsArchiveImportWorker(
                             ) {
                                 true
                             } else {
-                                lastProcessedRowNumber = row.rowNumber
                                 totalRows++
                                 deltaTotalRows++
                                 val result = SmsImportPipeline.mapRow(
@@ -741,6 +740,9 @@ class SmsArchiveImportWorker(
                                     }
                                 }
 
+                                // Never advance the durable cursor beyond a row whose mapping
+                                // or normalization threw before this producer classified it.
+                                lastProcessedRowNumber = row.rowNumber
                                 val nowMs = SystemClock.elapsedRealtime()
                                 if (
                                     messages.size >= BATCH_SIZE ||
