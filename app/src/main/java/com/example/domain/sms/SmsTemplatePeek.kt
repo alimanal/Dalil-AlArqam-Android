@@ -30,7 +30,9 @@ internal object SmsTemplatePeek {
     private const val VALID_DATA_ROWS_AFTER_HEADER = 5
     private const val HEADER_DATA_LOOKAHEAD_ROWS = 30
     private const val MAX_DELIMITED_PEEK_BYTES = 128 * 1024
-    private const val MAX_STREAM_XLSX_PEEK_ROWS = 15
+    private const val MAX_TEMPLATE_PEEK_ROWS = 60
+    private const val MAX_STREAM_XLSX_PEEK_ROWS =
+        MAX_TEMPLATE_PEEK_ROWS + VALID_DATA_ROWS_AFTER_HEADER
     private const val MAX_SHARED_STRINGS = 1_000
     private const val MAX_PEEK_SHARED_STRINGS_BYTES = 8L * 1024L * 1024L
     private const val MAX_PEEK_SHARED_STRING_CHARS = 16 * 1024
@@ -39,6 +41,14 @@ internal object SmsTemplatePeek {
     private const val MAX_PEEK_ROW_TEXT_CHARS = 2L * 1024L * 1024L
     private const val SHARED_PREFIX = "__SMS_SHARED_INDEX__:"
     private val worksheetPath = Regex("""xl/worksheets/[^/]+\.xml""")
+    private val SAF_PRE_WORKBOOK_METADATA_ENTRIES = setOf(
+        "[Content_Types].xml",
+        "_rels/.rels",
+        "docProps/app.xml",
+        "docProps/core.xml",
+        "xl/styles.xml",
+        "xl/theme/theme1.xml"
+    )
 
     fun inspect(fileName: String, file: File): SmsTemplatePeekResult =
         inspectWithSnapshot(fileName, file).result
@@ -55,9 +65,9 @@ internal object SmsTemplatePeek {
     }
 
     /**
-     * Fast non-seekable Excel precheck. XLSX uses ZipInputStream and inspects at most
-     * the first 15 worksheet rows. XLS remains indeterminate because the legacy JXL reader
-     * requires random access.
+     * Fast non-seekable Excel precheck. XLSX uses ZipInputStream, identifies a header only
+     * within the first 60 worksheet rows, and reads up to five following data rows for validation.
+     * XLS remains indeterminate because the legacy JXL reader requires random access.
      */
     fun inspect(fileName: String, input: InputStream): SmsTemplatePeekResult {
         if (!isExcelWorkbookName(fileName)) return SmsTemplatePeekResult.NO_MATCH
@@ -77,24 +87,35 @@ internal object SmsTemplatePeek {
             ZipInputStream(input).use { zip ->
                 var workbookSheetCount: Int? = null
                 var sharedStrings: Map<Long, String> = emptyMap()
-                var sawWorksheet = false
+
                 while (true) {
-                    val entry = zip.nextEntry ?: break
+                    val entry = zip.nextEntry ?: return@use SmsTemplatePeekResult.NO_MATCH
                     when {
                         entry.name == "xl/workbook.xml" -> {
-                            workbookSheetCount = readWorkbookSheetCount(NonClosingInputStream(zip))
+                            val sheetCount = readWorkbookSheetCount(NonClosingInputStream(zip))
+                            workbookSheetCount = sheetCount
+                            // Fail closed immediately. Returning from use closes the ZIP stream
+                            // without advancing to, or inflating, any following ZIP entry.
+                            if (sheetCount != 1) return@use SmsTemplatePeekResult.NO_MATCH
                             zip.closeEntry()
                         }
                         entry.name == "xl/sharedStrings.xml" -> {
-                            sharedStrings = readSharedStrings(NonClosingInputStream(zip))
-                            // More than the bounded peek table is a safe staging fallback.
-                            if (sharedStrings.size >= MAX_SHARED_STRINGS) {
-                                return SmsTemplatePeekResult.INDETERMINATE
+                            if (workbookSheetCount != null && workbookSheetCount != 1) {
+                                return@use SmsTemplatePeekResult.NO_MATCH
                             }
+                            val peek = readSharedStringsForStream(NonClosingInputStream(zip))
+                            if (peek.exceededLimits && !peek.hasSmsHeaderCandidate) {
+                                // A non-SMS shared-string table is rejected at the bounded prefix.
+                                return@use SmsTemplatePeekResult.NO_MATCH
+                            }
+                            // For a plausible SMS header, the helper has streamed the remainder
+                            // of this ZIP member without retaining it. Keep its bounded prefix so
+                            // we can still reach workbook.xml and classify the first 60 rows.
+                            sharedStrings = peek.values
                             zip.closeEntry()
                         }
                         worksheetPath.matches(entry.name) -> {
-                            sawWorksheet = true
+                            if (workbookSheetCount != 1) return@use SmsTemplatePeekResult.NO_MATCH
                             val sheetName = entry.name.substringAfterLast('/').substringBeforeLast('.')
                             val rows = readWorksheetPrefix(
                                 NonClosingInputStream(zip),
@@ -105,33 +126,42 @@ internal object SmsTemplatePeek {
                             val unresolved = rows.any { row ->
                                 row.cells.any { it.startsWith(SHARED_PREFIX) }
                             }
-                            if (unresolved) return SmsTemplatePeekResult.INDETERMINATE
-                            if (isStrictSmsTemplate(fileName, rows)) {
-                                return when (workbookSheetCount) {
-                                    1 -> SmsTemplatePeekResult.MATCH
-                                    null -> SmsTemplatePeekResult.INDETERMINATE
-                                    else -> SmsTemplatePeekResult.NO_MATCH
+                            // If sharedStrings.xml follows the first worksheet in this ZIP,
+                            // the one-pass stream cannot resolve its shared indexes without
+                            // draining the worksheet remainder. Stage this ambiguous case once;
+                            // the seekable staged check applies the exact same strict template gate.
+                            if (unresolved) return@use SmsTemplatePeekResult.INDETERMINATE
+
+                            // Terminal decision: do not call nextEntry/closeEntry after the first
+                            // worksheet. A non-match must not inflate its remaining bytes or any
+                            // following workbook member.
+                            val templateResult: SmsTemplatePeekResult =
+                                if (isStrictSmsTemplate(
+                                    fileName,
+                                    rows,
+                                    maximumHeaderRow = MAX_TEMPLATE_PEEK_ROWS.toLong()
+                                )) {
+                                    SmsTemplatePeekResult.MATCH
+                                } else {
+                                    SmsTemplatePeekResult.NO_MATCH
                                 }
-                            }
-                            val contentType = SheetContentClassifier.classifySmsSheet(
-                                rows = rows.map { it.cells },
-                                fileName = fileName,
-                                sheetName = sheetName
-                            ).type
-                            return if (workbookSheetCount == 1 &&
-                                contentType in setOf(SheetContentType.CONTACTS, SheetContentType.CALL_LOG)
-                            ) {
-                                SmsTemplatePeekResult.NO_MATCH
-                            } else {
-                                SmsTemplatePeekResult.INDETERMINATE
-                            }
+                            return@use templateResult
                         }
+                        workbookSheetCount == null &&
+                            entry.name in SAF_PRE_WORKBOOK_METADATA_ENTRIES -> {
+                            // Standard XLSX packages put small OPC metadata before workbook.xml.
+                            // Skip only this finite metadata allowlist; never inflate an arbitrary
+                            // pre-workbook member while trying to locate the SMS workbook.
+                            zip.closeEntry()
+                        }
+                        workbookSheetCount == null -> return@use SmsTemplatePeekResult.NO_MATCH
+                        else -> zip.closeEntry()
                     }
                 }
-                if (!sawWorksheet) SmsTemplatePeekResult.NO_MATCH
-                else SmsTemplatePeekResult.INDETERMINATE
+                SmsTemplatePeekResult.NO_MATCH
             }
         } catch (_: Exception) {
+            // This is a strict template allowlist: malformed/incomplete peeks are not candidates.
             SmsTemplatePeekResult.INDETERMINATE
         }
     }
@@ -143,7 +173,10 @@ internal object SmsTemplatePeek {
         var event = parser.eventType
         var count = 0
         while (event != XmlPullParser.END_DOCUMENT) {
-            if (event == XmlPullParser.START_TAG && parser.name == "sheet") count++
+            if (event == XmlPullParser.START_TAG && parser.name == "sheet") {
+                count++
+                if (count > 1) return count
+            }
             event = parser.next()
         }
         return count
@@ -303,6 +336,72 @@ internal object SmsTemplatePeek {
             }
         }
         return segments.joinToString("/")
+    }
+
+    private data class SharedStringsStreamPeek(
+        val values: Map<Long, String>,
+        val exceededLimits: Boolean,
+        val hasSmsHeaderCandidate: Boolean
+    )
+
+    /**
+     * A non-seekable SAF stream cannot jump over a large sharedStrings entry. Retain only
+     * a bounded prefix; if it contains a plausible approved SMS header, drain the remaining XML
+     * without retaining it so workbook.xml and the first worksheet can still be classified.
+     * Non-SMS shared-string tables are rejected as soon as the bounded prefix proves no candidate.
+     */
+    private fun readSharedStringsForStream(input: InputStream): SharedStringsStreamPeek {
+        val result = LinkedHashMap<Long, String>(MAX_SHARED_STRINGS)
+        val parser = Xml.newPullParser()
+        parser.configureSmsSpreadsheetParser()
+        parser.setInput(input, "UTF-8")
+        var event = parser.eventType
+        var index = 0L
+        var estimatedMemoryBytes = 0L
+        var exceededLimits = false
+        var hasSmsHeaderCandidate = false
+        var insideString = false
+        var insideText = false
+        val value = StringBuilder()
+
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> when (parser.name) {
+                    "si" -> {
+                        insideString = true
+                        value.setLength(0)
+                    }
+                    "t" -> if (insideString) insideText = true
+                }
+                XmlPullParser.TEXT -> if (insideString && insideText) {
+                    val text = parser.text.orEmpty()
+                    if (value.length < MAX_PEEK_SHARED_STRING_CHARS) {
+                        value.append(text, 0, minOf(text.length, MAX_PEEK_SHARED_STRING_CHARS - value.length))
+                    }
+                }
+                XmlPullParser.END_TAG -> when (parser.name) {
+                    "t" -> insideText = false
+                    "si" -> if (insideString) {
+                        val sharedString = value.toString()
+                        if (!exceededLimits) {
+                            estimatedMemoryBytes += sharedString.length.toLong() * 2L + 40L
+                            if (index >= MAX_SHARED_STRINGS || estimatedMemoryBytes > MAX_PEEK_SHARED_STRINGS_BYTES) {
+                                hasSmsHeaderCandidate = SmsColumnDetector.isSmsHeaderRow(result.values.toList())
+                                if (!hasSmsHeaderCandidate) {
+                                    return SharedStringsStreamPeek(result, true, false)
+                                }
+                                exceededLimits = true
+                            } else {
+                                result[index++] = sharedString
+                            }
+                        }
+                        insideString = false
+                    }
+                }
+            }
+            event = parser.next()
+        }
+        return SharedStringsStreamPeek(result, exceededLimits, hasSmsHeaderCandidate)
     }
 
     private fun readSharedStrings(input: InputStream): Map<Long, String> {
@@ -558,14 +657,21 @@ internal object SmsTemplatePeek {
         rows: List<SmsRawSpreadsheetRow>
     ): Boolean = isStrictSmsTemplate(fileName, rows)
 
-    private fun isStrictSmsTemplate(fileName: String, rows: List<SmsRawSpreadsheetRow>): Boolean {
+    private fun isStrictSmsTemplate(
+        fileName: String,
+        rows: List<SmsRawSpreadsheetRow>,
+        maximumHeaderRow: Long? = null
+    ): Boolean {
         if (rows.isEmpty()) return false
+        val detection = SmsColumnDetector.detect(rows)
+        val headerRow = detection.headerRowNumber ?: return false
+        if (maximumHeaderRow != null && headerRow > maximumHeaderRow) return false
         val contentType = SheetContentClassifier.classifySmsSheet(
             rows = rows.map { it.cells },
             fileName = fileName,
             sheetName = rows.first().sheetName
         ).type
-        return contentType == SheetContentType.SMS && SmsColumnDetector.detect(rows).mapping != null
+        return contentType == SheetContentType.SMS && detection.mapping != null
     }
 
     private fun resolveCell(type: String, raw: String, sharedStrings: Map<Long, String>): String {

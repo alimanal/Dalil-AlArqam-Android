@@ -112,14 +112,23 @@ data class SmsMessageDuplicateBody(
 @Dao
 interface SmsArchiveDao {
 
-    @Query("""
-        SELECT a.id, a.name, a.folderUri, a.createdAt, a.updatedAt, a.ownerName, a.ownerPhone, a.collectionName, a.collectionId, a.isPeriodContainer, a.archiveYear, a.archiveMonth, a.archiveNote,
-               (SELECT COUNT(*) FROM sms_archive_files f WHERE f.archiveId = a.id) AS fileCount,
-               (SELECT COUNT(*) FROM sms_messages m WHERE m.archiveId = a.id) AS messageCount
-        FROM sms_archives a
-        ORDER BY a.updatedAt DESC, a.id DESC
-    """)
-    fun observeArchives(): Flow<List<SmsArchiveOverview>>
+    // Only the archive row invalidates this overview. The SQL below still calculates both
+    // counts, but the import worker calls touchArchive exactly once at each terminal file
+    // boundary. Message and archive-file write transactions therefore never re-run COUNT(*).
+    @RawQuery(observedEntities = [SmsArchiveEntity::class])
+    fun observeArchives(query: SupportSQLiteQuery): Flow<List<SmsArchiveOverview>>
+
+    fun observeArchives(): Flow<List<SmsArchiveOverview>> = observeArchives(
+        SimpleSQLiteQuery(
+            """
+                SELECT a.id, a.name, a.folderUri, a.createdAt, a.updatedAt, a.ownerName, a.ownerPhone, a.collectionName, a.collectionId, a.isPeriodContainer, a.archiveYear, a.archiveMonth, a.archiveNote,
+                       (SELECT COUNT(*) FROM sms_archive_files f WHERE f.archiveId = a.id) AS fileCount,
+                       (SELECT COUNT(*) FROM sms_messages m WHERE m.archiveId = a.id) AS messageCount
+                FROM sms_archives a
+                ORDER BY a.updatedAt DESC, a.id DESC
+            """.trimIndent()
+        )
+    )
 
     @Query("SELECT * FROM sms_archives WHERE id = :archiveId LIMIT 1")
     suspend fun getArchive(archiveId: Long): SmsArchiveEntity?
@@ -298,6 +307,10 @@ interface SmsArchiveDao {
 
     @Query("UPDATE sms_archives SET updatedAt = :updatedAt WHERE id = :archiveId")
     suspend fun touchArchive(archiveId: Long, updatedAt: Long)
+
+    /** Invalidates archive overview observers once after bulk child-row restore without changing archive timestamps. */
+    @Query("UPDATE sms_archives SET updatedAt = updatedAt WHERE id = (SELECT MIN(id) FROM sms_archives)")
+    suspend fun invalidateArchiveOverview()
 
     @Query("DELETE FROM sms_archives WHERE id = :archiveId")
     suspend fun deleteArchive(archiveId: Long)

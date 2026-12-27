@@ -29,6 +29,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -268,6 +269,22 @@ fun SmsArchiveScreen(
             }
             state.infoMessage?.let { message ->
                 item(key = "sms_archive_info") { NoticeCard(message, false) }
+            }
+
+            state.importTelemetrySummary?.let { summary ->
+                item(key = "sms_archive_telemetry") {
+                    Card(
+                        Modifier.fillMaxWidth().testTag("sms_archive_telemetry"),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                    ) {
+                        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                            Text("قياسات الاستيراد", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            SelectionContainer {
+                                Text(summary, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
             }
             if (!state.isImporting && state.skippedFileIssues.isNotEmpty()) {
                 item(key = "sms_archive_skipped_files") {

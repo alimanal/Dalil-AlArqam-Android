@@ -271,6 +271,14 @@ private const val MAX_SMS_FOLDER_SCAN_DIRECTORIES = 2_000
 private const val MAX_SMS_FOLDER_SCAN_FILES = 2_000
 private const val MAX_SMS_IMPORT_ACCEPTED_FILES = 500
 private const val MAX_SMS_STAGED_FILE_BYTES = 4L * 1024L * 1024L * 1024L
+private const val MAX_SMS_LEGACY_XLS_BYTES = 15L * 1024L * 1024L
+
+internal fun isSmsFolderCandidateMetadataSupported(fileName: String, sizeBytes: Long): Boolean {
+    if (!SmsStreamingReaderFactory.isSupportedExtension(fileName)) return false
+    if (sizeBytes < -1L || sizeBytes == 0L || sizeBytes > MAX_SMS_STAGED_FILE_BYTES) return false
+    val extension = fileName.substringAfterLast('.', "").lowercase()
+    return extension != "xls" || sizeBytes < 0L || sizeBytes <= MAX_SMS_LEGACY_XLS_BYTES
+}
 private const val MAX_SMS_STAGED_BATCH_BYTES = 4L * 1024L * 1024L * 1024L
 private const val MIN_SMS_STAGING_FREE_RESERVE_BYTES = 256L * 1024L * 1024L
 
@@ -392,6 +400,7 @@ data class SmsArchiveUiState(
     /** True only when progressDone/progressTotal represent files in a durable batch queue. */
     val importProgressIsFileCount: Boolean = false,
     val importStage: String? = null,
+    val importTelemetrySummary: String? = null,
     val searchPhone: String = "",
     val normalizedLookupPhone: String = "",
     val conversations: List<SmsConversationSummary> = emptyList(),
@@ -449,6 +458,26 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     private var pendingFolderImport: SmsPendingFolderImport? = null
     private val pendingFolderBatch = mutableListOf<SmsFolderBatchEntry>()
     private var clearArchiveScreenWhenIdle = false
+
+    private val telemetryScanMs = AtomicLong(0L)
+    private val telemetryPrecheckMs = AtomicLong(0L)
+    private val telemetryProcFdFailures = AtomicInteger(0)
+    private val telemetryCopyMs = AtomicLong(0L)
+
+    private fun resetSmsTelemetry() {
+        telemetryScanMs.set(0L)
+        telemetryPrecheckMs.set(0L)
+        telemetryProcFdFailures.set(0)
+        telemetryCopyMs.set(0L)
+        publishSmsTelemetry()
+    }
+
+    private fun publishSmsTelemetry(sqlCipherElapsedMs: Long? = null) {
+        val sql = sqlCipherElapsedMs?.takeIf { it >= 0L }?.let { "${it}ms" } ?: "بانتظار الأرشفة"
+        val summary = "المسح ${telemetryScanMs.get()}ms | الفحص الأولي ${telemetryPrecheckMs.get()}ms | " +
+            "فشل /proc/self/fd ${telemetryProcFdFailures.get()} | النسخ ${telemetryCopyMs.get()}ms | SQLCipher $sql"
+        _state.update { it.copy(importTelemetrySummary = summary) }
+    }
 
     init {
         viewModelScope.launch {
@@ -756,6 +785,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     /** Starts a staging-only queue. The PIN is requested once, later, when the reviewed batch is committed. */
     fun beginFolderBatch(year: Int? = null, month: Int? = null) {
         if (!userAccounts.isAllowed(OwnerPermission.IMPORT_DATA)) return
+        resetSmsTelemetry()
         if (_state.value.isImporting || _state.value.isInspectingFile) {
             _state.update { it.copy(errorMessage = "انتظر اكتمال المهمة الحالية قبل تجهيز دفعة مجلدات جديدة.") }
             return
@@ -1030,6 +1060,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun createArchiveFromFolder(uri: Uri) {
+        resetSmsTelemetry()
         if (!userAccounts.isAllowed(OwnerPermission.IMPORT_DATA)) {
             _state.update { it.copy(errorMessage = "إنشاء الأرشيف متاح للمالك فقط.") }
             return
@@ -1419,6 +1450,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun inspectImportTree(uri: Uri) {
+        resetSmsTelemetry()
         if (!userAccounts.isAllowed(OwnerPermission.IMPORT_DATA)) return
         val archiveId = _state.value.selectedArchiveId ?: run {
             _state.update { it.copy(errorMessage = "اختر أرشيفاً أولاً لإضافة محتويات المجلد إليه.") }
@@ -1462,6 +1494,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
 
     /** Scans a selected folder and lets the user confirm owner levels before adding it to a collection. */
     fun inspectCollectionImportTree(uri: Uri, collectionName: String, collectionId: String?) {
+        resetSmsTelemetry()
         if (!userAccounts.isAllowed(OwnerPermission.IMPORT_DATA)) return
         val cleanName = collectionName.trim()
         if (cleanName.isBlank()) {
@@ -1555,6 +1588,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         treeUri: Uri,
         onProgress: (String) -> Unit = {}
     ): SmsFolderScanResult {
+        val scanStartedNanos = System.nanoTime()
         val result = ArrayList<SmsFolderImportFile>()
         val issues = ArrayList<String>()
         val rootDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
@@ -1627,7 +1661,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             ) {
                                 // Filename-only exclusions are silent and happen before file-content I/O.
                             } else if (SmsStreamingReaderFactory.isSupportedExtension(name)) {
-                                if (SmsStreamingReaderFactory.shouldSkipLegacyXls(name, ByteArray(0), sizeBytes)) {
+                                if (!isSmsFolderCandidateMetadataSupported(name, sizeBytes)) {
+                                    issues += "$name: تم تخطي الملف قبل فتحه بسبب حجم صفري أو غير منطقي أو تجاوز الحد الآمن."
+                                } else if (SmsStreamingReaderFactory.shouldSkipLegacyXls(name, ByteArray(0), sizeBytes)) {
                                     issues += "$name: تم تخطي ملف XLS القديم وفق حد الحجم الآمن."
                                 } else {
                                     if (result.size >= MAX_SMS_FOLDER_SCAN_FILES) {
@@ -1661,6 +1697,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             throw IllegalStateException("تجاوز المجلد حد 2,000 مجلد فرعي؛ اختر مستوى أعمق حتى لا تُهمل ملفات بصمت.")
         }
         emitScanProgress("اكتمل مسح المجلدات: ${result.size} ملفاً مرشحاً.", force = true)
+        telemetryScanMs.addAndGet((System.nanoTime() - scanStartedNanos) / 1_000_000L)
+        publishSmsTelemetry()
         return SmsFolderScanResult(result, issues.distinct().take(100))
     }
 
@@ -1744,6 +1782,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             _state.update { it.copy(errorMessage = "حدد ملف SMS واحداً على الأقل.") }
             return
         }
+        if (folderSegmentsByUri.isEmpty() && preSkippedFileIssues.isEmpty()) resetSmsTelemetry()
         viewModelScope.launch {
             // Resolve only document metadata first. Excluded names never reach content
             // prechecks, openInputStream, staging, hashing, or the skipped-file counters.
@@ -1765,6 +1804,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 }
             }.filterNotNull()
             val discoveryElapsedMs = (System.nanoTime() - discoveryStartedNanos) / 1_000_000L
+            telemetryScanMs.addAndGet(discoveryElapsedMs)
+            publishSmsTelemetry()
             Log.i(
                 "SmsArchiveImportMetrics",
                 "phase=discovery inputFiles=${uris.size} eligibleFiles=${indexedUris.size} " +
@@ -1998,38 +2039,72 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             SmsArchivePrecheck.stageIfAccepted(
                 peek = {
                     val precheckStartedNanos = System.nanoTime()
-                    // Hold a seekable descriptor through staging so the precheck and copy
-                    // read the same opened source. Non-seekable providers retain the safe
-                    // indeterminate -> stream-to-stage path.
                     try {
-                        val descriptor = withTimeout(5L * 60L * 1_000L) {
-                            runInterruptible(Dispatchers.IO) {
-                                app.contentResolver.openFileDescriptor(uri, "r")
-                            }
-                        }
-                        if (descriptor == null) {
-                            com.example.domain.sms.SmsTemplatePeekResult.INDETERMINATE
-                        } else {
-                            val descriptorFile = File("/proc/self/fd/${descriptor.fd}")
-                            if (!descriptorFile.isFile || descriptorFile.length() <= 0L) {
-                                descriptor.close()
-                                com.example.domain.sms.SmsTemplatePeekResult.INDETERMINATE
-                            } else {
-                                peekDescriptor = descriptor
-                                peekInspection = withTimeout(5L * 60L * 1_000L) {
+                        suspend fun inspectSafStream(): com.example.domain.sms.SmsTemplatePeekResult {
+                            val source = withTimeout(5L * 60L * 1_000L) {
+                                runInterruptible(Dispatchers.IO) {
+                                    app.contentResolver.openInputStream(uri)
+                                }
+                            } ?: return com.example.domain.sms.SmsTemplatePeekResult.NO_MATCH
+                            return source.use { input ->
+                                withInputClosedOnCancellation(input) {
                                     runInterruptible(Dispatchers.IO) {
-                                        SmsTemplatePeek.inspectWithSnapshot(name, descriptorFile)
+                                        SmsTemplatePeek.inspect(name, input)
                                     }
                                 }
-                                requireNotNull(peekInspection).result
                             }
                         }
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        com.example.domain.sms.SmsTemplatePeekResult.INDETERMINATE
+
+                        var descriptor: android.os.ParcelFileDescriptor? = null
+                        var useSafStream = false
+                        var descriptorResult: com.example.domain.sms.SmsTemplatePeekResult? = null
+                        try {
+                            descriptor = withTimeout(5L * 60L * 1_000L) {
+                                runInterruptible(Dispatchers.IO) {
+                                    app.contentResolver.openFileDescriptor(uri, "r")
+                                }
+                            }
+                            if (descriptor == null) {
+                                useSafStream = true
+                            } else {
+                                val descriptorFile = File("/proc/self/fd/${descriptor.fd}")
+                                if (!descriptorFile.isFile || descriptorFile.length() <= 0L) {
+                                    useSafStream = true
+                                } else {
+                                    peekDescriptor = descriptor
+                                    peekInspection = withTimeout(5L * 60L * 1_000L) {
+                                        runInterruptible(Dispatchers.IO) {
+                                            SmsTemplatePeek.inspectWithSnapshot(name, descriptorFile)
+                                        }
+                                    }
+                                    descriptorResult = requireNotNull(peekInspection).result
+                                    // ZipFile("/proc/self/fd/...") may fail for genuine SAF providers.
+                                    // Retry with the provider stream instead of copying an indeterminate file.
+                                    if (descriptorResult == com.example.domain.sms.SmsTemplatePeekResult.INDETERMINATE &&
+                                        name.substringAfterLast('.', "").lowercase() in setOf("xlsx", "xlsm")
+                                    ) {
+                                        useSafStream = true
+                                    }
+                                }
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            useSafStream = true
+                        }
+
+                        if (useSafStream) {
+                            peekDescriptor = null
+                            runCatching { descriptor?.close() }
+                            telemetryProcFdFailures.incrementAndGet()
+                            inspectSafStream()
+                        } else {
+                            requireNotNull(descriptorResult)
+                        }
                     } finally {
                         precheckElapsedMs = (System.nanoTime() - precheckStartedNanos) / 1_000_000L
+                        telemetryPrecheckMs.addAndGet(precheckElapsedMs)
+                        publishSmsTelemetry()
                     }
                 },
                 stage = {
@@ -2045,7 +2120,12 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     stagedFile = staged
                     val digest = MessageDigest.getInstance("SHA-256")
                     val descriptorInput = peekDescriptor?.let { descriptor ->
-                        runCatching { FileInputStream(File("/proc/self/fd/${descriptor.fd}")) }.getOrNull()
+                        runCatching { FileInputStream(File("/proc/self/fd/${descriptor.fd}")) }
+                            .onFailure {
+                                telemetryProcFdFailures.incrementAndGet()
+                                publishSmsTelemetry()
+                            }
+                            .getOrNull()
                     }
                     val input = descriptorInput
                         ?: withTimeout(5L * 60L * 1_000L) {
@@ -2089,6 +2169,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         }
                     }
                     stagingCopyElapsedMs = (System.nanoTime() - stagingCopyStartedNanos) / 1_000_000L
+                    telemetryCopyMs.addAndGet(stagingCopyElapsedMs)
+                    publishSmsTelemetry()
                     stagedHash = digest.digest().joinToString("") { byte ->
                         (byte.toInt() and 0xff).toString(16).padStart(2, '0')
                     }
@@ -2115,7 +2197,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             // after the staged workbook independently passes the same seven-template
                             // allowlist and exactly-one-sheet rule. Never fall back to generic SMS classification.
                             val sheet = reader.sheets().singleOrNull() ?: return@use null
-                            val stagedSample = reader.readSampleRows(sheet, 5)
+                            val stagedSample = reader.readSampleRows(sheet, 60)
                             if (!SmsTemplatePeek.matchesStrictSmsTemplate(name, stagedSample)) {
                                 return@use null
                             }
@@ -2202,6 +2284,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 }
             )
         } finally {
+            publishSmsTelemetry()
             try {
                 peekDescriptor?.close()
             } catch (_: Exception) {
@@ -2971,6 +3054,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         val skippedCount = output.getInt(SmsArchiveImportWorker.KEY_SKIPPED_FILES_COUNT, if (isLegacySkipped) 1 else 0)
                         val duplicateCount = output.getInt(SmsArchiveImportWorker.KEY_DUPLICATE_FILES_COUNT, if (isLegacyDuplicate) 1 else 0)
                         val duplicateRows = output.getLong(SmsArchiveImportWorker.KEY_DUPLICATE_ROWS, 0L)
+                        val sqlCipherElapsedMs = output.getLong(SmsArchiveImportWorker.KEY_SQLCIPHER_MS, -1L)
+                        if (sqlCipherElapsedMs >= 0L) publishSmsTelemetry(sqlCipherElapsedMs)
                         val issues = output.getString(SmsArchiveImportWorker.KEY_SKIPPED_FILE_ISSUES)
                             ?.lines()?.filter(String::isNotBlank).orEmpty().ifEmpty {
                                 if (isLegacySkipped) listOf(output.getString(SmsArchiveImportWorker.KEY_ERROR) ?: "تم تخطي ملف دون تفاصيل.")

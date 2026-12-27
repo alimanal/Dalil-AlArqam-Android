@@ -6,6 +6,7 @@ import com.example.ui.viewmodel.SmsArchiveAcceptedPreviewSlots
 import com.example.ui.viewmodel.withInputClosedOnCancellation
 import com.example.ui.viewmodel.calculateSmsStagingBudgetLimitBytes
 import com.example.ui.viewmodel.resolveSmsArchiveProgressDisplay
+import com.example.ui.viewmodel.isSmsFolderCandidateMetadataSupported
 import com.example.domain.sms.SmsArchiveImportTask
 import com.example.domain.sms.SmsArchiveImportTaskJournal
 import com.example.domain.sms.SmsArchiveMonotonicProgress
@@ -31,6 +32,7 @@ import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.io.FilterInputStream
 import java.io.IOException
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
@@ -43,6 +45,285 @@ import java.util.zip.ZipOutputStream
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class SmsArchivePrecheckTests {
+
+    @Test
+    fun nineteenFileFolderPrecheckRejectsSixteenWithoutInflatingTheirZipRemainders() {
+        val trailingPayload = ByteArray(256 * 1024).also { java.util.Random(41L).nextBytes(it) }
+        val nonMatchingSingleSheet = workbookWithLargeTrailingEntry(
+            workbookXml = """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Contacts" sheetId="1" r:id="rId1"/></sheets></workbook>""",
+            worksheet = nonSmsWorksheet(),
+            trailingPayload = trailingPayload
+        )
+        val multiSheetWorkbook = workbookWithLargeTrailingEntry(
+            workbookXml = """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/><sheet name="Other" sheetId="2" r:id="rId2"/></sheets></workbook>""",
+            worksheet = strictTemplateWorksheet(),
+            trailingPayload = trailingPayload
+        )
+        val directory = java.nio.file.Files.createTempDirectory("sms-small-folder-19").toFile()
+        try {
+            repeat(16) { index ->
+                val bytes = if (index < 8) multiSheetWorkbook else nonMatchingSingleSheet
+                File(directory, "non-sms-" + index + ".xlsx").writeBytes(bytes)
+            }
+            repeat(3) { index ->
+                File(directory, "sms-" + index + ".xlsx").writeBytes(
+                    workbookWithWorksheet(strictTemplateWorksheet())
+                )
+            }
+
+            val files = directory.listFiles().orEmpty().sortedBy { it.name }
+            assertEquals("The fixture must represent the reported 19-file folder.", 19, files.size)
+
+            val startedNanos = System.nanoTime()
+            files.filter { it.name.startsWith("non-sms-") }.forEach { file ->
+                var bytesRead = 0L
+                val counted = object : FilterInputStream(java.io.FileInputStream(file)) {
+                    override fun read(): Int {
+                        val value = super.read()
+                        if (value >= 0) bytesRead++
+                        return value
+                    }
+
+                    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                        val count = super.read(buffer, offset, length)
+                        if (count > 0) bytesRead += count
+                        return count
+                    }
+                }
+
+                assertEquals(
+                    "Every non-SMS workbook must be rejected before staging: " + file.name,
+                    SmsTemplatePeekResult.NO_MATCH,
+                    SmsTemplatePeek.inspect(file.name, counted)
+                )
+                assertTrue(
+                    "Rejected workbook " + file.name + " must leave its large ZIP remainder unread (read=" + bytesRead + " total=" + file.length() + ").",
+                    bytesRead < file.length() - trailingPayload.size / 2
+                )
+            }
+
+            files.filter { it.name.startsWith("sms-") }.forEach { file ->
+                java.io.FileInputStream(file).use { input ->
+                    assertEquals(
+                        "All three approved SMS workbooks must pass the strict gate.",
+                        SmsTemplatePeekResult.MATCH,
+                        SmsTemplatePeek.inspect(file.name, input)
+                    )
+                }
+            }
+
+            val elapsedMs = (System.nanoTime() - startedNanos) / 1_000_000L
+            assertTrue(
+                "The 19-file folder precheck should complete in less than one second (actual=" + elapsedMs + "ms).",
+                elapsedMs < 1_000L
+            )
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun safStreamPeekSkipsOnlyStandardOfficePreambleBeforeWorkbookXml() {
+        val output = ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip ->
+            addEntry(zip, "[Content_Types].xml", """<?xml version="1.0"?><Types/>""")
+            addEntry(zip, "_rels/.rels", """<?xml version="1.0"?><Relationships/>""")
+            addEntry(zip, "docProps/app.xml", """<?xml version="1.0"?><Properties/>""")
+            addEntry(zip, "docProps/core.xml", """<?xml version="1.0"?><coreProperties/>""")
+            addEntry(
+                zip,
+                "xl/workbook.xml",
+                """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>"""
+            )
+            addEntry(
+                zip,
+                "xl/_rels/workbook.xml.rels",
+                """<?xml version="1.0"?><Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"""
+            )
+            addEntry(zip, "xl/worksheets/sheet1.xml", strictTemplateWorksheet())
+        }
+
+        assertEquals(
+            "A normal Office ZIP metadata preamble must not cause the SAF strict template gate to reject a valid SMS workbook.",
+            SmsTemplatePeekResult.MATCH,
+            SmsTemplatePeek.inspect("valid-sms.xlsx", ByteArrayInputStream(output.toByteArray()))
+        )
+    }
+
+    @Test
+    fun safStreamPreservesStrictCandidatesWhenSharedStringsCannotBeResolvedInPlace() {
+        val headersAndRows = listOf(
+            "Sends", "Receives", "DateSend", "DateReceive", "Messages",
+            "771234567", "712345678", "2022-04-03", "2022-04-03", "مرحبا"
+        )
+        val largeSmsStrings = sharedStringsXml(headersAndRows + List(1_000) { "unused-$it" })
+        val largeNonSmsStrings = sharedStringsXml(
+            listOf("Contact Name", "Mobile Number", "Email", "Address") +
+                List(1_000) { "contact-value-$it" }
+        )
+
+        val largeSmsWorkbook = workbookWithSharedStrings(
+            worksheet = sharedStringSmsWorksheet(),
+            sharedStrings = largeSmsStrings,
+            stringsBeforeWorksheet = true
+        )
+        val nonSmsWorkbook = workbookWithSharedStrings(
+            worksheet = nonSmsWorksheet(),
+            sharedStrings = largeNonSmsStrings,
+            stringsBeforeWorksheet = true
+        )
+        val trailingStringsWorkbook = workbookWithSharedStrings(
+            worksheet = sharedStringSmsWorksheet(),
+            sharedStrings = sharedStringsXml(headersAndRows),
+            stringsBeforeWorksheet = false
+        )
+
+        assertEquals(
+            "A large shared-string table with a plausible SMS header must remain classifiable from the bounded prefix.",
+            SmsTemplatePeekResult.MATCH,
+            SmsTemplatePeek.inspect("large-sms.xlsx", ByteArrayInputStream(largeSmsWorkbook))
+        )
+        val nonSmsWithSmsWordsInSharedStrings = workbookWithSharedStrings(
+            worksheet = nonSmsWorksheet(),
+            sharedStrings = largeSmsStrings,
+            stringsBeforeWorksheet = true
+        )
+        assertEquals(
+            "SMS-like words outside the worksheet header must still be rejected after checking the first 60 worksheet rows.",
+            SmsTemplatePeekResult.NO_MATCH,
+            SmsTemplatePeek.inspect("false-positive-sst.xlsx", ByteArrayInputStream(nonSmsWithSmsWordsInSharedStrings))
+        )
+        assertEquals(
+            "A large non-SMS shared-string table is rejected before any full-file staging.",
+            SmsTemplatePeekResult.NO_MATCH,
+            SmsTemplatePeek.inspect("large-contacts.xlsx", ByteArrayInputStream(nonSmsWorkbook))
+        )
+        assertEquals(
+            "A worksheet whose sharedStrings entry follows it is preserved for the strict seekable check.",
+            SmsTemplatePeekResult.INDETERMINATE,
+            SmsTemplatePeek.inspect("trailing-strings-sms.xlsx", ByteArrayInputStream(trailingStringsWorkbook))
+        )
+
+        val preWorkbookStrings = workbookWithSharedStringsBeforeWorkbook(
+            worksheet = sharedStringSmsWorksheet(),
+            sharedStrings = sharedStringsXml(headersAndRows)
+        )
+        assertEquals(
+            "A valid SMS workbook may place sharedStrings.xml before workbook.xml in ZIP entry order.",
+            SmsTemplatePeekResult.MATCH,
+            SmsTemplatePeek.inspect("pre-workbook-strings.xlsx", ByteArrayInputStream(preWorkbookStrings))
+        )
+
+        val directory = java.nio.file.Files.createTempDirectory("sms-shared-string-strict").toFile()
+        try {
+            val largeFile = directory.resolve("large-sms.xlsx")
+            largeFile.writeBytes(largeSmsWorkbook)
+            assertEquals(
+                SmsTemplatePeekResult.MATCH,
+                SmsTemplatePeek.inspectWithSnapshot(largeFile.name, largeFile).result
+            )
+
+            val trailingFile = directory.resolve("trailing-strings-sms.xlsx")
+            trailingFile.writeBytes(trailingStringsWorkbook)
+            assertEquals(
+                SmsTemplatePeekResult.MATCH,
+                SmsTemplatePeek.inspectWithSnapshot(trailingFile.name, trailingFile).result
+            )
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    private fun workbookWithSharedStringsBeforeWorkbook(
+        worksheet: String,
+        sharedStrings: String
+    ): ByteArray {
+        val output = ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip ->
+            addEntry(zip, "[Content_Types].xml", """<?xml version="1.0"?><Types/>""")
+            addEntry(zip, "_rels/.rels", """<?xml version="1.0"?><Relationships/>""")
+            addEntry(zip, "xl/sharedStrings.xml", sharedStrings)
+            addEntry(
+                zip,
+                "xl/workbook.xml",
+                """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>"""
+            )
+            addEntry(
+                zip,
+                "xl/_rels/workbook.xml.rels",
+                """<?xml version="1.0"?><Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"""
+            )
+            addEntry(zip, "xl/worksheets/sheet1.xml", worksheet)
+        }
+        return output.toByteArray()
+    }
+
+    private fun sharedStringSmsWorksheet(): String =
+        """<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>
+        <row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c><c r="D1" t="s"><v>3</v></c><c r="E1" t="s"><v>4</v></c></row>
+        <row r="2"><c r="A2" t="s"><v>5</v></c><c r="B2" t="s"><v>6</v></c><c r="C2" t="s"><v>7</v></c><c r="D2" t="s"><v>8</v></c><c r="E2" t="s"><v>9</v></c></row>
+        </sheetData></worksheet>""".trimIndent()
+
+    private fun sharedStringsXml(values: List<String>): String {
+        val entries = values.joinToString("") { "<si><t>$it</t></si>" }
+        return """<?xml version="1.0" encoding="UTF-8"?><sst>$entries</sst>"""
+    }
+
+    private fun workbookWithSharedStrings(
+        worksheet: String,
+        sharedStrings: String,
+        stringsBeforeWorksheet: Boolean
+    ): ByteArray {
+        val output = ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip ->
+            addEntry(
+                zip,
+                "xl/workbook.xml",
+                """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>"""
+            )
+            addEntry(
+                zip,
+                "xl/_rels/workbook.xml.rels",
+                """<?xml version="1.0" encoding="UTF-8"?><Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"""
+            )
+            if (stringsBeforeWorksheet) addEntry(zip, "xl/sharedStrings.xml", sharedStrings)
+            addEntry(zip, "xl/worksheets/sheet1.xml", worksheet)
+            if (!stringsBeforeWorksheet) addEntry(zip, "xl/sharedStrings.xml", sharedStrings)
+        }
+        return output.toByteArray()
+    }
+
+    @Test
+    fun safFolderMetadataRejectsUnsupportedAndImpossibleSizesBeforeOpeningStreams() {
+        assertTrue(isSmsFolderCandidateMetadataSupported("messages.xlsx", 1024L))
+        assertTrue(isSmsFolderCandidateMetadataSupported("messages.xlsm", 1024L))
+        assertTrue(isSmsFolderCandidateMetadataSupported("messages.xlsx", -1L))
+        assertFalse(isSmsFolderCandidateMetadataSupported("messages.txt", 1024L))
+        assertFalse(isSmsFolderCandidateMetadataSupported("messages.xlsx", 0L))
+        assertFalse(isSmsFolderCandidateMetadataSupported("messages.xlsx", 5L * 1024L * 1024L * 1024L))
+        assertFalse(isSmsFolderCandidateMetadataSupported("messages.xls", 16L * 1024L * 1024L))
+    }
+
+    private fun workbookWithLargeTrailingEntry(
+        workbookXml: String,
+        worksheet: String,
+        trailingPayload: ByteArray
+    ): ByteArray {
+        val output = ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip ->
+            addEntry(zip, "xl/workbook.xml", workbookXml)
+            addEntry(
+                zip,
+                "xl/_rels/workbook.xml.rels",
+                """<?xml version="1.0" encoding="UTF-8"?><Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="worksheets/sheet2.xml"/></Relationships>"""
+            )
+            addEntry(zip, "xl/worksheets/sheet1.xml", worksheet)
+            zip.putNextEntry(ZipEntry("custom/trailing.bin"))
+            zip.write(trailingPayload)
+            zip.closeEntry()
+        }
+        return output.toByteArray()
+    }
 
     @Test
     fun cancellingSafReadClosesTheBlockedInputStreamImmediately() = runBlocking {
@@ -321,7 +602,45 @@ class SmsArchivePrecheckTests {
     }
 
     @Test
-    fun xlsxHeaderBeyondFirstFifteenRowsFallsBackInsteadOfBeingRejected() {
+    fun safStreamAcceptsHeaderAtRowSixtyButRejectsRowSixtyOne() {
+        fun cell(column: Char, row: Int, value: String): String =
+            "<c r=\"" + column + row + "\" t=\"inlineStr\"><is><t>" + value + "</t></is></c>"
+
+        fun worksheet(headerRow: Int): String {
+            val preamble = (1 until headerRow).joinToString("") { row ->
+                "<row r=\"" + row + "\">" + cell('A', row, "Report preamble") + "</row>"
+            }
+            val header = listOf("Sends", "Receives", "DateSend", "DateReceive", "Messages")
+                .mapIndexed { index, value -> cell(('A'.code + index).toChar(), headerRow, value) }
+                .joinToString("")
+            val data = (headerRow + 1..headerRow + 5).joinToString("") { row ->
+                "<row r=\"" + row + "\">" +
+                    cell('A', row, "771234567") +
+                    cell('B', row, "712345678") +
+                    cell('C', row, "2022-04-03") +
+                    cell('D', row, "2022-04-03") +
+                    cell('E', row, "Message " + row) +
+                    "</row>"
+            }
+            return "<?xml version=\"1.0\" encoding=\"UTF-8\"?><worksheet><sheetData>" +
+                preamble + "<row r=\"" + headerRow + "\">" + header + "</row>" +
+                data + "</sheetData></worksheet>"
+        }
+
+        assertEquals(
+            "The header at row 60 must pass, with five following data rows available for strict classification.",
+            SmsTemplatePeekResult.MATCH,
+            SmsTemplatePeek.inspect("header-row-60.xlsx", ByteArrayInputStream(workbookWithWorksheet(worksheet(60))))
+        )
+        assertEquals(
+            "A header first appearing at row 61 is outside the SAF precheck window and must be rejected without staging.",
+            SmsTemplatePeekResult.NO_MATCH,
+            SmsTemplatePeek.inspect("header-row-61.xlsx", ByteArrayInputStream(workbookWithWorksheet(worksheet(61))))
+        )
+    }
+
+    @Test
+    fun xlsxHeaderWithinFirstSixtyRowsMatchesOnSafStream() {
         val rows = buildString {
             repeat(15) { row ->
                 append("""<row r="${row + 1}"><c r="A${row + 1}" t="inlineStr"><is><t>Report preamble</t></is></c></row>""")
@@ -333,7 +652,7 @@ class SmsArchivePrecheckTests {
             }
         }
         assertEquals(
-            SmsTemplatePeekResult.INDETERMINATE,
+            SmsTemplatePeekResult.MATCH,
             SmsTemplatePeek.inspect("late-header.xlsx", ByteArrayInputStream(workbookWithWorksheet(
                 """<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>$rows</sheetData></worksheet>"""
             )))

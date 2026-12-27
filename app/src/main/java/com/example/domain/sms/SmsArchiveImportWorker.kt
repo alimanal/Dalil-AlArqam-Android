@@ -120,6 +120,9 @@ class SmsArchiveImportWorker(
             task: SmsArchiveImportTask,
             result: SmsArchiveImportTaskResult
         ) {
+            // Archive overviews intentionally observe only sms_archives. Touch the archive once
+            // at this terminal task boundary so its final COUNT(*) values become visible.
+            dao.touchArchive(task.archiveId, System.currentTimeMillis())
             manifest = journal.recordTaskCompletion(batchId, task.taskId, result)
             File(task.stagedFilePath).delete()
             journal.delete(task.taskId)
@@ -499,6 +502,7 @@ class SmsArchiveImportWorker(
                                     reviewRows = counters.reviewRows,
                                     status = "FAILED"
                                 )
+                                dao.touchArchive(task.archiveId, System.currentTimeMillis())
                                 terminalFailure = terminalFailure ?: task.fileName + ": " + reason
                             }
                         }
@@ -608,7 +612,7 @@ class SmsArchiveImportWorker(
         logBatchMetrics(batchId, batchStartedNanos, metricRows, metricCandidates, metricInserted, metricChunks,
             metricSendWaitNanos, metricQueueWaitNanos, metricSqlNanos, metricSqlTransactions,
                 metricSqlDurationsMs, metricPeakHeapBytes, metricProducerElapsedNanos, "success", preparedTasks.size)
-        return batchSuccessResult(manifest)
+        return batchSuccessResult(manifest, metricSqlNanos.get() / 1_000_000L)
     }
 
     private suspend fun produceBatchTask(
@@ -825,7 +829,10 @@ class SmsArchiveImportWorker(
         return sorted[index]
     }
 
-    private fun batchSuccessResult(manifest: SmsArchiveImportBatchManifest): Result {
+    private fun batchSuccessResult(
+        manifest: SmsArchiveImportBatchManifest,
+        sqlCipherElapsedMs: Long = -1L
+    ): Result {
         val displayedIssues = manifest.skippedIssues
             .take(12)
             .map { it.take(120) }
@@ -846,6 +853,7 @@ class SmsArchiveImportWorker(
                 KEY_EXCLUDED_ROWS to manifest.excludedRows,
                 KEY_INVALID_ROWS to manifest.invalidRows,
                 KEY_REVIEW_ROWS to manifest.reviewRows,
+                KEY_SQLCIPHER_MS to sqlCipherElapsedMs,
                 KEY_FILE_NAME to manifest.lastFileName,
                 KEY_BATCH_INDEX to manifest.taskIds.size,
                 KEY_BATCH_COUNT to manifest.taskIds.size
@@ -1178,6 +1186,7 @@ class SmsArchiveImportWorker(
                     runCatching {
                         dao.updateFileStats(failedFileId, totalRows, dao.countMessagesForSourceFile(failedFileId),
                             excludedRows, invalidRows, reviewRows, "FAILED")
+                        dao.touchArchive(task.archiveId, System.currentTimeMillis())
                     }.fold(onSuccess = {}, onFailure = {})
                 }
                 // Preserve the staged source and journal; failure is never reported as a successful skip.
@@ -1210,6 +1219,7 @@ class SmsArchiveImportWorker(
                     runCatching {
                         dao.updateFileStats(failedFileId, totalRows, dao.countMessagesForSourceFile(failedFileId),
                             excludedRows, invalidRows, reviewRows, "FAILED")
+                        dao.touchArchive(task.archiveId, System.currentTimeMillis())
                     }.fold(onSuccess = {}, onFailure = {})
                 }
                 val output = workDataOf(
@@ -1264,6 +1274,7 @@ class SmsArchiveImportWorker(
         const val KEY_STAGE = "sms_archive_stage"
         const val KEY_TOTAL_ROWS = "sms_archive_total_rows"
         const val KEY_IMPORTED_ROWS = "sms_archive_imported_rows"
+        const val KEY_SQLCIPHER_MS = "sms_archive_sqlcipher_elapsed_ms"
         const val KEY_DUPLICATE_ROWS = "sms_archive_duplicate_rows"
         const val KEY_EXCLUDED_ROWS = "sms_archive_excluded_rows"
         const val KEY_INVALID_ROWS = "sms_archive_invalid_rows"
