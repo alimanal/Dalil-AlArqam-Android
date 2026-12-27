@@ -590,8 +590,11 @@ internal class SmsSharedStringsDiskStore(
         if (bytes.size > MAX_SHARED_STRING_BYTES) {
             throw IOException("تجاوزت قيمة نصية واحدة في XLSX الحد الآمن البالغ 16 MiB.")
         }
+        // The total spill budget includes both UTF-8 data records and their
+        // fixed-width 64-bit index entries; neither backing file can grow outside it.
         val recordBytes = Integer.BYTES.toLong() + bytes.size.toLong()
-        if (recordBytes > maxDiskBytes - diskBytesWritten) {
+        val totalBytes = recordBytes + Long.SIZE_BYTES
+        if (totalBytes > maxDiskBytes - diskBytesWritten) {
             throw IOException("تجاوز فهرس السلاسل المشتركة في XLSX الحد التراكمي الآمن على القرص.")
         }
         // Avoid one filesystem stat per shared string. Recheck free capacity at
@@ -600,7 +603,7 @@ internal class SmsSharedStringsDiskStore(
         if (diskBytesWritten >= nextFreeSpaceCheckAtBytes) {
             val usableBytes = directory.usableSpace
             if (usableBytes <= DISK_SAFETY_RESERVE_BYTES ||
-                recordBytes > usableBytes - DISK_SAFETY_RESERVE_BYTES
+                totalBytes > usableBytes - DISK_SAFETY_RESERVE_BYTES
             ) {
                 throw IOException("لا توجد مساحة تخزين آمنة كافية لفهرس السلاسل المشتركة في XLSX.")
             }
@@ -613,7 +616,7 @@ internal class SmsSharedStringsDiskStore(
         index.seek(count * Long.SIZE_BYTES)
         index.writeLong(offset)
         count++
-        diskBytesWritten += recordBytes
+        diskBytesWritten += totalBytes
     }
 
     @Synchronized
