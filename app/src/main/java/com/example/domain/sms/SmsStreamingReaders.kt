@@ -1,7 +1,5 @@
 package com.example.domain.sms
 
-import jxl.Workbook
-import android.util.Log
 import java.io.BufferedReader
 import java.io.Closeable
 import java.io.File
@@ -112,7 +110,7 @@ object SmsStreamingReaderFactory {
                 require(file.length() <= MAX_XLS_BYTES) {
                     "ملف XLS الثنائي أكبر من حد المعاينة الآمن البالغ 15 MiB."
                 }
-                if (previewMode) SmsXlsStreamingReader(file) else SmsLegacyXlsStreamingReader(file, false)
+                if (previewMode) SmsXlsStreamingReader(file) else SmsXlsFullStreamingReader(file)
             }
             else -> throw IllegalArgumentException("صيغة الملف غير مدعومة في استيراد SMS.")
         }
@@ -179,96 +177,6 @@ private class SmsDelimitedStreamingReader(private val file: File) : SmsStreaming
     override fun close() = Unit
 
     companion object { private const val MAX_HEADER_PREAMBLE_ROWS = 200 }
-}
-
-private class SmsLegacyXlsStreamingReader(
-    file: File,
-    private val previewMode: Boolean
-) : SmsStreamingSpreadsheetReader {
-    private val workbook = Workbook.getWorkbook(file)
-    private val sheetList = workbook.sheetNames.mapIndexed { index, name ->
-        SmsWorkbookSheet(name.ifBlank { "ورقة ${index + 1}" }, index.toString())
-    }
-
-    override fun sheets(): List<SmsWorkbookSheet> = sheetList
-
-    override suspend fun readSampleRows(sheet: SmsWorkbookSheet, maxRows: Int): List<SmsRawSpreadsheetRow> {
-        if (previewMode) {
-            val sample = ArrayList<SmsRawSpreadsheetRow>(PREVIEW_HEADER_SCAN_ROWS + maxRows.coerceAtLeast(1))
-            var headerRow: Long? = null
-            var rowsAfterHeader = 0
-            forEachRow(sheet) { row ->
-                if (headerRow == null && row.rowNumber > PREVIEW_HEADER_SCAN_ROWS) {
-                    return@forEachRow false
-                }
-                sample += row
-                if (headerRow == null && row.rowNumber <= PREVIEW_HEADER_SCAN_ROWS &&
-                    SmsColumnDetector.isSmsHeaderRow(row.cells)
-                ) {
-                    headerRow = row.rowNumber
-                }
-                val foundHeader = headerRow
-                if (foundHeader != null) {
-                    if (row.rowNumber > foundHeader) rowsAfterHeader++
-                    row.rowNumber <= foundHeader || rowsAfterHeader < maxRows.coerceAtLeast(1)
-                } else {
-                    row.rowNumber < PREVIEW_HEADER_SCAN_ROWS
-                }
-            }
-            return sample
-        }
-
-        val sample = ArrayList<SmsRawSpreadsheetRow>(maxRows.coerceAtLeast(1) + 8)
-        var headerRow: Long? = null
-        var rowsAfterHeader = 0
-        forEachRow(sheet) { row ->
-            sample += row
-            if (headerRow == null && SmsColumnDetector.isSmsHeaderRow(row.cells)) {
-                headerRow = row.rowNumber
-            }
-            val currentHeaderRow = headerRow
-            if (currentHeaderRow != null && row.rowNumber > currentHeaderRow) {
-                rowsAfterHeader++
-            }
-            if (currentHeaderRow != null) rowsAfterHeader < maxRows.coerceAtLeast(1)
-            else sample.size < MAX_HEADER_PREAMBLE_ROWS
-        }
-        return sample
-    }
-
-    override suspend fun forEachRow(
-        sheet: SmsWorkbookSheet,
-        onRow: suspend (SmsRawSpreadsheetRow) -> Boolean
-    ): Long {
-        val index = sheet.entryPath.toIntOrNull() ?: return 0L
-        require(index in sheetList.indices) { "ورقة XLS غير موجودة: ${sheet.name}" }
-        val source = workbook.getSheet(index)
-        val columns = source.columns.coerceAtMost(MAX_COLUMNS)
-        var delivered = 0L
-        for (rowIndex in 0 until source.rows) {
-            if ((rowIndex and 0x7F) == 0) currentCoroutineContext().ensureActive()
-            val cells = (0 until columns).map { column -> source.getCell(column, rowIndex).contents.orEmpty().take(MAX_CELL_CHARS) }
-            if (cells.any(String::isNotBlank)) {
-                delivered++
-                if (!onRow(SmsRawSpreadsheetRow(sheet.name, rowIndex + 1L, cells))) break
-            }
-        }
-        return delivered
-    }
-
-    override fun close() {
-        // [مُضاف] Preserve best-effort close behavior while consuming runCatching's result.
-        runCatching { workbook.close() }.onFailure { error ->
-            Log.w("SmsStreaming", "تعذر إغلاق مصنف XLS بعد القراءة.", error)
-        }
-    }
-
-    companion object {
-        private const val MAX_HEADER_PREAMBLE_ROWS = 200
-        private const val PREVIEW_HEADER_SCAN_ROWS = 60
-        private const val MAX_COLUMNS = 256
-        private const val MAX_CELL_CHARS = 262_144
-    }
 }
 
 private suspend fun readDelimitedRecords(
