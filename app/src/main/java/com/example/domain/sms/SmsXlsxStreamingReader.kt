@@ -13,6 +13,8 @@ import java.util.LinkedHashMap
 import java.util.UUID
 import java.util.TreeMap
 import java.util.zip.ZipFile
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /**
  * Spreadsheet XML is untrusted. AOSP Xml.newPullParser() enables document declarations,
@@ -293,10 +295,12 @@ class SmsXlsxStreamingReader(
             var nextRowNumber = 0L
             var currentRowNumber = 0L
             var rowTextChars = 0L
+            var parserEvents = 0L
             val row = TreeMap<Int, String>()
             val cellText = StringBuilder()
 
             while (event != XmlPullParser.END_DOCUMENT) {
+                if ((parserEvents++ and 0xFFL) == 0L) currentCoroutineContext().ensureActive()
                 when (event) {
                     XmlPullParser.START_TAG -> when (parser.name) {
                         "row" -> {
