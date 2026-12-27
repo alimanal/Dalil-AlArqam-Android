@@ -2108,9 +2108,15 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         }
                         ?.let { it.sheetName!! to it.sampleRows }
                         ?: SmsStreamingReaderFactory.open(staged, app.cacheDir, previewMode = true).use { reader ->
-                            // INDETERMINATE fallbacks still validate exactly one staged sheet.
+                            // A non-seekable or temporarily indeterminate source is accepted only
+                            // after the staged workbook independently passes the same seven-template
+                            // allowlist and exactly-one-sheet rule. Never fall back to generic SMS classification.
                             val sheet = reader.sheets().singleOrNull() ?: return@use null
-                            sheet.name to reader.readSampleRows(sheet, 5)
+                            val stagedSample = reader.readSampleRows(sheet, 5)
+                            if (!SmsTemplatePeek.matchesStrictSmsTemplate(name, stagedSample)) {
+                                return@use null
+                            }
+                            sheet.name to stagedSample
                         }
                     val drafts = sampleData?.let { (sheetName, sample) ->
                         val classification = SheetContentClassifier.classifySmsSheet(
