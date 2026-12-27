@@ -69,7 +69,11 @@ object SmsStreamingReaderFactory {
                     // Reuse this validated handle instead of opening the same XLSX ZIP twice.
                     SmsXlsxStreamingReader(file, cacheDirectory, previewMode, zip)
                 } catch (error: Exception) {
-                    runCatching { zip.close() }
+                    try {
+                        zip.close()
+                    } catch (closeError: Exception) {
+                        error.addSuppressed(closeError)
+                    }
                     throw error
                 }
             }
