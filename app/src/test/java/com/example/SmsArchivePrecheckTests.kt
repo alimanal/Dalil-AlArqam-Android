@@ -194,6 +194,16 @@ class SmsArchivePrecheckTests {
             SmsTemplatePeek.inspect("trailing-strings-sms.xlsx", ByteArrayInputStream(trailingStringsWorkbook))
         )
 
+        val preWorkbookStrings = workbookWithSharedStringsBeforeWorkbook(
+            worksheet = sharedStringSmsWorksheet(),
+            sharedStrings = sharedStringsXml(headersAndRows)
+        )
+        assertEquals(
+            "A valid SMS workbook may place sharedStrings.xml before workbook.xml in ZIP entry order.",
+            SmsTemplatePeekResult.MATCH,
+            SmsTemplatePeek.inspect("pre-workbook-strings.xlsx", ByteArrayInputStream(preWorkbookStrings))
+        )
+
         val directory = java.nio.file.Files.createTempDirectory("sms-shared-string-strict").toFile()
         try {
             val largeFile = directory.resolve("large-sms.xlsx")
@@ -212,6 +222,30 @@ class SmsArchivePrecheckTests {
         } finally {
             directory.deleteRecursively()
         }
+    }
+
+    private fun workbookWithSharedStringsBeforeWorkbook(
+        worksheet: String,
+        sharedStrings: String
+    ): ByteArray {
+        val output = ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip ->
+            addEntry(zip, "[Content_Types].xml", """<?xml version="1.0"?><Types/>""")
+            addEntry(zip, "_rels/.rels", """<?xml version="1.0"?><Relationships/>""")
+            addEntry(zip, "xl/sharedStrings.xml", sharedStrings)
+            addEntry(
+                zip,
+                "xl/workbook.xml",
+                """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>"""
+            )
+            addEntry(
+                zip,
+                "xl/_rels/workbook.xml.rels",
+                """<?xml version="1.0"?><Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"""
+            )
+            addEntry(zip, "xl/worksheets/sheet1.xml", worksheet)
+        }
+        return output.toByteArray()
     }
 
     private fun sharedStringSmsWorksheet(): String =
