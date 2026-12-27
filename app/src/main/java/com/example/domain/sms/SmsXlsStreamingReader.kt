@@ -47,7 +47,7 @@ internal class SmsXlsStreamingReader(
     private var currentCells = TreeMap<Int, String>()
     private var pendingStringFormula: FormulaRecord? = null
 
-    /** First physical row outside the retained 1..65 preview window; null if EOF arrived first. */
+    /** First physical row outside the retained 1..200 preview window; null if EOF arrived first. */
     internal var abortedAtPhysicalRowNumberForTest: Long? = null
         private set
 
@@ -126,8 +126,7 @@ internal class SmsXlsStreamingReader(
                     is SSTRecord -> sharedStringTable = record
                     is BOFRecord -> {
                         if (record.type != BOFRecord.TYPE_WORKBOOK && !worksheetStarted) {
-                            // Only a single worksheet is accepted by the strict SMS templates.
-                            // Chart, macro, and multi-sheet workbooks fail closed.
+                            // Match the import worker: use the first worksheet and ignore later sheets.
                             if (record.type != BOFRecord.TYPE_WORKSHEET || workbookSheets.isEmpty()) {
                                 return STOP_PROCESSING
                             }
