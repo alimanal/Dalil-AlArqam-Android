@@ -602,6 +602,44 @@ class SmsArchivePrecheckTests {
     }
 
     @Test
+    fun safStreamAcceptsHeaderAtRowSixtyButRejectsRowSixtyOne() {
+        fun cell(column: Char, row: Int, value: String): String =
+            "<c r=\"" + column + row + "\" t=\"inlineStr\"><is><t>" + value + "</t></is></c>"
+
+        fun worksheet(headerRow: Int): String {
+            val preamble = (1 until headerRow).joinToString("") { row ->
+                "<row r=\"" + row + "\">" + cell('A', row, "Report preamble") + "</row>"
+            }
+            val header = listOf("Sends", "Receives", "DateSend", "DateReceive", "Messages")
+                .mapIndexed { index, value -> cell(('A'.code + index).toChar(), headerRow, value) }
+                .joinToString("")
+            val data = (headerRow + 1..headerRow + 5).joinToString("") { row ->
+                "<row r=\"" + row + "\">" +
+                    cell('A', row, "771234567") +
+                    cell('B', row, "712345678") +
+                    cell('C', row, "2022-04-03") +
+                    cell('D', row, "2022-04-03") +
+                    cell('E', row, "Message " + row) +
+                    "</row>"
+            }
+            return "<?xml version=\"1.0\" encoding=\"UTF-8\"?><worksheet><sheetData>" +
+                preamble + "<row r=\"" + headerRow + "\">" + header + "</row>" +
+                data + "</sheetData></worksheet>"
+        }
+
+        assertEquals(
+            "The header at row 60 must pass, with five following data rows available for strict classification.",
+            SmsTemplatePeekResult.MATCH,
+            SmsTemplatePeek.inspect("header-row-60.xlsx", ByteArrayInputStream(workbookWithWorksheet(worksheet(60))))
+        )
+        assertEquals(
+            "A header first appearing at row 61 is outside the SAF precheck window and must be rejected without staging.",
+            SmsTemplatePeekResult.NO_MATCH,
+            SmsTemplatePeek.inspect("header-row-61.xlsx", ByteArrayInputStream(workbookWithWorksheet(worksheet(61))))
+        )
+    }
+
+    @Test
     fun xlsxHeaderWithinFirstSixtyRowsMatchesOnSafStream() {
         val rows = buildString {
             repeat(15) { row ->
