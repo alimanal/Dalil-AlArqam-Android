@@ -589,7 +589,9 @@ internal object SmsTemplatePeek {
                                 throw IOException("تجاوز إجمالي نص صف XLSX حد المعاينة الآمن.")
                             }
                             rowTextChars += cellValue.length.toLong()
-                            if (cellValue.isNotBlank()) cells[cellIndex] = cellValue
+                            // Preserve blank cells inside the strict 64-column bound: the approved
+                            // laboratory template uses a trailing blank header for its direction role.
+                            cells[cellIndex] = cellValue
                         }
                         insideCell = false
                     }

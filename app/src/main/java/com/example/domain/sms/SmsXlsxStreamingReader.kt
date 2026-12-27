@@ -86,6 +86,10 @@ internal class SmsXlsxStreamingReader(
     private var spilledSharedStrings: SmsSharedStringsDiskStore? = null
     private val previewSharedStringIndexes = LinkedHashSet<Int>()
     private val previewSharedStrings = HashMap<Int, String>()
+    // Columns after the first 64 are never retained in preview rows. These bounded side
+    // counters preserve the aggregate text budget after shared strings are resolved.
+    private val previewOverflowSharedStringIndexesByRow = HashMap<Long, MutableList<Int>>()
+    private val previewOverflowTextCharsByRow = HashMap<Long, Long>()
 
     init {
         require(file.isFile) { "ملف Excel غير موجود." }
@@ -165,6 +169,8 @@ internal class SmsXlsxStreamingReader(
             // sheets here would make the 24 MiB per-sample budget accumulate across the book.
             previewSharedStringIndexes.clear()
             previewSharedStrings.clear()
+            previewOverflowSharedStringIndexesByRow.clear()
+            previewOverflowTextCharsByRow.clear()
             val maximumRequestedPreviewRows = minOf(requestedSampleLimit, MAX_PREVIEW_DATA_SAMPLE_ROWS)
             val rawSample = ArrayList<SmsRawSpreadsheetRow>(PREVIEW_HEADER_SCAN_ROWS + maximumRequestedPreviewRows)
             // Reserve room for the approved laboratory template, but keep ordinary schemas
@@ -226,6 +232,21 @@ internal class SmsXlsxStreamingReader(
         rows.forEach { row ->
             var rowTextChars = 0L
             row.cells.forEach { cell ->
+                if (cell.length > MAX_CELL_TEXT_CHARS) {
+                    throw IOException("تجاوزت خلية معاينة XLSX الحد الآمن بعد فك السلسلة المشتركة.")
+                }
+                if (cell.length.toLong() > MAX_PREVIEW_ROW_TEXT_CHARS - rowTextChars) {
+                    throw IOException("تجاوز إجمالي نص صف XLSX حد المعاينة بعد فك السلاسل المشتركة.")
+                }
+                rowTextChars += cell.length.toLong()
+            }
+            val overflowInlineChars = previewOverflowTextCharsByRow[row.rowNumber] ?: 0L
+            if (overflowInlineChars > MAX_PREVIEW_ROW_TEXT_CHARS - rowTextChars) {
+                throw IOException("تجاوز إجمالي نص صف XLSX حد المعاينة بعد فك السلاسل المشتركة.")
+            }
+            rowTextChars += overflowInlineChars
+            previewOverflowSharedStringIndexesByRow[row.rowNumber].orEmpty().forEach { index ->
+                val cell = previewSharedStrings[index].orEmpty()
                 if (cell.length > MAX_CELL_TEXT_CHARS) {
                     throw IOException("تجاوزت خلية معاينة XLSX الحد الآمن بعد فك السلسلة المشتركة.")
                 }
@@ -331,7 +352,7 @@ internal class SmsXlsxStreamingReader(
             var currentRowNumber = 0L
             var rowTextChars = 0L
             var parserEvents = 0L
-            val maximumColumns = if (previewMode) MAX_PREVIEW_COLUMNS else MAX_COLUMNS
+            val maximumColumns = MAX_COLUMNS
             val row = TreeMap<Int, String>()
             val cellText = StringBuilder()
 
@@ -384,7 +405,27 @@ internal class SmsXlsxStreamingReader(
                                     throw IOException("تجاوز إجمالي نص صف XLSX الحد الآمن.")
                                 }
                                 rowTextChars += cellValue.length.toLong()
-                                if (cellValue.isNotBlank()) row[cellIndex] = cellValue
+                                if (!previewMode || cellIndex < MAX_PREVIEW_COLUMNS) {
+                                    // Keep blank cells inside the bounded window; some approved
+                                    // SMS formats encode direction in a trailing blank header.
+                                    row[cellIndex] = cellValue
+                                } else if (cellType == "s") {
+                                    val sharedIndex = cellText.toString().trim().toIntOrNull()
+                                        ?: throw IOException("مؤشر السلسلة المشتركة في معاينة XLSX غير صالح.")
+                                    val references = previewOverflowSharedStringIndexesByRow
+                                        .getOrPut(currentRowNumber) { ArrayList() }
+                                    if (references.size >= MAX_PREVIEW_OVERFLOW_SHARED_STRING_REFERENCES) {
+                                        throw IOException("تجاوز صف XLSX عدد مراجع المعاينة الإضافية الآمن.")
+                                    }
+                                    references += sharedIndex
+                                } else {
+                                    val overflowChars = previewOverflowTextCharsByRow[currentRowNumber] ?: 0L
+                                    if (cellValue.length.toLong() > MAX_PREVIEW_ROW_TEXT_CHARS - overflowChars) {
+                                        throw IOException("تجاوز إجمالي نص صف XLSX حد المعاينة بعد فك السلاسل المشتركة.")
+                                    }
+                                    previewOverflowTextCharsByRow[currentRowNumber] =
+                                        overflowChars + cellValue.length.toLong()
+                                }
                             }
                             insideCell = false
                         }
@@ -604,6 +645,7 @@ internal class SmsXlsxStreamingReader(
         private const val MAX_PREVIEW_DATA_SAMPLE_ROWS = 5
         private const val MAX_PREVIEW_PHYSICAL_ROW = PREVIEW_HEADER_SCAN_ROWS + MAX_PREVIEW_DATA_SAMPLE_ROWS
         private const val MAX_PREVIEW_COLUMNS = 64
+        private const val MAX_PREVIEW_OVERFLOW_SHARED_STRING_REFERENCES = 448
         private const val SHARED_STRINGS_MEMORY_LIMIT_BYTES = 24L * 1024L * 1024L
         private const val PREVIEW_SHARED_STRING_PREFIX = "\\u0001SMS_SHARED:"
     }
