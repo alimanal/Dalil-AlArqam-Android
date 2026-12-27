@@ -2,6 +2,7 @@ package com.example.ui.viewmodel
 
 import androidx.core.content.edit
 import android.app.Application
+import android.util.Log
 import android.net.Uri
 import android.content.Intent
 import android.provider.DocumentsContract
@@ -1741,6 +1742,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             // Resolve only document metadata first. Excluded names never reach content
             // prechecks, openInputStream, staging, hashing, or the skipped-file counters.
+            val discoveryStartedNanos = System.nanoTime()
             val indexedUris = SmsArchivePrecheck.mapOrderedWithLimit(
                 items = uris.distinct().mapIndexed { index, uri -> IndexedValue(index, uri) },
                 maxParallelism = 4,
@@ -1757,6 +1759,12 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     IndexedValue(item.index, item.value to displayName)
                 }
             }.filterNotNull()
+            val discoveryElapsedMs = (System.nanoTime() - discoveryStartedNanos) / 1_000_000L
+            Log.i(
+                "SmsArchiveImportMetrics",
+                "phase=discovery inputFiles=${uris.size} eligibleFiles=${indexedUris.size} " +
+                    "excludedByName=${(uris.distinct().size - indexedUris.size).coerceAtLeast(0)} elapsedMs=$discoveryElapsedMs"
+            )
 
             cleanupPendingPreviews(_state.value)
             val stagedPreviews = ArrayList<SmsArchiveImportPreview>(minOf(indexedUris.size, MAX_SMS_IMPORT_ACCEPTED_FILES))
@@ -1961,6 +1969,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         stagingByteBudget: SmsArchiveStagingByteBudget? = null
     ): SmsArchiveImportPreview? {
         val name = displayNameOverride ?: queryDisplayName(uri) ?: "sms-export"
+        val fileStartedNanos = System.nanoTime()
         if (SmsImportFilter.isExcludedFileName(name) ||
             SmsArchiveFilenameParser.isExcludedNonSmsFileName(name) ||
             !SmsStreamingReaderFactory.isSupportedExtension(name)
@@ -1977,9 +1986,14 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         var acceptedSlotReserved = false
         var peekDescriptor: android.os.ParcelFileDescriptor? = null
         var peekInspection: SmsTemplatePeekInspection? = null
+        var precheckElapsedMs = 0L
+        var stagingCopyElapsedMs = 0L
+        var previewElapsedMs = 0L
         return try {
             SmsArchivePrecheck.stageIfAccepted(
                 peek = {
+                    val precheckStartedNanos = System.nanoTime()
+                    try {
                     // Hold a seekable descriptor through staging so the precheck and copy
                     // read the same opened source. Non-seekable providers retain the safe
                     // indeterminate -> stream-to-stage path.
@@ -2010,9 +2024,12 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         throw cancelled
                     } catch (_: Exception) {
                         com.example.domain.sms.SmsTemplatePeekResult.INDETERMINATE
+                    } finally {
+                        precheckElapsedMs = (System.nanoTime() - precheckStartedNanos) / 1_000_000L
                     }
                 },
                 stage = {
+                    val stagingCopyStartedNanos = System.nanoTime()
                     if (acceptedPreviewSlots != null) {
                         if (!acceptedPreviewSlots.tryReserve()) {
                             throw SmsArchiveAcceptedFileLimitException()
@@ -2067,6 +2084,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             }
                         }
                     }
+                    stagingCopyElapsedMs = (System.nanoTime() - stagingCopyStartedNanos) / 1_000_000L
                     stagedHash = digest.digest().joinToString("") { byte ->
                         (byte.toInt() and 0xff).toString(16).padStart(2, '0')
                     }
@@ -2081,6 +2099,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         )
                     }
                     val archive = archiveId?.let { repository.getArchive(it) }
+                    val previewStartedNanos = System.nanoTime()
                     val sampleData = peekInspection
                         ?.takeIf {
                             it.result == com.example.domain.sms.SmsTemplatePeekResult.MATCH &&
@@ -2128,6 +2147,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             )
                         )
                     } ?: emptyList()
+                    previewElapsedMs = (System.nanoTime() - previewStartedNanos) / 1_000_000L
                     if (drafts.isEmpty()) {
                         null
                     } else {
@@ -2168,6 +2188,12 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             )
         } finally {
             runCatching { peekDescriptor?.close() }
+            Log.i(
+                "SmsArchiveImportMetrics",
+                "phase=file_inspection format=${name.substringAfterLast('.', "").lowercase()} " +
+                    "precheckMs=$precheckElapsedMs stagingCopyAndHashMs=$stagingCopyElapsedMs " +
+                    "previewMs=$previewElapsedMs wallMs=${(System.nanoTime() - fileStartedNanos) / 1_000_000L}"
+            )
             if (!retainedForWorker) {
                 val deleted = stagedFile?.delete() ?: true
                 if (deleted) stagingByteBudget?.release(reservedStagingBytes)
