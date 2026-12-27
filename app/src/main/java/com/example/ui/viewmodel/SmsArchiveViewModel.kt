@@ -2108,7 +2108,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         var stagingCopyElapsedMs = 0L
         var previewElapsedMs = 0L
         var previewStartedNanos = 0L
-        try {
+        return try {
             val inspectedPreview = SmsArchivePrecheck.stageIfAccepted(
                 peek = {
                     val precheckStartedNanos = System.nanoTime()
