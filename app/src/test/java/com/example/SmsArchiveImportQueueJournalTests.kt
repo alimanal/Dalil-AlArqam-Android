@@ -471,4 +471,49 @@ class SmsArchiveImportQueueJournalTests {
         }
     }
 
+
+    @Test
+    fun durableRowCheckpointAndCommittedCountersSurviveJournalReopen() {
+        val context = RuntimeEnvironment.getApplication()
+        val batchId = "durable-row-checkpoint-${System.nanoTime()}"
+        val taskId = "durable-row-task-${System.nanoTime()}"
+        val task = SmsArchiveImportTask(
+            taskId = taskId,
+            archiveId = 778L,
+            fileName = "durable-row-checkpoint.xlsx",
+            stagedFilePath = context.cacheDir.resolve("durable-row-checkpoint.xlsx").absolutePath,
+            contentHash = "durable-row-checkpoint-hash",
+            mappingsJson = "[]",
+            batchId = batchId,
+            sourceFileId = 779L
+        )
+        val journal = SmsArchiveImportTaskJournal(context)
+        try {
+            journal.saveBatch(listOf(task))
+            journal.save(
+                task.copy(
+                    lastCommittedRowNumber = 2_000L,
+                    committedTotalRows = 2_000L,
+                    committedExcludedRows = 40L,
+                    committedInvalidRows = 8L,
+                    committedReviewRows = 12L,
+                    committedInsertedRows = 1_700L,
+                    committedDuplicateRows = 240L
+                )
+            )
+
+            val recovered = SmsArchiveImportTaskJournal(context).get(taskId)!!
+            assertEquals(2_000L, recovered.lastCommittedRowNumber)
+            assertEquals(2_000L, recovered.committedTotalRows)
+            assertEquals(40L, recovered.committedExcludedRows)
+            assertEquals(8L, recovered.committedInvalidRows)
+            assertEquals(12L, recovered.committedReviewRows)
+            assertEquals(1_700L, recovered.committedInsertedRows)
+            assertEquals(240L, recovered.committedDuplicateRows)
+        } finally {
+            journal.delete(taskId)
+            journal.deleteBatch(batchId)
+        }
+    }
+
 }
