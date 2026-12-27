@@ -44,6 +44,7 @@ import com.example.domain.sms.SmsSheetImportMapping
 import com.example.domain.sms.SmsStreamingReaderFactory
 import com.example.domain.sms.SmsArchivePrecheck
 import com.example.domain.sms.SmsTemplatePeek
+import com.example.domain.sms.SmsTemplatePeekInspection
 import com.example.security.OwnerPermission
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -56,11 +57,16 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.ArrayDeque
 import java.io.FileOutputStream
+import java.io.FileInputStream
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.Calendar
@@ -1945,22 +1951,42 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         var retainedForWorker = false
         var reservedStagingBytes = 0L
         var acceptedSlotReserved = false
+        var peekDescriptor: android.os.ParcelFileDescriptor? = null
+        var peekInspection: SmsTemplatePeekInspection? = null
         return try {
             SmsArchivePrecheck.stageIfAccepted(
                 peek = {
-                    // Inspect seekable SAF files in place: rejected workbooks avoid a full
-                    // staging copy and SHA-256 pass. Pipes/non-seekable providers fall back
-                    // to staging so a provider limitation cannot reject a valid workbook.
-                    runCatching {
-                        app.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
+                    // Hold a seekable descriptor through staging so the precheck and copy
+                    // read the same opened source. Non-seekable providers retain the safe
+                    // indeterminate -> stream-to-stage path.
+                    try {
+                        val descriptor = withTimeout(5L * 60L * 1_000L) {
+                            runInterruptible(Dispatchers.IO) {
+                                app.contentResolver.openFileDescriptor(uri, "r")
+                            }
+                        }
+                        if (descriptor == null) {
+                            com.example.domain.sms.SmsTemplatePeekResult.INDETERMINATE
+                        } else {
                             val descriptorFile = File("/proc/self/fd/${descriptor.fd}")
                             if (!descriptorFile.isFile || descriptorFile.length() <= 0L) {
+                                descriptor.close()
                                 com.example.domain.sms.SmsTemplatePeekResult.INDETERMINATE
                             } else {
-                                SmsTemplatePeek.inspect(name, descriptorFile)
+                                peekDescriptor = descriptor
+                                peekInspection = withTimeout(5L * 60L * 1_000L) {
+                                    runInterruptible(Dispatchers.IO) {
+                                        SmsTemplatePeek.inspectWithSnapshot(name, descriptorFile)
+                                    }
+                                }
+                                requireNotNull(peekInspection).result
                             }
-                        } ?: com.example.domain.sms.SmsTemplatePeekResult.INDETERMINATE
-                    }.getOrDefault(com.example.domain.sms.SmsTemplatePeekResult.INDETERMINATE)
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        com.example.domain.sms.SmsTemplatePeekResult.INDETERMINATE
+                    }
                 },
                 stage = {
                     if (acceptedPreviewSlots != null) {
@@ -1973,20 +1999,30 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     val staged = File(stagingDirectory, UUID.randomUUID().toString() + "-" + safeFileName(name))
                     stagedFile = staged
                     val digest = MessageDigest.getInstance("SHA-256")
-                    val input = app.contentResolver.openInputStream(uri)
+                    val descriptorInput = peekDescriptor?.let { descriptor ->
+                        runCatching { FileInputStream(File("/proc/self/fd/${descriptor.fd}")) }.getOrNull()
+                    }
+                    val input = descriptorInput
+                        ?: withTimeout(5L * 60L * 1_000L) {
+                            runInterruptible(Dispatchers.IO) {
+                                app.contentResolver.openInputStream(uri)
+                            }
+                        }
                         ?: throw IllegalArgumentException("تعذر فتح ملف Excel المحدد: " + name)
-                    input.use { source ->
-                        FileOutputStream(staged).use { output ->
-                            val buffer = ByteArray(64 * 1024)
-                            var totalBytes = 0L
-                            val maxBytes = if (name.endsWith(".xls", ignoreCase = true)) {
-                                15L * 1024L * 1024L
-                            } else MAX_SMS_STAGED_FILE_BYTES
-                            while (true) {
-                                val count = source.read(buffer)
-                                if (count < 0) break
-                                if (count == 0) continue
-                                totalBytes += count
+                    withTimeout(5L * 60L * 1_000L) {
+                        input.use { source ->
+                            FileOutputStream(staged).use { output ->
+                                val buffer = ByteArray(64 * 1024)
+                                var totalBytes = 0L
+                                val maxBytes = if (name.endsWith(".xls", ignoreCase = true)) {
+                                    15L * 1024L * 1024L
+                                } else MAX_SMS_STAGED_FILE_BYTES
+                                while (true) {
+                                    currentCoroutineContext().ensureActive()
+                                    val count = runInterruptible(Dispatchers.IO) { source.read(buffer) }
+                                    if (count < 0) break
+                                    if (count == 0) continue
+                                    totalBytes += count
                                 if (totalBytes > maxBytes) {
                                     if (name.endsWith(".xls", ignoreCase = true)) {
                                         throw IllegalArgumentException("ملف XLS يتجاوز حد المعاينة الآمن البالغ 15 MiB.")
@@ -2000,7 +2036,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                                 }
                                 reservedStagingBytes += count
                                 digest.update(buffer, 0, count)
-                                output.write(buffer, 0, count)
+                                    output.write(buffer, 0, count)
+                                }
                             }
                         }
                     }
@@ -2018,23 +2055,29 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         )
                     }
                     val archive = archiveId?.let { repository.getArchive(it) }
-                    val drafts = SmsStreamingReaderFactory.open(staged, app.cacheDir, previewMode = true).use { reader ->
-                        // The supported SMS export contract is one workbook sheet and one
-                        // detected mapping. Reject multi-sheet workbooks before presenting a
-                        // preview that the background worker would later reject.
-                        val sheet = reader.sheets().singleOrNull() ?: return@use emptyList()
-                        val sample = reader.readSampleRows(sheet, 5)
+                    val sampleData = peekInspection
+                        ?.takeIf {
+                            it.result == com.example.domain.sms.SmsTemplatePeekResult.MATCH &&
+                                !it.sheetName.isNullOrBlank() && it.sampleRows.isNotEmpty()
+                        }
+                        ?.let { it.sheetName!! to it.sampleRows }
+                        ?: SmsStreamingReaderFactory.open(staged, app.cacheDir, previewMode = true).use { reader ->
+                            // INDETERMINATE fallbacks still validate exactly one staged sheet.
+                            val sheet = reader.sheets().singleOrNull() ?: return@use null
+                            sheet.name to reader.readSampleRows(sheet, 5)
+                        }
+                    val drafts = sampleData?.let { (sheetName, sample) ->
                         val classification = SheetContentClassifier.classifySmsSheet(
                             sample.map { it.cells },
                             fileName = name,
-                            sheetName = sheet.name
+                            sheetName = sheetName
                         )
-                        if (classification.type != SheetContentType.SMS) return@use emptyList()
+                        if (classification.type != SheetContentType.SMS) return@let emptyList()
                         val detected = SmsColumnDetector.detect(sample)
-                        val auto = detected.mapping ?: return@use emptyList()
+                        val auto = detected.mapping ?: return@let emptyList()
                         listOf(
                             SmsSheetMappingDraft(
-                                sheetName = sheet.name,
+                                sheetName = sheetName,
                                 headers = detected.headers,
                                 include = true,
                                 hasHeaderRow = detected.hasHeaderRow,
@@ -2058,7 +2101,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                                 requiresOwnerPhoneForTimestampSelection = detected.requiresOwnerPhoneForTimestampSelection
                             )
                         )
-                    }
+                    } ?: emptyList()
                     if (drafts.isEmpty()) {
                         null
                     } else {
@@ -2098,6 +2141,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 }
             )
         } finally {
+            runCatching { peekDescriptor?.close() }
             if (!retainedForWorker) {
                 val deleted = stagedFile?.delete() ?: true
                 if (deleted) stagingByteBudget?.release(reservedStagingBytes)
