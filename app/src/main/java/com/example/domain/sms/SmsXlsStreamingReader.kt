@@ -7,6 +7,7 @@ import org.apache.poi.hssf.eventusermodel.HSSFRequest
 import org.apache.poi.hssf.record.BOFRecord
 import org.apache.poi.hssf.record.BoolErrRecord
 import org.apache.poi.hssf.record.BoundSheetRecord
+import org.apache.poi.hssf.record.CellValueRecordInterface
 import org.apache.poi.hssf.record.EOFRecord
 import org.apache.poi.hssf.record.FormulaRecord
 import org.apache.poi.hssf.record.LabelRecord
