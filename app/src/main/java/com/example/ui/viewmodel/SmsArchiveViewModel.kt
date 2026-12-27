@@ -2249,7 +2249,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     // the staged seekable XLS/XLSX snapshot once before using the general row reader.
                     val stagedPeekInspection = if (
                         reusablePeekSample == null &&
-                        name.substringAfterLast('.', "").lowercase() in setOf("xlsx", "xlsm")
+                        name.substringAfterLast('.', "").lowercase() in setOf("xlsx", "xlsm", "xls")
                     ) {
                         SmsTemplatePeek.inspectWithSnapshot(name, staged)
                     } else {
