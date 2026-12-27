@@ -52,6 +52,46 @@ class SmsArchiveScreenUiTests {
     )
 
     @Test
+    fun ownerCanExplicitlyRetryAPausedSmsImportBatch() {
+        var retryCalls = 0
+        composeRule.setContent {
+            DaleelTheme {
+                SmsArchiveScreen(
+                    state = SmsArchiveUiState(
+                        pausedImportBatchId = "paused-batch",
+                        errorMessage = "توقفت الدفعة بعد تعذر الوصول إلى ملف مؤقت."
+                    ),
+                    isOwner = true,
+                    onPickArchiveFolder = {},
+                    onDeleteArchive = {},
+                    onRenameArchive = { _, _ -> },
+                    onSelectArchive = {},
+                    onPickExcel = {},
+                    onPickExcelFolder = {},
+                    onStartImport = {},
+                    onUpdateColumn = { _, _, _ -> },
+                    onOwnerIdentityChange = { _, _ -> },
+                    onIncludeSheet = { _, _ -> },
+                    onExcludeCarriersChange = {},
+                    onExcludeAdvertisementsChange = {},
+                    onExcludeMissedCallNotificationsChange = {},
+                    onAllowedSendersChange = {},
+                    onAllowedPhrasesChange = {},
+                    onSearchPhone = {},
+                    onOpenConversation = {},
+                    onLoadMoreMessages = {},
+                    onCloseConversation = {},
+                    onBackToArchives = {},
+                    onRetryPausedImport = { retryCalls++ }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("sms_archive_retry_paused_import").assertIsDisplayed().performClick()
+        assertEquals(1, retryCalls)
+    }
+
+    @Test
     fun skippedFileDetailsAreHiddenWhileBackgroundImportIsRunning() {
         composeRule.setContent {
             DaleelTheme {
