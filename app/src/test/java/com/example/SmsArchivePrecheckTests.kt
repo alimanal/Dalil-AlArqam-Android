@@ -13,6 +13,7 @@ import com.example.domain.sms.SmsArchiveProgressSnapshot
 import com.example.domain.sms.SmsTemplatePeek
 import com.example.domain.sms.SmsTemplatePeekResult
 import com.example.domain.sms.SmsStreamingReaderFactory
+import com.example.domain.sms.SmsRawSpreadsheetRow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -243,6 +244,14 @@ class SmsArchivePrecheckTests {
         assertEquals(
             SmsTemplatePeekResult.NO_MATCH,
             SmsTemplatePeek.inspect("generic.csv", ByteArrayInputStream(csv.toByteArray(Charsets.UTF_8)))
+        )
+        val stagedRows = listOf(
+            SmsRawSpreadsheetRow("Messages", 1L, listOf("من", "إلى", "المضمون", "التاريخ")),
+            SmsRawSpreadsheetRow("Messages", 2L, listOf("712345678", "771234567", "رسالة", "2026-12-01"))
+        )
+        assertFalse(
+            "An indeterminate source must not become an accepted generic SMS workbook after staging.",
+            SmsTemplatePeek.matchesStrictSmsTemplate("generic.xlsx", stagedRows)
         )
     }
 
