@@ -27,7 +27,6 @@ import org.apache.poi.hssf.record.StringRecord
 import org.apache.poi.poifs.filesystem.POIFSFileSystem
 import org.apache.poi.ss.usermodel.DataFormatter
 import java.io.File
-import java.io.FileInputStream
 import java.io.IOException
 import java.math.BigDecimal
 import java.util.Locale
@@ -42,11 +41,24 @@ internal class SmsXlsFullStreamingReader(
 ) : SmsStreamingSpreadsheetReader {
     private val sheetNames = ArrayList<String>(1)
     private val formatter = DataFormatter(Locale.US)
+    private val fileSystem: POIFSFileSystem
+    private val workbookStreamName: String
     private var worksheetStarted = false
 
     init {
         require(file.isFile && file.length() > 0L) { "ملف XLS غير موجود أو فارغ." }
-        readSheetMetadata()
+        fileSystem = POIFSFileSystem(file, true)
+        try {
+            workbookStreamName = when {
+                fileSystem.root.hasEntry("Workbook") -> "Workbook"
+                fileSystem.root.hasEntry("Book") -> "Book"
+                else -> throw IOException("لا يحتوي ملف XLS على تدفق Workbook صالح.")
+            }
+            readSheetMetadata()
+        } catch (error: Exception) {
+            fileSystem.close()
+            throw error
+        }
     }
 
     override fun sheets(): List<SmsWorkbookSheet> =
@@ -85,17 +97,8 @@ internal class SmsXlsFullStreamingReader(
             }
         }
         val request = HSSFRequest().apply { addListenerForAllRecords(listener) }
-        FileInputStream(file).use { source ->
-            POIFSFileSystem(source).use { fileSystem ->
-                val workbookStreamName = when {
-                    fileSystem.root.hasEntry("Workbook") -> "Workbook"
-                    fileSystem.root.hasEntry("Book") -> "Book"
-                    else -> throw IOException("لا يحتوي ملف XLS على تدفق Workbook صالح.")
-                }
-                fileSystem.createDocumentInputStream(workbookStreamName).use { workbookStream ->
-                    HSSFEventFactory().abortableProcessEvents(request, workbookStream)
-                }
-            }
+        fileSystem.createDocumentInputStream(workbookStreamName).use { workbookStream ->
+            HSSFEventFactory().abortableProcessEvents(request, workbookStream)
         }
     }
 
@@ -251,17 +254,8 @@ internal class SmsXlsFullStreamingReader(
 
         val request = HSSFRequest().apply { addListenerForAllRecords(listener) }
         try {
-            FileInputStream(file).use { source ->
-                POIFSFileSystem(source).use { fileSystem ->
-                    val workbookStreamName = when {
-                        fileSystem.root.hasEntry("Workbook") -> "Workbook"
-                        fileSystem.root.hasEntry("Book") -> "Book"
-                        else -> throw IOException("لا يحتوي ملف XLS على تدفق Workbook صالح.")
-                    }
-                    fileSystem.createDocumentInputStream(workbookStreamName).use { workbookStream ->
-                        HSSFEventFactory().abortableProcessEvents(request, workbookStream)
-                    }
-                }
+            fileSystem.createDocumentInputStream(workbookStreamName).use { workbookStream ->
+                HSSFEventFactory().abortableProcessEvents(request, workbookStream)
             }
             if (currentRowKeepGoing) flushCurrentRow()
             callerContext.ensureActive()
@@ -273,7 +267,7 @@ internal class SmsXlsFullStreamingReader(
         }
     }
 
-    override fun close() = Unit
+    override fun close() = fileSystem.close()
 
     private fun formatNumber(
         cell: CellValueRecordInterface,
