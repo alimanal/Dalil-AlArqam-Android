@@ -4,9 +4,17 @@ import com.example.domain.sms.SmsStreamingReaderFactory
 import com.example.domain.sms.SmsTemplatePeek
 import com.example.domain.sms.SmsTemplatePeekResult
 import com.example.domain.sms.SmsXlsStreamingReader
+import com.example.domain.sms.SmsXlsDeadlineInputStream
+import com.example.domain.sms.SmsXlsPreviewDeadlineExceededException
 import jxl.Workbook
 import jxl.write.Label
 import kotlinx.coroutines.runBlocking
+import org.apache.poi.hssf.usermodel.HSSFWorkbook
+import org.apache.poi.poifs.filesystem.POIFSFileSystem
+import android.os.SystemClock
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.FileOutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -64,6 +72,115 @@ class SmsXlsStreamingReaderTests {
             }
         } finally {
             directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun fullXlsImportStreamsThirtyMessagesAndSkipsSixtyFiveThousandStyledBlankRowsUnderThreeHundredMs() = runBlocking {
+        val directory = java.nio.file.Files.createTempDirectory("sms-xls-full-event").toFile()
+        val warmup = File(directory, "warmup-full.xls")
+        val file = File(directory, "full-65000-blank.xls")
+        try {
+            writeFullHssfWorkbook(warmup, messageRows = 3, styledBlankRows = 50)
+            SmsStreamingReaderFactory.open(warmup, directory, previewMode = false).use { reader ->
+                val sheet = reader.sheets().single()
+                reader.forEachRow(sheet) { true }
+            }
+
+            writeFullHssfWorkbook(file, messageRows = 30, styledBlankRows = 65_000)
+            val startedNanos = System.nanoTime()
+            var messageRows = 0
+            val reader = SmsStreamingReaderFactory.open(file, directory, previewMode = false)
+            val deliveredRows = reader.use { opened ->
+                val sheet = opened.sheets().single()
+                opened.forEachRow(sheet) { row ->
+                    if (row.rowNumber > 1L && row.cells.getOrNull(4).orEmpty().startsWith("رسالة اختبار")) {
+                        messageRows++
+                    }
+                    true
+                }
+            }
+            val elapsedMs = (System.nanoTime() - startedNanos) / 1_000_000L
+
+            assertEquals(31L, deliveredRows)
+            assertEquals(30, messageRows)
+            assertTrue(
+                "Full HSSF import of 30 messages and 65,000 styled blank rows must finish below 300 ms; actual ${elapsedMs}ms.",
+                elapsedMs < 300L
+            )
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun deadlineInputStreamAbortsSlowPoifsConstructionBeforeFifteenSeconds() {
+        val output = ByteArrayOutputStream()
+        HSSFWorkbook().use { workbook ->
+            val sheet = workbook.createSheet("Messages")
+            val headers = listOf("Sends", "Receives", "DateSend", "DateReceive", "Messages")
+            headers.forEachIndexed { column, value ->
+                sheet.createRow(0).createCell(column).setCellValue(value)
+            }
+            for (rowIndex in 1..2_000) {
+                val row = sheet.createRow(rowIndex)
+                row.createCell(0).setCellValue("712345678")
+                row.createCell(1).setCellValue("771234567")
+                row.createCell(2).setCellValue("2024-02-01 07:51:00")
+                row.createCell(3).setCellValue("2024-02-01 07:52:00")
+                row.createCell(4).setCellValue("رسالة بطيئة ".repeat(20))
+            }
+            workbook.write(output)
+        }
+        val sourceBytes = output.toByteArray()
+        val slowSource = object : ByteArrayInputStream(sourceBytes) {
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                Thread.sleep(25L)
+                return super.read(buffer, offset, minOf(length, 4 * 1024))
+            }
+
+            override fun read(): Int {
+                Thread.sleep(25L)
+                return super.read()
+            }
+        }
+        val deadlineMs = SystemClock.elapsedRealtime() + 150L
+        val startedAtMs = SystemClock.elapsedRealtime()
+        var deadlineError: SmsXlsPreviewDeadlineExceededException? = null
+        try {
+            SmsXlsDeadlineInputStream(slowSource, deadlineMs).use { guarded ->
+                POIFSFileSystem(guarded).use { }
+            }
+        } catch (error: SmsXlsPreviewDeadlineExceededException) {
+            deadlineError = error
+        }
+        val elapsedMs = SystemClock.elapsedRealtime() - startedAtMs
+
+        assertTrue("The artificial slow stream must exceed its deadline.", deadlineError != null)
+        assertTrue("POIFS opening must be interrupted within 15 seconds; actual ${elapsedMs}ms.", elapsedMs < 15_000L)
+    }
+
+    private fun writeFullHssfWorkbook(file: File, messageRows: Int, styledBlankRows: Int) {
+        HSSFWorkbook().use { workbook ->
+            val sheet = workbook.createSheet("Messages")
+            val headers = listOf("Sends", "Receives", "DateSend", "DateReceive", "Messages")
+            val header = sheet.createRow(0)
+            headers.forEachIndexed { column, value -> header.createCell(column).setCellValue(value) }
+            for (rowIndex in 1..messageRows) {
+                val row = sheet.createRow(rowIndex)
+                row.createCell(0).setCellValue("712345678")
+                row.createCell(1).setCellValue("771234567")
+                row.createCell(2).setCellValue("2024-02-01 07:51:00")
+                row.createCell(3).setCellValue("2024-02-01 07:52:00")
+                row.createCell(4).setCellValue("رسالة اختبار $rowIndex")
+            }
+            val styledBlank = workbook.createCellStyle()
+            styledBlank.dataFormat = workbook.createDataFormat().getFormat("0.00")
+            val firstBlankRow = messageRows + 1
+            repeat(styledBlankRows) { offset ->
+                sheet.createRow(firstBlankRow + offset).createCell(0).cellStyle = styledBlank
+            }
+            FileOutputStream(file).use(workbook::write)
         }
     }
 
