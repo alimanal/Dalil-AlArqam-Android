@@ -52,13 +52,13 @@ private data class SmsArchiveBatchChunk(
     val enqueuedAtNanos: Long = 0L
 )
 
-private class BatchTaskCounters {
-    var totalRows: Long = 0L
-    var excludedRows: Long = 0L
-    var invalidRows: Long = 0L
-    var reviewRows: Long = 0L
-    var insertedRows: Long = 0L
-    var duplicateRows: Long = 0L
+private class BatchTaskCounters(task: SmsArchiveImportTask) {
+    var totalRows: Long = task.committedTotalRows
+    var excludedRows: Long = task.committedExcludedRows
+    var invalidRows: Long = task.committedInvalidRows
+    var reviewRows: Long = task.committedReviewRows
+    var insertedRows: Long = task.committedInsertedRows
+    var duplicateRows: Long = task.committedDuplicateRows
 }
 
 /**
@@ -263,11 +263,11 @@ class SmsArchiveImportWorker(
                     } else {
                         dao.updateFileStats(
                             fileId = sourceFileId,
-                            totalRows = 0,
+                            totalRows = task.committedTotalRows,
                             importedRows = dao.countMessagesForSourceFile(sourceFileId),
-                            excludedRows = 0,
-                            invalidRows = 0,
-                            reviewRows = 0,
+                            excludedRows = task.committedExcludedRows,
+                            invalidRows = task.committedInvalidRows,
+                            reviewRows = task.committedReviewRows,
                             status = "IMPORTING"
                         )
                     }
@@ -279,16 +279,17 @@ class SmsArchiveImportWorker(
                         ownerPhone = ownerPhone,
                         checkSourceRowReplay = task.sourceFileId != null
                     )
-                    taskCounters[task.taskId] = BatchTaskCounters()
+                    taskCounters[task.taskId] = BatchTaskCounters(task.copy(sourceFileId = sourceFileId))
                 }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (error: Exception) {
             // Any partially prepared task remains in the journal and staged files remain intact.
-            return if (runAttemptCount < MAX_BATCH_RETRIES) {
+            if (runAttemptCount < MAX_BATCH_RETRIES) {
                 Result.retry()
             } else {
+                runCatching { journal.pauseBatch(batchId, error.message ?: "تعذر تجهيز دفعة SMS.") }
                 Result.failure(workDataOf(
                     KEY_ERROR to "تعذر تجهيز دفعة SMS بعد $MAX_BATCH_RETRIES محاولات. بقيت ملفات الاستعادة محفوظة."
                 ))
@@ -326,6 +327,7 @@ class SmsArchiveImportWorker(
             )
         )
         val preparedById = preparedTasks.associateBy { it.task.taskId }
+        val durableTasksById = preparedTasks.associate { it.task.taskId to it.task }.toMutableMap()
         // Increment only when a bounded producer actually starts this source file.
         // Files still waiting in the producer queue must not burn retry attempts.
         val startedAttemptCounts = ConcurrentHashMap<String, Int>()
@@ -373,9 +375,7 @@ class SmsArchiveImportWorker(
                         metricQueueWaitNanos.addAndGet((System.nanoTime() - chunk.enqueuedAtNanos).coerceAtLeast(0L))
                     }
                     val counters = taskCounters.getValue(chunk.taskId)
-                    if (chunk.lastRowNumber > preparedTask.task.lastCommittedRowNumber) {
-                        journal.save(preparedTask.task.copy(lastCommittedRowNumber = chunk.lastRowNumber))
-                    }
+                    val durableTask = durableTasksById.getValue(chunk.taskId)
                     val runtime = Runtime.getRuntime()
                     val usedHeapBytes = runtime.totalMemory() - runtime.freeMemory()
                     metricPeakHeapBytes.updateAndGet { old -> maxOf(old, usedHeapBytes) }
@@ -406,6 +406,23 @@ class SmsArchiveImportWorker(
                         counters.duplicateRows += insertResult.duplicateInBatch +
                             insertResult.duplicateInArchive +
                             insertResult.ignoredSourceRowConflicts
+                    }
+
+                    // Progress-only chunks may contain counts beyond the last committed row,
+                    // but never advance the durable cursor. Commit SQL first, then atomically
+                    // persist the new row cursor and all cumulative counters together.
+                    if (chunk.lastRowNumber > durableTask.lastCommittedRowNumber) {
+                        val checkpointedTask = durableTask.copy(
+                            lastCommittedRowNumber = chunk.lastRowNumber,
+                            committedTotalRows = counters.totalRows,
+                            committedExcludedRows = counters.excludedRows,
+                            committedInvalidRows = counters.invalidRows,
+                            committedReviewRows = counters.reviewRows,
+                            committedInsertedRows = counters.insertedRows,
+                            committedDuplicateRows = counters.duplicateRows
+                        )
+                        journal.save(checkpointedTask)
+                        durableTasksById[chunk.taskId] = checkpointedTask
                     }
 
                     var terminalCheckpointed = false
@@ -450,11 +467,11 @@ class SmsArchiveImportWorker(
                                 // chunks remain durable and are recognized by indexed SQL lookups.
                                 dao.updateFileStats(
                                     fileId = preparedTask.sourceFileId,
-                                    totalRows = 0,
+                                    totalRows = counters.totalRows,
                                     importedRows = dao.countMessagesForSourceFile(preparedTask.sourceFileId),
-                                    excludedRows = 0,
-                                    invalidRows = 0,
-                                    reviewRows = 0,
+                                    excludedRows = counters.excludedRows,
+                                    invalidRows = counters.invalidRows,
+                                    reviewRows = counters.reviewRows,
                                     status = "RETRYING"
                                 )
                                 retryRequired = true
@@ -540,12 +557,13 @@ class SmsArchiveImportWorker(
             )
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (error: Exception) {
             // A failed writer transaction rolls back. Earlier committed chunks remain safe:
             // the indexed duplicate lookup recognizes them on resume. Preserve journal/files.
-            return if (runAttemptCount < MAX_BATCH_RETRIES) {
+            if (runAttemptCount < MAX_BATCH_RETRIES) {
                 Result.retry()
             } else {
+                runCatching { journal.pauseBatch(batchId, error.message ?: "تعذر إكمال دفعة SMS.") }
                 Result.failure(workDataOf(
                     KEY_ERROR to "تعذر إكمال دفعة SMS بعد $MAX_BATCH_RETRIES محاولات. احتُفظ بنقاط الاستعادة والبيانات المحفوظة."
                 ))
