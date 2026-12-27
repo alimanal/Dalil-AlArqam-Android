@@ -40,13 +40,17 @@ internal object SmsTemplatePeek {
     private const val SHARED_PREFIX = "__SMS_SHARED_INDEX__:"
     private val worksheetPath = Regex("""xl/worksheets/[^/]+\.xml""")
 
-    fun inspect(fileName: String, file: File): SmsTemplatePeekResult {
-        if (!isExcelWorkbookName(fileName)) return SmsTemplatePeekResult.NO_MATCH
-        if (!file.isFile || file.length() <= 0L) return SmsTemplatePeekResult.NO_MATCH
+    fun inspect(fileName: String, file: File): SmsTemplatePeekResult =
+        inspectWithSnapshot(fileName, file).result
+
+    /** Returns the bounded, already-classified sample so the preview does not parse it again. */
+    fun inspectWithSnapshot(fileName: String, file: File): SmsTemplatePeekInspection {
+        if (!isExcelWorkbookName(fileName)) return SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
+        if (!file.isFile || file.length() <= 0L) return SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
         return when (fileName.substringAfterLast('.', "").lowercase()) {
             "xlsx", "xlsm" -> inspectXlsx(fileName, file)
             "xls" -> inspectXls(fileName, file)
-            else -> SmsTemplatePeekResult.NO_MATCH
+            else -> SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
         }
     }
 
@@ -200,45 +204,104 @@ internal object SmsTemplatePeek {
         }
     }
 
-    private fun inspectXlsx(fileName: String, file: File): SmsTemplatePeekResult {
+    private fun inspectXlsx(fileName: String, file: File): SmsTemplatePeekInspection {
         return try {
             ZipFile(file).use { zip ->
                 val workbookEntry = zip.getEntry("xl/workbook.xml")
-                    ?: return SmsTemplatePeekResult.NO_MATCH
-                val sheetCount = zip.getInputStream(workbookEntry).use(::readWorkbookSheetCount)
-                if (sheetCount != 1) return SmsTemplatePeekResult.NO_MATCH
+                    ?: return SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
+                val sheetReferences = zip.getInputStream(workbookEntry).use(::readWorkbookSheetReferences)
+                if (sheetReferences.size != 1) {
+                    return SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
+                }
+                val relationshipsEntry = zip.getEntry("xl/_rels/workbook.xml.rels")
+                    ?: return SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
+                val relationships = zip.getInputStream(relationshipsEntry).use(::readWorkbookRelationships)
+                val sheetReference = sheetReferences.single()
+                val sheetPath = relationships[sheetReference.relationshipId]
+                    ?.let(::normalizeWorksheetTarget)
+                    ?: return SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
+                val worksheetEntry = zip.getEntry(sheetPath)
+                    ?: return SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
                 val sharedStringsEntry = zip.getEntry("xl/sharedStrings.xml")
                 val sharedStrings = if (sharedStringsEntry == null) emptyMap() else {
                     readSharedStrings(zip.getInputStream(sharedStringsEntry))
                 }
-                var sawWorksheet = false
-                var unresolvedSharedStrings = false
-                val entries = zip.entries()
-                while (entries.hasMoreElements()) {
-                    val entry = entries.nextElement()
-                    if (entry.isDirectory || !worksheetPath.matches(entry.name)) continue
-                    sawWorksheet = true
-                    val sheetName = entry.name.substringAfterLast('/').substringBeforeLast('.')
-                    val sample = zip.getInputStream(entry).use { input ->
-                        readWorksheetPrefix(input, sheetName, sharedStrings)
-                    }
-                    val unresolved = sample.any { row ->
-                        row.cells.any { it.startsWith(SHARED_PREFIX) }
-                    }
-                    unresolvedSharedStrings = unresolvedSharedStrings || unresolved
-                    if (!unresolved && isStrictSmsTemplate(fileName, sample)) {
-                        return SmsTemplatePeekResult.MATCH
-                    }
+                val sheetName = sheetReference.name.ifBlank { "ورقة 1" }
+                val sample = zip.getInputStream(worksheetEntry).use { input ->
+                    readWorksheetPrefix(input, sheetName, sharedStrings)
                 }
-                when {
-                    !sawWorksheet -> SmsTemplatePeekResult.NO_MATCH
-                    unresolvedSharedStrings && sharedStringsEntry != null -> SmsTemplatePeekResult.INDETERMINATE
-                    else -> SmsTemplatePeekResult.NO_MATCH
+                val unresolved = sample.any { row ->
+                    row.cells.any { it.startsWith(SHARED_PREFIX) }
+                }
+                if (unresolved) return SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
+                if (isStrictSmsTemplate(fileName, sample)) {
+                    SmsTemplatePeekInspection(
+                        result = SmsTemplatePeekResult.MATCH,
+                        sheetName = sheetName,
+                        sampleRows = sample
+                    )
+                } else {
+                    SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
                 }
             }
         } catch (_: Exception) {
-            SmsTemplatePeekResult.INDETERMINATE
+            SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
         }
+    }
+
+    private data class WorkbookSheetReference(val name: String, val relationshipId: String)
+
+    private fun readWorkbookSheetReferences(input: InputStream): List<WorkbookSheetReference> {
+        val parser = Xml.newPullParser()
+        parser.configureSmsSpreadsheetParser()
+        parser.setInput(input, "UTF-8")
+        val references = ArrayList<WorkbookSheetReference>(1)
+        var event = parser.eventType
+        while (event != XmlPullParser.END_DOCUMENT) {
+            if (event == XmlPullParser.START_TAG && parser.name == "sheet") {
+                val name = parser.getAttributeValue(null, "name").orEmpty()
+                val relationshipId = parser.getAttributeValue(
+                    "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+                    "id"
+                ) ?: parser.getAttributeValue(null, "r:id").orEmpty()
+                if (relationshipId.isNotBlank()) {
+                    references += WorkbookSheetReference(name, relationshipId)
+                }
+            }
+            event = parser.next()
+        }
+        return references
+    }
+
+    private fun readWorkbookRelationships(input: InputStream): Map<String, String> {
+        val relationships = HashMap<String, String>()
+        val parser = Xml.newPullParser()
+        parser.configureSmsSpreadsheetParser()
+        parser.setInput(input, "UTF-8")
+        var event = parser.eventType
+        while (event != XmlPullParser.END_DOCUMENT) {
+            if (event == XmlPullParser.START_TAG && parser.name == "Relationship") {
+                val id = parser.getAttributeValue(null, "Id")
+                val target = parser.getAttributeValue(null, "Target")
+                if (!id.isNullOrBlank() && !target.isNullOrBlank()) relationships[id] = target
+            }
+            event = parser.next()
+        }
+        return relationships
+    }
+
+    private fun normalizeWorksheetTarget(target: String): String {
+        val normalized = target.replace('\\', '/').trimStart('/')
+        val path = if (normalized.startsWith("xl/")) normalized else "xl/$normalized"
+        val segments = ArrayList<String>()
+        for (segment in path.split('/')) {
+            when (segment) {
+                "", "." -> Unit
+                ".." -> if (segments.isNotEmpty()) segments.removeAt(segments.lastIndex)
+                else -> segments += segment
+            }
+        }
+        return segments.joinToString("/")
     }
 
     private fun readSharedStrings(input: InputStream): Map<Long, String> {
@@ -382,45 +445,53 @@ internal object SmsTemplatePeek {
         return rows
     }
 
-    private fun inspectXls(fileName: String, file: File): SmsTemplatePeekResult {
+    private fun inspectXls(fileName: String, file: File): SmsTemplatePeekInspection {
         return try {
             val workbook = Workbook.getWorkbook(file)
             try {
-                if (workbook.sheets.size != 1) return SmsTemplatePeekResult.NO_MATCH
-                workbook.sheets.forEachIndexed { sheetIndex, sheet ->
-                    val rows = ArrayList<SmsRawSpreadsheetRow>(HEADER_SCAN_ROWS + VALID_DATA_ROWS_AFTER_HEADER)
-                    val rowLimit = minOf(sheet.rows, HEADER_SCAN_ROWS + HEADER_DATA_LOOKAHEAD_ROWS)
-                    val columnLimit = minOf(sheet.columns, MAX_COLUMNS)
-                    var detectedHeaderRow: Long? = null
-                    var potentialHeaderSeen = false
-                    for (rowIndex in 0 until rowLimit) {
-                        val cells = (0 until columnLimit).map { column ->
-                            sheet.getCell(column, rowIndex).contents.orEmpty()
-                        }
-                        if (cells.any(String::isNotBlank)) {
-                            rows += SmsRawSpreadsheetRow(
-                                sheet.name.ifBlank { "Sheet" + (sheetIndex + 1) },
-                                rowIndex + 1L,
-                                cells
-                            )
-                            if (SmsColumnDetector.isSmsHeaderRow(cells)) potentialHeaderSeen = true
-                            if (detectedHeaderRow == null && potentialHeaderSeen) {
-                                detectedHeaderRow = SmsColumnDetector.detect(rows).headerRowNumber
-                            }
-                            val headerRow = detectedHeaderRow
-                            if (headerRow != null &&
-                                rows.count { it.rowNumber > headerRow } >= VALID_DATA_ROWS_AFTER_HEADER
-                            ) break
-                        }
-                    }
-                    if (isStrictSmsTemplate(fileName, rows)) return SmsTemplatePeekResult.MATCH
+                if (workbook.sheets.size != 1) {
+                    return SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
                 }
-                SmsTemplatePeekResult.NO_MATCH
+                val sheet = workbook.sheets.single()
+                val rows = ArrayList<SmsRawSpreadsheetRow>(HEADER_SCAN_ROWS + VALID_DATA_ROWS_AFTER_HEADER)
+                val rowLimit = minOf(sheet.rows, HEADER_SCAN_ROWS + HEADER_DATA_LOOKAHEAD_ROWS)
+                val columnLimit = minOf(sheet.columns, MAX_COLUMNS)
+                var detectedHeaderRow: Long? = null
+                var potentialHeaderSeen = false
+                for (rowIndex in 0 until rowLimit) {
+                    val cells = (0 until columnLimit).map { column ->
+                        sheet.getCell(column, rowIndex).contents.orEmpty()
+                    }
+                    if (cells.any(String::isNotBlank)) {
+                        rows += SmsRawSpreadsheetRow(
+                            sheet.name.ifBlank { "ورقة 1" },
+                            rowIndex + 1L,
+                            cells
+                        )
+                        if (SmsColumnDetector.isSmsHeaderRow(cells)) potentialHeaderSeen = true
+                        if (detectedHeaderRow == null && potentialHeaderSeen) {
+                            detectedHeaderRow = SmsColumnDetector.detect(rows).headerRowNumber
+                        }
+                        val headerRow = detectedHeaderRow
+                        if (headerRow != null &&
+                            rows.count { it.rowNumber > headerRow } >= VALID_DATA_ROWS_AFTER_HEADER
+                        ) break
+                    }
+                }
+                if (isStrictSmsTemplate(fileName, rows)) {
+                    SmsTemplatePeekInspection(
+                        result = SmsTemplatePeekResult.MATCH,
+                        sheetName = sheet.name.ifBlank { "ورقة 1" },
+                        sampleRows = rows
+                    )
+                } else {
+                    SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
+                }
             } finally {
                 workbook.close()
             }
         } catch (_: Exception) {
-            SmsTemplatePeekResult.INDETERMINATE
+            SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
         }
     }
 
@@ -529,6 +600,12 @@ internal enum class SmsTemplatePeekResult {
     NO_MATCH,
     INDETERMINATE
 }
+
+internal data class SmsTemplatePeekInspection(
+    val result: SmsTemplatePeekResult,
+    val sheetName: String? = null,
+    val sampleRows: List<SmsRawSpreadsheetRow> = emptyList()
+)
 
 
 private class NonClosingInputStream(input: InputStream) : FilterInputStream(input) {
