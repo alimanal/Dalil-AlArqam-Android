@@ -226,16 +226,28 @@ object SmsImportPipeline {
         val senderPhone = PhoneNormalizer.normalize(sender, "YE")
         val receiverPhone = PhoneNormalizer.normalize(receiver, "YE")
         val hasUnknownOwnerEndpoint = unknownOwnerIsSender || unknownOwnerIsReceiver
+        val senderTokenForFilter = SmsImportFilter.normalizedSenderToken(sender)
+        val normalizedBodyForFilter = SmsImportFilter.normalizedBodyForFiltering(body)
+        val filterMessage = SmsImportFilter.Message(sender, receiver, body)
         val decision = if (hasUnknownOwnerEndpoint && peerIsSenderForUnknownOwner != null) {
-            val peerRaw = if (peerIsSenderForUnknownOwner == true) sender else receiver
-            SmsImportFilter.classifyWithUnknownOwner(
-                peerPhone = peerRaw,
-                body = body,
+            val peerPhone = if (peerIsSenderForUnknownOwner == true) senderPhone else receiverPhone
+            val peerToken = if (peerIsSenderForUnknownOwner == true) senderTokenForFilter else ""
+            SmsImportFilter.classifyWithUnknownOwnerNormalized(
+                peer = peerPhone,
                 peerIsSender = peerIsSenderForUnknownOwner == true,
+                senderToken = peerToken,
+                normalizedBody = normalizedBodyForFilter,
                 settings = filterSettings
             )
         } else {
-            SmsImportFilter.classify(SmsImportFilter.Message(sender, receiver, body), filterSettings)
+            SmsImportFilter.classifyNormalized(
+                message = filterMessage,
+                senderPhone = senderPhone,
+                receiverPhone = receiverPhone,
+                senderToken = senderTokenForFilter,
+                normalizedBody = normalizedBodyForFilter,
+                settings = filterSettings
+            )
         }
         if (!decision.shouldImport) {
             return SmsRowImportResult(
@@ -270,9 +282,9 @@ object SmsImportPipeline {
         val receivedColumn = mapping.receivedTimestampColumn
         val sentColumn = mapping.sentTimestampColumn
         val selectedDateValue = if (receivedColumn != null && sentColumn != null) {
-            val owner = PhoneNormalizer.normalize(ownerRaw, "YE")
-            val senderNormalized = PhoneNormalizer.normalize(sender, "YE")
-            val receiverNormalized = PhoneNormalizer.normalize(receiver, "YE")
+            val owner = ownerPhone
+            val senderNormalized = senderPhone
+            val receiverNormalized = receiverPhone
             when {
                 owner.isValid && senderNormalized.isValid && senderNormalized.normalizedPhone == owner.normalizedPhone -> cell(sentColumn)
                 owner.isValid && receiverNormalized.isValid && receiverNormalized.normalizedPhone == owner.normalizedPhone -> cell(receivedColumn)
