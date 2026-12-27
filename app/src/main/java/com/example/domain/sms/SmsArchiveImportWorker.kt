@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.SystemClock
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.Data
@@ -23,6 +24,7 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /** Staged file metadata prepared before the bounded producer/consumer pipeline starts. */
 private data class PreparedBatchTask(
@@ -44,17 +46,19 @@ private data class SmsArchiveBatchChunk(
     val excludedRows: Long = 0L,
     val invalidRows: Long = 0L,
     val reviewRows: Long = 0L,
+    val lastRowNumber: Long = 0L,
     val isTerminal: Boolean = false,
-    val failure: Exception? = null
+    val failure: Exception? = null,
+    val enqueuedAtNanos: Long = 0L
 )
 
-private class BatchTaskCounters {
-    var totalRows: Long = 0L
-    var excludedRows: Long = 0L
-    var invalidRows: Long = 0L
-    var reviewRows: Long = 0L
-    var insertedRows: Long = 0L
-    var duplicateRows: Long = 0L
+private class BatchTaskCounters(task: SmsArchiveImportTask) {
+    var totalRows: Long = task.committedTotalRows
+    var excludedRows: Long = task.committedExcludedRows
+    var invalidRows: Long = task.committedInvalidRows
+    var reviewRows: Long = task.committedReviewRows
+    var insertedRows: Long = task.committedInsertedRows
+    var duplicateRows: Long = task.committedDuplicateRows
 }
 
 /**
@@ -259,11 +263,11 @@ class SmsArchiveImportWorker(
                     } else {
                         dao.updateFileStats(
                             fileId = sourceFileId,
-                            totalRows = 0,
+                            totalRows = task.committedTotalRows,
                             importedRows = dao.countMessagesForSourceFile(sourceFileId),
-                            excludedRows = 0,
-                            invalidRows = 0,
-                            reviewRows = 0,
+                            excludedRows = task.committedExcludedRows,
+                            invalidRows = task.committedInvalidRows,
+                            reviewRows = task.committedReviewRows,
                             status = "IMPORTING"
                         )
                     }
@@ -275,16 +279,21 @@ class SmsArchiveImportWorker(
                         ownerPhone = ownerPhone,
                         checkSourceRowReplay = task.sourceFileId != null
                     )
-                    taskCounters[task.taskId] = BatchTaskCounters()
+                    taskCounters[task.taskId] = BatchTaskCounters(task.copy(sourceFileId = sourceFileId))
                 }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (error: Exception) {
             // Any partially prepared task remains in the journal and staged files remain intact.
             return if (runAttemptCount < MAX_BATCH_RETRIES) {
                 Result.retry()
             } else {
+                try {
+                    journal.pauseBatch(batchId, error.message ?: "تعذر تجهيز دفعة SMS.")
+                } catch (pauseError: Exception) {
+                    error.addSuppressed(pauseError)
+                }
                 Result.failure(workDataOf(
                     KEY_ERROR to "تعذر تجهيز دفعة SMS بعد $MAX_BATCH_RETRIES محاولات. بقيت ملفات الاستعادة محفوظة."
                 ))
@@ -322,10 +331,29 @@ class SmsArchiveImportWorker(
             )
         )
         val preparedById = preparedTasks.associateBy { it.task.taskId }
+        // Producers increment attemptCount before sending a chunk; the consumer then
+        // advances row checkpoints. Use a concurrent map so both durable updates compose
+        // instead of the consumer persisting a stale pre-attempt task snapshot.
+        val durableTasksById = ConcurrentHashMap<String, SmsArchiveImportTask>().apply {
+            preparedTasks.forEach { put(it.task.taskId, it.task) }
+        }
         // Increment only when a bounded producer actually starts this source file.
         // Files still waiting in the producer queue must not burn retry attempts.
         val startedAttemptCounts = ConcurrentHashMap<String, Int>()
         var retryRequired = false
+        var terminalFailure: String? = null
+        val batchStartedNanos = System.nanoTime()
+        val metricRows = AtomicLong()
+        val metricCandidates = AtomicLong()
+        val metricInserted = AtomicLong()
+        val metricChunks = AtomicLong()
+        val metricSendWaitNanos = AtomicLong()
+        val metricQueueWaitNanos = AtomicLong()
+        val metricSqlNanos = AtomicLong()
+        val metricSqlTransactions = AtomicLong()
+        val metricSqlDurationsMs = ArrayList<Long>()
+        val metricPeakHeapBytes = AtomicLong()
+        val metricProducerElapsedNanos = AtomicLong()
         var lastForegroundAtMs = SystemClock.elapsedRealtime()
         var lastUiProgressAtMs = lastForegroundAtMs
 
@@ -337,13 +365,30 @@ class SmsArchiveImportWorker(
                         ?: throw IllegalStateException(
                             "تعذر تحديث سجل محاولة ملف SMS: ${preparedTask.task.fileName}"
                         )
+                    durableTasksById[preparedTask.task.taskId] = attemptedTask
                     startedAttemptCounts[preparedTask.task.taskId] = attemptedTask.attemptCount
-                    produceBatchTask(preparedTask.copy(task = attemptedTask), emit)
+                    val producerStartedNanos = System.nanoTime()
+                    produceBatchTask(preparedTask.copy(task = attemptedTask)) { chunk ->
+                        val sendStartedNanos = System.nanoTime()
+                        emit(chunk.copy(enqueuedAtNanos = System.nanoTime()))
+                        metricSendWaitNanos.addAndGet(System.nanoTime() - sendStartedNanos)
+                        metricChunks.incrementAndGet()
+                        metricRows.addAndGet(chunk.totalRows)
+                        metricCandidates.addAndGet(chunk.messages.size.toLong())
+                    }
+                    metricProducerElapsedNanos.addAndGet(System.nanoTime() - producerStartedNanos)
                 },
                 consume = { chunk ->
                     val preparedTask = preparedById[chunk.taskId]
                         ?: error("وصلت حزمة SMS لمهمة غير معروفة: ${chunk.taskId}")
+                    if (chunk.enqueuedAtNanos > 0L) {
+                        metricQueueWaitNanos.addAndGet((System.nanoTime() - chunk.enqueuedAtNanos).coerceAtLeast(0L))
+                    }
                     val counters = taskCounters.getValue(chunk.taskId)
+                    val durableTask = durableTasksById.getValue(chunk.taskId)
+                    val runtime = Runtime.getRuntime()
+                    val usedHeapBytes = runtime.totalMemory() - runtime.freeMemory()
+                    metricPeakHeapBytes.updateAndGet { old -> maxOf(old, usedHeapBytes) }
                     counters.totalRows += chunk.totalRows
                     counters.excludedRows += chunk.excludedRows
                     counters.invalidRows += chunk.invalidRows
@@ -352,16 +397,42 @@ class SmsArchiveImportWorker(
                     if (chunk.messages.isNotEmpty()) {
                         // The DAO checks only the bounded candidate tuples against the
                         // composite SQLCipher indexes; no whole-archive metadata preload.
-                        val insertResult = dao.insertMessagesDeduplicatedFast(
-                            database = database,
-                            messages = chunk.messages,
-                            ownerPhone = preparedTask.ownerPhone,
-                            detectSourceRowReplay = preparedTask.checkSourceRowReplay
-                        )
+                        val sqlStartedNanos = System.nanoTime()
+                        val insertResult = try {
+                            dao.insertMessagesDeduplicatedFast(
+                                database = database,
+                                messages = chunk.messages,
+                                ownerPhone = preparedTask.ownerPhone,
+                                detectSourceRowReplay = preparedTask.checkSourceRowReplay
+                            )
+                        } finally {
+                            val durationNanos = System.nanoTime() - sqlStartedNanos
+                            metricSqlNanos.addAndGet(durationNanos)
+                            metricSqlTransactions.incrementAndGet()
+                            metricSqlDurationsMs += durationNanos / 1_000_000L
+                        }
+                        metricInserted.addAndGet(insertResult.inserted.toLong())
                         counters.insertedRows += insertResult.inserted
                         counters.duplicateRows += insertResult.duplicateInBatch +
                             insertResult.duplicateInArchive +
                             insertResult.ignoredSourceRowConflicts
+                    }
+
+                    // Progress-only chunks may contain counts beyond the last committed row,
+                    // but never advance the durable cursor. Commit SQL first, then atomically
+                    // persist the new row cursor and all cumulative counters together.
+                    if (chunk.lastRowNumber > durableTask.lastCommittedRowNumber) {
+                        val checkpointedTask = durableTask.copy(
+                            lastCommittedRowNumber = chunk.lastRowNumber,
+                            committedTotalRows = counters.totalRows,
+                            committedExcludedRows = counters.excludedRows,
+                            committedInvalidRows = counters.invalidRows,
+                            committedReviewRows = counters.reviewRows,
+                            committedInsertedRows = counters.insertedRows,
+                            committedDuplicateRows = counters.duplicateRows
+                        )
+                        journal.save(checkpointedTask)
+                        durableTasksById[chunk.taskId] = checkpointedTask
                     }
 
                     var terminalCheckpointed = false
@@ -406,38 +477,29 @@ class SmsArchiveImportWorker(
                                 // chunks remain durable and are recognized by indexed SQL lookups.
                                 dao.updateFileStats(
                                     fileId = preparedTask.sourceFileId,
-                                    totalRows = 0,
+                                    totalRows = counters.totalRows,
                                     importedRows = dao.countMessagesForSourceFile(preparedTask.sourceFileId),
-                                    excludedRows = 0,
-                                    invalidRows = 0,
-                                    reviewRows = 0,
+                                    excludedRows = counters.excludedRows,
+                                    invalidRows = counters.invalidRows,
+                                    reviewRows = counters.reviewRows,
                                     status = "RETRYING"
                                 )
                                 retryRequired = true
                             } else {
-                                dao.deleteMessagesForSourceFile(preparedTask.sourceFileId)
+                                // A terminal read failure is not a successful skip: retain the
+                                // staged workbook, task journal and committed rows for recovery.
+                                val reason = failure.message
+                                    ?: "تعذر قراءة ملف Excel بعد استنفاد محاولاته."
                                 dao.updateFileStats(
-                                    preparedTask.sourceFileId,
-                                    0,
-                                    0,
-                                    0,
-                                    0,
-                                    0,
-                                    "FAILED"
+                                    fileId = preparedTask.sourceFileId,
+                                    totalRows = counters.totalRows,
+                                    importedRows = dao.countMessagesForSourceFile(preparedTask.sourceFileId),
+                                    excludedRows = counters.excludedRows,
+                                    invalidRows = counters.invalidRows,
+                                    reviewRows = counters.reviewRows,
+                                    status = "FAILED"
                                 )
-                                manifest = journal.recordTaskCompletion(
-                                    batchId = batchId,
-                                    taskId = task.taskId,
-                                    result = SmsArchiveImportTaskResult(
-                                        skippedFiles = 1,
-                                        skippedIssue = failure.message
-                                            ?: "تعذر قراءة ملف Excel بعد استنفاد محاولاته.",
-                                        lastFileName = task.fileName
-                                    )
-                                )
-                                preparedTask.sourceFile.delete()
-                                journal.delete(task.taskId)
-                                terminalCheckpointed = true
+                                terminalFailure = terminalFailure ?: task.fileName + ": " + reason
                             }
                         }
                     }
@@ -446,65 +508,76 @@ class SmsArchiveImportWorker(
                     // Keep only unfinished producers in the live progress overlay so concurrent
                     // files contribute together and progress never jumps back to one file's count.
                     if (terminalCheckpointed) taskCounters.remove(chunk.taskId)
-                    val visibleRows = taskCounters.values.sumOf { it.totalRows }
-                    val visibleImportedRows = taskCounters.values.sumOf { it.insertedRows }
-                    val visibleDuplicateRows = taskCounters.values.sumOf { it.duplicateRows }
-                    val visibleExcludedRows = taskCounters.values.sumOf { it.excludedRows }
-                    val visibleInvalidRows = taskCounters.values.sumOf { it.invalidRows }
-                    val visibleReviewRows = taskCounters.values.sumOf { it.reviewRows }
-                    val completedTaskCount = journal.completedTaskCount(batchId)
-                    val batchComplete = completedTaskCount >= batchCount
-                    val stage = when {
-                        batchComplete -> "اكتملت دفعة SMS • تمت معالجة ${manifest.totalRows} صفاً"
-                        terminalCheckpointed ->
-                            "اكتمل ${taskDisplayLabel(preparedTask.task, batchCount)} • تمت معالجة ${manifest.totalRows} صفاً"
-                        else ->
-                            "قراءة ${taskDisplayLabel(preparedTask.task, batchCount)} • تمت معالجة ${counters.totalRows} صفاً"
-                    }
-                    val progress = monotonicProgress.update(
-                        SmsArchiveProgressSnapshot(
-                            totalRows = manifest.totalRows + visibleRows,
-                            importedRows = manifest.importedRows + visibleImportedRows,
-                            duplicateRows = manifest.duplicateRows + visibleDuplicateRows,
-                            excludedRows = manifest.excludedRows + visibleExcludedRows,
-                            invalidRows = manifest.invalidRows + visibleInvalidRows,
-                            reviewRows = manifest.reviewRows + visibleReviewRows
-                        )
-                    )
                     val nowMs = SystemClock.elapsedRealtime()
-                    if (batchComplete || nowMs - lastUiProgressAtMs >= UI_PROGRESS_INTERVAL_MS) {
-                        // Persist the exact high-water snapshot before exposing it to WorkManager.
-                        // A replacement Worker therefore starts from at least the last visible value.
-                        val publishedProgress = journal.updateProgressHighWater(batchId, progress)
-                        setProgress(
-                            workDataOf(
-                                KEY_BATCH_INDEX to completedTaskCount,
-                                KEY_BATCH_COUNT to batchCount,
-                                KEY_TOTAL_ROWS to publishedProgress.totalRows,
-                                KEY_IMPORTED_ROWS to publishedProgress.importedRows,
-                                KEY_DUPLICATE_ROWS to publishedProgress.duplicateRows,
-                                KEY_EXCLUDED_ROWS to publishedProgress.excludedRows,
-                                KEY_INVALID_ROWS to publishedProgress.invalidRows,
-                                KEY_REVIEW_ROWS to publishedProgress.reviewRows,
-                                KEY_STAGE to stage
+                    // The manifest is updated synchronously when a task is checkpointed.
+                    // Avoid a journal lookup on every chunk just to rediscover completion.
+                    val batchComplete = manifest.isComplete
+                    val shouldPublishUi =
+                        batchComplete || nowMs - lastUiProgressAtMs >= UI_PROGRESS_INTERVAL_MS
+                    val shouldUpdateForeground =
+                        batchComplete || nowMs - lastForegroundAtMs >= FOREGROUND_UPDATE_INTERVAL_MS
+
+                    if (shouldPublishUi || shouldUpdateForeground) {
+                        val stage = when {
+                            batchComplete -> "اكتملت دفعة SMS • تمت معالجة ${manifest.totalRows} صفاً"
+                            terminalCheckpointed ->
+                                "اكتمل ${taskDisplayLabel(preparedTask.task, batchCount)} • تمت معالجة ${manifest.totalRows} صفاً"
+                            else ->
+                                "قراءة ${taskDisplayLabel(preparedTask.task, batchCount)} • تمت معالجة ${counters.totalRows} صفاً"
+                        }
+
+                        if (shouldPublishUi) {
+                            // Aggregate active files only at the actual UI publication cadence,
+                            // not once for every producer chunk.
+                            val progress = monotonicProgress.update(
+                                SmsArchiveProgressSnapshot(
+                                    totalRows = manifest.totalRows + taskCounters.values.sumOf { it.totalRows },
+                                    importedRows = manifest.importedRows + taskCounters.values.sumOf { it.insertedRows },
+                                    duplicateRows = manifest.duplicateRows + taskCounters.values.sumOf { it.duplicateRows },
+                                    excludedRows = manifest.excludedRows + taskCounters.values.sumOf { it.excludedRows },
+                                    invalidRows = manifest.invalidRows + taskCounters.values.sumOf { it.invalidRows },
+                                    reviewRows = manifest.reviewRows + taskCounters.values.sumOf { it.reviewRows }
+                                )
                             )
-                        )
-                        lastUiProgressAtMs = nowMs
-                    }
-                    if (batchComplete || nowMs - lastForegroundAtMs >= FOREGROUND_UPDATE_INTERVAL_MS) {
-                        setForeground(createForegroundInfo(stage))
-                        lastForegroundAtMs = nowMs
+                            // Persist the exact high-water snapshot before exposing it to WorkManager.
+                            // A replacement Worker therefore starts from at least the last visible value.
+                            val publishedProgress = journal.updateProgressHighWater(batchId, progress)
+                            setProgress(
+                                workDataOf(
+                                    KEY_BATCH_INDEX to journal.completedTaskCount(batchId),
+                                    KEY_BATCH_COUNT to batchCount,
+                                    KEY_TOTAL_ROWS to publishedProgress.totalRows,
+                                    KEY_IMPORTED_ROWS to publishedProgress.importedRows,
+                                    KEY_DUPLICATE_ROWS to publishedProgress.duplicateRows,
+                                    KEY_EXCLUDED_ROWS to publishedProgress.excludedRows,
+                                    KEY_INVALID_ROWS to publishedProgress.invalidRows,
+                                    KEY_REVIEW_ROWS to publishedProgress.reviewRows,
+                                    KEY_STAGE to stage
+                                )
+                            )
+                            lastUiProgressAtMs = nowMs
+                        }
+
+                        if (shouldUpdateForeground) {
+                            setForeground(createForegroundInfo(stage))
+                            lastForegroundAtMs = nowMs
+                        }
                     }
                 }
             )
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (error: Exception) {
             // A failed writer transaction rolls back. Earlier committed chunks remain safe:
             // the indexed duplicate lookup recognizes them on resume. Preserve journal/files.
             return if (runAttemptCount < MAX_BATCH_RETRIES) {
                 Result.retry()
             } else {
+                try {
+                    journal.pauseBatch(batchId, error.message ?: "تعذر إكمال دفعة SMS.")
+                } catch (pauseError: Exception) {
+                    error.addSuppressed(pauseError)
+                }
                 Result.failure(workDataOf(
                     KEY_ERROR to "تعذر إكمال دفعة SMS بعد $MAX_BATCH_RETRIES محاولات. احتُفظ بنقاط الاستعادة والبيانات المحفوظة."
                 ))
@@ -513,10 +586,28 @@ class SmsArchiveImportWorker(
 
         manifest = journal.getBatchManifest(batchId)
             ?: return Result.failure(workDataOf(KEY_ERROR to "تعذر استعادة ملخص دفعة SMS."))
-        if (retryRequired) return Result.retry()
+        terminalFailure?.let { reason ->
+            journal.pauseBatch(batchId, reason)
+            logBatchMetrics(batchId, batchStartedNanos, metricRows, metricCandidates, metricInserted, metricChunks,
+                metricSendWaitNanos, metricQueueWaitNanos, metricSqlNanos, metricSqlTransactions,
+                metricSqlDurationsMs, metricPeakHeapBytes, metricProducerElapsedNanos, "paused", preparedTasks.size)
+            return Result.failure(workDataOf(KEY_ERROR to "توقفت دفعة SMS دون حذف ملفات الاستعادة أو الرسائل المحفوظة. " + reason))
+        }
+        if (retryRequired) {
+            logBatchMetrics(batchId, batchStartedNanos, metricRows, metricCandidates, metricInserted, metricChunks,
+                metricSendWaitNanos, metricQueueWaitNanos, metricSqlNanos, metricSqlTransactions,
+                metricSqlDurationsMs, metricPeakHeapBytes, metricProducerElapsedNanos, "retry", preparedTasks.size)
+            return Result.retry()
+        }
         if (!manifest.isComplete) {
+            logBatchMetrics(batchId, batchStartedNanos, metricRows, metricCandidates, metricInserted, metricChunks,
+                metricSendWaitNanos, metricQueueWaitNanos, metricSqlNanos, metricSqlTransactions,
+                metricSqlDurationsMs, metricPeakHeapBytes, metricProducerElapsedNanos, "incomplete", preparedTasks.size)
             return Result.failure(workDataOf(KEY_ERROR to "توقفت دفعة SMS قبل اكتمال جميع ملفاتها."))
         }
+        logBatchMetrics(batchId, batchStartedNanos, metricRows, metricCandidates, metricInserted, metricChunks,
+            metricSendWaitNanos, metricQueueWaitNanos, metricSqlNanos, metricSqlTransactions,
+                metricSqlDurationsMs, metricPeakHeapBytes, metricProducerElapsedNanos, "success", preparedTasks.size)
         return batchSuccessResult(manifest)
     }
 
@@ -535,6 +626,8 @@ class SmsArchiveImportWorker(
         var deltaInvalidRows = 0L
         var deltaReviewRows = 0L
         var lastPublishedRows = 0L
+        var lastProcessedRowNumber = task.lastCommittedRowNumber
+        var lastCommittedRowNumber = task.lastCommittedRowNumber
         var lastPublishedAtMs = SystemClock.elapsedRealtime()
 
         suspend fun emitChunk(
@@ -549,15 +642,19 @@ class SmsArchiveImportWorker(
             sendChunk(
                 SmsArchiveBatchChunk(
                     taskId = task.taskId,
-                    messages = messages.toList(),
+                    // Ownership transfers to the consumer; the producer replaces this list
+                    // after send and never mutates it, avoiding a second copy per batch.
+                    messages = messages,
                     totalRows = deltaTotalRows,
                     excludedRows = deltaExcludedRows,
                     invalidRows = deltaInvalidRows,
                     reviewRows = deltaReviewRows,
+                    lastRowNumber = lastProcessedRowNumber,
                     isTerminal = isTerminal,
                     failure = failure
                 )
             )
+            lastCommittedRowNumber = lastProcessedRowNumber
             messages = ArrayList(BATCH_SIZE)
             deltaTotalRows = 0L
             deltaExcludedRows = 0L
@@ -565,24 +662,46 @@ class SmsArchiveImportWorker(
             deltaReviewRows = 0L
         }
 
+        suspend fun emitProgressChunk() {
+            if (deltaTotalRows == 0L && deltaExcludedRows == 0L &&
+                deltaInvalidRows == 0L && deltaReviewRows == 0L
+            ) return
+            sendChunk(
+                SmsArchiveBatchChunk(
+                    taskId = task.taskId,
+                    totalRows = deltaTotalRows,
+                    excludedRows = deltaExcludedRows,
+                    invalidRows = deltaInvalidRows,
+                    reviewRows = deltaReviewRows,
+                    // Progress-only chunks must never checkpoint uncommitted message objects.
+                    lastRowNumber = lastCommittedRowNumber
+                )
+            )
+            deltaTotalRows = 0L
+            deltaExcludedRows = 0L
+            deltaInvalidRows = 0L
+            deltaReviewRows = 0L
+        }
+
         try {
-            val mappings = Json.decodeFromString<List<SmsSheetImportMapping>>(task.mappingsJson)
-                .associateBy { it.sheetName }
-            require(mappings.isNotEmpty()) { "لم يتم تعيين أعمدة رسائل لأي ورقة." }
+            val mappingList = Json.decodeFromString<List<SmsSheetImportMapping>>(task.mappingsJson)
+            if (mappingList.size != 1) {
+                throw SmsArchivePermanentReadException("يجب أن يحتوي تعيين ملف SMS على نموذج واحد فقط.")
+            }
+            val sheetMapping = mappingList.single()
 
             val reader = try {
-                SmsStreamingReaderFactory.open(preparedTask.sourceFile, applicationContext.cacheDir)
+                SmsStreamingReaderFactory.openWithDiskSpaceGuard(preparedTask.sourceFile, applicationContext.cacheDir, diskSpaceGuard = AndroidSmsSharedStringsDiskSpaceGuard(applicationContext))
             } catch (error: IllegalArgumentException) {
                 throw SmsArchivePermanentReadException(error.message ?: "بنية ملف SMS غير صالحة.", error)
             }
             reader.use { openedReader ->
-                val sheets = try {
-                    openedReader.sheets()
+                val sheet = try {
+                    openedReader.resolveValidatedSingleSheet(sheetMapping.sheetName, sheetMapping.sheetEntryPath)
+                        ?: throw IllegalArgumentException("يجب أن يطابق ملف SMS الورقة الوحيدة التي اجتازت الفحص.")
                 } catch (error: IllegalArgumentException) {
-                    throw SmsArchivePermanentReadException(error.message ?: "تعذر قراءة بنية أوراق ملف SMS.", error)
+                    throw SmsArchivePermanentReadException(error.message ?: "تعذر قراءة ورقة ملف SMS الوحيدة.", error)
                 }
-                val selectedSheets = sheets.filter { it.name in mappings.keys }
-                require(selectedSheets.isNotEmpty()) { "لم يتم اختيار أي ورقة لها تعيين أعمدة." }
                 val importedAt = System.currentTimeMillis()
                 val filterSettings = SmsImportFilter.Settings(
                     allowedSenders = task.allowedSenders.toSet(),
@@ -592,19 +711,18 @@ class SmsArchiveImportWorker(
                     excludeMissedCallNotifications = task.excludeMissedCallNotifications
                 )
 
-                for (sheet in selectedSheets) {
-                    val sheetMapping = mappings.getValue(sheet.name)
+                run {
                     val mapping = sheetMapping.toDomain()
                     try {
                         openedReader.forEachRow(sheet) { row ->
-                            if (
+                            if (row.rowNumber <= task.lastCommittedRowNumber) {
+                                true
+                            } else if (
                                 (sheetMapping.hasHeaderRow && row.rowNumber <= sheetMapping.headerRowNumber) ||
                                 SmsColumnDetector.isRepeatedHeaderRow(row.cells)
                             ) {
                                 true
                             } else {
-                                totalRows++
-                                deltaTotalRows++
                                 val result = SmsImportPipeline.mapRow(
                                     row = row,
                                     mapping = mapping,
@@ -613,6 +731,11 @@ class SmsArchiveImportWorker(
                                     importedAt = importedAt,
                                     filterSettings = filterSettings
                                 )
+                                // Count only rows whose mapping/normalization returned.
+                                // If conversion throws, the row cursor and committed counters
+                                // both stay before this row so a retry cannot double-count it.
+                                totalRows++
+                                deltaTotalRows++
                                 when {
                                     result.excluded -> {
                                         excludedRows++
@@ -631,13 +754,22 @@ class SmsArchiveImportWorker(
                                     }
                                 }
 
+                                // Never advance the durable cursor beyond a row whose mapping
+                                // or normalization threw before this producer classified it.
+                                lastProcessedRowNumber = row.rowNumber
                                 val nowMs = SystemClock.elapsedRealtime()
                                 if (
                                     messages.size >= BATCH_SIZE ||
                                     totalRows - lastPublishedRows >= PROGRESS_INTERVAL ||
                                     nowMs - lastPublishedAtMs >= PROGRESS_INTERVAL_MS
                                 ) {
-                                    emitChunk()
+                                    // A progress tick must not force a partial SQLCipher write.
+                                    // Flush only full batches; send counters separately otherwise.
+                                    if (messages.size >= BATCH_SIZE) {
+                                        emitChunk()
+                                    } else {
+                                        emitProgressChunk()
+                                    }
                                     lastPublishedRows = totalRows
                                     lastPublishedAtMs = nowMs
                                 }
@@ -655,6 +787,42 @@ class SmsArchiveImportWorker(
         } catch (error: Exception) {
             emitChunk(isTerminal = true, failure = error)
         }
+    }
+
+    private fun logBatchMetrics(
+        batchId: String, startedNanos: Long, rows: AtomicLong, candidates: AtomicLong, inserted: AtomicLong,
+        chunks: AtomicLong, sendWaitNanos: AtomicLong, queueWaitNanos: AtomicLong, sqlNanos: AtomicLong,
+        sqlTransactions: AtomicLong, sqlDurationsMs: List<Long>, peakHeapBytes: AtomicLong,
+        producerElapsedNanos: AtomicLong, outcome: String, taskCount: Int
+    ) {
+        val elapsedNanos = (System.nanoTime() - startedNanos).coerceAtLeast(1L)
+        val rowCount = rows.get()
+        val rowsPerSecond = rowCount * 1_000_000_000.0 / elapsedNanos
+        val insertedPerSecond = inserted.get() * 1_000_000_000.0 / elapsedNanos
+        val filesPerMinute = taskCount * 60_000_000_000.0 / elapsedNanos
+        val rate = String.format(java.util.Locale.ROOT, "%.1f", rowsPerSecond)
+        val insertedRate = String.format(java.util.Locale.ROOT, "%.1f", insertedPerSecond)
+        val filesRate = String.format(java.util.Locale.ROOT, "%.2f", filesPerMinute)
+        val sortedDurations = sqlDurationsMs.sorted()
+        val sqlP50Ms = percentile(sortedDurations, 0.50)
+        val sqlP95Ms = percentile(sortedDurations, 0.95)
+        Log.i(METRICS_TAG, "batch=" + batchId + " outcome=" + outcome + " files=" + taskCount +
+            " filesPerMin=" + filesRate + " rows=" + rowCount +
+            " rowsPerSec=" + rate + " insertedPerSec=" + insertedRate +
+            " candidates=" + candidates.get() + " inserted=" + inserted.get() +
+            " chunks=" + chunks.get() + " sqlTransactions=" + sqlTransactions.get() +
+            " sqlMs=" + sqlNanos.get() / 1_000_000L + " sqlP50Ms=" + sqlP50Ms + " sqlP95Ms=" + sqlP95Ms +
+            " sendWaitMs=" + sendWaitNanos.get() / 1_000_000L +
+            " queueWaitMs=" + queueWaitNanos.get() / 1_000_000L +
+            " peakHeapBytes=" + peakHeapBytes.get() +
+            " producerElapsedMs=" + producerElapsedNanos.get() / 1_000_000L +
+            " wallMs=" + elapsedNanos / 1_000_000L)
+    }
+
+    private fun percentile(sorted: List<Long>, fraction: Double): Long {
+        if (sorted.isEmpty()) return 0L
+        val index = kotlin.math.ceil((sorted.size - 1) * fraction).toInt().coerceIn(sorted.indices)
+        return sorted[index]
     }
 
     private fun batchSuccessResult(manifest: SmsArchiveImportBatchManifest): Result {
@@ -755,6 +923,12 @@ class SmsArchiveImportWorker(
         }
 
         var sourceFileId = task.sourceFileId
+        // Keep counters outside try so the outer catch can persist accurate failure diagnostics.
+        var totalRows = 0L
+        var excludedRows = 0L
+        var invalidRows = 0L
+        var reviewRows = 0L
+        var duplicateRows = 0L
         var persistenceFailure: Throwable? = null
         suspend fun <T> withPersistenceFailure(block: suspend () -> T): T {
             return try {
@@ -813,15 +987,12 @@ class SmsArchiveImportWorker(
                 }
             }
 
-            val mappings = Json.decodeFromString<List<SmsSheetImportMapping>>(task.mappingsJson)
-                .associateBy { it.sheetName }
-            require(mappings.isNotEmpty()) { "لم يتم تعيين أعمدة رسائل لأي ورقة." }
+            val mappingList = Json.decodeFromString<List<SmsSheetImportMapping>>(task.mappingsJson)
+            if (mappingList.size != 1) {
+                throw SmsArchivePermanentReadException("يجب أن يحتوي تعيين ملف SMS على نموذج واحد فقط.")
+            }
+            val sheetImportMapping = mappingList.single()
             val archiveOwnerPhone = withPersistenceFailure { dao.getArchive(task.archiveId)?.ownerPhone }
-            var totalRows = 0L
-            var excludedRows = 0L
-            var invalidRows = 0L
-            var reviewRows = 0L
-            var duplicateRows = 0L
             var batch = ArrayList<SmsMessageEntity>(BATCH_SIZE)
             val importedAt = System.currentTimeMillis()
             val filterSettings = SmsImportFilter.Settings(
@@ -875,23 +1046,21 @@ class SmsArchiveImportWorker(
             task = journal.incrementAttemptCount(taskId)
                 ?: return TaskOutcome(Result.failure(workDataOf(KEY_ERROR to "تعذر تحديث محاولة استيراد ملف SMS.")))
             val openedReader = try {
-                SmsStreamingReaderFactory.open(sourceFile, applicationContext.cacheDir)
+                SmsStreamingReaderFactory.openWithDiskSpaceGuard(sourceFile, applicationContext.cacheDir, diskSpaceGuard = AndroidSmsSharedStringsDiskSpaceGuard(applicationContext))
             } catch (error: IllegalArgumentException) {
                 // Signature, extension and package validation belongs to this source boundary.
                 // Mapping/Room IllegalArgumentException elsewhere must never skip a valid file.
                 throw SmsArchivePermanentReadException(error.message ?: "بنية ملف SMS غير صالحة.", error)
             }
             openedReader.use { reader ->
-                val sheets = try {
-                    reader.sheets()
+                val sheet = try {
+                    reader.resolveValidatedSingleSheet(sheetImportMapping.sheetName, sheetImportMapping.sheetEntryPath)
+                        ?: throw IllegalArgumentException("يجب أن يطابق ملف SMS الورقة الوحيدة التي اجتازت الفحص.")
                 } catch (error: IllegalArgumentException) {
-                    throw SmsArchivePermanentReadException(error.message ?: "تعذر قراءة بنية أوراق ملف SMS.", error)
+                    throw SmsArchivePermanentReadException(error.message ?: "تعذر قراءة ورقة ملف SMS الوحيدة.", error)
                 }
-                val selectedSheets = sheets.filter { it.name in mappings.keys }
-                require(selectedSheets.isNotEmpty()) { "لم يتم اختيار أي ورقة لها تعيين أعمدة." }
-                for (sheet in selectedSheets) {
-                    val sheetImportMapping = mappings.getValue(sheet.name)
-                    val sheetMapping = sheetImportMapping.toDomain()
+                val sheetMapping = sheetImportMapping.toDomain()
+                run {
                     try {
                         reader.forEachRow(sheet) { row ->
                             if ((sheetImportMapping.hasHeaderRow && row.rowNumber <= sheetImportMapping.headerRowNumber) || SmsColumnDetector.isRepeatedHeaderRow(row.cells)) {
@@ -1007,22 +1176,18 @@ class SmsArchiveImportWorker(
             if (error !== persistenceFailure && SmsArchiveImportFailurePolicy.isPermanentReadFailure(error)) {
                 sourceFileId?.let { failedFileId ->
                     runCatching {
-                        dao.deleteMessagesForSourceFile(failedFileId)
-                        dao.updateFileStats(failedFileId, 0, 0, 0, 0, 0, "FAILED")
+                        dao.updateFileStats(failedFileId, totalRows, dao.countMessagesForSourceFile(failedFileId),
+                            excludedRows, invalidRows, reviewRows, "FAILED")
                     }.fold(onSuccess = {}, onFailure = {})
                 }
-                if (task.batchId == null) {
-                    sourceFile.delete()
-                    journal.delete(taskId)
-                }
+                // Preserve the staged source and journal; failure is never reported as a successful skip.
                 val output = workDataOf(
-                    KEY_ERROR to (error.message ?: "ملف Excel تالف أو محمي ولا يمكن قراءته."),
-                    KEY_SKIP_FILE to true,
+                    KEY_ERROR to (error.message ?: "تعذر قراءة ملف Excel."),
                     KEY_FILE_NAME to task.fileName,
                     KEY_IMPORTED_ROWS to 0L,
-                    KEY_TOTAL_ROWS to 0L
+                    KEY_TOTAL_ROWS to totalRows
                 )
-                return TaskOutcome(Result.success(output), output)
+                return TaskOutcome(Result.failure(output), output)
             }
             if (task.attemptCount <= MAX_RETRIES && runAttemptCount < MAX_BATCH_RETRIES) {
                 sourceFileId?.let { retryFileId ->
@@ -1043,23 +1208,17 @@ class SmsArchiveImportWorker(
             } else {
                 sourceFileId?.let { failedFileId ->
                     runCatching {
-                        dao.deleteMessagesForSourceFile(failedFileId)
-                        dao.updateFileStats(failedFileId, 0, 0, 0, 0, 0, "FAILED")
+                        dao.updateFileStats(failedFileId, totalRows, dao.countMessagesForSourceFile(failedFileId),
+                            excludedRows, invalidRows, reviewRows, "FAILED")
                     }.fold(onSuccess = {}, onFailure = {})
                 }
                 val output = workDataOf(
-                    KEY_ERROR to (error.message ?: "فشل استيراد أرشيف الرسائل بعد استنفاد محاولاته."),
-                    KEY_SKIP_FILE to true,
+                    KEY_ERROR to (error.message ?: "فشل الاستيراد بعد استنفاد المحاولات؛ بقي الملف المرحلي وسجل الاستعادة محفوظين."),
                     KEY_FILE_NAME to task.fileName,
                     KEY_IMPORTED_ROWS to 0L,
-                    KEY_TOTAL_ROWS to 0L
+                    KEY_TOTAL_ROWS to totalRows
                 )
-                if (task.batchId == null) {
-                    sourceFile.delete()
-                    journal.delete(taskId)
-                }
-                // Exhausted tasks are checkpointed as failed/skipped; later files still run.
-                return TaskOutcome(Result.success(output), output)
+                return TaskOutcome(Result.failure(output), output)
             }
         }
     }
@@ -1113,6 +1272,7 @@ class SmsArchiveImportWorker(
         const val KEY_DUPLICATE_SOURCE = "sms_archive_duplicate_source"
         private const val SOURCE_HASH_LOOKUP_CHUNK_SIZE = 500
         private const val CHANNEL_ID = "sms_archive_import"
+        private const val METRICS_TAG = "SmsArchiveImportMetrics"
         private const val NOTIFICATION_ID = 4207
         internal const val BATCH_SIZE = 2_000
         private const val PROGRESS_INTERVAL = 2_000L

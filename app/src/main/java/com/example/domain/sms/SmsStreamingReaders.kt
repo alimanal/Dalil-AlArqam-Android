@@ -9,12 +9,29 @@ import java.io.FileInputStream
 import java.io.InputStreamReader
 import java.io.PushbackReader
 import java.util.zip.ZipFile
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 
 interface SmsStreamingSpreadsheetReader : Closeable {
     fun sheets(): List<SmsWorkbookSheet>
+
+    /**
+     * Reuses a worksheet entry path from the strict precheck. Legacy tasks omit the path
+     * and retain the original single-sheet enumeration/validation behavior.
+     */
+    fun resolveValidatedSingleSheet(
+        sheetName: String,
+        validatedEntryPath: String?
+    ): SmsWorkbookSheet? {
+        val sheet = sheets().singleOrNull() ?: return null
+        if (sheet.name != sheetName) return null
+        if (!validatedEntryPath.isNullOrBlank() && sheet.entryPath != validatedEntryPath) return null
+        return sheet
+    }
+
     suspend fun readSampleRows(sheet: SmsWorkbookSheet, maxRows: Int = 30): List<SmsRawSpreadsheetRow>
     suspend fun forEachRow(sheet: SmsWorkbookSheet, onRow: suspend (SmsRawSpreadsheetRow) -> Boolean): Long
 }
@@ -44,6 +61,21 @@ object SmsStreamingReaderFactory {
         file: File,
         cacheDirectory: File,
         previewMode: Boolean = false
+    ): SmsStreamingSpreadsheetReader = openInternal(file, cacheDirectory, previewMode, null)
+
+    internal fun openWithDiskSpaceGuard(
+        file: File,
+        cacheDirectory: File,
+        previewMode: Boolean = false,
+        diskSpaceGuard: SmsSharedStringsDiskSpaceGuard
+    ): SmsStreamingSpreadsheetReader =
+        openInternal(file, cacheDirectory, previewMode, diskSpaceGuard)
+
+    private fun openInternal(
+        file: File,
+        cacheDirectory: File,
+        previewMode: Boolean,
+        diskSpaceGuard: SmsSharedStringsDiskSpaceGuard?
     ): SmsStreamingSpreadsheetReader {
         require(!SmsArchiveFilenameParser.isExcludedNonSmsFileName(file.name)) {
             "تم استبعاد ملف جهات الاتصال أو الملف غير المخصص لأرشيف SMS قبل قراءة محتواه."
@@ -59,9 +91,21 @@ object SmsStreamingReaderFactory {
         return when (extension) {
             "xlsx", "xlsm" -> {
                 require(isZip) { "محتوى XLSX/XLSM غير صالح أو لا يطابق توقيع مصنف Excel." }
-                val isOoxmlWorkbook = ZipFile(file).use { zip -> zip.getEntry("xl/workbook.xml") != null }
-                require(isOoxmlWorkbook) { "الملف المضغوط المحدد ليس مصنف Excel صالحاً؛ تم استبعاده من استيراد SMS." }
-                SmsXlsxStreamingReader(file, cacheDirectory, previewMode)
+                val zip = ZipFile(file)
+                try {
+                    require(zip.getEntry("xl/workbook.xml") != null) {
+                        "الملف المضغوط المحدد ليس مصنف Excel صالحاً؛ تم استبعاده من استيراد SMS."
+                    }
+                    // Reuse this validated handle instead of opening the same XLSX ZIP twice.
+                    SmsXlsxStreamingReader(file, cacheDirectory, previewMode, zip, diskSpaceGuard)
+                } catch (error: Exception) {
+                    try {
+                        zip.close()
+                    } catch (closeError: Exception) {
+                        error.addSuppressed(closeError)
+                    }
+                    throw error
+                }
             }
             "xls" -> {
                 require(isOle) { "محتوى XLS غير صالح أو لا يطابق توقيع مصنف Excel الثنائي." }
@@ -202,6 +246,7 @@ private class SmsLegacyXlsStreamingReader(
         val columns = source.columns.coerceAtMost(MAX_COLUMNS)
         var delivered = 0L
         for (rowIndex in 0 until source.rows) {
+            if ((rowIndex and 0x7F) == 0) currentCoroutineContext().ensureActive()
             val cells = (0 until columns).map { column -> source.getCell(column, rowIndex).contents.orEmpty().take(MAX_CELL_CHARS) }
             if (cells.any(String::isNotBlank)) {
                 delivered++

@@ -3,14 +3,23 @@ package com.example
 import com.example.domain.sms.SmsArchivePrecheck
 import com.example.ui.viewmodel.SmsArchiveStagingByteBudget
 import com.example.ui.viewmodel.SmsArchiveAcceptedPreviewSlots
+import com.example.ui.viewmodel.withInputClosedOnCancellation
 import com.example.ui.viewmodel.calculateSmsStagingBudgetLimitBytes
 import com.example.ui.viewmodel.resolveSmsArchiveProgressDisplay
+import com.example.domain.sms.SmsArchiveImportTask
+import com.example.domain.sms.SmsArchiveImportTaskJournal
 import com.example.domain.sms.SmsArchiveMonotonicProgress
 import com.example.domain.sms.SmsArchiveProgressSnapshot
 import com.example.domain.sms.SmsTemplatePeek
 import com.example.domain.sms.SmsTemplatePeekResult
+import com.example.domain.sms.SmsStreamingReaderFactory
+import com.example.domain.sms.SmsRawSpreadsheetRow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
+import org.robolectric.RuntimeEnvironment
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -21,16 +30,87 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.io.IOException
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class SmsArchivePrecheckTests {
+
+    @Test
+    fun cancellingSafReadClosesTheBlockedInputStreamImmediately() = runBlocking {
+        val closed = CountDownLatch(1)
+        val enteredRead = CountDownLatch(1)
+        val blockingInput = object : InputStream() {
+            @Volatile private var isClosed = false
+
+            override fun read(): Int {
+                enteredRead.countDown()
+                while (!isClosed) {
+                    try {
+                        closed.await(25, TimeUnit.MILLISECONDS)
+                    } catch (interrupted: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw IOException("Read interrupted.", interrupted)
+                    }
+                }
+                return -1
+            }
+
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int = read()
+
+            override fun close() {
+                isClosed = true
+                closed.countDown()
+            }
+        }
+
+        val reader = launch(Dispatchers.IO) {
+            withInputClosedOnCancellation(blockingInput) {
+                blockingInput.read()
+            }
+        }
+        assertTrue("The provider stream should enter its blocking read.", enteredRead.await(2, TimeUnit.SECONDS))
+        reader.cancelAndJoin()
+        assertTrue(
+            "Cancellation must close the source stream so the provider read can unblock.",
+            closed.await(2, TimeUnit.SECONDS)
+        )
+    }
+
+    @Test
+    fun terminalBatchFailureIsPersistedAsPausedAndNeverAutoRequeued() {
+        val context = RuntimeEnvironment.getApplication()
+        val journal = SmsArchiveImportTaskJournal(context)
+        val task = SmsArchiveImportTask(
+            taskId = "paused-task-test",
+            archiveId = 1L,
+            fileName = "messages.xlsx",
+            stagedFilePath = context.cacheDir.resolve("paused-messages.xlsx").absolutePath,
+            contentHash = "test-hash",
+            mappingsJson = "[]",
+            batchId = "paused-batch-test"
+        )
+        journal.saveBatch(listOf(task))
+        assertEquals(listOf("paused-batch-test"), journal.getPendingBatchIds())
+
+        journal.pauseBatch("paused-batch-test", "messages.xlsx: injected read failure")
+
+        val recoveredJournal = SmsArchiveImportTaskJournal(context)
+        assertTrue(recoveredJournal.getPendingBatchIds().isEmpty())
+        assertEquals(listOf("paused-batch-test"), recoveredJournal.getPausedBatchIds())
+        val manifest = recoveredJournal.getBatchManifest("paused-batch-test")
+        assertEquals(false, manifest?.isComplete)
+        assertEquals("messages.xlsx: injected read failure", manifest?.pausedFailure)
+        assertEquals("paused-task-test", recoveredJournal.get("paused-task-test")?.taskId)
+    }
 
     @Test
     fun batchProgressUsesOneStableUnitFromTheFirstUpdate() {
@@ -164,6 +244,14 @@ class SmsArchivePrecheckTests {
         assertEquals(
             SmsTemplatePeekResult.NO_MATCH,
             SmsTemplatePeek.inspect("generic.csv", ByteArrayInputStream(csv.toByteArray(Charsets.UTF_8)))
+        )
+        val stagedRows = listOf(
+            SmsRawSpreadsheetRow("Messages", 1L, listOf("من", "إلى", "المضمون", "التاريخ")),
+            SmsRawSpreadsheetRow("Messages", 2L, listOf("712345678", "771234567", "رسالة", "2026-12-01"))
+        )
+        assertFalse(
+            "An indeterminate source must not become an accepted generic SMS workbook after staging.",
+            SmsTemplatePeek.matchesStrictSmsTemplate("generic.xlsx", stagedRows)
         )
     }
 
@@ -372,6 +460,34 @@ class SmsArchivePrecheckTests {
     }
 
     @Test
+    fun multiSheetWorkbookIsRejectedBeforeStagingInStreamAndFilePeek() = runBlocking {
+        val bytes = workbookWithTwoSheets(strictTemplateWorksheet(), strictTemplateWorksheet())
+        assertEquals(
+            SmsTemplatePeekResult.NO_MATCH,
+            SmsTemplatePeek.inspect("messages.xlsx", ByteArrayInputStream(bytes))
+        )
+
+        val file = File.createTempFile("sms-multi-sheet-", ".xlsx")
+        try {
+            file.writeBytes(bytes)
+            assertEquals(SmsTemplatePeekResult.NO_MATCH, SmsTemplatePeek.inspect("messages.xlsx", file))
+        } finally {
+            file.delete()
+        }
+
+        var stageCalls = 0
+        val staged = SmsArchivePrecheck.stageIfAccepted(
+            peek = { SmsTemplatePeekResult.NO_MATCH },
+            stage = {
+                stageCalls++
+                "must-not-be-staged"
+            }
+        )
+        assertNull(staged)
+        assertEquals(0, stageCalls)
+    }
+
+    @Test
     fun boundedParallelInspectionReturnsOriginalInputOrder() = runBlocking {
         val active = AtomicInteger(0)
         val peak = AtomicInteger(0)
@@ -407,6 +523,88 @@ class SmsArchivePrecheckTests {
     }
 
     @Test
+    fun sharedStringsBeyondMemoryBudgetSpillToBoundedDiskStoreAndCleanUp() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val cacheDirectory = File(context.cacheDir, "sms-shared-strings-test-${System.nanoTime()}")
+        assertTrue(cacheDirectory.mkdirs())
+        val file = File.createTempFile("sms-shared-strings-large-", ".xlsx", context.cacheDir)
+        val expected = "value-21000-" + "x".repeat(600)
+        try {
+            ZipOutputStream(file.outputStream().buffered()).use { zip ->
+                addEntry(
+                    zip,
+                    "xl/workbook.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>"""
+                )
+                addEntry(
+                    zip,
+                    "xl/_rels/workbook.xml.rels",
+                    """<?xml version="1.0" encoding="UTF-8"?><Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"""
+                )
+                zip.putNextEntry(ZipEntry("xl/sharedStrings.xml"))
+                zip.write("<sst>".toByteArray(Charsets.UTF_8))
+                repeat(21_001) { index ->
+                    val value = if (index == 21_000) expected else "value-$index-" + "x".repeat(600)
+                    zip.write("<si><t>".toByteArray(Charsets.UTF_8))
+                    zip.write(value.toByteArray(Charsets.UTF_8))
+                    zip.write("</t></si>".toByteArray(Charsets.UTF_8))
+                }
+                zip.write("</sst>".toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+                addEntry(
+                    zip,
+                    "xl/worksheets/sheet1.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData><row r="1"><c r="A1" t="s"><v>21000</v></c></row></sheetData></worksheet>"""
+                )
+            }
+
+            val reader = SmsStreamingReaderFactory.open(file, cacheDirectory, previewMode = false)
+            try {
+                val sheet = reader.sheets().single()
+                var resolvedValue = ""
+                reader.forEachRow(sheet) { row ->
+                    resolvedValue = row.cells.singleOrNull().orEmpty()
+                    true
+                }
+                assertEquals(expected, resolvedValue)
+                assertTrue(
+                    "The over-budget shared-string table must use its disk-backed index.",
+                    cacheDirectory.listFiles().orEmpty().any { it.name.startsWith("sms-shared-strings-index-") }
+                )
+            } finally {
+                reader.close()
+            }
+            assertFalse(
+                "Closing the reader must remove both shared-string spill files.",
+                cacheDirectory.listFiles().orEmpty().any {
+                    it.name.startsWith("sms-shared-strings-index-") ||
+                        it.name.startsWith("sms-shared-strings-data-")
+                }
+            )
+        } finally {
+            file.delete()
+            cacheDirectory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun fileBackedStrictPeekReturnsWorkbookSheetNameAndReusableSampleRows() {
+        val file = File.createTempFile("sms-reusable-peek-", ".xlsx")
+        try {
+            file.writeBytes(workbookWithWorksheet(strictTemplateWorksheet()))
+            val inspection = SmsTemplatePeek.inspectWithSnapshot("messages.xlsx", file)
+            assertEquals(SmsTemplatePeekResult.MATCH, inspection.result)
+            assertEquals("Messages", inspection.sheetName)
+            assertEquals("xl/worksheets/sheet1.xml", inspection.sheetEntryPath)
+            assertTrue(inspection.sampleRows.isNotEmpty())
+            assertEquals("Sends", inspection.sampleRows.first().cells.first())
+            assertTrue(inspection.sampleRows.any { it.cells.contains("مرحبا") })
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
     fun matchedPeekInvokesTheStagingPassExactlyOnce() = runBlocking {
         val peek = SmsTemplatePeek.inspect(
             "sms.xlsx",
@@ -423,6 +621,25 @@ class SmsArchivePrecheckTests {
         assertEquals(1, copyCount.get())
     }
 
+    private fun workbookWithTwoSheets(firstWorksheet: String, secondWorksheet: String): ByteArray {
+        val output = ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip ->
+            addEntry(
+                zip,
+                "xl/workbook.xml",
+                """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/><sheet name="Other" sheetId="2" r:id="rId2"/></sheets></workbook>"""
+            )
+            addEntry(
+                zip,
+                "xl/_rels/workbook.xml.rels",
+                """<?xml version="1.0" encoding="UTF-8"?><Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="worksheets/sheet2.xml"/></Relationships>"""
+            )
+            addEntry(zip, "xl/worksheets/sheet1.xml", firstWorksheet)
+            addEntry(zip, "xl/worksheets/sheet2.xml", secondWorksheet)
+        }
+        return output.toByteArray()
+    }
+
     private fun workbookWithWorksheet(
         worksheet: String,
         sharedStrings: String? = null
@@ -433,6 +650,11 @@ class SmsArchivePrecheckTests {
                 zip,
                 "xl/workbook.xml",
                 """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>"""
+            )
+            addEntry(
+                zip,
+                "xl/_rels/workbook.xml.rels",
+                """<?xml version="1.0" encoding="UTF-8"?><Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"""
             )
             addEntry(zip, "xl/worksheets/sheet1.xml", worksheet)
             if (sharedStrings != null) addEntry(zip, "xl/sharedStrings.xml", sharedStrings)

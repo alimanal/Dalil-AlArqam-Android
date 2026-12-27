@@ -29,7 +29,9 @@ data class SmsSheetImportMapping(
     val messageIdColumn: Int? = null,
     val serviceCenterColumn: Int? = null,
     val senderNameColumn: Int? = null,
-    val receiverNameColumn: Int? = null
+    val receiverNameColumn: Int? = null,
+    /** Set only after strict precheck validated this one XLSX worksheet relationship. */
+    val sheetEntryPath: String? = null
 ) {
     fun toDomain(): SmsColumnMapping = SmsColumnMapping(
         senderColumn = senderColumn,
@@ -69,7 +71,8 @@ data class SmsArchiveImportBatchManifest(
     val lastFileName: String = "",
     val isComplete: Boolean = false,
     val resultAcknowledged: Boolean = false,
-    val duplicateRows: Long = 0L
+    val duplicateRows: Long = 0L,
+    val pausedFailure: String? = null
 )
 
 @Serializable
@@ -117,7 +120,14 @@ data class SmsArchiveImportTask(
     val batchCount: Int = 1,
     val batchFolderNumber: Int? = null,
     val batchFolderCount: Int? = null,
-    val attemptCount: Int = 0
+    val attemptCount: Int = 0,
+    val lastCommittedRowNumber: Long = 0L,
+    val committedTotalRows: Long = 0L,
+    val committedExcludedRows: Long = 0L,
+    val committedInvalidRows: Long = 0L,
+    val committedReviewRows: Long = 0L,
+    val committedInsertedRows: Long = 0L,
+    val committedDuplicateRows: Long = 0L
 )
 
 /** Persists larger import metadata outside WorkManager Data, whose serialized payload is limited. */
@@ -441,7 +451,46 @@ class SmsArchiveImportTaskJournal(context: Context) {
     }
 
     fun getPendingBatchIds(): List<String> =
-        getBatchIds().filter { batchId -> getBatchManifest(batchId)?.resultAcknowledged != true }
+        getBatchIds().filter { batchId ->
+            val manifest = getBatchManifest(batchId)
+            manifest?.resultAcknowledged != true && manifest?.pausedFailure == null
+        }
+
+    /**
+     * Explicit retry keeps committed row checkpoints and counters but resets the retry
+     * budget for unfinished tasks only. Completed task results remain untouched.
+     */
+    @Synchronized
+    fun preparePausedBatchForRetry(batchId: String): SmsArchiveImportBatchManifest {
+        val manifest = requireNotNull(getBatchManifest(batchId)) {
+            "سجل دفعة استيراد SMS غير موجود."
+        }
+        require(manifest.pausedFailure != null) { "دفعة SMS ليست متوقفة لإعادة المحاولة." }
+        manifest.taskIds.asSequence()
+            .filterNot { it in manifest.completedTaskIds }
+            .forEach { taskId ->
+                get(taskId)?.let { task ->
+                    if (task.attemptCount != 0) save(task.copy(attemptCount = 0))
+                }
+            }
+        val resumed = manifest.copy(pausedFailure = null)
+        saveManifest(resumed)
+        manifestCache[batchId] = resumed
+        return resumed
+    }
+
+    /** A failed batch is retained for explicit recovery and must not auto-loop on app startup. */
+    @Synchronized
+    fun pauseBatch(batchId: String, reason: String) {
+        require(reason.isNotBlank()) { "سبب إيقاف دفعة SMS مطلوب." }
+        val manifest = requireNotNull(getBatchManifest(batchId)) { "سجل دفعة استيراد SMS غير موجود." }
+        val updated = manifest.copy(pausedFailure = reason.take(1_000))
+        saveManifest(updated)
+        manifestCache[batchId] = updated
+    }
+
+    fun getPausedBatchIds(): List<String> =
+        getBatchIds().filter { getBatchManifest(it)?.pausedFailure != null }
 
     @Synchronized
     fun markBatchResultAcknowledged(batchId: String) {

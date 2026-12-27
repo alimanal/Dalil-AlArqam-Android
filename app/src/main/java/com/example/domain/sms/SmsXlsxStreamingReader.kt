@@ -1,6 +1,10 @@
 package com.example.domain.sms
 
 import android.util.Xml
+import android.content.Context
+import android.os.Build
+import android.os.StatFs
+import android.os.storage.StorageManager
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserException
 import java.io.Closeable
@@ -13,6 +17,8 @@ import java.util.LinkedHashMap
 import java.util.UUID
 import java.util.TreeMap
 import java.util.zip.ZipFile
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /**
  * Spreadsheet XML is untrusted. AOSP Xml.newPullParser() enables document declarations,
@@ -34,14 +40,48 @@ data class SmsWorkbookSheet(
     val entryPath: String
 )
 
+/**
+ * Uses Android's allocatable-space APIs where available so cached files may be cleared
+ * before an XLSX shared-string spill consumes the safety reserve. Android 7.x falls back
+ * to StatFs because StorageManager's allocation APIs start at API 26.
+ */
+internal fun interface SmsSharedStringsDiskSpaceGuard {
+    fun ensureAvailable(directory: File, requiredBytes: Long)
+}
+
+internal class AndroidSmsSharedStringsDiskSpaceGuard(context: Context) : SmsSharedStringsDiskSpaceGuard {
+    private val storageManager = context.applicationContext
+        .getSystemService(StorageManager::class.java)
+
+    override fun ensureAvailable(directory: File, requiredBytes: Long) {
+        if (requiredBytes < 0L) throw IOException("حجم التخزين المؤقت المطلوب غير صالح.")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && storageManager != null) {
+            val storageUuid = storageManager.getUuidForPath(directory)
+            val allocatableBytes = storageManager.getAllocatableBytes(storageUuid)
+            if (allocatableBytes < requiredBytes) {
+                throw IOException("لا توجد مساحة قابلة للتخصيص كافية لفهرس السلاسل المشتركة في XLSX.")
+            }
+            // This lets Android reclaim clearable cache before the worker grows the spill files.
+            storageManager.allocateBytes(storageUuid, requiredBytes)
+        } else {
+            val availableBytes = StatFs(directory.absolutePath).availableBytes
+            if (availableBytes < requiredBytes) {
+                throw IOException("لا توجد مساحة تخزين آمنة كافية لفهرس السلاسل المشتركة في XLSX.")
+            }
+        }
+    }
+}
+
 /** Reads XLSX worksheets one row at a time with shared strings held in memory. */
-class SmsXlsxStreamingReader(
+internal class SmsXlsxStreamingReader(
     private val file: File,
     private val cacheDirectory: File,
-    private val previewMode: Boolean = false
+    private val previewMode: Boolean = false,
+    suppliedZipFile: ZipFile? = null,
+    private val diskSpaceGuard: SmsSharedStringsDiskSpaceGuard? = null
 ) : SmsStreamingSpreadsheetReader {
 
-    private val zip = ZipFile(file)
+    private val zip = suppliedZipFile ?: ZipFile(file)
     private var inMemorySharedStrings: List<String>? = null
     private var spilledSharedStrings: SmsSharedStringsDiskStore? = null
     private val previewSharedStringIndexes = LinkedHashSet<Long>()
@@ -66,6 +106,22 @@ class SmsXlsxStreamingReader(
                 throw error
             }
         }
+    }
+
+    override fun resolveValidatedSingleSheet(
+        sheetName: String,
+        validatedEntryPath: String?
+    ): SmsWorkbookSheet? {
+        if (validatedEntryPath.isNullOrBlank()) {
+            return super<SmsStreamingSpreadsheetReader>.resolveValidatedSingleSheet(sheetName, null)
+        }
+        val normalizedPath = normalizeSheetTarget(validatedEntryPath)
+        if (normalizedPath != validatedEntryPath ||
+            !normalizedPath.startsWith("xl/worksheets/") ||
+            !normalizedPath.endsWith(".xml") ||
+            normalizedPath.split('/').any { it.isBlank() || it == "." || it == ".." }
+        ) return null
+        return zip.getEntry(normalizedPath)?.let { SmsWorkbookSheet(sheetName, normalizedPath) }
     }
 
     override fun sheets(): List<SmsWorkbookSheet> {
@@ -292,10 +348,12 @@ class SmsXlsxStreamingReader(
             var nextRowNumber = 0L
             var currentRowNumber = 0L
             var rowTextChars = 0L
+            var parserEvents = 0L
             val row = TreeMap<Int, String>()
             val cellText = StringBuilder()
 
             while (event != XmlPullParser.END_DOCUMENT) {
+                if ((parserEvents++ and 0xFFL) == 0L) currentCoroutineContext().ensureActive()
                 when (event) {
                     XmlPullParser.START_TAG -> when (parser.name) {
                         "row" -> {
@@ -416,7 +474,7 @@ class SmsXlsxStreamingReader(
                                     estimatedMemoryBytes += estimatedStringBytes
                                 } else {
                                     if (diskStore == null) {
-                                        val created = SmsSharedStringsDiskStore(cacheDirectory)
+                                        val created = SmsSharedStringsDiskStore(cacheDirectory, diskSpaceGuard = diskSpaceGuard)
                                         diskStore = created
                                         values.forEach(created::append)
                                         values.clear()
@@ -555,7 +613,14 @@ class SmsXlsxStreamingReader(
  * Disk-backed random-access shared-string table. The fixed-width offset file allows O(1)
  * lookup without retaining a Long offset for every unique string in heap.
  */
-private class SmsSharedStringsDiskStore(cacheDirectory: File) : Closeable {
+internal class SmsSharedStringsDiskStore(
+    cacheDirectory: File,
+    private val maxDiskBytes: Long = MAX_SHARED_STRINGS_DISK_LIMIT_BYTES,
+    private val diskSpaceGuard: SmsSharedStringsDiskSpaceGuard? = null
+) : Closeable {
+    init {
+        require(maxDiskBytes >= 0L) { "حد تخزين السلاسل المشتركة لا يجوز أن يكون سالباً." }
+    }
     private val directory = cacheDirectory.apply {
         if (!exists() && !mkdirs()) {
             throw IOException("تعذر إنشاء مجلد التخزين المؤقت لسلاسل XLSX.")
@@ -567,6 +632,9 @@ private class SmsSharedStringsDiskStore(cacheDirectory: File) : Closeable {
     private val index = RandomAccessFile(indexFile, "rw")
     private val data = RandomAccessFile(dataFile, "rw")
     private var count = 0L
+    private var diskBytesWritten = 0L
+    private var nextFreeSpaceCheckAtBytes = 0L
+    private var nextFreeSpaceCheckAtNanos = 0L
     private val cache = LinkedHashMap<Long, String>(CACHE_CAPACITY, 0.75f, true)
     private var cacheMemoryBytes = 0L
 
@@ -577,6 +645,28 @@ private class SmsSharedStringsDiskStore(cacheDirectory: File) : Closeable {
         if (bytes.size > MAX_SHARED_STRING_BYTES) {
             throw IOException("تجاوزت قيمة نصية واحدة في XLSX الحد الآمن البالغ 16 MiB.")
         }
+        // The total spill budget includes both UTF-8 data records and their
+        // fixed-width 64-bit index entries; neither backing file can grow outside it.
+        val recordBytes = Integer.BYTES.toLong() + bytes.size.toLong()
+        val totalBytes = recordBytes + Long.SIZE_BYTES
+        if (totalBytes > maxDiskBytes - diskBytesWritten) {
+            throw IOException("تجاوز فهرس السلاسل المشتركة في XLSX الحد التراكمي الآمن على القرص.")
+        }
+        // Check capacity at bounded intervals and at most once per minute. Android's
+        // allocatable-space API can reclaim cached files; the byte cap remains strict even
+        // between checks and when the reader is used without an Android guard in unit tests.
+        val nowNanos = System.nanoTime()
+        if (diskSpaceGuard != null &&
+            diskBytesWritten >= nextFreeSpaceCheckAtBytes &&
+            nowNanos >= nextFreeSpaceCheckAtNanos
+        ) {
+            diskSpaceGuard.ensureAvailable(
+                directory,
+                DISK_SAFETY_RESERVE_BYTES + FREE_SPACE_CHECK_INTERVAL_BYTES
+            )
+            nextFreeSpaceCheckAtBytes = diskBytesWritten + FREE_SPACE_CHECK_INTERVAL_BYTES
+            nextFreeSpaceCheckAtNanos = nowNanos + SPACE_CHECK_INTERVAL_NANOS
+        }
         val offset = data.length()
         data.seek(offset)
         data.writeInt(bytes.size)
@@ -584,6 +674,7 @@ private class SmsSharedStringsDiskStore(cacheDirectory: File) : Closeable {
         index.seek(count * Long.SIZE_BYTES)
         index.writeLong(offset)
         count++
+        diskBytesWritten += totalBytes
     }
 
     @Synchronized
@@ -638,5 +729,9 @@ private class SmsSharedStringsDiskStore(cacheDirectory: File) : Closeable {
         const val CACHE_MEMORY_LIMIT_BYTES = 8L * 1024L * 1024L
         const val STRING_OBJECT_OVERHEAD_BYTES = 40L
         const val MAX_SHARED_STRING_BYTES = 16 * 1024 * 1024
+        const val MAX_SHARED_STRINGS_DISK_LIMIT_BYTES = 1024L * 1024L * 1024L
+        const val DISK_SAFETY_RESERVE_BYTES = 128L * 1024L * 1024L
+        const val FREE_SPACE_CHECK_INTERVAL_BYTES = 16L * 1024L * 1024L
+        const val SPACE_CHECK_INTERVAL_NANOS = 60_000_000_000L
     }
 }

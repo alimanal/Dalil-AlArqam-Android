@@ -2,12 +2,17 @@ package com.example
 
 import com.example.domain.sms.SmsColumnDetector
 import com.example.domain.sms.SmsStreamingReaderFactory
+import com.example.domain.sms.SmsSharedStringsDiskStore
+import com.example.domain.sms.SmsSharedStringsDiskSpaceGuard
 import com.example.domain.sms.SmsTemplatePeek
 import com.example.domain.sms.SmsTemplatePeekResult
+import com.example.domain.sms.SmsXlsxStreamingReader
+import com.example.domain.sms.SmsWorkbookSheet
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -21,6 +26,69 @@ import java.util.zip.ZipOutputStream
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class SmsXlsxStreamingReaderTests {
+    @Test
+    fun sharedStringDiskSpillStopsAtCumulativeByteLimitAndCleansFiles() {
+        val directory = java.nio.file.Files.createTempDirectory("sms-shared-spill-limit").toFile()
+        val store = SmsSharedStringsDiskStore(directory, maxDiskBytes = 23L)
+        try {
+            // 4-byte length prefix + 3 UTF-8 bytes + one 8-byte index entry.
+            store.append("abc")
+            assertEquals("abc", store.get(0L))
+            var rejected = false
+            try {
+                store.append("12345") // Data record plus another 8-byte index entry exceeds 23 bytes.
+            } catch (_: IOException) {
+                rejected = true
+            }
+            assertTrue("Disk spill must reject writes beyond the cumulative limit.", rejected)
+            assertEquals("The first bounded entry must remain readable.", "abc", store.get(0L))
+            assertEquals("A rejected append must not publish a second index entry.", null, store.get(1L))
+            val indexFiles = directory.listFiles().orEmpty().filter { it.name.startsWith("sms-shared-strings-index-") }
+            val dataFiles = directory.listFiles().orEmpty().filter { it.name.startsWith("sms-shared-strings-data-") }
+            assertEquals(1, indexFiles.size)
+            assertEquals(1, dataFiles.size)
+            assertTrue(indexFiles.single().length() <= 8L)
+            assertTrue(dataFiles.single().length() <= 7L)
+        } finally {
+            store.close()
+        }
+        assertFalse(
+            "Closing the spill store must remove both temporary files.",
+            directory.listFiles().orEmpty().any {
+                it.name.startsWith("sms-shared-strings-index-") ||
+                    it.name.startsWith("sms-shared-strings-data-")
+            }
+        )
+        directory.deleteRecursively()
+    }
+
+    @Test
+    fun sharedStringDiskStoreChecksAllocatableCapacityAtBoundedIntervals() {
+        val directory = java.nio.file.Files.createTempDirectory("sms-shared-space-guard").toFile()
+        val checkedReservations = ArrayList<Long>()
+        val guard = SmsSharedStringsDiskSpaceGuard { checkedDirectory, requiredBytes ->
+            assertEquals(directory.canonicalFile, checkedDirectory.canonicalFile)
+            checkedReservations += requiredBytes
+        }
+        val store = SmsSharedStringsDiskStore(
+            cacheDirectory = directory,
+            maxDiskBytes = 1_024L * 1_024L,
+            diskSpaceGuard = guard
+        )
+        try {
+            repeat(100) { index -> store.append("row-$index") }
+            assertEquals(
+                "The free-space guard must check once at the start, not once per shared string.",
+                listOf(144L * 1024L * 1024L),
+                checkedReservations
+            )
+            assertEquals(100, (0L until 100L).count { store.get(it) != null })
+        } finally {
+            store.close()
+            directory.deleteRecursively()
+        }
+    }
+
     @Test
     fun fullReaderDoesNotExpandDocumentTypeEntitiesInWorksheetXml() = runBlocking {
         val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-no-docdecl").toFile()
@@ -681,4 +749,36 @@ class SmsXlsxStreamingReaderTests {
         zip.write(content.toByteArray(Charsets.UTF_8))
         zip.closeEntry()
     }
+
+    @Test
+    fun validatedWorksheetEntryPathDoesNotReopenWorkbookRelationships() {
+        val directory = java.nio.file.Files.createTempDirectory("sms-validated-entry").toFile()
+        val file = File.createTempFile("sms-validated-entry-", ".xlsx", directory)
+        try {
+            ZipOutputStream(file.outputStream().buffered()).use { zip ->
+                addEntry(
+                    zip,
+                    "xl/worksheets/sheet1.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData/></worksheet>"""
+                )
+            }
+
+            val reader = SmsXlsxStreamingReader(file, directory)
+            try {
+                assertEquals(
+                    SmsWorkbookSheet("Messages", "xl/worksheets/sheet1.xml"),
+                    reader.resolveValidatedSingleSheet("Messages", "xl/worksheets/sheet1.xml")
+                )
+                assertNull(reader.resolveValidatedSingleSheet("Messages", "xl/worksheets/missing.xml"))
+                assertNull(reader.resolveValidatedSingleSheet("Messages", "xl/worksheets/../workbook.xml"))
+                assertNull(reader.resolveValidatedSingleSheet("Messages", null))
+            } finally {
+                reader.close()
+            }
+        } finally {
+            file.delete()
+            directory.deleteRecursively()
+        }
+    }
+
 }

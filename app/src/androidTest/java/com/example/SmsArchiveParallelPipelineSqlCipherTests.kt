@@ -1,6 +1,19 @@
 package com.example
 
 import androidx.room.Room
+import java.util.zip.ZipOutputStream
+import java.util.zip.ZipEntry
+import java.util.UUID
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.encodeToString
+import com.example.domain.sms.SmsSheetImportMapping
+import com.example.domain.sms.SmsRawSpreadsheetRow
+import com.example.domain.sms.SmsImportPipeline
+import com.example.domain.sms.SmsArchiveImportWorker
+import com.example.DaleelApplication
+import androidx.work.workDataOf
+import androidx.work.testing.TestListenableWorkerBuilder
+import androidx.work.ListenableWorker
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.data.db.DaleelDatabase
@@ -10,6 +23,8 @@ import com.example.data.db.entity.SmsArchiveFileEntity
 import com.example.data.db.entity.SmsMessageEntity
 import com.example.security.BackupEngine
 import com.example.domain.sms.SmsArchiveParallelBatchPipeline
+import com.example.domain.sms.SmsArchiveImportTaskJournal
+import com.example.domain.sms.SmsArchiveImportTask
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
@@ -18,6 +33,7 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -399,4 +415,297 @@ class SmsArchiveParallelPipelineSqlCipherTests {
             context.deleteDatabase(databaseName)
         }
     }
+
+    @Test
+    fun rowCheckpointResumesAfterSqlCipherCommitWindowWithoutLosingOrDuplicatingRows() = runBlocking {
+        System.loadLibrary("sqlcipher")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val databaseName = "sms-row-checkpoint-${System.nanoTime()}.db"
+        val databaseFile = context.getDatabasePath(databaseName)
+        val passphrase = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        val database = Room.databaseBuilder(context, DaleelDatabase::class.java, databaseName)
+            .openHelperFactory(SupportOpenHelperFactory(passphrase))
+            .addCallback(DaleelDatabase.SEED_CALLBACK)
+            .build()
+        val batchId = "row-checkpoint-${System.nanoTime()}"
+        val taskId = "row-checkpoint-task-${System.nanoTime()}"
+        val journal = SmsArchiveImportTaskJournal(context)
+        try {
+            database.openHelper.writableDatabase
+            val dao = database.smsArchiveDao()
+            val ownerPhone = "+967771234567"
+            val archiveId = dao.insertArchive(
+                SmsArchiveEntity(
+                    name = "SQLCipher row checkpoint integration",
+                    ownerName = "CI",
+                    ownerPhone = ownerPhone,
+                    createdAt = 1L,
+                    updatedAt = 1L
+                )
+            )
+            val sourceFileId = dao.insertArchiveFile(
+                SmsArchiveFileEntity(
+                    archiveId = archiveId,
+                    fileName = "row-checkpoint.xlsx",
+                    contentHash = "row-checkpoint-content",
+                    importedAt = 1L,
+                    status = "IMPORTING"
+                )
+            )
+            val task = SmsArchiveImportTask(
+                taskId = taskId,
+                archiveId = archiveId,
+                fileName = "row-checkpoint.xlsx",
+                stagedFilePath = File(context.cacheDir, "row-checkpoint.xlsx").absolutePath,
+                contentHash = "row-checkpoint-content",
+                mappingsJson = "[]",
+                sourceFileId = sourceFileId,
+                batchId = batchId,
+                lastCommittedRowNumber = 0L
+            )
+            journal.saveBatch(listOf(task))
+
+            fun message(row: Long, body: String) = SmsMessageEntity(
+                archiveId = archiveId,
+                sourceFileId = sourceFileId,
+                sheetName = "Messages",
+                rowNumber = row,
+                senderRaw = ownerPhone,
+                receiverRaw = "+967770000001",
+                senderNormalized = ownerPhone,
+                receiverNormalized = "+967770000001",
+                body = body,
+                timestampMs = 1_800_000_000_000L + row,
+                importedAt = 1_800_000_000_100L
+            )
+
+            // Simulate process death after SQLCipher committed row 1 but before the
+            // separate AtomicFile journal checkpoint was advanced.
+            val firstCommit = dao.insertMessagesDeduplicatedFast(
+                database = database,
+                messages = listOf(message(1L, "committed before crash")),
+                ownerPhone = ownerPhone,
+                detectSourceRowReplay = false
+            )
+            assertEquals(1, firstCommit.inserted)
+            assertEquals(0L, journal.get(taskId)!!.lastCommittedRowNumber)
+
+            // A replacement Worker must replay from row 1. The SQLCipher source-row
+            // identity recognizes the already committed row, then allows row 2 to insert.
+            val afterCrashReplay = dao.insertMessagesDeduplicatedFast(
+                database = database,
+                messages = listOf(
+                    message(1L, "committed before crash"),
+                    message(2L, "committed after resume")
+                ),
+                ownerPhone = ownerPhone,
+                detectSourceRowReplay = true
+            )
+            assertEquals(1, afterCrashReplay.inserted)
+            assertEquals(0, afterCrashReplay.duplicateInArchive)
+            assertEquals(0, afterCrashReplay.ignoredSourceRowConflicts)
+            assertEquals(2L, dao.countMessagesForSourceFile(sourceFileId))
+
+            val recoveredTask = journal.get(taskId)!!
+            assertEquals(0L, recoveredTask.lastCommittedRowNumber)
+            // This save is deliberately after the successful Room/SQLCipher transaction.
+            journal.save(
+                recoveredTask.copy(
+                    lastCommittedRowNumber = 2L,
+                    committedTotalRows = 2L,
+                    committedInsertedRows = 1L,
+                    committedDuplicateRows = 0L
+                )
+            )
+
+            // Simulate another Worker instance and ensure the complete durable counters
+            // are restored before it continues beyond the committed row cursor.
+            val resumed = SmsArchiveImportTaskJournal(context).get(taskId)!!
+            assertEquals(2L, resumed.lastCommittedRowNumber)
+            assertEquals(2L, resumed.committedTotalRows)
+            assertEquals(1L, resumed.committedInsertedRows)
+            assertEquals(0L, resumed.committedDuplicateRows)
+            val finalChunk = dao.insertMessagesDeduplicatedFast(
+                database = database,
+                messages = listOf(message(3L, "third row after resume")),
+                ownerPhone = ownerPhone,
+                detectSourceRowReplay = true
+            )
+            assertEquals(1, finalChunk.inserted)
+            journal.save(
+                resumed.copy(
+                    lastCommittedRowNumber = 3L,
+                    committedTotalRows = 3L,
+                    committedInsertedRows = 2L,
+                    committedDuplicateRows = 0L
+                )
+            )
+            assertEquals(3L, dao.countMessagesForSourceFile(sourceFileId))
+            assertEquals(3L, SmsArchiveImportTaskJournal(context).get(taskId)!!.lastCommittedRowNumber)
+        } finally {
+            journal.delete(taskId)
+            journal.deleteBatch(batchId)
+            database.close()
+            passphrase.fill(0)
+            context.deleteDatabase(databaseName)
+            File(databaseFile.path + "-wal").delete()
+            File(databaseFile.path + "-shm").delete()
+        }
+    }
+
+    @Test
+    fun actualBatchWorkerResumesCommittedSqlCipherRowAndCompletesArchive() = runBlocking {
+        System.loadLibrary("sqlcipher")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val app = context.applicationContext as DaleelApplication
+        val database = app.container.databaseManager.getDatabase()
+        database.openHelper.writableDatabase
+        val dao = database.smsArchiveDao()
+        val ownerPhone = "+967771234567"
+        val peerPhone = "+967770000001"
+        val now = System.currentTimeMillis()
+        val archiveId = dao.insertArchive(
+            SmsArchiveEntity(
+                name = "SQLCipher real SMS Worker integration",
+                ownerName = "CI Worker",
+                ownerPhone = ownerPhone,
+                createdAt = now,
+                updatedAt = now
+            )
+        )
+        val contentHash = "sms-worker-e2e-" + UUID.randomUUID().toString()
+        val sourceFileId = dao.insertArchiveFile(
+            SmsArchiveFileEntity(
+                archiveId = archiveId,
+                fileName = "sms-worker-e2e.xlsx",
+                contentHash = contentHash,
+                importedAt = now,
+                status = "IMPORTING"
+            )
+        )
+        val batchId = "worker-e2e-" + UUID.randomUUID().toString()
+        val taskId = "worker-task-" + UUID.randomUUID().toString()
+        val stagedFile = File(context.cacheDir, "sms-worker-e2e-" + UUID.randomUUID().toString() + ".xlsx")
+        val journal = SmsArchiveImportTaskJournal(context)
+        try {
+            fun cell(reference: String, value: String): String =
+                "<c r=\"$reference\" t=\"inlineStr\"><is><t>$value</t></is></c>"
+
+            fun row(number: Int, values: List<String>): String =
+                "<row r=\"$number\">" + values.mapIndexed { column, value ->
+                    cell("${('A'.code + column).toChar()}$number", value)
+                }.joinToString("") + "</row>"
+
+            val headers = listOf("Sends", "Receives", "DateSend", "DateReceive", "Messages")
+            val firstValues = listOf(
+                ownerPhone,
+                peerPhone,
+                "2026-12-05 14:35:00",
+                "2026-12-05 14:36:00",
+                "رسالة شخصية محفوظة قبل توقف العامل"
+            )
+            val secondValues = listOf(
+                ownerPhone,
+                peerPhone,
+                "2026-12-05 14:37:00",
+                "2026-12-05 14:38:00",
+                "رسالة شخصية بعد استئناف العامل"
+            )
+            val worksheet = """<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>${row(1, headers)}${row(2, firstValues)}${row(3, secondValues)}</sheetData></worksheet>"""
+            ZipOutputStream(stagedFile.outputStream().buffered()).use { zip ->
+                fun addEntry(name: String, value: String) {
+                    zip.putNextEntry(ZipEntry(name))
+                    zip.write(value.toByteArray(Charsets.UTF_8))
+                    zip.closeEntry()
+                }
+                addEntry(
+                    "xl/workbook.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>"""
+                )
+                addEntry(
+                    "xl/_rels/workbook.xml.rels",
+                    """<?xml version="1.0" encoding="UTF-8"?><Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"""
+                )
+                addEntry("xl/worksheets/sheet1.xml", worksheet)
+            }
+
+            val mapping = SmsSheetImportMapping(
+                sheetName = "Messages",
+                senderColumn = 0,
+                receiverColumn = 1,
+                bodyColumn = 4,
+                dateColumn = 2,
+                receivedTimestampColumn = 3,
+                sentTimestampColumn = 2,
+                ownerPhone = ownerPhone,
+                ownerName = "CI Worker",
+                sheetEntryPath = "xl/worksheets/sheet1.xml",
+                hasHeaderRow = true,
+                headerRowNumber = 1L,
+                ownerPhoneRequired = true
+            )
+            val serializedMapping = Json.encodeToString(listOf(mapping))
+            val preexistingMessage = SmsImportPipeline.mapRow(
+                row = SmsRawSpreadsheetRow("Messages", 2L, firstValues),
+                mapping = mapping.toDomain(),
+                archiveId = archiveId,
+                sourceFileId = sourceFileId
+            ).message ?: throw AssertionError("The SQLCipher replay fixture must map to a valid SMS message.")
+            val preexisting = dao.insertMessagesDeduplicatedFast(
+                database = database,
+                messages = listOf(preexistingMessage),
+                ownerPhone = ownerPhone,
+                detectSourceRowReplay = false
+            )
+            assertEquals(1, preexisting.inserted)
+            assertEquals(1L, dao.countMessagesForSourceFile(sourceFileId))
+
+            journal.saveBatch(
+                listOf(
+                    SmsArchiveImportTask(
+                        taskId = taskId,
+                        archiveId = archiveId,
+                        fileName = "sms-worker-e2e.xlsx",
+                        stagedFilePath = stagedFile.absolutePath,
+                        contentHash = contentHash,
+                        mappingsJson = serializedMapping,
+                        sourceFileId = sourceFileId,
+                        batchId = batchId,
+                        batchIndex = 1,
+                        batchCount = 1
+                    )
+                )
+            )
+
+            // The production Worker deliberately requires the Application type so it
+            // uses the real SQLCipher DatabaseManager and the app's encryption key.
+            val worker = TestListenableWorkerBuilder<SmsArchiveImportWorker>(
+                app,
+                inputData = workDataOf(SmsArchiveImportWorker.KEY_BATCH_ID to batchId)
+            ).build()
+            val workResult = worker.doWork()
+
+            assertTrue("The real SMS batch worker must finish successfully.", workResult is ListenableWorker.Result.Success)
+            // The Worker owns a separate journal instance; reopen after doWork() to
+            // assert the manifest persisted to disk rather than the pre-run in-memory cache.
+            val completed = requireNotNull(SmsArchiveImportTaskJournal(context).getBatchManifest(batchId))
+            assertEquals(true, completed.isComplete)
+            assertEquals(1, completed.importedFiles)
+            assertEquals(2L, completed.totalRows)
+            assertEquals(2L, completed.importedRows)
+            assertEquals(
+                "A replay of the committed row from this same source file is not an archive-level duplicate.",
+                0L,
+                completed.duplicateRows
+            )
+            assertEquals(2L, dao.countMessagesForSourceFile(sourceFileId))
+            assertEquals("COMPLETED", dao.observeFiles(archiveId).first().single().status)
+        } finally {
+            journal.deleteBatch(batchId)
+            stagedFile.delete()
+            dao.deleteArchive(archiveId)
+        }
+    }
+
+
 }

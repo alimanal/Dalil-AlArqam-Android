@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.domain.sms.SmsImportFilter
+import com.example.domain.normalization.PhoneNormalizer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -248,5 +249,68 @@ class SmsImportFilterTests {
         )
         assertEquals(SmsImportFilter.Decision.KEEP, result.decision)
     }
+
+    @Test
+    fun preNormalizedClassifierMatchesStandardClassifierForRepresentativeMessages() {
+        val messages = listOf(
+            SmsImportFilter.Message("+967771234567", "+967770000001", "مرحبا كيف حالك"),
+            SmsImportFilter.Message("YOU", "+967771234567", "رصيدك المتبقي 10"),
+            SmsImportFilter.Message("+967771234567", "+967770000001", "رمز التحقق 123456"),
+            SmsImportFilter.Message("+967771234567", "+967770000001", "عرض خاص لفترة محدودة"),
+            SmsImportFilter.Message("771234567", "712345678", "مكالمة فائتة من 771234567"),
+            SmsImportFilter.Message("+966501234567", "+967771234567", "Hello friend"),
+            SmsImportFilter.Message("unknown", "+967771234567", "رسالة شخصية")
+        )
+        val settings = listOf(
+            SmsImportFilter.Settings(),
+            SmsImportFilter.Settings(excludeKnownCarriers = false),
+            SmsImportFilter.Settings(excludeAdvertisements = false),
+            SmsImportFilter.Settings(excludeMissedCallNotifications = false),
+            SmsImportFilter.Settings(
+                allowedSenders = setOf("YOU"),
+                allowedPhrases = setOf("مرحبا"),
+                excludeKnownCarriers = true,
+                excludeAdvertisements = true,
+                excludeMissedCallNotifications = true
+            )
+        )
+        messages.forEach { message ->
+            settings.forEach { options ->
+                val senderPhone = PhoneNormalizer.normalize(message.sender, "YE")
+                val receiverPhone = PhoneNormalizer.normalize(message.receiver, "YE")
+                val fast = SmsImportFilter.classifyNormalized(
+                    message = message,
+                    senderPhone = senderPhone,
+                    receiverPhone = receiverPhone,
+                    senderToken = SmsImportFilter.normalizedSenderToken(message.sender),
+                    normalizedBody = SmsImportFilter.normalizedBodyForFiltering(message.body),
+                    settings = options
+                )
+                assertEquals(SmsImportFilter.classify(message, options), fast)
+            }
+        }
+
+        listOf(
+            Triple("+967771234567", "مرحبا", true),
+            Triple("+966501234567", "عرض خاص", true),
+            Triple("+967770000001", "مكالمة فائتة من 771234567", false)
+        ).forEach { (peerRaw, body, peerIsSender) ->
+            val peer = PhoneNormalizer.normalize(peerRaw, "YE")
+            val senderToken = if (peerIsSender) SmsImportFilter.normalizedSenderToken(peerRaw) else ""
+            val normalizedBody = SmsImportFilter.normalizedBodyForFiltering(body)
+            val fast = SmsImportFilter.classifyWithUnknownOwnerNormalized(
+                peer = peer,
+                peerIsSender = peerIsSender,
+                senderToken = senderToken,
+                normalizedBody = normalizedBody,
+                settings = SmsImportFilter.Settings()
+            )
+            assertEquals(
+                SmsImportFilter.classifyWithUnknownOwner(peerRaw, body, peerIsSender),
+                fast
+            )
+        }
+    }
+
 
 }

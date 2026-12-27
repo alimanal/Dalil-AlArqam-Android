@@ -1005,6 +1005,12 @@ fun DaleelRootApp(
                                     onRemoveFolderFromBatch = { smsVm.removeFolderFromBatch(it) },
                                     onPrepareFolderBatch = { smsVm.prepareFolderBatchImport() },
                                     onCancelFolderBatch = { smsVm.cancelFolderBatch() },
+                                    onRetryPausedImport = {
+                                        pendingPinAction = PendingPinAction(
+                                            title = "تأكيد إعادة محاولة استيراد رسائل SMS",
+                                            subtitle = "أدخل رمز المالك لاستئناف الدفعة من آخر صف محفوظ مع الحفاظ على الرسائل المثبتة"
+                                        ) { smsVm.retryPausedSmsImport() }
+                                    },
                                     onStartImport = {
                                         pendingPinAction = PendingPinAction(
                                             title = "تأكيد استيراد رسائل SMS",

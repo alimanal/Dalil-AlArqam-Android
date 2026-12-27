@@ -2,6 +2,7 @@ package com.example.domain.sms
 
 import java.util.Locale
 import com.example.domain.normalization.PhoneNormalizer
+import com.example.domain.normalization.NormalizedPhoneResult
 import com.example.domain.normalization.ArabicNormalizer
 
 /**
@@ -133,6 +134,24 @@ object SmsImportFilter {
         settings: Settings = Settings()
     ): Result {
         val peer = PhoneNormalizer.normalize(peerPhone, "YE")
+        val senderToken = if (peerIsSender) normalizeToken(peerPhone) else ""
+        val normalizedBody = normalizeBody(ArabicNormalizer.normalize(body))
+        return classifyWithUnknownOwnerNormalized(
+            peer = peer,
+            peerIsSender = peerIsSender,
+            senderToken = senderToken,
+            normalizedBody = normalizedBody,
+            settings = settings
+        )
+    }
+
+    internal fun classifyWithUnknownOwnerNormalized(
+        peer: NormalizedPhoneResult,
+        peerIsSender: Boolean,
+        senderToken: String,
+        normalizedBody: String,
+        settings: Settings = Settings()
+    ): Result {
         if (!peer.isValid) {
             return Result(
                 Decision.EXCLUDE,
@@ -141,8 +160,6 @@ object SmsImportFilter {
             )
         }
 
-        val senderToken = if (peerIsSender) normalizeToken(peerPhone) else ""
-        val normalizedBody = normalizeBody(ArabicNormalizer.normalize(body))
         if (settings.excludeKnownCarriers && peerIsSender && isKnownCarrierSender(senderToken)) {
             return Result(Decision.EXCLUDE, Reason.KNOWN_CARRIER_SENDER, "رسالة واردة من معرّف معروف لشركة اتصالات.")
         }
@@ -188,15 +205,40 @@ object SmsImportFilter {
     }
 
     fun classify(message: Message, settings: Settings = Settings()): Result {
-        val sender = normalizeToken(message.sender)
-        val body = normalizeBody(ArabicNormalizer.normalize(message.body))
+        val senderToken = normalizeToken(message.sender)
+        val normalizedBody = normalizeBody(ArabicNormalizer.normalize(message.body))
+        val senderPhone = PhoneNormalizer.normalize(message.sender, "YE")
+        val receiverPhone = PhoneNormalizer.normalize(message.receiver, "YE")
+        return classifyNormalized(
+            message = message,
+            senderPhone = senderPhone,
+            receiverPhone = receiverPhone,
+            senderToken = senderToken,
+            normalizedBody = normalizedBody,
+            settings = settings
+        )
+    }
 
+    internal fun normalizedSenderToken(value: String): String = normalizeToken(value)
+
+    internal fun normalizedBodyForFiltering(value: String): String =
+        normalizeBody(ArabicNormalizer.normalize(value))
+
+    /** Reuses phone and text normalization already performed by the spreadsheet row mapper. */
+    internal fun classifyNormalized(
+        message: Message,
+        senderPhone: NormalizedPhoneResult,
+        receiverPhone: NormalizedPhoneResult,
+        senderToken: String,
+        normalizedBody: String,
+        settings: Settings = Settings()
+    ): Result {
+        val sender = senderToken
+        val body = normalizedBody
         if (settings.excludeKnownCarriers && isKnownCarrierSender(sender)) {
             return Result(Decision.EXCLUDE, Reason.KNOWN_CARRIER_SENDER, "رسالة واردة من معرّف معروف لشركة اتصالات.")
         }
 
-        val senderPhone = PhoneNormalizer.normalize(message.sender, "YE")
-        val receiverPhone = PhoneNormalizer.normalize(message.receiver, "YE")
         if (!senderPhone.isValid || !receiverPhone.isValid) {
             return Result(
                 Decision.EXCLUDE,

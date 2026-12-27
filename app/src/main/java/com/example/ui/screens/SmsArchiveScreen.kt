@@ -120,7 +120,8 @@ fun SmsArchiveScreen(
     onSelectAllArchivesForManagement: () -> Unit = {},
     onClearArchiveManagementSelection: () -> Unit = {},
     onToggleArchiveManagementSelection: (List<Long>) -> Unit = {},
-    onMoveSelectedArchivesToYear: (Int) -> Unit = {}
+    onMoveSelectedArchivesToYear: (Int) -> Unit = {},
+    onRetryPausedImport: () -> Unit = {}
 ) {
     var showCreateArchivePathDialog by rememberSaveable { mutableStateOf(false) }
     var showFilesPeriodDialog by rememberSaveable { mutableStateOf(false) }
@@ -251,7 +252,19 @@ fun SmsArchiveScreen(
             }
 
             state.errorMessage?.let { message ->
-                item(key = "sms_archive_error") { NoticeCard(message, true) }
+                item(key = "sms_archive_error") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        NoticeCard(message, true)
+                        if (isOwner && state.pausedImportBatchId != null && !state.isImporting) {
+                            Button(
+                                onClick = onRetryPausedImport,
+                                modifier = Modifier.fillMaxWidth().testTag("sms_archive_retry_paused_import")
+                            ) {
+                                Text("إعادة محاولة دفعة الاستيراد المتوقفة")
+                            }
+                        }
+                    }
+                }
             }
             state.infoMessage?.let { message ->
                 item(key = "sms_archive_info") { NoticeCard(message, false) }
