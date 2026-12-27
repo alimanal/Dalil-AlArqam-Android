@@ -23,6 +23,7 @@ import org.apache.poi.hssf.record.StringRecord
 import org.apache.poi.poifs.filesystem.POIFSFileSystem
 import org.apache.poi.ss.usermodel.DataFormatter
 import java.io.FilterInputStream
+import java.io.FileInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.File
@@ -123,7 +124,7 @@ internal class SmsXlsStreamingReader(
             override fun abortableProcessRecord(record: Record): Short {
                 // This guard runs for every BIFF record, including workbook metadata.
                 if (SystemClock.elapsedRealtime() >= deadlineMs) {
-                    throw IOException("انتهت مهلة معاينة ملف XLS بعد 10 ثوانٍ.")
+                    throw SmsXlsPreviewDeadlineExceededException("انتهت مهلة معاينة ملف XLS بعد 10 ثوانٍ.")
                 }
                 formatTracker.processRecord(record)
 
@@ -213,19 +214,21 @@ internal class SmsXlsStreamingReader(
         }
 
         val request = HSSFRequest().apply { addListenerForAllRecords(listener) }
-        POIFSFileSystem(file, true).use { fileSystem ->
-            val workbookStreamName = when {
-                fileSystem.root.hasEntry("Workbook") -> "Workbook"
-                fileSystem.root.hasEntry("Book") -> "Book"
-                else -> throw IOException("لا يحتوي ملف XLS على تدفق Workbook صالح.")
-            }
-            // Check the deadline during the underlying stream reads too. Large SST records
-            // can otherwise spend significant time being decoded before the next listener call.
-            fileSystem.createDocumentInputStream(workbookStreamName).use { document ->
-                HSSFEventFactory().abortableProcessEvents(
-                    request,
-                    DeadlineInputStream(document, deadlineMs)
-                )
+        FileInputStream(file).use { source ->
+            SmsXlsDeadlineInputStream(source, deadlineMs).use { deadlineSource ->
+                POIFSFileSystem(deadlineSource).use { fileSystem ->
+                    val workbookStreamName = when {
+                        fileSystem.root.hasEntry("Workbook") -> "Workbook"
+                        fileSystem.root.hasEntry("Book") -> "Book"
+                        else -> throw IOException("لا يحتوي ملف XLS على تدفق Workbook صالح.")
+                    }
+                    // Keep the same deadline while processing the workbook stream after OLE2 opens.
+                    fileSystem.createDocumentInputStream(workbookStreamName).use { document ->
+                        SmsXlsDeadlineInputStream(document, deadlineMs).use { deadlineWorkbook ->
+                            HSSFEventFactory().abortableProcessEvents(request, deadlineWorkbook)
+                        }
+                    }
+                }
             }
         }
         flushCurrentRow()
@@ -296,29 +299,6 @@ internal class SmsXlsStreamingReader(
         BigDecimal.valueOf(value).stripTrailingZeros().toPlainString()
     }.getOrDefault(value.toString())
 
-    private class DeadlineInputStream(
-        input: InputStream,
-        private val deadlineMs: Long
-    ) : FilterInputStream(input) {
-        override fun read(): Int {
-            checkDeadline()
-            return super.read()
-        }
-
-        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-            if (length == 0) return 0
-            checkDeadline()
-            // Force the parser to revisit the deadline between bounded chunks of large BIFF records.
-            return super.read(buffer, offset, minOf(length, READ_CHUNK_BYTES))
-        }
-
-        private fun checkDeadline() {
-            if (SystemClock.elapsedRealtime() >= deadlineMs) {
-                throw IOException("انتهت مهلة معاينة ملف XLS بعد 10 ثوانٍ.")
-            }
-        }
-    }
-
     private companion object {
         private const val MAX_PREVIEW_PHYSICAL_ROW = 65L
         private const val MAX_PREVIEW_COLUMNS = 64
@@ -326,8 +306,37 @@ internal class SmsXlsStreamingReader(
         private const val MAX_PREVIEW_ROW_TEXT_CHARS = 2L * 1024L * 1024L
         private const val PREVIEW_DATA_ROWS = 5
         private const val DEFAULT_PREVIEW_TIMEOUT_MS = 10_000L
-        private const val READ_CHUNK_BYTES = 8 * 1024
         private const val CONTINUE_PROCESSING: Short = 0
         private const val STOP_PROCESSING: Short = -1
+    }
+}
+
+/** Distinguishes an expired bounded preview from an ordinary corrupt-workbook result. */
+internal class SmsXlsPreviewDeadlineExceededException(message: String) : IOException(message)
+
+/** Deadline guard used during both OLE2/POIFS construction and BIFF workbook parsing. */
+internal class SmsXlsDeadlineInputStream(
+    input: InputStream,
+    private val deadlineMs: Long
+) : FilterInputStream(input) {
+    override fun read(): Int {
+        checkDeadline()
+        return super.read()
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (length == 0) return 0
+        checkDeadline()
+        return super.read(buffer, offset, minOf(length, READ_CHUNK_BYTES))
+    }
+
+    private fun checkDeadline() {
+        if (SystemClock.elapsedRealtime() >= deadlineMs) {
+            throw SmsXlsPreviewDeadlineExceededException("انتهت مهلة معاينة ملف XLS بعد 10 ثوانٍ.")
+        }
+    }
+
+    private companion object {
+        private const val READ_CHUNK_BYTES = 8 * 1024
     }
 }
