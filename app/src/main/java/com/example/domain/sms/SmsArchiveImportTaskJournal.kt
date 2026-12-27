@@ -69,7 +69,8 @@ data class SmsArchiveImportBatchManifest(
     val lastFileName: String = "",
     val isComplete: Boolean = false,
     val resultAcknowledged: Boolean = false,
-    val duplicateRows: Long = 0L
+    val duplicateRows: Long = 0L,
+    val pausedFailure: String? = null
 )
 
 @Serializable
@@ -441,7 +442,23 @@ class SmsArchiveImportTaskJournal(context: Context) {
     }
 
     fun getPendingBatchIds(): List<String> =
-        getBatchIds().filter { batchId -> getBatchManifest(batchId)?.resultAcknowledged != true }
+        getBatchIds().filter { batchId ->
+            val manifest = getBatchManifest(batchId)
+            manifest?.resultAcknowledged != true && manifest?.pausedFailure == null
+        }
+
+    /** A failed batch is retained for explicit recovery and must not auto-loop on app startup. */
+    @Synchronized
+    fun pauseBatch(batchId: String, reason: String) {
+        require(reason.isNotBlank()) { "سبب إيقاف دفعة SMS مطلوب." }
+        val manifest = requireNotNull(getBatchManifest(batchId)) { "سجل دفعة استيراد SMS غير موجود." }
+        val updated = manifest.copy(pausedFailure = reason.take(1_000))
+        saveManifest(updated)
+        manifestCache[batchId] = updated
+    }
+
+    fun getPausedBatchIds(): List<String> =
+        getBatchIds().filter { getBatchManifest(it)?.pausedFailure != null }
 
     @Synchronized
     fun markBatchResultAcknowledged(batchId: String) {
