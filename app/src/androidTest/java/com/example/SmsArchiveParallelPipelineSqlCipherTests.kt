@@ -28,6 +28,7 @@ import com.example.domain.sms.SmsArchiveImportTask
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
@@ -61,7 +62,7 @@ class SmsArchiveParallelPipelineSqlCipherTests {
     fun archiveOverviewDoesNotRecountMessageRowsUntilSourceFileCompletion() = runBlocking {
         System.loadLibrary("sqlcipher")
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val databaseName = "sms-overview-invalidation-\${System.nanoTime()}.db"
+        val databaseName = "sms-overview-invalidation-${System.nanoTime()}.db"
         val databaseFile = context.getDatabasePath(databaseName)
         val passphrase = ByteArray(32).also { SecureRandom().nextBytes(it) }
         val database = Room.databaseBuilder(context, DaleelDatabase::class.java, databaseName)
@@ -87,7 +88,7 @@ class SmsArchiveParallelPipelineSqlCipherTests {
                 SmsArchiveFileEntity(
                     archiveId = archiveId,
                     fileName = "overview-invalidation.xlsx",
-                    contentHash = "overview-invalidation-\${System.nanoTime()}",
+                    contentHash = "overview-invalidation-${System.nanoTime()}",
                     importedAt = 1L,
                     status = "IMPORTING"
                 )
