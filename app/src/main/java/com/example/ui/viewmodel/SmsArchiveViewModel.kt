@@ -469,6 +469,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     private val telemetryProcFdFailures = AtomicInteger(0)
     private val telemetryCopyMs = AtomicLong(0L)
     private val telemetryPreviewMs = AtomicLong(0L)
+    private val telemetryPreviewAcceptedFiles = AtomicInteger(0)
+    private val telemetryPreviewCandidateFiles = AtomicInteger(0)
     private val telemetrySqlCipherMs = AtomicLong(-1L)
     private val telemetryWorkerMs = AtomicLong(-1L)
     private val telemetryArchiveTotalMs = AtomicLong(-1L)
@@ -480,6 +482,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         telemetryProcFdFailures.set(0)
         telemetryCopyMs.set(0L)
         telemetryPreviewMs.set(0L)
+        telemetryPreviewAcceptedFiles.set(0)
+        telemetryPreviewCandidateFiles.set(0)
         telemetrySqlCipherMs.set(-1L)
         telemetryWorkerMs.set(-1L)
         telemetryArchiveTotalMs.set(-1L)
@@ -501,7 +505,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         val currentFile = telemetryCurrentFile.get()?.let { " | الجاري تحليله: $it" }.orEmpty()
         val summary = "المسح ${telemetryScanMs.get()}ms | الفحص الأولي ${telemetryPrecheckMs.get()}ms | " +
             "فشل /proc/self/fd ${telemetryProcFdFailures.get()} | النسخ ${telemetryCopyMs.get()}ms | " +
-            "Preview ${telemetryPreviewMs.get()}ms | SQLCipher $sql | Worker $worker | إجمالي الأرشفة $total$currentFile"
+            "Preview ${telemetryPreviewMs.get()}ms (قُبل ${telemetryPreviewAcceptedFiles.get()} من ${telemetryPreviewCandidateFiles.get()} ملفاً) | SQLCipher $sql | Worker $worker | إجمالي الأرشفة $total$currentFile"
         _state.update { it.copy(importTelemetrySummary = summary) }
     }
 
@@ -2016,6 +2020,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         }
                     }
                 }
+                telemetryPreviewAcceptedFiles.set(stagedPreviews.size)
+                telemetryPreviewCandidateFiles.set(indexedUris.size)
+                publishSmsTelemetry()
                 if (acceptedLimitSkippedCount > 0) {
                     skippedIssues += "تم بلوغ حد 500 ملف SMS صالح؛ تم تخطي ${acceptedLimitSkippedCount} ملفات إضافية دون نسخها إلى التخزين المؤقت."
                 }
@@ -2101,8 +2108,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         var stagingCopyElapsedMs = 0L
         var previewElapsedMs = 0L
         var previewStartedNanos = 0L
-        return try {
-            SmsArchivePrecheck.stageIfAccepted(
+        try {
+            val inspectedPreview = SmsArchivePrecheck.stageIfAccepted(
                 peek = {
                     val precheckStartedNanos = System.nanoTime()
                     try {
@@ -2376,6 +2383,17 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     }
                 }
             )
+            if (inspectedPreview == null) {
+                val reason = when (peekInspection?.result) {
+                    com.example.domain.sms.SmsTemplatePeekResult.NO_MATCH ->
+                        "لم يطابق أيّاً من قوالب SMS السبعة المعتمدة ضمن أول 200 صف."
+                    com.example.domain.sms.SmsTemplatePeekResult.INDETERMINATE ->
+                        "تعذر حسم معاينة XLS بعد النسخ المرحلي؛ لم يُثبت تطابقه مع قالب SMS معتمد."
+                    else -> "لم تُنتج معاينة الملف تعييناً صالحاً لأعمدة رسائل SMS."
+                }
+                throw IllegalArgumentException("$name: $reason")
+            }
+            inspectedPreview
         } finally {
             if (previewStartedNanos != 0L) {
                 if (previewElapsedMs == 0L) {
