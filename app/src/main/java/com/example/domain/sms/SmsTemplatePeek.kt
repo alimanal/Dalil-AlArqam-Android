@@ -153,6 +153,7 @@ internal object SmsTemplatePeek {
                         else -> zip.closeEntry()
                     }
                 }
+                SmsTemplatePeekResult.NO_MATCH
             }
         } catch (_: Exception) {
             // This is a strict template allowlist: malformed/incomplete peeks are not candidates.
