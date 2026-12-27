@@ -112,7 +112,7 @@ object SmsStreamingReaderFactory {
                 require(file.length() <= MAX_XLS_BYTES) {
                     "ملف XLS الثنائي أكبر من حد المعاينة الآمن البالغ 15 MiB."
                 }
-                SmsLegacyXlsStreamingReader(file, previewMode)
+                if (previewMode) SmsXlsStreamingReader(file) else SmsLegacyXlsStreamingReader(file, false)
             }
             else -> throw IllegalArgumentException("صيغة الملف غير مدعومة في استيراد SMS.")
         }
