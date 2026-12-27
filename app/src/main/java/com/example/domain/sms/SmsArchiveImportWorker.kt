@@ -595,6 +595,7 @@ class SmsArchiveImportWorker(
         var deltaReviewRows = 0L
         var lastPublishedRows = 0L
         var lastProcessedRowNumber = task.lastCommittedRowNumber
+        var lastCommittedRowNumber = task.lastCommittedRowNumber
         var lastPublishedAtMs = SystemClock.elapsedRealtime()
 
         suspend fun emitChunk(
@@ -621,6 +622,7 @@ class SmsArchiveImportWorker(
                     failure = failure
                 )
             )
+            lastCommittedRowNumber = lastProcessedRowNumber
             messages = ArrayList(BATCH_SIZE)
             deltaTotalRows = 0L
             deltaExcludedRows = 0L
@@ -639,7 +641,8 @@ class SmsArchiveImportWorker(
                     excludedRows = deltaExcludedRows,
                     invalidRows = deltaInvalidRows,
                     reviewRows = deltaReviewRows,
-                    lastRowNumber = lastProcessedRowNumber
+                    // Progress-only chunks must never checkpoint uncommitted message objects.
+                    lastRowNumber = lastCommittedRowNumber
                 )
             )
             deltaTotalRows = 0L
