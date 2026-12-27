@@ -326,6 +326,7 @@ class SmsArchiveImportWorker(
         // Files still waiting in the producer queue must not burn retry attempts.
         val startedAttemptCounts = ConcurrentHashMap<String, Int>()
         var retryRequired = false
+        var terminalFailure: String? = null
         var lastForegroundAtMs = SystemClock.elapsedRealtime()
         var lastUiProgressAtMs = lastForegroundAtMs
 
@@ -415,29 +416,20 @@ class SmsArchiveImportWorker(
                                 )
                                 retryRequired = true
                             } else {
-                                dao.deleteMessagesForSourceFile(preparedTask.sourceFileId)
+                                // A terminal read failure is not a successful skip: retain the
+                                // staged workbook, task journal and committed rows for recovery.
+                                val reason = failure.message
+                                    ?: "تعذر قراءة ملف Excel بعد استنفاد محاولاته."
                                 dao.updateFileStats(
-                                    preparedTask.sourceFileId,
-                                    0,
-                                    0,
-                                    0,
-                                    0,
-                                    0,
-                                    "FAILED"
+                                    fileId = preparedTask.sourceFileId,
+                                    totalRows = counters.totalRows,
+                                    importedRows = dao.countMessagesForSourceFile(preparedTask.sourceFileId),
+                                    excludedRows = counters.excludedRows,
+                                    invalidRows = counters.invalidRows,
+                                    reviewRows = counters.reviewRows,
+                                    status = "FAILED"
                                 )
-                                manifest = journal.recordTaskCompletion(
-                                    batchId = batchId,
-                                    taskId = task.taskId,
-                                    result = SmsArchiveImportTaskResult(
-                                        skippedFiles = 1,
-                                        skippedIssue = failure.message
-                                            ?: "تعذر قراءة ملف Excel بعد استنفاد محاولاته.",
-                                        lastFileName = task.fileName
-                                    )
-                                )
-                                preparedTask.sourceFile.delete()
-                                journal.delete(task.taskId)
-                                terminalCheckpointed = true
+                                terminalFailure = terminalFailure ?: task.fileName + ": " + reason
                             }
                         }
                     }
@@ -519,6 +511,10 @@ class SmsArchiveImportWorker(
 
         manifest = journal.getBatchManifest(batchId)
             ?: return Result.failure(workDataOf(KEY_ERROR to "تعذر استعادة ملخص دفعة SMS."))
+        terminalFailure?.let { reason ->
+            journal.pauseBatch(batchId, reason)
+            return Result.failure(workDataOf(KEY_ERROR to "توقفت دفعة SMS دون حذف ملفات الاستعادة أو الرسائل المحفوظة. " + reason))
+        }
         if (retryRequired) return Result.retry()
         if (!manifest.isComplete) {
             return Result.failure(workDataOf(KEY_ERROR to "توقفت دفعة SMS قبل اكتمال جميع ملفاتها."))
@@ -1046,22 +1042,18 @@ class SmsArchiveImportWorker(
             if (error !== persistenceFailure && SmsArchiveImportFailurePolicy.isPermanentReadFailure(error)) {
                 sourceFileId?.let { failedFileId ->
                     runCatching {
-                        dao.deleteMessagesForSourceFile(failedFileId)
-                        dao.updateFileStats(failedFileId, 0, 0, 0, 0, 0, "FAILED")
+                        dao.updateFileStats(failedFileId, totalRows, dao.countMessagesForSourceFile(failedFileId),
+                            excludedRows, invalidRows, reviewRows, "FAILED")
                     }.fold(onSuccess = {}, onFailure = {})
                 }
-                if (task.batchId == null) {
-                    sourceFile.delete()
-                    journal.delete(taskId)
-                }
+                // Preserve the staged source and journal; failure is never reported as a successful skip.
                 val output = workDataOf(
-                    KEY_ERROR to (error.message ?: "ملف Excel تالف أو محمي ولا يمكن قراءته."),
-                    KEY_SKIP_FILE to true,
+                    KEY_ERROR to (error.message ?: "تعذر قراءة ملف Excel."),
                     KEY_FILE_NAME to task.fileName,
                     KEY_IMPORTED_ROWS to 0L,
-                    KEY_TOTAL_ROWS to 0L
+                    KEY_TOTAL_ROWS to totalRows
                 )
-                return TaskOutcome(Result.success(output), output)
+                return TaskOutcome(Result.failure(output), output)
             }
             if (task.attemptCount <= MAX_RETRIES && runAttemptCount < MAX_BATCH_RETRIES) {
                 sourceFileId?.let { retryFileId ->
@@ -1082,23 +1074,17 @@ class SmsArchiveImportWorker(
             } else {
                 sourceFileId?.let { failedFileId ->
                     runCatching {
-                        dao.deleteMessagesForSourceFile(failedFileId)
-                        dao.updateFileStats(failedFileId, 0, 0, 0, 0, 0, "FAILED")
+                        dao.updateFileStats(failedFileId, totalRows, dao.countMessagesForSourceFile(failedFileId),
+                            excludedRows, invalidRows, reviewRows, "FAILED")
                     }.fold(onSuccess = {}, onFailure = {})
                 }
                 val output = workDataOf(
-                    KEY_ERROR to (error.message ?: "فشل استيراد أرشيف الرسائل بعد استنفاد محاولاته."),
-                    KEY_SKIP_FILE to true,
+                    KEY_ERROR to (error.message ?: "فشل الاستيراد بعد استنفاد المحاولات؛ بقي الملف المرحلي وسجل الاستعادة محفوظين."),
                     KEY_FILE_NAME to task.fileName,
                     KEY_IMPORTED_ROWS to 0L,
-                    KEY_TOTAL_ROWS to 0L
+                    KEY_TOTAL_ROWS to totalRows
                 )
-                if (task.batchId == null) {
-                    sourceFile.delete()
-                    journal.delete(taskId)
-                }
-                // Exhausted tasks are checkpointed as failed/skipped; later files still run.
-                return TaskOutcome(Result.success(output), output)
+                return TaskOutcome(Result.failure(output), output)
             }
         }
     }
