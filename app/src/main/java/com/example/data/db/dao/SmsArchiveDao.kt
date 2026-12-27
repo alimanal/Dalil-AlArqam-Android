@@ -308,6 +308,10 @@ interface SmsArchiveDao {
     @Query("UPDATE sms_archives SET updatedAt = :updatedAt WHERE id = :archiveId")
     suspend fun touchArchive(archiveId: Long, updatedAt: Long)
 
+    /** Invalidates archive overview observers once after bulk child-row restore without changing archive timestamps. */
+    @Query("UPDATE sms_archives SET updatedAt = updatedAt WHERE id = (SELECT MIN(id) FROM sms_archives)")
+    suspend fun invalidateArchiveOverview()
+
     @Query("DELETE FROM sms_archives WHERE id = :archiveId")
     suspend fun deleteArchive(archiveId: Long)
 
