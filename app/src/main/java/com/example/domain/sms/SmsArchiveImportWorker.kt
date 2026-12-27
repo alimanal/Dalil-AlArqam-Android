@@ -340,6 +340,8 @@ class SmsArchiveImportWorker(
         val metricQueueWaitNanos = AtomicLong()
         val metricSqlNanos = AtomicLong()
         val metricSqlTransactions = AtomicLong()
+        val metricSqlDurationsMs = ArrayList<Long>()
+        val metricPeakHeapBytes = AtomicLong()
         val metricProducerElapsedNanos = AtomicLong()
         var lastForegroundAtMs = SystemClock.elapsedRealtime()
         var lastUiProgressAtMs = lastForegroundAtMs
@@ -374,6 +376,9 @@ class SmsArchiveImportWorker(
                     if (chunk.lastRowNumber > preparedTask.task.lastCommittedRowNumber) {
                         journal.save(preparedTask.task.copy(lastCommittedRowNumber = chunk.lastRowNumber))
                     }
+                    val runtime = Runtime.getRuntime()
+                    val usedHeapBytes = runtime.totalMemory() - runtime.freeMemory()
+                    metricPeakHeapBytes.updateAndGet { old -> maxOf(old, usedHeapBytes) }
                     counters.totalRows += chunk.totalRows
                     counters.excludedRows += chunk.excludedRows
                     counters.invalidRows += chunk.invalidRows
@@ -391,8 +396,10 @@ class SmsArchiveImportWorker(
                                 detectSourceRowReplay = preparedTask.checkSourceRowReplay
                             )
                         } finally {
-                            metricSqlNanos.addAndGet(System.nanoTime() - sqlStartedNanos)
+                            val durationNanos = System.nanoTime() - sqlStartedNanos
+                            metricSqlNanos.addAndGet(durationNanos)
                             metricSqlTransactions.incrementAndGet()
+                            metricSqlDurationsMs += durationNanos / 1_000_000L
                         }
                         metricInserted.addAndGet(insertResult.inserted.toLong())
                         counters.insertedRows += insertResult.inserted
@@ -550,21 +557,25 @@ class SmsArchiveImportWorker(
         terminalFailure?.let { reason ->
             journal.pauseBatch(batchId, reason)
             logBatchMetrics(batchId, batchStartedNanos, metricRows, metricCandidates, metricInserted, metricChunks,
-                metricSendWaitNanos, metricQueueWaitNanos, metricSqlNanos, metricSqlTransactions, metricProducerElapsedNanos, "paused")
+                metricSendWaitNanos, metricQueueWaitNanos, metricSqlNanos, metricSqlTransactions,
+                metricSqlDurationsMs, metricPeakHeapBytes, metricProducerElapsedNanos, "paused")
             return Result.failure(workDataOf(KEY_ERROR to "توقفت دفعة SMS دون حذف ملفات الاستعادة أو الرسائل المحفوظة. " + reason))
         }
         if (retryRequired) {
             logBatchMetrics(batchId, batchStartedNanos, metricRows, metricCandidates, metricInserted, metricChunks,
-                metricSendWaitNanos, metricQueueWaitNanos, metricSqlNanos, metricSqlTransactions, metricProducerElapsedNanos, "retry")
+                metricSendWaitNanos, metricQueueWaitNanos, metricSqlNanos, metricSqlTransactions,
+                metricSqlDurationsMs, metricPeakHeapBytes, metricProducerElapsedNanos, "retry")
             return Result.retry()
         }
         if (!manifest.isComplete) {
             logBatchMetrics(batchId, batchStartedNanos, metricRows, metricCandidates, metricInserted, metricChunks,
-                metricSendWaitNanos, metricQueueWaitNanos, metricSqlNanos, metricSqlTransactions, metricProducerElapsedNanos, "incomplete")
+                metricSendWaitNanos, metricQueueWaitNanos, metricSqlNanos, metricSqlTransactions,
+                metricSqlDurationsMs, metricPeakHeapBytes, metricProducerElapsedNanos, "incomplete")
             return Result.failure(workDataOf(KEY_ERROR to "توقفت دفعة SMS قبل اكتمال جميع ملفاتها."))
         }
         logBatchMetrics(batchId, batchStartedNanos, metricRows, metricCandidates, metricInserted, metricChunks,
-            metricSendWaitNanos, metricQueueWaitNanos, metricSqlNanos, metricSqlTransactions, metricProducerElapsedNanos, "success")
+            metricSendWaitNanos, metricQueueWaitNanos, metricSqlNanos, metricSqlTransactions,
+                metricSqlDurationsMs, metricPeakHeapBytes, metricProducerElapsedNanos, "success")
         return batchSuccessResult(manifest)
     }
 
@@ -744,19 +755,31 @@ class SmsArchiveImportWorker(
     private fun logBatchMetrics(
         batchId: String, startedNanos: Long, rows: AtomicLong, candidates: AtomicLong, inserted: AtomicLong,
         chunks: AtomicLong, sendWaitNanos: AtomicLong, queueWaitNanos: AtomicLong, sqlNanos: AtomicLong,
-        sqlTransactions: AtomicLong, producerElapsedNanos: AtomicLong, outcome: String
+        sqlTransactions: AtomicLong, sqlDurationsMs: List<Long>, peakHeapBytes: AtomicLong,
+        producerElapsedNanos: AtomicLong, outcome: String
     ) {
         val elapsedNanos = (System.nanoTime() - startedNanos).coerceAtLeast(1L)
         val rowCount = rows.get()
         val rowsPerSecond = rowCount * 1_000_000_000.0 / elapsedNanos
         val rate = String.format(java.util.Locale.ROOT, "%.1f", rowsPerSecond)
+        val sortedDurations = sqlDurationsMs.sorted()
+        val sqlP50Ms = percentile(sortedDurations, 0.50)
+        val sqlP95Ms = percentile(sortedDurations, 0.95)
         Log.i(METRICS_TAG, "batch=" + batchId + " outcome=" + outcome + " rows=" + rowCount +
             " rowsPerSec=" + rate + " candidates=" + candidates.get() + " inserted=" + inserted.get() +
             " chunks=" + chunks.get() + " sqlTransactions=" + sqlTransactions.get() +
-            " sqlMs=" + sqlNanos.get() / 1_000_000L + " sendWaitMs=" + sendWaitNanos.get() / 1_000_000L +
+            " sqlMs=" + sqlNanos.get() / 1_000_000L + " sqlP50Ms=" + sqlP50Ms + " sqlP95Ms=" + sqlP95Ms +
+            " sendWaitMs=" + sendWaitNanos.get() / 1_000_000L +
             " queueWaitMs=" + queueWaitNanos.get() / 1_000_000L +
+            " peakHeapBytes=" + peakHeapBytes.get() +
             " producerElapsedMs=" + producerElapsedNanos.get() / 1_000_000L +
             " wallMs=" + elapsedNanos / 1_000_000L)
+    }
+
+    private fun percentile(sorted: List<Long>, fraction: Double): Long {
+        if (sorted.isEmpty()) return 0L
+        val index = kotlin.math.ceil((sorted.size - 1) * fraction).toInt().coerceIn(sorted.indices)
+        return sorted[index]
     }
 
     private fun batchSuccessResult(manifest: SmsArchiveImportBatchManifest): Result {
