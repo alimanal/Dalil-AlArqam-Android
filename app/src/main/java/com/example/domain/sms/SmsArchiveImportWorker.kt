@@ -286,7 +286,7 @@ class SmsArchiveImportWorker(
             throw cancelled
         } catch (error: Exception) {
             // Any partially prepared task remains in the journal and staged files remain intact.
-            if (runAttemptCount < MAX_BATCH_RETRIES) {
+            return if (runAttemptCount < MAX_BATCH_RETRIES) {
                 Result.retry()
             } else {
                 runCatching { journal.pauseBatch(batchId, error.message ?: "تعذر تجهيز دفعة SMS.") }
