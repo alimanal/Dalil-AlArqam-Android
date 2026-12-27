@@ -18,7 +18,6 @@ import org.apache.poi.hssf.record.MulRKRecord
 import org.apache.poi.hssf.record.NumberRecord
 import org.apache.poi.hssf.record.RKRecord
 import org.apache.poi.hssf.record.Record
-import org.apache.poi.hssf.record.RowRecord
 import org.apache.poi.hssf.record.SSTRecord
 import org.apache.poi.hssf.record.StringRecord
 import org.apache.poi.poifs.filesystem.POIFSFileSystem
@@ -143,9 +142,6 @@ internal class SmsXlsStreamingReader(
                             }
                             worksheetStarted = true
                         }
-                    }
-                    is RowRecord -> if (worksheetStarted) {
-                        if (!moveToRow(record.rowNumber)) return STOP_PROCESSING
                     }
                     is LabelSSTRecord -> if (worksheetStarted) {
                         if (!moveToCell(record)) return STOP_PROCESSING
