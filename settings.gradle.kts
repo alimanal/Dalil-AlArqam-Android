@@ -28,6 +28,8 @@ dependencyResolutionManagement {
     google()
     // Google-hosted Maven Central mirror avoids transient Maven Central HTTP 429 throttling in CI.
     maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
+    // POI Android is published through JitPack and shades Apache POI 3.17 for Android.
+    maven { url = uri("https://jitpack.io") }
     mavenCentral()
   }
 }
