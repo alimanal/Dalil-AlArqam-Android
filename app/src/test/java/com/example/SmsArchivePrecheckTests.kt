@@ -465,6 +465,22 @@ class SmsArchivePrecheckTests {
     }
 
     @Test
+    fun fileBackedStrictPeekReturnsWorkbookSheetNameAndReusableSampleRows() {
+        val file = File.createTempFile("sms-reusable-peek-", ".xlsx")
+        try {
+            file.writeBytes(workbookWithWorksheet(strictTemplateWorksheet()))
+            val inspection = SmsTemplatePeek.inspectWithSnapshot("messages.xlsx", file)
+            assertEquals(SmsTemplatePeekResult.MATCH, inspection.result)
+            assertEquals("Messages", inspection.sheetName)
+            assertTrue(inspection.sampleRows.isNotEmpty())
+            assertEquals("Sends", inspection.sampleRows.first().cells.first())
+            assertTrue(inspection.sampleRows.any { it.cells.contains("مرحبا") })
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
     fun matchedPeekInvokesTheStagingPassExactlyOnce() = runBlocking {
         val peek = SmsTemplatePeek.inspect(
             "sms.xlsx",
@@ -489,6 +505,11 @@ class SmsArchivePrecheckTests {
                 "xl/workbook.xml",
                 """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/><sheet name="Other" sheetId="2" r:id="rId2"/></sheets></workbook>"""
             )
+            addEntry(
+                zip,
+                "xl/_rels/workbook.xml.rels",
+                """<?xml version="1.0" encoding="UTF-8"?><Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="worksheets/sheet2.xml"/></Relationships>"""
+            )
             addEntry(zip, "xl/worksheets/sheet1.xml", firstWorksheet)
             addEntry(zip, "xl/worksheets/sheet2.xml", secondWorksheet)
         }
@@ -505,6 +526,11 @@ class SmsArchivePrecheckTests {
                 zip,
                 "xl/workbook.xml",
                 """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>"""
+            )
+            addEntry(
+                zip,
+                "xl/_rels/workbook.xml.rels",
+                """<?xml version="1.0" encoding="UTF-8"?><Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"""
             )
             addEntry(zip, "xl/worksheets/sheet1.xml", worksheet)
             if (sharedStrings != null) addEntry(zip, "xl/sharedStrings.xml", sharedStrings)
