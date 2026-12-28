@@ -991,8 +991,7 @@ class SmsXlsxStreamingReaderTests {
                 assertEquals(5, detection.mapping?.directionColumn)
                 assertEquals(1, detection.mapping?.peerNameColumn)
                 SmsStreamingReaderFactory.open(file, directory, previewMode = false).use { reader ->
-                    var physicalRows = 0L
-                    physicalRows = runBlocking {
+                    val physicalRows = runBlocking {
                         reader.forEachRow(reader.sheets().single()) { true }
                     }
                     assertEquals("The full workbook must contain exactly the header plus $expectedMessages messages.",
