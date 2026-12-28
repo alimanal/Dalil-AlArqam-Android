@@ -8,6 +8,10 @@ mkdir -p "$ANDROID_AVD_HOME"
 export PATH="$ANDROID_HOME/emulator:$PATH"
 emulator_bin="$ANDROID_HOME/emulator/emulator"
 test -x "$emulator_bin"
+# API 36 uses the default 5554/5555 pair in the preceding gate. Reserve a fixed,
+# separate API 35 port and address this device by serial for every ADB operation.
+emulator_port=5556
+emulator_serial="emulator-$emulator_port"
 
 # [مُعدل] Use the stable Android 15 API 35 16 KB image; API 37 repeatedly crashes in the emulator's SurfaceFlinger mapper.
 echo "no" | avdmanager create avd --force --name "$avd_name" --package "$system_image" --device "pixel_2" --path "$ANDROID_AVD_HOME/$avd_name.avd"
@@ -29,7 +33,12 @@ accel_mode="${ANDROID15_ACCEL_MODE:?ANDROID15_ACCEL_MODE was not provided}"
 # [مُعدل] Avoid the Android 17 guest mapper regression: SurfaceFlinger repeatedly aborts in RegionSamplingThread
 # on the API 37 PS16K image, including after changing GPU modes. Keep the Android 15 16 KB image
 # and use the same software SwiftShader mode as the separate API 36 emulator.
-"$emulator_bin" -avd "$avd_name" -accel "$accel_mode" \
+if timeout 10s adb devices | awk -v serial="$emulator_serial" '$1 == serial { found=1 } END { exit(found ? 0 : 1) }'; then
+  echo "::error::ADB serial $emulator_serial is already registered before Android 15 launch."
+  timeout 10s adb devices -l || true
+  exit 1
+fi
+"$emulator_bin" -avd "$avd_name" -port "$emulator_port" -accel "$accel_mode" \
   -no-window -no-audio -no-boot-anim -camera-back none \
   -no-snapshot -wipe-data -memory 4096 -cores 4 \
   -gpu swiftshader_indirect > "$RUNNER_TEMP/android15-emulator.log" 2>&1 &
@@ -67,25 +76,45 @@ cleanup() {
   if [ -d "app/build/outputs/androidTest-results/connected/debug" ]; then
     cp -a "app/build/outputs/androidTest-results/connected/debug" "$diagnostics_dir/backup-suite-results" || true
   fi
-  adb emu kill >/dev/null 2>&1 || true
+  if [ -n "\${emulator_serial:-}" ]; then
+    adb -s "$emulator_serial" emu kill >/dev/null 2>&1 || true
+  fi
   kill "$emulator_pid" >/dev/null 2>&1 || true
   exit "$exit_code"
 }
 trap cleanup EXIT
 
-emulator_serial=""
 for attempt in $(seq 1 120); do
   if ! kill -0 "$emulator_pid" 2>/dev/null; then
     echo "Android 15 emulator exited before registering with ADB."
     tail -n 300 "$RUNNER_TEMP/android15-emulator.log" || true
     exit 1
   fi
-  emulator_serial="$(timeout 10s adb devices 2>/dev/null | awk '/^emulator-[0-9]+[[:space:]]+device$/{print $1; exit}' || true)"
-  if [ -n "$emulator_serial" ]; then break; fi
+  adb_state="$(timeout 10s adb -s "$emulator_serial" get-state 2>/dev/null | tr -d '\r' || true)"
+  if [ "$adb_state" = "device" ]; then
+    reported_avd="$(timeout 15s adb -s "$emulator_serial" shell getprop ro.boot.qemu.avd_name 2>/dev/null | tr -d '\r' || true)"
+    if [ "$reported_avd" = "$avd_name" ]; then
+      echo "Verified Android 15 AVD $reported_avd is attached as $emulator_serial."
+      break
+    fi
+    if [ -n "$reported_avd" ]; then
+      echo "::error::Expected AVD $avd_name on $emulator_serial but received $reported_avd."
+      timeout 10s adb devices -l || true
+      exit 1
+    fi
+  fi
+  if (( attempt % 8 == 0 )); then
+    echo "Waiting for exact Android 15 ADB target $emulator_serial (attempt $attempt/120; state=\${adb_state:-unavailable})."
+    timeout 10s adb devices -l || true
+    tail -n 40 "$RUNNER_TEMP/android15-emulator.log" || true
+  fi
   sleep 2
 done
-if [ -z "$emulator_serial" ]; then
-  echo "Android 15 emulator did not register with ADB."
+adb_state="$(timeout 10s adb -s "$emulator_serial" get-state 2>/dev/null | tr -d '\r' || true)"
+reported_avd="$(timeout 15s adb -s "$emulator_serial" shell getprop ro.boot.qemu.avd_name 2>/dev/null | tr -d '\r' || true)"
+if [ "$adb_state" != "device" ] || [ "$reported_avd" != "$avd_name" ]; then
+  echo "::error::The launched Android 15 emulator did not register on its reserved serial $emulator_serial (state=\${adb_state:-unavailable}, avd=\${reported_avd:-unavailable})."
+  timeout 10s adb devices -l || true
   tail -n 300 "$RUNNER_TEMP/android15-emulator.log" || true
   exit 1
 fi
@@ -99,21 +128,31 @@ fi
 booted=false
 for second in $(seq 1 360); do
   boot_state="$(timeout 15s adb -s "$emulator_serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
-  if [ "$boot_state" = "1" ]; then booted=true; break; fi
+  adb_state="$(timeout 10s adb -s "$emulator_serial" get-state 2>/dev/null | tr -d '\r' || true)"
+  reported_avd="$(timeout 10s adb -s "$emulator_serial" shell getprop ro.boot.qemu.avd_name 2>/dev/null | tr -d '\r' || true)"
+  if [ "$adb_state" = "device" ] && [ "$reported_avd" != "$avd_name" ] && [ -n "$reported_avd" ]; then
+    echo "::error::ADB serial $emulator_serial changed AVD identity during boot: $reported_avd."
+    timeout 10s adb devices -l || true
+    exit 1
+  fi
+  if [ "$boot_state" = "1" ] && [ "$adb_state" = "device" ] && [ "$reported_avd" = "$avd_name" ]; then booted=true; break; fi
   if ! kill -0 "$emulator_pid" 2>/dev/null; then
     echo "Android 15 emulator exited before boot completed."
     tail -n 300 "$RUNNER_TEMP/android15-emulator.log" || true
     exit 1
   fi
   if (( second % 30 == 0 )); then
-    echo "Android 15 boot is still in progress ($((second / 2))/360 seconds)."
-    tail -n 50 "$RUNNER_TEMP/android15-emulator.log" || true
+    echo "Android 15 boot is still in progress ($((second / 2))/360 seconds; state=\${adb_state:-unavailable}; sys.boot_completed=\${boot_state:-empty}; avd=\${reported_avd:-empty}; serial=$emulator_serial)."
+    timeout 10s adb devices -l || true
+    timeout 20s adb -s "$emulator_serial" shell getprop ro.build.version.sdk 2>&1 || true
+    tail -n 30 "$RUNNER_TEMP/android15-emulator.log" || true
   fi
   sleep 2
 done
 if [ "$booted" != true ]; then
   echo "Android 15 emulator did not finish booting within 12 minutes."
-  adb -s "$emulator_serial" logcat -d -b all -t 5000 || true
+  timeout 20s adb -s "$emulator_serial" logcat -d -b all -t 5000 || true
+  timeout 10s adb devices -l || true
   tail -n 300 "$RUNNER_TEMP/android15-emulator.log" || true
   exit 1
 fi
@@ -253,8 +292,11 @@ if [[ "$installed_package" != package:* ]]; then
 fi
 echo "Android 15 user 0 is unlocked and the target app is installed; instrumentation will access app-private data through targetContext."
 
-api_level="$(adb -s "$emulator_serial" shell getprop ro.build.version.sdk | tr -d '\r')"
-page_size="$(adb -s "$emulator_serial" shell getconf PAGE_SIZE | tr -d '\r')"
+api_level="$(timeout 20s adb -s "$emulator_serial" shell getprop ro.build.version.sdk | tr -d '\r')"
+page_size="$(timeout 20s adb -s "$emulator_serial" shell getconf PAGE_SIZE | tr -d '\r')"
+reported_avd="$(timeout 15s adb -s "$emulator_serial" shell getprop ro.boot.qemu.avd_name | tr -d '\r')"
+echo "Verified ADB serial=$emulator_serial AVD=$reported_avd API=$api_level page_size=$page_size"
+test "$reported_avd" = "$avd_name"
 echo "Android emulator API=$api_level page_size=$page_size"
 test "$api_level" -eq 35
 test "$page_size" = "16384"
