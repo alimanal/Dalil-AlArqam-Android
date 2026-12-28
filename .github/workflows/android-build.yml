@@ -829,6 +829,14 @@ jobs:
           echo "SQLCipher external-source instrumentation tests completed successfully."
 
 
+      - name: Validate Android 15 emulator script syntax
+        if: success() && steps.build.outcome == 'success' && (github.event_name == 'pull_request' || inputs.run_sqlcipher)
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n .github/scripts/run-android15-sqlcipher-pipeline.sh
+          echo "Android 15 emulator script syntax is valid."
+
       # Run the authenticated production launch and SQLCipher batch pipeline on Android 15 / 16 KB pages for every PR.
       - name: Run Android 15 startup and SQLCipher pipeline integration tests
         if: success() && steps.build.outcome == 'success' && (github.event_name == 'pull_request' || inputs.run_sqlcipher)
