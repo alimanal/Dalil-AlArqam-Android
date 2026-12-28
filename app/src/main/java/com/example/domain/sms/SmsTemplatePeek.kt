@@ -294,7 +294,8 @@ internal object SmsTemplatePeek {
                         input,
                         sheetName,
                         emptyMap(),
-                        maxPreviewRows = MAX_TEMPLATE_PEEK_ROWS + VALID_DATA_ROWS_AFTER_HEADER
+                        maxPreviewRows = MAX_TEMPLATE_PEEK_ROWS + VALID_DATA_ROWS_AFTER_HEADER,
+                        detectHeaderWhileReading = false
                     )
                 }
                 val requestedIndexes = collectSharedStringIndexes(unresolvedSample)
@@ -532,7 +533,8 @@ internal object SmsTemplatePeek {
         input: InputStream,
         sheetName: String,
         sharedStrings: Map<Long, String>,
-        maxPreviewRows: Int = HEADER_SCAN_ROWS + HEADER_DATA_LOOKAHEAD_ROWS
+        maxPreviewRows: Int = HEADER_SCAN_ROWS + HEADER_DATA_LOOKAHEAD_ROWS,
+        detectHeaderWhileReading: Boolean = true
     ): List<SmsRawSpreadsheetRow> {
         val parser = Xml.newPullParser()
         parser.configureSmsSpreadsheetParser()
@@ -615,21 +617,35 @@ internal object SmsTemplatePeek {
                             // the full detector over the growing sample for every later SMS row
                             // is redundant: after a valid mapping is found, only the bounded
                             // five-row evidence window remains to be collected.
-                            val headerRow = detectedHeaderRow
-                            if (headerRow == null) {
-                                val detection = SmsColumnDetector.detect(rows)
-                                val matchedHeaderRow = detection.headerRowNumber
-                                if (detection.mapping != null && matchedHeaderRow != null) {
-                                    detectedHeaderRow = matchedHeaderRow
-                                    dataRowsAfterHeader = rows.count { it.rowNumber > matchedHeaderRow }
+                            if (detectHeaderWhileReading) {
+                                // Streaming SAF has already read sharedStrings.xml when it
+                                // precedes the worksheet, so its cells can be classified here.
+                                // The seekable ZipFile path deliberately passes an empty map
+                                // and resolves shared-string indexes after collecting the bounded
+                                // worksheet prefix. Running the detector over those unresolved
+                                // marker tokens on every row cannot match and repeatedly
+                                // normalizes the entire growing sample (quadratic work).
+                                val rowHasUnresolvedSharedStrings = values.any {
+                                    it.startsWith(SHARED_PREFIX)
                                 }
-                            } else if (currentRowNumber > headerRow) {
-                                dataRowsAfterHeader++
-                            }
-                            if (detectedHeaderRow != null &&
-                                dataRowsAfterHeader >= VALID_DATA_ROWS_AFTER_HEADER
-                            ) {
-                                done = true
+                                if (!rowHasUnresolvedSharedStrings) {
+                                    val headerRow = detectedHeaderRow
+                                    if (headerRow == null) {
+                                        val detection = SmsColumnDetector.detect(rows)
+                                        val matchedHeaderRow = detection.headerRowNumber
+                                        if (detection.mapping != null && matchedHeaderRow != null) {
+                                            detectedHeaderRow = matchedHeaderRow
+                                            dataRowsAfterHeader = rows.count { it.rowNumber > matchedHeaderRow }
+                                        }
+                                    } else if (currentRowNumber > headerRow) {
+                                        dataRowsAfterHeader++
+                                    }
+                                    if (detectedHeaderRow != null &&
+                                        dataRowsAfterHeader >= VALID_DATA_ROWS_AFTER_HEADER
+                                    ) {
+                                        done = true
+                                    }
+                                }
                             }
                         }
                         insideRow = false
