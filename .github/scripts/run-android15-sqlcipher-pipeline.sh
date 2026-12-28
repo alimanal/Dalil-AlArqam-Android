@@ -151,7 +151,7 @@ for second in $(seq 1 360); do
 done
 if [ "$booted" != true ]; then
   echo "Android 15 emulator did not finish booting within 12 minutes."
-  timeout 20s timeout 20s adb -s "$emulator_serial" logcat -d -b all -t 5000 || true
+  timeout 15s adb -s "$emulator_serial" logcat -d -b all -t 5000 || true
   timeout 10s adb devices -l || true
   tail -n 300 "$RUNNER_TEMP/android15-emulator.log" || true
   exit 1
@@ -217,7 +217,7 @@ wait_for_android15_stable_user() {
 
   echo "::error::Android 15 did not maintain stable user 0 and system-service readiness."
   timeout 15s adb -s "$emulator_serial" shell service list | grep -E 'package|activity|input|window' || true
-  timeout 15s timeout 15s adb -s "$emulator_serial" shell dumpsys user || true
+  timeout 15s adb -s "$emulator_serial" shell dumpsys user || true
   timeout 15s adb -s "$emulator_serial" shell getprop | grep -E 'boot|init.svc.zygote|init.svc.system_server' || true
   timeout 20s adb -s "$emulator_serial" logcat -d -b all -t 5000 || true
   tail -n 300 "$RUNNER_TEMP/android15-emulator.log" || true
@@ -248,7 +248,7 @@ if ! wait_for_android15_stable_user; then
   echo "::error::Android 15 services did not recover after restarting zygote with ART JIT disabled."
   exit 1
 fi
-effective_jit="$(adb -s "$emulator_serial" shell getprop dalvik.vm.usejit | tr -d '\r')"
+effective_jit="$(timeout 15s adb -s "$emulator_serial" shell getprop dalvik.vm.usejit | tr -d '\r')"
 echo "Android 15 ART JIT after zygote restart: $effective_jit"
 if [ "$effective_jit" != "false" ]; then
   echo "::error::ART JIT remained enabled after the runtime restart."
@@ -274,8 +274,8 @@ if [ "$install_succeeded" != true ]; then
   echo "::error::Android 15 could not install the debug APK after three stable-readiness attempts."
   timeout 15s adb -s "$emulator_serial" shell service check package || true
   timeout 15s adb -s "$emulator_serial" shell dumpsys package || true
-  adb -s "$emulator_serial" shell dumpsys user || true
-  adb -s "$emulator_serial" logcat -d -b all -t 5000 || true
+  timeout 15s adb -s "$emulator_serial" shell dumpsys user || true
+  timeout 20s adb -s "$emulator_serial" logcat -d -b all -t 5000 || true
   tail -n 300 "$RUNNER_TEMP/android15-emulator.log" || true
   exit 1
 fi
@@ -287,7 +287,7 @@ installed_package="$(timeout 20s adb -s "$emulator_serial" shell pm path com.ais
 if [[ "$installed_package" != package:* ]]; then
   echo "::error::The installed app package path is unavailable after APK installation."
   timeout 15s adb -s "$emulator_serial" shell pm list packages -f | grep -F 'com.aistudio.daleel.alarqam' || true
-  adb -s "$emulator_serial" logcat -d -b all -t 3000 || true
+  timeout 15s adb -s "$emulator_serial" logcat -d -b all -t 3000 || true
   exit 1
 fi
 echo "Android 15 user 0 is unlocked and the target app is installed; instrumentation will access app-private data through targetContext."
@@ -298,7 +298,13 @@ reported_avd="$(timeout 15s adb -s "$emulator_serial" shell getprop ro.boot.qemu
 echo "Verified ADB serial=$emulator_serial AVD=$reported_avd API=$api_level page_size=$page_size"
 test "$reported_avd" = "$avd_name"
 echo "Android emulator API=$api_level page_size=$page_size"
-online_emulators="$(adb devices | grep -E '^emulator-[0-9]+[[:space:]]+device
+online_emulators="$(timeout 10s adb devices | grep -E '^emulator-[0-9]+[[:space:]]+device$' | cut -f1 || true)"
+if [ "$online_emulators" != "$emulator_serial" ]; then
+  echo "::error::Android 15 tests require only $emulator_serial online; found: ${online_emulators:-none}."
+  timeout 10s adb devices -l || true
+  exit 1
+fi
+export ANDROID_SERIAL="$emulator_serial"
 test "$api_level" -eq 35
 test "$page_size" = "16384"
 echo "Android 15 emulator internal storage:"
@@ -313,7 +319,7 @@ timeout 10s adb -s "$emulator_serial" logcat -c
 # On this Android 15 16 KB image the JIT has intermittently crashed in
 # ContinuationImpl.<init>; keeping this one coroutine-heavy test isolated prevents
 # that guest-runtime failure from blocking the performance-sensitive XLSX preview.
-adb -s "$emulator_serial" logcat -c
+timeout 10s adb -s "$emulator_serial" logcat -c
 set +e
 ./gradlew --stacktrace --warning-mode all connectedDebugAndroidTest \
   -Pandroid.testInstrumentationRunnerArguments.class=com.example.SmsArchiveParallelPipelineSqlCipherTests#sqlCipherSmsBackupRestorePreservesClassificationAndRepairsLegacyYearContainers \
@@ -356,7 +362,7 @@ fi
 gradle_status=1
 attempt=1
 while (( attempt <= 2 )); do
-  adb -s "$emulator_serial" logcat -c || true
+  timeout 10s adb -s "$emulator_serial" logcat -c || true
   set +e
   ./gradlew --stacktrace --warning-mode all connectedDebugAndroidTest \
     -Pandroid.testInstrumentationRunnerArguments.smsPreviewBudgetMs=3000 \
@@ -364,7 +370,7 @@ while (( attempt <= 2 )); do
     2>&1 | tee -a "$RUNNER_TEMP/android15-startup-test.log"
   gradle_status=${PIPESTATUS[0]}
   set -e
-  adb -s "$emulator_serial" logcat -d -b all -v threadtime \
+  timeout 30s adb -s "$emulator_serial" logcat -d -b all -v threadtime \
     > "$RUNNER_TEMP/android15-startup-logcat.txt" || true
 
   if (( gradle_status == 0 )); then
@@ -507,7 +513,7 @@ timeout 10s adb -s "$emulator_serial" logcat -c
 # On this Android 15 16 KB image the JIT has intermittently crashed in
 # ContinuationImpl.<init>; keeping this one coroutine-heavy test isolated prevents
 # that guest-runtime failure from blocking the performance-sensitive XLSX preview.
-adb -s "$emulator_serial" logcat -c
+timeout 10s adb -s "$emulator_serial" logcat -c
 set +e
 ./gradlew --stacktrace --warning-mode all connectedDebugAndroidTest \
   -Pandroid.testInstrumentationRunnerArguments.class=com.example.SmsArchiveParallelPipelineSqlCipherTests#sqlCipherSmsBackupRestorePreservesClassificationAndRepairsLegacyYearContainers \
@@ -550,7 +556,7 @@ fi
 gradle_status=1
 attempt=1
 while (( attempt <= 2 )); do
-  adb -s "$emulator_serial" logcat -c || true
+  timeout 10s adb -s "$emulator_serial" logcat -c || true
   set +e
   ./gradlew --stacktrace --warning-mode all connectedDebugAndroidTest \
     -Pandroid.testInstrumentationRunnerArguments.smsPreviewBudgetMs=3000 \
@@ -558,7 +564,7 @@ while (( attempt <= 2 )); do
     2>&1 | tee -a "$RUNNER_TEMP/android15-startup-test.log"
   gradle_status=${PIPESTATUS[0]}
   set -e
-  adb -s "$emulator_serial" logcat -d -b all -v threadtime \
+  timeout 30s adb -s "$emulator_serial" logcat -d -b all -v threadtime \
     > "$RUNNER_TEMP/android15-startup-logcat.txt" || true
 
   if (( gradle_status == 0 )); then
