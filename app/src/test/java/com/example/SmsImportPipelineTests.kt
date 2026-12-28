@@ -378,6 +378,24 @@ class SmsImportPipelineTests {
     }
 
     @Test
+    fun repeatedTextTimestampsAreReusedWithoutCrossingTimeZones() {
+        val utc = TimeZone.getTimeZone("UTC")
+        val plusThree = TimeZone.getTimeZone("GMT+03:00")
+        val timestampText = "2024-02-01 07:51:00"
+        val expectedUtc = SmsImportPipeline.parseTimestamp(timestampText, "", utc)
+
+        assertNotNull(expectedUtc)
+        repeat(5_000) {
+            assertEquals(expectedUtc, SmsImportPipeline.parseTimestamp(timestampText, "", utc))
+        }
+
+        val expectedPlusThree = SmsImportPipeline.parseTimestamp(timestampText, "", plusThree)
+        assertNotNull(expectedPlusThree)
+        assertNotEquals(expectedUtc, expectedPlusThree)
+        assertEquals(expectedPlusThree, SmsImportPipeline.parseTimestamp(timestampText, "", plusThree))
+    }
+
+    @Test
     fun detectsTheSmsBackupWorkbookTemplateColumns() {
         val rows = listOf(
             SmsRawSpreadsheetRow("SMS Backup", 1, listOf("SNo", "Name", "Phone", "Body", "Date", "Type", "")),
