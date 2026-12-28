@@ -32,9 +32,14 @@ internal object SmsTemplatePeek {
     private const val MAX_TEMPLATE_PEEK_ROWS = 60
     private const val MAX_STREAM_XLSX_PEEK_ROWS =
         MAX_TEMPLATE_PEEK_ROWS + VALID_DATA_ROWS_AFTER_HEADER
-    private const val MAX_STREAM_XLSX_PEEK_BYTES = 512 * 1024
+    // Real handset exports can put a 600+ KiB sharedStrings.xml before workbook.xml.
+    // The 2 MiB bound covers that table plus the bounded worksheet prefix without
+    // decompressing the remainder of the workbook.
+    private const val MAX_STREAM_XLSX_PEEK_BYTES = 2 * 1024 * 1024
     private const val MAX_PEEK_SHARED_STRING_INDEXES = 400
-    private const val MAX_SHARED_STRINGS = 1_000
+    // The approved SNo/Name/Phone/Body/Date/Type export has appeared with 9,017
+    // unique shared strings. The separate 8 MiB byte budget remains the hard heap bound.
+    private const val MAX_SHARED_STRINGS = 16_384
     private const val MAX_PEEK_SHARED_STRINGS_BYTES = 8L * 1024L * 1024L
     private const val MAX_PEEK_SHARED_STRING_CHARS = 16 * 1024
     private const val MAX_COLUMNS = 64
@@ -816,7 +821,7 @@ internal data class SmsTemplatePeekInspection(
         fun wrap(input: InputStream): InputStream = object : FilterInputStream(input) {
             override fun read(): Int {
                 if (totalBytesRead >= maximumBytes) {
-                    throw IOException("تجاوز مسار SAF حد 512 KiB للبيانات المفكوكة من ZIP.")
+                    throw IOException("تجاوز مسار SAF حد ${maximumBytes / 1024L} KiB للبيانات المفكوكة من ZIP.")
                 }
                 val value = super.read()
                 if (value >= 0) totalBytesRead++
