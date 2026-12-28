@@ -743,7 +743,8 @@ internal object SmsTemplatePeek {
         val contentType = SheetContentClassifier.classifySmsSheet(
             rows = rows.map { it.cells },
             fileName = fileName,
-            sheetName = rows.first().sheetName
+            sheetName = rows.first().sheetName,
+            precomputedDetection = detection
         ).type
         return contentType == SheetContentType.SMS && detection.mapping != null
     }
