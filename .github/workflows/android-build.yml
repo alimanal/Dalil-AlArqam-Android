@@ -1075,7 +1075,7 @@ jobs:
             echo "::error::The isolated SQLCipher backup/restore instrumentation test did not pass under the interpreter."
             grep -E "I/TestRunner|E/TestRunner|FATAL EXCEPTION|AndroidRuntime|Process .* has died|INSTRUMENTATION_|signal 11 \\(SIGSEGV\\)" \
               "$RUNNER_TEMP/android15-backup-logcat.txt" | tail -n 180 || true
-            exit "${backup_gradle_status:-1}"
+            exit 1
           fi
           mkdir -p "$RUNNER_TEMP/android15-diagnostics"
           cp "$RUNNER_TEMP/android15-backup-test.log" "$RUNNER_TEMP/android15-diagnostics/backup-test.log"
@@ -1090,7 +1090,7 @@ jobs:
           timeout 60s adb -s "$emulator_serial" wait-for-device
           timeout 30s adb -s "$emulator_serial" shell stop
           timeout 30s adb -s "$emulator_serial" shell setprop dalvik.vm.usejit true
-          configured_jit="$(adb -s "$emulator_serial" shell getprop dalvik.vm.usejit | tr -d '\\r')"
+          configured_jit="$(adb -s "$emulator_serial" shell getprop dalvik.vm.usejit | tr -d '\r')"
           if [ "$configured_jit" != "true" ]; then
             echo "::error::Unable to re-enable ART JIT for the performance-sensitive Android 15 integration suite."
             adb -s "$emulator_serial" shell getprop dalvik.vm.usejit || true
@@ -1101,7 +1101,7 @@ jobs:
             echo "::error::Android 15 services did not recover after re-enabling ART JIT."
             exit 1
           fi
-          effective_jit="$(adb -s "$emulator_serial" shell getprop dalvik.vm.usejit | tr -d '\\r')"
+          effective_jit="$(adb -s "$emulator_serial" shell getprop dalvik.vm.usejit | tr -d '\r')"
           echo "Android 15 ART JIT before XLSX preview suite: $effective_jit"
           if [ "$effective_jit" != "true" ]; then
             echo "::error::ART JIT was not enabled for the measured XLSX preview."
