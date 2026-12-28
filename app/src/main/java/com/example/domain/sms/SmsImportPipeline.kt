@@ -114,9 +114,68 @@ object SmsImportPipeline {
         if (mapping.peerPhoneColumn != null && mapping.directionColumn != null) {
             val peerCell = cell(mapping.peerPhoneColumn)
             inferredPeerName = mapping.peerNameColumn?.let(::cell).orEmpty().ifBlank { extractEmbeddedName(peerCell) }
+            val direction = directionKind(cell(mapping.directionColumn))
+                ?: return SmsRowImportResult(null, false, false, "UNKNOWN_MESSAGE_DIRECTION", "قيمة اتجاه الرسالة غير معروفة؛ لم يتم تخمين اتجاهها.")
             val peerRaw = extractOnePhone(peerCell)
-                ?: return SmsRowImportResult(null, false, false, "INVALID_PEER_PHONE", "رقم جهة الاتصال في عمود Phone غير صالح.")
-            when (directionKind(cell(mapping.directionColumn))) {
+            if (peerRaw == null) {
+                // Short codes and alpha sender IDs are valid SMS endpoints, but they are
+                // not telephone numbers. Keep their exact source value and persist the
+                // message for review instead of silently dropping an otherwise valid row.
+                if (peerCell.isBlank() || isOwnerMarker(peerCell)) {
+                    return SmsRowImportResult(
+                        null, false, false, "INVALID_PEER_PHONE",
+                        "لا يوجد رقم أو معرّف طرف صالح في عمود Phone."
+                    )
+                }
+                val peerAddressKey = normalizeUnverifiedPeerAddress(peerCell)
+                if (peerAddressKey.isBlank()) {
+                    return SmsRowImportResult(
+                        null, false, false, "INVALID_PEER_PHONE",
+                        "تعذر حفظ معرّف الطرف غير الهاتفي."
+                    )
+                }
+                val selectedDateValue = when (direction) {
+                    "IN" -> mapping.receivedTimestampColumn?.let(::cell) ?: cell(mapping.dateColumn)
+                    else -> mapping.sentTimestampColumn?.let(::cell) ?: cell(mapping.dateColumn)
+                }
+                val timestamp = parseTimestamp(
+                    dateValue = selectedDateValue,
+                    timeValue = mapping.timeColumn?.let(::cell).orEmpty(),
+                    timeZone = timeZone
+                ) ?: return SmsRowImportResult(
+                    null, false, false, "UNPARSEABLE_TIMESTAMP",
+                    "صيغة التاريخ أو الوقت غير مفهومة."
+                )
+                val ownerNormalized = ownerPhone.normalizedPhone.takeIf { ownerPhone.isValid }.orEmpty()
+                val incoming = direction == "IN"
+                val message = SmsMessageEntity(
+                    archiveId = archiveId,
+                    sourceFileId = sourceFileId,
+                    sheetName = row.sheetName,
+                    rowNumber = row.rowNumber,
+                    senderRaw = if (incoming) peerCell else ownerEndpoint,
+                    receiverRaw = if (incoming) ownerEndpoint else peerCell,
+                    senderNameRaw = if (incoming) inferredPeerName else ownerLabel,
+                    receiverNameRaw = if (incoming) ownerLabel else inferredPeerName,
+                    senderNormalized = if (incoming) peerAddressKey else ownerNormalized,
+                    receiverNormalized = if (incoming) ownerNormalized else peerAddressKey,
+                    body = body,
+                    timestampMs = timestamp,
+                    importDecision = "REVIEW",
+                    decisionReason = "UNVERIFIED_PEER_ADDRESS",
+                    importedAt = importedAt,
+                    peerNameRaw = mapping.peerNameColumn?.let(::cell).orEmpty().ifBlank { inferredPeerName },
+                    messageIdRaw = mapping.messageIdColumn?.let(::cell).orEmpty(),
+                    serviceCenterRaw = mapping.serviceCenterColumn?.let(::cell).orEmpty()
+                )
+                return SmsRowImportResult(
+                    message = message,
+                    excluded = false,
+                    needsReview = true,
+                    reason = "UNVERIFIED_PEER_ADDRESS"
+                )
+            }
+            when (direction) {
                 "IN" -> {
                     sender = peerRaw
                     receiver = ownerEndpoint
@@ -331,6 +390,20 @@ object SmsImportPipeline {
             needsReview = decision.decision == SmsImportFilter.Decision.REVIEW || timestampNeedsReview,
             reason = decision.reason.name
         )
+    }
+
+    /**
+     * Stable, non-phone endpoint key. The raw source value remains in senderRaw/receiverRaw;
+     * the prefix keeps opaque sender IDs distinct from E.164 phone numbers for deduplication.
+     */
+    private fun normalizeUnverifiedPeerAddress(raw: String): String {
+        val normalized = ArabicNormalizer.normalize(raw)
+            .replace("\u0000", "")
+            .lowercase(Locale.ROOT)
+            .replace(COLLAPSE_WHITESPACE_REGEX, " ")
+            .trim()
+            .take(256)
+        return normalized.takeIf(String::isNotBlank)?.let { "raw:$it" }.orEmpty()
     }
 
     private val DIRECTION_SEPARATOR_REGEX = Regex("""[\s_\-]+""")
