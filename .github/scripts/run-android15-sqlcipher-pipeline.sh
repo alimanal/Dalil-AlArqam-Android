@@ -76,7 +76,7 @@ cleanup() {
   if [ -d "app/build/outputs/androidTest-results/connected/debug" ]; then
     cp -a "app/build/outputs/androidTest-results/connected/debug" "$diagnostics_dir/backup-suite-results" || true
   fi
-  if [ -n "\${emulator_serial:-}" ]; then
+  if [ -n "$emulator_serial" ]; then
     adb -s "$emulator_serial" emu kill >/dev/null 2>&1 || true
   fi
   kill "$emulator_pid" >/dev/null 2>&1 || true
@@ -104,7 +104,7 @@ for attempt in $(seq 1 120); do
     fi
   fi
   if (( attempt % 8 == 0 )); then
-    echo "Waiting for exact Android 15 ADB target $emulator_serial (attempt $attempt/120; state=\${adb_state:-unavailable})."
+    echo "Waiting for exact Android 15 ADB target $emulator_serial (attempt $attempt/120; state=$adb_state)."
     timeout 10s adb devices -l || true
     tail -n 40 "$RUNNER_TEMP/android15-emulator.log" || true
   fi
@@ -113,7 +113,7 @@ done
 adb_state="$(timeout 10s adb -s "$emulator_serial" get-state 2>/dev/null | tr -d '\r' || true)"
 reported_avd="$(timeout 15s adb -s "$emulator_serial" shell getprop ro.boot.qemu.avd_name 2>/dev/null | tr -d '\r' || true)"
 if [ "$adb_state" != "device" ] || [ "$reported_avd" != "$avd_name" ]; then
-  echo "::error::The launched Android 15 emulator did not register on its reserved serial $emulator_serial (state=\${adb_state:-unavailable}, avd=\${reported_avd:-unavailable})."
+  echo "::error::The launched Android 15 emulator did not register on its reserved serial $emulator_serial (state=$adb_state, avd=$reported_avd)."
   timeout 10s adb devices -l || true
   tail -n 300 "$RUNNER_TEMP/android15-emulator.log" || true
   exit 1
@@ -142,7 +142,7 @@ for second in $(seq 1 360); do
     exit 1
   fi
   if (( second % 30 == 0 )); then
-    echo "Android 15 boot is still in progress ($((second / 2))/360 seconds; state=\${adb_state:-unavailable}; sys.boot_completed=\${boot_state:-empty}; avd=\${reported_avd:-empty}; serial=$emulator_serial)."
+    echo "Android 15 boot is still in progress ($((second / 2))/360 seconds; state=$adb_state; sys.boot_completed=\${boot_state:-empty}; avd=\${reported_avd:-empty}; serial=$emulator_serial)."
     timeout 10s adb devices -l || true
     timeout 20s adb -s "$emulator_serial" shell getprop ro.build.version.sdk 2>&1 || true
     tail -n 30 "$RUNNER_TEMP/android15-emulator.log" || true
