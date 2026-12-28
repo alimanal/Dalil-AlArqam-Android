@@ -98,7 +98,7 @@ class SmsOriginalXlsxStructureTests {
         val nameIndexes = (1..fixture.messages).map { row ->
             shared(if (row <= uniqueNameCount) "Peer $row" else "Peer 1")
         }
-        val bodyIndexes = (1..fixture.messages).map { row -> shared("Unique message $row " + "x".repeat(50)) }
+        val bodyIndexes = (1..fixture.messages).map { row -> shared("Unique message $row " + "x".repeat(60)) }
 
         // Preserve the source exports' actual unique-string table sizes. Unreferenced
         // tail strings are intentionally retained in the XLSX package and remain within
