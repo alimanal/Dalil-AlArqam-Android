@@ -846,6 +846,15 @@ jobs:
             if [ -s "$RUNNER_TEMP/android15-startup-test.log" ]; then
               cp "$RUNNER_TEMP/android15-startup-test.log" "$diagnostics_dir/startup-test.log"
             fi
+            if [ -s "$RUNNER_TEMP/android15-backup-test.log" ]; then
+              cp "$RUNNER_TEMP/android15-backup-test.log" "$diagnostics_dir/backup-test.log"
+            fi
+            if [ -s "$RUNNER_TEMP/android15-backup-logcat.txt" ]; then
+              cp "$RUNNER_TEMP/android15-backup-logcat.txt" "$diagnostics_dir/backup-logcat.txt"
+            fi
+            if [ -d "app/build/outputs/androidTest-results/connected/debug" ]; then
+              cp -a "app/build/outputs/androidTest-results/connected/debug" "$diagnostics_dir/backup-suite-results" || true
+            fi
             adb emu kill >/dev/null 2>&1 || true
             kill "$emulator_pid" >/dev/null 2>&1 || true
             exit "$exit_code"
@@ -1045,6 +1054,60 @@ jobs:
           adb -s "$emulator_serial" shell settings put global animator_duration_scale 0 || true
           adb -s "$emulator_serial" logcat -c
 
+          # Run the complex backup/restore regression by itself under the ART interpreter.
+          # On this Android 15 16 KB image the JIT has intermittently crashed in
+          # ContinuationImpl.<init>; keeping this one coroutine-heavy test isolated prevents
+          # that guest-runtime failure from blocking the performance-sensitive XLSX preview.
+          adb -s "$emulator_serial" logcat -c
+          set +e
+          ./gradlew --stacktrace --warning-mode all connectedDebugAndroidTest \
+            -Pandroid.testInstrumentationRunnerArguments.class=com.example.SmsArchiveParallelPipelineSqlCipherTests#sqlCipherSmsBackupRestorePreservesClassificationAndRepairsLegacyYearContainers \
+            2>&1 | tee "$RUNNER_TEMP/android15-backup-test.log"
+          backup_gradle_status=${PIPESTATUS[0]}
+          set -e
+          adb -s "$emulator_serial" logcat -d -b all -v threadtime \
+            > "$RUNNER_TEMP/android15-backup-logcat.txt" || true
+          if (( backup_gradle_status != 0 )) ||
+             ! grep -Eq 'started: .*sqlCipherSmsBackupRestorePreservesClassificationAndRepairsLegacyYearContainers' \
+               "$RUNNER_TEMP/android15-backup-logcat.txt" ||
+             ! grep -Eq 'run finished:[[:space:]]*1 tests?,[[:space:]]*0 failed,[[:space:]]*0 ignored' \
+               "$RUNNER_TEMP/android15-backup-logcat.txt"; then
+            echo "::error::The isolated SQLCipher backup/restore instrumentation test did not pass under the interpreter."
+            grep -E "I/TestRunner|E/TestRunner|FATAL EXCEPTION|AndroidRuntime|Process .* has died|INSTRUMENTATION_|signal 11 \\(SIGSEGV\\)" \
+              "$RUNNER_TEMP/android15-backup-logcat.txt" | tail -n 180 || true
+            exit "${backup_gradle_status:-1}"
+          fi
+          mkdir -p "$RUNNER_TEMP/android15-diagnostics"
+          cp "$RUNNER_TEMP/android15-backup-test.log" "$RUNNER_TEMP/android15-diagnostics/backup-test.log"
+          cp "$RUNNER_TEMP/android15-backup-logcat.txt" "$RUNNER_TEMP/android15-diagnostics/backup-logcat.txt"
+          if [ -d "app/build/outputs/androidTest-results/connected/debug" ]; then
+            cp -a "app/build/outputs/androidTest-results/connected/debug" \
+              "$RUNNER_TEMP/android15-diagnostics/backup-suite-results" || true
+          fi
+
+          # Restore ART JIT for the time-bounded XLSX preview and production pipeline tests.
+          adb -s "$emulator_serial" root
+          timeout 60s adb -s "$emulator_serial" wait-for-device
+          timeout 30s adb -s "$emulator_serial" shell stop
+          timeout 30s adb -s "$emulator_serial" shell setprop dalvik.vm.usejit true
+          configured_jit="$(adb -s "$emulator_serial" shell getprop dalvik.vm.usejit | tr -d '\\r')"
+          if [ "$configured_jit" != "true" ]; then
+            echo "::error::Unable to re-enable ART JIT for the performance-sensitive Android 15 integration suite."
+            adb -s "$emulator_serial" shell getprop dalvik.vm.usejit || true
+            exit 1
+          fi
+          timeout 30s adb -s "$emulator_serial" shell start
+          if ! wait_for_android15_stable_user; then
+            echo "::error::Android 15 services did not recover after re-enabling ART JIT."
+            exit 1
+          fi
+          effective_jit="$(adb -s "$emulator_serial" shell getprop dalvik.vm.usejit | tr -d '\\r')"
+          echo "Android 15 ART JIT before XLSX preview suite: $effective_jit"
+          if [ "$effective_jit" != "true" ]; then
+            echo "::error::ART JIT was not enabled for the measured XLSX preview."
+            exit 1
+          fi
+
           # [مُعدل] Retry once only for a confirmed emulator system-service failure.
           # A real instrumentation assertion/crash must fail immediately and must never be retried away.
           gradle_status=1
@@ -1053,7 +1116,7 @@ jobs:
             adb -s "$emulator_serial" logcat -c || true
             set +e
             ./gradlew --stacktrace --warning-mode all connectedDebugAndroidTest \
-              -Pandroid.testInstrumentationRunnerArguments.class=com.example.Android15StartupSmokeTest,com.example.SmsArchiveParallelPipelineSqlCipherTests,com.example.ExternalSqliteSourceSqlCipherTests \
+              -Pandroid.testInstrumentationRunnerArguments.class="com.example.Android15StartupSmokeTest,com.example.SmsArchiveParallelPipelineSqlCipherTests#archiveOverviewDoesNotRecountMessageRowsUntilSourceFileCompletion,com.example.SmsArchiveParallelPipelineSqlCipherTests#rowCheckpointResumesAfterSqlCipherCommitWindowWithoutLosingOrDuplicatingRows,com.example.SmsArchiveParallelPipelineSqlCipherTests#actualBatchWorkerResumesCommittedSqlCipherRowAndCompletesArchive,com.example.SmsArchiveParallelPipelineSqlCipherTests#bulkYearMovePreservesMessagesFilesOwnersAndRemovesOnlyEmptyOldContainers,com.example.SmsArchiveParallelPipelineSqlCipherTests#sixColumnXlsxFilesWith626And5004MessagesPreviewAndArchiveAllRowsInSqlCipher,com.example.SmsArchiveParallelPipelineSqlCipherTests#parallelProducersUseOneSqlCipherWriterAndDeduplicateAcrossSources,com.example.ExternalSqliteSourceSqlCipherTests" \
               2>&1 | tee -a "$RUNNER_TEMP/android15-startup-test.log"
             gradle_status=${PIPESTATUS[0]}
             set -e
@@ -1064,6 +1127,7 @@ jobs:
               if grep -Eq 'started: .*Android15StartupSmokeTest' "$RUNNER_TEMP/android15-startup-logcat.txt" &&
                  grep -Eq 'started: .*SmsArchiveParallelPipelineSqlCipherTests' "$RUNNER_TEMP/android15-startup-logcat.txt" &&
                  grep -Eq 'started: .*ExternalSqliteSourceSqlCipherTests' "$RUNNER_TEMP/android15-startup-logcat.txt" &&
+                 grep -Eq 'started: .*sixColumnXlsxFilesWith626And5004MessagesPreviewAndArchiveAllRowsInSqlCipher' "$RUNNER_TEMP/android15-startup-logcat.txt" &&
                  grep -Eq 'run finished:[[:space:]]*8 tests?,[[:space:]]*0 failed,[[:space:]]*0 ignored' "$RUNNER_TEMP/android15-startup-logcat.txt"; then
                 break
               fi
@@ -1137,7 +1201,7 @@ jobs:
             fi
 
             instrumentation_started=false
-            if grep -Eq 'started: .*Android15StartupSmokeTest|started: .*SmsArchiveParallelPipelineSqlCipherTests|started: .*ExternalSqliteSourceSqlCipherTests' \
+            if grep -Eq 'started: .*Android15StartupSmokeTest|started: .*SmsArchiveParallelPipelineSqlCipherTests|started: .*ExternalSqliteSourceSqlCipherTests|started: .*sixColumnXlsxFilesWith626And5004MessagesPreviewAndArchiveAllRowsInSqlCipher' \
                  "$RUNNER_TEMP/android15-startup-logcat.txt"; then
               instrumentation_started=true
             fi
@@ -1177,7 +1241,7 @@ jobs:
           grep -Eq 'started: .*ExternalSqliteSourceSqlCipherTests' "$RUNNER_TEMP/android15-startup-logcat.txt"
           grep -Eq 'run finished:[[:space:]]*8 tests?,[[:space:]]*0 failed,[[:space:]]*0 ignored' \
             "$RUNNER_TEMP/android15-startup-logcat.txt"
-          echo "Android 15 startup, SQLCipher SMS pipeline, and encrypted external-source lookup tests passed on a 16 KB page-size emulator."
+          echo "Android 15 integration passed: 1 interpreter-isolated backup/restore test plus 8 JIT-enabled startup, XLSX/SQLCipher, and external-source tests (9 total, 0 failed, 0 ignored)."
 
       - name: Upload Android 15 startup diagnostics
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
