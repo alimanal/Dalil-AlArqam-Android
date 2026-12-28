@@ -832,7 +832,7 @@ internal data class SmsTemplatePeekInspection(
                 if (length == 0) return 0
                 val remaining = maximumBytes - totalBytesRead
                 if (remaining <= 0L) {
-                    throw IOException("تجاوز مسار SAF حد 512 KiB للبيانات المفكوكة من ZIP.")
+                    throw IOException("تجاوز مسار SAF حد ${maximumBytes / 1024L} KiB للبيانات المفكوكة من ZIP.")
                 }
                 val count = super.read(buffer, offset, minOf(length.toLong(), remaining).toInt())
                 if (count > 0) totalBytesRead += count.toLong()
