@@ -173,6 +173,55 @@ class SmsImportPipelineTests {
     }
 
     @Test
+    fun preservesShortCodesAndAlphaSmsPeerIdsAsReviewMessages() {
+        val mapping = SmsColumnMapping(
+            bodyColumn = 3,
+            dateColumn = 4,
+            peerPhoneColumn = 2,
+            directionColumn = 5,
+            peerNameColumn = 1,
+            ownerPhone = "+967771234567",
+            ownerName = "Owner"
+        )
+        val shortCode = SmsImportPipeline.mapRow(
+            row = SmsRawSpreadsheetRow(
+                "SMS Backup", 41,
+                listOf("41", "Service Center", "111", "Service notification", "2024-01-31 10:00:00", "inbox")
+            ),
+            mapping = mapping,
+            archiveId = 8,
+            sourceFileId = 14,
+            timeZone = TimeZone.getTimeZone("UTC")
+        )
+        assertFalse(shortCode.excluded)
+        assertNotNull(shortCode.message)
+        assertTrue(shortCode.needsReview)
+        assertEquals("111", shortCode.message?.senderRaw)
+        assertEquals("raw:111", shortCode.message?.senderNormalized)
+        assertEquals("+967771234567", shortCode.message?.receiverNormalized)
+        assertEquals("REVIEW", shortCode.message?.importDecision)
+        assertEquals("UNVERIFIED_PEER_ADDRESS", shortCode.message?.decisionReason)
+
+        val alphaAddress = SmsImportPipeline.mapRow(
+            row = SmsRawSpreadsheetRow(
+                "SMS Backup", 42,
+                listOf("42", "Carrier", "YemenMobile", "Account notice", "2024-01-31 10:01:00", "sent")
+            ),
+            mapping = mapping,
+            archiveId = 8,
+            sourceFileId = 14,
+            timeZone = TimeZone.getTimeZone("UTC")
+        )
+        assertFalse(alphaAddress.excluded)
+        assertNotNull(alphaAddress.message)
+        assertTrue(alphaAddress.needsReview)
+        assertEquals("YemenMobile", alphaAddress.message?.receiverRaw)
+        assertEquals("raw:yemenmobile", alphaAddress.message?.receiverNormalized)
+        assertEquals("+967771234567", alphaAddress.message?.senderNormalized)
+        assertEquals("REVIEW", alphaAddress.message?.importDecision)
+    }
+
+    @Test
     fun importsMixedYemeniAndInternationalNumbersWithoutMarkingThemInvalid() {
         val result = SmsImportPipeline.mapRow(
             row = SmsRawSpreadsheetRow(
