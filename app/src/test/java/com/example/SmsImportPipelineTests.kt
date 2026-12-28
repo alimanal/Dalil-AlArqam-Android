@@ -247,6 +247,20 @@ class SmsImportPipelineTests {
         assertNotNull(alphaEmail.message)
         assertTrue(alphaEmail.needsReview)
         assertEquals("raw:bbv@urdoc.us", alphaEmail.message?.receiverNormalized)
+
+        val knownCarrierSender = SmsImportPipeline.mapRow(
+            row = SmsRawSpreadsheetRow(
+                "SMS Backup", 45,
+                listOf("45", "Carrier", "YemenMobile", "تم تفعيل الخدمة بنجاح", "2024-01-31 10:04:00", "inbox")
+            ),
+            mapping = mapping,
+            archiveId = 8,
+            sourceFileId = 14,
+            timeZone = TimeZone.getTimeZone("UTC")
+        )
+        assertTrue("High-confidence carrier sender filtering must remain active for opaque SMS IDs.", knownCarrierSender.excluded)
+        assertNull(knownCarrierSender.message)
+        assertEquals("KNOWN_CARRIER_SENDER", knownCarrierSender.reason)
     }
 
     @Test
