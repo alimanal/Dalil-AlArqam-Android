@@ -47,6 +47,62 @@ import java.util.zip.ZipOutputStream
 class SmsArchivePrecheckTests {
 
     @Test
+    fun zeroLengthBulkReadsCannotTrapSafStagingInANoProgressLoop() {
+        val expected = "small SAF workbook".toByteArray(Charsets.UTF_8)
+        val source = object : InputStream() {
+            private var position = 0
+
+            override fun read(): Int =
+                if (position >= expected.size) -1 else expected[position++].toInt() and 0xff
+
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int = 0
+        }
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(8)
+        var iterations = 0
+
+        while (true) {
+            val count = SmsArchivePrecheck.readChunkWithProgress(source, buffer)
+            if (count < 0) break
+            assertTrue("Every successful copy iteration must consume at least one byte.", count > 0)
+            output.write(buffer, 0, count)
+            iterations++
+            assertTrue("A zero-length bulk read must not cause a retry loop.", iterations <= expected.size)
+        }
+
+        assertEquals(expected.toList(), output.toByteArray().toList())
+        assertEquals(expected.size, iterations)
+    }
+
+    @Test
+    fun matchedPeekSnapshotIsReusableWithoutOpeningAnotherWorkbookReader() {
+        val sample = listOf(
+            SmsRawSpreadsheetRow("Messages", 1L, listOf("SNo", "Name", "Phone", "Body", "Date", "Type")),
+            SmsRawSpreadsheetRow("Messages", 2L, listOf("1", "Peer", "+967712345678", "Hello", "2024-01-31 10:00:00", "Inbox"))
+        )
+        val inspection = com.example.domain.sms.SmsTemplatePeekInspection(
+            result = SmsTemplatePeekResult.MATCH,
+            sheetName = "Messages",
+            sampleRows = sample,
+            sheetEntryPath = "xl/worksheets/sheet1.xml"
+        )
+
+        assertEquals(
+            Triple("Messages", "xl/worksheets/sheet1.xml", sample),
+            SmsArchivePrecheck.matchedPreviewSample(inspection)
+        )
+        assertNull(
+            SmsArchivePrecheck.matchedPreviewSample(
+                inspection.copy(result = SmsTemplatePeekResult.NO_MATCH)
+            )
+        )
+        assertNull(
+            SmsArchivePrecheck.matchedPreviewSample(inspection.copy(sampleRows = emptyList()))
+        )
+    }
+
+
+    @Test
     fun nineteenFileFolderPrecheckRejectsSixteenWithoutInflatingTheirZipRemainders() {
         val trailingPayload = ByteArray(256 * 1024).also { java.util.Random(41L).nextBytes(it) }
         val nonMatchingSingleSheet = workbookWithLargeTrailingEntry(

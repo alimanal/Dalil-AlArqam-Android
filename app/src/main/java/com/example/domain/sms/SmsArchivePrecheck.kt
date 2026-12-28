@@ -5,12 +5,49 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import java.io.InputStream
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Small orchestration helpers shared by the SMS precheck path and deterministic unit tests.
  */
 internal object SmsArchivePrecheck {
+    /**
+     * Some SAF ContentProvider streams incorrectly return 0 from a non-empty bulk read.
+     * Retrying that result in a tight copy loop can keep a small file in staging until the
+     * caller's timeout expires. Force forward progress with a one-byte read instead.
+     *
+     * Returns a positive byte count or -1 for EOF; it never returns 0 for a non-empty buffer.
+     */
+    fun readChunkWithProgress(input: InputStream, buffer: ByteArray): Int {
+        require(buffer.isNotEmpty()) { "مخزن نسخ SMS يجب ألا يكون فارغاً." }
+        val count = input.read(buffer, 0, buffer.size)
+        if (count != 0) return count
+
+        val singleByte = input.read()
+        if (singleByte < 0) return -1
+        buffer[0] = singleByte.toByte()
+        return 1
+    }
+
+    /**
+     * A strict MATCH sample is already classified and contains the exact worksheet location.
+     * Reuse it for preview rather than opening and parsing the same XLSX for a second time.
+     */
+    fun matchedPreviewSample(
+        inspection: SmsTemplatePeekInspection?
+    ): Triple<String, String?, List<SmsRawSpreadsheetRow>>? =
+        inspection
+            ?.takeIf {
+                it.result == SmsTemplatePeekResult.MATCH && it.sampleRows.isNotEmpty()
+            }
+            ?.let {
+                Triple(
+                    it.sheetName?.takeIf(String::isNotBlank) ?: "ورقة 1",
+                    it.sheetEntryPath,
+                    it.sampleRows
+                )
+            }
     /**
      * NO_MATCH skips staging entirely. INDETERMINATE conservatively falls back to the regular
      * staged reader so an unusual but valid workbook is never rejected on an incomplete peek.

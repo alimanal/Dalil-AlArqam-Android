@@ -912,6 +912,102 @@ class SmsXlsxStreamingReaderTests {
         }
     }
 
+
+    @Test
+    fun sixColumnXlsxSnapshotsAccept626And5004MessagesAndPreviewBelow500Ms() {
+        val directory = java.nio.file.Files.createTempDirectory("sms-six-column-xlsx").toFile()
+        val januaryFile = File(directory, "SMS_31-يناير-2024_10-00.xlsx")
+        val februaryFile = File(directory, "SMS_٠١-فبراير-٢٠٢٤-٠٧-٥١.xlsx")
+
+        fun inlineCell(reference: String, value: String): String =
+            "<c r=\"$reference\" t=\"inlineStr\"><is><t>$value</t></is></c>"
+
+        fun numericCell(reference: String, value: Int): String =
+            "<c r=\"$reference\"><v>$value</v></c>"
+
+        fun writeWorkbook(file: File, messageCount: Int, date: String) {
+            ZipOutputStream(file.outputStream().buffered()).use { zip ->
+                addEntry(zip, "xl/workbook.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>""")
+                addEntry(zip, "xl/_rels/workbook.xml.rels",
+                    """<?xml version="1.0" encoding="UTF-8"?><Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>""")
+                zip.putNextEntry(ZipEntry("xl/worksheets/sheet1.xml"))
+                zip.write("""<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>""".toByteArray(Charsets.UTF_8))
+                val headers = listOf("SNo", "Name", "Phone", "Body", "Date", "Type")
+                val headerXml = "<row r=\"1\">" + headers.mapIndexed { index, value ->
+                    inlineCell("${('A'.code + index).toChar()}1", value)
+                }.joinToString("") + "</row>"
+                zip.write(headerXml.toByteArray(Charsets.UTF_8))
+                for (index in 1..messageCount) {
+                    val rowNumber = index + 1
+                    val type = if (index % 2 == 0) "Inbox" else "Sent"
+                    val rowXml = buildString {
+                        append("<row r=\"$rowNumber\">")
+                        append(numericCell("A$rowNumber", index))
+                        append(inlineCell("B$rowNumber", "Peer $index"))
+                        append(inlineCell("C$rowNumber", "+967712345678"))
+                        append(inlineCell("D$rowNumber", "Message $index"))
+                        append(inlineCell("E$rowNumber", date))
+                        append(inlineCell("F$rowNumber", type))
+                        append("</row>")
+                    }
+                    zip.write(rowXml.toByteArray(Charsets.UTF_8))
+                }
+                zip.write("</sheetData></worksheet>".toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+            }
+        }
+
+        try {
+            writeWorkbook(januaryFile, 626, "2024-01-31 10:00:00")
+            writeWorkbook(februaryFile, 5_004, "2024-02-01 07:51:00")
+
+            // Warm XML/ZIP parser initialization outside the measured preview assertions.
+            assertEquals(
+                SmsTemplatePeekResult.MATCH,
+                SmsTemplatePeek.inspectWithSnapshot(januaryFile.name, januaryFile).result
+            )
+
+            val candidates = listOf(
+                januaryFile to 626,
+                februaryFile to 5_004
+            )
+            candidates.forEach { (file, expectedMessages) ->
+                val startedNanos = System.nanoTime()
+                val inspection = SmsTemplatePeek.inspectWithSnapshot(file.name, file)
+                val elapsedMs = (System.nanoTime() - startedNanos) / 1_000_000L
+
+                assertEquals("The six-column workbook must pass the strict SMS gate: ${file.name}",
+                    SmsTemplatePeekResult.MATCH, inspection.result)
+                assertEquals("The bounded snapshot must contain its header and five data rows.",
+                    6, inspection.sampleRows.size)
+                assertEquals(listOf("SNo", "Name", "Phone", "Body", "Date", "Type"),
+                    inspection.sampleRows.first().cells)
+                val detection = SmsColumnDetector.detect(inspection.sampleRows)
+                assertNotNull(detection.mapping)
+                assertEquals(2, detection.mapping?.peerPhoneColumn)
+                assertEquals(3, detection.mapping?.bodyColumn)
+                assertEquals(4, detection.mapping?.dateColumn)
+                assertEquals(5, detection.mapping?.directionColumn)
+                assertEquals(1, detection.mapping?.peerNameColumn)
+                SmsStreamingReaderFactory.open(file, directory, previewMode = false).use { reader ->
+                    var physicalRows = 0L
+                    physicalRows = runBlocking {
+                        reader.forEachRow(reader.sheets().single()) { true }
+                    }
+                    assertEquals("The full workbook must contain exactly the header plus $expectedMessages messages.",
+                        expectedMessages.toLong() + 1L, physicalRows)
+                }
+                assertTrue(
+                    "Preview must finish below 500ms for ${file.name}; actual ${elapsedMs}ms.",
+                    elapsedMs < 500L
+                )
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     private fun addEntry(zip: ZipOutputStream, name: String, content: String) {
         zip.putNextEntry(ZipEntry(name))
         zip.write(content.toByteArray(Charsets.UTF_8))
