@@ -869,8 +869,13 @@ class SmsArchiveParallelPipelineSqlCipherTests {
                 val phoneIndex = shared(peerPhone)
                 val shortCode111Index = shared("111")
                 val shortCode181Index = shared("181")
-                val alphaPeerIndex = shared("YemenMobile")
-                val alphaPeerAlternateIndex = shared("ServiceID")
+                val shortCodeFourDigitsIndex = shared("5991")
+                val shortCodeFiveDigitsIndex = shared("28789")
+                val shortCodeSixDigitsIndex = shared("287898")
+                val alphaEmailIndex = shared("bbv@urdoc.us")
+                val alphaInfoIndex = shared("INFO")
+                val alphaYemenMobileIndex = shared("YemenMobile")
+                val alphaWhatsAppIndex = shared("WhatsApp")
                 val dateIndex = shared(date)
                 val inboxIndex = shared("inbox")
                 val sentIndex = shared("sent")
@@ -883,18 +888,21 @@ class SmsArchiveParallelPipelineSqlCipherTests {
                 }
                 val peerIndexes = (1..messageCount).map { row ->
                     when (messageCount) {
-                        626 -> when {
-                            row <= 169 -> shortCode111Index
-                            row <= 193 -> shortCode181Index
-                            row == 194 -> alphaPeerIndex
-                            row == 195 -> alphaPeerAlternateIndex
+                        626 -> when (row) {
+                            in 1..169 -> shortCode111Index
+                            in 170..193 -> shortCode181Index
+                            194 -> shortCodeFourDigitsIndex
+                            195 -> alphaYemenMobileIndex
+                            196 -> alphaWhatsAppIndex
                             else -> phoneIndex
                         }
-                        5_004 -> when {
-                            row <= 28 -> shortCode111Index
-                            row <= 37 -> shortCode181Index
-                            row <= 52 -> alphaPeerIndex
-                            row <= 66 -> alphaPeerAlternateIndex
+                        5_004 -> when (row) {
+                            in 1..28 -> shortCode111Index
+                            in 29..37 -> shortCodeFourDigitsIndex
+                            in 38..51 -> shortCodeFiveDigitsIndex
+                            in 52..106 -> shortCodeSixDigitsIndex
+                            in 107..119 -> alphaEmailIndex
+                            in 120..121 -> alphaInfoIndex
                             else -> phoneIndex
                         }
                         else -> phoneIndex
@@ -1091,7 +1099,7 @@ class SmsArchiveParallelPipelineSqlCipherTests {
             assertEquals(5_659L, completed.totalRows)
             assertEquals(5_659L, completed.importedRows)
             assertEquals(0L, completed.invalidRows)
-            assertEquals(261L, completed.reviewRows)
+            assertEquals(317L, completed.reviewRows)
             assertEquals(0L, completed.duplicateRows)
 
             val sourceFiles = dao.observeFiles(archiveId).first()
