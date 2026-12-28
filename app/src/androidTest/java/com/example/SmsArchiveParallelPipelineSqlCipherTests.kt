@@ -867,6 +867,10 @@ class SmsArchiveParallelPipelineSqlCipherTests {
                 val headers = listOf("SNo", "Name", "Phone", "Body", "Date", "Type")
                 val headerIndexes = headers.map(::shared)
                 val phoneIndex = shared(peerPhone)
+                val shortCode111Index = shared("111")
+                val shortCode181Index = shared("181")
+                val alphaPeerIndex = shared("YemenMobile")
+                val alphaPeerAlternateIndex = shared("ServiceID")
                 val dateIndex = shared(date)
                 val inboxIndex = shared("inbox")
                 val sentIndex = shared("sent")
@@ -876,6 +880,25 @@ class SmsArchiveParallelPipelineSqlCipherTests {
                 )
                 val nameIndexes = (1..messageCount).map { row ->
                     shared(if (row <= uniqueNameCount) "Peer $row" else "Peer 1")
+                }
+                val peerIndexes = (1..messageCount).map { row ->
+                    when (messageCount) {
+                        626 -> when {
+                            row <= 169 -> shortCode111Index
+                            row <= 193 -> shortCode181Index
+                            row == 194 -> alphaPeerIndex
+                            row == 195 -> alphaPeerAlternateIndex
+                            else -> phoneIndex
+                        }
+                        5_004 -> when {
+                            row <= 28 -> shortCode111Index
+                            row <= 37 -> shortCode181Index
+                            row <= 52 -> alphaPeerIndex
+                            row <= 66 -> alphaPeerAlternateIndex
+                            else -> phoneIndex
+                        }
+                        else -> phoneIndex
+                    }
                 }
                 val bodyIndexes = (1..messageCount).map { row ->
                     shared("$bodyPrefix message $row " + "x".repeat(60))
@@ -916,7 +939,7 @@ class SmsArchiveParallelPipelineSqlCipherTests {
                         append("""<row r="$physicalRow">""")
                         append("""<c r="A$physicalRow"><v>$row</v></c>""")
                         append("""<c r="B$physicalRow" t="s"><v>${nameIndexes[row - 1]}</v></c>""")
-                        append("""<c r="C$physicalRow" t="s"><v>$phoneIndex</v></c>""")
+                        append("""<c r="C$physicalRow" t="s"><v>${peerIndexes[row - 1]}</v></c>""")
                         append("""<c r="D$physicalRow" t="s"><v>${bodyIndexes[row - 1]}</v></c>""")
                         append("""<c r="E$physicalRow" t="s"><v>$dateIndex</v></c>""")
                         append("""<c r="F$physicalRow" t="s"><v>$typeIndex</v></c>""")
@@ -1068,6 +1091,7 @@ class SmsArchiveParallelPipelineSqlCipherTests {
             assertEquals(5_659L, completed.totalRows)
             assertEquals(5_659L, completed.importedRows)
             assertEquals(0L, completed.invalidRows)
+            assertEquals(261L, completed.reviewRows)
             assertEquals(0L, completed.duplicateRows)
 
             val sourceFiles = dao.observeFiles(archiveId).first()
