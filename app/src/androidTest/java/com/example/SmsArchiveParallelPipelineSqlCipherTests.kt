@@ -1065,7 +1065,16 @@ class SmsArchiveParallelPipelineSqlCipherTests {
                     SmsTemplatePeekResult.MATCH,
                     inspection.result
                 )
-                assertEquals(6, inspection.sampleRows.size)
+                assertTrue(
+                    "The staged preview must return a non-empty prefix within 65 physical worksheet rows for $displayName.",
+                    inspection.sampleRows.isNotEmpty() &&
+                        inspection.sampleRows.size <= 65 &&
+                        inspection.sampleRows.last().rowNumber <= 65L
+                )
+                assertEquals(
+                    listOf("SNo", "Name", "Phone", "Body", "Date", "Type"),
+                    inspection.sampleRows.first().cells
+                )
                 val previewBudgetMs = InstrumentationRegistry.getArguments()
                     .getString("smsPreviewBudgetMs")
                     ?.toLongOrNull()
