@@ -415,6 +415,44 @@ class SmsImportPipelineTests {
     }
 
     @Test
+    fun repeatedHeaderCheckSkipsOrdinaryRowsUsingMappedEndpointColumns() {
+        val handsetMapping = SmsColumnMapping(
+            bodyColumn = 3,
+            dateColumn = 4,
+            peerPhoneColumn = 2,
+            directionColumn = 5,
+            peerNameColumn = 1
+        )
+        val handsetHeader = listOf("SNo", "Name", "Phone", "Body", "Date", "Type")
+        val handsetData = listOf(
+            "1", "Peer 1", "+967712345678", "A normal message",
+            "2024-02-01 07:51:00", "inbox"
+        )
+
+        assertTrue(SmsColumnDetector.isRepeatedHeaderRow(handsetHeader, handsetMapping))
+        assertFalse(SmsColumnDetector.isRepeatedHeaderRow(handsetData, handsetMapping))
+
+        val directMapping = SmsColumnMapping(
+            senderColumn = 1,
+            receiverColumn = 2,
+            bodyColumn = 4,
+            dateColumn = 6,
+            directionColumn = 3
+        )
+        val directHeader = listOf(
+            "#", "من", "إلى", "الاتجاه", "المضمون", "Message Type",
+            "الختم الزمني-التاريخ", "الختم الزمني-الوقت"
+        )
+        val directData = listOf(
+            "1", "712345678", "", "واردة", "مرحبا", "SMS",
+            "45200.5", "06/12/2020 12:08:54 AM(UTC+3)"
+        )
+
+        assertTrue(SmsColumnDetector.isRepeatedHeaderRow(directHeader, directMapping))
+        assertFalse(SmsColumnDetector.isRepeatedHeaderRow(directData, directMapping))
+    }
+
+    @Test
     fun detectsSmsHeaderAfterTitleRowsAndKeepsPhysicalHeaderRowNumber() {
         val rows = listOf(
             SmsRawSpreadsheetRow("SMS Backup", 1, listOf("تقرير تفريغ الرسائل")),
