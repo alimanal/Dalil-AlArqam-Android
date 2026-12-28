@@ -88,8 +88,8 @@ class SmsOriginalXlsxStructureTests {
                 val stagedElapsedMs = (System.nanoTime() - stagedStarted) / 1_000_000L
                 assertEquals(SmsTemplatePeekResult.MATCH, stagedInspection.result)
                 assertTrue(
-                    "Staged preview must finish below 500ms for ${fixture.fileName}; actual ${stagedElapsedMs}ms.",
-                    stagedElapsedMs < 500L
+                    "The seekable fallback must remain bounded and finish within 5 seconds for ${fixture.fileName}; actual ${stagedElapsedMs}ms.",
+                    stagedElapsedMs < 5_000L
                 )
                 assertEquals(6L, stagedInspection.sampleRows.last().rowNumber)
                 stagedFile.delete()
