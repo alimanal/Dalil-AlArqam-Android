@@ -1054,7 +1054,7 @@ jobs:
           adb -s "$emulator_serial" shell settings put global animator_duration_scale 0 || true
           adb -s "$emulator_serial" logcat -c
 
-          # Run the complex backup/restore regression by itself under the ART interpreter.
+          # Run the isolated coroutine-heavy backup/restore regression under the ART interpreter before timing-sensitive XLSX checks.
           # On this Android 15 16 KB image the JIT has intermittently crashed in
           # ContinuationImpl.<init>; keeping this one coroutine-heavy test isolated prevents
           # that guest-runtime failure from blocking the performance-sensitive XLSX preview.
