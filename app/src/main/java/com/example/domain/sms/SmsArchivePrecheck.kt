@@ -8,6 +8,21 @@ import kotlinx.coroutines.coroutineScope
 import java.io.InputStream
 import java.util.concurrent.atomic.AtomicInteger
 
+
+/**
+ * Adapts SAF streams that violate InputStream's non-empty bulk-read progress contract.
+ * It is deliberately placed beneath ZipInputStream so InflaterInputStream cannot spin when
+ * its source repeatedly returns zero bytes.
+ */
+internal class SmsProgressInputStream(private val source: InputStream) : InputStream() {
+    override fun read(): Int = source.read()
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+        SmsArchivePrecheck.readChunkWithProgress(source, buffer, offset, length)
+
+    override fun close() = source.close()
+}
+
 /**
  * Small orchestration helpers shared by the SMS precheck path and deterministic unit tests.
  */
@@ -19,14 +34,22 @@ internal object SmsArchivePrecheck {
      *
      * Returns a positive byte count or -1 for EOF; it never returns 0 for a non-empty buffer.
      */
-    fun readChunkWithProgress(input: InputStream, buffer: ByteArray): Int {
-        require(buffer.isNotEmpty()) { "مخزن نسخ SMS يجب ألا يكون فارغاً." }
-        val count = input.read(buffer, 0, buffer.size)
+    fun readChunkWithProgress(
+        input: InputStream,
+        buffer: ByteArray,
+        offset: Int = 0,
+        length: Int = buffer.size
+    ): Int {
+        require(offset >= 0 && length >= 0 && offset <= buffer.size - length) {
+            "نطاق مخزن نسخ SMS غير صالح."
+        }
+        if (length == 0) return 0
+        val count = input.read(buffer, offset, length)
         if (count != 0) return count
 
         val singleByte = input.read()
         if (singleByte < 0) return -1
-        buffer[0] = singleByte.toByte()
+        buffer[offset] = singleByte.toByte()
         return 1
     }
 

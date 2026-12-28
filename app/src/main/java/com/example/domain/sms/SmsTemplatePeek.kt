@@ -96,7 +96,7 @@ internal object SmsTemplatePeek {
         fileName: String,
         input: InputStream
     ): SmsTemplatePeekInspection {
-        val boundedInput = BoundedInputStream(input, MAX_STREAM_XLSX_PEEK_BYTES.toLong())
+        val boundedInput = BoundedInputStream(SmsProgressInputStream(input), MAX_STREAM_XLSX_PEEK_BYTES.toLong())
         val inflatedBudget = ZipEntryInflatedByteBudget(MAX_STREAM_XLSX_PEEK_BYTES.toLong())
         val result = try {
             ZipInputStream(boundedInput).use { zip ->
@@ -214,12 +214,14 @@ internal object SmsTemplatePeek {
             var reachedEof = false
             while (output.size() < MAX_DELIMITED_PEEK_BYTES) {
                 val remaining = MAX_DELIMITED_PEEK_BYTES - output.size()
-                val count = input.read(buffer, 0, minOf(buffer.size, remaining))
+                val count = SmsArchivePrecheck.readChunkWithProgress(
+                    input, buffer, 0, minOf(buffer.size, remaining)
+                )
                 if (count < 0) {
                     reachedEof = true
                     break
                 }
-                if (count == 0) continue
+                check(count > 0) { "توقف فحص تدفق SMS دون قراءة أي بايت." }
                 output.write(buffer, 0, count)
             }
             val text = output.toString(StandardCharsets.UTF_8.name())
@@ -782,7 +784,10 @@ internal data class SmsTemplatePeekInspection(
     private fun drainZipEntry(zip: ZipInputStream, budget: ZipEntryInflatedByteBudget) {
         val input = budget.wrap(NonClosingInputStream(zip))
         val buffer = ByteArray(8 * 1024)
-        while (input.read(buffer) >= 0) {
+        while (true) {
+            val count = SmsArchivePrecheck.readChunkWithProgress(input, buffer)
+            if (count < 0) break
+            check(count > 0) { "توقف تصريف إدخال ZIP دون قراءة أي بايت." }
             // The shared budget covers all inflated ZIP members in this fallback pass.
         }
         zip.closeEntry()

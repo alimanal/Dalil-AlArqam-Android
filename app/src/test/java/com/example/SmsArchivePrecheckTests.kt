@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.domain.sms.SmsArchivePrecheck
+import com.example.domain.sms.SmsProgressInputStream
 import com.example.ui.viewmodel.SmsArchiveStagingByteBudget
 import com.example.ui.viewmodel.SmsArchiveAcceptedPreviewSlots
 import com.example.ui.viewmodel.withInputClosedOnCancellation
@@ -41,10 +42,36 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import java.util.zip.ZipInputStream
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class SmsArchivePrecheckTests {
+
+    @Test
+    fun zipInflaterMakesProgressWhenSafSourceBulkReadsReturnZero() {
+        val expected = "six-column xlsx zip worksheet".toByteArray(Charsets.UTF_8)
+        val compressed = ByteArrayOutputStream()
+        ZipOutputStream(compressed).use { zip ->
+            zip.putNextEntry(ZipEntry("xl/worksheets/sheet1.xml"))
+            zip.write(expected)
+            zip.closeEntry()
+        }
+        val sourceBytes = compressed.toByteArray()
+        val zeroBulkSource = object : InputStream() {
+            private var position = 0
+
+            override fun read(): Int =
+                if (position >= sourceBytes.size) -1 else sourceBytes[position++].toInt() and 0xff
+
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int = 0
+        }
+
+        ZipInputStream(SmsProgressInputStream(zeroBulkSource)).use { zip ->
+            assertEquals("xl/worksheets/sheet1.xml", zip.nextEntry?.name)
+            assertEquals(expected.toList(), zip.readBytes().toList())
+        }
+    }
 
     @Test
     fun zeroLengthBulkReadsCannotTrapSafStagingInANoProgressLoop() {
