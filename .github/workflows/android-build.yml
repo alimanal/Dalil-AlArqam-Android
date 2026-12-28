@@ -768,7 +768,7 @@ jobs:
               )
 
           required_methods = (
-              "sixColumnXlsxFilesWith626And5004MessagesPreviewAndArchiveAllRowsInSqlCipher",
+              "threeSharedStringXlsxFiles29_626_5004PreviewAndArchiveAllRowsInSqlCipher",
           )
           missing_methods = [
               name for name in required_methods
