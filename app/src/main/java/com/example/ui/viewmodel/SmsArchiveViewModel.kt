@@ -2219,9 +2219,11 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                                     } else MAX_SMS_STAGED_FILE_BYTES
                                     while (true) {
                                         currentCoroutineContext().ensureActive()
-                                        val count = runInterruptible(Dispatchers.IO) { source.read(buffer) }
+                                        val count = runInterruptible(Dispatchers.IO) {
+                                            SmsArchivePrecheck.readChunkWithProgress(source, buffer)
+                                        }
                                         if (count < 0) break
-                                        if (count == 0) continue
+                                        check(count > 0) { "توقف نسخ ملف SMS دون قراءة أي بايت." }
                                         totalBytes += count
                                         if (totalBytes > maxBytes) {
                                             if (name.endsWith(".xls", ignoreCase = true)) {
@@ -2260,12 +2262,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                     }
                     val archive = archiveId?.let { repository.getArchive(it) }
                     previewStartedNanos = System.nanoTime()
-                    val reusablePeekSample = peekInspection
-                        ?.takeIf {
-                            it.result == com.example.domain.sms.SmsTemplatePeekResult.MATCH &&
-                                !it.sheetName.isNullOrBlank() && it.sampleRows.isNotEmpty()
-                        }
-                        ?.let { Triple(it.sheetName!!, it.sheetEntryPath, it.sampleRows) }
+                    val reusablePeekSample = SmsArchivePrecheck.matchedPreviewSample(peekInspection)
                     // A usable SAF stream can return MATCH without a /proc/self/fd seekable handle.
                     // Keep that already-classified sample. If the stream was INDETERMINATE, retry
                     // the staged seekable XLS/XLSX snapshot once before using the general row reader.
@@ -2280,12 +2277,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         null
                     }
                     if (stagedPeekInspection != null) peekInspection = stagedPeekInspection
-                    val stagedPeekSample = stagedPeekInspection
-                        ?.takeIf {
-                            it.result == com.example.domain.sms.SmsTemplatePeekResult.MATCH &&
-                                !it.sheetName.isNullOrBlank() && it.sampleRows.isNotEmpty()
-                        }
-                        ?.let { Triple(it.sheetName!!, it.sheetEntryPath, it.sampleRows) }
+                    val stagedPeekSample = SmsArchivePrecheck.matchedPreviewSample(stagedPeekInspection)
                     val sampleData = reusablePeekSample ?: stagedPeekSample ?: if (
                         stagedPeekInspection?.result == com.example.domain.sms.SmsTemplatePeekResult.NO_MATCH
                     ) {

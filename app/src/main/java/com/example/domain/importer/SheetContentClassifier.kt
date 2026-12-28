@@ -3,6 +3,7 @@ package com.example.domain.importer
 import com.example.domain.normalization.ArabicNormalizer
 import com.example.domain.sms.SmsColumnDetector
 import com.example.domain.sms.SmsRawSpreadsheetRow
+import com.example.domain.sms.SmsColumnDetection
 import java.util.Locale
 
 enum class SheetContentType { CONTACTS, SMS, CALL_LOG, UNCERTAIN }
@@ -137,7 +138,8 @@ object SheetContentClassifier {
     fun classifySmsSheet(
         rows: List<List<String>>,
         fileName: String? = null,
-        sheetName: String? = null
+        sheetName: String? = null,
+        precomputedDetection: SmsColumnDetection? = null
     ): SheetContentClassification {
         // Names are metadata only; neither file nor worksheet names can establish SMS.
         if (fileName?.substringAfterLast('/')?.endsWith(".zip", ignoreCase = true) == true) {
@@ -154,7 +156,9 @@ object SheetContentClassifier {
         val sample = rows.take(SMS_HEADER_SCAN_ROWS + SMS_DATA_LOOKAHEAD_ROWS).mapIndexed { index, cells ->
             SmsRawSpreadsheetRow("SMS", index + 1L, cells)
         }
-        val detection = SmsColumnDetector.detect(sample)
+        // A caller that has already detected this exact bounded row sample can pass
+        // the result through and avoid repeating the full strict-template scan.
+        val detection = precomputedDetection ?: SmsColumnDetector.detect(sample)
         // Contact/call-log classification remains limited to header-window rows; message
         // body values in the look-ahead must not masquerade as structural column names.
         val normalizedRows = rows.take(SMS_HEADER_SCAN_ROWS).map { row -> row.map(::normalizeHeader).toSet() }

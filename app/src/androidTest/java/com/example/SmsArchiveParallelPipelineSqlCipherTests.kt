@@ -8,6 +8,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.encodeToString
 import com.example.domain.sms.SmsSheetImportMapping
 import com.example.domain.sms.SmsRawSpreadsheetRow
+import com.example.domain.sms.SmsColumnDetector
+import com.example.domain.sms.SmsTemplatePeek
+import com.example.domain.sms.SmsTemplatePeekResult
 import com.example.domain.sms.SmsImportPipeline
 import com.example.domain.sms.SmsArchiveImportWorker
 import com.example.DaleelApplication
@@ -813,5 +816,192 @@ class SmsArchiveParallelPipelineSqlCipherTests {
         }
     }
 
+
+
+    @Test
+    fun sixColumnXlsxFilesWith626And5004MessagesPreviewAndArchiveAllRowsInSqlCipher() = runBlocking {
+        System.loadLibrary("sqlcipher")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val app = context.applicationContext as DaleelApplication
+        val database = app.container.databaseManager.getDatabase()
+        database.openHelper.writableDatabase
+        val dao = database.smsArchiveDao()
+        val ownerPhone = "+967771234567"
+        val peerPhone = "+967712345678"
+        val now = System.currentTimeMillis()
+        val archiveId = dao.insertArchive(
+            SmsArchiveEntity(
+                name = "SQLCipher six-column XLSX regression",
+                ownerName = "CI six-column",
+                ownerPhone = ownerPhone,
+                createdAt = now,
+                updatedAt = now
+            )
+        )
+        val batchId = "six-column-batch-" + UUID.randomUUID().toString()
+        val taskIds = listOf(
+            "six-column-task-1-" + UUID.randomUUID().toString(),
+            "six-column-task-2-" + UUID.randomUUID().toString()
+        )
+        val files = listOf(
+            File(context.cacheDir, "SMS_31-يناير-2024_10-00-${UUID.randomUUID()}.xlsx") to
+                Triple("SMS_31-يناير-2024_10-00.xlsx", 626, "2024-01-31 10:00:00"),
+            File(context.cacheDir, "SMS_٠١-فبراير-٢٠٢٤-٠٧-٥١-${UUID.randomUUID()}.xlsx") to
+                Triple("SMS_٠١-فبراير-٢٠٢٤-٠٧-٥١.xlsx", 5_004, "2024-02-01 07:51:00")
+        )
+        val journal = SmsArchiveImportTaskJournal(context)
+        try {
+            fun inlineCell(reference: String, value: String): String =
+                "<c r=\"$reference\" t=\"inlineStr\"><is><t>$value</t></is></c>"
+
+            fun numericCell(reference: String, value: Int): String =
+                "<c r=\"$reference\"><v>$value</v></c>"
+
+            fun writeWorkbook(file: File, messageCount: Int, date: String, bodyPrefix: String) {
+                ZipOutputStream(file.outputStream().buffered()).use { zip ->
+                    fun addEntry(name: String, value: String) {
+                        zip.putNextEntry(ZipEntry(name))
+                        zip.write(value.toByteArray(Charsets.UTF_8))
+                        zip.closeEntry()
+                    }
+                    addEntry(
+                        "xl/workbook.xml",
+                        """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>"""
+                    )
+                    addEntry(
+                        "xl/_rels/workbook.xml.rels",
+                        """<?xml version="1.0" encoding="UTF-8"?><Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"""
+                    )
+                    zip.putNextEntry(ZipEntry("xl/worksheets/sheet1.xml"))
+                    zip.write("""<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>""".toByteArray(Charsets.UTF_8))
+                    val headers = listOf("SNo", "Name", "Phone", "Body", "Date", "Type")
+                    val headerXml = "<row r=\"1\">" + headers.mapIndexed { index, value ->
+                        inlineCell("${('A'.code + index).toChar()}1", value)
+                    }.joinToString("") + "</row>"
+                    zip.write(headerXml.toByteArray(Charsets.UTF_8))
+                    for (index in 1..messageCount) {
+                        val rowNumber = index + 1
+                        val type = if (index % 2 == 0) "Inbox" else "Sent"
+                        val rowXml = buildString {
+                            append("<row r=\"$rowNumber\">")
+                            append(numericCell("A$rowNumber", index))
+                            append(inlineCell("B$rowNumber", "Peer $index"))
+                            append(inlineCell("C$rowNumber", peerPhone))
+                            append(inlineCell("D$rowNumber", "$bodyPrefix message $index"))
+                            append(inlineCell("E$rowNumber", date))
+                            append(inlineCell("F$rowNumber", type))
+                            append("</row>")
+                        }
+                        zip.write(rowXml.toByteArray(Charsets.UTF_8))
+                    }
+                    zip.write("</sheetData></worksheet>".toByteArray(Charsets.UTF_8))
+                    zip.closeEntry()
+                }
+            }
+
+            val tasks = ArrayList<SmsArchiveImportTask>(2)
+            files.forEachIndexed { index, (stagedFile, details) ->
+                val (displayName, messageCount, date) = details
+                writeWorkbook(stagedFile, messageCount, date, "six-column-$index")
+                assertTrue("The generated XLSX must exist before inspection.", stagedFile.isFile)
+
+                val previewStarted = System.nanoTime()
+                val inspection = SmsTemplatePeek.inspectWithSnapshot(displayName, stagedFile)
+                val previewElapsedMs = (System.nanoTime() - previewStarted) / 1_000_000L
+                assertEquals("The six-column sample must pass staging inspection: $displayName",
+                    SmsTemplatePeekResult.MATCH, inspection.result)
+                assertEquals(6, inspection.sampleRows.size)
+                val previewBudgetMs = InstrumentationRegistry.getArguments()
+                    .getString("smsPreviewBudgetMs")
+                    ?.toLongOrNull()
+                    ?: 500L
+                assertTrue(
+                    "The bounded snapshot must finish in under ${previewBudgetMs}ms for $displayName; actual ${previewElapsedMs}ms.",
+                    previewElapsedMs < previewBudgetMs
+                )
+
+                val detection = SmsColumnDetector.detect(inspection.sampleRows)
+                val auto = requireNotNull(detection.mapping) {
+                    "The SNo/Name/Phone/Body/Date/Type sample must yield an automatic mapping."
+                }
+                assertEquals(2, auto.peerPhoneColumn)
+                assertEquals(3, auto.bodyColumn)
+                assertEquals(4, auto.dateColumn)
+                assertEquals(5, auto.directionColumn)
+                assertEquals(1, auto.peerNameColumn)
+
+                val contentHash = "six-column-${UUID.randomUUID()}"
+                val sourceFileId = dao.insertArchiveFile(
+                    SmsArchiveFileEntity(
+                        archiveId = archiveId,
+                        fileName = displayName,
+                        contentHash = contentHash,
+                        importedAt = now + index,
+                        status = "IMPORTING"
+                    )
+                )
+                val mapping = SmsSheetImportMapping(
+                    sheetName = requireNotNull(inspection.sheetName),
+                    bodyColumn = auto.bodyColumn,
+                    dateColumn = auto.dateColumn,
+                    peerPhoneColumn = auto.peerPhoneColumn,
+                    directionColumn = auto.directionColumn,
+                    peerNameColumn = auto.peerNameColumn,
+                    ownerPhone = ownerPhone,
+                    ownerName = "CI six-column",
+                    hasHeaderRow = detection.hasHeaderRow,
+                    headerRowNumber = detection.headerRowNumber ?: 1L,
+                    ownerPhoneRequired = auto.ownerPhoneRequired,
+                    receivedTimestampColumn = auto.receivedTimestampColumn,
+                    sentTimestampColumn = auto.sentTimestampColumn,
+                    sheetEntryPath = inspection.sheetEntryPath
+                )
+                tasks += SmsArchiveImportTask(
+                    taskId = taskIds[index],
+                    archiveId = archiveId,
+                    fileName = displayName,
+                    stagedFilePath = stagedFile.absolutePath,
+                    contentHash = contentHash,
+                    mappingsJson = Json.encodeToString(listOf(mapping)),
+                    sourceFileId = sourceFileId,
+                    batchId = batchId,
+                    batchIndex = index + 1,
+                    batchCount = files.size
+                )
+            }
+
+            journal.saveBatch(tasks)
+            val worker = TestListenableWorkerBuilder<SmsArchiveImportWorker>(
+                app,
+                inputData = workDataOf(SmsArchiveImportWorker.KEY_BATCH_ID to batchId)
+            ).build()
+            // API 35 / 16 KB diagnostics keep ART JIT disabled and showed steady progress:
+            // the 5,004-row workbook reached row 2,204 after 10 minutes, with no worker hang.
+            // Allow 30 minutes for this full 5,630-row SQLCipher test, still below the CI step's 35-minute limit.
+            val result = withTimeout(1_800_000L) { worker.doWork() }
+
+            assertTrue("The production worker must complete both six-column workbooks.",
+                result is ListenableWorker.Result.Success)
+            val completed = requireNotNull(SmsArchiveImportTaskJournal(context).getBatchManifest(batchId))
+            assertTrue(completed.isComplete)
+            assertEquals(2, completed.importedFiles)
+            assertEquals(0, completed.skippedFiles)
+            assertEquals(5_630L, completed.totalRows)
+            assertEquals(5_630L, completed.importedRows)
+            assertEquals(0L, completed.invalidRows)
+            assertEquals(0L, completed.duplicateRows)
+
+            val sourceFiles = dao.observeFiles(archiveId).first()
+            assertEquals(2, sourceFiles.size)
+            assertTrue(sourceFiles.all { it.status == "COMPLETED" })
+            assertEquals(626L, dao.countMessagesForSourceFile(tasks[0].sourceFileId!!))
+            assertEquals(5_004L, dao.countMessagesForSourceFile(tasks[1].sourceFileId!!))
+            assertEquals(5_630L, sourceFiles.sumOf { it.importedRows })
+        } finally {
+            journal.deleteBatch(batchId)
+            files.forEach { it.first.delete() }
+            dao.deleteArchive(archiveId)
+        }
+    }
 
 }

@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.domain.sms.SmsArchivePrecheck
+import com.example.domain.sms.SmsProgressInputStream
 import com.example.ui.viewmodel.SmsArchiveStagingByteBudget
 import com.example.ui.viewmodel.SmsArchiveAcceptedPreviewSlots
 import com.example.ui.viewmodel.withInputClosedOnCancellation
@@ -41,10 +42,92 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import java.util.zip.ZipInputStream
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class SmsArchivePrecheckTests {
+
+    @Test
+    fun zipInflaterMakesProgressWhenSafSourceBulkReadsReturnZero() {
+        val expected = "six-column xlsx zip worksheet".toByteArray(Charsets.UTF_8)
+        val compressed = ByteArrayOutputStream()
+        ZipOutputStream(compressed).use { zip ->
+            zip.putNextEntry(ZipEntry("xl/worksheets/sheet1.xml"))
+            zip.write(expected)
+            zip.closeEntry()
+        }
+        val sourceBytes = compressed.toByteArray()
+        val zeroBulkSource = object : InputStream() {
+            private var position = 0
+
+            override fun read(): Int =
+                if (position >= sourceBytes.size) -1 else sourceBytes[position++].toInt() and 0xff
+
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int = 0
+        }
+
+        ZipInputStream(SmsProgressInputStream(zeroBulkSource)).use { zip ->
+            assertEquals("xl/worksheets/sheet1.xml", zip.nextEntry?.name)
+            assertEquals(expected.toList(), zip.readBytes().toList())
+        }
+    }
+
+    @Test
+    fun zeroLengthBulkReadsCannotTrapSafStagingInANoProgressLoop() {
+        val expected = "small SAF workbook".toByteArray(Charsets.UTF_8)
+        val source = object : InputStream() {
+            private var position = 0
+
+            override fun read(): Int =
+                if (position >= expected.size) -1 else expected[position++].toInt() and 0xff
+
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int = 0
+        }
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(8)
+        var iterations = 0
+
+        while (true) {
+            val count = SmsArchivePrecheck.readChunkWithProgress(source, buffer)
+            if (count < 0) break
+            assertTrue("Every successful copy iteration must consume at least one byte.", count > 0)
+            output.write(buffer, 0, count)
+            iterations++
+            assertTrue("A zero-length bulk read must not cause a retry loop.", iterations <= expected.size)
+        }
+
+        assertEquals(expected.toList(), output.toByteArray().toList())
+        assertEquals(expected.size, iterations)
+    }
+
+    @Test
+    fun matchedPeekSnapshotIsReusableWithoutOpeningAnotherWorkbookReader() {
+        val sample = listOf(
+            SmsRawSpreadsheetRow("Messages", 1L, listOf("SNo", "Name", "Phone", "Body", "Date", "Type")),
+            SmsRawSpreadsheetRow("Messages", 2L, listOf("1", "Peer", "+967712345678", "Hello", "2024-01-31 10:00:00", "Inbox"))
+        )
+        val inspection = com.example.domain.sms.SmsTemplatePeekInspection(
+            result = SmsTemplatePeekResult.MATCH,
+            sheetName = "Messages",
+            sampleRows = sample,
+            sheetEntryPath = "xl/worksheets/sheet1.xml"
+        )
+
+        assertEquals(
+            Triple("Messages", "xl/worksheets/sheet1.xml", sample),
+            SmsArchivePrecheck.matchedPreviewSample(inspection)
+        )
+        assertNull(
+            SmsArchivePrecheck.matchedPreviewSample(
+                inspection.copy(result = SmsTemplatePeekResult.NO_MATCH)
+            )
+        )
+        assertNull(
+            SmsArchivePrecheck.matchedPreviewSample(inspection.copy(sampleRows = emptyList()))
+        )
+    }
+
 
     @Test
     fun nineteenFileFolderPrecheckRejectsSixteenWithoutInflatingTheirZipRemainders() {
