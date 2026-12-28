@@ -545,6 +545,8 @@ internal object SmsTemplatePeek {
         var rowTextChars = 0L
         var previousRowNumber = 0L
         var currentRowNumber = 0L
+        var detectedHeaderRow: Long? = null
+        var dataRowsAfterHeader = 0
         var done = false
         val maximumPreviewRow = maxPreviewRows
 
@@ -603,10 +605,24 @@ internal object SmsTemplatePeek {
                                 (0..maxColumn).map { cells[it].orEmpty() }
                             val row = SmsRawSpreadsheetRow(sheetName, currentRowNumber, values)
                             rows += row
-                            val detection = SmsColumnDetector.detect(rows)
-                            val headerRow = detection.headerRowNumber
-                            if (detection.mapping != null && headerRow != null &&
-                                rows.count { it.rowNumber > headerRow } >= VALID_DATA_ROWS_AFTER_HEADER
+
+                            // Resolve the strict schema once it becomes complete. Re-running
+                            // the full detector over the growing sample for every later SMS row
+                            // is redundant: after a valid mapping is found, only the bounded
+                            // five-row evidence window remains to be collected.
+                            val headerRow = detectedHeaderRow
+                            if (headerRow == null) {
+                                val detection = SmsColumnDetector.detect(rows)
+                                val matchedHeaderRow = detection.headerRowNumber
+                                if (detection.mapping != null && matchedHeaderRow != null) {
+                                    detectedHeaderRow = matchedHeaderRow
+                                    dataRowsAfterHeader = rows.count { it.rowNumber > matchedHeaderRow }
+                                }
+                            } else if (currentRowNumber > headerRow) {
+                                dataRowsAfterHeader++
+                            }
+                            if (detectedHeaderRow != null &&
+                                dataRowsAfterHeader >= VALID_DATA_ROWS_AFTER_HEADER
                             ) {
                                 done = true
                             }
