@@ -397,7 +397,7 @@ object SmsImportPipeline {
      * the prefix keeps opaque sender IDs distinct from E.164 phone numbers for deduplication.
      */
     private fun normalizeUnverifiedPeerAddress(raw: String): String {
-        val normalized = ArabicNormalizer.normalize(raw)
+        val normalized = ArabicNormalizer.normalizeDigitsToAscii(raw)
             .replace("\u0000", "")
             .lowercase(Locale.ROOT)
             .replace(COLLAPSE_WHITESPACE_REGEX, " ")
