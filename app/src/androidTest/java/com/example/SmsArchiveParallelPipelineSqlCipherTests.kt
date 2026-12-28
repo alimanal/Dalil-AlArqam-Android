@@ -867,15 +867,30 @@ class SmsArchiveParallelPipelineSqlCipherTests {
                 val headers = listOf("SNo", "Name", "Phone", "Body", "Date", "Type")
                 val headerIndexes = headers.map(::shared)
                 val phoneIndex = shared(peerPhone)
-                val shortCode111Index = shared("111")
-                val shortCode181Index = shared("181")
-                val shortCodeFourDigitsIndex = shared("5991")
-                val shortCodeFiveDigitsIndex = shared("28789")
-                val shortCodeSixDigitsIndex = shared("287898")
-                val alphaEmailIndex = shared("bbv@urdoc.us")
-                val alphaInfoIndex = shared("INFO")
-                val alphaYemenMobileIndex = shared("YemenMobile")
-                val alphaWhatsAppIndex = shared("WhatsApp")
+                val endpointIndexes = mapOf(
+                    "111" to shared("111"),
+                    "181" to shared("181"),
+                    "5991" to shared("5991"),
+                    "287898" to shared("287898"),
+                    "bbv@urdoc.us" to shared("bbv@urdoc.us"),
+                    "266278" to shared("266278"),
+                    "1112" to shared("1112"),
+                    "96166" to shared("96166"),
+                    "84011" to shared("84011"),
+                    "INFO" to shared("INFO"),
+                    "5555" to shared("5555"),
+                    "36742" to shared("36742"),
+                    "86961" to shared("86961"),
+                    "227898" to shared("227898"),
+                    "87808" to shared("87808"),
+                    "872265" to shared("872265"),
+                    "6200" to shared("6200"),
+                    "732873" to shared("732873"),
+                    "81010" to shared("81010"),
+                    "32665" to shared("32665"),
+                    "YemenMobile" to shared("YemenMobile"),
+                    "WhatsApp" to shared("WhatsApp")
+                )
                 val dateIndex = shared(date)
                 val inboxIndex = shared("inbox")
                 val sentIndex = shared("sent")
@@ -887,26 +902,58 @@ class SmsArchiveParallelPipelineSqlCipherTests {
                     shared(if (row <= uniqueNameCount) "Peer $row" else "Peer 1")
                 }
                 val peerIndexes = (1..messageCount).map { row ->
-                    when (messageCount) {
+                    val endpoint = when (messageCount) {
                         626 -> when (row) {
-                            in 1..169 -> shortCode111Index
-                            in 170..193 -> shortCode181Index
-                            194 -> shortCodeFourDigitsIndex
-                            195 -> alphaYemenMobileIndex
-                            196 -> alphaWhatsAppIndex
-                            else -> phoneIndex
+                            in 1..169 -> "111"
+                            in 170..193 -> "181"
+                            194 -> "5991"
+                            195 -> "YemenMobile"
+                            196 -> "WhatsApp"
+                            else -> null
                         }
                         5_004 -> when (row) {
-                            in 1..28 -> shortCode111Index
-                            in 29..37 -> shortCodeFourDigitsIndex
-                            in 38..51 -> shortCodeFiveDigitsIndex
-                            in 52..106 -> shortCodeSixDigitsIndex
-                            in 107..119 -> alphaEmailIndex
-                            in 120..121 -> alphaInfoIndex
-                            else -> phoneIndex
+                            in 1..28 -> "111"
+                            in 29..70 -> "287898"
+                            in 71..83 -> "bbv@urdoc.us"
+                            in 84..92 -> "266278"
+                            in 93..96 -> "96166"
+                            in 97..99 -> "84011"
+                            in 100..101 -> "INFO"
+                            in 102..105 -> "1112"
+                            in 106..107 -> "5555"
+                            in 108..109 -> "36742"
+                            in 110..111 -> "86961"
+                            in 112..113 -> "227898"
+                            114 -> "87808"
+                            115 -> "872265"
+                            116 -> "6200"
+                            117 -> "732873"
+                            118 -> "81010"
+                            119 -> "32665"
+                            else -> null
                         }
-                        else -> phoneIndex
+                        else -> null
                     }
+                    endpoint?.let(endpointIndexes::get) ?: phoneIndex
+                }
+                val directionIndexes = (1..messageCount).map { row ->
+                    val isInbox = when (messageCount) {
+                        29 -> row <= 20
+                        626 -> when (row) {
+                            in 1..169, in 194..196 -> true
+                            in 170..193 -> false
+                            in 197..382 -> true
+                            else -> false
+                        }
+                        5_004 -> when (row) {
+                            in 1..68, in 71..82, in 84..101, in 102..103, in 106..119 -> true
+                            in 69..70, 83, in 104..105 -> false
+                            in 120..2_490 -> true
+                            else -> false
+                        }
+                        else -> row % 2 == 0
+                    }
+                    if (isInbox) inboxIndex else sentIndex
                 }
                 val bodyIndexes = (1..messageCount).map { row ->
                     shared("$bodyPrefix message $row " + "x".repeat(60))
@@ -943,14 +990,13 @@ class SmsArchiveParallelPipelineSqlCipherTests {
                     append("</row>")
                     for (row in 1..messageCount) {
                         val physicalRow = row + 1
-                        val typeIndex = if (row % 2 == 0) inboxIndex else sentIndex
                         append("""<row r="$physicalRow">""")
                         append("""<c r="A$physicalRow"><v>$row</v></c>""")
                         append("""<c r="B$physicalRow" t="s"><v>${nameIndexes[row - 1]}</v></c>""")
                         append("""<c r="C$physicalRow" t="s"><v>${peerIndexes[row - 1]}</v></c>""")
                         append("""<c r="D$physicalRow" t="s"><v>${bodyIndexes[row - 1]}</v></c>""")
                         append("""<c r="E$physicalRow" t="s"><v>$dateIndex</v></c>""")
-                        append("""<c r="F$physicalRow" t="s"><v>$typeIndex</v></c>""")
+                        append("""<c r="F$physicalRow" t="s"><v>${directionIndexes[row - 1]}</v></c>""")
                         append("</row>")
                     }
                     append("</sheetData></worksheet>")
@@ -1072,6 +1118,9 @@ class SmsArchiveParallelPipelineSqlCipherTests {
                     stagedFilePath = stagedFile.absolutePath,
                     contentHash = contentHash,
                     mappingsJson = Json.encodeToString(listOf(mapping)),
+                    excludeKnownCarriers = false,
+                    excludeAdvertisements = false,
+                    excludeMissedCallNotifications = false,
                     sourceFileId = sourceFileId,
                     batchId = batchId,
                     batchIndex = index + 1,
@@ -1099,7 +1148,7 @@ class SmsArchiveParallelPipelineSqlCipherTests {
             assertEquals(5_659L, completed.totalRows)
             assertEquals(5_659L, completed.importedRows)
             assertEquals(0L, completed.invalidRows)
-            assertEquals(317L, completed.reviewRows)
+            assertEquals(315L, completed.reviewRows)
             assertEquals(0L, completed.duplicateRows)
 
             val sourceFiles = dao.observeFiles(archiveId).first()
