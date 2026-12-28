@@ -6,6 +6,7 @@ import com.example.domain.normalization.ArabicNormalizer
 import com.example.domain.normalization.PhoneNormalizer
 import java.text.ParsePosition
 import java.text.SimpleDateFormat
+import java.util.LinkedHashMap
 import java.util.Locale
 import java.util.TimeZone
 
@@ -425,6 +426,20 @@ object SmsImportPipeline {
     private fun timeFormatter(pattern: String): SimpleDateFormat =
         requireNotNull(TIME_FORMATTERS.get()).getValue(pattern)
 
+    private data class TimestampCacheKey(
+        val dateValue: String,
+        val timeValue: String,
+        val timeZoneId: String,
+        val rawOffset: Int
+    )
+
+    // A workbook commonly repeats one exported timestamp across thousands of rows.
+    // Keep a small per-producer cache: this avoids repeating regex normalization and
+    // SimpleDateFormat parsing without introducing cross-thread contention or unbounded memory.
+    private val parsedTimestampCache = ThreadLocal.withInitial {
+        LinkedHashMap<TimestampCacheKey, Long>(128, 0.75f, true)
+    }
+
     fun parseTimestamp(
         dateValue: String,
         timeValue: String = "",
@@ -433,6 +448,37 @@ object SmsImportPipeline {
         val effectiveTimeZone = explicitUtcOffsetTimeZone(dateValue)
             ?: explicitUtcOffsetTimeZone(timeValue)
             ?: timeZone
+        // Do not retain arbitrarily large/untrusted spreadsheet cell values in the cache.
+        val cacheKey = if (dateValue.length <= 128 && timeValue.length <= 64) {
+            TimestampCacheKey(
+                dateValue = dateValue,
+                timeValue = timeValue,
+                timeZoneId = effectiveTimeZone.id,
+                rawOffset = effectiveTimeZone.rawOffset
+            )
+        } else null
+        val cache = parsedTimestampCache.get()
+        if (cacheKey != null) cache[cacheKey]?.let { return it }
+
+        val parsed = parseTimestampUncached(dateValue, timeValue, effectiveTimeZone)
+        if (cacheKey != null && parsed != null) {
+            cache[cacheKey] = parsed
+            if (cache.size > 128) {
+                val eldest = cache.entries.iterator()
+                if (eldest.hasNext()) {
+                    eldest.next()
+                    eldest.remove()
+                }
+            }
+        }
+        return parsed
+    }
+
+    private fun parseTimestampUncached(
+        dateValue: String,
+        timeValue: String,
+        effectiveTimeZone: TimeZone
+    ): Long? {
         val offsetSuffix = DATE_OFFSET_SUFFIX_REGEX
         var date = ArabicNormalizer.normalizeDigitsToAscii(dateValue.trim())
         date = date.replace(offsetSuffix, "").trim()
@@ -447,7 +493,14 @@ object SmsImportPipeline {
 
         // Excel's 1900 date system stores dates as day fractions. The 1899-12-30
         // epoch accounts for Excel's historical leap-year compatibility behavior.
-        val serial = date.toDoubleOrNull()
+        // Text timestamps are the common case. Avoid throwing/catching a
+        // NumberFormatException on every row just to discover an ISO/DMY date is not
+        // an Excel serial. Excel's serial representation contains only digits and
+        // at most one decimal point.
+        val isExcelSerialText = date.isNotEmpty() &&
+            date.count { it == '.' } <= 1 &&
+            date.all { it in '0'..'9' || it == '.' }
+        val serial = if (isExcelSerialText) date.toDoubleOrNull() else null
         if (serial != null && serial in 1.0..2_958_465.0) {
             val excelUtcMillis = ((serial - 25_569.0) * MILLIS_PER_DAY).toLong()
             // Excel serials have no zone. Interpret them in the export/device zone so
