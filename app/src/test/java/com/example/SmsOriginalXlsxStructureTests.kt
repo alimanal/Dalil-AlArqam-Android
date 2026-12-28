@@ -91,7 +91,11 @@ class SmsOriginalXlsxStructureTests {
                     "The seekable fallback must remain bounded and finish within 5 seconds for ${fixture.fileName}; actual ${stagedElapsedMs}ms.",
                     stagedElapsedMs < 5_000L
                 )
-                assertEquals(6L, stagedInspection.sampleRows.last().rowNumber)
+                assertTrue(
+                    "The seekable fallback must remain within its 65-row physical preview window.",
+                    stagedInspection.sampleRows.last().rowNumber <= 65L
+                )
+                assertNotNull(SmsColumnDetector.detect(stagedInspection.sampleRows).mapping)
                 stagedFile.delete()
             }
         } finally {
