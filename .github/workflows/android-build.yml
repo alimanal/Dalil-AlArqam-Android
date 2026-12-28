@@ -540,7 +540,7 @@ jobs:
 
       # Exercise the real SQLCipher-backed Room import on Android, not Robolectric. This is a required CI gate.
       - name: Run SQLCipher external-source instrumentation tests
-        if: steps.build.outcome == 'success' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.run_sqlcipher))
+        if: success() && steps.build.outcome == 'success' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.run_sqlcipher))
         timeout-minutes: 45
         shell: bash
         run: |
@@ -746,6 +746,7 @@ jobs:
               "SqliteSourceSearchEngineCipherTests",
               "BackupStreamingSafetyTests",
               "RoomSqlCipherMigrationTests",
+              "SmsArchiveParallelPipelineSqlCipherTests",
           )
           missing = [
               name for name in required_classes
@@ -755,6 +756,19 @@ jobs:
               raise SystemExit(
                   "Required Android instrumentation suites did not execute: "
                   + ", ".join(missing)
+              )
+
+          required_methods = (
+              "sixColumnXlsxFilesWith626And5004MessagesPreviewAndArchiveAllRowsInSqlCipher",
+          )
+          missing_methods = [
+              name for name in required_methods
+              if not any(name in line and "started:" in line for line in runner_lines)
+          ]
+          if missing_methods:
+              raise SystemExit(
+                  "Required six-column XLSX instrumentation methods did not execute: "
+                  + ", ".join(missing_methods)
               )
 
           summaries = []
