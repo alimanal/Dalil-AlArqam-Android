@@ -975,7 +975,10 @@ class SmsArchiveParallelPipelineSqlCipherTests {
                 app,
                 inputData = workDataOf(SmsArchiveImportWorker.KEY_BATCH_ID to batchId)
             ).build()
-            val result = withTimeout(120_000L) { worker.doWork() }
+            // API 36 SwiftShader SQLCipher diagnostics showed steady row-by-row progress,
+            // not a worker hang; 5,630 encrypted inserts exceed a 2-minute CI emulator budget.
+            // Keep the test bounded, but allow up to 10 minutes for the full production import.
+            val result = withTimeout(600_000L) { worker.doWork() }
 
             assertTrue("The production worker must complete both six-column workbooks.",
                 result is ListenableWorker.Result.Success)
