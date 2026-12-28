@@ -4,6 +4,7 @@ import com.example.domain.sms.SmsArchivePrecheck
 import com.example.domain.sms.SmsColumnDetector
 import com.example.domain.sms.SmsTemplatePeek
 import com.example.domain.sms.SmsTemplatePeekResult
+import com.example.domain.sms.SmsTemplatePeekInspection
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -38,20 +39,32 @@ class SmsOriginalXlsxStructureTests {
                 val file = File(directory, fixture.fileName)
                 writeWorkbook(file, fixture)
 
-                val started = System.nanoTime()
-                val streamInspection = file.inputStream().use { input ->
-                    SmsTemplatePeek.inspectWithSnapshot(file.name, input)
-                }
-                val streamElapsedMs = (System.nanoTime() - started) / 1_000_000L
+                var safInspection: SmsTemplatePeekInspection? = null
+                val stageFlowStarted = System.nanoTime()
+                val stagedFile = requireNotNull(
+                    SmsArchivePrecheck.stageIfAccepted(
+                        peek = {
+                            safInspection = file.inputStream().use { input ->
+                                SmsTemplatePeek.inspectWithSnapshot(file.name, input)
+                            }
+                            requireNotNull(safInspection).result
+                        },
+                        stage = {
+                            file.copyTo(File(directory, "staged-${fixture.fileName}"), overwrite = true)
+                        }
+                    )
+                )
+                val stageFlowElapsedMs = (System.nanoTime() - stageFlowStarted) / 1_000_000L
+                val streamInspection = requireNotNull(safInspection)
 
                 assertEquals(
-                    "The real SAF streaming path must keep this bounded workbook out of the staging fallback: ${fixture.fileName}",
+                    "The SAF streaming path must accept this bounded workbook directly: ${fixture.fileName}",
                     SmsTemplatePeekResult.MATCH,
                     streamInspection.result
                 )
                 assertTrue(
-                    "SAF preview must finish below 500ms for ${fixture.fileName}; actual ${streamElapsedMs}ms.",
-                    streamElapsedMs < 500L
+                    "SAF precheck + bounded staging must finish below 500ms for ${fixture.fileName}; actual ${stageFlowElapsedMs}ms.",
+                    stageFlowElapsedMs < 500L
                 )
                 assertEquals(6, streamInspection.sampleRows.size)
                 assertEquals(
@@ -64,7 +77,7 @@ class SmsOriginalXlsxStructureTests {
                 // The staged, seekable path remains covered as a fallback and must also
                 // ignore the deliberately inaccurate worksheet dimension.
                 val stagedStarted = System.nanoTime()
-                val stagedInspection = SmsTemplatePeek.inspectWithSnapshot(file.name, file)
+                val stagedInspection = SmsTemplatePeek.inspectWithSnapshot(file.name, stagedFile)
                 val stagedElapsedMs = (System.nanoTime() - stagedStarted) / 1_000_000L
                 assertEquals(SmsTemplatePeekResult.MATCH, stagedInspection.result)
                 assertTrue(
@@ -72,6 +85,7 @@ class SmsOriginalXlsxStructureTests {
                     stagedElapsedMs < 500L
                 )
                 assertEquals(6L, stagedInspection.sampleRows.last().rowNumber)
+                stagedFile.delete()
             }
         } finally {
             directory.deleteRecursively()
