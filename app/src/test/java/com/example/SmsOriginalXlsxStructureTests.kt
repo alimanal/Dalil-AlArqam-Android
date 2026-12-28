@@ -88,12 +88,17 @@ class SmsOriginalXlsxStructureTests {
                 val stagedElapsedMs = (System.nanoTime() - stagedStarted) / 1_000_000L
                 assertEquals(SmsTemplatePeekResult.MATCH, stagedInspection.result)
                 assertTrue(
-                    "The seekable fallback must remain bounded and finish within 5 seconds for ${fixture.fileName}; actual ${stagedElapsedMs}ms.",
-                    stagedElapsedMs < 5_000L
+                    "The seekable fallback must finish below 500ms for ${fixture.fileName}; actual ${stagedElapsedMs}ms.",
+                    stagedElapsedMs < 500L
                 )
                 assertTrue(
                     "The seekable fallback must remain within its 65-row physical preview window.",
-                    stagedInspection.sampleRows.last().rowNumber <= 65L
+                    stagedInspection.sampleRows.isNotEmpty() &&
+                        stagedInspection.sampleRows.last().rowNumber <= 65L
+                )
+                assertEquals(
+                    listOf("SNo", "Name", "Phone", "Body", "Date", "Type"),
+                    stagedInspection.sampleRows.first().cells
                 )
                 assertNotNull(SmsColumnDetector.detect(stagedInspection.sampleRows).mapping)
                 stagedFile.delete()
