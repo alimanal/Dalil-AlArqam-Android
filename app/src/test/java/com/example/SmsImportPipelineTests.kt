@@ -219,6 +219,34 @@ class SmsImportPipelineTests {
         assertEquals("raw:yemenmobile", alphaAddress.message?.receiverNormalized)
         assertEquals("+967771234567", alphaAddress.message?.senderNormalized)
         assertEquals("REVIEW", alphaAddress.message?.importDecision)
+
+        val sixDigitServiceCode = SmsImportPipeline.mapRow(
+            row = SmsRawSpreadsheetRow(
+                "SMS Backup", 43,
+                listOf("43", "Service", "287898", "Short-code service reply", "2024-01-31 10:02:00", "inbox")
+            ),
+            mapping = mapping,
+            archiveId = 8,
+            sourceFileId = 14,
+            timeZone = TimeZone.getTimeZone("UTC")
+        )
+        assertNotNull(sixDigitServiceCode.message)
+        assertTrue(sixDigitServiceCode.needsReview)
+        assertEquals("raw:287898", sixDigitServiceCode.message?.senderNormalized)
+
+        val alphaEmail = SmsImportPipeline.mapRow(
+            row = SmsRawSpreadsheetRow(
+                "SMS Backup", 44,
+                listOf("44", "Service", "bbv@urdoc.us", "Service sender", "2024-01-31 10:03:00", "sent")
+            ),
+            mapping = mapping,
+            archiveId = 8,
+            sourceFileId = 14,
+            timeZone = TimeZone.getTimeZone("UTC")
+        )
+        assertNotNull(alphaEmail.message)
+        assertTrue(alphaEmail.needsReview)
+        assertEquals("raw:bbv@urdoc.us", alphaEmail.message?.receiverNormalized)
     }
 
     @Test
