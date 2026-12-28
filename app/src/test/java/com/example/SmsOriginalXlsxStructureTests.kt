@@ -45,12 +45,12 @@ class SmsOriginalXlsxStructureTests {
                 val streamElapsedMs = (System.nanoTime() - started) / 1_000_000L
 
                 assertEquals(
-                    "The real SAF streaming path must keep this bounded workbook out of the staging fallback: \${fixture.fileName}",
+                    "The real SAF streaming path must keep this bounded workbook out of the staging fallback: ${fixture.fileName}",
                     SmsTemplatePeekResult.MATCH,
                     streamInspection.result
                 )
                 assertTrue(
-                    "SAF preview must finish below 500ms for \${fixture.fileName}; actual \${streamElapsedMs}ms.",
+                    "SAF preview must finish below 500ms for ${fixture.fileName}; actual ${streamElapsedMs}ms.",
                     streamElapsedMs < 500L
                 )
                 assertEquals(6, streamInspection.sampleRows.size)
@@ -68,7 +68,7 @@ class SmsOriginalXlsxStructureTests {
                 val stagedElapsedMs = (System.nanoTime() - stagedStarted) / 1_000_000L
                 assertEquals(SmsTemplatePeekResult.MATCH, stagedInspection.result)
                 assertTrue(
-                    "Staged preview must finish below 500ms for \${fixture.fileName}; actual \${stagedElapsedMs}ms.",
+                    "Staged preview must finish below 500ms for ${fixture.fileName}; actual ${stagedElapsedMs}ms.",
                     stagedElapsedMs < 500L
                 )
                 assertEquals(6L, stagedInspection.sampleRows.last().rowNumber)
@@ -96,18 +96,18 @@ class SmsOriginalXlsxStructureTests {
             .coerceAtLeast(0)
         val uniqueNameCount = minOf(fixture.messages, additionalUniqueNames)
         val nameIndexes = (1..fixture.messages).map { row ->
-            shared(if (row <= uniqueNameCount) "Peer $row" else "Peer")
+            shared(if (row <= uniqueNameCount) "Peer $row" else "Peer 1")
         }
-        val bodyIndexes = (1..fixture.messages).map { row -> shared("Unique message $row") }
+        val bodyIndexes = (1..fixture.messages).map { row -> shared("Unique message $row " + "x".repeat(50)) }
 
         // Preserve the source exports' actual unique-string table sizes. Unreferenced
         // tail strings are intentionally retained in the XLSX package and remain within
         // the bounded 8 MiB shared-string budget.
         while (sharedStrings.size < fixture.uniqueStrings) {
-            shared("unused shared value \${sharedStrings.size}")
+            shared("unused shared value ${sharedStrings.size}")
         }
         require(sharedStrings.size == fixture.uniqueStrings) {
-            "Unexpected fixture shared-string count: \${sharedStrings.size}."
+            "Unexpected fixture shared-string count: ${sharedStrings.size}."
         }
 
         fun xml(value: String): String = value
@@ -118,9 +118,9 @@ class SmsOriginalXlsxStructureTests {
             .replace("'", "&apos;")
 
         val sharedStringsXml = buildString {
-            append("""<?xml version="1.0" encoding="UTF-8"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="\${6 + fixture.messages * 5}" uniqueCount="\${sharedStrings.size}">""")
+            append("""<?xml version="1.0" encoding="UTF-8"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="${6 + fixture.messages * 5}" uniqueCount="${sharedStrings.size}">""")
             sharedStrings.forEach { value ->
-                append("<si><t>\${xml(value)}</t></si>")
+                append("<si><t>${xml(value)}</t></si>")
             }
             append("</sst>")
         }
@@ -128,7 +128,7 @@ class SmsOriginalXlsxStructureTests {
             append("""<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1"/><sheetData>""")
             append("""<row r="1">""")
             headerIndexes.forEachIndexed { column, index ->
-                append("""<c r="\${('A'.code + column).toChar()}1" t="s"><v>$index</v></c>""")
+                append("""<c r="${('A'.code + column).toChar()}1" t="s"><v>$index</v></c>""")
             }
             append("</row>")
             for (row in 1..fixture.messages) {
@@ -136,9 +136,9 @@ class SmsOriginalXlsxStructureTests {
                 val typeIndex = if (row % 2 == 0) inboxIndex else sentIndex
                 append("""<row r="$physicalRow">""")
                 append("""<c r="A$physicalRow"><v>$row</v></c>""")
-                append("""<c r="B$physicalRow" t="s"><v>\${nameIndexes[row - 1]}</v></c>""")
+                append("""<c r="B$physicalRow" t="s"><v>${nameIndexes[row - 1]}</v></c>""")
                 append("""<c r="C$physicalRow" t="s"><v>$phoneIndex</v></c>""")
-                append("""<c r="D$physicalRow" t="s"><v>\${bodyIndexes[row - 1]}</v></c>""")
+                append("""<c r="D$physicalRow" t="s"><v>${bodyIndexes[row - 1]}</v></c>""")
                 append("""<c r="E$physicalRow" t="s"><v>$dateIndex</v></c>""")
                 append("""<c r="F$physicalRow" t="s"><v>$typeIndex</v></c>""")
                 append("</row>")
