@@ -253,18 +253,25 @@ object SmsImportPipeline {
         val senderTokenForFilter = SmsImportFilter.normalizedSenderToken(sender)
         val normalizedBodyForFilter = SmsImportFilter.normalizedBodyForFiltering(body)
         val filterMessage = SmsImportFilter.Message(sender, receiver, body)
-        val decision = if (hasUnknownOwnerEndpoint && peerIsSenderForUnknownOwner != null) {
-            val peerPhone = if (peerIsSenderForUnknownOwner == true) senderPhone else receiverPhone
-            val peerToken = if (peerIsSenderForUnknownOwner == true) senderTokenForFilter else ""
-            SmsImportFilter.classifyWithUnknownOwnerNormalized(
-                peer = peerPhone,
-                peerIsSender = peerIsSenderForUnknownOwner == true,
-                senderToken = peerToken,
+        val decision = when {
+            unverifiedPeerAddress != null -> SmsImportFilter.classifyUnverifiedEndpointNormalized(
+                message = filterMessage,
+                senderToken = senderTokenForFilter,
                 normalizedBody = normalizedBodyForFilter,
                 settings = filterSettings
             )
-        } else {
-            SmsImportFilter.classifyNormalized(
+            hasUnknownOwnerEndpoint && peerIsSenderForUnknownOwner != null -> {
+                val peerPhone = if (peerIsSenderForUnknownOwner == true) senderPhone else receiverPhone
+                val peerToken = if (peerIsSenderForUnknownOwner == true) senderTokenForFilter else ""
+                SmsImportFilter.classifyWithUnknownOwnerNormalized(
+                    peer = peerPhone,
+                    peerIsSender = peerIsSenderForUnknownOwner == true,
+                    senderToken = peerToken,
+                    normalizedBody = normalizedBodyForFilter,
+                    settings = filterSettings
+                )
+            }
+            else -> SmsImportFilter.classifyNormalized(
                 message = filterMessage,
                 senderPhone = senderPhone,
                 receiverPhone = receiverPhone,
