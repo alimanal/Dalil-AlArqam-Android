@@ -551,9 +551,18 @@ jobs:
           export ANDROID_AVD_HOME="$HOME/.android/avd"
           mkdir -p "$ANDROID_AVD_HOME"
           echo "Using ANDROID_AVD_HOME=$ANDROID_AVD_HOME"
-          # setup-android installs SDK packages but does not consistently add the emulator directory to PATH.
-          sdkmanager --install "emulator"
+          # The API 35 PR preflight installs only the 16 KB image; this API 36 suite
+          # must install its own image explicitly instead of assuming it is already present.
           emulator_bin="$ANDROID_HOME/emulator/emulator"
+          if [ ! -x "$emulator_bin" ]; then
+            sdkmanager --install "emulator"
+          fi
+          image_dir="$ANDROID_HOME/system-images/android-36/google_apis/x86_64"
+          if [ ! -d "$image_dir" ]; then
+            echo "Installing required API 36 SQLCipher image: $system_image"
+            sdkmanager --install "$system_image"
+          fi
+          test -d "$image_dir"
           test -x "$emulator_bin"
           export PATH="$ANDROID_HOME/emulator:$PATH"
           echo "no" | avdmanager create avd --force --name "$avd_name" --package "$system_image" --device "pixel_2" --path "$ANDROID_AVD_HOME/$avd_name.avd"
@@ -822,7 +831,7 @@ jobs:
           retention-days: 14
 
       - name: Upload SQLCipher emulator diagnostics
-        if: ${{ !cancelled() && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.run_sqlcipher)) }}
+        if: ${{ !cancelled() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.run_sqlcipher)) }}
         uses: actions/upload-artifact@v7.0.2
         with:
           name: sqlcipher-emulator-diagnostics
