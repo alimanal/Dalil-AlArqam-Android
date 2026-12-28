@@ -977,7 +977,7 @@ jobs:
           timeout 60s adb -s "$emulator_serial" wait-for-device
           timeout 30s adb -s "$emulator_serial" shell stop
           timeout 30s adb -s "$emulator_serial" shell setprop dalvik.vm.usejit false
-          configured_jit="$(adb -s "$emulator_serial" shell getprop dalvik.vm.usejit | tr -d '\\r')"
+          configured_jit="$(adb -s "$emulator_serial" shell getprop dalvik.vm.usejit | tr -d '\r')"
           if [ "$configured_jit" != "false" ]; then
             echo "::error::Unable to disable ART JIT on the Android 15 16 KB CI emulator."
             adb -s "$emulator_serial" shell getprop dalvik.vm.usejit || true
@@ -988,7 +988,7 @@ jobs:
             echo "::error::Android 15 services did not recover after restarting zygote with ART JIT disabled."
             exit 1
           fi
-          effective_jit="$(adb -s "$emulator_serial" shell getprop dalvik.vm.usejit | tr -d '\\r')"
+          effective_jit="$(adb -s "$emulator_serial" shell getprop dalvik.vm.usejit | tr -d '\r')"
           echo "Android 15 ART JIT after zygote restart: $effective_jit"
           if [ "$effective_jit" != "false" ]; then
             echo "::error::ART JIT remained enabled after the runtime restart."
