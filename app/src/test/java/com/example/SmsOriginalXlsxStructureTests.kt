@@ -39,6 +39,13 @@ class SmsOriginalXlsxStructureTests {
                 val file = File(directory, fixture.fileName)
                 writeWorkbook(file, fixture)
 
+                // The first Robolectric parser invocation includes class-loading/JIT setup.
+                // Warm the seekable path before measuring the steady-state bounded preview.
+                assertEquals(
+                    SmsTemplatePeekResult.MATCH,
+                    SmsTemplatePeek.inspectWithSnapshot(file.name, file).result
+                )
+
                 var safInspection: SmsTemplatePeekInspection? = null
                 val stageFlowStarted = System.nanoTime()
                 val stagedFile = requireNotNull(
