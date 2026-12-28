@@ -123,6 +123,52 @@ object SmsImportFilter {
     )
 
     /**
+     * Applies the same high-confidence exclusions to messages whose peer is a short code
+     * or alpha sender ID rather than a dialable phone number. Those endpoints remain
+     * reviewable, but known carrier/advertising/missed-call notices must still be excluded.
+     */
+    internal fun classifyUnverifiedEndpointNormalized(
+        message: Message,
+        senderToken: String,
+        normalizedBody: String,
+        settings: Settings = Settings()
+    ): Result {
+        if (senderToken.isNotEmpty() && senderToken in settings.normalizedAllowedSenders) {
+            return Result(Decision.KEEP, Reason.ALLOWLISTED_SENDER, "المرسل موجود في قائمة الاحتفاظ.")
+        }
+        if (settings.normalizedAllowedPhrases.any(normalizedBody::contains)) {
+            return Result(Decision.KEEP, Reason.ALLOWLISTED_CONTENT, "الرسالة تحتوي على عبارة موجودة في قائمة الاحتفاظ.")
+        }
+        if (settings.excludeKnownCarriers && isKnownCarrierSender(senderToken)) {
+            return Result(Decision.EXCLUDE, Reason.KNOWN_CARRIER_SENDER, "رسالة واردة من معرّف معروف لشركة اتصالات.")
+        }
+        if (otpOrSecurityPatterns.any { it.containsMatchIn(normalizedBody) }) {
+            return Result(Decision.KEEP, Reason.PERSONAL_OR_UNCLASSIFIED, "رسالة تحقق أو رمز أمان؛ تم الاحتفاظ بها.")
+        }
+        if (settings.excludeMissedCallNotifications && isMissedCallNotificationNormalized(normalizedBody)) {
+            return Result(Decision.EXCLUDE, Reason.MISSED_CALL_NOTIFICATION, "إشعار آلي بمكالمة فائتة أو مفقودة.")
+        }
+
+        val strongSignals = promotionalSignals.count { it.containsMatchIn(normalizedBody) }
+        val hasWeakSignal = weakPromotionalSignals.any { it.containsMatchIn(normalizedBody) }
+        val hasClearServiceNotice = clearServiceNoticePatterns.any { it.containsMatchIn(normalizedBody) }
+        val senderIsAlphaId = !looksLikePhoneNumber(message.sender)
+        if (settings.excludeAdvertisements &&
+            (strongSignals >= 1 || (hasWeakSignal && senderIsAlphaId && hasClearServiceNotice))
+        ) {
+            return Result(Decision.EXCLUDE, Reason.CLEAR_ADVERTISEMENT, "محتوى ترويجي أو إشعار خدمة آلي واضح.")
+        }
+        if (strongSignals == 0 && hasWeakSignal) {
+            return Result(Decision.REVIEW, Reason.POSSIBLE_ADVERTISEMENT, "توجد كلمة قد تكون ترويجية؛ احتُفظ بالرسالة لتجنب حذف رسالة شخصية.")
+        }
+        return Result(
+            Decision.REVIEW,
+            Reason.NON_PERSONAL_ENDPOINT,
+            "معرّف الطرف ليس رقماً هاتفياً قابلاً للتحقق؛ تم الاحتفاظ بالرسالة للمراجعة."
+        )
+    }
+
+    /**
      * Conservative classifier for a handset export where the handset owner is known
      * by name but no verified phone number is available. The contact endpoint must
      * still be a valid phone; no synthetic number is introduced for the owner.
