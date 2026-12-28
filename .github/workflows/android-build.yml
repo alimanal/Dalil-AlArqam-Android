@@ -784,7 +784,7 @@ jobs:
 
       # Run the authenticated production launch and SQLCipher batch pipeline on Android 15 / 16 KB pages for every PR.
       - name: Run Android 15 startup and SQLCipher pipeline integration tests
-        if: steps.build.outcome == 'success' && github.event_name == 'pull_request'
+        if: steps.build.outcome == 'success' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.run_sqlcipher))
         timeout-minutes: 35
         shell: bash
         run: |
@@ -1244,7 +1244,7 @@ jobs:
           echo "Android 15 integration passed: 1 interpreter-isolated backup/restore test plus 8 JIT-enabled startup, XLSX/SQLCipher, and external-source tests (9 total, 0 failed, 0 ignored)."
 
       - name: Upload Android 15 startup diagnostics
-        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        if: ${{ !cancelled() && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.run_sqlcipher)) }}
         uses: actions/upload-artifact@v7.0.2
         with:
           name: android15-startup-diagnostics
