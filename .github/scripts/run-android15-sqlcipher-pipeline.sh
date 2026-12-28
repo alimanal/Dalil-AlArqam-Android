@@ -439,6 +439,6 @@ fi
 grep -Eq 'started: .*Android15StartupSmokeTest' "$RUNNER_TEMP/android15-startup-logcat.txt"
 grep -Eq 'started: .*SmsArchiveParallelPipelineSqlCipherTests' "$RUNNER_TEMP/android15-startup-logcat.txt"
 grep -Eq 'started: .*ExternalSqliteSourceSqlCipherTests' "$RUNNER_TEMP/android15-startup-logcat.txt"
-grep -Eq 'run finished:[[:space:]]*8 tests?,[[:space:]]*0 failed,[[:space:]]*0 ignored' \
+grep -Eq 'run finished:[[:space:]]*7 tests?,[[:space:]]*0 failed,[[:space:]]*0 ignored' \
   "$RUNNER_TEMP/android15-startup-logcat.txt"
 echo "Android 15 integration passed: 1 isolated backup/restore test plus 7 interpreter-mode startup, SQLCipher checkpoint/worker, and external-source tests (8 total, 0 failed, 0 ignored)."
