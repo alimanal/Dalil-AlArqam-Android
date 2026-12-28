@@ -968,6 +968,33 @@ jobs:
             exit 1
           fi
 
+          # This Android 15 / 16 KB AVD intermittently crashed inside ART's JIT code cache:
+          # SIGSEGV at PC 0 from kotlin.coroutines.jvm.internal.ContinuationImpl.<init>.
+          # This is a guest-runtime failure, not an app/SQLCipher assertion. Disable JIT for
+          # this CI emulator only, using the documented stop -> setprop -> start sequence;
+          # production builds and physical-device runtime configuration are unchanged.
+          adb -s "$emulator_serial" root
+          timeout 60s adb -s "$emulator_serial" wait-for-device
+          timeout 30s adb -s "$emulator_serial" shell stop
+          timeout 30s adb -s "$emulator_serial" shell setprop dalvik.vm.usejit false
+          configured_jit="$(adb -s "$emulator_serial" shell getprop dalvik.vm.usejit | tr -d '\\r')"
+          if [ "$configured_jit" != "false" ]; then
+            echo "::error::Unable to disable ART JIT on the Android 15 16 KB CI emulator."
+            adb -s "$emulator_serial" shell getprop dalvik.vm.usejit || true
+            exit 1
+          fi
+          timeout 30s adb -s "$emulator_serial" shell start
+          if ! wait_for_android15_stable_user; then
+            echo "::error::Android 15 services did not recover after restarting zygote with ART JIT disabled."
+            exit 1
+          fi
+          effective_jit="$(adb -s "$emulator_serial" shell getprop dalvik.vm.usejit | tr -d '\\r')"
+          echo "Android 15 ART JIT after zygote restart: $effective_jit"
+          if [ "$effective_jit" != "false" ]; then
+            echo "::error::ART JIT remained enabled after the runtime restart."
+            exit 1
+          fi
+
           # [مُعدل] Retry installation only after system_server and user 0 recover to stable readiness.
           apk="app/build/outputs/apk/debug/app-debug.apk"
           test -s "$apk"
