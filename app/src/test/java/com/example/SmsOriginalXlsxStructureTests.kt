@@ -1,0 +1,190 @@
+package com.example
+
+import com.example.domain.sms.SmsArchivePrecheck
+import com.example.domain.sms.SmsColumnDetector
+import com.example.domain.sms.SmsTemplatePeek
+import com.example.domain.sms.SmsTemplatePeekResult
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class SmsOriginalXlsxStructureTests {
+    private data class Fixture(
+        val messages: Int,
+        val uniqueStrings: Int,
+        val fileName: String
+    )
+
+    @Test
+    fun safSnapshotAcceptsA1DimensionSharedStringWorkbooksWithinPreviewBudget() = runBlocking {
+        val directory = java.nio.file.Files.createTempDirectory("sms-original-xlsx-shape").toFile()
+        val fixtures = listOf(
+            Fixture(29, 81, "accepted-29.xlsx"),
+            Fixture(626, 1_197, "skipped-626.xlsx"),
+            Fixture(5_004, 9_017, "skipped-5004.xlsx")
+        )
+        try {
+            fixtures.forEach { fixture ->
+                val file = File(directory, fixture.fileName)
+                writeWorkbook(file, fixture)
+
+                val started = System.nanoTime()
+                val streamInspection = file.inputStream().use { input ->
+                    SmsTemplatePeek.inspectWithSnapshot(file.name, input)
+                }
+                val streamElapsedMs = (System.nanoTime() - started) / 1_000_000L
+
+                assertEquals(
+                    "The real SAF streaming path must keep this bounded workbook out of the staging fallback: \${fixture.fileName}",
+                    SmsTemplatePeekResult.MATCH,
+                    streamInspection.result
+                )
+                assertTrue(
+                    "SAF preview must finish below 500ms for \${fixture.fileName}; actual \${streamElapsedMs}ms.",
+                    streamElapsedMs < 500L
+                )
+                assertEquals(6, streamInspection.sampleRows.size)
+                assertEquals(
+                    listOf("SNo", "Name", "Phone", "Body", "Date", "Type"),
+                    streamInspection.sampleRows.first().cells
+                )
+                assertNotNull(SmsColumnDetector.detect(streamInspection.sampleRows).mapping)
+                assertNotNull(SmsArchivePrecheck.matchedPreviewSample(streamInspection))
+
+                // The staged, seekable path remains covered as a fallback and must also
+                // ignore the deliberately inaccurate worksheet dimension.
+                val stagedStarted = System.nanoTime()
+                val stagedInspection = SmsTemplatePeek.inspectWithSnapshot(file.name, file)
+                val stagedElapsedMs = (System.nanoTime() - stagedStarted) / 1_000_000L
+                assertEquals(SmsTemplatePeekResult.MATCH, stagedInspection.result)
+                assertTrue(
+                    "Staged preview must finish below 500ms for \${fixture.fileName}; actual \${stagedElapsedMs}ms.",
+                    stagedElapsedMs < 500L
+                )
+                assertEquals(6L, stagedInspection.sampleRows.last().rowNumber)
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    private fun writeWorkbook(file: File, fixture: Fixture) {
+        val sharedStrings = ArrayList<String>(fixture.uniqueStrings)
+        val indexes = HashMap<String, Int>(fixture.uniqueStrings * 2)
+
+        fun shared(value: String): Int = indexes.getOrPut(value) {
+            sharedStrings += value
+            sharedStrings.lastIndex
+        }
+
+        val headerIndexes = listOf("SNo", "Name", "Phone", "Body", "Date", "Type").map(::shared)
+        val phoneIndex = shared("+967712345678")
+        val dateIndex = shared("2024-01-31 10:00:00")
+        val inboxIndex = shared("Inbox")
+        val sentIndex = shared("Sent")
+        val additionalUniqueNames = (fixture.uniqueStrings - fixture.messages - sharedStrings.size)
+            .coerceAtLeast(0)
+        val uniqueNameCount = minOf(fixture.messages, additionalUniqueNames)
+        val nameIndexes = (1..fixture.messages).map { row ->
+            shared(if (row <= uniqueNameCount) "Peer $row" else "Peer")
+        }
+        val bodyIndexes = (1..fixture.messages).map { row -> shared("Unique message $row") }
+
+        // Preserve the source exports' actual unique-string table sizes. Unreferenced
+        // tail strings are intentionally retained in the XLSX package and remain within
+        // the bounded 8 MiB shared-string budget.
+        while (sharedStrings.size < fixture.uniqueStrings) {
+            shared("unused shared value \${sharedStrings.size}")
+        }
+        require(sharedStrings.size == fixture.uniqueStrings) {
+            "Unexpected fixture shared-string count: \${sharedStrings.size}."
+        }
+
+        fun xml(value: String): String = value
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+            .replace("'", "&apos;")
+
+        val sharedStringsXml = buildString {
+            append("""<?xml version="1.0" encoding="UTF-8"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="\${6 + fixture.messages * 5}" uniqueCount="\${sharedStrings.size}">""")
+            sharedStrings.forEach { value ->
+                append("<si><t>\${xml(value)}</t></si>")
+            }
+            append("</sst>")
+        }
+        val worksheetXml = buildString {
+            append("""<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1"/><sheetData>""")
+            append("""<row r="1">""")
+            headerIndexes.forEachIndexed { column, index ->
+                append("""<c r="\${('A'.code + column).toChar()}1" t="s"><v>$index</v></c>""")
+            }
+            append("</row>")
+            for (row in 1..fixture.messages) {
+                val physicalRow = row + 1
+                val typeIndex = if (row % 2 == 0) inboxIndex else sentIndex
+                append("""<row r="$physicalRow">""")
+                append("""<c r="A$physicalRow"><v>$row</v></c>""")
+                append("""<c r="B$physicalRow" t="s"><v>\${nameIndexes[row - 1]}</v></c>""")
+                append("""<c r="C$physicalRow" t="s"><v>$phoneIndex</v></c>""")
+                append("""<c r="D$physicalRow" t="s"><v>\${bodyIndexes[row - 1]}</v></c>""")
+                append("""<c r="E$physicalRow" t="s"><v>$dateIndex</v></c>""")
+                append("""<c r="F$physicalRow" t="s"><v>$typeIndex</v></c>""")
+                append("</row>")
+            }
+            append("</sheetData></worksheet>")
+        }
+
+        ZipOutputStream(file.outputStream().buffered()).use { zip ->
+            fun addEntry(name: String, value: String) {
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(value.toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+            }
+
+            // This is the entry order of the supplied XLSX files: sharedStrings.xml
+            // appears before workbook.xml, so a SAF stream must retain the table prefix.
+            addEntry(
+                "_rels/.rels",
+                """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>"""
+            )
+            addEntry(
+                "[Content_Types].xml",
+                """<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>"""
+            )
+            addEntry(
+                "docProps/app.xml",
+                """<?xml version="1.0" encoding="UTF-8"?><Properties/>"""
+            )
+            addEntry(
+                "docProps/core.xml",
+                """<?xml version="1.0" encoding="UTF-8"?><coreProperties/>"""
+            )
+            addEntry("xl/sharedStrings.xml", sharedStringsXml)
+            addEntry(
+                "xl/styles.xml",
+                """<?xml version="1.0" encoding="UTF-8"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>"""
+            )
+            addEntry(
+                "xl/workbook.xml",
+                """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="SMS Backup" sheetId="1" r:id="rId3"/></sheets></workbook>"""
+            )
+            addEntry(
+                "xl/_rels/workbook.xml.rels",
+                """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"""
+            )
+            addEntry("xl/worksheets/sheet1.xml", worksheetXml)
+        }
+    }
+}
