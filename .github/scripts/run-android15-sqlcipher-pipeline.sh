@@ -55,11 +55,11 @@ cleanup() {
     echo "ADB serial: ${emulator_serial:-unassigned}"
   } > "$diagnostics_dir/summary.txt"
   if [ -n "${emulator_serial:-}" ]; then
-    adb -s "$emulator_serial" logcat -d -b all -v threadtime > "$diagnostics_dir/logcat-all.txt" 2>&1 || true
-    adb -s "$emulator_serial" shell dumpsys user > "$diagnostics_dir/dumpsys-user.txt" 2>&1 || true
-    adb -s "$emulator_serial" shell service list > "$diagnostics_dir/service-list.txt" 2>&1 || true
-    adb -s "$emulator_serial" shell getprop > "$diagnostics_dir/getprop.txt" 2>&1 || true
-    adb -s "$emulator_serial" shell dumpsys activity processes > "$diagnostics_dir/activity-processes.txt" 2>&1 || true
+    timeout 15s adb -s "$emulator_serial" logcat -d -b all -v threadtime > "$diagnostics_dir/logcat-all.txt" 2>&1 || true
+    timeout 15s adb -s "$emulator_serial" shell dumpsys user > "$diagnostics_dir/dumpsys-user.txt" 2>&1 || true
+    timeout 15s adb -s "$emulator_serial" shell service list > "$diagnostics_dir/service-list.txt" 2>&1 || true
+    timeout 15s adb -s "$emulator_serial" shell getprop > "$diagnostics_dir/getprop.txt" 2>&1 || true
+    timeout 15s adb -s "$emulator_serial" shell dumpsys activity processes > "$diagnostics_dir/activity-processes.txt" 2>&1 || true
   fi
   if [ -s "$RUNNER_TEMP/android15-emulator.log" ]; then
     cp "$RUNNER_TEMP/android15-emulator.log" "$diagnostics_dir/emulator.log"
@@ -77,7 +77,7 @@ cleanup() {
     cp -a "app/build/outputs/androidTest-results/connected/debug" "$diagnostics_dir/backup-suite-results" || true
   fi
   if [ -n "$emulator_serial" ]; then
-    adb -s "$emulator_serial" emu kill >/dev/null 2>&1 || true
+    timeout 10s adb -s "$emulator_serial" emu kill >/dev/null 2>&1 || true
   fi
   kill "$emulator_pid" >/dev/null 2>&1 || true
   exit "$exit_code"
@@ -142,7 +142,7 @@ for second in $(seq 1 360); do
     exit 1
   fi
   if (( second % 30 == 0 )); then
-    echo "Android 15 boot is still in progress ($((second / 2))/360 seconds; state=$adb_state; sys.boot_completed=\${boot_state:-empty}; avd=\${reported_avd:-empty}; serial=$emulator_serial)."
+    echo "Android 15 boot is still in progress ($((second / 2))/360 seconds; state=$adb_state; sys.boot_completed=$boot_state; avd=$reported_avd; serial=$emulator_serial)."
     timeout 10s adb devices -l || true
     timeout 20s adb -s "$emulator_serial" shell getprop ro.build.version.sdk 2>&1 || true
     tail -n 30 "$RUNNER_TEMP/android15-emulator.log" || true
@@ -216,10 +216,10 @@ wait_for_android15_stable_user() {
   done
 
   echo "::error::Android 15 did not maintain stable user 0 and system-service readiness."
-  adb -s "$emulator_serial" shell service list | grep -E 'package|activity|input|window' || true
-  adb -s "$emulator_serial" shell dumpsys user || true
-  adb -s "$emulator_serial" shell getprop | grep -E 'boot|init.svc.zygote|init.svc.system_server' || true
-  adb -s "$emulator_serial" logcat -d -b all -t 5000 || true
+  timeout 15s adb -s "$emulator_serial" shell service list | grep -E 'package|activity|input|window' || true
+  timeout 15s adb -s "$emulator_serial" shell dumpsys user || true
+  timeout 15s adb -s "$emulator_serial" shell getprop | grep -E 'boot|init.svc.zygote|init.svc.system_server' || true
+  timeout 20s adb -s "$emulator_serial" logcat -d -b all -t 5000 || true
   tail -n 300 "$RUNNER_TEMP/android15-emulator.log" || true
   return 1
 }
