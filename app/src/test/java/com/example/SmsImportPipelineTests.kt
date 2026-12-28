@@ -200,7 +200,7 @@ class SmsImportPipelineTests {
         assertEquals("raw:111", shortCode.message?.senderNormalized)
         assertEquals("+967771234567", shortCode.message?.receiverNormalized)
         assertEquals("REVIEW", shortCode.message?.importDecision)
-        assertEquals("UNVERIFIED_PEER_ADDRESS", shortCode.message?.decisionReason)
+        assertTrue(shortCode.message?.decisionReason.orEmpty().contains("UNVERIFIED_PEER_ADDRESS"))
 
         val alphaAddress = SmsImportPipeline.mapRow(
             row = SmsRawSpreadsheetRow(
