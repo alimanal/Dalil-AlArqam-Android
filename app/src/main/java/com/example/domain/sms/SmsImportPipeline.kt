@@ -111,73 +111,38 @@ object SmsImportPipeline {
         var unknownOwnerIsSender = false
         var unknownOwnerIsReceiver = false
         var peerIsSenderForUnknownOwner: Boolean? = null
+        var unverifiedPeerAddress: String? = null
+        var unverifiedPeerIsSender = false
+        var unverifiedPeerIsReceiver = false
         if (mapping.peerPhoneColumn != null && mapping.directionColumn != null) {
             val peerCell = cell(mapping.peerPhoneColumn)
             inferredPeerName = mapping.peerNameColumn?.let(::cell).orEmpty().ifBlank { extractEmbeddedName(peerCell) }
             val direction = directionKind(cell(mapping.directionColumn))
                 ?: return SmsRowImportResult(null, false, false, "UNKNOWN_MESSAGE_DIRECTION", "قيمة اتجاه الرسالة غير معروفة؛ لم يتم تخمين اتجاهها.")
             val peerRaw = extractOnePhone(peerCell)
+            val peerEndpoint = peerRaw ?: peerCell.trim().takeIf {
+                it.isNotBlank() && !isOwnerMarker(it)
+            } ?: return SmsRowImportResult(
+                null, false, false, "INVALID_PEER_PHONE",
+                "لا يوجد رقم أو معرّف طرف صالح في عمود Phone."
+            )
             if (peerRaw == null) {
-                // Short codes and alpha sender IDs are valid SMS endpoints, but they are
-                // not telephone numbers. Keep their exact source value and persist the
-                // message for review instead of silently dropping an otherwise valid row.
-                if (peerCell.isBlank() || isOwnerMarker(peerCell)) {
-                    return SmsRowImportResult(
-                        null, false, false, "INVALID_PEER_PHONE",
-                        "لا يوجد رقم أو معرّف طرف صالح في عمود Phone."
-                    )
-                }
-                val peerAddressKey = normalizeUnverifiedPeerAddress(peerCell)
-                if (peerAddressKey.isBlank()) {
+                // Preserve short codes and alpha sender IDs as unverified endpoints.
+                // Keep them in the ordinary filter/decision path first, then store them
+                // as REVIEW so carrier/advertising exclusions are not bypassed.
+                unverifiedPeerAddress = normalizeUnverifiedPeerAddress(peerEndpoint)
+                if (unverifiedPeerAddress.isNullOrBlank()) {
                     return SmsRowImportResult(
                         null, false, false, "INVALID_PEER_PHONE",
                         "تعذر حفظ معرّف الطرف غير الهاتفي."
                     )
                 }
-                val selectedDateValue = when (direction) {
-                    "IN" -> mapping.receivedTimestampColumn?.let(::cell) ?: cell(mapping.dateColumn)
-                    else -> mapping.sentTimestampColumn?.let(::cell) ?: cell(mapping.dateColumn)
-                }
-                val timestamp = parseTimestamp(
-                    dateValue = selectedDateValue,
-                    timeValue = mapping.timeColumn?.let(::cell).orEmpty(),
-                    timeZone = timeZone
-                ) ?: return SmsRowImportResult(
-                    null, false, false, "UNPARSEABLE_TIMESTAMP",
-                    "صيغة التاريخ أو الوقت غير مفهومة."
-                )
-                val ownerNormalized = ownerPhone.normalizedPhone.takeIf { ownerPhone.isValid }.orEmpty()
-                val incoming = direction == "IN"
-                val message = SmsMessageEntity(
-                    archiveId = archiveId,
-                    sourceFileId = sourceFileId,
-                    sheetName = row.sheetName,
-                    rowNumber = row.rowNumber,
-                    senderRaw = if (incoming) peerCell else ownerEndpoint,
-                    receiverRaw = if (incoming) ownerEndpoint else peerCell,
-                    senderNameRaw = if (incoming) inferredPeerName else ownerLabel,
-                    receiverNameRaw = if (incoming) ownerLabel else inferredPeerName,
-                    senderNormalized = if (incoming) peerAddressKey else ownerNormalized,
-                    receiverNormalized = if (incoming) ownerNormalized else peerAddressKey,
-                    body = body,
-                    timestampMs = timestamp,
-                    importDecision = "REVIEW",
-                    decisionReason = "UNVERIFIED_PEER_ADDRESS",
-                    importedAt = importedAt,
-                    peerNameRaw = mapping.peerNameColumn?.let(::cell).orEmpty().ifBlank { inferredPeerName },
-                    messageIdRaw = mapping.messageIdColumn?.let(::cell).orEmpty(),
-                    serviceCenterRaw = mapping.serviceCenterColumn?.let(::cell).orEmpty()
-                )
-                return SmsRowImportResult(
-                    message = message,
-                    excluded = false,
-                    needsReview = true,
-                    reason = "UNVERIFIED_PEER_ADDRESS"
-                )
+                unverifiedPeerIsSender = direction == "IN"
+                unverifiedPeerIsReceiver = direction == "OUT"
             }
             when (direction) {
                 "IN" -> {
-                    sender = peerRaw
+                    sender = peerEndpoint
                     receiver = ownerEndpoint
                     unknownOwnerIsReceiver = !ownerHasVerifiedPhone
                     peerIsSenderForUnknownOwner = true
@@ -185,7 +150,7 @@ object SmsImportPipeline {
                 }
                 "OUT" -> {
                     sender = ownerEndpoint
-                    receiver = peerRaw
+                    receiver = peerEndpoint
                     unknownOwnerIsSender = !ownerHasVerifiedPhone
                     peerIsSenderForUnknownOwner = false
                     receiverNameRaw = inferredPeerName
@@ -314,8 +279,8 @@ object SmsImportPipeline {
                 decision.reason.name, decision.explanation
             )
         }
-        if ((!senderPhone.isValid && !unknownOwnerIsSender) ||
-            (!receiverPhone.isValid && !unknownOwnerIsReceiver)
+        if ((!senderPhone.isValid && !unknownOwnerIsSender && !unverifiedPeerIsSender) ||
+            (!receiverPhone.isValid && !unknownOwnerIsReceiver && !unverifiedPeerIsReceiver)
         ) {
             return SmsRowImportResult(
                 null, false, decision.decision == SmsImportFilter.Decision.REVIEW,
@@ -334,6 +299,9 @@ object SmsImportPipeline {
             if (internationalCountries.isNotEmpty()) {
                 append(" • الدولة: ")
                 append(internationalCountries.joinToString("، "))
+            }
+            if (unverifiedPeerAddress != null) {
+                append(" • UNVERIFIED_PEER_ADDRESS")
             }
         }
 
@@ -375,11 +343,15 @@ object SmsImportPipeline {
                 receiverRaw = receiver,
                 senderNameRaw = senderNameRaw,
                 receiverNameRaw = receiverNameRaw,
-                senderNormalized = senderPhone.normalizedPhone.takeIf { senderPhone.isValid }.orEmpty(),
-                receiverNormalized = receiverPhone.normalizedPhone.takeIf { receiverPhone.isValid }.orEmpty(),
+                senderNormalized = unverifiedPeerAddress.takeIf { unverifiedPeerIsSender }
+                    ?: senderPhone.normalizedPhone.takeIf { senderPhone.isValid }.orEmpty(),
+                receiverNormalized = unverifiedPeerAddress.takeIf { unverifiedPeerIsReceiver }
+                    ?: receiverPhone.normalizedPhone.takeIf { receiverPhone.isValid }.orEmpty(),
                 body = body,
                 timestampMs = timestamp,
-                importDecision = decision.decision.name,
+                importDecision = if (
+                    unverifiedPeerAddress != null || decision.decision == SmsImportFilter.Decision.REVIEW || timestampNeedsReview
+                ) "REVIEW" else decision.decision.name,
                 decisionReason = storedDecisionReason,
                 importedAt = importedAt,
                 peerNameRaw = mapping.peerNameColumn?.let(::cell).orEmpty().ifBlank { inferredPeerName },
@@ -387,8 +359,9 @@ object SmsImportPipeline {
                 serviceCenterRaw = mapping.serviceCenterColumn?.let(::cell).orEmpty()
             ),
             excluded = false,
-            needsReview = decision.decision == SmsImportFilter.Decision.REVIEW || timestampNeedsReview,
-            reason = decision.reason.name
+            needsReview = unverifiedPeerAddress != null ||
+                decision.decision == SmsImportFilter.Decision.REVIEW || timestampNeedsReview,
+            reason = if (unverifiedPeerAddress != null) "UNVERIFIED_PEER_ADDRESS" else decision.reason.name
         )
     }
 
