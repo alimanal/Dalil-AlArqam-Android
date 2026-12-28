@@ -911,9 +911,13 @@ class SmsArchiveParallelPipelineSqlCipherTests {
                 assertEquals("The six-column sample must pass staging inspection: $displayName",
                     SmsTemplatePeekResult.MATCH, inspection.result)
                 assertEquals(6, inspection.sampleRows.size)
+                val previewBudgetMs = InstrumentationRegistry.getArguments()
+                    .getString("smsPreviewBudgetMs")
+                    ?.toLongOrNull()
+                    ?: 500L
                 assertTrue(
-                    "The bounded snapshot must finish in under 500ms for $displayName; actual ${previewElapsedMs}ms.",
-                    previewElapsedMs < 500L
+                    "The bounded snapshot must finish in under ${previewBudgetMs}ms for $displayName; actual ${previewElapsedMs}ms.",
+                    previewElapsedMs < previewBudgetMs
                 )
 
                 val detection = SmsColumnDetector.detect(inspection.sampleRows)
