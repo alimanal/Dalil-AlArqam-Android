@@ -186,6 +186,43 @@ class SmsOriginalXlsxStructureTests {
     }
 
     @Test
+    fun approvedSmsTemplateHeaderAtRow80IsStillDetectedInside200RowWindow() {
+        val directory = java.nio.file.Files.createTempDirectory("sms-header-row-80").toFile()
+        try {
+            val file = File(directory, "sms-template-header-row-80.xlsx")
+            writeSmsBackupWorkbook(
+                file,
+                includeEmptyFirstSheet = false,
+                headerRowNumber = 80,
+                messageCount = 5
+            )
+            val streamStarted = System.nanoTime()
+            val stream = file.inputStream().use { input ->
+                SmsTemplatePeek.inspectWithSnapshot(file.name, input)
+            }
+            val streamElapsedMs = (System.nanoTime() - streamStarted) / 1_000_000L
+            assertEquals(SmsTemplatePeekResult.MATCH, stream.result)
+            assertEquals(80L, stream.sampleRows.first().rowNumber)
+            assertTrue(
+                "The bounded stream scan should find the approved header at row 80 below 500ms; actual ${streamElapsedMs}ms.",
+                streamElapsedMs < 500L
+            )
+
+            val seekableStarted = System.nanoTime()
+            val seekable = SmsTemplatePeek.inspectWithSnapshot(file.name, file)
+            val seekableElapsedMs = (System.nanoTime() - seekableStarted) / 1_000_000L
+            assertEquals(SmsTemplatePeekResult.MATCH, seekable.result)
+            assertEquals(80L, seekable.sampleRows.first().rowNumber)
+            assertTrue(
+                "The seekable scan should find the approved header at row 80 below 500ms; actual ${seekableElapsedMs}ms.",
+                seekableElapsedMs < 500L
+            )
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun cdrCellTowerReportWithIncomingSmsEventsIsNeverAcceptedAsSmsArchive() {
         val headers = listOf(
             "company", "التاريخ", "المرسل", "المستقبل", "نوع الحركة", "المدة",
@@ -215,7 +252,12 @@ class SmsOriginalXlsxStructureTests {
         )
     }
 
-    private fun writeSmsBackupWorkbook(file: File, includeEmptyFirstSheet: Boolean) {
+    private fun writeSmsBackupWorkbook(
+        file: File,
+        includeEmptyFirstSheet: Boolean,
+        headerRowNumber: Int = 1,
+        messageCount: Int = 36
+    ) {
         val sharedStrings = ArrayList<String>()
         val indexes = HashMap<String, Int>()
         fun shared(value: String): Int = indexes.getOrPut(value) {
@@ -233,22 +275,22 @@ class SmsOriginalXlsxStructureTests {
         val headerIndexes = headers.map(::shared)
         val peerIndex = shared("+967771687367")
         val timestampIndex = shared("السبت ١٤/٠٣/٢٠٢٠ at ٠٥:٠٣:٥٧ م")
-        val directions = (1..36).map { shared(if (it % 2 == 0) "inbox" else "sent") }
-        val names = (1..36).map { shared("جهة اتصال ${it}") }
-        val bodies = (1..36).map { shared("رسالة اختبارية ${it}") }
+        val directions = (1..messageCount).map { shared(if (it % 2 == 0) "inbox" else "sent") }
+        val names = (1..messageCount).map { shared("جهة اتصال ${it}") }
+        val bodies = (1..messageCount).map { shared("رسالة اختبارية ${it}") }
 
         fun worksheet(dataSheet: Boolean): String {
             if (!dataSheet) {
                 return """<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1"/><sheetData/></worksheet>"""
             }
             val rows = buildString {
-                append("""<row r="1">""")
+                append("""<row r="$headerRowNumber">""")
                 headerIndexes.forEachIndexed { column, index ->
-                    append("""<c r="${('A'.code + column).toChar()}1" t="s"><v>$index</v></c>""")
+                    append("""<c r="${('A'.code + column).toChar()}$headerRowNumber" t="s"><v>$index</v></c>""")
                 }
                 append("</row>")
-                for (row in 1..36) {
-                    val physicalRow = row + 1
+                for (row in 1..messageCount) {
+                    val physicalRow = headerRowNumber + row
                     append("""<row r="$physicalRow">""")
                     append("""<c r="A$physicalRow"><v>$row</v></c>""")
                     append("""<c r="B$physicalRow" t="s"><v>${names[row - 1]}</v></c>""")
@@ -259,7 +301,7 @@ class SmsOriginalXlsxStructureTests {
                     append("</row>")
                 }
             }
-            return """<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:F37"/><sheetData>$rows</sheetData></worksheet>"""
+            return """<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:F${headerRowNumber + messageCount}"/><sheetData>$rows</sheetData></worksheet>"""
         }
 
         val workbookSheets = if (includeEmptyFirstSheet) {
@@ -273,7 +315,7 @@ class SmsOriginalXlsxStructureTests {
             """<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>"""
         }
         val sharedStringsXml = buildString {
-            val sharedStringUseCount = headers.size + 36 * 5
+            val sharedStringUseCount = headers.size + messageCount * 5
             append("""<?xml version="1.0" encoding="UTF-8"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="$sharedStringUseCount" uniqueCount="${sharedStrings.size}">""")
             sharedStrings.forEach { append("<si><t xml:space=\"preserve\">${xml(it)}</t></si>") }
             append("</sst>")
