@@ -435,9 +435,9 @@ internal object SmsTemplatePeek {
                     "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
                     "id"
                 ) ?: parser.getAttributeValue(null, "r:id").orEmpty()
-                if (relationshipId.isNotBlank()) {
-                    references += WorkbookSheetReference(name, relationshipId)
-                }
+                // Keep every declared worksheet. A missing relationship is ambiguous and
+                // must not make an otherwise hidden extra sheet disappear from validation.
+                references += WorkbookSheetReference(name, relationshipId)
             }
             event = parser.next()
         }
