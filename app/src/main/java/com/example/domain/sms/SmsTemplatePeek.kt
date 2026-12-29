@@ -747,7 +747,16 @@ internal object SmsTemplatePeek {
             }
             if (!done) event = parser.next()
         }
-        return rows
+        // The scan is bounded by physical row (header window + five data rows), but
+        // the reusable preview contains only the detected SMS header and its following
+        // evidence rows. This preserves the existing <=65-row preview contract even when
+        // the approved header is near physical row 200.
+        val matchedHeaderRow = detectedHeaderRow
+        return if (matchedHeaderRow != null) {
+            rows.filter { it.rowNumber >= matchedHeaderRow }
+        } else {
+            rows
+        }
     }
 
     private fun inspectXls(fileName: String, file: File): SmsTemplatePeekInspection {
