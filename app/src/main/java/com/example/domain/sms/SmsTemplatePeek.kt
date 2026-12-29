@@ -313,7 +313,11 @@ internal object SmsTemplatePeek {
                             maxPreviewRows = MAX_TEMPLATE_PEEK_ROWS + VALID_DATA_ROWS_AFTER_HEADER
                         )
                     }
-                    unresolvedSheets += XlsxWorksheetPeek(sheetName, sheetPath, rows)
+                    // Empty-prefix is not sufficient evidence that a worksheet is empty:
+                    // some workbooks keep long leading gaps before their first populated row.
+                    // Scan the remaining worksheet only when the bounded sample is empty.
+                    val hasContent = rows.isNotEmpty() || zip.getInputStream(worksheetEntry).use(::worksheetContainsValues)
+                    unresolvedSheets += XlsxWorksheetPeek(sheetName, sheetPath, rows, hasContent)
                 }
 
                 // Resolve the union once. Re-reading a large sharedStrings.xml separately for
@@ -345,7 +349,12 @@ internal object SmsTemplatePeek {
                     if (unresolved) {
                         return SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
                     }
-                    if (sample.isEmpty()) continue
+                    if (sample.isEmpty()) {
+                        if (worksheet.hasContent) {
+                            return SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
+                        }
+                        continue
+                    }
 
                     if (!isStrictSmsTemplate(
                             fileName,
@@ -382,8 +391,26 @@ internal object SmsTemplatePeek {
     private data class XlsxWorksheetPeek(
         val sheetName: String,
         val sheetPath: String,
-        val rows: List<SmsRawSpreadsheetRow>
+        val rows: List<SmsRawSpreadsheetRow>,
+        val hasContent: Boolean
     )
+
+    private fun worksheetContainsValues(input: InputStream): Boolean {
+        val parser = Xml.newPullParser()
+        parser.configureSmsSpreadsheetParser()
+        parser.setInput(input, "UTF-8")
+        var insideCell = false
+        var event = parser.eventType
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> if (parser.name == "c") insideCell = true
+                XmlPullParser.TEXT -> if (insideCell && !parser.text.isNullOrBlank()) return true
+                XmlPullParser.END_TAG -> if (parser.name == "c") insideCell = false
+            }
+            event = parser.next()
+        }
+        return false
+    }
 
     private data class WorkbookSheetReference(val name: String, val relationshipId: String)
 
