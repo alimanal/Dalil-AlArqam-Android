@@ -108,6 +108,181 @@ class SmsOriginalXlsxStructureTests {
         }
     }
 
+    @Test
+    fun workbookRelationshipsBeforeMetadataAndSmsDataOnSecondSheetRemainPreviewable() = runBlocking {
+        val directory = java.nio.file.Files.createTempDirectory("sms-multi-sheet-regression").toFile()
+        val uploadedShapeName = "SMS_١٩-أغسطس-٢٠٢٠-٠٨_٠٠.xlsx"
+        try {
+            val singleSheetFile = File(directory, uploadedShapeName)
+            writeSmsBackupWorkbook(singleSheetFile, includeEmptyFirstSheet = false)
+
+            val singleStreamStarted = System.nanoTime()
+            val singleStream = singleSheetFile.inputStream().use { input ->
+                SmsTemplatePeek.inspectWithSnapshot(uploadedShapeName, input)
+            }
+            val singleStreamElapsedMs = (System.nanoTime() - singleStreamStarted) / 1_000_000L
+            assertEquals(
+                "The SAF peek must accept workbook.xml.rels when it appears before workbook.xml.",
+                SmsTemplatePeekResult.MATCH,
+                singleStream.result
+            )
+            assertTrue(
+                "The relationship-first stream peek must remain below 500ms; actual ${singleStreamElapsedMs}ms.",
+                singleStreamElapsedMs < 500L
+            )
+            assertEquals("SMS Backup", singleStream.sheetName)
+            assertEquals(
+                listOf("SNo", "Name", "Phone", "Body", "Date", "Type"),
+                singleStream.sampleRows.first().cells
+            )
+
+            val secondSheetFile = File(directory, "sms-backup-second-sheet.xlsx")
+            writeSmsBackupWorkbook(secondSheetFile, includeEmptyFirstSheet = true)
+            val streamPeek = secondSheetFile.inputStream().use { input ->
+                SmsTemplatePeek.inspectWithSnapshot(secondSheetFile.name, input)
+            }
+            assertEquals(
+                "The non-seekable path must stage a multi-sheet workbook instead of rejecting it.",
+                SmsTemplatePeekResult.INDETERMINATE,
+                streamPeek.result
+            )
+
+            val stagedPath = File(directory, "staged-${secondSheetFile.name}")
+            val staged = requireNotNull(
+                SmsArchivePrecheck.stageIfAccepted(
+                    peek = {
+                        secondSheetFile.inputStream().use { input ->
+                            SmsTemplatePeek.inspectWithSnapshot(secondSheetFile.name, input).result
+                        }
+                    },
+                    stage = { secondSheetFile.copyTo(stagedPath, overwrite = true) }
+                )
+            )
+            val seekableStarted = System.nanoTime()
+            val seekable = SmsTemplatePeek.inspectWithSnapshot(secondSheetFile.name, staged)
+            val seekableElapsedMs = (System.nanoTime() - seekableStarted) / 1_000_000L
+            assertEquals(
+                "The seekable path must select the only approved SMS worksheet even when it is sheet2.",
+                SmsTemplatePeekResult.MATCH,
+                seekable.result
+            )
+            assertEquals("SMS Backup", seekable.sheetName)
+            assertEquals("xl/worksheets/sheet2.xml", seekable.sheetEntryPath)
+            assertEquals(
+                listOf("SNo", "Name", "Phone", "Body", "Date", "Type"),
+                seekable.sampleRows.first().cells
+            )
+            assertNotNull(SmsColumnDetector.detect(seekable.sampleRows).mapping)
+            assertTrue(
+                "The bounded two-sheet preview must finish below 500ms; actual ${seekableElapsedMs}ms.",
+                seekableElapsedMs < 500L
+            )
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    private fun writeSmsBackupWorkbook(file: File, includeEmptyFirstSheet: Boolean) {
+        val sharedStrings = ArrayList<String>()
+        val indexes = HashMap<String, Int>()
+        fun shared(value: String): Int = indexes.getOrPut(value) {
+            sharedStrings += value
+            sharedStrings.lastIndex
+        }
+        fun xml(value: String): String = value
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+            .replace("'", "&apos;")
+
+        val headers = listOf("SNo", "Name", "Phone", "Body", "Date", "Type")
+        val headerIndexes = headers.map(::shared)
+        val peerIndex = shared("+967771687367")
+        val timestampIndex = shared("السبت ١٤/٠٣/٢٠٢٠ at ٠٥:٠٣:٥٧ م")
+        val directions = (1..36).map { shared(if (it % 2 == 0) "inbox" else "sent") }
+        val names = (1..36).map { shared("جهة اتصال ${it}") }
+        val bodies = (1..36).map { shared("رسالة اختبارية ${it}") }
+
+        fun worksheet(dataSheet: Boolean): String {
+            if (!dataSheet) {
+                return """<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1"/><sheetData/></worksheet>"""
+            }
+            val rows = buildString {
+                append("""<row r="1">""")
+                headerIndexes.forEachIndexed { column, index ->
+                    append("""<c r="${('A'.code + column).toChar()}1" t="s"><v>$index</v></c>""")
+                }
+                append("</row>")
+                for (row in 1..36) {
+                    val physicalRow = row + 1
+                    append("""<row r="$physicalRow">""")
+                    append("""<c r="A$physicalRow"><v>$row</v></c>""")
+                    append("""<c r="B$physicalRow" t="s"><v>${names[row - 1]}</v></c>""")
+                    append("""<c r="C$physicalRow" t="s"><v>$peerIndex</v></c>""")
+                    append("""<c r="D$physicalRow" t="s"><v>${bodies[row - 1]}</v></c>""")
+                    append("""<c r="E$physicalRow" t="s"><v>$timestampIndex</v></c>""")
+                    append("""<c r="F$physicalRow" t="s"><v>${directions[row - 1]}</v></c>""")
+                    append("</row>")
+                }
+            }
+            return """<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:F37"/><sheetData>$rows</sheetData></worksheet>"""
+        }
+
+        val sheet1IsSms = !includeEmptyFirstSheet
+        val workbookSheets = if (includeEmptyFirstSheet) {
+            """<sheet name="Sheet1" sheetId="1" r:id="rId1"/><sheet name="SMS Backup" sheetId="2" r:id="rId2"/>"""
+        } else {
+            """<sheet name="SMS Backup" sheetId="1" r:id="rId1"/>"""
+        }
+        val relationships = if (includeEmptyFirstSheet) {
+            """<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>"""
+        } else {
+            """<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>"""
+        }
+        val sharedStringsXml = buildString {
+            append("""<?xml version="1.0" encoding="UTF-8"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="222" uniqueCount="${sharedStrings.size}">""")
+            sharedStrings.forEach { append("<si><t xml:space=\"preserve\">${xml(it)}</t></si>") }
+            append("</sst>")
+        }
+
+        ZipOutputStream(file.outputStream().buffered()).use { zip ->
+            fun addEntry(name: String, value: String) {
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(value.toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+            }
+            addEntry(
+                "[Content_Types].xml",
+                """<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>"""
+            )
+            addEntry(
+                "_rels/.rels",
+                """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>"""
+            )
+            // Match the uploaded package ordering: workbook relationships precede workbook.xml.
+            addEntry(
+                "xl/_rels/workbook.xml.rels",
+                """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">$relationships</Relationships>"""
+            )
+            addEntry("xl/sharedStrings.xml", sharedStringsXml)
+            addEntry(
+                "xl/workbook.xml",
+                """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>$workbookSheets</sheets></workbook>"""
+            )
+            addEntry(
+                "xl/styles.xml",
+                """<?xml version="1.0" encoding="UTF-8"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>"""
+            )
+            if (includeEmptyFirstSheet) {
+                addEntry("xl/worksheets/sheet1.xml", worksheet(dataSheet = false))
+                addEntry("xl/worksheets/sheet2.xml", worksheet(dataSheet = true))
+            } else {
+                addEntry("xl/worksheets/sheet1.xml", worksheet(dataSheet = true))
+            }
+        }
+    }
+
     private fun writeWorkbook(file: File, fixture: Fixture) {
         val sharedStrings = ArrayList<String>(fixture.uniqueStrings)
         val indexes = HashMap<String, Int>(fixture.uniqueStrings * 2)
