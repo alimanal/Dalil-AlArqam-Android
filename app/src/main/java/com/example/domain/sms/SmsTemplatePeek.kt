@@ -354,7 +354,12 @@ internal object SmsTemplatePeek {
                         .takeIf { it.mapping != null }
                         ?.headerRowNumber
                     val sample = if (resolvedHeaderRow != null) {
-                        resolvedSample.filter { it.rowNumber >= resolvedHeaderRow }
+                        // Return only the header and five non-empty evidence rows. The seekable
+                        // parser scans the full 200-row header window before resolving shared
+                        // strings, but that must not expand the reusable preview sample.
+                        resolvedSample
+                            .filter { it.rowNumber >= resolvedHeaderRow }
+                            .take(1 + VALID_DATA_ROWS_AFTER_HEADER)
                     } else {
                         resolvedSample
                     }
