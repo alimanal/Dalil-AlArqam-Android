@@ -229,7 +229,6 @@ class SmsOriginalXlsxStructureTests {
             return """<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:F37"/><sheetData>$rows</sheetData></worksheet>"""
         }
 
-        val sheet1IsSms = !includeEmptyFirstSheet
         val workbookSheets = if (includeEmptyFirstSheet) {
             """<sheet name="Sheet1" sheetId="1" r:id="rId1"/><sheet name="SMS Backup" sheetId="2" r:id="rId2"/>"""
         } else {
@@ -241,7 +240,8 @@ class SmsOriginalXlsxStructureTests {
             """<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>"""
         }
         val sharedStringsXml = buildString {
-            append("""<?xml version="1.0" encoding="UTF-8"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="222" uniqueCount="${sharedStrings.size}">""")
+            val sharedStringUseCount = headers.size + 36 * 5
+            append("""<?xml version="1.0" encoding="UTF-8"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="$sharedStringUseCount" uniqueCount="${sharedStrings.size}">""")
             sharedStrings.forEach { append("<si><t xml:space=\"preserve\">${xml(it)}</t></si>") }
             append("</sst>")
         }
