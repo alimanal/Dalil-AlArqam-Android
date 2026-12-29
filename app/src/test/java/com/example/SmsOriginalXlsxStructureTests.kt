@@ -187,9 +187,9 @@ class SmsOriginalXlsxStructureTests {
 
     @Test
     fun approvedSmsTemplateHeaderAtRow200IsStillDetectedInside200RowWindow() {
-        val directory = java.nio.file.Files.createTempDirectory("sms-header-row-80").toFile()
+        val directory = java.nio.file.Files.createTempDirectory("sms-header-row-200").toFile()
         try {
-            val file = File(directory, "sms-template-header-row-80.xlsx")
+            val file = File(directory, "sms-template-header-row-200.xlsx")
             writeSmsBackupWorkbook(
                 file,
                 includeEmptyFirstSheet = false,
@@ -204,7 +204,7 @@ class SmsOriginalXlsxStructureTests {
             assertEquals(SmsTemplatePeekResult.MATCH, stream.result)
             assertEquals(200L, SmsColumnDetector.detect(stream.sampleRows).headerRowNumber)
             assertTrue(
-                "The bounded stream scan should find the approved header at row 80 below 500ms; actual ${streamElapsedMs}ms.",
+                "The bounded stream scan should find the approved header at row 200 below 500ms; actual ${streamElapsedMs}ms.",
                 streamElapsedMs < 500L
             )
 
@@ -214,7 +214,7 @@ class SmsOriginalXlsxStructureTests {
             assertEquals(SmsTemplatePeekResult.MATCH, seekable.result)
             assertEquals(200L, SmsColumnDetector.detect(seekable.sampleRows).headerRowNumber)
             assertTrue(
-                "The seekable scan should find the approved header at row 80 below 500ms; actual ${seekableElapsedMs}ms.",
+                "The seekable scan should find the approved header at row 200 below 500ms; actual ${seekableElapsedMs}ms.",
                 seekableElapsedMs < 500L
             )
         } finally {
