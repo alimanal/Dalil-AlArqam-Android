@@ -145,8 +145,11 @@ class SmsArchivePrecheckTests {
         val directory = java.nio.file.Files.createTempDirectory("sms-small-folder-19").toFile()
         try {
             repeat(16) { index ->
-                val bytes = if (index < 8) multiSheetWorkbook else nonMatchingSingleSheet
-                File(directory, "non-sms-" + index + ".xlsx").writeBytes(bytes)
+                if (index < 8) {
+                    File(directory, "multi-sheet-" + index + ".xlsx").writeBytes(multiSheetWorkbook)
+                } else {
+                    File(directory, "non-sms-" + index + ".xlsx").writeBytes(nonMatchingSingleSheet)
+                }
             }
             repeat(3) { index ->
                 File(directory, "sms-" + index + ".xlsx").writeBytes(
@@ -158,7 +161,7 @@ class SmsArchivePrecheckTests {
             assertEquals("The fixture must represent the reported 19-file folder.", 19, files.size)
 
             val startedNanos = System.nanoTime()
-            files.filter { it.name.startsWith("non-sms-") }.forEachIndexed { index, file ->
+            files.filter { it.name.startsWith("non-sms-") }.forEach { file ->
                 var bytesRead = 0L
                 val counted = object : FilterInputStream(java.io.FileInputStream(file)) {
                     override fun read(): Int {
@@ -173,32 +176,50 @@ class SmsArchivePrecheckTests {
                         return count
                     }
                 }
-
-                val expected = if (index < 8) {
-                    SmsTemplatePeekResult.INDETERMINATE
-                } else {
-                    SmsTemplatePeekResult.NO_MATCH
-                }
                 assertEquals(
-                    "Definite non-SMS workbooks must be rejected; multi-sheet workbooks must be deferred for seekable inspection: " + file.name,
-                    expected,
+                    "Definitely non-SMS single-sheet exports must be rejected before staging: " + file.name,
+                    SmsTemplatePeekResult.NO_MATCH,
                     SmsTemplatePeek.inspect(file.name, counted)
                 )
                 assertTrue(
                     "The bounded precheck must leave the large ZIP remainder unread (read=" + bytesRead + " total=" + file.length() + ").",
                     bytesRead < file.length() - trailingPayload.size / 2
                 )
-                if (index < 8) {
-                    val staged = File(directory, "staged-" + file.name).also {
-                        file.copyTo(it, overwrite = true)
+            }
+
+            files.filter { it.name.startsWith("multi-sheet-") }.forEach { file ->
+                var bytesRead = 0L
+                val counted = object : FilterInputStream(java.io.FileInputStream(file)) {
+                    override fun read(): Int {
+                        val value = super.read()
+                        if (value >= 0) bytesRead++
+                        return value
                     }
-                    assertEquals(
-                        "A staged multi-sheet workbook with an unresolved second relationship must never be marked as a valid SMS export.",
-                        SmsTemplatePeekResult.INDETERMINATE,
-                        SmsTemplatePeek.inspect(staged.name, staged)
-                    )
-                    staged.delete()
+
+                    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                        val count = super.read(buffer, offset, length)
+                        if (count > 0) bytesRead += count
+                        return count
+                    }
                 }
+                assertEquals(
+                    "Ambiguous multi-sheet workbooks must be deferred to relationship-aware inspection.",
+                    SmsTemplatePeekResult.INDETERMINATE,
+                    SmsTemplatePeek.inspect(file.name, counted)
+                )
+                assertTrue(
+                    "Multi-sheet precheck must still stop before the large ZIP remainder.",
+                    bytesRead < file.length() - trailingPayload.size / 2
+                )
+                val staged = File(directory, "staged-" + file.name).also {
+                    file.copyTo(it, overwrite = true)
+                }
+                assertEquals(
+                    "A missing secondary worksheet relationship must never create a false SMS match.",
+                    SmsTemplatePeekResult.INDETERMINATE,
+                    SmsTemplatePeek.inspect(staged.name, staged)
+                )
+                staged.delete()
             }
 
             files.filter { it.name.startsWith("sms-") }.forEach { file ->
