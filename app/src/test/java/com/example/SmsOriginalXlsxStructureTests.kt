@@ -7,6 +7,7 @@ import com.example.domain.sms.SmsColumnDetector
 import com.example.domain.sms.SmsTemplatePeek
 import com.example.domain.sms.SmsTemplatePeekResult
 import com.example.domain.sms.SmsTemplatePeekInspection
+import com.example.domain.sms.SmsRawSpreadsheetRow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
