@@ -32,9 +32,14 @@ internal object SmsTemplatePeek {
     private const val MAX_TEMPLATE_PEEK_ROWS = 60
     private const val MAX_STREAM_XLSX_PEEK_ROWS =
         MAX_TEMPLATE_PEEK_ROWS + VALID_DATA_ROWS_AFTER_HEADER
-    private const val MAX_STREAM_XLSX_PEEK_BYTES = 512 * 1024
+    // Real handset exports can put a 600+ KiB sharedStrings.xml before workbook.xml.
+    // The 2 MiB bound covers that table plus the bounded worksheet prefix without
+    // decompressing the remainder of the workbook.
+    private const val MAX_STREAM_XLSX_PEEK_BYTES = 2 * 1024 * 1024
     private const val MAX_PEEK_SHARED_STRING_INDEXES = 400
-    private const val MAX_SHARED_STRINGS = 1_000
+    // The approved SNo/Name/Phone/Body/Date/Type export has appeared with 9,017
+    // unique shared strings. The separate 8 MiB byte budget remains the hard heap bound.
+    private const val MAX_SHARED_STRINGS = 16_384
     private const val MAX_PEEK_SHARED_STRINGS_BYTES = 8L * 1024L * 1024L
     private const val MAX_PEEK_SHARED_STRING_CHARS = 16 * 1024
     private const val MAX_COLUMNS = 64
@@ -610,21 +615,31 @@ internal object SmsTemplatePeek {
                             // the full detector over the growing sample for every later SMS row
                             // is redundant: after a valid mapping is found, only the bounded
                             // five-row evidence window remains to be collected.
-                            val headerRow = detectedHeaderRow
-                            if (headerRow == null) {
-                                val detection = SmsColumnDetector.detect(rows)
-                                val matchedHeaderRow = detection.headerRowNumber
-                                if (detection.mapping != null && matchedHeaderRow != null) {
-                                    detectedHeaderRow = matchedHeaderRow
-                                    dataRowsAfterHeader = rows.count { it.rowNumber > matchedHeaderRow }
-                                }
-                            } else if (currentRowNumber > headerRow) {
-                                dataRowsAfterHeader++
+                            // ZipFile reads shared-string references before resolving the
+                            // sharedStrings table. Re-running the full detector over those marker
+                            // tokens on every growing row cannot match and causes quadratic
+                            // normalization work. Inline strings and SAF rows with a resolved SST
+                            // remain eligible for the existing early-stop optimization.
+                            val rowHasUnresolvedSharedStrings = values.any {
+                                it.startsWith(SHARED_PREFIX)
                             }
-                            if (detectedHeaderRow != null &&
-                                dataRowsAfterHeader >= VALID_DATA_ROWS_AFTER_HEADER
-                            ) {
-                                done = true
+                            if (!rowHasUnresolvedSharedStrings) {
+                                val headerRow = detectedHeaderRow
+                                if (headerRow == null) {
+                                    val detection = SmsColumnDetector.detect(rows)
+                                    val matchedHeaderRow = detection.headerRowNumber
+                                    if (detection.mapping != null && matchedHeaderRow != null) {
+                                        detectedHeaderRow = matchedHeaderRow
+                                        dataRowsAfterHeader = rows.count { it.rowNumber > matchedHeaderRow }
+                                    }
+                                } else if (currentRowNumber > headerRow) {
+                                    dataRowsAfterHeader++
+                                }
+                                if (detectedHeaderRow != null &&
+                                    dataRowsAfterHeader >= VALID_DATA_ROWS_AFTER_HEADER
+                                ) {
+                                    done = true
+                                }
                             }
                         }
                         insideRow = false
@@ -816,7 +831,7 @@ internal data class SmsTemplatePeekInspection(
         fun wrap(input: InputStream): InputStream = object : FilterInputStream(input) {
             override fun read(): Int {
                 if (totalBytesRead >= maximumBytes) {
-                    throw IOException("تجاوز مسار SAF حد 512 KiB للبيانات المفكوكة من ZIP.")
+                    throw IOException("تجاوز مسار SAF حد ${maximumBytes / 1024L} KiB للبيانات المفكوكة من ZIP.")
                 }
                 val value = super.read()
                 if (value >= 0) totalBytesRead++
@@ -827,7 +842,7 @@ internal data class SmsTemplatePeekInspection(
                 if (length == 0) return 0
                 val remaining = maximumBytes - totalBytesRead
                 if (remaining <= 0L) {
-                    throw IOException("تجاوز مسار SAF حد 512 KiB للبيانات المفكوكة من ZIP.")
+                    throw IOException("تجاوز مسار SAF حد ${maximumBytes / 1024L} KiB للبيانات المفكوكة من ZIP.")
                 }
                 val count = super.read(buffer, offset, minOf(length.toLong(), remaining).toInt())
                 if (count > 0) totalBytesRead += count.toLong()

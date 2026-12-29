@@ -406,6 +406,35 @@ object SmsColumnDetector {
 
     fun isRepeatedHeaderRow(cells: List<String>): Boolean = isSmsHeaderRow(cells)
 
+    /**
+     * Import-time fast path: a repeated header must repeat one of the mapped endpoint
+     * column labels. Ordinary phone values therefore avoid the full multi-keyword
+     * header classifier on every SMS row.
+     */
+    fun isRepeatedHeaderRow(cells: List<String>, mapping: SmsColumnMapping): Boolean {
+        val endpointColumns = listOfNotNull(
+            mapping.peerPhoneColumn,
+            mapping.senderColumn,
+            mapping.receiverColumn
+        )
+        val hasMappedEndpointHeader = endpointColumns.any { column ->
+            isMappedEndpointHeader(cells.getOrNull(column).orEmpty())
+        }
+        return hasMappedEndpointHeader && isSmsHeaderRow(cells)
+    }
+
+    private val normalizedEndpointHeaderLabels by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        (senderHeaders + receiverHeaders + peerPhoneHeaders)
+            .map(::normalizeHeader)
+            .filter(String::isNotBlank)
+            .toSet()
+    }
+
+    private fun isMappedEndpointHeader(value: String): Boolean {
+        if (value.isBlank() || value.length > 64) return false
+        return normalizeHeader(value) in normalizedEndpointHeaderLabels
+    }
+
     private fun rankedHeaderCandidates(headers: List<String>, keywords: List<String>): List<Int> =
         headers.mapIndexedNotNull { index, value ->
             index.takeIf { matches(normalizeHeader(value), keywords) }

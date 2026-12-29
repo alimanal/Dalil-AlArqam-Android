@@ -591,47 +591,63 @@ jobs:
           echo "Host accelerator check (diagnostic; TCG fallback remains allowed):"
           "$emulator_bin" -accel-check || true
           accel_mode="${{ steps.enable-kvm.outputs.accel_mode }}"
+          # API 36 uses port 5554; Android 15 uses 5556 later in this job.
+          emulator_port=5554
+          emulator_serial="emulator-$emulator_port"
+          echo "Starting AVD with explicit -accel $accel_mode on $emulator_serial"
+          if timeout 10s adb devices | grep -F "$emulator_serial" | grep -Eq "[[:space:]]device$"; then
+            echo "::error::ADB serial $emulator_serial is already registered before API 36 launch."
+            timeout 10s adb devices -l || true
+            exit 1
+          fi
           echo "Starting AVD with explicit -accel $accel_mode"
-          "$emulator_bin" -avd "$avd_name" -accel "$accel_mode" \
+          "$emulator_bin" -avd "$avd_name" -port "$emulator_port" -accel "$accel_mode" \
             -no-window -no-audio -no-boot-anim -camera-back none \
             -no-snapshot -wipe-data -memory 2048 -cores 2 \
             -gpu swiftshader_indirect > "$RUNNER_TEMP/daleel-emulator.log" 2>&1 &
           emulator_pid=$!
           cleanup() {
-            adb emu kill >/dev/null 2>&1 || true
+            adb -s "$emulator_serial" emu kill >/dev/null 2>&1 || true
             kill "$emulator_pid" >/dev/null 2>&1 || true
           }
           trap cleanup EXIT
 
           # Do not let ADB wait forever if the emulator process starts but never registers.
           echo "Waiting up to 4 minutes for the emulator to appear in ADB..."
-          emulator_serial=""
           for attempt in $(seq 1 120); do
             if ! kill -0 "$emulator_pid" 2>/dev/null; then
               echo "Emulator process exited before registering with ADB."
               tail -n 300 "$RUNNER_TEMP/daleel-emulator.log" || true
               exit 1
             fi
-            emulator_serial="$(timeout 10s adb devices 2>/dev/null | awk '/^emulator-[0-9]+[[:space:]]+device$/{print $1; exit}' || true)"
-            if [ -n "$emulator_serial" ]; then
-              echo "ADB detected emulator device: $emulator_serial"
-              break
+            adb_state="$(timeout 10s adb -s "$emulator_serial" get-state 2>/dev/null | tr -d '\r' || true)"
+            if [ "$adb_state" = "device" ]; then
+              reported_avd="$(timeout 15s adb -s "$emulator_serial" shell getprop ro.boot.qemu.avd_name 2>/dev/null | tr -d '\r' || true)"
+              if [ "$reported_avd" = "$avd_name" ]; then
+                echo "Verified ADB target $emulator_serial belongs to AVD $reported_avd."
+                break
+              fi
+              if [ -n "$reported_avd" ]; then
+                echo "::error::Expected AVD $avd_name on $emulator_serial but received $reported_avd."
+                timeout 10s adb devices -l || true
+                exit 1
+              fi
             fi
             if (( attempt % 8 == 0 )); then
-              echo "Still waiting for emulator registration (attempt $attempt/120). ADB devices:"
+              echo "Waiting for exact emulator $emulator_serial (attempt $attempt/120; state=$adb_state)."
               timeout 10s adb devices -l || true
-              echo "Latest emulator log:"
               tail -n 60 "$RUNNER_TEMP/daleel-emulator.log" || true
             fi
             sleep 2
           done
-          if [ -z "$emulator_serial" ]; then
-            echo "Emulator did not register with ADB within 4 minutes."
+          adb_state="$(timeout 10s adb -s "$emulator_serial" get-state 2>/dev/null | tr -d '\r' || true)"
+          reported_avd="$(timeout 15s adb -s "$emulator_serial" shell getprop ro.boot.qemu.avd_name 2>/dev/null | tr -d '\r' || true)"
+          if [ "$adb_state" != "device" ] || [ "$reported_avd" != "$avd_name" ]; then
+            echo "Emulator did not register as the expected AVD on $emulator_serial (state=$adb_state; avd=$reported_avd)."
             timeout 10s adb devices -l || true
             tail -n 300 "$RUNNER_TEMP/daleel-emulator.log" || true
             exit 1
           fi
-
           echo "Waiting up to 60 seconds for ADB transport..."
           if ! timeout 60s adb -s "$emulator_serial" wait-for-device; then
             echo "ADB transport did not become ready within 60 seconds."
@@ -685,11 +701,19 @@ jobs:
             tail -n 300 "$RUNNER_TEMP/daleel-emulator.log" || true
             exit 1
           fi
-          adb shell settings put global window_animation_scale 0 || true
-          adb shell settings put global transition_animation_scale 0 || true
-          adb shell settings put global animator_duration_scale 0 || true
+          online_emulators="$(adb devices | grep -E '^emulator-[0-9]+[[:space:]]+device$' | cut -f1)"
+          if [ "$online_emulators" != "$emulator_serial" ]; then
+            echo "::error::API 36 instrumentation requires only $emulator_serial online; found: $online_emulators."
+            timeout 10s adb devices -l || true
+            exit 1
+          fi
+          export ANDROID_SERIAL="$emulator_serial"
+          adb -s "$emulator_serial" shell settings put global window_animation_scale 0 || true
+          adb -s "$emulator_serial" shell settings put global transition_animation_scale 0 || true
+          adb -s "$emulator_serial" shell settings put global animator_duration_scale 0 || true
           # Clear stale runner output so the captured log belongs only to this test invocation.
           adb -s "$emulator_serial" logcat -c
+          echo "Running API 36 connected tests only on $emulator_serial ($reported_avd)."
           # Keep the Gradle exit code, but always collect logcat and instrumentation XML/HTML
           # before failing the job. With set -euo pipefail alone, the old pipeline exited at
           # connectedDebugAndroidTest and hid the actual AndroidJUnitRunner failure from artifacts.
@@ -768,7 +792,7 @@ jobs:
               )
 
           required_methods = (
-              "sixColumnXlsxFilesWith626And5004MessagesPreviewAndArchiveAllRowsInSqlCipher",
+              "threeSharedStringXlsxFiles29_626_5004PreviewAndArchiveAllRowsInSqlCipher",
           )
           missing_methods = [
               name for name in required_methods
@@ -804,6 +828,14 @@ jobs:
           PY
           echo "SQLCipher external-source instrumentation tests completed successfully."
 
+
+      - name: Validate Android 15 emulator script syntax
+        if: success() && steps.build.outcome == 'success' && (github.event_name == 'pull_request' || inputs.run_sqlcipher)
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n .github/scripts/run-android15-sqlcipher-pipeline.sh
+          echo "Android 15 emulator script syntax is valid."
 
       # Run the authenticated production launch and SQLCipher batch pipeline on Android 15 / 16 KB pages for every PR.
       - name: Run Android 15 startup and SQLCipher pipeline integration tests

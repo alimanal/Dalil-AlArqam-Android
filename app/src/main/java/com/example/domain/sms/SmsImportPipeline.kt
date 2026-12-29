@@ -6,6 +6,7 @@ import com.example.domain.normalization.ArabicNormalizer
 import com.example.domain.normalization.PhoneNormalizer
 import java.text.ParsePosition
 import java.text.SimpleDateFormat
+import java.util.LinkedHashMap
 import java.util.Locale
 import java.util.TimeZone
 
@@ -111,14 +112,38 @@ object SmsImportPipeline {
         var unknownOwnerIsSender = false
         var unknownOwnerIsReceiver = false
         var peerIsSenderForUnknownOwner: Boolean? = null
+        var unverifiedPeerAddress: String? = null
+        var unverifiedPeerIsSender = false
+        var unverifiedPeerIsReceiver = false
         if (mapping.peerPhoneColumn != null && mapping.directionColumn != null) {
             val peerCell = cell(mapping.peerPhoneColumn)
             inferredPeerName = mapping.peerNameColumn?.let(::cell).orEmpty().ifBlank { extractEmbeddedName(peerCell) }
+            val direction = directionKind(cell(mapping.directionColumn))
+                ?: return SmsRowImportResult(null, false, false, "UNKNOWN_MESSAGE_DIRECTION", "قيمة اتجاه الرسالة غير معروفة؛ لم يتم تخمين اتجاهها.")
             val peerRaw = extractOnePhone(peerCell)
-                ?: return SmsRowImportResult(null, false, false, "INVALID_PEER_PHONE", "رقم جهة الاتصال في عمود Phone غير صالح.")
-            when (directionKind(cell(mapping.directionColumn))) {
+            val peerEndpoint = peerRaw ?: peerCell.trim().takeIf {
+                it.isNotBlank() && !isOwnerMarker(it)
+            } ?: return SmsRowImportResult(
+                null, false, false, "INVALID_PEER_PHONE",
+                "لا يوجد رقم أو معرّف طرف صالح في عمود Phone."
+            )
+            if (peerRaw == null) {
+                // Preserve short codes and alpha sender IDs as unverified endpoints.
+                // Keep them in the ordinary filter/decision path first, then store them
+                // as REVIEW so carrier/advertising exclusions are not bypassed.
+                unverifiedPeerAddress = normalizeUnverifiedPeerAddress(peerEndpoint)
+                if (unverifiedPeerAddress.isNullOrBlank()) {
+                    return SmsRowImportResult(
+                        null, false, false, "INVALID_PEER_PHONE",
+                        "تعذر حفظ معرّف الطرف غير الهاتفي."
+                    )
+                }
+                unverifiedPeerIsSender = direction == "IN"
+                unverifiedPeerIsReceiver = direction == "OUT"
+            }
+            when (direction) {
                 "IN" -> {
-                    sender = peerRaw
+                    sender = peerEndpoint
                     receiver = ownerEndpoint
                     unknownOwnerIsReceiver = !ownerHasVerifiedPhone
                     peerIsSenderForUnknownOwner = true
@@ -126,7 +151,7 @@ object SmsImportPipeline {
                 }
                 "OUT" -> {
                     sender = ownerEndpoint
-                    receiver = peerRaw
+                    receiver = peerEndpoint
                     unknownOwnerIsSender = !ownerHasVerifiedPhone
                     peerIsSenderForUnknownOwner = false
                     receiverNameRaw = inferredPeerName
@@ -229,18 +254,25 @@ object SmsImportPipeline {
         val senderTokenForFilter = SmsImportFilter.normalizedSenderToken(sender)
         val normalizedBodyForFilter = SmsImportFilter.normalizedBodyForFiltering(body)
         val filterMessage = SmsImportFilter.Message(sender, receiver, body)
-        val decision = if (hasUnknownOwnerEndpoint && peerIsSenderForUnknownOwner != null) {
-            val peerPhone = if (peerIsSenderForUnknownOwner == true) senderPhone else receiverPhone
-            val peerToken = if (peerIsSenderForUnknownOwner == true) senderTokenForFilter else ""
-            SmsImportFilter.classifyWithUnknownOwnerNormalized(
-                peer = peerPhone,
-                peerIsSender = peerIsSenderForUnknownOwner == true,
-                senderToken = peerToken,
+        val decision = when {
+            unverifiedPeerAddress != null -> SmsImportFilter.classifyUnverifiedEndpointNormalized(
+                message = filterMessage,
+                senderToken = senderTokenForFilter,
                 normalizedBody = normalizedBodyForFilter,
                 settings = filterSettings
             )
-        } else {
-            SmsImportFilter.classifyNormalized(
+            hasUnknownOwnerEndpoint && peerIsSenderForUnknownOwner != null -> {
+                val peerPhone = if (peerIsSenderForUnknownOwner == true) senderPhone else receiverPhone
+                val peerToken = if (peerIsSenderForUnknownOwner == true) senderTokenForFilter else ""
+                SmsImportFilter.classifyWithUnknownOwnerNormalized(
+                    peer = peerPhone,
+                    peerIsSender = peerIsSenderForUnknownOwner == true,
+                    senderToken = peerToken,
+                    normalizedBody = normalizedBodyForFilter,
+                    settings = filterSettings
+                )
+            }
+            else -> SmsImportFilter.classifyNormalized(
                 message = filterMessage,
                 senderPhone = senderPhone,
                 receiverPhone = receiverPhone,
@@ -255,8 +287,8 @@ object SmsImportPipeline {
                 decision.reason.name, decision.explanation
             )
         }
-        if ((!senderPhone.isValid && !unknownOwnerIsSender) ||
-            (!receiverPhone.isValid && !unknownOwnerIsReceiver)
+        if ((!senderPhone.isValid && !unknownOwnerIsSender && !unverifiedPeerIsSender) ||
+            (!receiverPhone.isValid && !unknownOwnerIsReceiver && !unverifiedPeerIsReceiver)
         ) {
             return SmsRowImportResult(
                 null, false, decision.decision == SmsImportFilter.Decision.REVIEW,
@@ -275,6 +307,9 @@ object SmsImportPipeline {
             if (internationalCountries.isNotEmpty()) {
                 append(" • الدولة: ")
                 append(internationalCountries.joinToString("، "))
+            }
+            if (unverifiedPeerAddress != null) {
+                append(" • UNVERIFIED_PEER_ADDRESS")
             }
         }
 
@@ -316,11 +351,15 @@ object SmsImportPipeline {
                 receiverRaw = receiver,
                 senderNameRaw = senderNameRaw,
                 receiverNameRaw = receiverNameRaw,
-                senderNormalized = senderPhone.normalizedPhone.takeIf { senderPhone.isValid }.orEmpty(),
-                receiverNormalized = receiverPhone.normalizedPhone.takeIf { receiverPhone.isValid }.orEmpty(),
+                senderNormalized = unverifiedPeerAddress.takeIf { unverifiedPeerIsSender }
+                    ?: senderPhone.normalizedPhone.takeIf { senderPhone.isValid }.orEmpty(),
+                receiverNormalized = unverifiedPeerAddress.takeIf { unverifiedPeerIsReceiver }
+                    ?: receiverPhone.normalizedPhone.takeIf { receiverPhone.isValid }.orEmpty(),
                 body = body,
                 timestampMs = timestamp,
-                importDecision = decision.decision.name,
+                importDecision = if (
+                    unverifiedPeerAddress != null || decision.decision == SmsImportFilter.Decision.REVIEW || timestampNeedsReview
+                ) "REVIEW" else decision.decision.name,
                 decisionReason = storedDecisionReason,
                 importedAt = importedAt,
                 peerNameRaw = mapping.peerNameColumn?.let(::cell).orEmpty().ifBlank { inferredPeerName },
@@ -328,9 +367,24 @@ object SmsImportPipeline {
                 serviceCenterRaw = mapping.serviceCenterColumn?.let(::cell).orEmpty()
             ),
             excluded = false,
-            needsReview = decision.decision == SmsImportFilter.Decision.REVIEW || timestampNeedsReview,
-            reason = decision.reason.name
+            needsReview = unverifiedPeerAddress != null ||
+                decision.decision == SmsImportFilter.Decision.REVIEW || timestampNeedsReview,
+            reason = if (unverifiedPeerAddress != null) "UNVERIFIED_PEER_ADDRESS" else decision.reason.name
         )
+    }
+
+    /**
+     * Stable, non-phone endpoint key. The raw source value remains in senderRaw/receiverRaw;
+     * the prefix keeps opaque sender IDs distinct from E.164 phone numbers for deduplication.
+     */
+    private fun normalizeUnverifiedPeerAddress(raw: String): String {
+        val normalized = ArabicNormalizer.normalizeDigitsToAscii(raw)
+            .replace("\u0000", "")
+            .lowercase(Locale.ROOT)
+            .replace(COLLAPSE_WHITESPACE_REGEX, " ")
+            .trim()
+            .take(256)
+        return normalized.takeIf(String::isNotBlank)?.let { "raw:$it" }.orEmpty()
     }
 
     private val DIRECTION_SEPARATOR_REGEX = Regex("""[\s_\-]+""")
@@ -372,6 +426,20 @@ object SmsImportPipeline {
     private fun timeFormatter(pattern: String): SimpleDateFormat =
         requireNotNull(TIME_FORMATTERS.get()).getValue(pattern)
 
+    private data class TimestampCacheKey(
+        val dateValue: String,
+        val timeValue: String,
+        val timeZoneId: String,
+        val rawOffset: Int
+    )
+
+    // A workbook commonly repeats one exported timestamp across thousands of rows.
+    // Keep a small per-producer cache: this avoids repeating regex normalization and
+    // SimpleDateFormat parsing without introducing cross-thread contention or unbounded memory.
+    private val parsedTimestampCache = ThreadLocal.withInitial {
+        LinkedHashMap<TimestampCacheKey, Long>(128, 0.75f, true)
+    }
+
     fun parseTimestamp(
         dateValue: String,
         timeValue: String = "",
@@ -380,6 +448,37 @@ object SmsImportPipeline {
         val effectiveTimeZone = explicitUtcOffsetTimeZone(dateValue)
             ?: explicitUtcOffsetTimeZone(timeValue)
             ?: timeZone
+        // Do not retain arbitrarily large/untrusted spreadsheet cell values in the cache.
+        val cacheKey = if (dateValue.length <= 128 && timeValue.length <= 64) {
+            TimestampCacheKey(
+                dateValue = dateValue,
+                timeValue = timeValue,
+                timeZoneId = effectiveTimeZone.id,
+                rawOffset = effectiveTimeZone.rawOffset
+            )
+        } else null
+        val cache = parsedTimestampCache.get()
+        if (cacheKey != null) cache[cacheKey]?.let { return it }
+
+        val parsed = parseTimestampUncached(dateValue, timeValue, effectiveTimeZone)
+        if (cacheKey != null && parsed != null) {
+            cache[cacheKey] = parsed
+            if (cache.size > 128) {
+                val eldest = cache.entries.iterator()
+                if (eldest.hasNext()) {
+                    eldest.next()
+                    eldest.remove()
+                }
+            }
+        }
+        return parsed
+    }
+
+    private fun parseTimestampUncached(
+        dateValue: String,
+        timeValue: String,
+        effectiveTimeZone: TimeZone
+    ): Long? {
         val offsetSuffix = DATE_OFFSET_SUFFIX_REGEX
         var date = ArabicNormalizer.normalizeDigitsToAscii(dateValue.trim())
         date = date.replace(offsetSuffix, "").trim()
@@ -394,7 +493,14 @@ object SmsImportPipeline {
 
         // Excel's 1900 date system stores dates as day fractions. The 1899-12-30
         // epoch accounts for Excel's historical leap-year compatibility behavior.
-        val serial = date.toDoubleOrNull()
+        // Text timestamps are the common case. Avoid throwing/catching a
+        // NumberFormatException on every row just to discover an ISO/DMY date is not
+        // an Excel serial. Excel's serial representation contains only digits and
+        // at most one decimal point.
+        val isExcelSerialText = date.isNotEmpty() &&
+            date.count { it == '.' } <= 1 &&
+            date.all { it in '0'..'9' || it == '.' }
+        val serial = if (isExcelSerialText) date.toDoubleOrNull() else null
         if (serial != null && serial in 1.0..2_958_465.0) {
             val excelUtcMillis = ((serial - 25_569.0) * MILLIS_PER_DAY).toLong()
             // Excel serials have no zone. Interpret them in the export/device zone so

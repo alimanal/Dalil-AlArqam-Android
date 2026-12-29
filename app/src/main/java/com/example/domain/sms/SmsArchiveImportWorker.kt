@@ -744,7 +744,7 @@ class SmsArchiveImportWorker(
                                 true
                             } else if (
                                 (sheetMapping.hasHeaderRow && row.rowNumber <= sheetMapping.headerRowNumber) ||
-                                SmsColumnDetector.isRepeatedHeaderRow(row.cells)
+                                SmsColumnDetector.isRepeatedHeaderRow(row.cells, mapping)
                             ) {
                                 true
                             } else {

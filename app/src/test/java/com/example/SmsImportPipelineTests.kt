@@ -173,6 +173,97 @@ class SmsImportPipelineTests {
     }
 
     @Test
+    fun preservesShortCodesAndAlphaSmsPeerIdsAsReviewMessages() {
+        val mapping = SmsColumnMapping(
+            bodyColumn = 3,
+            dateColumn = 4,
+            peerPhoneColumn = 2,
+            directionColumn = 5,
+            peerNameColumn = 1,
+            ownerPhone = "+967771234567",
+            ownerName = "Owner"
+        )
+        val shortCode = SmsImportPipeline.mapRow(
+            row = SmsRawSpreadsheetRow(
+                "SMS Backup", 41,
+                listOf("41", "Service Center", "111", "Service notification", "2024-01-31 10:00:00", "inbox")
+            ),
+            mapping = mapping,
+            archiveId = 8,
+            sourceFileId = 14,
+            timeZone = TimeZone.getTimeZone("UTC")
+        )
+        assertFalse(shortCode.excluded)
+        assertNotNull(shortCode.message)
+        assertTrue(shortCode.needsReview)
+        assertEquals("111", shortCode.message?.senderRaw)
+        assertEquals("raw:111", shortCode.message?.senderNormalized)
+        assertEquals("+967771234567", shortCode.message?.receiverNormalized)
+        assertEquals("REVIEW", shortCode.message?.importDecision)
+        assertTrue(shortCode.message?.decisionReason.orEmpty().contains("UNVERIFIED_PEER_ADDRESS"))
+
+        val alphaAddress = SmsImportPipeline.mapRow(
+            row = SmsRawSpreadsheetRow(
+                "SMS Backup", 42,
+                listOf("42", "Carrier", "YemenMobile", "Account notice", "2024-01-31 10:01:00", "sent")
+            ),
+            mapping = mapping,
+            archiveId = 8,
+            sourceFileId = 14,
+            timeZone = TimeZone.getTimeZone("UTC")
+        )
+        assertFalse(alphaAddress.excluded)
+        assertNotNull(alphaAddress.message)
+        assertTrue(alphaAddress.needsReview)
+        assertEquals("YemenMobile", alphaAddress.message?.receiverRaw)
+        assertEquals("raw:yemenmobile", alphaAddress.message?.receiverNormalized)
+        assertEquals("+967771234567", alphaAddress.message?.senderNormalized)
+        assertEquals("REVIEW", alphaAddress.message?.importDecision)
+
+        val sixDigitServiceCode = SmsImportPipeline.mapRow(
+            row = SmsRawSpreadsheetRow(
+                "SMS Backup", 43,
+                listOf("43", "Service", "287898", "Short-code service reply", "2024-01-31 10:02:00", "inbox")
+            ),
+            mapping = mapping,
+            archiveId = 8,
+            sourceFileId = 14,
+            timeZone = TimeZone.getTimeZone("UTC")
+        )
+        assertNotNull(sixDigitServiceCode.message)
+        assertTrue(sixDigitServiceCode.needsReview)
+        assertEquals("raw:287898", sixDigitServiceCode.message?.senderNormalized)
+
+        val alphaEmail = SmsImportPipeline.mapRow(
+            row = SmsRawSpreadsheetRow(
+                "SMS Backup", 44,
+                listOf("44", "Service", "bbv@urdoc.us", "Service sender", "2024-01-31 10:03:00", "sent")
+            ),
+            mapping = mapping,
+            archiveId = 8,
+            sourceFileId = 14,
+            timeZone = TimeZone.getTimeZone("UTC")
+        )
+        assertNotNull(alphaEmail.message)
+        assertTrue(alphaEmail.needsReview)
+        assertEquals("raw:bbv@urdoc.us", alphaEmail.message?.receiverNormalized)
+
+        val knownCarrierSender = SmsImportPipeline.mapRow(
+            row = SmsRawSpreadsheetRow(
+                "SMS Backup", 45,
+                listOf("45", "Carrier", "YemenMobile", "تم تفعيل الخدمة بنجاح", "2024-01-31 10:04:00", "inbox")
+            ),
+            mapping = mapping,
+            archiveId = 8,
+            sourceFileId = 14,
+            timeZone = TimeZone.getTimeZone("UTC")
+        )
+        assertTrue("High-confidence carrier sender filtering must remain active for opaque SMS IDs.", knownCarrierSender.excluded)
+        assertNull(knownCarrierSender.message)
+        assertEquals("KNOWN_CARRIER_SENDER", knownCarrierSender.reason)
+    }
+
+    @Test
     fun importsMixedYemeniAndInternationalNumbersWithoutMarkingThemInvalid() {
         val result = SmsImportPipeline.mapRow(
             row = SmsRawSpreadsheetRow(
@@ -287,6 +378,24 @@ class SmsImportPipelineTests {
     }
 
     @Test
+    fun repeatedTextTimestampsAreReusedWithoutCrossingTimeZones() {
+        val utc = TimeZone.getTimeZone("UTC")
+        val plusThree = TimeZone.getTimeZone("GMT+03:00")
+        val timestampText = "2024-02-01 07:51:00"
+        val expectedUtc = SmsImportPipeline.parseTimestamp(timestampText, "", utc)
+
+        assertNotNull(expectedUtc)
+        repeat(5_000) {
+            assertEquals(expectedUtc, SmsImportPipeline.parseTimestamp(timestampText, "", utc))
+        }
+
+        val expectedPlusThree = SmsImportPipeline.parseTimestamp(timestampText, "", plusThree)
+        assertNotNull(expectedPlusThree)
+        assertNotEquals(expectedUtc, expectedPlusThree)
+        assertEquals(expectedPlusThree, SmsImportPipeline.parseTimestamp(timestampText, "", plusThree))
+    }
+
+    @Test
     fun detectsTheSmsBackupWorkbookTemplateColumns() {
         val rows = listOf(
             SmsRawSpreadsheetRow("SMS Backup", 1, listOf("SNo", "Name", "Phone", "Body", "Date", "Type", "")),
@@ -303,6 +412,44 @@ class SmsImportPipelineTests {
         assertEquals(5, mapping?.directionColumn)
         assertNull(mapping?.senderColumn)
         assertNull(mapping?.receiverColumn)
+    }
+
+    @Test
+    fun repeatedHeaderCheckSkipsOrdinaryRowsUsingMappedEndpointColumns() {
+        val handsetMapping = SmsColumnMapping(
+            bodyColumn = 3,
+            dateColumn = 4,
+            peerPhoneColumn = 2,
+            directionColumn = 5,
+            peerNameColumn = 1
+        )
+        val handsetHeader = listOf("SNo", "Name", "Phone", "Body", "Date", "Type")
+        val handsetData = listOf(
+            "1", "Peer 1", "+967712345678", "A normal message",
+            "2024-02-01 07:51:00", "inbox"
+        )
+
+        assertTrue(SmsColumnDetector.isRepeatedHeaderRow(handsetHeader, handsetMapping))
+        assertFalse(SmsColumnDetector.isRepeatedHeaderRow(handsetData, handsetMapping))
+
+        val directMapping = SmsColumnMapping(
+            senderColumn = 1,
+            receiverColumn = 2,
+            bodyColumn = 4,
+            dateColumn = 6,
+            directionColumn = 3
+        )
+        val directHeader = listOf(
+            "#", "من", "إلى", "الاتجاه", "المضمون", "Message Type",
+            "الختم الزمني-التاريخ", "الختم الزمني-الوقت"
+        )
+        val directData = listOf(
+            "1", "712345678", "", "واردة", "مرحبا", "SMS",
+            "45200.5", "06/12/2020 12:08:54 AM(UTC+3)"
+        )
+
+        assertTrue(SmsColumnDetector.isRepeatedHeaderRow(directHeader, directMapping))
+        assertFalse(SmsColumnDetector.isRepeatedHeaderRow(directData, directMapping))
     }
 
     @Test

@@ -819,7 +819,7 @@ class SmsArchiveParallelPipelineSqlCipherTests {
 
 
     @Test
-    fun sixColumnXlsxFilesWith626And5004MessagesPreviewAndArchiveAllRowsInSqlCipher() = runBlocking {
+    fun threeSharedStringXlsxFiles29_626_5004PreviewAndArchiveAllRowsInSqlCipher() = runBlocking {
         System.loadLibrary("sqlcipher")
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val app = context.applicationContext as DaleelApplication
@@ -831,33 +831,177 @@ class SmsArchiveParallelPipelineSqlCipherTests {
         val now = System.currentTimeMillis()
         val archiveId = dao.insertArchive(
             SmsArchiveEntity(
-                name = "SQLCipher six-column XLSX regression",
+                name = "SQLCipher original-shape XLSX regression",
                 ownerName = "CI six-column",
                 ownerPhone = ownerPhone,
                 createdAt = now,
                 updatedAt = now
             )
         )
-        val batchId = "six-column-batch-" + UUID.randomUUID().toString()
-        val taskIds = listOf(
-            "six-column-task-1-" + UUID.randomUUID().toString(),
-            "six-column-task-2-" + UUID.randomUUID().toString()
-        )
+        val batchId = "shared-string-three-file-batch-" + UUID.randomUUID().toString()
+        val taskIds = (1..3).map { "shared-string-task-$it-" + UUID.randomUUID().toString() }
         val files = listOf(
-            File(context.cacheDir, "SMS_31-يناير-2024_10-00-${UUID.randomUUID()}.xlsx") to
-                Triple("SMS_31-يناير-2024_10-00.xlsx", 626, "2024-01-31 10:00:00"),
-            File(context.cacheDir, "SMS_٠١-فبراير-٢٠٢٤-٠٧-٥١-${UUID.randomUUID()}.xlsx") to
-                Triple("SMS_٠١-فبراير-٢٠٢٤-٠٧-٥١.xlsx", 5_004, "2024-02-01 07:51:00")
+            File(context.cacheDir, "sms-29-${UUID.randomUUID()}.xlsx") to
+                Triple("accepted-29.xlsx", 29, "2024-01-31 10:00:00"),
+            File(context.cacheDir, "sms-626-${UUID.randomUUID()}.xlsx") to
+                Triple("skipped-626.xlsx", 626, "2024-01-31 10:00:00"),
+            File(context.cacheDir, "sms-5004-${UUID.randomUUID()}.xlsx") to
+                Triple("skipped-5004.xlsx", 5_004, "2024-02-01 07:51:00")
         )
         val journal = SmsArchiveImportTaskJournal(context)
         try {
-            fun inlineCell(reference: String, value: String): String =
-                "<c r=\"$reference\" t=\"inlineStr\"><is><t>$value</t></is></c>"
-
-            fun numericCell(reference: String, value: Int): String =
-                "<c r=\"$reference\"><v>$value</v></c>"
-
             fun writeWorkbook(file: File, messageCount: Int, date: String, bodyPrefix: String) {
+                val targetUniqueStrings = when (messageCount) {
+                    29 -> 81
+                    626 -> 1_197
+                    5_004 -> 9_017
+                    else -> error("Unexpected fixture row count: $messageCount")
+                }
+                val sharedStrings = ArrayList<String>(targetUniqueStrings)
+                val indexes = HashMap<String, Int>(targetUniqueStrings * 2)
+                fun shared(value: String): Int = indexes.getOrPut(value) {
+                    sharedStrings += value
+                    sharedStrings.lastIndex
+                }
+
+                val headers = listOf("SNo", "Name", "Phone", "Body", "Date", "Type")
+                val headerIndexes = headers.map(::shared)
+                val phoneIndex = shared(peerPhone)
+                val endpointIndexes = mapOf(
+                    "111" to shared("111"),
+                    "181" to shared("181"),
+                    "5991" to shared("5991"),
+                    "287898" to shared("287898"),
+                    "bbv@urdoc.us" to shared("bbv@urdoc.us"),
+                    "266278" to shared("266278"),
+                    "1112" to shared("1112"),
+                    "96166" to shared("96166"),
+                    "84011" to shared("84011"),
+                    "INFO" to shared("INFO"),
+                    "5555" to shared("5555"),
+                    "36742" to shared("36742"),
+                    "86961" to shared("86961"),
+                    "227898" to shared("227898"),
+                    "87808" to shared("87808"),
+                    "872265" to shared("872265"),
+                    "6200" to shared("6200"),
+                    "732873" to shared("732873"),
+                    "81010" to shared("81010"),
+                    "32665" to shared("32665"),
+                    "YemenMobile" to shared("YemenMobile"),
+                    "WhatsApp" to shared("WhatsApp")
+                )
+                val dateIndex = shared(date)
+                val inboxIndex = shared("inbox")
+                val sentIndex = shared("sent")
+                val uniqueNameCount = minOf(
+                    messageCount,
+                    (targetUniqueStrings - messageCount - sharedStrings.size).coerceAtLeast(0)
+                )
+                val nameIndexes = (1..messageCount).map { row ->
+                    shared(if (row <= uniqueNameCount) "Peer $row" else "Peer 1")
+                }
+                val peerIndexes = (1..messageCount).map { row ->
+                    val endpoint = when (messageCount) {
+                        626 -> when (row) {
+                            in 1..169 -> "111"
+                            in 170..193 -> "181"
+                            194 -> "5991"
+                            195 -> "YemenMobile"
+                            196 -> "WhatsApp"
+                            else -> null
+                        }
+                        5_004 -> when (row) {
+                            in 1..28 -> "111"
+                            in 29..70 -> "287898"
+                            in 71..83 -> "bbv@urdoc.us"
+                            in 84..92 -> "266278"
+                            in 93..96 -> "96166"
+                            in 97..99 -> "84011"
+                            in 100..101 -> "INFO"
+                            in 102..105 -> "1112"
+                            in 106..107 -> "5555"
+                            in 108..109 -> "36742"
+                            in 110..111 -> "86961"
+                            in 112..113 -> "227898"
+                            114 -> "87808"
+                            115 -> "872265"
+                            116 -> "6200"
+                            117 -> "732873"
+                            118 -> "81010"
+                            119 -> "32665"
+                            else -> null
+                        }
+                        else -> null
+                    }
+                    endpoint?.let(endpointIndexes::get) ?: phoneIndex
+                }
+                val directionIndexes = (1..messageCount).map { row ->
+                    val isInbox = when (messageCount) {
+                        29 -> row <= 20
+                        626 -> when (row) {
+                            in 1..169, in 194..196 -> true
+                            in 170..193 -> false
+                            in 197..382 -> true
+                            else -> false
+                        }
+                        5_004 -> when (row) {
+                            in 1..68, in 71..82, in 84..101, in 102..103, in 106..119 -> true
+                            in 69..70, 83, in 104..105 -> false
+                            in 120..2_490 -> true
+                            else -> false
+                        }
+                        else -> row % 2 == 0
+                    }
+                    if (isInbox) inboxIndex else sentIndex
+                }
+                val bodyIndexes = (1..messageCount).map { row ->
+                    shared("$bodyPrefix message $row " + "x".repeat(60))
+                }
+                while (sharedStrings.size < targetUniqueStrings) {
+                    shared("unused shared value ${sharedStrings.size}")
+                }
+                require(sharedStrings.size == targetUniqueStrings) {
+                    "Unexpected unique shared-string count: ${sharedStrings.size}."
+                }
+
+                fun xml(value: String): String = value
+                    .replace("&", "&amp;")
+                    .replace("<", "&lt;")
+                    .replace(">", "&gt;")
+                    .replace("\"", "&quot;")
+                    .replace("'", "&apos;")
+
+                val sharedStringsXml = buildString {
+                    append(
+                        """<?xml version="1.0" encoding="UTF-8"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="${6 + messageCount * 5}" uniqueCount="${sharedStrings.size}">"""
+                    )
+                    sharedStrings.forEach { append("<si><t>${xml(it)}</t></si>") }
+                    append("</sst>")
+                }
+                val worksheetXml = buildString {
+                    append(
+                        """<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1"/><sheetData>"""
+                    )
+                    append("""<row r="1">""")
+                    headerIndexes.forEachIndexed { column, index ->
+                        append("""<c r="${('A'.code + column).toChar()}1" t="s"><v>$index</v></c>""")
+                    }
+                    append("</row>")
+                    for (row in 1..messageCount) {
+                        val physicalRow = row + 1
+                        append("""<row r="$physicalRow">""")
+                        append("""<c r="A$physicalRow"><v>$row</v></c>""")
+                        append("""<c r="B$physicalRow" t="s"><v>${nameIndexes[row - 1]}</v></c>""")
+                        append("""<c r="C$physicalRow" t="s"><v>${peerIndexes[row - 1]}</v></c>""")
+                        append("""<c r="D$physicalRow" t="s"><v>${bodyIndexes[row - 1]}</v></c>""")
+                        append("""<c r="E$physicalRow" t="s"><v>$dateIndex</v></c>""")
+                        append("""<c r="F$physicalRow" t="s"><v>${directionIndexes[row - 1]}</v></c>""")
+                        append("</row>")
+                    }
+                    append("</sheetData></worksheet>")
+                }
+
                 ZipOutputStream(file.outputStream().buffered()).use { zip ->
                     fun addEntry(name: String, value: String) {
                         zip.putNextEntry(ZipEntry(name))
@@ -865,58 +1009,78 @@ class SmsArchiveParallelPipelineSqlCipherTests {
                         zip.closeEntry()
                     }
                     addEntry(
+                        "_rels/.rels",
+                        """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>"""
+                    )
+                    addEntry(
+                        "[Content_Types].xml",
+                        """<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>"""
+                    )
+                    addEntry("docProps/app.xml", """<?xml version="1.0" encoding="UTF-8"?><Properties/>""")
+                    addEntry("docProps/core.xml", """<?xml version="1.0" encoding="UTF-8"?><coreProperties/>""")
+                    // Match the supplied exports: the large SST precedes workbook metadata.
+                    addEntry("xl/sharedStrings.xml", sharedStringsXml)
+                    addEntry(
+                        "xl/styles.xml",
+                        """<?xml version="1.0" encoding="UTF-8"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>"""
+                    )
+                    addEntry(
                         "xl/workbook.xml",
-                        """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Messages" sheetId="1" r:id="rId1"/></sheets></workbook>"""
+                        """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="SMS Backup" sheetId="1" r:id="rId3"/></sheets></workbook>"""
                     )
                     addEntry(
                         "xl/_rels/workbook.xml.rels",
-                        """<?xml version="1.0" encoding="UTF-8"?><Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"""
+                        """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"""
                     )
-                    zip.putNextEntry(ZipEntry("xl/worksheets/sheet1.xml"))
-                    zip.write("""<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>""".toByteArray(Charsets.UTF_8))
-                    val headers = listOf("SNo", "Name", "Phone", "Body", "Date", "Type")
-                    val headerXml = "<row r=\"1\">" + headers.mapIndexed { index, value ->
-                        inlineCell("${('A'.code + index).toChar()}1", value)
-                    }.joinToString("") + "</row>"
-                    zip.write(headerXml.toByteArray(Charsets.UTF_8))
-                    for (index in 1..messageCount) {
-                        val rowNumber = index + 1
-                        val type = if (index % 2 == 0) "Inbox" else "Sent"
-                        val rowXml = buildString {
-                            append("<row r=\"$rowNumber\">")
-                            append(numericCell("A$rowNumber", index))
-                            append(inlineCell("B$rowNumber", "Peer $index"))
-                            append(inlineCell("C$rowNumber", peerPhone))
-                            append(inlineCell("D$rowNumber", "$bodyPrefix message $index"))
-                            append(inlineCell("E$rowNumber", date))
-                            append(inlineCell("F$rowNumber", type))
-                            append("</row>")
-                        }
-                        zip.write(rowXml.toByteArray(Charsets.UTF_8))
-                    }
-                    zip.write("</sheetData></worksheet>".toByteArray(Charsets.UTF_8))
-                    zip.closeEntry()
+                    addEntry("xl/worksheets/sheet1.xml", worksheetXml)
                 }
             }
 
-            val tasks = ArrayList<SmsArchiveImportTask>(2)
+            val tasks = ArrayList<SmsArchiveImportTask>(files.size)
             files.forEachIndexed { index, (stagedFile, details) ->
                 val (displayName, messageCount, date) = details
                 writeWorkbook(stagedFile, messageCount, date, "six-column-$index")
                 assertTrue("The generated XLSX must exist before inspection.", stagedFile.isFile)
 
+                val streamStarted = System.nanoTime()
+                val streamInspection = stagedFile.inputStream().use { input ->
+                    SmsTemplatePeek.inspectWithSnapshot(displayName, input)
+                }
+                val streamElapsedMs = (System.nanoTime() - streamStarted) / 1_000_000L
+                assertEquals(
+                    "The SAF snapshot must match the strict six-column schema: $displayName",
+                    SmsTemplatePeekResult.MATCH,
+                    streamInspection.result
+                )
+                assertTrue(
+                    "The SAF preview must finish below 500ms for $displayName; actual ${streamElapsedMs}ms.",
+                    streamElapsedMs < 500L
+                )
+
                 val previewStarted = System.nanoTime()
                 val inspection = SmsTemplatePeek.inspectWithSnapshot(displayName, stagedFile)
                 val previewElapsedMs = (System.nanoTime() - previewStarted) / 1_000_000L
-                assertEquals("The six-column sample must pass staging inspection: $displayName",
-                    SmsTemplatePeekResult.MATCH, inspection.result)
-                assertEquals(6, inspection.sampleRows.size)
+                assertEquals(
+                    "The staged snapshot must match the strict six-column schema: $displayName",
+                    SmsTemplatePeekResult.MATCH,
+                    inspection.result
+                )
+                assertTrue(
+                    "The staged preview must return a non-empty prefix within 65 physical worksheet rows for $displayName.",
+                    inspection.sampleRows.isNotEmpty() &&
+                        inspection.sampleRows.size <= 65 &&
+                        inspection.sampleRows.last().rowNumber <= 65L
+                )
+                assertEquals(
+                    listOf("SNo", "Name", "Phone", "Body", "Date", "Type"),
+                    inspection.sampleRows.first().cells
+                )
                 val previewBudgetMs = InstrumentationRegistry.getArguments()
                     .getString("smsPreviewBudgetMs")
                     ?.toLongOrNull()
                     ?: 500L
                 assertTrue(
-                    "The bounded snapshot must finish in under ${previewBudgetMs}ms for $displayName; actual ${previewElapsedMs}ms.",
+                    "The staged preview must finish in under ${previewBudgetMs}ms for $displayName; actual ${previewElapsedMs}ms.",
                     previewElapsedMs < previewBudgetMs
                 )
 
@@ -930,7 +1094,7 @@ class SmsArchiveParallelPipelineSqlCipherTests {
                 assertEquals(5, auto.directionColumn)
                 assertEquals(1, auto.peerNameColumn)
 
-                val contentHash = "six-column-${UUID.randomUUID()}"
+                val contentHash = "shared-six-column-${UUID.randomUUID()}"
                 val sourceFileId = dao.insertArchiveFile(
                     SmsArchiveFileEntity(
                         archiveId = archiveId,
@@ -963,6 +1127,9 @@ class SmsArchiveParallelPipelineSqlCipherTests {
                     stagedFilePath = stagedFile.absolutePath,
                     contentHash = contentHash,
                     mappingsJson = Json.encodeToString(listOf(mapping)),
+                    excludeKnownCarriers = false,
+                    excludeAdvertisements = false,
+                    excludeMissedCallNotifications = false,
                     sourceFileId = sourceFileId,
                     batchId = batchId,
                     batchIndex = index + 1,
@@ -975,28 +1142,31 @@ class SmsArchiveParallelPipelineSqlCipherTests {
                 app,
                 inputData = workDataOf(SmsArchiveImportWorker.KEY_BATCH_ID to batchId)
             ).build()
-            // API 35 / 16 KB diagnostics keep ART JIT disabled and showed steady progress:
-            // the 5,004-row workbook reached row 2,204 after 10 minutes, with no worker hang.
-            // Allow 30 minutes for this full 5,630-row SQLCipher test, still below the CI step's 35-minute limit.
-            val result = withTimeout(1_800_000L) { worker.doWork() }
+            // Run the 5,659-row production worker only on the JIT-enabled API 36 AVD.
+            // The separate Android 15 / 16 KB interpreter suite covers SQLCipher startup,
+            // checkpoint/resume, and smaller worker paths without imposing a multi-minute
+            // interpreter-only regression unrelated to production-device execution.
+            val result = withTimeout(120_000L) { worker.doWork() }
 
-            assertTrue("The production worker must complete both six-column workbooks.",
+            assertTrue("The production worker must complete all three six-column workbooks.",
                 result is ListenableWorker.Result.Success)
             val completed = requireNotNull(SmsArchiveImportTaskJournal(context).getBatchManifest(batchId))
             assertTrue(completed.isComplete)
-            assertEquals(2, completed.importedFiles)
+            assertEquals(3, completed.importedFiles)
             assertEquals(0, completed.skippedFiles)
-            assertEquals(5_630L, completed.totalRows)
-            assertEquals(5_630L, completed.importedRows)
+            assertEquals(5_659L, completed.totalRows)
+            assertEquals(5_659L, completed.importedRows)
             assertEquals(0L, completed.invalidRows)
+            assertEquals(315L, completed.reviewRows)
             assertEquals(0L, completed.duplicateRows)
 
             val sourceFiles = dao.observeFiles(archiveId).first()
-            assertEquals(2, sourceFiles.size)
+            assertEquals(3, sourceFiles.size)
             assertTrue(sourceFiles.all { it.status == "COMPLETED" })
-            assertEquals(626L, dao.countMessagesForSourceFile(tasks[0].sourceFileId!!))
-            assertEquals(5_004L, dao.countMessagesForSourceFile(tasks[1].sourceFileId!!))
-            assertEquals(5_630L, sourceFiles.sumOf { it.importedRows })
+            assertEquals(29L, dao.countMessagesForSourceFile(tasks[0].sourceFileId!!))
+            assertEquals(626L, dao.countMessagesForSourceFile(tasks[1].sourceFileId!!))
+            assertEquals(5_004L, dao.countMessagesForSourceFile(tasks[2].sourceFileId!!))
+            assertEquals(5_659L, sourceFiles.sumOf { it.importedRows })
         } finally {
             journal.deleteBatch(batchId)
             files.forEach { it.first.delete() }

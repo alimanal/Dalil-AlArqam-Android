@@ -2108,6 +2108,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         var stagingCopyElapsedMs = 0L
         var previewElapsedMs = 0L
         var previewStartedNanos = 0L
+        var previewInspectionMode = "not_started"
+        var previewSampleRows = 0
         return try {
             val inspectedPreview = SmsArchivePrecheck.stageIfAccepted(
                 peek = {
@@ -2299,6 +2301,13 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             )
                         }
                     }
+                    previewInspectionMode = when {
+                        reusablePeekSample != null -> "saf_snapshot_reused"
+                        stagedPeekSample != null -> "staged_seekable_snapshot"
+                        sampleData != null -> "strict_staged_reader"
+                        else -> "no_matching_preview"
+                    }
+                    previewSampleRows = sampleData?.third?.size ?: 0
                     val drafts = sampleData?.let { (sheetName, sheetEntryPath, sample) ->
                         val classification = SheetContentClassifier.classifySmsSheet(
                             sample.map { it.cells },
@@ -2402,7 +2411,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             Log.i(
                 "SmsArchiveImportMetrics",
                 "phase=file_inspection format=${name.substringAfterLast('.', "").lowercase()} " +
-                    "precheckMs=$precheckElapsedMs stagingCopyAndHashMs=$stagingCopyElapsedMs " +
+                    "precheckMs=$precheckElapsedMs precheckResult=${peekInspection?.result?.name ?: "NONE"} " +
+                    "stagingCopyAndHashMs=$stagingCopyElapsedMs stagedBytes=${stagedFile?.length() ?: 0L} " +
+                    "previewMode=$previewInspectionMode previewSampleRows=$previewSampleRows " +
                     "previewMs=$previewElapsedMs wallMs=${(System.nanoTime() - fileStartedNanos) / 1_000_000L}"
             )
             if (!retainedForWorker) {

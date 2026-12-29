@@ -8,6 +8,10 @@ mkdir -p "$ANDROID_AVD_HOME"
 export PATH="$ANDROID_HOME/emulator:$PATH"
 emulator_bin="$ANDROID_HOME/emulator/emulator"
 test -x "$emulator_bin"
+# API 36 uses the default 5554/5555 pair in the preceding gate. Reserve a fixed,
+# separate API 35 port and address this device by serial for every ADB operation.
+emulator_port=5556
+emulator_serial="emulator-$emulator_port"
 
 # [مُعدل] Use the stable Android 15 API 35 16 KB image; API 37 repeatedly crashes in the emulator's SurfaceFlinger mapper.
 echo "no" | avdmanager create avd --force --name "$avd_name" --package "$system_image" --device "pixel_2" --path "$ANDROID_AVD_HOME/$avd_name.avd"
@@ -29,7 +33,12 @@ accel_mode="${ANDROID15_ACCEL_MODE:?ANDROID15_ACCEL_MODE was not provided}"
 # [مُعدل] Avoid the Android 17 guest mapper regression: SurfaceFlinger repeatedly aborts in RegionSamplingThread
 # on the API 37 PS16K image, including after changing GPU modes. Keep the Android 15 16 KB image
 # and use the same software SwiftShader mode as the separate API 36 emulator.
-"$emulator_bin" -avd "$avd_name" -accel "$accel_mode" \
+if timeout 10s adb devices | awk -v serial="$emulator_serial" '$1 == serial { found=1 } END { exit(found ? 0 : 1) }'; then
+  echo "::error::ADB serial $emulator_serial is already registered before Android 15 launch."
+  timeout 10s adb devices -l || true
+  exit 1
+fi
+"$emulator_bin" -avd "$avd_name" -port "$emulator_port" -accel "$accel_mode" \
   -no-window -no-audio -no-boot-anim -camera-back none \
   -no-snapshot -wipe-data -memory 4096 -cores 4 \
   -gpu swiftshader_indirect > "$RUNNER_TEMP/android15-emulator.log" 2>&1 &
@@ -46,11 +55,11 @@ cleanup() {
     echo "ADB serial: ${emulator_serial:-unassigned}"
   } > "$diagnostics_dir/summary.txt"
   if [ -n "${emulator_serial:-}" ]; then
-    adb -s "$emulator_serial" logcat -d -b all -v threadtime > "$diagnostics_dir/logcat-all.txt" 2>&1 || true
-    adb -s "$emulator_serial" shell dumpsys user > "$diagnostics_dir/dumpsys-user.txt" 2>&1 || true
-    adb -s "$emulator_serial" shell service list > "$diagnostics_dir/service-list.txt" 2>&1 || true
-    adb -s "$emulator_serial" shell getprop > "$diagnostics_dir/getprop.txt" 2>&1 || true
-    adb -s "$emulator_serial" shell dumpsys activity processes > "$diagnostics_dir/activity-processes.txt" 2>&1 || true
+    timeout 15s adb -s "$emulator_serial" logcat -d -b all -v threadtime > "$diagnostics_dir/logcat-all.txt" 2>&1 || true
+    timeout 15s adb -s "$emulator_serial" shell dumpsys user > "$diagnostics_dir/dumpsys-user.txt" 2>&1 || true
+    timeout 15s adb -s "$emulator_serial" shell service list > "$diagnostics_dir/service-list.txt" 2>&1 || true
+    timeout 15s adb -s "$emulator_serial" shell getprop > "$diagnostics_dir/getprop.txt" 2>&1 || true
+    timeout 15s adb -s "$emulator_serial" shell dumpsys activity processes > "$diagnostics_dir/activity-processes.txt" 2>&1 || true
   fi
   if [ -s "$RUNNER_TEMP/android15-emulator.log" ]; then
     cp "$RUNNER_TEMP/android15-emulator.log" "$diagnostics_dir/emulator.log"
@@ -67,25 +76,45 @@ cleanup() {
   if [ -d "app/build/outputs/androidTest-results/connected/debug" ]; then
     cp -a "app/build/outputs/androidTest-results/connected/debug" "$diagnostics_dir/backup-suite-results" || true
   fi
-  adb emu kill >/dev/null 2>&1 || true
+  if [ -n "$emulator_serial" ]; then
+    timeout 10s adb -s "$emulator_serial" emu kill >/dev/null 2>&1 || true
+  fi
   kill "$emulator_pid" >/dev/null 2>&1 || true
   exit "$exit_code"
 }
 trap cleanup EXIT
 
-emulator_serial=""
 for attempt in $(seq 1 120); do
   if ! kill -0 "$emulator_pid" 2>/dev/null; then
     echo "Android 15 emulator exited before registering with ADB."
     tail -n 300 "$RUNNER_TEMP/android15-emulator.log" || true
     exit 1
   fi
-  emulator_serial="$(timeout 10s adb devices 2>/dev/null | awk '/^emulator-[0-9]+[[:space:]]+device$/{print $1; exit}' || true)"
-  if [ -n "$emulator_serial" ]; then break; fi
+  adb_state="$(timeout 10s adb -s "$emulator_serial" get-state 2>/dev/null | tr -d '\r' || true)"
+  if [ "$adb_state" = "device" ]; then
+    reported_avd="$(timeout 15s adb -s "$emulator_serial" shell getprop ro.boot.qemu.avd_name 2>/dev/null | tr -d '\r' || true)"
+    if [ "$reported_avd" = "$avd_name" ]; then
+      echo "Verified Android 15 AVD $reported_avd is attached as $emulator_serial."
+      break
+    fi
+    if [ -n "$reported_avd" ]; then
+      echo "::error::Expected AVD $avd_name on $emulator_serial but received $reported_avd."
+      timeout 10s adb devices -l || true
+      exit 1
+    fi
+  fi
+  if (( attempt % 8 == 0 )); then
+    echo "Waiting for exact Android 15 ADB target $emulator_serial (attempt $attempt/120; state=$adb_state)."
+    timeout 10s adb devices -l || true
+    tail -n 40 "$RUNNER_TEMP/android15-emulator.log" || true
+  fi
   sleep 2
 done
-if [ -z "$emulator_serial" ]; then
-  echo "Android 15 emulator did not register with ADB."
+adb_state="$(timeout 10s adb -s "$emulator_serial" get-state 2>/dev/null | tr -d '\r' || true)"
+reported_avd="$(timeout 15s adb -s "$emulator_serial" shell getprop ro.boot.qemu.avd_name 2>/dev/null | tr -d '\r' || true)"
+if [ "$adb_state" != "device" ] || [ "$reported_avd" != "$avd_name" ]; then
+  echo "::error::The launched Android 15 emulator did not register on its reserved serial $emulator_serial (state=$adb_state, avd=$reported_avd)."
+  timeout 10s adb devices -l || true
   tail -n 300 "$RUNNER_TEMP/android15-emulator.log" || true
   exit 1
 fi
@@ -99,21 +128,31 @@ fi
 booted=false
 for second in $(seq 1 360); do
   boot_state="$(timeout 15s adb -s "$emulator_serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
-  if [ "$boot_state" = "1" ]; then booted=true; break; fi
+  adb_state="$(timeout 10s adb -s "$emulator_serial" get-state 2>/dev/null | tr -d '\r' || true)"
+  reported_avd="$(timeout 10s adb -s "$emulator_serial" shell getprop ro.boot.qemu.avd_name 2>/dev/null | tr -d '\r' || true)"
+  if [ "$adb_state" = "device" ] && [ "$reported_avd" != "$avd_name" ] && [ -n "$reported_avd" ]; then
+    echo "::error::ADB serial $emulator_serial changed AVD identity during boot: $reported_avd."
+    timeout 10s adb devices -l || true
+    exit 1
+  fi
+  if [ "$boot_state" = "1" ] && [ "$adb_state" = "device" ] && [ "$reported_avd" = "$avd_name" ]; then booted=true; break; fi
   if ! kill -0 "$emulator_pid" 2>/dev/null; then
     echo "Android 15 emulator exited before boot completed."
     tail -n 300 "$RUNNER_TEMP/android15-emulator.log" || true
     exit 1
   fi
   if (( second % 30 == 0 )); then
-    echo "Android 15 boot is still in progress ($((second / 2))/360 seconds)."
-    tail -n 50 "$RUNNER_TEMP/android15-emulator.log" || true
+    echo "Android 15 boot is still in progress ($((second / 2))/360 seconds; state=$adb_state; sys.boot_completed=$boot_state; avd=$reported_avd; serial=$emulator_serial)."
+    timeout 10s adb devices -l || true
+    timeout 20s adb -s "$emulator_serial" shell getprop ro.build.version.sdk 2>&1 || true
+    tail -n 30 "$RUNNER_TEMP/android15-emulator.log" || true
   fi
   sleep 2
 done
 if [ "$booted" != true ]; then
   echo "Android 15 emulator did not finish booting within 12 minutes."
-  adb -s "$emulator_serial" logcat -d -b all -t 5000 || true
+  timeout 15s adb -s "$emulator_serial" logcat -d -b all -t 5000 || true
+  timeout 10s adb devices -l || true
   tail -n 300 "$RUNNER_TEMP/android15-emulator.log" || true
   exit 1
 fi
@@ -130,18 +169,18 @@ wait_for_android15_stable_user() {
   local input_output window_output input_ok window_ok
 
   for attempt in $(seq 1 180); do
-    package_service="$(adb -s "$emulator_serial" shell service check package 2>/dev/null | tr -d '\r' || true)"
-    activity_service="$(adb -s "$emulator_serial" shell service check activity 2>/dev/null | tr -d '\r' || true)"
-    package_probe="$(adb -s "$emulator_serial" shell cmd package path android 2>/dev/null | tr -d '\r' || true)"
-    activity_probe="$(adb -s "$emulator_serial" shell am get-current-user 2>/dev/null | tr -d '\r' || true)"
-    user0_state="$(adb -s "$emulator_serial" shell dumpsys user 2>/dev/null | awk '
+    package_service="$(timeout 10s adb -s "$emulator_serial" shell service check package 2>/dev/null | tr -d '\r' || true)"
+    activity_service="$(timeout 10s adb -s "$emulator_serial" shell service check activity 2>/dev/null | tr -d '\r' || true)"
+    package_probe="$(timeout 10s adb -s "$emulator_serial" shell cmd package path android 2>/dev/null | tr -d '\r' || true)"
+    activity_probe="$(timeout 10s adb -s "$emulator_serial" shell am get-current-user 2>/dev/null | tr -d '\r' || true)"
+    user0_state="$(timeout 10s adb -s "$emulator_serial" shell dumpsys user 2>/dev/null | awk '
       /UserInfo\{0:/ { in_user_zero=1; next }
       in_user_zero && /UserInfo\{/ { in_user_zero=0 }
       in_user_zero && /State:/ { print $2; exit }
     ' | tr -d '\r' | tr -d '[:space:]' || true)"
 
     input_ok=false
-    if input_output="$(adb -s "$emulator_serial" shell input keyevent 82 2>&1)"; then
+    if input_output="$(timeout 10s adb -s "$emulator_serial" shell input keyevent 82 2>&1)"; then
       input_ok=true
     fi
     if [[ "$input_output" == *"Can't find service"* ]]; then
@@ -149,7 +188,7 @@ wait_for_android15_stable_user() {
     fi
 
     window_ok=false
-    if window_output="$(adb -s "$emulator_serial" shell wm dismiss-keyguard 2>&1)"; then
+    if window_output="$(timeout 10s adb -s "$emulator_serial" shell wm dismiss-keyguard 2>&1)"; then
       window_ok=true
     fi
     if [[ "$window_output" == *"Can't find service"* ]]; then
@@ -177,10 +216,10 @@ wait_for_android15_stable_user() {
   done
 
   echo "::error::Android 15 did not maintain stable user 0 and system-service readiness."
-  adb -s "$emulator_serial" shell service list | grep -E 'package|activity|input|window' || true
-  adb -s "$emulator_serial" shell dumpsys user || true
-  adb -s "$emulator_serial" shell getprop | grep -E 'boot|init.svc.zygote|init.svc.system_server' || true
-  adb -s "$emulator_serial" logcat -d -b all -t 5000 || true
+  timeout 15s adb -s "$emulator_serial" shell service list | grep -E 'package|activity|input|window' || true
+  timeout 15s adb -s "$emulator_serial" shell dumpsys user || true
+  timeout 15s adb -s "$emulator_serial" shell getprop | grep -E 'boot|init.svc.zygote|init.svc.system_server' || true
+  timeout 20s adb -s "$emulator_serial" logcat -d -b all -t 5000 || true
   tail -n 300 "$RUNNER_TEMP/android15-emulator.log" || true
   return 1
 }
@@ -194,14 +233,14 @@ fi
 # This is a guest-runtime failure, not an app/SQLCipher assertion. Disable JIT for
 # this CI emulator only, using the documented stop -> setprop -> start sequence;
 # production builds and physical-device runtime configuration are unchanged.
-adb -s "$emulator_serial" root
+timeout 30s adb -s "$emulator_serial" root
 timeout 60s adb -s "$emulator_serial" wait-for-device
 timeout 30s adb -s "$emulator_serial" shell stop
 timeout 30s adb -s "$emulator_serial" shell setprop dalvik.vm.usejit false
-configured_jit="$(adb -s "$emulator_serial" shell getprop dalvik.vm.usejit | tr -d '\r')"
+configured_jit="$(timeout 15s adb -s "$emulator_serial" shell getprop dalvik.vm.usejit | tr -d '\r')"
 if [ "$configured_jit" != "false" ]; then
   echo "::error::Unable to disable ART JIT on the Android 15 16 KB CI emulator."
-  adb -s "$emulator_serial" shell getprop dalvik.vm.usejit || true
+  timeout 15s adb -s "$emulator_serial" shell getprop dalvik.vm.usejit || true
   exit 1
 fi
 timeout 30s adb -s "$emulator_serial" shell start
@@ -209,7 +248,7 @@ if ! wait_for_android15_stable_user; then
   echo "::error::Android 15 services did not recover after restarting zygote with ART JIT disabled."
   exit 1
 fi
-effective_jit="$(adb -s "$emulator_serial" shell getprop dalvik.vm.usejit | tr -d '\r')"
+effective_jit="$(timeout 15s adb -s "$emulator_serial" shell getprop dalvik.vm.usejit | tr -d '\r')"
 echo "Android 15 ART JIT after zygote restart: $effective_jit"
 if [ "$effective_jit" != "false" ]; then
   echo "::error::ART JIT remained enabled after the runtime restart."
@@ -233,10 +272,10 @@ for attempt in $(seq 1 3); do
 done
 if [ "$install_succeeded" != true ]; then
   echo "::error::Android 15 could not install the debug APK after three stable-readiness attempts."
-  adb -s "$emulator_serial" shell service check package || true
-  adb -s "$emulator_serial" shell dumpsys package || true
-  adb -s "$emulator_serial" shell dumpsys user || true
-  adb -s "$emulator_serial" logcat -d -b all -t 5000 || true
+  timeout 15s adb -s "$emulator_serial" shell service check package || true
+  timeout 15s adb -s "$emulator_serial" shell dumpsys package || true
+  timeout 15s adb -s "$emulator_serial" shell dumpsys user || true
+  timeout 20s adb -s "$emulator_serial" logcat -d -b all -t 5000 || true
   tail -n 300 "$RUNNER_TEMP/android15-emulator.log" || true
   exit 1
 fi
@@ -244,40 +283,50 @@ fi
 # Instrumentation accesses the target app's private files through targetContext.
 # Do not require adb run-as here: it is a shell/debuggable-package convenience,
 # not a prerequisite for AndroidJUnitRunner or the authenticated startup test.
-installed_package="$(adb -s "$emulator_serial" shell pm path com.aistudio.daleel.alarqam | tr -d '\r')"
+installed_package="$(timeout 20s adb -s "$emulator_serial" shell pm path com.aistudio.daleel.alarqam | tr -d '\r')"
 if [[ "$installed_package" != package:* ]]; then
   echo "::error::The installed app package path is unavailable after APK installation."
-  adb -s "$emulator_serial" shell pm list packages -f | grep -F 'com.aistudio.daleel.alarqam' || true
-  adb -s "$emulator_serial" logcat -d -b all -t 3000 || true
+  timeout 15s adb -s "$emulator_serial" shell pm list packages -f | grep -F 'com.aistudio.daleel.alarqam' || true
+  timeout 15s adb -s "$emulator_serial" logcat -d -b all -t 3000 || true
   exit 1
 fi
 echo "Android 15 user 0 is unlocked and the target app is installed; instrumentation will access app-private data through targetContext."
 
-api_level="$(adb -s "$emulator_serial" shell getprop ro.build.version.sdk | tr -d '\r')"
-page_size="$(adb -s "$emulator_serial" shell getconf PAGE_SIZE | tr -d '\r')"
+api_level="$(timeout 20s adb -s "$emulator_serial" shell getprop ro.build.version.sdk | tr -d '\r')"
+page_size="$(timeout 20s adb -s "$emulator_serial" shell getconf PAGE_SIZE | tr -d '\r')"
+reported_avd="$(timeout 15s adb -s "$emulator_serial" shell getprop ro.boot.qemu.avd_name | tr -d '\r')"
+echo "Verified ADB serial=$emulator_serial AVD=$reported_avd API=$api_level page_size=$page_size"
+test "$reported_avd" = "$avd_name"
 echo "Android emulator API=$api_level page_size=$page_size"
+online_emulators="$(timeout 10s adb devices | grep -E '^emulator-[0-9]+[[:space:]]+device$' | cut -f1 || true)"
+if [ "$online_emulators" != "$emulator_serial" ]; then
+  echo "::error::Android 15 tests require only $emulator_serial online; found: ${online_emulators:-none}."
+  timeout 10s adb devices -l || true
+  exit 1
+fi
+export ANDROID_SERIAL="$emulator_serial"
 test "$api_level" -eq 35
 test "$page_size" = "16384"
 echo "Android 15 emulator internal storage:"
-adb -s "$emulator_serial" shell df -h /data / || true
-adb -s "$emulator_serial" shell getprop ro.boot.hardware || true
-adb -s "$emulator_serial" shell settings put global window_animation_scale 0 || true
-adb -s "$emulator_serial" shell settings put global transition_animation_scale 0 || true
-adb -s "$emulator_serial" shell settings put global animator_duration_scale 0 || true
-adb -s "$emulator_serial" logcat -c
+timeout 15s adb -s "$emulator_serial" shell df -h /data / || true
+timeout 15s adb -s "$emulator_serial" shell getprop ro.boot.hardware || true
+timeout 15s adb -s "$emulator_serial" shell settings put global window_animation_scale 0 || true
+timeout 15s adb -s "$emulator_serial" shell settings put global transition_animation_scale 0 || true
+timeout 15s adb -s "$emulator_serial" shell settings put global animator_duration_scale 0 || true
+timeout 10s adb -s "$emulator_serial" logcat -c
 
 # Run the complex backup/restore regression by itself under the ART interpreter.
 # On this Android 15 16 KB image the JIT has intermittently crashed in
 # ContinuationImpl.<init>; keeping this one coroutine-heavy test isolated prevents
 # that guest-runtime failure from blocking the performance-sensitive XLSX preview.
-adb -s "$emulator_serial" logcat -c
+timeout 10s adb -s "$emulator_serial" logcat -c
 set +e
 ./gradlew --stacktrace --warning-mode all connectedDebugAndroidTest \
   -Pandroid.testInstrumentationRunnerArguments.class=com.example.SmsArchiveParallelPipelineSqlCipherTests#sqlCipherSmsBackupRestorePreservesClassificationAndRepairsLegacyYearContainers \
   2>&1 | tee "$RUNNER_TEMP/android15-backup-test.log"
 backup_gradle_status=${PIPESTATUS[0]}
 set -e
-adb -s "$emulator_serial" logcat -d -b all -v threadtime \
+timeout 30s adb -s "$emulator_serial" logcat -d -b all -v threadtime \
   > "$RUNNER_TEMP/android15-backup-logcat.txt" || true
 if (( backup_gradle_status != 0 )) ||
    ! grep -Eq 'started: .*sqlCipherSmsBackupRestorePreservesClassificationAndRepairsLegacyYearContainers' \
@@ -301,7 +350,7 @@ fi
 # The PS16K guest has also crashed in ReferenceQueueDaemon while JIT is active, including
 # in both com.google.android.as and the app process during the parallel SMS worker.
 # The JIT-enabled API 36 SQLCipher suite separately enforces the strict 500 ms XLSX preview budget.
-effective_jit="$(adb -s "$emulator_serial" shell getprop dalvik.vm.usejit | tr -d '\\r')"
+effective_jit="$(timeout 15s adb -s "$emulator_serial" shell getprop dalvik.vm.usejit | tr -d '\r')"
 echo "Android 15 ART JIT for the full SQLCipher integration suite: $effective_jit"
 if [ "$effective_jit" != "false" ]; then
   echo "::error::Android 15 ART JIT unexpectedly became enabled before the SQLCipher integration suite."
@@ -313,23 +362,22 @@ fi
 gradle_status=1
 attempt=1
 while (( attempt <= 2 )); do
-  adb -s "$emulator_serial" logcat -c || true
+  timeout 10s adb -s "$emulator_serial" logcat -c || true
   set +e
   ./gradlew --stacktrace --warning-mode all connectedDebugAndroidTest \
     -Pandroid.testInstrumentationRunnerArguments.smsPreviewBudgetMs=3000 \
-    -Pandroid.testInstrumentationRunnerArguments.class="com.example.Android15StartupSmokeTest,com.example.SmsArchiveParallelPipelineSqlCipherTests#archiveOverviewDoesNotRecountMessageRowsUntilSourceFileCompletion,com.example.SmsArchiveParallelPipelineSqlCipherTests#rowCheckpointResumesAfterSqlCipherCommitWindowWithoutLosingOrDuplicatingRows,com.example.SmsArchiveParallelPipelineSqlCipherTests#actualBatchWorkerResumesCommittedSqlCipherRowAndCompletesArchive,com.example.SmsArchiveParallelPipelineSqlCipherTests#bulkYearMovePreservesMessagesFilesOwnersAndRemovesOnlyEmptyOldContainers,com.example.SmsArchiveParallelPipelineSqlCipherTests#sixColumnXlsxFilesWith626And5004MessagesPreviewAndArchiveAllRowsInSqlCipher,com.example.SmsArchiveParallelPipelineSqlCipherTests#parallelProducersUseOneSqlCipherWriterAndDeduplicateAcrossSources,com.example.ExternalSqliteSourceSqlCipherTests" \
+    -Pandroid.testInstrumentationRunnerArguments.class="com.example.Android15StartupSmokeTest,com.example.SmsArchiveParallelPipelineSqlCipherTests#archiveOverviewDoesNotRecountMessageRowsUntilSourceFileCompletion,com.example.SmsArchiveParallelPipelineSqlCipherTests#rowCheckpointResumesAfterSqlCipherCommitWindowWithoutLosingOrDuplicatingRows,com.example.SmsArchiveParallelPipelineSqlCipherTests#actualBatchWorkerResumesCommittedSqlCipherRowAndCompletesArchive,com.example.SmsArchiveParallelPipelineSqlCipherTests#bulkYearMovePreservesMessagesFilesOwnersAndRemovesOnlyEmptyOldContainers,com.example.SmsArchiveParallelPipelineSqlCipherTests#parallelProducersUseOneSqlCipherWriterAndDeduplicateAcrossSources,com.example.ExternalSqliteSourceSqlCipherTests" \
     2>&1 | tee -a "$RUNNER_TEMP/android15-startup-test.log"
   gradle_status=${PIPESTATUS[0]}
   set -e
-  adb -s "$emulator_serial" logcat -d -b all -v threadtime \
+  timeout 30s adb -s "$emulator_serial" logcat -d -b all -v threadtime \
     > "$RUNNER_TEMP/android15-startup-logcat.txt" || true
 
   if (( gradle_status == 0 )); then
     if grep -Eq 'started: .*Android15StartupSmokeTest' "$RUNNER_TEMP/android15-startup-logcat.txt" &&
        grep -Eq 'started: .*SmsArchiveParallelPipelineSqlCipherTests' "$RUNNER_TEMP/android15-startup-logcat.txt" &&
        grep -Eq 'started: .*ExternalSqliteSourceSqlCipherTests' "$RUNNER_TEMP/android15-startup-logcat.txt" &&
-       grep -Eq 'started: .*sixColumnXlsxFilesWith626And5004MessagesPreviewAndArchiveAllRowsInSqlCipher' "$RUNNER_TEMP/android15-startup-logcat.txt" &&
-       grep -Eq 'run finished:[[:space:]]*8 tests?,[[:space:]]*0 failed,[[:space:]]*0 ignored' "$RUNNER_TEMP/android15-startup-logcat.txt"; then
+       grep -Eq 'run finished:[[:space:]]*7 tests?,[[:space:]]*0 failed,[[:space:]]*0 ignored' "$RUNNER_TEMP/android15-startup-logcat.txt"; then
       break
     fi
     # Gradle may report BUILD SUCCESSFUL when the Android test runner could not
@@ -402,7 +450,7 @@ while (( attempt <= 2 )); do
   fi
 
   instrumentation_started=false
-  if grep -Eq 'started: .*Android15StartupSmokeTest|started: .*SmsArchiveParallelPipelineSqlCipherTests|started: .*ExternalSqliteSourceSqlCipherTests|started: .*sixColumnXlsxFilesWith626And5004MessagesPreviewAndArchiveAllRowsInSqlCipher' \
+  if grep -Eq 'started: .*Android15StartupSmokeTest|started: .*SmsArchiveParallelPipelineSqlCipherTests|started: .*ExternalSqliteSourceSqlCipherTests' \
        "$RUNNER_TEMP/android15-startup-logcat.txt"; then
     instrumentation_started=true
   fi
@@ -440,6 +488,6 @@ fi
 grep -Eq 'started: .*Android15StartupSmokeTest' "$RUNNER_TEMP/android15-startup-logcat.txt"
 grep -Eq 'started: .*SmsArchiveParallelPipelineSqlCipherTests' "$RUNNER_TEMP/android15-startup-logcat.txt"
 grep -Eq 'started: .*ExternalSqliteSourceSqlCipherTests' "$RUNNER_TEMP/android15-startup-logcat.txt"
-grep -Eq 'run finished:[[:space:]]*8 tests?,[[:space:]]*0 failed,[[:space:]]*0 ignored' \
+grep -Eq 'run finished:[[:space:]]*7 tests?,[[:space:]]*0 failed,[[:space:]]*0 ignored' \
   "$RUNNER_TEMP/android15-startup-logcat.txt"
-echo "Android 15 integration passed: 1 isolated backup/restore test plus 8 interpreter-mode startup, XLSX/SQLCipher, and external-source tests (9 total, 0 failed, 0 ignored)."
+echo "Android 15 integration passed: 1 isolated backup/restore test plus 7 interpreter-mode startup, SQLCipher checkpoint/worker, and external-source tests (8 total, 0 failed, 0 ignored)."

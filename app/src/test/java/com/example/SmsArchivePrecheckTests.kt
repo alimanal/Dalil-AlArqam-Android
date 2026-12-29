@@ -234,7 +234,7 @@ class SmsArchivePrecheckTests {
     }
 
     @Test
-    fun safStreamPreservesStrictCandidatesWhenSharedStringsCannotBeResolvedInPlace() {
+    fun safStreamClassifiesSharedStringsAboveThePreviousThousandEntryLimit() {
         val headersAndRows = listOf(
             "Sends", "Receives", "DateSend", "DateReceive", "Messages",
             "771234567", "712345678", "2022-04-03", "2022-04-03", "مرحبا"
@@ -262,8 +262,8 @@ class SmsArchivePrecheckTests {
         )
 
         assertEquals(
-            "A large shared-string table with a plausible SMS header must remain classifiable from the bounded prefix.",
-            SmsTemplatePeekResult.INDETERMINATE,
+            "The bounded SAF stream must classify a 1,010-entry shared-string table that is within the new count and byte limits.",
+            SmsTemplatePeekResult.MATCH,
             SmsTemplatePeek.inspect("large-sms.xlsx", ByteArrayInputStream(largeSmsWorkbook))
         )
         val nonSmsWithSmsWordsInSharedStrings = workbookWithSharedStrings(
@@ -272,8 +272,8 @@ class SmsArchivePrecheckTests {
             stringsBeforeWorksheet = true
         )
         assertEquals(
-            "A one-pass peek cannot reject an oversized SST-only prefix; the staged worksheet-first check decides it.",
-            SmsTemplatePeekResult.INDETERMINATE,
+            "SMS-like strings in the SST must not override a worksheet whose actual columns are not an approved SMS template.",
+            SmsTemplatePeekResult.NO_MATCH,
             SmsTemplatePeek.inspect("false-positive-sst.xlsx", ByteArrayInputStream(nonSmsWithSmsWordsInSharedStrings))
         )
         assertEquals(
@@ -377,7 +377,7 @@ class SmsArchivePrecheckTests {
     }
 
     @Test
-    fun safSharedStringStreamStopsAt512KiBAndFallsBackWithoutDrainingHugeTable() {
+    fun safSharedStringStreamAcceptsSharedStringTablesAboveThePrevious512KiBLimit() {
         val random = java.util.Random(20261227L)
         val values = buildList {
             add("Sends")
@@ -411,12 +411,12 @@ class SmsArchivePrecheckTests {
         }
 
         assertEquals(
-            "A non-seekable ZIP stream with a huge shared-string table must stage immediately rather than drain it.",
-            SmsTemplatePeekResult.INDETERMINATE,
+            "The bounded SAF peek must resolve a shared-string prefix above the old 512 KiB limit when it fits the new 2 MiB budget.",
+            SmsTemplatePeekResult.MATCH,
             SmsTemplatePeek.inspect("large-shared-strings.xlsx", counted)
         )
-        assertTrue("SAF precheck must never read more than 512 KiB (read=${bytesRead}).", bytesRead <= 512L * 1024L)
-        assertTrue("The large ZIP must remain unread after the 512 KiB cap.", bytesRead < workbook.size.toLong())
+        assertTrue("SAF precheck must remain within the new 2 MiB bound (read=${bytesRead}).", bytesRead <= 2L * 1024L * 1024L)
+        assertTrue("The bounded peek must stop after the approved worksheet sample, not drain the full ZIP.", bytesRead < workbook.size.toLong())
     }
 
     @Test
