@@ -343,12 +343,20 @@ internal object SmsTemplatePeek {
 
                 var matchedSheet: SmsTemplatePeekInspection? = null
                 for (worksheet in unresolvedSheets) {
-                    val sample = resolveSharedStringReferences(worksheet.rows, sharedStrings)
-                    val unresolved = sample.any { row ->
+                    val resolvedSample = resolveSharedStringReferences(worksheet.rows, sharedStrings)
+                    val unresolved = resolvedSample.any { row ->
                         row.cells.any { it.startsWith(SHARED_PREFIX) }
                     }
                     if (unresolved) {
                         return SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
+                    }
+                    val resolvedHeaderRow = SmsColumnDetector.detect(resolvedSample)
+                        .takeIf { it.mapping != null }
+                        ?.headerRowNumber
+                    val sample = if (resolvedHeaderRow != null) {
+                        resolvedSample.filter { it.rowNumber >= resolvedHeaderRow }
+                    } else {
+                        resolvedSample
                     }
                     if (sample.isEmpty()) {
                         if (worksheet.hasContent) {
