@@ -43,6 +43,7 @@ internal object SmsTemplatePeek {
     private const val MAX_PEEK_SHARED_STRINGS_BYTES = 8L * 1024L * 1024L
     private const val MAX_PEEK_SHARED_STRING_CHARS = 16 * 1024
     private const val MAX_COLUMNS = 64
+    private const val MAX_XLSX_SHEETS_TO_INSPECT = 8
     private const val MAX_CELL_TEXT_CHARS = 1_048_576
     private const val MAX_PEEK_ROW_TEXT_CHARS = 2L * 1024L * 1024L
     private const val SHARED_PREFIX = "__SMS_SHARED_INDEX__:"
@@ -116,14 +117,20 @@ internal object SmsTemplatePeek {
                             val metadata = readWorkbookMetadata(inflatedBudget.wrap(NonClosingInputStream(zip)))
                             workbookSheetCount = metadata.sheetCount
                             workbookSheetName = metadata.firstSheetName
-                            if (metadata.sheetCount != 1) {
+                            if (metadata.sheetCount <= 0) {
                                 return@use SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
+                            }
+                            if (metadata.sheetCount > 1) {
+                                // The bounded streaming peek cannot safely choose the right
+                                // worksheet without random access to workbook relationships.
+                                // Stage once, then let the seekable inspector resolve every tab.
+                                return@use SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
                             }
                             zip.closeEntry()
                         }
                         entry.name == "xl/sharedStrings.xml" -> {
                             if (workbookSheetCount != null && workbookSheetCount != 1) {
-                                return@use SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
+                                return@use SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
                             }
                             val peek = readSharedStringsForStream(inflatedBudget.wrap(NonClosingInputStream(zip)))
                             if (peek.exceededLimits) {
@@ -135,8 +142,11 @@ internal object SmsTemplatePeek {
                             zip.closeEntry()
                         }
                         worksheetPath.matches(entry.name) -> {
-                            if (workbookSheetCount != 1) {
+                            if (workbookSheetCount == null) {
                                 return@use SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
+                            }
+                            if (workbookSheetCount != 1) {
+                                return@use SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
                             }
                             val sheetName = workbookSheetName?.takeIf(String::isNotBlank)
                                 ?: entry.name.substringAfterLast('/').substringBeforeLast('.')
@@ -275,29 +285,46 @@ internal object SmsTemplatePeek {
                 val workbookEntry = zip.getEntry("xl/workbook.xml")
                     ?: return SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
                 val sheetReferences = zip.getInputStream(workbookEntry).use(::readWorkbookSheetReferences)
-                if (sheetReferences.size != 1) {
+                if (sheetReferences.isEmpty() || sheetReferences.size > MAX_XLSX_SHEETS_TO_INSPECT) {
                     return SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
                 }
                 val relationshipsEntry = zip.getEntry("xl/_rels/workbook.xml.rels")
                     ?: return SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
                 val relationships = zip.getInputStream(relationshipsEntry).use(::readWorkbookRelationships)
-                val sheetReference = sheetReferences.single()
-                val sheetPath = relationships[sheetReference.relationshipId]
-                    ?.let(::normalizeWorksheetTarget)
-                    ?: return SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
-                val worksheetEntry = zip.getEntry(sheetPath)
-                    ?: return SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
-                val sheetName = sheetReference.name.ifBlank { "ورقة 1" }
 
-                val unresolvedSample = zip.getInputStream(worksheetEntry).use { input ->
-                    readWorksheetPrefix(
-                        input,
-                        sheetName,
-                        emptyMap(),
-                        maxPreviewRows = MAX_TEMPLATE_PEEK_ROWS + VALID_DATA_ROWS_AFTER_HEADER
-                    )
+                // XLSX sheet order in workbook.xml is not guaranteed to match ZIP entry order.
+                // Inspect every bounded worksheet prefix through its relationship target, so an
+                // SMS sheet on sheet2 is not hidden by an empty sheet1 (or vice versa).
+                val unresolvedSheets = ArrayList<XlsxWorksheetPeek>(sheetReferences.size)
+                for (sheetReference in sheetReferences) {
+                    val sheetPath = relationships[sheetReference.relationshipId]
+                        ?.let(::normalizeWorksheetTarget)
+                        ?: return SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
+                    val worksheetEntry = zip.getEntry(sheetPath)
+                        ?: return SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
+                    val sheetName = sheetReference.name.ifBlank { "ورقة 1" }
+                    val rows = zip.getInputStream(worksheetEntry).use { input ->
+                        readWorksheetPrefix(
+                            input,
+                            sheetName,
+                            emptyMap(),
+                            maxPreviewRows = MAX_TEMPLATE_PEEK_ROWS + VALID_DATA_ROWS_AFTER_HEADER
+                        )
+                    }
+                    unresolvedSheets += XlsxWorksheetPeek(sheetName, sheetPath, rows)
                 }
-                val requestedIndexes = collectSharedStringIndexes(unresolvedSample)
+
+                // Resolve the union once. Re-reading a large sharedStrings.xml separately for
+                // each tab can multiply preview time on workbooks with harmless empty tabs.
+                val requestedIndexes = LinkedHashSet<Long>()
+                unresolvedSheets.forEach { worksheet ->
+                    collectSharedStringIndexes(worksheet.rows).forEach { index ->
+                        if (index !in requestedIndexes && requestedIndexes.size >= MAX_PEEK_SHARED_STRING_INDEXES) {
+                            throw IOException("تجاوزت معاينة المصنف متعدد الأوراق حد مؤشرات السلاسل المشتركة.")
+                        }
+                        requestedIndexes += index
+                    }
+                }
                 val sharedStringsEntry = zip.getEntry("xl/sharedStrings.xml")
                 val sharedStrings = if (requestedIndexes.isEmpty() || sharedStringsEntry == null) {
                     emptyMap()
@@ -306,30 +333,56 @@ internal object SmsTemplatePeek {
                         readSharedStrings(input, requestedIndexes)
                     }
                 }
-                val sample = resolveSharedStringReferences(unresolvedSample, sharedStrings)
-                val unresolved = sample.any { row ->
-                    row.cells.any { it.startsWith(SHARED_PREFIX) }
-                }
-                if (unresolved) return SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
-                if (isStrictSmsTemplate(
-                    fileName,
-                    sample,
-                    maximumHeaderRow = MAX_TEMPLATE_PEEK_ROWS.toLong()
-                )) {
-                    SmsTemplatePeekInspection(
+
+                var matchedSheet: SmsTemplatePeekInspection? = null
+                for (worksheet in unresolvedSheets) {
+                    val sample = resolveSharedStringReferences(worksheet.rows, sharedStrings)
+                    val unresolved = sample.any { row ->
+                        row.cells.any { it.startsWith(SHARED_PREFIX) }
+                    }
+                    if (unresolved) {
+                        return SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
+                    }
+                    if (sample.isEmpty()) continue
+
+                    if (!isStrictSmsTemplate(
+                            fileName,
+                            sample,
+                            maximumHeaderRow = MAX_TEMPLATE_PEEK_ROWS.toLong()
+                        )
+                    ) {
+                        // Do not silently ignore another populated worksheet. A workbook is
+                        // accepted only when it contains exactly one approved SMS sheet and all
+                        // remaining worksheets are genuinely empty. This keeps CDR/contact tabs
+                        // from being folded into an SMS archive.
+                        return SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
+                    }
+                    if (matchedSheet != null) {
+                        // Multiple SMS sheets in one workbook are ambiguous for the one-sheet
+                        // archive mapping and remain rejected rather than merged implicitly.
+                        return SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
+                    }
+                    matchedSheet = SmsTemplatePeekInspection(
                         result = SmsTemplatePeekResult.MATCH,
-                        sheetName = sheetName,
+                        sheetName = worksheet.sheetName,
                         sampleRows = sample,
-                        sheetEntryPath = sheetPath
+                        sheetEntryPath = worksheet.sheetPath
                     )
-                } else {
-                    SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
                 }
+
+                matchedSheet ?: SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
             }
         } catch (_: Exception) {
             SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
         }
     }
+
+    private data class XlsxWorksheetPeek(
+        val sheetName: String,
+        val sheetPath: String,
+        val rows: List<SmsRawSpreadsheetRow>
+    )
+
     private data class WorkbookSheetReference(val name: String, val relationshipId: String)
 
     private fun readWorkbookSheetReferences(input: InputStream): List<WorkbookSheetReference> {
