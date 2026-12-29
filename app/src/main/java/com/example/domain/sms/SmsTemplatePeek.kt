@@ -53,6 +53,8 @@ internal object SmsTemplatePeek {
         "_rels/.rels",
         "docProps/app.xml",
         "docProps/core.xml",
+        // Valid XLSX packages commonly store relationships before workbook.xml.
+        "xl/_rels/workbook.xml.rels",
         "xl/styles.xml",
         "xl/theme/theme1.xml"
     )
