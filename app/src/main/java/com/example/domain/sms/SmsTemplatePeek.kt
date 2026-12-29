@@ -44,6 +44,7 @@ internal object SmsTemplatePeek {
     private const val MAX_PEEK_SHARED_STRING_CHARS = 16 * 1024
     private const val MAX_COLUMNS = 64
     private const val MAX_XLSX_SHEETS_TO_INSPECT = 8
+    private const val MAX_EMPTY_WORKSHEET_SCAN_BYTES = 1L * 1024L * 1024L
     private const val MAX_CELL_TEXT_CHARS = 1_048_576
     private const val MAX_PEEK_ROW_TEXT_CHARS = 2L * 1024L * 1024L
     private const val SHARED_PREFIX = "__SMS_SHARED_INDEX__:"
@@ -75,7 +76,7 @@ internal object SmsTemplatePeek {
 
     /**
      * Fast non-seekable Excel precheck. XLSX uses ZipInputStream, identifies a header only
-     * within the first 60 worksheet rows, and reads up to five following data rows for validation.
+     * within the first 200 worksheet rows, and reads up to five following data rows for validation.
      * Binary XLS remains indeterminate on a non-seekable stream; its staged seekable copy is inspected with the bounded HSSF event reader.
      */
     fun inspect(fileName: String, input: InputStream): SmsTemplatePeekResult =
@@ -396,20 +397,27 @@ internal object SmsTemplatePeek {
     )
 
     private fun worksheetContainsValues(input: InputStream): Boolean {
-        val parser = Xml.newPullParser()
-        parser.configureSmsSpreadsheetParser()
-        parser.setInput(input, "UTF-8")
-        var insideCell = false
-        var event = parser.eventType
-        while (event != XmlPullParser.END_DOCUMENT) {
-            when (event) {
-                XmlPullParser.START_TAG -> if (parser.name == "c") insideCell = true
-                XmlPullParser.TEXT -> if (insideCell && !parser.text.isNullOrBlank()) return true
-                XmlPullParser.END_TAG -> if (parser.name == "c") insideCell = false
+        val bounded = BoundedInputStream(input, MAX_EMPTY_WORKSHEET_SCAN_BYTES)
+        return try {
+            val parser = Xml.newPullParser()
+            parser.configureSmsSpreadsheetParser()
+            parser.setInput(bounded, "UTF-8")
+            var insideCell = false
+            var event = parser.eventType
+            while (event != XmlPullParser.END_DOCUMENT) {
+                when (event) {
+                    XmlPullParser.START_TAG -> if (parser.name == "c") insideCell = true
+                    XmlPullParser.TEXT -> if (insideCell && !parser.text.isNullOrBlank()) return true
+                    XmlPullParser.END_TAG -> if (parser.name == "c") insideCell = false
+                }
+                event = parser.next()
             }
-            event = parser.next()
+            // Reaching the scan cap means the extra worksheet was not proven empty.
+            bounded.limitReached
+        } catch (_: Exception) {
+            // A truncated or malformed extra sheet is ambiguous; reject it conservatively.
+            true
         }
-        return false
     }
 
     private data class WorkbookSheetReference(val name: String, val relationshipId: String)
