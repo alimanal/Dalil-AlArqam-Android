@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.domain.importer.SheetContentClassifier
+import com.example.domain.importer.SheetContentType
 import com.example.domain.sms.SmsArchivePrecheck
 import com.example.domain.sms.SmsColumnDetector
 import com.example.domain.sms.SmsTemplatePeek
@@ -180,6 +182,36 @@ class SmsOriginalXlsxStructureTests {
         } finally {
             directory.deleteRecursively()
         }
+    }
+
+    @Test
+    fun cdrCellTowerReportWithIncomingSmsEventsIsNeverAcceptedAsSmsArchive() {
+        val headers = listOf(
+            "company", "التاريخ", "المرسل", "المستقبل", "نوع الحركة", "المدة",
+            "خلية الرقم", "اسم الخلية", "خلية 2", "خلية 3", "الرقم", "الرقم الاخر",
+            "الطرف الاخر", "خلية الطرف الاخر", "اسمها", "خلية 2 للاخر",
+            "خلية 3 للاخر", "IMEI", "IMSI"
+        )
+        val sample = listOf(
+            SmsRawSpreadsheetRow("الخلايا", 1L, headers),
+            SmsRawSpreadsheetRow(
+                "الخلايا", 2L,
+                listOf("Y", "2020-08-19 08:00:00", "715000001", "715000002", "رسالة واردة",
+                    "", "", "", "", "", "", "", "", "", "", "", "", "123456789012345", "123456789012345")
+            )
+        )
+        assertTrue(
+            "The network/cell report is not one of the seven approved SMS message schemas.",
+            !SmsTemplatePeek.matchesStrictSmsTemplate("711600940.xlsx", sample)
+        )
+        assertEquals(
+            SheetContentType.CALL_LOG,
+            SheetContentClassifier.classifySmsSheet(
+                rows = sample.map { it.cells },
+                fileName = "711600940.xlsx",
+                sheetName = "الخلايا"
+            ).type
+        )
     }
 
     private fun writeSmsBackupWorkbook(file: File, includeEmptyFirstSheet: Boolean) {
