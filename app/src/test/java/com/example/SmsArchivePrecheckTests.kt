@@ -728,7 +728,7 @@ class SmsArchivePrecheckTests {
     }
 
     @Test
-    fun safStreamAcceptsHeaderAtRowSixtyButRejectsRowSixtyOne() {
+    fun safStreamAcceptsHeaderAtRow200ButRejectsRow201() {
         fun cell(column: Char, row: Int, value: String): String =
             "<c r=\"" + column + row + "\" t=\"inlineStr\"><is><t>" + value + "</t></is></c>"
 
@@ -754,19 +754,19 @@ class SmsArchivePrecheckTests {
         }
 
         assertEquals(
-            "The header at row 60 must pass, with five following data rows available for strict classification.",
+            "The header at row 200 must pass, with five following data rows available for strict classification.",
             SmsTemplatePeekResult.MATCH,
-            SmsTemplatePeek.inspect("header-row-60.xlsx", ByteArrayInputStream(workbookWithWorksheet(worksheet(60))))
+            SmsTemplatePeek.inspect("header-row-200.xlsx", ByteArrayInputStream(workbookWithWorksheet(worksheet(200))))
         )
         assertEquals(
-            "A header first appearing at row 61 is outside the SAF precheck window and must be rejected without staging.",
+            "A header first appearing at row 201 is outside the 200-row SAF precheck window and must be rejected without staging.",
             SmsTemplatePeekResult.NO_MATCH,
-            SmsTemplatePeek.inspect("header-row-61.xlsx", ByteArrayInputStream(workbookWithWorksheet(worksheet(61))))
+            SmsTemplatePeek.inspect("header-row-201.xlsx", ByteArrayInputStream(workbookWithWorksheet(worksheet(201))))
         )
     }
 
     @Test
-    fun xlsxHeaderWithinFirstSixtyRowsMatchesOnSafStream() {
+    fun xlsxHeaderWithinFirst200RowsMatchesOnSafStream() {
         val rows = buildString {
             repeat(15) { row ->
                 append("""<row r="${row + 1}"><c r="A${row + 1}" t="inlineStr"><is><t>Report preamble</t></is></c></row>""")
