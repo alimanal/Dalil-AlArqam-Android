@@ -174,7 +174,7 @@ class SmsXlsxStreamingReaderTests {
     }
 
     @Test
-    fun fullReaderCanScanTwoHundredRowsButPrecheckAndPreviewStopAtSixty() = runBlocking {
+    fun fullReaderAndTemplatePeekScanTwoHundredRowsWhileInteractivePreviewRemainsAtSixtyFive() = runBlocking {
         val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-header-scan").toFile()
         val file = File(directory, "messages.xlsx")
         try {
@@ -203,11 +203,15 @@ class SmsXlsxStreamingReaderTests {
                 reader.close()
             }
 
+            val seekablePeek = SmsTemplatePeek.inspectWithSnapshot(file.name, file)
             assertEquals(
-                "The fast seekable precheck must reject headers beyond its first 60 rows.",
-                SmsTemplatePeekResult.NO_MATCH,
-                SmsTemplatePeek.inspect(file.name, file)
+                "The seekable strict precheck must accept the approved template header at physical row 200.",
+                SmsTemplatePeekResult.MATCH,
+                seekablePeek.result
             )
+            assertEquals(200L, SmsColumnDetector.detect(seekablePeek.sampleRows).headerRowNumber)
+            assertTrue(seekablePeek.sampleRows.last().rowNumber <= 205L)
+
             val previewReader = SmsStreamingReaderFactory.open(file, directory, previewMode = true)
             try {
                 val previewSample = previewReader.readSampleRows(previewReader.sheets().single(), 40)

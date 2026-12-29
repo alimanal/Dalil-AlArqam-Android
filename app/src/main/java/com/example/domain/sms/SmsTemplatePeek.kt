@@ -29,20 +29,22 @@ internal object SmsTemplatePeek {
     private const val VALID_DATA_ROWS_AFTER_HEADER = 5
     private const val HEADER_DATA_LOOKAHEAD_ROWS = 30
     private const val MAX_DELIMITED_PEEK_BYTES = 128 * 1024
-    private const val MAX_TEMPLATE_PEEK_ROWS = 60
+    private const val MAX_TEMPLATE_PEEK_ROWS = HEADER_SCAN_ROWS
     private const val MAX_STREAM_XLSX_PEEK_ROWS =
         MAX_TEMPLATE_PEEK_ROWS + VALID_DATA_ROWS_AFTER_HEADER
     // Real handset exports can put a 600+ KiB sharedStrings.xml before workbook.xml.
     // The 2 MiB bound covers that table plus the bounded worksheet prefix without
     // decompressing the remainder of the workbook.
     private const val MAX_STREAM_XLSX_PEEK_BYTES = 2 * 1024 * 1024
-    private const val MAX_PEEK_SHARED_STRING_INDEXES = 400
+    private const val MAX_PEEK_SHARED_STRING_INDEXES = 4_096
     // The approved SNo/Name/Phone/Body/Date/Type export has appeared with 9,017
     // unique shared strings. The separate 8 MiB byte budget remains the hard heap bound.
     private const val MAX_SHARED_STRINGS = 16_384
     private const val MAX_PEEK_SHARED_STRINGS_BYTES = 8L * 1024L * 1024L
     private const val MAX_PEEK_SHARED_STRING_CHARS = 16 * 1024
     private const val MAX_COLUMNS = 64
+    private const val MAX_XLSX_SHEETS_TO_INSPECT = 8
+    private const val MAX_EMPTY_WORKSHEET_SCAN_BYTES = 1L * 1024L * 1024L
     private const val MAX_CELL_TEXT_CHARS = 1_048_576
     private const val MAX_PEEK_ROW_TEXT_CHARS = 2L * 1024L * 1024L
     private const val SHARED_PREFIX = "__SMS_SHARED_INDEX__:"
@@ -52,6 +54,8 @@ internal object SmsTemplatePeek {
         "_rels/.rels",
         "docProps/app.xml",
         "docProps/core.xml",
+        // Valid XLSX packages commonly store relationships before workbook.xml.
+        "xl/_rels/workbook.xml.rels",
         "xl/styles.xml",
         "xl/theme/theme1.xml"
     )
@@ -72,7 +76,7 @@ internal object SmsTemplatePeek {
 
     /**
      * Fast non-seekable Excel precheck. XLSX uses ZipInputStream, identifies a header only
-     * within the first 60 worksheet rows, and reads up to five following data rows for validation.
+     * within the first 200 worksheet rows, and reads up to five following data rows for validation.
      * Binary XLS remains indeterminate on a non-seekable stream; its staged seekable copy is inspected with the bounded HSSF event reader.
      */
     fun inspect(fileName: String, input: InputStream): SmsTemplatePeekResult =
@@ -116,14 +120,20 @@ internal object SmsTemplatePeek {
                             val metadata = readWorkbookMetadata(inflatedBudget.wrap(NonClosingInputStream(zip)))
                             workbookSheetCount = metadata.sheetCount
                             workbookSheetName = metadata.firstSheetName
-                            if (metadata.sheetCount != 1) {
+                            if (metadata.sheetCount <= 0) {
                                 return@use SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
+                            }
+                            if (metadata.sheetCount > 1) {
+                                // The bounded streaming peek cannot safely choose the right
+                                // worksheet without random access to workbook relationships.
+                                // Stage once, then let the seekable inspector resolve every tab.
+                                return@use SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
                             }
                             zip.closeEntry()
                         }
                         entry.name == "xl/sharedStrings.xml" -> {
                             if (workbookSheetCount != null && workbookSheetCount != 1) {
-                                return@use SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
+                                return@use SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
                             }
                             val peek = readSharedStringsForStream(inflatedBudget.wrap(NonClosingInputStream(zip)))
                             if (peek.exceededLimits) {
@@ -135,8 +145,11 @@ internal object SmsTemplatePeek {
                             zip.closeEntry()
                         }
                         worksheetPath.matches(entry.name) -> {
-                            if (workbookSheetCount != 1) {
+                            if (workbookSheetCount == null) {
                                 return@use SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
+                            }
+                            if (workbookSheetCount != 1) {
+                                return@use SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
                             }
                             val sheetName = workbookSheetName?.takeIf(String::isNotBlank)
                                 ?: entry.name.substringAfterLast('/').substringBeforeLast('.')
@@ -275,29 +288,50 @@ internal object SmsTemplatePeek {
                 val workbookEntry = zip.getEntry("xl/workbook.xml")
                     ?: return SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
                 val sheetReferences = zip.getInputStream(workbookEntry).use(::readWorkbookSheetReferences)
-                if (sheetReferences.size != 1) {
+                if (sheetReferences.isEmpty() || sheetReferences.size > MAX_XLSX_SHEETS_TO_INSPECT) {
                     return SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
                 }
                 val relationshipsEntry = zip.getEntry("xl/_rels/workbook.xml.rels")
                     ?: return SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
                 val relationships = zip.getInputStream(relationshipsEntry).use(::readWorkbookRelationships)
-                val sheetReference = sheetReferences.single()
-                val sheetPath = relationships[sheetReference.relationshipId]
-                    ?.let(::normalizeWorksheetTarget)
-                    ?: return SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
-                val worksheetEntry = zip.getEntry(sheetPath)
-                    ?: return SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
-                val sheetName = sheetReference.name.ifBlank { "ورقة 1" }
 
-                val unresolvedSample = zip.getInputStream(worksheetEntry).use { input ->
-                    readWorksheetPrefix(
-                        input,
-                        sheetName,
-                        emptyMap(),
-                        maxPreviewRows = MAX_TEMPLATE_PEEK_ROWS + VALID_DATA_ROWS_AFTER_HEADER
-                    )
+                // XLSX sheet order in workbook.xml is not guaranteed to match ZIP entry order.
+                // Inspect every bounded worksheet prefix through its relationship target, so an
+                // SMS sheet on sheet2 is not hidden by an empty sheet1 (or vice versa).
+                val unresolvedSheets = ArrayList<XlsxWorksheetPeek>(sheetReferences.size)
+                for (sheetReference in sheetReferences) {
+                    val sheetPath = relationships[sheetReference.relationshipId]
+                        ?.let(::normalizeWorksheetTarget)
+                        ?: return SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
+                    val worksheetEntry = zip.getEntry(sheetPath)
+                        ?: return SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
+                    val sheetName = sheetReference.name.ifBlank { "ورقة 1" }
+                    val rows = zip.getInputStream(worksheetEntry).use { input ->
+                        readWorksheetPrefix(
+                            input,
+                            sheetName,
+                            emptyMap(),
+                            maxPreviewRows = MAX_TEMPLATE_PEEK_ROWS + VALID_DATA_ROWS_AFTER_HEADER
+                        )
+                    }
+                    // Empty-prefix is not sufficient evidence that a worksheet is empty:
+                    // some workbooks keep long leading gaps before their first populated row.
+                    // Scan the remaining worksheet only when the bounded sample is empty.
+                    val hasContent = rows.isNotEmpty() || zip.getInputStream(worksheetEntry).use(::worksheetContainsValues)
+                    unresolvedSheets += XlsxWorksheetPeek(sheetName, sheetPath, rows, hasContent)
                 }
-                val requestedIndexes = collectSharedStringIndexes(unresolvedSample)
+
+                // Resolve the union once. Re-reading a large sharedStrings.xml separately for
+                // each tab can multiply preview time on workbooks with harmless empty tabs.
+                val requestedIndexes = LinkedHashSet<Long>()
+                unresolvedSheets.forEach { worksheet ->
+                    collectSharedStringIndexes(worksheet.rows).forEach { index ->
+                        if (index !in requestedIndexes && requestedIndexes.size >= MAX_PEEK_SHARED_STRING_INDEXES) {
+                            throw IOException("تجاوزت معاينة المصنف متعدد الأوراق حد مؤشرات السلاسل المشتركة.")
+                        }
+                        requestedIndexes += index
+                    }
+                }
                 val sharedStringsEntry = zip.getEntry("xl/sharedStrings.xml")
                 val sharedStrings = if (requestedIndexes.isEmpty() || sharedStringsEntry == null) {
                     emptyMap()
@@ -306,30 +340,99 @@ internal object SmsTemplatePeek {
                         readSharedStrings(input, requestedIndexes)
                     }
                 }
-                val sample = resolveSharedStringReferences(unresolvedSample, sharedStrings)
-                val unresolved = sample.any { row ->
-                    row.cells.any { it.startsWith(SHARED_PREFIX) }
-                }
-                if (unresolved) return SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
-                if (isStrictSmsTemplate(
-                    fileName,
-                    sample,
-                    maximumHeaderRow = MAX_TEMPLATE_PEEK_ROWS.toLong()
-                )) {
-                    SmsTemplatePeekInspection(
+
+                var matchedSheet: SmsTemplatePeekInspection? = null
+                for (worksheet in unresolvedSheets) {
+                    val resolvedSample = resolveSharedStringReferences(worksheet.rows, sharedStrings)
+                    val unresolved = resolvedSample.any { row ->
+                        row.cells.any { it.startsWith(SHARED_PREFIX) }
+                    }
+                    if (unresolved) {
+                        return SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
+                    }
+                    val resolvedHeaderRow = SmsColumnDetector.detect(resolvedSample)
+                        .takeIf { it.mapping != null }
+                        ?.headerRowNumber
+                    val sample = if (resolvedHeaderRow != null) {
+                        // Return only the header and five non-empty evidence rows. The seekable
+                        // parser scans the full 200-row header window before resolving shared
+                        // strings, but that must not expand the reusable preview sample.
+                        resolvedSample
+                            .filter { it.rowNumber >= resolvedHeaderRow }
+                            .take(1 + VALID_DATA_ROWS_AFTER_HEADER)
+                    } else {
+                        resolvedSample
+                    }
+                    if (sample.isEmpty()) {
+                        if (worksheet.hasContent) {
+                            return SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
+                        }
+                        continue
+                    }
+
+                    if (!isStrictSmsTemplate(
+                            fileName,
+                            sample,
+                            maximumHeaderRow = MAX_TEMPLATE_PEEK_ROWS.toLong()
+                        )
+                    ) {
+                        // Do not silently ignore another populated worksheet. A workbook is
+                        // accepted only when it contains exactly one approved SMS sheet and all
+                        // remaining worksheets are genuinely empty. This keeps CDR/contact tabs
+                        // from being folded into an SMS archive.
+                        return SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
+                    }
+                    if (matchedSheet != null) {
+                        // Multiple SMS sheets in one workbook are ambiguous for the one-sheet
+                        // archive mapping and remain rejected rather than merged implicitly.
+                        return SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
+                    }
+                    matchedSheet = SmsTemplatePeekInspection(
                         result = SmsTemplatePeekResult.MATCH,
-                        sheetName = sheetName,
+                        sheetName = worksheet.sheetName,
                         sampleRows = sample,
-                        sheetEntryPath = sheetPath
+                        sheetEntryPath = worksheet.sheetPath
                     )
-                } else {
-                    SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
                 }
+
+                matchedSheet ?: SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
             }
         } catch (_: Exception) {
             SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
         }
     }
+
+    private data class XlsxWorksheetPeek(
+        val sheetName: String,
+        val sheetPath: String,
+        val rows: List<SmsRawSpreadsheetRow>,
+        val hasContent: Boolean
+    )
+
+    private fun worksheetContainsValues(input: InputStream): Boolean {
+        val bounded = BoundedInputStream(input, MAX_EMPTY_WORKSHEET_SCAN_BYTES)
+        return try {
+            val parser = Xml.newPullParser()
+            parser.configureSmsSpreadsheetParser()
+            parser.setInput(bounded, "UTF-8")
+            var insideCell = false
+            var event = parser.eventType
+            while (event != XmlPullParser.END_DOCUMENT) {
+                when (event) {
+                    XmlPullParser.START_TAG -> if (parser.name == "c") insideCell = true
+                    XmlPullParser.TEXT -> if (insideCell && !parser.text.isNullOrBlank()) return true
+                    XmlPullParser.END_TAG -> if (parser.name == "c") insideCell = false
+                }
+                event = parser.next()
+            }
+            // Reaching the scan cap means the extra worksheet was not proven empty.
+            bounded.limitReached
+        } catch (_: Exception) {
+            // A truncated or malformed extra sheet is ambiguous; reject it conservatively.
+            true
+        }
+    }
+
     private data class WorkbookSheetReference(val name: String, val relationshipId: String)
 
     private fun readWorkbookSheetReferences(input: InputStream): List<WorkbookSheetReference> {
@@ -345,9 +448,9 @@ internal object SmsTemplatePeek {
                     "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
                     "id"
                 ) ?: parser.getAttributeValue(null, "r:id").orEmpty()
-                if (relationshipId.isNotBlank()) {
-                    references += WorkbookSheetReference(name, relationshipId)
-                }
+                // Keep every declared worksheet. A missing relationship is ambiguous and
+                // must not make an otherwise hidden extra sheet disappear from validation.
+                references += WorkbookSheetReference(name, relationshipId)
             }
             event = parser.next()
         }
@@ -551,6 +654,7 @@ internal object SmsTemplatePeek {
         var previousRowNumber = 0L
         var currentRowNumber = 0L
         var detectedHeaderRow: Long? = null
+        var potentialHeaderSeen = false
         var dataRowsAfterHeader = 0
         var done = false
         val maximumPreviewRow = maxPreviewRows
@@ -626,11 +730,19 @@ internal object SmsTemplatePeek {
                             if (!rowHasUnresolvedSharedStrings) {
                                 val headerRow = detectedHeaderRow
                                 if (headerRow == null) {
-                                    val detection = SmsColumnDetector.detect(rows)
-                                    val matchedHeaderRow = detection.headerRowNumber
-                                    if (detection.mapping != null && matchedHeaderRow != null) {
-                                        detectedHeaderRow = matchedHeaderRow
-                                        dataRowsAfterHeader = rows.count { it.rowNumber > matchedHeaderRow }
+                                    // Avoid re-running the full detector on every title/preamble row.
+                                    // Approved templates all expose at least one semantic SMS header
+                                    // signature; once seen, keep gathering the short data evidence window.
+                                    if (SmsColumnDetector.isSmsHeaderRow(values)) {
+                                        potentialHeaderSeen = true
+                                    }
+                                    if (potentialHeaderSeen) {
+                                        val detection = SmsColumnDetector.detect(rows)
+                                        val matchedHeaderRow = detection.headerRowNumber
+                                        if (detection.mapping != null && matchedHeaderRow != null) {
+                                            detectedHeaderRow = matchedHeaderRow
+                                            dataRowsAfterHeader = rows.count { it.rowNumber > matchedHeaderRow }
+                                        }
                                     }
                                 } else if (currentRowNumber > headerRow) {
                                     dataRowsAfterHeader++
@@ -648,7 +760,16 @@ internal object SmsTemplatePeek {
             }
             if (!done) event = parser.next()
         }
-        return rows
+        // The scan is bounded by physical row (header window + five data rows), but
+        // the reusable preview contains only the detected SMS header and its following
+        // evidence rows. This preserves the existing <=65-row preview contract even when
+        // the approved header is near physical row 200.
+        val matchedHeaderRow = detectedHeaderRow
+        return if (matchedHeaderRow != null) {
+            rows.filter { it.rowNumber >= matchedHeaderRow }
+        } else {
+            rows
+        }
     }
 
     private fun inspectXls(fileName: String, file: File): SmsTemplatePeekInspection {

@@ -130,7 +130,7 @@ class SmsArchivePrecheckTests {
 
 
     @Test
-    fun nineteenFileFolderPrecheckRejectsSixteenWithoutInflatingTheirZipRemainders() {
+    fun nineteenFileFolderRejectsDefiniteNonSmsAndDefersAmbiguousMultiSheetBooks() {
         val trailingPayload = ByteArray(256 * 1024).also { java.util.Random(41L).nextBytes(it) }
         val nonMatchingSingleSheet = workbookWithLargeTrailingEntry(
             workbookXml = """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Contacts" sheetId="1" r:id="rId1"/></sheets></workbook>""",
@@ -145,8 +145,11 @@ class SmsArchivePrecheckTests {
         val directory = java.nio.file.Files.createTempDirectory("sms-small-folder-19").toFile()
         try {
             repeat(16) { index ->
-                val bytes = if (index < 8) multiSheetWorkbook else nonMatchingSingleSheet
-                File(directory, "non-sms-" + index + ".xlsx").writeBytes(bytes)
+                if (index < 8) {
+                    File(directory, "multi-sheet-" + index + ".xlsx").writeBytes(multiSheetWorkbook)
+                } else {
+                    File(directory, "non-sms-" + index + ".xlsx").writeBytes(nonMatchingSingleSheet)
+                }
             }
             repeat(3) { index ->
                 File(directory, "sms-" + index + ".xlsx").writeBytes(
@@ -173,16 +176,50 @@ class SmsArchivePrecheckTests {
                         return count
                     }
                 }
-
                 assertEquals(
-                    "Every non-SMS workbook must be rejected before staging: " + file.name,
+                    "Definitely non-SMS single-sheet exports must be rejected before staging: " + file.name,
                     SmsTemplatePeekResult.NO_MATCH,
                     SmsTemplatePeek.inspect(file.name, counted)
                 )
                 assertTrue(
-                    "Rejected workbook " + file.name + " must leave its large ZIP remainder unread (read=" + bytesRead + " total=" + file.length() + ").",
+                    "The bounded precheck must leave the large ZIP remainder unread (read=" + bytesRead + " total=" + file.length() + ").",
                     bytesRead < file.length() - trailingPayload.size / 2
                 )
+            }
+
+            files.filter { it.name.startsWith("multi-sheet-") }.forEach { file ->
+                var bytesRead = 0L
+                val counted = object : FilterInputStream(java.io.FileInputStream(file)) {
+                    override fun read(): Int {
+                        val value = super.read()
+                        if (value >= 0) bytesRead++
+                        return value
+                    }
+
+                    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                        val count = super.read(buffer, offset, length)
+                        if (count > 0) bytesRead += count
+                        return count
+                    }
+                }
+                assertEquals(
+                    "Ambiguous multi-sheet workbooks must be deferred to relationship-aware inspection.",
+                    SmsTemplatePeekResult.INDETERMINATE,
+                    SmsTemplatePeek.inspect(file.name, counted)
+                )
+                assertTrue(
+                    "Multi-sheet precheck must still stop before the large ZIP remainder.",
+                    bytesRead < file.length() - trailingPayload.size / 2
+                )
+                val staged = File(directory, "staged-" + file.name).also {
+                    file.copyTo(it, overwrite = true)
+                }
+                assertEquals(
+                    "A missing secondary worksheet relationship must never create a false SMS match.",
+                    SmsTemplatePeekResult.INDETERMINATE,
+                    SmsTemplatePeek.inspect(staged.name, staged)
+                )
+                staged.delete()
             }
 
             files.filter { it.name.startsWith("sms-") }.forEach { file ->
@@ -728,7 +765,7 @@ class SmsArchivePrecheckTests {
     }
 
     @Test
-    fun safStreamAcceptsHeaderAtRowSixtyButRejectsRowSixtyOne() {
+    fun safStreamAcceptsHeaderAtRow200ButRejectsRow201() {
         fun cell(column: Char, row: Int, value: String): String =
             "<c r=\"" + column + row + "\" t=\"inlineStr\"><is><t>" + value + "</t></is></c>"
 
@@ -754,19 +791,19 @@ class SmsArchivePrecheckTests {
         }
 
         assertEquals(
-            "The header at row 60 must pass, with five following data rows available for strict classification.",
+            "The header at row 200 must pass, with five following data rows available for strict classification.",
             SmsTemplatePeekResult.MATCH,
-            SmsTemplatePeek.inspect("header-row-60.xlsx", ByteArrayInputStream(workbookWithWorksheet(worksheet(60))))
+            SmsTemplatePeek.inspect("header-row-200.xlsx", ByteArrayInputStream(workbookWithWorksheet(worksheet(200))))
         )
         assertEquals(
-            "A header first appearing at row 61 is outside the SAF precheck window and must be rejected without staging.",
+            "A header first appearing at row 201 is outside the 200-row SAF precheck window and must be rejected without staging.",
             SmsTemplatePeekResult.NO_MATCH,
-            SmsTemplatePeek.inspect("header-row-61.xlsx", ByteArrayInputStream(workbookWithWorksheet(worksheet(61))))
+            SmsTemplatePeek.inspect("header-row-201.xlsx", ByteArrayInputStream(workbookWithWorksheet(worksheet(201))))
         )
     }
 
     @Test
-    fun xlsxHeaderWithinFirstSixtyRowsMatchesOnSafStream() {
+    fun xlsxHeaderWithinFirst200RowsMatchesOnSafStream() {
         val rows = buildString {
             repeat(15) { row ->
                 append("""<row r="${row + 1}"><c r="A${row + 1}" t="inlineStr"><is><t>Report preamble</t></is></c></row>""")
@@ -905,31 +942,39 @@ class SmsArchivePrecheckTests {
     }
 
     @Test
-    fun multiSheetWorkbookIsRejectedBeforeStagingInStreamAndFilePeek() = runBlocking {
+    fun multiSheetWorkbookIsStagedThenRejectedWhenMoreThanOneSheetMatchesSmsTemplate() = runBlocking {
         val bytes = workbookWithTwoSheets(strictTemplateWorksheet(), strictTemplateWorksheet())
+        val streamResult = SmsTemplatePeek.inspect("messages.xlsx", ByteArrayInputStream(bytes))
         assertEquals(
-            SmsTemplatePeekResult.NO_MATCH,
-            SmsTemplatePeek.inspect("messages.xlsx", ByteArrayInputStream(bytes))
+            "A non-seekable multi-sheet workbook must be staged for relationship-aware inspection.",
+            SmsTemplatePeekResult.INDETERMINATE,
+            streamResult
         )
 
-        val file = File.createTempFile("sms-multi-sheet-", ".xlsx")
+        val directory = java.nio.file.Files.createTempDirectory("sms-multi-sheet-staging").toFile()
         try {
-            file.writeBytes(bytes)
-            assertEquals(SmsTemplatePeekResult.NO_MATCH, SmsTemplatePeek.inspect("messages.xlsx", file))
-        } finally {
-            file.delete()
-        }
+            val source = File(directory, "messages.xlsx").also { it.writeBytes(bytes) }
+            assertEquals(
+                "The seekable inspector rejects a workbook with two populated SMS sheets rather than merging them.",
+                SmsTemplatePeekResult.NO_MATCH,
+                SmsTemplatePeek.inspect(source.name, source)
+            )
 
-        var stageCalls = 0
-        val staged = SmsArchivePrecheck.stageIfAccepted(
-            peek = { SmsTemplatePeekResult.NO_MATCH },
-            stage = {
-                stageCalls++
-                "must-not-be-staged"
-            }
-        )
-        assertNull(staged)
-        assertEquals(0, stageCalls)
+            var stageCalls = 0
+            val stagedFile = File(directory, "staged-messages.xlsx")
+            val staged = SmsArchivePrecheck.stageIfAccepted(
+                peek = { streamResult },
+                stage = {
+                    stageCalls++
+                    source.copyTo(stagedFile, overwrite = true)
+                }
+            )
+            assertEquals(stagedFile, staged)
+            assertEquals(1, stageCalls)
+            assertEquals(SmsTemplatePeekResult.NO_MATCH, SmsTemplatePeek.inspect(stagedFile.name, stagedFile))
+        } finally {
+            directory.deleteRecursively()
+        }
     }
 
     @Test
