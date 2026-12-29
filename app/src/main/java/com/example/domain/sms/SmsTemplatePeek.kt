@@ -633,6 +633,7 @@ internal object SmsTemplatePeek {
         var previousRowNumber = 0L
         var currentRowNumber = 0L
         var detectedHeaderRow: Long? = null
+        var potentialHeaderSeen = false
         var dataRowsAfterHeader = 0
         var done = false
         val maximumPreviewRow = maxPreviewRows
@@ -708,11 +709,19 @@ internal object SmsTemplatePeek {
                             if (!rowHasUnresolvedSharedStrings) {
                                 val headerRow = detectedHeaderRow
                                 if (headerRow == null) {
-                                    val detection = SmsColumnDetector.detect(rows)
-                                    val matchedHeaderRow = detection.headerRowNumber
-                                    if (detection.mapping != null && matchedHeaderRow != null) {
-                                        detectedHeaderRow = matchedHeaderRow
-                                        dataRowsAfterHeader = rows.count { it.rowNumber > matchedHeaderRow }
+                                    // Avoid re-running the full detector on every title/preamble row.
+                                    // Approved templates all expose at least one semantic SMS header
+                                    // signature; once seen, keep gathering the short data evidence window.
+                                    if (SmsColumnDetector.isSmsHeaderRow(values)) {
+                                        potentialHeaderSeen = true
+                                    }
+                                    if (potentialHeaderSeen) {
+                                        val detection = SmsColumnDetector.detect(rows)
+                                        val matchedHeaderRow = detection.headerRowNumber
+                                        if (detection.mapping != null && matchedHeaderRow != null) {
+                                            detectedHeaderRow = matchedHeaderRow
+                                            dataRowsAfterHeader = rows.count { it.rowNumber > matchedHeaderRow }
+                                        }
                                     }
                                 } else if (currentRowNumber > headerRow) {
                                     dataRowsAfterHeader++
