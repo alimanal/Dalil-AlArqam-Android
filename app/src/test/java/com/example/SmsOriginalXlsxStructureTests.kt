@@ -202,7 +202,7 @@ class SmsOriginalXlsxStructureTests {
             }
             val streamElapsedMs = (System.nanoTime() - streamStarted) / 1_000_000L
             assertEquals(SmsTemplatePeekResult.MATCH, stream.result)
-            assertEquals(200L, stream.sampleRows.first().rowNumber)
+            assertEquals(200L, SmsColumnDetector.detect(stream.sampleRows).headerRowNumber)
             assertTrue(
                 "The bounded stream scan should find the approved header at row 80 below 500ms; actual ${streamElapsedMs}ms.",
                 streamElapsedMs < 500L
@@ -212,7 +212,7 @@ class SmsOriginalXlsxStructureTests {
             val seekable = SmsTemplatePeek.inspectWithSnapshot(file.name, file)
             val seekableElapsedMs = (System.nanoTime() - seekableStarted) / 1_000_000L
             assertEquals(SmsTemplatePeekResult.MATCH, seekable.result)
-            assertEquals(200L, seekable.sampleRows.first().rowNumber)
+            assertEquals(200L, SmsColumnDetector.detect(seekable.sampleRows).headerRowNumber)
             assertTrue(
                 "The seekable scan should find the approved header at row 80 below 500ms; actual ${seekableElapsedMs}ms.",
                 seekableElapsedMs < 500L
