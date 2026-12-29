@@ -29,14 +29,14 @@ internal object SmsTemplatePeek {
     private const val VALID_DATA_ROWS_AFTER_HEADER = 5
     private const val HEADER_DATA_LOOKAHEAD_ROWS = 30
     private const val MAX_DELIMITED_PEEK_BYTES = 128 * 1024
-    private const val MAX_TEMPLATE_PEEK_ROWS = 60
+    private const val MAX_TEMPLATE_PEEK_ROWS = HEADER_SCAN_ROWS
     private const val MAX_STREAM_XLSX_PEEK_ROWS =
         MAX_TEMPLATE_PEEK_ROWS + VALID_DATA_ROWS_AFTER_HEADER
     // Real handset exports can put a 600+ KiB sharedStrings.xml before workbook.xml.
     // The 2 MiB bound covers that table plus the bounded worksheet prefix without
     // decompressing the remainder of the workbook.
     private const val MAX_STREAM_XLSX_PEEK_BYTES = 2 * 1024 * 1024
-    private const val MAX_PEEK_SHARED_STRING_INDEXES = 400
+    private const val MAX_PEEK_SHARED_STRING_INDEXES = 4_096
     // The approved SNo/Name/Phone/Body/Date/Type export has appeared with 9,017
     // unique shared strings. The separate 8 MiB byte budget remains the hard heap bound.
     private const val MAX_SHARED_STRINGS = 16_384
