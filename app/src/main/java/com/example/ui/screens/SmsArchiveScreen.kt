@@ -1337,6 +1337,92 @@ fun SmsArchiveScreen(
         )
     }
 
+    if (folderRenameYear != null) {
+        AlertDialog(
+            onDismissRequest = { folderRenameYear = null },
+            title = { Text("إعادة تسمية مجلد الأرشيف") },
+            text = {
+                OutlinedTextField(
+                    value = folderRenameName,
+                    onValueChange = { folderRenameName = it },
+                    singleLine = true,
+                    label = { Text("اسم المجلد") },
+                    modifier = Modifier.fillMaxWidth().testTag("sms_archive_folder_rename_name")
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = folderRenameName.isNotBlank(),
+                    onClick = {
+                        val year = folderRenameYear ?: return@TextButton
+                        onRenameArchiveFolder(year, folderRenameMonth, folderRenameName)
+                        folderRenameYear = null
+                    },
+                    modifier = Modifier.testTag("sms_archive_folder_rename_confirm")
+                ) { Text("حفظ") }
+            },
+            dismissButton = { TextButton(onClick = { folderRenameYear = null }) { Text("إلغاء") } }
+        )
+    }
+    if (folderMoveYear != null && folderMoveMonth != null) {
+        AlertDialog(
+            onDismissRequest = { folderMoveYear = null; folderMoveMonth = null },
+            title = { Text("نقل مجلد الشهر") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("سيُنقل مجلد الشهر مع أرشيفاته وملفات مصدره ورسائله.")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = folderMoveToRoot, onCheckedChange = { folderMoveToRoot = it })
+                        Text("نقل إلى الجذر Root")
+                    }
+                    if (!folderMoveToRoot) {
+                        OutlinedTextField(
+                            value = folderMoveTargetYearText,
+                            onValueChange = { folderMoveTargetYearText = it.filter(Char::isDigit).take(4) },
+                            singleLine = true,
+                            label = { Text("السنة المستهدفة") },
+                            modifier = Modifier.fillMaxWidth().testTag("sms_archive_folder_move_target_year")
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = folderMoveToRoot ||
+                        folderMoveTargetYearText.toIntOrNull()?.let { it in 1900..2200 && it != folderMoveYear } == true,
+                    onClick = {
+                        val sourceYear = folderMoveYear ?: return@TextButton
+                        val month = folderMoveMonth ?: return@TextButton
+                        val targetYear = if (folderMoveToRoot) null else folderMoveTargetYearText.toIntOrNull()
+                        onMoveArchiveMonthFolder(sourceYear, month, targetYear)
+                        folderMoveYear = null
+                        folderMoveMonth = null
+                    },
+                    modifier = Modifier.testTag("sms_archive_folder_move_confirm")
+                ) { Text("نقل المجلد") }
+            },
+            dismissButton = { TextButton(onClick = { folderMoveYear = null; folderMoveMonth = null }) { Text("إلغاء") } }
+        )
+    }
+    state.pendingFolderDeletionSummary?.let { summary ->
+        AlertDialog(
+            onDismissRequest = onDismissDeleteArchiveFolder,
+            title = { Text("تأكيد حذف المجلد بالكامل") },
+            text = {
+                Text(
+                    "سيتم حذف المجلد ومحتوياته نهائياً: ${summary.folderCount} مجلد، " +
+                        "${summary.archiveCount} أرشيف، ${summary.messageCount} رسالة. لا يمكن التراجع عن الحذف."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = onConfirmDeleteArchiveFolder,
+                    modifier = Modifier.testTag("sms_archive_folder_delete_confirm")
+                ) { Text("حذف المجلد ومحتوياته", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = onDismissDeleteArchiveFolder) { Text("إلغاء") } }
+        )
+    }
     renameArchiveId?.let { archiveId ->
         ModalBottomSheet(
             onDismissRequest = { renameArchiveId = null },
@@ -2032,7 +2118,7 @@ private fun ColumnIndexField(
 }
 
 @Composable
-private fun SmsMessageSearchResultCard(hit: SmsMessageSearchHit, onClick: () -> Unit) {
+private fun SmsMessageSearchResultCard(hit: SmsMessageSearchHit, query: String, onClick: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
         shape = MaterialTheme.shapes.large,
@@ -2042,26 +2128,58 @@ private fun SmsMessageSearchResultCard(hit: SmsMessageSearchHit, onClick: () -> 
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.AutoMirrored.Filled.Message, null, tint = MaterialTheme.colorScheme.primary)
-                Text(hit.archiveName, Modifier.weight(1f).padding(horizontal = 9.dp),
-                    style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                Text(
+                    hit.peerNameRaw.ifBlank { hit.senderRaw + " ↔ " + hit.receiverRaw },
+                    Modifier.weight(1f).padding(horizontal = 9.dp),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
                 Text(formatSmsDate(hit.timestampMs), style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Text(
-                hit.peerNameRaw.ifBlank { hit.senderRaw + " ↔ " + hit.receiverRaw },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                hit.body,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis
-            )
+            SmsHighlightedSearchText(hit.body, query, maxLines = 3)
             Text("فتح المحادثة", style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary, modifier = Modifier.align(Alignment.End))
         }
     }
+}
+
+@Composable
+private fun SmsHighlightedSearchText(text: String, query: String, maxLines: Int) {
+    val cleanQuery = query.trim()
+    val highlighted = remember(text, cleanQuery) {
+        buildAnnotatedString {
+            if (cleanQuery.isEmpty()) {
+                append(text)
+            } else {
+                var cursor = 0
+                while (cursor < text.length) {
+                    val match = text.indexOf(cleanQuery, startIndex = cursor, ignoreCase = true)
+                    if (match < 0) {
+                        append(text.substring(cursor))
+                        break
+                    }
+                    if (match > cursor) append(text.substring(cursor, match))
+                    withStyle(
+                        SpanStyle(
+                            background = MaterialTheme.colorScheme.tertiaryContainer,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            fontWeight = FontWeight.Bold
+                        )
+                    ) {
+                        append(text.substring(match, match + cleanQuery.length))
+                    }
+                    cursor = match + cleanQuery.length
+                }
+            }
+        }
+    }
+    Text(
+        text = highlighted,
+        style = MaterialTheme.typography.bodyMedium,
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis
+    )
 }
 
 @Composable
