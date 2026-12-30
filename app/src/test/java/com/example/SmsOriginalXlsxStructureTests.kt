@@ -9,6 +9,7 @@ import com.example.domain.sms.SmsTemplatePeek
 import com.example.domain.sms.SmsTemplatePeekResult
 import com.example.domain.sms.SmsTemplatePeekInspection
 import com.example.domain.sms.SmsRawSpreadsheetRow
+import com.example.ui.viewmodel.isSmsFolderCandidateMetadataSupported
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
@@ -282,7 +283,10 @@ class SmsOriginalXlsxStructureTests {
 
             val metadataStarted = System.nanoTime()
             repeat(49) { index ->
-                assertTrue(SmsStreamingReaderFactory.isSupportedExtension("valid-$index.xlsx"))
+                val bytes = fixtures[index % fixtures.size]
+                assertTrue(
+                    isSmsFolderCandidateMetadataSupported("valid-$index.xlsx", bytes.size.toLong())
+                )
             }
             val metadataPrecheckMs = (System.nanoTime() - metadataStarted) / 1_000_000L
 
