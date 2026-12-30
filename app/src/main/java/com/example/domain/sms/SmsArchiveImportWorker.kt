@@ -46,6 +46,7 @@ private data class SmsArchiveBatchChunk(
     val excludedRows: Long = 0L,
     val invalidRows: Long = 0L,
     val reviewRows: Long = 0L,
+    val rowReasonCounts: Map<String, Long> = emptyMap(),
     val lastRowNumber: Long = 0L,
     val isTerminal: Boolean = false,
     val failure: Exception? = null,
@@ -57,6 +58,7 @@ private class BatchTaskCounters(task: SmsArchiveImportTask) {
     var excludedRows: Long = task.committedExcludedRows
     var invalidRows: Long = task.committedInvalidRows
     var reviewRows: Long = task.committedReviewRows
+    val rowReasonCounts: MutableMap<String, Long> = SmsImportFailureReasons.decode(task.committedRowReasonCountsJson)
     var insertedRows: Long = task.committedInsertedRows
     var duplicateRows: Long = task.committedDuplicateRows
 }
@@ -412,6 +414,7 @@ class SmsArchiveImportWorker(
                     counters.excludedRows += chunk.excludedRows
                     counters.invalidRows += chunk.invalidRows
                     counters.reviewRows += chunk.reviewRows
+                    SmsImportFailureReasons.merge(counters.rowReasonCounts, chunk.rowReasonCounts)
 
                     if (chunk.messages.isNotEmpty()) {
                         // The DAO checks only the bounded candidate tuples against the
@@ -447,6 +450,7 @@ class SmsArchiveImportWorker(
                             committedExcludedRows = counters.excludedRows,
                             committedInvalidRows = counters.invalidRows,
                             committedReviewRows = counters.reviewRows,
+                            committedRowReasonCountsJson = SmsImportFailureReasons.encode(counters.rowReasonCounts),
                             committedInsertedRows = counters.insertedRows,
                             committedDuplicateRows = counters.duplicateRows
                         )
@@ -469,6 +473,7 @@ class SmsArchiveImportWorker(
                                 reviewRows = counters.reviewRows,
                                 status = "COMPLETED"
                             )
+                            dao.updateFileRowReasonCounts(preparedTask.sourceFileId, SmsImportFailureReasons.encode(counters.rowReasonCounts))
                             dao.touchArchive(task.archiveId, System.currentTimeMillis())
                             manifest = journal.recordTaskCompletion(
                                 batchId = batchId,
@@ -503,6 +508,7 @@ class SmsArchiveImportWorker(
                                     reviewRows = counters.reviewRows,
                                     status = "RETRYING"
                                 )
+                                dao.updateFileRowReasonCounts(preparedTask.sourceFileId, SmsImportFailureReasons.encode(counters.rowReasonCounts))
                                 retryRequired = true
                             } else {
                                 // A terminal read failure is not a successful skip: retain the
@@ -518,6 +524,7 @@ class SmsArchiveImportWorker(
                                     reviewRows = counters.reviewRows,
                                     status = "FAILED"
                                 )
+                                dao.updateFileRowReasonCounts(preparedTask.sourceFileId, SmsImportFailureReasons.encode(counters.rowReasonCounts))
                                 dao.touchArchive(task.archiveId, System.currentTimeMillis())
                                 terminalFailure = terminalFailure ?: task.fileName + ": " + reason
                             }
@@ -650,6 +657,7 @@ class SmsArchiveImportWorker(
         var deltaExcludedRows = 0L
         var deltaInvalidRows = 0L
         var deltaReviewRows = 0L
+        val deltaReasonCounts = linkedMapOf<String, Long>()
         var lastPublishedRows = 0L
         var lastProcessedRowNumber = task.lastCommittedRowNumber
         var lastCommittedRowNumber = task.lastCommittedRowNumber
@@ -661,7 +669,7 @@ class SmsArchiveImportWorker(
         ) {
             if (!isTerminal && messages.isEmpty() &&
                 deltaTotalRows == 0L && deltaExcludedRows == 0L &&
-                deltaInvalidRows == 0L && deltaReviewRows == 0L
+                deltaInvalidRows == 0L && deltaReviewRows == 0L && deltaReasonCounts.isEmpty()
             ) return
 
             sendChunk(
@@ -674,6 +682,7 @@ class SmsArchiveImportWorker(
                     excludedRows = deltaExcludedRows,
                     invalidRows = deltaInvalidRows,
                     reviewRows = deltaReviewRows,
+                    rowReasonCounts = deltaReasonCounts.toMap(),
                     lastRowNumber = lastProcessedRowNumber,
                     isTerminal = isTerminal,
                     failure = failure
@@ -685,11 +694,12 @@ class SmsArchiveImportWorker(
             deltaExcludedRows = 0L
             deltaInvalidRows = 0L
             deltaReviewRows = 0L
+            deltaReasonCounts.clear()
         }
 
         suspend fun emitProgressChunk() {
             if (deltaTotalRows == 0L && deltaExcludedRows == 0L &&
-                deltaInvalidRows == 0L && deltaReviewRows == 0L
+                deltaInvalidRows == 0L && deltaReviewRows == 0L && deltaReasonCounts.isEmpty()
             ) return
             sendChunk(
                 SmsArchiveBatchChunk(
@@ -698,6 +708,7 @@ class SmsArchiveImportWorker(
                     excludedRows = deltaExcludedRows,
                     invalidRows = deltaInvalidRows,
                     reviewRows = deltaReviewRows,
+                    rowReasonCounts = deltaReasonCounts.toMap(),
                     // Progress-only chunks must never checkpoint uncommitted message objects.
                     lastRowNumber = lastCommittedRowNumber
                 )
@@ -706,6 +717,7 @@ class SmsArchiveImportWorker(
             deltaExcludedRows = 0L
             deltaInvalidRows = 0L
             deltaReviewRows = 0L
+            deltaReasonCounts.clear()
         }
 
         try {
@@ -761,6 +773,7 @@ class SmsArchiveImportWorker(
                                 // both stay before this row so a retry cannot double-count it.
                                 totalRows++
                                 deltaTotalRows++
+                                SmsImportFailureReasons.record(deltaReasonCounts, result)
                                 when {
                                     result.excluded -> {
                                         excludedRows++
@@ -968,6 +981,7 @@ class SmsArchiveImportWorker(
         var excludedRows = 0L
         var invalidRows = 0L
         var reviewRows = 0L
+        val rowReasonCounts = SmsImportFailureReasons.decode(task.committedRowReasonCountsJson)
         var duplicateRows = 0L
         var persistenceFailure: Throwable? = null
         suspend fun <T> withPersistenceFailure(block: suspend () -> T): T {
@@ -1115,6 +1129,7 @@ class SmsArchiveImportWorker(
                                     importedAt = importedAt,
                                     filterSettings = filterSettings
                                 )
+                                SmsImportFailureReasons.record(rowReasonCounts, result)
                                 when {
                                     result.excluded -> excludedRows++
                                     result.message != null -> {
@@ -1178,6 +1193,7 @@ class SmsArchiveImportWorker(
                         reviewRows = reviewRows,
                         status = "IMPORTING"
                         )
+                        withPersistenceFailure { dao.updateFileRowReasonCounts(resolvedSourceFileId, SmsImportFailureReasons.encode(rowReasonCounts)) }
                     }
                     publishRowProgress("اكتملت ورقة ${sheet.name} • تم حفظ $savedCount رسالة")
                 }
@@ -1194,6 +1210,7 @@ class SmsArchiveImportWorker(
                 reviewRows = reviewRows,
                 status = "COMPLETED"
                 )
+                withPersistenceFailure { dao.updateFileRowReasonCounts(resolvedSourceFileId, SmsImportFailureReasons.encode(rowReasonCounts)) }
             }
             withPersistenceFailure { dao.touchArchive(task.archiveId, System.currentTimeMillis()) }
             if (task.batchId == null) {
@@ -1245,6 +1262,7 @@ class SmsArchiveImportWorker(
                     }.fold(onSuccess = {}, onFailure = {})
                 }
                 // The current file-read attempt was recorded immediately before opening the reader.
+                rowReasonCounts.clear()
                 return TaskOutcome(Result.retry())
             } else {
                 sourceFileId?.let { failedFileId ->

@@ -130,6 +130,7 @@ data class SmsArchiveImportTask(
     val committedExcludedRows: Long = 0L,
     val committedInvalidRows: Long = 0L,
     val committedReviewRows: Long = 0L,
+    val committedRowReasonCountsJson: String = "{}",
     val committedInsertedRows: Long = 0L,
     val committedDuplicateRows: Long = 0L
 )

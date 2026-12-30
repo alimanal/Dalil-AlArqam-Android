@@ -1642,6 +1642,13 @@ private fun ArchiveFileRow(file: SmsArchiveFileEntity) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            SmsImportFailureReasons.formatSummary(file.rowReasonCountsJson)?.let { summary ->
+                Text(
+                    "تفاصيل الأسباب: " + summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             Text("الحالة: " + file.status, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
         }
     }
