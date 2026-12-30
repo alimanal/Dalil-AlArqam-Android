@@ -220,9 +220,13 @@ class SmsXlsxStreamingReaderTests {
                     200L,
                     SmsColumnDetector.detect(previewSample).headerRowNumber
                 )
-                assertEquals(6, previewSample.size)
+                assertEquals(
+                    "This fixture contains one data row after the header, so the preview holds two actual rows.",
+                    2,
+                    previewSample.size
+                )
                 assertEquals(200L, previewSample.first().rowNumber)
-                assertEquals(205L, previewSample.last().rowNumber)
+                assertEquals(201L, previewSample.last().rowNumber)
             } finally {
                 previewReader.close()
             }
