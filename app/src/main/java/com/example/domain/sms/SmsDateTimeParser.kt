@@ -102,7 +102,7 @@ object SmsDateTimeParser {
         if (value.isBlank()) return null
         val fraction = value.toDoubleOrNull()
         if (fraction != null && fraction in 0.0..1.0) {
-            return (fraction * MILLIS_PER_DAY).roundToLong().coerceAtMost(MILLIS_PER_DAY.toLong() - 1L)
+            return (fraction * MILLIS_PER_DAY).roundToLong()
         }
         val parsed = parseFormatted(value, TIME_PATTERNS, TimeZone.getTimeZone("UTC")) ?: return null
         val calendar = java.util.Calendar.getInstance(TimeZone.getTimeZone("UTC"), Locale.US).apply {
