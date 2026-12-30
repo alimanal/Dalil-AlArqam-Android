@@ -59,7 +59,6 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.runInterruptible
@@ -69,9 +68,6 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.ArrayDeque
-import java.io.FileOutputStream
-import java.io.FileInputStream
-import java.security.MessageDigest
 import java.util.UUID
 import java.util.Calendar
 import java.util.TimeZone
@@ -468,7 +464,6 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
 
     private val telemetryScanMs = AtomicLong(0L)
     private val telemetryPrecheckMs = AtomicLong(0L)
-    private val telemetryProcFdFailures = AtomicInteger(0)
     private val telemetryCopyMs = AtomicLong(0L)
     private val telemetryStageOpenMs = AtomicLong(0L)
     private val telemetryStageQueueWaitMs = AtomicLong(0L)
@@ -483,7 +478,6 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     private fun resetSmsTelemetry() {
         telemetryScanMs.set(0L)
         telemetryPrecheckMs.set(0L)
-        telemetryProcFdFailures.set(0)
         telemetryCopyMs.set(0L)
         telemetryStageOpenMs.set(0L)
         telemetryStageQueueWaitMs.set(0L)
@@ -510,7 +504,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         val total = telemetryArchiveTotalMs.get().takeIf { it >= 0L }?.let { "${it}ms" } ?: "—"
         val currentFile = telemetryCurrentFile.get()?.let { " | الجاري تحليله: $it" }.orEmpty()
         val summary = "المسح ${telemetryScanMs.get()}ms | الفحص الأولي ${telemetryPrecheckMs.get()}ms | " +
-            "فشل /proc/self/fd ${telemetryProcFdFailures.get()} | فتح مصدر SAF ${telemetryStageOpenMs.get()}ms | " +
+            "فتح مصدر SAF ${telemetryStageOpenMs.get()}ms | " +
             "انتظار طابور النسخ ${telemetryStageQueueWaitMs.get()}ms | " +
             "زمن النسخ الفعلي ${telemetryCopyMs.get()}ms | " +
             "Preview ${telemetryPreviewMs.get()}ms (قُبل ${telemetryPreviewAcceptedFiles.get()} من ${telemetryPreviewCandidateFiles.get()} ملفاً) | SQLCipher $sql | Worker $worker | إجمالي الأرشفة $total$currentFile"
