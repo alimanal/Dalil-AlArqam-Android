@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTestTag
@@ -309,9 +310,21 @@ class SmsArchiveScreenUiTests {
         composeRule.onNodeWithTag("sms_archive_year_2020").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("sms_archive_screen")
             .performScrollToNode(hasTestTag("sms_archive_month_2020_4"))
-        composeRule.onNodeWithTag("sms_archive_month_2020_4").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("sms_archive_month_open_2020_4").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(2, screenState.value.archiveBrowseLevel)
+        assertEquals(2020, screenState.value.archiveBrowseYear)
+        assertEquals(4, screenState.value.archiveBrowseMonth)
+
+        // In the month-detail state the stable LazyColumn order is:
+        // screen header, message search, management toolbar, month header,
+        // quick-import actions, then the archived person.
+        composeRule.onNodeWithTag("sms_archive_screen").performScrollToIndex(3)
+        composeRule.onNodeWithTag("sms_archive_month_detail_header").assertIsDisplayed()
+        composeRule.onNodeWithTag("sms_archive_screen").performScrollToIndex(4)
         composeRule.onNodeWithTag("sms_month_import_folders").assertIsDisplayed()
         composeRule.onNodeWithTag("sms_month_import_files").assertIsDisplayed()
+        composeRule.onNodeWithTag("sms_archive_screen").performScrollToIndex(5)
         composeRule.onNodeWithText("أحمد").assertIsDisplayed()
     }
 
@@ -534,8 +547,9 @@ class SmsArchiveScreenUiTests {
                 )
             }
         }
-        composeRule.onNodeWithTag("sms_archive_screen").performScrollToNode(hasText("أرشيف الاختبار الخاص"))
+        composeRule.onNodeWithTag("sms_archive_screen").performScrollToNode(hasTestTag("sms_search_group_toggle_4"))
         composeRule.onNodeWithText("أرشيف الاختبار الخاص").assertIsDisplayed()
+        composeRule.onNodeWithTag("sms_search_group_toggle_4").assertTextEquals("+").performClick()
         composeRule.onNodeWithTag("sms_archive_screen").performScrollToNode(hasText("موعد الاجتماع غداً الساعة العاشرة"))
         composeRule.onNodeWithText("موعد الاجتماع غداً الساعة العاشرة").assertIsDisplayed()
         composeRule.onNodeWithText("فتح المحادثة").performScrollTo().performClick()
@@ -1069,4 +1083,68 @@ class SmsArchiveScreenUiTests {
         composeRule.onNodeWithTag("sms_archive_remove_queued_1").assertIsDisplayed().performClick()
         assertEquals(listOf(active.stagedFilePath, queued.stagedFilePath), removedPaths)
     }
+    @Test
+    fun messageSearchResultsAreGroupedByArchiveAndCanCollapseAndExpand() {
+        val first = sampleTextSearchHit()
+        val hits = listOf(
+            first,
+            first.copy(messageId = 20L, body = "موعد الاجتماع المؤجل", timestampMs = first.timestampMs - 1_000L),
+            first.copy(
+                messageId = 21L,
+                archiveId = 8L,
+                archiveName = "أرشيف آخر",
+                body = "موعد الاجتماع في الأرشيف الآخر",
+                timestampMs = first.timestampMs - 2_000L
+            )
+        )
+        composeRule.setContent {
+            DaleelTheme {
+                SmsArchiveScreen(
+                    state = SmsArchiveUiState(
+                        messageSearchQuery = "موعد الاجتماع",
+                        messageSearchResults = hits
+                    ),
+                    isOwner = true,
+                    onPickArchiveFolder = {},
+                    onDeleteArchive = {},
+                    onRenameArchive = { _, _ -> },
+                    onSelectArchive = {},
+                    onPickExcel = {},
+                    onPickExcelFolder = {},
+                    onStartImport = {},
+                    onUpdateColumn = { _, _, _ -> },
+                    onOwnerIdentityChange = { _, _ -> },
+                    onIncludeSheet = { _, _ -> },
+                    onExcludeCarriersChange = {},
+                    onExcludeAdvertisementsChange = {},
+                    onExcludeMissedCallNotificationsChange = {},
+                    onAllowedSendersChange = {},
+                    onAllowedPhrasesChange = {},
+                    onSearchPhone = {},
+                    onOpenConversation = {},
+                    onLoadMoreMessages = {},
+                    onCloseConversation = {},
+                    onBackToArchives = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("sms_archive_screen")
+            .performScrollToNode(hasTestTag("sms_search_group_toggle_4"))
+        composeRule.onAllNodesWithText("أرشيف الاختبار الخاص").assertCountEquals(1)
+        composeRule.onNodeWithTag("sms_search_group_toggle_4").assertTextEquals("+")
+        composeRule.onAllNodesWithText("موعد الاجتماع غداً الساعة العاشرة").assertCountEquals(0)
+
+        composeRule.onNodeWithTag("sms_search_group_toggle_4").performClick()
+        composeRule.onNodeWithTag("sms_search_group_toggle_4").assertTextEquals("−")
+        composeRule.onNodeWithText("2 نتيجة مطابقة").assertIsDisplayed()
+        composeRule.onNodeWithTag("sms_archive_screen")
+            .performScrollToNode(hasText("موعد الاجتماع غداً الساعة العاشرة"))
+        composeRule.onNodeWithText("موعد الاجتماع غداً الساعة العاشرة").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("sms_search_group_toggle_4").performClick()
+        composeRule.onNodeWithTag("sms_search_group_toggle_4").assertTextEquals("+")
+        composeRule.onAllNodesWithText("موعد الاجتماع غداً الساعة العاشرة").assertCountEquals(0)
+    }
+
 }

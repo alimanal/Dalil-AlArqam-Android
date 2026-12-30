@@ -93,6 +93,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import java.text.NumberFormat
+import java.util.Locale
 import androidx.compose.ui.unit.sp
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -377,6 +379,19 @@ fun HomeDashboardScreen(
                 Modifier.fillMaxWidth().testTag("home_internal_number_total"),
                 supportingText = "يمني ${stats.yemeniNumbersCount} • دولي ${stats.internationalNumbersCount}", hazeState = dashboardHazeState)
         }
+        if (isOwner) {
+            item {
+                DashboardStatTile(
+                    "إجمالي الرسائل المؤرشفة",
+                    "SMS: " + NumberFormat.getIntegerInstance(Locale.US).format(stats.totalArchivedSmsCount),
+                    Icons.Filled.Sms,
+                    Modifier.fillMaxWidth().testTag("home_sms_archive_message_total"),
+                    supportingText = "رسائل محفوظة في أرشيف SMS",
+                    onClick = { onNavigate(AppRoute.SmsArchives) },
+                    hazeState = dashboardHazeState
+                )
+            }
+        }
         item {
             DashboardStatTile("مصادر البيانات",
                 (stats.importedFilesCount + stats.importedDatabasesCount + stats.externalSqliteSourcesCount).toString(),
@@ -481,7 +496,7 @@ private fun DashboardStatTile(
     onClick: (() -> Unit)? = null,
     hazeState: HazeState? = null
 ) {
-    val displayValue = ArabicFormatters.formatMetricCount(value)
+    val displayValue = if (value.startsWith("SMS: ")) value else ArabicFormatters.formatMetricCount(value)
     val valueStyle = when {
         displayValue.length <= 6 -> MaterialTheme.typography.headlineSmall
         displayValue.length <= 10 -> MaterialTheme.typography.titleLarge

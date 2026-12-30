@@ -25,6 +25,7 @@ import com.example.data.db.dao.SmsArchiveOverview
 import com.example.data.db.dao.SmsConversationSummary
 import com.example.data.db.dao.SmsArchiveAssociation
 import com.example.data.db.dao.SmsMessageSearchHit
+import com.example.data.db.dao.SmsArchiveFolderDeletionSummary
 import com.example.data.db.entity.SmsArchiveFileEntity
 import com.example.data.db.entity.SmsMessageEntity
 import com.example.domain.normalization.PhoneNormalizer
@@ -462,7 +463,8 @@ data class SmsArchiveUiState(
     val folderBatchCommonYear: Int? = null,
     val folderBatchCommonMonth: Int? = null,
     val isArchiveManagementMode: Boolean = false,
-    val selectedArchiveIds: Set<Long> = emptySet()
+    val selectedArchiveIds: Set<Long> = emptySet(),
+    val pendingFolderDeletionSummary: SmsArchiveFolderDeletionSummary? = null
 )
 
 class SmsArchiveViewModel(application: Application) : AndroidViewModel(application) {
@@ -793,6 +795,123 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 .onFailure { error ->
                     _state.update { it.copy(errorMessage = error.message ?: "تعذر نقل الأرشيفات المحددة.") }
                 }
+        }
+    }
+
+    fun renameArchiveFolder(year: Int, month: Int?, name: String) {
+        if (!userAccounts.isAllowed(OwnerPermission.IMPORT_DATA)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repository.renameArchiveFolder(year, month, name) }
+                .onSuccess { _state.update { it.copy(infoMessage = "تم تحديث اسم المجلد.") } }
+                .onFailure { error ->
+                    _state.update { it.copy(errorMessage = error.message ?: "تعذر إعادة تسمية المجلد.") }
+                }
+        }
+    }
+
+    fun moveArchiveMonthFolder(sourceYear: Int, month: Int, targetYear: Int?) {
+        if (!userAccounts.isAllowed(OwnerPermission.IMPORT_DATA)) return
+        if (_state.value.isImporting || _state.value.isInspectingFile) {
+            _state.update { it.copy(errorMessage = "انتظر اكتمال المهمة الحالية قبل نقل مجلد الأرشيف.") }
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repository.moveArchiveMonthFolder(sourceYear, month, targetYear) }
+                .onSuccess { moved ->
+                    val destination = targetYear?.let { "سنة $it" } ?: "الجذر"
+                    _state.update {
+                        it.copy(
+                            isArchiveManagementMode = false,
+                            selectedArchiveIds = emptySet(),
+                            infoMessage = "تم نقل مجلد ${SmsArchivePeriod.monthLabel(month)} مع $moved أرشيفات إلى $destination."
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    _state.update { it.copy(errorMessage = error.message ?: "تعذر نقل مجلد الأرشيف.") }
+                }
+        }
+    }
+
+    fun requestDeleteArchiveFolder(year: Int, month: Int?) {
+        if (!userAccounts.isAllowed(OwnerPermission.IMPORT_DATA)) return
+        if (_state.value.isImporting || _state.value.isInspectingFile) {
+            _state.update { it.copy(errorMessage = "انتظر اكتمال المهمة الحالية قبل حذف مجلد الأرشيف.") }
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repository.getArchiveFolderDeletionSummary(year, month) }
+                .onSuccess { summary ->
+                    _state.update { it.copy(pendingFolderDeletionSummary = summary) }
+                }
+                .onFailure { error ->
+                    _state.update { it.copy(errorMessage = error.message ?: "تعذر حساب محتويات المجلد.") }
+                }
+        }
+    }
+
+    fun dismissArchiveFolderDeletion() {
+        _state.update { it.copy(pendingFolderDeletionSummary = null) }
+    }
+
+    fun deleteArchiveFolder() {
+        if (!userAccounts.isAllowed(OwnerPermission.IMPORT_DATA)) return
+        val summary = _state.value.pendingFolderDeletionSummary ?: return
+        val current = _state.value
+        if (current.isImporting || current.isInspectingFile) {
+            _state.update {
+                it.copy(
+                    pendingFolderDeletionSummary = null,
+                    errorMessage = "تعذر حذف المجلد أثناء تجهيز ملف أو استيراده."
+                )
+            }
+            return
+        }
+        val selectedArchiveIsInsideFolder = current.selectedArchiveId?.let { selectedId ->
+            current.archives.any { archive ->
+                archive.id == selectedId &&
+                    archive.archiveYear == summary.year &&
+                    (summary.month == null || archive.archiveMonth == summary.month)
+            }
+        } == true
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                repository.deleteArchiveFolderRecursively(summary.year, summary.month)
+            }.onSuccess { deleted ->
+                if (selectedArchiveIsInsideFolder) filesJob?.cancel()
+                _state.update { state ->
+                    val nextBrowse = when {
+                        summary.month == null && state.archiveBrowseLevel > 0 &&
+                            state.archiveBrowseYear == summary.year -> 0
+                        summary.month != null && state.archiveBrowseLevel == 2 &&
+                            state.archiveBrowseYear == summary.year &&
+                            state.archiveBrowseMonth == summary.month -> 1
+                        else -> state.archiveBrowseLevel
+                    }
+                    state.copy(
+                        pendingFolderDeletionSummary = null,
+                        isArchiveManagementMode = false,
+                        selectedArchiveIds = emptySet(),
+                        archiveBrowseLevel = nextBrowse,
+                        archiveBrowseYear = if (nextBrowse == 0) null else state.archiveBrowseYear,
+                        archiveBrowseMonth = if (nextBrowse < 2) null else state.archiveBrowseMonth,
+                        selectedArchiveId = if (selectedArchiveIsInsideFolder) null else state.selectedArchiveId,
+                        selectedArchiveName = if (selectedArchiveIsInsideFolder) null else state.selectedArchiveName,
+                        files = if (selectedArchiveIsInsideFolder) emptyList() else state.files,
+                        conversations = if (selectedArchiveIsInsideFolder) emptyList() else state.conversations,
+                        messages = if (selectedArchiveIsInsideFolder) emptyList() else state.messages,
+                        selectedPeerPhone = if (selectedArchiveIsInsideFolder) null else state.selectedPeerPhone,
+                        infoMessage = "تم حذف المجلد ومحتوياته: ${deleted.folderCount} مجلد، ${deleted.archiveCount} أرشيف، ${deleted.messageCount} رسالة."
+                    )
+                }
+            }.onFailure { error ->
+                _state.update {
+                    it.copy(
+                        pendingFolderDeletionSummary = null,
+                        errorMessage = error.message ?: "تعذر حذف المجلد ومحتوياته."
+                    )
+                }
+            }
         }
     }
 

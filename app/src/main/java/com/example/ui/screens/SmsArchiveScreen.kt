@@ -32,6 +32,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -123,7 +126,12 @@ fun SmsArchiveScreen(
     onClearArchiveManagementSelection: () -> Unit = {},
     onToggleArchiveManagementSelection: (List<Long>) -> Unit = {},
     onMoveSelectedArchivesToYear: (Int) -> Unit = {},
-    onRetryPausedImport: () -> Unit = {}
+    onRetryPausedImport: () -> Unit = {},
+    onRenameArchiveFolder: (Int, Int?, String) -> Unit = { _, _, _ -> },
+    onMoveArchiveMonthFolder: (Int, Int, Int?) -> Unit = { _, _, _ -> },
+    onRequestDeleteArchiveFolder: (Int, Int?) -> Unit = { _, _ -> },
+    onConfirmDeleteArchiveFolder: () -> Unit = {},
+    onDismissDeleteArchiveFolder: () -> Unit = {}
 ) {
     var showCreateArchivePathDialog by rememberSaveable { mutableStateOf(false) }
     var showFilesPeriodDialog by rememberSaveable { mutableStateOf(false) }
@@ -140,6 +148,13 @@ fun SmsArchiveScreen(
     var manageNewCollectionName by remember { mutableStateOf("") }
     var showMoveSelectedYearDialog by rememberSaveable { mutableStateOf(false) }
     var selectedTargetYearText by rememberSaveable { mutableStateOf("2026") }
+    var folderRenameYear by rememberSaveable { mutableStateOf<Int?>(null) }
+    var folderRenameMonth by rememberSaveable { mutableStateOf<Int?>(null) }
+    var folderRenameName by rememberSaveable { mutableStateOf("") }
+    var folderMoveYear by rememberSaveable { mutableStateOf<Int?>(null) }
+    var folderMoveMonth by rememberSaveable { mutableStateOf<Int?>(null) }
+    var folderMoveTargetYearText by rememberSaveable { mutableStateOf("2026") }
+    var folderMoveToRoot by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(state.pendingCollectionFolderName, state.pendingFolderTargetCollectionName) {
         if (state.pendingCollectionFolderName != null) {
             manageNewCollectionName = state.pendingFolderTargetCollectionName
@@ -160,6 +175,12 @@ fun SmsArchiveScreen(
 
     val archiveHierarchy = remember(archivesInDateRange) {
         SmsArchiveHierarchyBuilder.build(archivesInDateRange)
+    }
+    var expandedMessageSearchArchiveIds by remember(state.messageSearchQuery) {
+        mutableStateOf<Set<Long>>(emptySet())
+    }
+    val groupedMessageSearchResults = remember(state.messageSearchResults) {
+        com.example.ui.viewmodel.SmsMessageSearchGrouping.group(state.messageSearchResults)
     }
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -602,7 +623,7 @@ fun SmsArchiveScreen(
                             if (state.isSearchingMessageText) {
                                 "جارٍ البحث في جميع الأرشيفات..."
                             } else {
-                                "عدد النتائج المعروضة: ${state.messageSearchResults.size}. تظهر الأحدث أولاً."
+                                "${state.messageSearchResults.size} نتيجة مطابقة داخل ${groupedMessageSearchResults.size} أرشيف."
                             }
                         )
                         if (state.isSearchingMessageText) {
@@ -611,16 +632,55 @@ fun SmsArchiveScreen(
                             EmptyArchiveCard("لا توجد نتائج مطابقة", "جرّب جزءاً آخر من النص أو عبارة موجودة داخل الرسالة.")
                         }
                     }
-                    itemsIndexed(state.messageSearchResults, key = { _, hit -> hit.messageId }) { index, hit ->
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text("${index + 1}.", style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                            Box(Modifier.weight(1f)) {
-                                SmsMessageSearchResultCard(hit) { onOpenMessageSearchConversation(hit) }
+                    groupedMessageSearchResults.forEach { group ->
+                        val expanded = group.archiveId in expandedMessageSearchArchiveIds
+                        item(key = "sms_search_archive_group_${group.archiveId}") {
+                            Card(
+                                modifier = Modifier.fillMaxWidth().testTag("sms_search_archive_group_${group.archiveId}"),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                            ) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Filled.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(group.archiveName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            "${group.matchCount} نتيجة مطابقة",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            expandedMessageSearchArchiveIds =
+                                                if (expanded) expandedMessageSearchArchiveIds - group.archiveId
+                                                else expandedMessageSearchArchiveIds + group.archiveId
+                                        },
+                                        modifier = Modifier.testTag("sms_search_group_toggle_${group.archiveId}")
+                                    ) {
+                                        Text(if (expanded) "−" else "+", style = MaterialTheme.typography.titleLarge)
+                                    }
+                                }
+                            }
+                        }
+                        if (expanded) {
+                            itemsIndexed(group.results, key = { _, hit -> "sms_search_hit_${hit.messageId}" }) { index, hit ->
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text("${index + 1}.", style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                    Box(Modifier.weight(1f)) {
+                                        SmsMessageSearchResultCard(hit, state.messageSearchQuery) {
+                                            onOpenMessageSearchConversation(hit)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -665,7 +725,7 @@ fun SmsArchiveScreen(
                             Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text("${index + 1}.", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                                 Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Text(SmsArchivePeriod.monthLabel(month.month), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                    Text(month.folderName?.takeIf(String::isNotBlank) ?: SmsArchivePeriod.monthLabel(month.month), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                                     Text(
                                         "${month.archiveCount} أرشيف شخص • ${month.messageCount} رسالة",
                                         style = MaterialTheme.typography.bodySmall,
@@ -675,6 +735,29 @@ fun SmsArchiveScreen(
                                         Text(note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                                     }
                                 }
+                                if (isOwner && month.month != null) {
+                                    IconButton(
+                                        onClick = {
+                                            folderRenameYear = month.year
+                                            folderRenameMonth = month.month
+                                            folderRenameName = month.folderName ?: SmsArchivePeriod.monthLabel(month.month)
+                                        },
+                                        modifier = Modifier.testTag("sms_archive_month_rename_${month.year}_${month.month}")
+                                    ) { Icon(Icons.Filled.Edit, contentDescription = "إعادة تسمية مجلد الشهر") }
+                                    IconButton(
+                                        onClick = {
+                                            folderMoveYear = month.year
+                                            folderMoveMonth = month.month
+                                            folderMoveTargetYearText = (month.year + 1).coerceAtMost(2200).toString()
+                                            folderMoveToRoot = false
+                                        },
+                                        modifier = Modifier.testTag("sms_archive_month_move_${month.year}_${month.month}")
+                                    ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "نقل مجلد الشهر") }
+                                    IconButton(
+                                        onClick = { onRequestDeleteArchiveFolder(month.year, month.month) },
+                                        modifier = Modifier.testTag("sms_archive_month_delete_${month.year}_${month.month}")
+                                    ) { Icon(Icons.Filled.Delete, contentDescription = "حذف مجلد الشهر", tint = MaterialTheme.colorScheme.error) }
+                                }
                                 if (state.isArchiveManagementMode) {
                                     Checkbox(
                                         checked = monthSelected,
@@ -682,7 +765,12 @@ fun SmsArchiveScreen(
                                         modifier = Modifier.testTag("sms_archive_month_select_${month.year}_${month.month ?: 0}")
                                     )
                                 } else {
-                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "فتح الشهر")
+                                    IconButton(
+                                        onClick = { onOpenArchiveMonth(month.year, month.month) },
+                                        modifier = Modifier.testTag("sms_archive_month_open_${month.year}_${month.month ?: 0}")
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "فتح الشهر")
+                                    }
                                 }
                             }
                         }
@@ -700,12 +788,16 @@ fun SmsArchiveScreen(
                         )
                     }
                     item(key = "sms_archive_month_detail_header") {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().testTag("sms_archive_month_detail_header"),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             TextButton(onClick = onBackArchivePeriod, modifier = Modifier.testTag("sms_archive_back_to_months")) {
                                 Text("‹ ${state.archiveBrowseYear}")
                             }
                             Text(
-                                "${SmsArchivePeriod.monthLabel(state.archiveBrowseMonth)} ${state.archiveBrowseYear}",
+                                monthGroup?.folderName?.takeIf(String::isNotBlank)
+                                    ?: "${SmsArchivePeriod.monthLabel(state.archiveBrowseMonth)} ${state.archiveBrowseYear}",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold
                             )
@@ -718,7 +810,10 @@ fun SmsArchiveScreen(
                     }
                     if (isOwner) {
                         item(key = "sms_archive_month_quick_import") {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().testTag("sms_archive_month_quick_import"),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 Button(
                                     onClick = onPickExcelFolder,
                                     enabled = !state.isImporting && !state.isInspectingFile,
@@ -798,12 +893,26 @@ fun SmsArchiveScreen(
                             Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text("${index + 1}.", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                                 Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Text(year.year.toString(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    Text(year.folderName?.takeIf(String::isNotBlank) ?: year.year.toString(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                     Text(
                                         "${year.archiveCount} أرشيف شخص • ${year.messageCount} رسالة • ${year.months.size} شهر",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                }
+                                if (isOwner) {
+                                    IconButton(
+                                        onClick = {
+                                            folderRenameYear = year.year
+                                            folderRenameMonth = null
+                                            folderRenameName = year.folderName ?: year.year.toString()
+                                        },
+                                        modifier = Modifier.testTag("sms_archive_year_rename_${year.year}")
+                                    ) { Icon(Icons.Filled.Edit, contentDescription = "إعادة تسمية مجلد السنة") }
+                                    IconButton(
+                                        onClick = { onRequestDeleteArchiveFolder(year.year, null) },
+                                        modifier = Modifier.testTag("sms_archive_year_delete_${year.year}")
+                                    ) { Icon(Icons.Filled.Delete, contentDescription = "حذف مجلد السنة", tint = MaterialTheme.colorScheme.error) }
                                 }
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "فتح السنة")
                             }
@@ -1239,6 +1348,92 @@ fun SmsArchiveScreen(
         )
     }
 
+    if (folderRenameYear != null) {
+        AlertDialog(
+            onDismissRequest = { folderRenameYear = null },
+            title = { Text("إعادة تسمية مجلد الأرشيف") },
+            text = {
+                OutlinedTextField(
+                    value = folderRenameName,
+                    onValueChange = { folderRenameName = it },
+                    singleLine = true,
+                    label = { Text("اسم المجلد") },
+                    modifier = Modifier.fillMaxWidth().testTag("sms_archive_folder_rename_name")
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = folderRenameName.isNotBlank(),
+                    onClick = {
+                        val year = folderRenameYear ?: return@TextButton
+                        onRenameArchiveFolder(year, folderRenameMonth, folderRenameName)
+                        folderRenameYear = null
+                    },
+                    modifier = Modifier.testTag("sms_archive_folder_rename_confirm")
+                ) { Text("حفظ") }
+            },
+            dismissButton = { TextButton(onClick = { folderRenameYear = null }) { Text("إلغاء") } }
+        )
+    }
+    if (folderMoveYear != null && folderMoveMonth != null) {
+        AlertDialog(
+            onDismissRequest = { folderMoveYear = null; folderMoveMonth = null },
+            title = { Text("نقل مجلد الشهر") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("سيُنقل مجلد الشهر مع أرشيفاته وملفات مصدره ورسائله.")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = folderMoveToRoot, onCheckedChange = { folderMoveToRoot = it })
+                        Text("نقل إلى الجذر Root")
+                    }
+                    if (!folderMoveToRoot) {
+                        OutlinedTextField(
+                            value = folderMoveTargetYearText,
+                            onValueChange = { folderMoveTargetYearText = it.filter(Char::isDigit).take(4) },
+                            singleLine = true,
+                            label = { Text("السنة المستهدفة") },
+                            modifier = Modifier.fillMaxWidth().testTag("sms_archive_folder_move_target_year")
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = folderMoveToRoot ||
+                        folderMoveTargetYearText.toIntOrNull()?.let { it in 1900..2200 && it != folderMoveYear } == true,
+                    onClick = {
+                        val sourceYear = folderMoveYear ?: return@TextButton
+                        val month = folderMoveMonth ?: return@TextButton
+                        val targetYear = if (folderMoveToRoot) null else folderMoveTargetYearText.toIntOrNull()
+                        onMoveArchiveMonthFolder(sourceYear, month, targetYear)
+                        folderMoveYear = null
+                        folderMoveMonth = null
+                    },
+                    modifier = Modifier.testTag("sms_archive_folder_move_confirm")
+                ) { Text("نقل المجلد") }
+            },
+            dismissButton = { TextButton(onClick = { folderMoveYear = null; folderMoveMonth = null }) { Text("إلغاء") } }
+        )
+    }
+    state.pendingFolderDeletionSummary?.let { summary ->
+        AlertDialog(
+            onDismissRequest = onDismissDeleteArchiveFolder,
+            title = { Text("تأكيد حذف المجلد بالكامل") },
+            text = {
+                Text(
+                    "سيتم حذف المجلد ومحتوياته نهائياً: ${summary.folderCount} مجلد، " +
+                        "${summary.archiveCount} أرشيف، ${summary.messageCount} رسالة. لا يمكن التراجع عن الحذف."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = onConfirmDeleteArchiveFolder,
+                    modifier = Modifier.testTag("sms_archive_folder_delete_confirm")
+                ) { Text("حذف المجلد ومحتوياته", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = onDismissDeleteArchiveFolder) { Text("إلغاء") } }
+        )
+    }
     renameArchiveId?.let { archiveId ->
         ModalBottomSheet(
             onDismissRequest = { renameArchiveId = null },
@@ -1934,7 +2129,7 @@ private fun ColumnIndexField(
 }
 
 @Composable
-private fun SmsMessageSearchResultCard(hit: SmsMessageSearchHit, onClick: () -> Unit) {
+private fun SmsMessageSearchResultCard(hit: SmsMessageSearchHit, query: String, onClick: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
         shape = MaterialTheme.shapes.large,
@@ -1944,26 +2139,60 @@ private fun SmsMessageSearchResultCard(hit: SmsMessageSearchHit, onClick: () -> 
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.AutoMirrored.Filled.Message, null, tint = MaterialTheme.colorScheme.primary)
-                Text(hit.archiveName, Modifier.weight(1f).padding(horizontal = 9.dp),
-                    style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                Text(
+                    hit.peerNameRaw.ifBlank { hit.senderRaw + " ↔ " + hit.receiverRaw },
+                    Modifier.weight(1f).padding(horizontal = 9.dp),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
                 Text(formatSmsDate(hit.timestampMs), style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Text(
-                hit.peerNameRaw.ifBlank { hit.senderRaw + " ↔ " + hit.receiverRaw },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                hit.body,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis
-            )
+            SmsHighlightedSearchText(hit.body, query, maxLines = 3)
             Text("فتح المحادثة", style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary, modifier = Modifier.align(Alignment.End))
         }
     }
+}
+
+@Composable
+private fun SmsHighlightedSearchText(text: String, query: String, maxLines: Int) {
+    val cleanQuery = query.trim()
+    val highlightBackground = MaterialTheme.colorScheme.tertiaryContainer
+    val highlightForeground = MaterialTheme.colorScheme.onTertiaryContainer
+    val highlighted = remember(text, cleanQuery, highlightBackground, highlightForeground) {
+        buildAnnotatedString {
+            if (cleanQuery.isEmpty()) {
+                append(text)
+            } else {
+                var cursor = 0
+                while (cursor < text.length) {
+                    val match = text.indexOf(cleanQuery, startIndex = cursor, ignoreCase = true)
+                    if (match < 0) {
+                        append(text.substring(cursor))
+                        break
+                    }
+                    if (match > cursor) append(text.substring(cursor, match))
+                    withStyle(
+                        SpanStyle(
+                            background = highlightBackground,
+                            color = highlightForeground,
+                            fontWeight = FontWeight.Bold
+                        )
+                    ) {
+                        append(text.substring(match, match + cleanQuery.length))
+                    }
+                    cursor = match + cleanQuery.length
+                }
+            }
+        }
+    }
+    Text(
+        text = highlighted,
+        style = MaterialTheme.typography.bodyMedium,
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis
+    )
 }
 
 @Composable

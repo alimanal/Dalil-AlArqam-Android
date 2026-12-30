@@ -365,6 +365,27 @@ if ! wait_for_android15_stable_user; then
   exit 1
 fi
 
+# This gate validates Daleel's own encrypted BackupEngine file format, not Android
+# Auto Backup/restore. The Android 15 Google APIs PS16K image has a reproducible
+# system_server SIGSEGV in UserBackupManagerService.dataChangedImpl on backup-0
+# during package-change handling. Disable only the platform Backup Manager in this
+# disposable CI emulator before installing the app; this does not disable, bypass,
+# or alter Daleel's encrypted backup implementation or any production-device setting.
+echo "Disabling Android platform Auto Backup on the disposable Android 15 CI emulator."
+bmgr_disable_output="$(timeout 30s adb -s "$emulator_serial" shell bmgr enable false 2>&1 | tr -d '\r')"
+echo "$bmgr_disable_output"
+if [[ "$bmgr_disable_output" != *"Backup Manager now disabled"* ]]; then
+  echo "::error::Android platform Backup Manager could not be disabled for this isolated CI emulator."
+  timeout 15s adb -s "$emulator_serial" shell bmgr enabled || true
+  exit 1
+fi
+bmgr_state="$(timeout 20s adb -s "$emulator_serial" shell bmgr enabled 2>&1 | tr -d '\r')"
+echo "$bmgr_state"
+if [[ "$bmgr_state" != *"Backup Manager currently disabled"* ]]; then
+  echo "::error::Android platform Backup Manager is still enabled; refusing to run the unstable PS16K instrumentation environment."
+  exit 1
+fi
+
 # This Android 15 / 16 KB AVD intermittently crashed inside ART's JIT code cache:
 # SIGSEGV at PC 0 from kotlin.coroutines.jvm.internal.ContinuationImpl.<init>.
 # This is a guest-runtime failure, not an app/SQLCipher assertion. Disable JIT for
