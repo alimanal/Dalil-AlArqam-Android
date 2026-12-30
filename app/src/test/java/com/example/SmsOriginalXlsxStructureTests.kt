@@ -278,6 +278,30 @@ class SmsOriginalXlsxStructureTests {
                 )
                 assertNotNull(warm.sampleRows.firstOrNull())
                 assertNotNull(SmsColumnDetector.detect(warm.sampleRows).mapping)
+
+                // Exercise the general local reader recovery path independently from the
+                // optimized seekable template inspector. It must resolve the same sheet set
+                // for Strict OOXML, missing relationships, root worksheet paths and blank tabs.
+                SmsStreamingReaderFactory.open(warmFile, directory, previewMode = true).use { reader ->
+                    val sheets = reader.sheets()
+                    assertEquals(
+                        "The fallback reader must recover every declared tab in fixture " + names[index],
+                        if (index == 3) 2 else 1,
+                        sheets.size
+                    )
+                    val smsMatches = sheets.mapNotNull { sheet ->
+                        val rows = reader.readSampleRows(sheet, 60)
+                        rows.takeIf { SmsTemplatePeek.matchesStrictSmsTemplate(names[index], it) }
+                            ?.let { sheet to it }
+                    }
+                    assertEquals(
+                        "Exactly one tab must match SMS in fixture " + names[index],
+                        1,
+                        smsMatches.size
+                    )
+                    assertEquals("رسائل خاصة".takeIf { index == 3 } ?: "رسائل مخصصة",
+                        smsMatches.single().first.name)
+                }
                 warmFile.delete()
             }
 
