@@ -20,9 +20,10 @@ import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 
 /**
- * Excel-only SMS template gate. File-backed XLSX uses ZipFile; SAF streams use a bounded
- * ZipInputStream peek. Unsupported extensions and contact-named workbooks return NO_MATCH
- * before reading the supplied file or stream.
+ * Excel-only SMS template gate. Production import stages each SAF document once and calls
+ * the file-backed ZipFile inspector; the bounded InputStream overload remains only for
+ * isolated stream compatibility tests. Unsupported extensions and contact-named workbooks
+ * return NO_MATCH before reading the supplied file or stream.
  */
 internal object SmsTemplatePeek {
     private const val HEADER_SCAN_ROWS = 200
@@ -37,6 +38,7 @@ internal object SmsTemplatePeek {
     // decompressing the remainder of the workbook.
     private const val MAX_STREAM_XLSX_PEEK_BYTES = 2 * 1024 * 1024
     private const val MAX_PEEK_SHARED_STRING_INDEXES = 4_096
+    private const val MAX_PEEK_SHARED_STRING_INDEX_TO_SCAN = 100_000L
     // The approved SNo/Name/Phone/Body/Date/Type export has appeared with 9,017
     // unique shared strings. The separate 8 MiB byte budget remains the hard heap bound.
     private const val MAX_SHARED_STRINGS = 16_384
@@ -60,19 +62,40 @@ internal object SmsTemplatePeek {
         "xl/theme/theme1.xml"
     )
 
+    private fun ensureInspectionActive() {
+        if (Thread.currentThread().isInterrupted) {
+            throw java.util.concurrent.CancellationException("تم إيقاف فحص XLSX المحلي بعد انتهاء المهلة.")
+        }
+    }
+
     fun inspect(fileName: String, file: File): SmsTemplatePeekResult =
         inspectWithSnapshot(fileName, file).result
 
     /** Returns the bounded, already-classified sample so the preview does not parse it again. */
     fun inspectWithSnapshot(fileName: String, file: File): SmsTemplatePeekInspection {
-        if (!isExcelWorkbookName(fileName)) return SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
-        if (!file.isFile || file.length() <= 0L) return SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
+        if (!isSupportedStagedSmsFileName(fileName)) {
+            return SmsTemplatePeekInspection(
+                SmsTemplatePeekResult.NO_MATCH,
+                rejectionReason = "امتداد الملف أو اسمه غير مؤهل لفحص أرشيف SMS."
+            )
+        }
+        if (!file.isFile || file.length() <= 0L) {
+            return SmsTemplatePeekInspection(
+                SmsTemplatePeekResult.NO_MATCH,
+                rejectionReason = "الملف المرحلي فارغ أو غير موجود."
+            )
+        }
         return when (fileName.substringAfterLast('.', "").lowercase()) {
             "xlsx", "xlsm" -> inspectXlsx(fileName, file)
             "xls" -> inspectXls(fileName, file)
+            "csv", "tsv" -> inspectDelimitedFileWithSnapshot(fileName, file)
             else -> SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
         }
     }
+
+    private fun isSupportedStagedSmsFileName(fileName: String): Boolean =
+        !SmsArchiveFilenameParser.isExcludedNonSmsFileName(fileName) &&
+            fileName.substringAfterLast('.', "").lowercase() in setOf("xlsx", "xlsm", "xls", "csv", "tsv")
 
     /**
      * Fast non-seekable Excel precheck. XLSX uses ZipInputStream, identifies a header only
@@ -213,6 +236,7 @@ internal object SmsTemplatePeek {
         var count = 0
         var firstSheetName: String? = null
         while (event != XmlPullParser.END_DOCUMENT) {
+            ensureInspectionActive()
             if (event == XmlPullParser.START_TAG && parser.name == "sheet") {
                 count++
                 if (firstSheetName == null) {
@@ -283,29 +307,82 @@ internal object SmsTemplatePeek {
     }
 
     private fun inspectXlsx(fileName: String, file: File): SmsTemplatePeekInspection {
+        val diagnostics = ArrayList<SmsTemplateSheetDiagnostic>()
+        var declaredSheetCount: Int? = null
+        fun rejected(result: SmsTemplatePeekResult, reason: String) =
+            SmsTemplatePeekInspection(
+                result = result,
+                sheetDiagnostics = diagnostics.toList(),
+                rejectionReason = reason,
+                declaredSheetCount = declaredSheetCount
+            )
+
         return try {
             ZipFile(file).use { zip ->
+                ensureInspectionActive()
                 val workbookEntry = zip.getEntry("xl/workbook.xml")
-                    ?: return SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
+                    ?: return rejected(SmsTemplatePeekResult.NO_MATCH, "الملف لا يحتوي xl/workbook.xml.")
                 val sheetReferences = zip.getInputStream(workbookEntry).use(::readWorkbookSheetReferences)
-                if (sheetReferences.isEmpty() || sheetReferences.size > MAX_XLSX_SHEETS_TO_INSPECT) {
-                    return SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
+                declaredSheetCount = sheetReferences.size
+                if (sheetReferences.isEmpty()) {
+                    return rejected(SmsTemplatePeekResult.NO_MATCH, "ملف workbook.xml لا يعلن أي أوراق عمل.")
                 }
-                val relationshipsEntry = zip.getEntry("xl/_rels/workbook.xml.rels")
-                    ?: return SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
-                val relationships = zip.getInputStream(relationshipsEntry).use(::readWorkbookRelationships)
+                if (sheetReferences.size > MAX_XLSX_SHEETS_TO_INSPECT) {
+                    diagnostics += sheetReferences.mapIndexed { index, reference ->
+                        SmsTemplateSheetDiagnostic(
+                            sheetName = reference.name.ifBlank { "ورقة ${index + 1}" },
+                            entryPath = null,
+                            rowCount = 0,
+                            firstHeaderRow = null,
+                            populated = null,
+                            reason = "لم تُفحص الورقة لأن عدد التبويبات تجاوز الحد الآمن $MAX_XLSX_SHEETS_TO_INSPECT."
+                        )
+                    }
+                    return rejected(
+                        SmsTemplatePeekResult.NO_MATCH,
+                        "عدد الأوراق ${sheetReferences.size} يتجاوز الحد الآمن $MAX_XLSX_SHEETS_TO_INSPECT."
+                    )
+                }
 
-                // XLSX sheet order in workbook.xml is not guaranteed to match ZIP entry order.
-                // Inspect every bounded worksheet prefix through its relationship target, so an
-                // SMS sheet on sheet2 is not hidden by an empty sheet1 (or vice versa).
-                val unresolvedSheets = ArrayList<XlsxWorksheetPeek>(sheetReferences.size)
-                for (sheetReference in sheetReferences) {
-                    val sheetPath = relationships[sheetReference.relationshipId]
-                        ?.let(::normalizeWorksheetTarget)
-                        ?: return SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
+                // Inspect tabs one at a time. Empty tabs are allowed; the first populated
+                // tab must match an approved SMS template. A populated non-SMS tab returns
+                // immediately, before later worksheet entries or sharedStrings are opened.
+                val relationshipsEntry = zip.getEntry("xl/_rels/workbook.xml.rels")
+                val relationships = relationshipsEntry?.let { entry ->
+                    zip.getInputStream(entry).use(::readWorkbookRelationships)
+                }.orEmpty()
+                var matchedSheet: SmsTemplatePeekInspection? = null
+
+                for ((index, sheetReference) in sheetReferences.withIndex()) {
+                    ensureInspectionActive()
+                    val sheetName = sheetReference.name.ifBlank { "ورقة ${index + 1}" }
+                    val relationshipTarget = sheetReference.relationshipId
+                        .takeIf(String::isNotBlank)
+                        ?.let(relationships::get)
+                    val sheetPath = SmsXlsxStreamingReader.resolveSmsXlsxWorksheetEntryPath(
+                        zip = zip,
+                        target = relationshipTarget,
+                        fallbackIndex = index + 1
+                    ) ?: run {
+                        diagnostics += SmsTemplateSheetDiagnostic(
+                            sheetName = sheetName,
+                            entryPath = relationshipTarget,
+                            rowCount = 0,
+                            firstHeaderRow = null,
+                            populated = null,
+                            reason = "تعذر إيجاد ملف الورقة من العلاقة أو من المسار التقليدي worksheets/sheet${index + 1}.xml."
+                        )
+                        return rejected(
+                            SmsTemplatePeekResult.INDETERMINATE,
+                            "تعذر حل مسار الورقة $sheetName."
+                        )
+                    }
                     val worksheetEntry = zip.getEntry(sheetPath)
-                        ?: return SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
-                    val sheetName = sheetReference.name.ifBlank { "ورقة 1" }
+                        ?: return rejected(
+                            SmsTemplatePeekResult.INDETERMINATE,
+                            "مدخل ZIP للورقة غير موجود: $sheetPath."
+                        )
+
                     val rows = zip.getInputStream(worksheetEntry).use { input ->
                         readWorksheetPrefix(
                             input,
@@ -314,100 +391,178 @@ internal object SmsTemplatePeek {
                             maxPreviewRows = MAX_TEMPLATE_PEEK_ROWS + VALID_DATA_ROWS_AFTER_HEADER
                         )
                     }
-                    // Empty-prefix is not sufficient evidence that a worksheet is empty:
-                    // some workbooks keep long leading gaps before their first populated row.
-                    // Scan the remaining worksheet only when the bounded sample is empty.
-                    val hasContent = rows.isNotEmpty() || zip.getInputStream(worksheetEntry).use(::worksheetContainsValues)
-                    unresolvedSheets += XlsxWorksheetPeek(sheetName, sheetPath, rows, hasContent)
-                }
+                    val hasContent = rows.isNotEmpty() ||
+                        zip.getInputStream(worksheetEntry).use(::worksheetContainsValues)
+                    val relationshipNote = when {
+                        relationshipsEntry == null ->
+                            "علاقة workbook.rels غير موجودة؛ استُخدم ترتيب الأوراق التقليدي."
+                        relationshipTarget.isNullOrBlank() ->
+                            "معرّف العلاقة مفقود؛ استُخدم ترتيب الأوراق التقليدي."
+                        relationshipTarget.replace('\\', '/').trimStart('/') != sheetPath ->
+                            "تم تطبيع مسار العلاقة إلى $sheetPath."
+                        else -> "مسار العلاقة حُلّ بنجاح."
+                    }
 
-                // Resolve the union once. Re-reading a large sharedStrings.xml separately for
-                // each tab can multiply preview time on workbooks with harmless empty tabs.
-                val requestedIndexes = LinkedHashSet<Long>()
-                unresolvedSheets.forEach { worksheet ->
-                    collectSharedStringIndexes(worksheet.rows).forEach { index ->
-                        if (index !in requestedIndexes && requestedIndexes.size >= MAX_PEEK_SHARED_STRING_INDEXES) {
-                            throw IOException("تجاوزت معاينة المصنف متعدد الأوراق حد مؤشرات السلاسل المشتركة.")
+                    if (!hasContent) {
+                        diagnostics += SmsTemplateSheetDiagnostic(
+                            sheetName,
+                            sheetPath,
+                            rows.size,
+                            null,
+                            false,
+                            "الورقة فارغة. $relationshipNote"
+                        )
+                        continue
+                    }
+
+                    if (rows.isEmpty()) {
+                        diagnostics += SmsTemplateSheetDiagnostic(
+                            sheetName,
+                            sheetPath,
+                            0,
+                            null,
+                            true,
+                            "الورقة تحتوي بيانات، لكن لا توجد صفوف قابلة للقراءة ضمن نافذة 200 صف. $relationshipNote"
+                        )
+                        return rejected(
+                            SmsTemplatePeekResult.NO_MATCH,
+                            "الورقة $sheetName تحتوي بيانات دون صفوف SMS قابلة للقراءة."
+                        )
+                    }
+
+                    // Resolve only the shared strings requested by this tab. Do not union
+                    // indexes from later worksheets before the current tab is classified.
+                    val requestedIndexes = collectSharedStringIndexes(rows)
+                    if (requestedIndexes.size > MAX_PEEK_SHARED_STRING_INDEXES) {
+                        return rejected(
+                            SmsTemplatePeekResult.INDETERMINATE,
+                            "المعاينة تحتاج أكثر من $MAX_PEEK_SHARED_STRING_INDEXES مؤشراً لسلاسل XLSX المشتركة في الورقة $sheetName."
+                        )
+                    }
+                    val sharedStringsEntry = zip.getEntry("xl/sharedStrings.xml")
+                    if (requestedIndexes.isNotEmpty() && sharedStringsEntry == null) {
+                        return rejected(
+                            SmsTemplatePeekResult.INDETERMINATE,
+                            "توجد خلايا من نوع shared string لكن xl/sharedStrings.xml مفقود."
+                        )
+                    }
+                    val maximumSharedStringIndex = requestedIndexes.maxOrNull()
+                    if (maximumSharedStringIndex != null &&
+                        maximumSharedStringIndex > MAX_PEEK_SHARED_STRING_INDEX_TO_SCAN
+                    ) {
+                        return rejected(
+                            SmsTemplatePeekResult.INDETERMINATE,
+                            "أعلى مؤشر shared string هو $maximumSharedStringIndex ويتجاوز حد المسح السريع $MAX_PEEK_SHARED_STRING_INDEX_TO_SCAN."
+                        )
+                    }
+                    val sharedStrings = if (requestedIndexes.isEmpty() || sharedStringsEntry == null) {
+                        emptyMap()
+                    } else {
+                        zip.getInputStream(sharedStringsEntry).use { input ->
+                            readSharedStrings(input, requestedIndexes)
                         }
-                        requestedIndexes += index
                     }
-                }
-                val sharedStringsEntry = zip.getEntry("xl/sharedStrings.xml")
-                val sharedStrings = if (requestedIndexes.isEmpty() || sharedStringsEntry == null) {
-                    emptyMap()
-                } else {
-                    zip.getInputStream(sharedStringsEntry).use { input ->
-                        readSharedStrings(input, requestedIndexes)
-                    }
-                }
 
-                var matchedSheet: SmsTemplatePeekInspection? = null
-                for (worksheet in unresolvedSheets) {
-                    val resolvedSample = resolveSharedStringReferences(worksheet.rows, sharedStrings)
+                    val resolvedSample = resolveSharedStringReferences(rows, sharedStrings)
                     val unresolved = resolvedSample.any { row ->
                         row.cells.any { it.startsWith(SHARED_PREFIX) }
                     }
+                    val detection = SmsColumnDetector.detect(resolvedSample)
+                    val headerRow = detection.headerRowNumber
                     if (unresolved) {
-                        return SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
+                        diagnostics += SmsTemplateSheetDiagnostic(
+                            sheetName,
+                            sheetPath,
+                            resolvedSample.size,
+                            headerRow,
+                            true,
+                            "تعذر حل مؤشر سلسلة مشتركة في صفوف المعاينة. $relationshipNote"
+                        )
+                        return rejected(
+                            SmsTemplatePeekResult.INDETERMINATE,
+                            "تعذر حل جميع قيم sharedStrings في الورقة $sheetName."
+                        )
                     }
-                    val resolvedHeaderRow = SmsColumnDetector.detect(resolvedSample)
-                        .takeIf { it.mapping != null }
-                        ?.headerRowNumber
-                    val sample = if (resolvedHeaderRow != null) {
-                        // Return only the header and five non-empty evidence rows. The seekable
-                        // parser scans the full 200-row header window before resolving shared
-                        // strings, but that must not expand the reusable preview sample.
+
+                    val matchedHeaderRow = headerRow.takeIf { detection.mapping != null }
+                    val sample = if (matchedHeaderRow != null) {
                         resolvedSample
-                            .filter { it.rowNumber >= resolvedHeaderRow }
+                            .filter { it.rowNumber >= matchedHeaderRow }
                             .take(1 + VALID_DATA_ROWS_AFTER_HEADER)
                     } else {
                         resolvedSample
                     }
-                    if (sample.isEmpty()) {
-                        if (worksheet.hasContent) {
-                            return SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
+                    val strictMatch = isStrictSmsTemplate(
+                        fileName,
+                        sample,
+                        maximumHeaderRow = MAX_TEMPLATE_PEEK_ROWS.toLong()
+                    )
+                    if (!strictMatch) {
+                        val reason = when {
+                            headerRow != null && headerRow > MAX_TEMPLATE_PEEK_ROWS ->
+                                "عُثر على صف ترويسة عند $headerRow بعد حد 200 صف."
+                            headerRow != null ->
+                                "صف الترويسة $headerRow لا يطابق أحد قوالب SMS السبعة المعتمدة."
+                            else ->
+                                "لم يُعثر على ترويسة من قوالب SMS السبعة ضمن أول 200 صف."
                         }
-                        continue
+                        diagnostics += SmsTemplateSheetDiagnostic(
+                            sheetName,
+                            sheetPath,
+                            resolvedSample.size,
+                            headerRow,
+                            true,
+                            "$reason $relationshipNote"
+                        )
+                        return rejected(
+                            SmsTemplatePeekResult.NO_MATCH,
+                            "الورقة $sheetName: $reason"
+                        )
                     }
 
-                    if (!isStrictSmsTemplate(
-                            fileName,
-                            sample,
-                            maximumHeaderRow = MAX_TEMPLATE_PEEK_ROWS.toLong()
-                        )
-                    ) {
-                        // Do not silently ignore another populated worksheet. A workbook is
-                        // accepted only when it contains exactly one approved SMS sheet and all
-                        // remaining worksheets are genuinely empty. This keeps CDR/contact tabs
-                        // from being folded into an SMS archive.
-                        return SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
-                    }
+                    diagnostics += SmsTemplateSheetDiagnostic(
+                        sheetName,
+                        sheetPath,
+                        resolvedSample.size,
+                        headerRow,
+                        true,
+                        "مطابقة لقالب SMS معتمد. $relationshipNote"
+                    )
                     if (matchedSheet != null) {
-                        // Multiple SMS sheets in one workbook are ambiguous for the one-sheet
-                        // archive mapping and remain rejected rather than merged implicitly.
-                        return SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
+                        return rejected(
+                            SmsTemplatePeekResult.NO_MATCH,
+                            "المصنف يحتوي أكثر من ورقة SMS مطابقة؛ لا تُدمج الأوراق تلقائياً."
+                        )
                     }
                     matchedSheet = SmsTemplatePeekInspection(
                         result = SmsTemplatePeekResult.MATCH,
-                        sheetName = worksheet.sheetName,
+                        sheetName = sheetName,
                         sampleRows = sample,
-                        sheetEntryPath = worksheet.sheetPath
+                        sheetEntryPath = sheetPath
                     )
                 }
 
-                matchedSheet ?: SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
+                matchedSheet?.copy(
+                    sheetDiagnostics = diagnostics.toList(),
+                    declaredSheetCount = declaredSheetCount
+                ) ?: SmsTemplatePeekInspection(
+                    result = SmsTemplatePeekResult.NO_MATCH,
+                    sheetDiagnostics = diagnostics.toList(),
+                    rejectionReason = "لم يتضمن المصنف ورقة غير فارغة تطابق قالب SMS معتمداً.",
+                    declaredSheetCount = declaredSheetCount
+                )
             }
-        } catch (_: Exception) {
-            SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
+        } catch (cancelled: java.util.concurrent.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            SmsTemplatePeekInspection(
+                result = SmsTemplatePeekResult.INDETERMINATE,
+                sheetDiagnostics = diagnostics.toList(),
+                rejectionReason = "تعذر تحليل XLSX محلياً: ${error.message ?: error.javaClass.simpleName}.",
+                declaredSheetCount = declaredSheetCount
+            )
         }
     }
-
-    private data class XlsxWorksheetPeek(
-        val sheetName: String,
-        val sheetPath: String,
-        val rows: List<SmsRawSpreadsheetRow>,
-        val hasContent: Boolean
-    )
 
     private fun worksheetContainsValues(input: InputStream): Boolean {
         val bounded = BoundedInputStream(input, MAX_EMPTY_WORKSHEET_SCAN_BYTES)
@@ -418,6 +573,7 @@ internal object SmsTemplatePeek {
             var insideCell = false
             var event = parser.eventType
             while (event != XmlPullParser.END_DOCUMENT) {
+            ensureInspectionActive()
                 when (event) {
                     XmlPullParser.START_TAG -> if (parser.name == "c") insideCell = true
                     XmlPullParser.TEXT -> if (insideCell && !parser.text.isNullOrBlank()) return true
@@ -427,6 +583,8 @@ internal object SmsTemplatePeek {
             }
             // Reaching the scan cap means the extra worksheet was not proven empty.
             bounded.limitReached
+        } catch (cancelled: java.util.concurrent.CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             // A truncated or malformed extra sheet is ambiguous; reject it conservatively.
             true
@@ -435,6 +593,15 @@ internal object SmsTemplatePeek {
 
     private data class WorkbookSheetReference(val name: String, val relationshipId: String)
 
+    private fun XmlPullParser.attributeValueByLocalName(localName: String): String? {
+        for (index in 0 until attributeCount) {
+            if (getAttributeName(index).substringAfterLast(':').equals(localName, ignoreCase = true)) {
+                return getAttributeValue(index)
+            }
+        }
+        return null
+    }
+
     private fun readWorkbookSheetReferences(input: InputStream): List<WorkbookSheetReference> {
         val parser = Xml.newPullParser()
         parser.configureSmsSpreadsheetParser()
@@ -442,12 +609,10 @@ internal object SmsTemplatePeek {
         val references = ArrayList<WorkbookSheetReference>(1)
         var event = parser.eventType
         while (event != XmlPullParser.END_DOCUMENT) {
-            if (event == XmlPullParser.START_TAG && parser.name == "sheet") {
-                val name = parser.getAttributeValue(null, "name").orEmpty()
-                val relationshipId = parser.getAttributeValue(
-                    "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
-                    "id"
-                ) ?: parser.getAttributeValue(null, "r:id").orEmpty()
+            ensureInspectionActive()
+            if (event == XmlPullParser.START_TAG && parser.name.substringAfterLast(':') == "sheet") {
+                val name = parser.attributeValueByLocalName("name").orEmpty()
+                val relationshipId = parser.attributeValueByLocalName("id").orEmpty()
                 // Keep every declared worksheet. A missing relationship is ambiguous and
                 // must not make an otherwise hidden extra sheet disappear from validation.
                 references += WorkbookSheetReference(name, relationshipId)
@@ -464,9 +629,10 @@ internal object SmsTemplatePeek {
         parser.setInput(input, "UTF-8")
         var event = parser.eventType
         while (event != XmlPullParser.END_DOCUMENT) {
-            if (event == XmlPullParser.START_TAG && parser.name == "Relationship") {
-                val id = parser.getAttributeValue(null, "Id")
-                val target = parser.getAttributeValue(null, "Target")
+            ensureInspectionActive()
+            if (event == XmlPullParser.START_TAG && parser.name.substringAfterLast(':') == "Relationship") {
+                val id = parser.attributeValueByLocalName("Id") ?: parser.attributeValueByLocalName("id")
+                val target = parser.attributeValueByLocalName("Target")
                 if (!id.isNullOrBlank() && !target.isNullOrBlank()) relationships[id] = target
             }
             event = parser.next()
@@ -511,6 +677,7 @@ internal object SmsTemplatePeek {
         val value = StringBuilder()
 
         while (event != XmlPullParser.END_DOCUMENT) {
+            ensureInspectionActive()
             if (Thread.currentThread().isInterrupted) {
                 throw java.io.InterruptedIOException("تم إلغاء فحص سلاسل XLSX المشتركة.")
             }
@@ -592,6 +759,7 @@ internal object SmsTemplatePeek {
             val value = StringBuilder()
 
             while (event != XmlPullParser.END_DOCUMENT && index <= maximumRequiredIndex) {
+                ensureInspectionActive()
                 if ((parserEvents++ and 0xFFL) == 0L && Thread.currentThread().isInterrupted) {
                     throw java.io.InterruptedIOException("تم إلغاء فحص سلاسل XLSX المشتركة.")
                 }
@@ -660,6 +828,7 @@ internal object SmsTemplatePeek {
         val maximumPreviewRow = maxPreviewRows
 
         while (event != XmlPullParser.END_DOCUMENT && !done) {
+            ensureInspectionActive()
             when (event) {
                 XmlPullParser.START_TAG -> when (parser.name) {
                     "row" -> {
@@ -772,36 +941,193 @@ internal object SmsTemplatePeek {
         }
     }
 
+    private fun inspectDelimitedFileWithSnapshot(
+        fileName: String,
+        file: File
+    ): SmsTemplatePeekInspection {
+        return try {
+            val output = ByteArrayOutputStream(MAX_DELIMITED_PEEK_BYTES)
+            val buffer = ByteArray(8 * 1024)
+            var reachedEof = false
+            FileInputStream(file).use { input ->
+                while (output.size() < MAX_DELIMITED_PEEK_BYTES) {
+                    val remaining = MAX_DELIMITED_PEEK_BYTES - output.size()
+                    val count = SmsArchivePrecheck.readChunkWithProgress(
+                        input,
+                        buffer,
+                        0,
+                        minOf(buffer.size, remaining)
+                    )
+                    if (count < 0) {
+                        reachedEof = true
+                        break
+                    }
+                    if (count == 0) throw IOException("توقف فحص CSV المحلي دون تقدم.")
+                    output.write(buffer, 0, count)
+                }
+            }
+
+            val delimiter = if (fileName.endsWith(".tsv", ignoreCase = true)) '\t' else ','
+            val rows = ArrayList<SmsRawSpreadsheetRow>(HEADER_SCAN_ROWS + VALID_DATA_ROWS_AFTER_HEADER)
+            val text = output.toString(StandardCharsets.UTF_8.name())
+            BufferedReader(StringReader(text)).use { reader ->
+                var physicalLine = 0L
+                var headerRow: Long? = null
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    physicalLine++
+                    if (physicalLine > HEADER_SCAN_ROWS + HEADER_DATA_LOOKAHEAD_ROWS) break
+                    val cells = splitDelimitedLine(
+                        if (physicalLine == 1L) line.removePrefix("\uFEFF") else line,
+                        delimiter
+                    )
+                    if (cells.any(String::isNotBlank)) {
+                        rows += SmsRawSpreadsheetRow(file.nameWithoutExtension, physicalLine, cells)
+                        if (headerRow == null && SmsColumnDetector.isSmsHeaderRow(cells)) {
+                            headerRow = SmsColumnDetector.detect(rows).headerRowNumber
+                        }
+                        val currentHeader = headerRow
+                        if (currentHeader != null &&
+                            rows.count { it.rowNumber > currentHeader } >= VALID_DATA_ROWS_AFTER_HEADER
+                        ) break
+                    }
+                }
+            }
+
+            val detection = SmsColumnDetector.detect(rows)
+            val firstHeaderRow = detection.headerRowNumber
+            val strictMatch = isStrictSmsTemplate(
+                fileName,
+                rows,
+                maximumHeaderRow = HEADER_SCAN_ROWS.toLong()
+            )
+            val sheetDiagnostic = SmsTemplateSheetDiagnostic(
+                sheetName = file.nameWithoutExtension,
+                entryPath = null,
+                rowCount = rows.size,
+                firstHeaderRow = firstHeaderRow,
+                populated = rows.isNotEmpty(),
+                reason = when {
+                    strictMatch -> "CSV محلي يطابق قالب SMS معتمداً."
+                    firstHeaderRow != null ->
+                        "صف الترويسة $firstHeaderRow لا يطابق أحد قوالب SMS السبعة المعتمدة."
+                    !reachedEof ->
+                        "لم يكتمل فحص أول 128 KiB؛ لم يُعثر على ترويسة مطابقة في النافذة المقروءة."
+                    else ->
+                        "لم يُعثر على ترويسة من قوالب SMS السبعة ضمن أول 200 سطر."
+                }
+            )
+            if (strictMatch && firstHeaderRow != null) {
+                val sample = rows.asSequence()
+                    .filter { it.rowNumber >= firstHeaderRow }
+                    .take(VALID_DATA_ROWS_AFTER_HEADER + 1)
+                    .toList()
+                SmsTemplatePeekInspection(
+                    result = SmsTemplatePeekResult.MATCH,
+                    sheetName = file.nameWithoutExtension,
+                    sampleRows = sample,
+                    sheetDiagnostics = listOf(sheetDiagnostic),
+                    declaredSheetCount = 1
+                )
+            } else {
+                SmsTemplatePeekInspection(
+                    result = if (reachedEof) SmsTemplatePeekResult.NO_MATCH else SmsTemplatePeekResult.INDETERMINATE,
+                    sheetDiagnostics = listOf(sheetDiagnostic),
+                    rejectionReason = sheetDiagnostic.reason,
+                    declaredSheetCount = 1
+                )
+            }
+        } catch (error: Exception) {
+            SmsTemplatePeekInspection(
+                result = SmsTemplatePeekResult.INDETERMINATE,
+                rejectionReason = "تعذر تحليل CSV محلياً: ${error.message ?: error.javaClass.simpleName}.",
+                sheetDiagnostics = listOf(
+                    SmsTemplateSheetDiagnostic(
+                        sheetName = file.nameWithoutExtension,
+                        entryPath = null,
+                        rowCount = 0,
+                        firstHeaderRow = null,
+                        populated = null,
+                        reason = error.message ?: error.javaClass.simpleName
+                    )
+                )
+            )
+        }
+    }
+
     private fun inspectXls(fileName: String, file: File): SmsTemplatePeekInspection {
         return try {
             SmsXlsStreamingReader(file).use { reader ->
-                val sheet = reader.sheets().singleOrNull()
-                    ?: return SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
+                val sheets = reader.sheets()
+                if (sheets.size != 1) {
+                    return SmsTemplatePeekInspection(
+                        result = SmsTemplatePeekResult.NO_MATCH,
+                        sheetDiagnostics = sheets.map { sheet ->
+                            SmsTemplateSheetDiagnostic(
+                                sheetName = sheet.name,
+                                entryPath = null,
+                                rowCount = 0,
+                                firstHeaderRow = null,
+                                populated = null,
+                                reason = "ملفات XLS ذات الأوراق المتعددة تحتاج مراجعة منفصلة؛ لم يُفحص هذا التبويب."
+                            )
+                        },
+                        rejectionReason = "عدد أوراق XLS هو ${sheets.size}؛ يدعم فحص XLS الحالي ورقة واحدة فقط.",
+                        declaredSheetCount = sheets.size
+                    )
+                }
+                val sheet = sheets.single()
                 val rows = reader.previewRowsSnapshot
                 val headerRow = SmsColumnDetector.detect(rows).headerRowNumber
-                if (headerRow != null && isStrictSmsTemplate(
-                        fileName,
-                        rows,
-                        maximumHeaderRow = HEADER_SCAN_ROWS.toLong()
-                    )
-                ) {
+                val strictMatch = headerRow != null && isStrictSmsTemplate(
+                    fileName,
+                    rows,
+                    maximumHeaderRow = HEADER_SCAN_ROWS.toLong()
+                )
+                val diagnostic = SmsTemplateSheetDiagnostic(
+                    sheetName = sheet.name,
+                    entryPath = null,
+                    rowCount = rows.size,
+                    firstHeaderRow = headerRow,
+                    populated = rows.isNotEmpty(),
+                    reason = if (strictMatch) {
+                        "ورقة XLS تطابق قالب SMS معتمداً."
+                    } else {
+                        when {
+                            headerRow != null -> "صف الترويسة $headerRow لا يطابق أحد قوالب SMS السبعة المعتمدة."
+                            else -> "لم يُعثر على ترويسة SMS ضمن أول 200 صف."
+                        }
+                    }
+                )
+                if (strictMatch) {
                     val boundedSample = rows.asSequence()
-                        .filter { it.rowNumber >= headerRow }
+                        .filter { it.rowNumber >= requireNotNull(headerRow) }
                         .take(VALID_DATA_ROWS_AFTER_HEADER + 1)
                         .toList()
                     SmsTemplatePeekInspection(
                         result = SmsTemplatePeekResult.MATCH,
                         sheetName = sheet.name,
-                        sampleRows = boundedSample
+                        sampleRows = boundedSample,
+                        sheetDiagnostics = listOf(diagnostic),
+                        declaredSheetCount = 1
                     )
                 } else {
-                    SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
+                    SmsTemplatePeekInspection(
+                        result = SmsTemplatePeekResult.NO_MATCH,
+                        sheetDiagnostics = listOf(diagnostic),
+                        rejectionReason = diagnostic.reason,
+                        declaredSheetCount = 1
+                    )
                 }
             }
         } catch (deadline: SmsXlsPreviewDeadlineExceededException) {
             throw deadline
-        } catch (_: Exception) {
-            SmsTemplatePeekInspection(SmsTemplatePeekResult.INDETERMINATE)
+        } catch (error: Exception) {
+            SmsTemplatePeekInspection(
+                SmsTemplatePeekResult.INDETERMINATE,
+                rejectionReason = "تعذر تحليل XLS محلياً: ${error.message ?: error.javaClass.simpleName}.",
+                declaredSheetCount = null
+            )
         }
     }
 
@@ -926,12 +1252,46 @@ internal enum class SmsTemplatePeekResult {
     INDETERMINATE
 }
 
+internal data class SmsTemplateSheetDiagnostic(
+    val sheetName: String,
+    val entryPath: String?,
+    val rowCount: Int,
+    val firstHeaderRow: Long?,
+    val populated: Boolean?,
+    val reason: String
+)
+
 internal data class SmsTemplatePeekInspection(
     val result: SmsTemplatePeekResult,
     val sheetName: String? = null,
     val sampleRows: List<SmsRawSpreadsheetRow> = emptyList(),
-    val sheetEntryPath: String? = null
-)
+    val sheetEntryPath: String? = null,
+    val sheetDiagnostics: List<SmsTemplateSheetDiagnostic> = emptyList(),
+    val rejectionReason: String? = null,
+    val declaredSheetCount: Int? = null
+) {
+    fun diagnosticSummary(maxLength: Int = 1_800): String {
+        val resolvedSheetCount = declaredSheetCount ?: sheetDiagnostics.size.takeIf { it > 0 }
+        val sheetText = if (resolvedSheetCount == null) {
+            "عدد الأوراق غير معروف."
+        } else if (sheetDiagnostics.isEmpty()) {
+            "عدد الأوراق $resolvedSheetCount؛ لا تتوفر تفاصيل تبويبات قابلة للقراءة."
+        } else {
+            "عدد الأوراق $resolvedSheetCount" +
+                (if (sheetDiagnostics.size < resolvedSheetCount) "؛ تفاصيل ${sheetDiagnostics.size} تبويبات" else "") +
+                ": " + sheetDiagnostics.joinToString(" | ") { sheet ->
+                    sheet.sheetName + " [" + (sheet.entryPath ?: "مسار غير معروف") +
+                        "؛ صفوف=" + sheet.rowCount +
+                        "؛ أول ترويسة=" + (sheet.firstHeaderRow?.toString() ?: "غير موجودة") +
+                        "؛ بيانات=" + (sheet.populated?.toString() ?: "غير محسوم") +
+                        "؛ " + sheet.reason + "]"
+                }
+        }
+        return listOfNotNull(rejectionReason, sheetText)
+            .joinToString(" — ")
+            .take(maxLength)
+    }
+}
 
 
     private fun drainZipEntry(zip: ZipInputStream, budget: ZipEntryInflatedByteBudget) {

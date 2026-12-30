@@ -215,9 +215,18 @@ class SmsXlsxStreamingReaderTests {
             val previewReader = SmsStreamingReaderFactory.open(file, directory, previewMode = true)
             try {
                 val previewSample = previewReader.readSampleRows(previewReader.sheets().single(), 40)
-                assertNull(SmsColumnDetector.detect(previewSample).headerRowNumber)
-                assertEquals(65L, previewSample.last().rowNumber)
-                assertTrue(previewSample.none { it.rowNumber >= 200L })
+                assertEquals(
+                    "The local fallback preview must share the strict 200-row header window.",
+                    200L,
+                    SmsColumnDetector.detect(previewSample).headerRowNumber
+                )
+                assertEquals(
+                    "This fixture contains one data row after the header, so the preview holds two actual rows.",
+                    2,
+                    previewSample.size
+                )
+                assertEquals(200L, previewSample.first().rowNumber)
+                assertEquals(201L, previewSample.last().rowNumber)
             } finally {
                 previewReader.close()
             }
@@ -227,15 +236,25 @@ class SmsXlsxStreamingReaderTests {
     }
 
     @Test
-    fun csvAndTsvAreRejectedBeforeSmsPrecheckReadsTheirContent() {
+    fun stagedCsvIsInspectedLocallyWhileSafStreamPrecheckNeverReadsCsvContent() {
         val directory = java.nio.file.Files.createTempDirectory("sms-delimited-rejected").toFile()
         val file = File(directory, "messages.csv")
         try {
             file.writeText("Sends,Receives,DateSend,DateReceive,Messages\n771234567,712345678,2022-04-03,2022-04-03,مرحبا", Charsets.UTF_8)
             assertFalse(SmsStreamingReaderFactory.isSupportedExtension(file.name))
             assertFalse(SmsStreamingReaderFactory.isSupportedExtension("Contacts.xlsx"))
-            assertEquals(SmsTemplatePeekResult.NO_MATCH, SmsTemplatePeek.inspect(file.name, file))
-            assertEquals(SmsTemplatePeekResult.NO_MATCH, SmsTemplatePeek.inspect("جهات الاتصال.xlsx", file))
+            val localCsv = SmsTemplatePeek.inspectWithSnapshot(file.name, file)
+            assertEquals(
+                "A strict approved CSV template is accepted after local staging.",
+                SmsTemplatePeekResult.MATCH,
+                localCsv.result
+            )
+            assertNotNull(SmsColumnDetector.detect(localCsv.sampleRows).mapping)
+            assertEquals(
+                "A contact-named workbook stays excluded even when staged bytes contain an SMS-like CSV.",
+                SmsTemplatePeekResult.NO_MATCH,
+                SmsTemplatePeek.inspectWithSnapshot("جهات الاتصال.xlsx", file).result
+            )
             val bytes = "Sends,Receives,DateSend,DateReceive,Messages".toByteArray(Charsets.UTF_8)
             val input = java.io.ByteArrayInputStream(bytes)
             assertEquals(SmsTemplatePeekResult.NO_MATCH, SmsTemplatePeek.inspect(file.name, input))
@@ -467,7 +486,7 @@ class SmsXlsxStreamingReaderTests {
     }
 
     @Test
-    fun previewStopsAtHeaderAndFiveDataRowsAfterSearchingSixtyPhysicalRows() = runBlocking {
+    fun previewStopsAfterFiveDataRowsWhileSearchingTheFullTwoHundredRowHeaderWindow() = runBlocking {
         val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-preview-15-rows").toFile()
         val file = File(directory, "messages.xlsx")
         try {

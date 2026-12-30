@@ -27,7 +27,7 @@ import kotlinx.coroutines.ensureActive
  * itself as disabled.
  */
 internal fun XmlPullParser.configureSmsSpreadsheetParser() {
-    setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+    setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true)
     try {
         setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
     } catch (error: XmlPullParserException) {
@@ -73,6 +73,15 @@ internal class AndroidSmsSharedStringsDiskSpaceGuard(context: Context) : SmsShar
 }
 
 /** Reads XLSX worksheets one row at a time with shared strings held in memory. */
+private fun XmlPullParser.attributeValueByLocalName(localName: String): String? {
+    for (index in 0 until attributeCount) {
+        if (getAttributeName(index).substringAfterLast(':').equals(localName, ignoreCase = true)) {
+            return getAttributeValue(index)
+        }
+    }
+    return null
+}
+
 internal class SmsXlsxStreamingReader(
     private val file: File,
     private val cacheDirectory: File,
@@ -119,13 +128,13 @@ internal class SmsXlsxStreamingReader(
         if (validatedEntryPath.isNullOrBlank()) {
             return super<SmsStreamingSpreadsheetReader>.resolveValidatedSingleSheet(sheetName, null)
         }
-        val normalizedPath = normalizeSheetTarget(validatedEntryPath)
-        if (normalizedPath != validatedEntryPath ||
-            !normalizedPath.startsWith("xl/worksheets/") ||
-            !normalizedPath.endsWith(".xml") ||
-            normalizedPath.split('/').any { it.isBlank() || it == "." || it == ".." }
+        val actualPath = validatedEntryPath.replace('\\', '/')
+        if (actualPath.startsWith("/") ||
+            !actualPath.endsWith(".xml") ||
+            !actualPath.split('/').contains("worksheets") ||
+            actualPath.split('/').any { it.isBlank() || it == "." || it == ".." }
         ) return null
-        return zip.getEntry(normalizedPath)?.let { SmsWorkbookSheet(sheetName, normalizedPath) }
+        return zip.getEntry(actualPath)?.let { SmsWorkbookSheet(sheetName, actualPath) }
     }
 
     override fun sheets(): List<SmsWorkbookSheet> {
@@ -139,18 +148,13 @@ internal class SmsXlsxStreamingReader(
             var event = parser.eventType
             var fallbackIndex = 1
             while (event != XmlPullParser.END_DOCUMENT) {
-                if (event == XmlPullParser.START_TAG && parser.name == "sheet") {
-                    val name = parser.getAttributeValue(null, "name") ?: "ورقة $fallbackIndex"
-                    var relationshipId: String? = null
-                    for (i in 0 until parser.attributeCount) {
-                        if (parser.getAttributeName(i).endsWith("id")) {
-                            relationshipId = parser.getAttributeValue(i)
-                            break
-                        }
-                    }
+                if (event == XmlPullParser.START_TAG && parser.name.substringAfterLast(':') == "sheet") {
+                    val name = parser.attributeValueByLocalName("name") ?: "ورقة $fallbackIndex"
+                    val relationshipId = parser.attributeValueByLocalName("id")
                     val target = relationshipId?.let(relationships::get)
-                        ?: "worksheets/sheet$fallbackIndex.xml"
-                    result += SmsWorkbookSheet(name, normalizeSheetTarget(target))
+                    val entryPath = resolveSmsXlsxWorksheetEntryPath(zip, target, fallbackIndex)
+                        ?: normalizeSheetTarget(target ?: "worksheets/sheet$fallbackIndex.xml")
+                    result += SmsWorkbookSheet(name, entryPath)
                     fallbackIndex++
                 }
                 event = parser.next()
@@ -176,15 +180,13 @@ internal class SmsXlsxStreamingReader(
             // Reserve room for the approved laboratory template, but keep ordinary schemas
             // at five data rows. The strict header signature below is the only expansion gate.
             val maximumPreviewRow = PREVIEW_HEADER_SCAN_ROWS + maximumRequestedPreviewRows
+            // The preview reader is also the recovery path for nonstandard or
+            // relation-less packages. Read through the same 200-row header window as the
+            // local template inspector; resolving the shared-string table once below avoids
+            // repeatedly running the column detector over unresolved marker tokens.
             forEachRow(sheet) { row ->
                 if (row.rowNumber > maximumPreviewRow) return@forEachRow false
                 rawSample += row
-                val detection = SmsColumnDetector.detect(rawSample)
-                val headerRow = detection.headerRowNumber
-                if (detection.mapping != null && headerRow != null) {
-                    val dataRowsAfterHeader = rawSample.count { it.rowNumber > headerRow }
-                    if (dataRowsAfterHeader >= dataSampleLimit) return@forEachRow false
-                }
                 true
             }
             val resolved = resolvePreviewSharedStrings(rawSample)
@@ -537,6 +539,11 @@ internal class SmsXlsxStreamingReader(
                 val index = value.toIntOrNull()
                     ?: throw IOException("مؤشر السلسلة المشتركة في معاينة XLSX غير صالح.")
                 if (index < 0) throw IOException("مؤشر السلسلة المشتركة في معاينة XLSX سالب.")
+                if (index > MAX_PREVIEW_SHARED_STRING_INDEX_TO_SCAN) {
+                    throw IOException(
+                        "مؤشر السلسلة المشتركة $index يتجاوز حد المعاينة المحلي $MAX_PREVIEW_SHARED_STRING_INDEX_TO_SCAN."
+                    )
+                }
                 previewSharedStrings[index] ?: run {
                     if (index !in previewSharedStringIndexes &&
                         previewSharedStringIndexes.size >= MAX_PREVIEW_SHARED_STRING_INDEXES
@@ -571,9 +578,9 @@ internal class SmsXlsxStreamingReader(
             parser.setInput(input, "UTF-8")
             var event = parser.eventType
             while (event != XmlPullParser.END_DOCUMENT) {
-                if (event == XmlPullParser.START_TAG && parser.name == "Relationship") {
-                    val id = parser.getAttributeValue(null, "Id")
-                    val target = parser.getAttributeValue(null, "Target")
+                if (event == XmlPullParser.START_TAG && parser.name.substringAfterLast(':') == "Relationship") {
+                    val id = parser.attributeValueByLocalName("Id") ?: parser.attributeValueByLocalName("id")
+                    val target = parser.attributeValueByLocalName("Target")
                     if (!id.isNullOrBlank() && !target.isNullOrBlank()) result[id] = target
                 }
                 event = parser.next()
@@ -582,19 +589,8 @@ internal class SmsXlsxStreamingReader(
         return result
     }
 
-    private fun normalizeSheetTarget(target: String): String {
-        val normalized = target.replace('\\', '/').trimStart('/')
-        val path = if (normalized.startsWith("xl/")) normalized else "xl/$normalized"
-        val segments = ArrayList<String>()
-        for (segment in path.split('/')) {
-            when (segment) {
-                "", "." -> Unit
-                ".." -> if (segments.isNotEmpty()) segments.removeAt(segments.lastIndex)
-                else -> segments += segment
-            }
-        }
-        return segments.joinToString("/")
-    }
+    private fun normalizeSheetTarget(target: String): String =
+        normalizeSmsXlsxWorksheetTarget(target)
 
     private fun columnReferenceToIndex(reference: String): Int {
         var index = 0
@@ -632,7 +628,61 @@ internal class SmsXlsxStreamingReader(
     companion object {
         private const val MAX_HEADER_PREAMBLE_ROWS = 200
         private const val MAX_HEADER_DATA_LOOKAHEAD_ROWS = 30
-        private const val MAX_COLUMNS = 512
+        /**
+ * Resolve worksheet relationship targets against the workbook directory and the actual ZIP
+ * entry names. Some legacy exporters omit the leading "xl/" from either relationship targets
+ * or physical ZIP paths; relationship-less workbooks may use conventional sheetN.xml order.
+ */
+internal fun resolveSmsXlsxWorksheetEntryPath(
+    zip: ZipFile,
+    target: String?,
+    fallbackIndex: Int
+): String? {
+    val candidates = LinkedHashSet<String>()
+    if (!target.isNullOrBlank()) {
+        val raw = target.trim().replace('\\', '/')
+        val normalized = normalizeSmsXlsxWorksheetTarget(raw)
+        if (normalized.isNotBlank()) candidates += normalized
+        val rawEntry = raw.trimStart('/')
+        if (rawEntry.isNotBlank()) candidates += rawEntry
+        if (rawEntry.startsWith("xl/")) {
+            candidates += rawEntry.removePrefix("xl/")
+        } else if (!rawEntry.startsWith("/")) {
+            candidates += "xl/$rawEntry"
+        }
+    }
+    if (fallbackIndex > 0) {
+        candidates += "xl/worksheets/sheet$fallbackIndex.xml"
+        candidates += "worksheets/sheet$fallbackIndex.xml"
+    }
+    return candidates.firstOrNull { path ->
+        path.endsWith(".xml") &&
+            !path.startsWith("/") &&
+            path.split('/').none { it.isBlank() || it == "." || it == ".." } &&
+            path.split('/').contains("worksheets") &&
+            zip.getEntry(path) != null
+    }
+}
+
+internal fun normalizeSmsXlsxWorksheetTarget(target: String): String {
+    val raw = target.trim().replace('\\', '/')
+    val path = when {
+        raw.startsWith("/") -> raw.trimStart('/')
+        raw.startsWith("xl/") -> raw
+        else -> "xl/$raw"
+    }
+    val segments = ArrayList<String>()
+    for (segment in path.split('/')) {
+        when (segment) {
+            "", "." -> Unit
+            ".." -> if (segments.isNotEmpty()) segments.removeAt(segments.lastIndex)
+            else -> segments += segment
+        }
+    }
+    return segments.joinToString("/")
+}
+
+private const val MAX_COLUMNS = 512
         private const val MAX_CELL_TEXT_CHARS = 1_048_576
         private const val MAX_ROW_TEXT_CHARS = 8L * 1024L * 1024L
         private const val MAX_PREVIEW_ROW_TEXT_CHARS = 2L * 1024L * 1024L
@@ -640,7 +690,8 @@ internal class SmsXlsxStreamingReader(
         private const val MAX_PREVIEW_SHARED_STRINGS_BYTES = 24L * 1024L * 1024L
         private const val MAX_PREVIEW_SHARED_STRING_CHARS = 16 * 1024
         private const val MAX_PREVIEW_SHARED_STRING_INDEXES = 400
-        private const val PREVIEW_HEADER_SCAN_ROWS = 60
+        private const val MAX_PREVIEW_SHARED_STRING_INDEX_TO_SCAN = 100_000
+        private const val PREVIEW_HEADER_SCAN_ROWS = 200
         private const val PREVIEW_DATA_SAMPLE_ROWS = 5
         private const val MAX_PREVIEW_DATA_SAMPLE_ROWS = 5
         private const val MAX_PREVIEW_PHYSICAL_ROW = PREVIEW_HEADER_SCAN_ROWS + MAX_PREVIEW_DATA_SAMPLE_ROWS

@@ -835,7 +835,9 @@ jobs:
         run: |
           set -euo pipefail
           bash -n .github/scripts/run-android15-sqlcipher-pipeline.sh
-          echo "Android 15 emulator script syntax is valid."
+          PYTHONPYCACHEPREFIX="$RUNNER_TEMP/python-cache" python3 -m py_compile .github/scripts/repair_android15_settings_state_ids.py
+          python3 .github/scripts/repair_android15_settings_state_ids.py --self-test
+          echo "Android 15 emulator and SettingsState repair scripts are valid."
 
       # Run the authenticated production launch and SQLCipher batch pipeline on Android 15 / 16 KB pages for every PR.
       - name: Run Android 15 startup and SQLCipher pipeline integration tests
