@@ -819,6 +819,255 @@ class SmsArchiveParallelPipelineSqlCipherTests {
 
 
     @Test
+    fun actualArabicCellebriteTwentyEightColumnWorkbookPersistsAllRowsInSqlCipher() = runBlocking {
+        System.loadLibrary("sqlcipher")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val app = context.applicationContext as DaleelApplication
+        val database = app.container.databaseManager.getDatabase()
+        database.openHelper.writableDatabase
+        val dao = database.smsArchiveDao()
+        val ownerPhone = "+967770000001"
+        val now = System.currentTimeMillis()
+        val archiveId = dao.insertArchive(
+            SmsArchiveEntity(
+                name = "Cellebrite Arabic 28-column SQLCipher verification",
+                ownerName = "صاحب الهاتف",
+                ownerPhone = ownerPhone,
+                createdAt = now,
+                updatedAt = now
+            )
+        )
+        val contentHash = "cellebrite-28-" + UUID.randomUUID().toString()
+        val sourceFileId = dao.insertArchiveFile(
+            SmsArchiveFileEntity(
+                archiveId = archiveId,
+                fileName = "cellebrite-arabic-28.xlsx",
+                contentHash = contentHash,
+                importedAt = now,
+                status = "IMPORTING"
+            )
+        )
+        val batchId = "cellebrite-28-batch-" + UUID.randomUUID().toString()
+        val taskId = "cellebrite-28-task-" + UUID.randomUUID().toString()
+        val stagedFile = File(context.cacheDir, "cellebrite-28-" + UUID.randomUUID().toString() + ".xlsx")
+        val journal = SmsArchiveImportTaskJournal(context)
+
+        val headers = listOf(
+            "#", "من", "إلى", "نسخة", "نسخة مختفية", "الأولوية", "الاتجاه", "الموضوع",
+            "المضمون", "نوع الرسالة", "SMSC", "وصف الجهاز", "المجلد", "الموقع", "المصدر",
+            "الختم الزمني-التاريخ", "الختم الزمني-الوقت", "أرسل-التاريخ", "أرسل-الوقت",
+            "مقروءة-التاريخ", "مقروءة-الوقت", "محذوف", "التسمية", "ملاحظة علامة",
+            "معلومات الملف المصدر", "رسالة بنجمة", "مصور", "مشفر يدويًا"
+        )
+        fun dataRow(
+            from: String,
+            to: String,
+            direction: String,
+            body: String,
+            timestampDate: String = "",
+            timestampTime: String = "",
+            sentDate: String = "",
+            sentTime: String = "",
+            receivedDate: String = "",
+            receivedTime: String = "",
+            numericCells: Set<Int> = emptySet()
+        ): Pair<List<String>, Set<Int>> {
+            val cells = MutableList(28) { "" }
+            cells[1] = from
+            cells[2] = to
+            cells[6] = direction
+            cells[8] = body
+            cells[9] = "SMS"
+            cells[15] = timestampDate
+            cells[16] = timestampTime
+            cells[17] = sentDate
+            cells[18] = sentTime
+            cells[19] = receivedDate
+            cells[20] = receivedTime
+            return cells to numericCells
+        }
+
+        val rows = listOf(
+            headers to emptySet(),
+            dataRow(
+                "+967771234567 (أحمد)", "", "وارد", "رسالة واردة من رقم مختلط",
+                timestampDate = "2020-05-24", timestampTime = "10:30:00 ص",
+                receivedDate = "24/05/2020", receivedTime = "10:30:00 ص"
+            ),
+            dataRow(
+                "", "771234568 محمد", "صادر", "رسالة صادرة إلى رقم مختلط",
+                sentDate = "2024-05-25", sentTime = "04:15:00 م"
+            ),
+            dataRow(
+                "BankOTP", "", "Incoming", "رمز أمان من معرّف خدمة نصي",
+                receivedDate = "45292", receivedTime = "0.5",
+                numericCells = setOf(19, 20)
+            ),
+            dataRow(
+                "", "54321", "Outgoing", "رسالة إلى كود قصير",
+                sentDate = "45292", sentTime = "0.5",
+                numericCells = setOf(17, 18)
+            ),
+            dataRow(
+                "+967771234569 (خالد)", "", "مستلمة", "تاريخ صحيح ووقت تالف",
+                receivedDate = "2020-05-24", receivedTime = "وقت غير صالح"
+            ),
+            dataRow(
+                "", "771234570 ناصر", "مرسلة", "تاريخ ISO مع وقت فارغ",
+                sentDate = "2024-05-26"
+            )
+        )
+
+        try {
+            fun excelColumnName(zeroBased: Int): String {
+                var number = zeroBased + 1
+                var name = ""
+                while (number > 0) {
+                    val remainder = (number - 1) % 26
+                    name = ('A'.code + remainder).toChar() + name
+                    number = (number - 1) / 26
+                }
+                return name
+            }
+            fun escapeXml(value: String): String = value
+                .replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+            fun cell(reference: String, value: String, numeric: Boolean): String =
+                if (numeric) {
+                    "<c r=\"$reference\" t=\"n\"><v>$value</v></c>"
+                } else {
+                    "<c r=\"$reference\" t=\"inlineStr\"><is><t>${escapeXml(value)}</t></is></c>"
+                }
+            val sheetXml = buildString {
+                append("""<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>""")
+                rows.forEachIndexed { rowIndex, (values, numericCells) ->
+                    val rowNumber = rowIndex + 1
+                    append("<row r=\"$rowNumber\">")
+                    values.forEachIndexed { column, value ->
+                        if (value.isNotEmpty()) {
+                            val reference = excelColumnName(column) + rowNumber
+                            append(cell(reference, value, column in numericCells))
+                        }
+                    }
+                    append("</row>")
+                }
+                append("</sheetData></worksheet>")
+            }
+            ZipOutputStream(stagedFile.outputStream().buffered()).use { zip ->
+                fun addEntry(name: String, value: String) {
+                    zip.putNextEntry(ZipEntry(name))
+                    zip.write(value.toByteArray(Charsets.UTF_8))
+                    zip.closeEntry()
+                }
+                addEntry(
+                    "xl/workbook.xml",
+                    """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="رسائل" sheetId="1" r:id="rId1"/></sheets></workbook>"""
+                )
+                addEntry(
+                    "xl/_rels/workbook.xml.rels",
+                    """<?xml version="1.0" encoding="UTF-8"?><Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"""
+                )
+                addEntry("xl/worksheets/sheet1.xml", sheetXml)
+            }
+
+            val inspection = SmsTemplatePeek.inspectWithSnapshot(stagedFile.name, stagedFile)
+            assertEquals(
+                "The strict preview must recognize the approved 28-column Arabic Cellebrite SMS layout: ${inspection.diagnosticSummary()}",
+                SmsTemplatePeekResult.MATCH,
+                inspection.result
+            )
+            val detection = SmsColumnDetector.detect(inspection.sampleRows)
+            val detected = detection.mapping
+                ?: throw AssertionError("Cellebrite 28-column header did not produce a complete mapping.")
+            assertEquals(6, detected.directionColumn)
+            assertEquals(15, detected.dateColumn)
+            assertEquals(17, detected.sentTimestampColumn)
+            assertEquals(18, detected.sentTimeColumn)
+            assertEquals(19, detected.receivedTimestampColumn)
+            assertEquals(20, detected.receivedTimeColumn)
+
+            val mapping = SmsSheetImportMapping(
+                sheetName = inspection.sheetName ?: "رسائل",
+                senderColumn = detected.senderColumn,
+                receiverColumn = detected.receiverColumn,
+                senderNameColumn = detected.senderNameColumn,
+                receiverNameColumn = detected.receiverNameColumn,
+                bodyColumn = detected.bodyColumn,
+                dateColumn = detected.dateColumn,
+                timeColumn = detected.timeColumn,
+                directionColumn = detected.directionColumn,
+                ownerPhone = ownerPhone,
+                ownerName = "صاحب الهاتف",
+                hasHeaderRow = true,
+                headerRowNumber = inspection.sampleRows.firstOrNull()?.rowNumber ?: 1L,
+                receivedTimestampColumn = detected.receivedTimestampColumn,
+                sentTimestampColumn = detected.sentTimestampColumn,
+                receivedTimeColumn = detected.receivedTimeColumn,
+                sentTimeColumn = detected.sentTimeColumn,
+                ownerPhoneRequired = detected.ownerPhoneRequired,
+                sheetEntryPath = inspection.sheetEntryPath
+            )
+            val mappingsJson = Json.encodeToString(listOf(mapping))
+            journal.saveBatch(
+                listOf(
+                    SmsArchiveImportTask(
+                        taskId = taskId,
+                        archiveId = archiveId,
+                        fileName = "cellebrite-arabic-28.xlsx",
+                        stagedFilePath = stagedFile.absolutePath,
+                        contentHash = contentHash,
+                        mappingsJson = mappingsJson,
+                        excludeKnownCarriers = false,
+                        excludeAdvertisements = false,
+                        excludeMissedCallNotifications = false,
+                        sourceFileId = sourceFileId,
+                        batchId = batchId,
+                        batchIndex = 1,
+                        batchCount = 1
+                    )
+                )
+            )
+
+            val worker = TestListenableWorkerBuilder<SmsArchiveImportWorker>(
+                app,
+                inputData = workDataOf(SmsArchiveImportWorker.KEY_BATCH_ID to batchId)
+            ).build()
+            val workResult = worker.doWork()
+            assertTrue("The real SQLCipher SMS worker must complete.", workResult is ListenableWorker.Result.Success)
+
+            val completed = requireNotNull(SmsArchiveImportTaskJournal(context).getBatchManifest(batchId))
+            assertEquals(true, completed.isComplete)
+            assertEquals(1, completed.importedFiles)
+            assertEquals(6L, completed.totalRows)
+            assertEquals(6L, completed.importedRows)
+            assertEquals(0L, completed.invalidRows)
+            assertEquals(0L, completed.excludedRows)
+            assertEquals(2L, completed.reviewRows)
+            assertEquals(6L, dao.countMessagesForSourceFile(sourceFileId))
+
+            val reviewCount = database.openHelper.readableDatabase.query(
+                "SELECT COUNT(*) FROM sms_messages WHERE sourceFileId = ? AND importDecision = 'REVIEW'",
+                arrayOf(sourceFileId.toString())
+            ).use { cursor ->
+                check(cursor.moveToFirst()) { "SQLCipher did not return the review-row count." }
+                cursor.getLong(0)
+            }
+            assertEquals(2L, reviewCount)
+
+            val archivedFile = dao.observeFiles(archiveId).first().single()
+            assertEquals("COMPLETED", archivedFile.status)
+            assertEquals(6L, archivedFile.importedRows)
+            assertEquals(2L, archivedFile.reviewRows)
+            assertEquals("{}", archivedFile.rowReasonCountsJson)
+        } finally {
+            journal.deleteBatch(batchId)
+            stagedFile.delete()
+            dao.deleteArchive(archiveId)
+        }
+    }
+
+    @Test
     fun threeSharedStringXlsxFiles29_626_5004PreviewAndArchiveAllRowsInSqlCipher() = runBlocking {
         System.loadLibrary("sqlcipher")
         val context = InstrumentationRegistry.getInstrumentation().targetContext
