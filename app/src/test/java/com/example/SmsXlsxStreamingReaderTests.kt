@@ -215,9 +215,14 @@ class SmsXlsxStreamingReaderTests {
             val previewReader = SmsStreamingReaderFactory.open(file, directory, previewMode = true)
             try {
                 val previewSample = previewReader.readSampleRows(previewReader.sheets().single(), 40)
-                assertNull(SmsColumnDetector.detect(previewSample).headerRowNumber)
-                assertEquals(65L, previewSample.last().rowNumber)
-                assertTrue(previewSample.none { it.rowNumber >= 200L })
+                assertEquals(
+                    "The local fallback preview must share the strict 200-row header window.",
+                    200L,
+                    SmsColumnDetector.detect(previewSample).headerRowNumber
+                )
+                assertEquals(6, previewSample.size)
+                assertEquals(200L, previewSample.first().rowNumber)
+                assertEquals(205L, previewSample.last().rowNumber)
             } finally {
                 previewReader.close()
             }
@@ -467,7 +472,7 @@ class SmsXlsxStreamingReaderTests {
     }
 
     @Test
-    fun previewStopsAtHeaderAndFiveDataRowsAfterSearchingSixtyPhysicalRows() = runBlocking {
+    fun previewStopsAfterFiveDataRowsWhileSearchingTheFullTwoHundredRowHeaderWindow() = runBlocking {
         val directory = java.nio.file.Files.createTempDirectory("sms-xlsx-preview-15-rows").toFile()
         val file = File(directory, "messages.xlsx")
         try {
