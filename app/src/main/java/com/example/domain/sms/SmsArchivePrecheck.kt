@@ -10,9 +10,9 @@ import java.util.concurrent.atomic.AtomicInteger
 
 
 /**
- * Adapts SAF streams that violate InputStream's non-empty bulk-read progress contract.
- * It is deliberately placed beneath ZipInputStream so InflaterInputStream cannot spin when
- * its source repeatedly returns zero bytes.
+ * Adapts SAF streams that occasionally return zero from a non-empty bulk read.
+ * It retries the same full-size buffer with a thread yield and fails after a small bounded
+ * number of consecutive zero reads; it never degrades a large file into byte-at-a-time I/O.
  */
 internal class SmsProgressInputStream(private val source: InputStream) : InputStream() {
     override fun read(): Int = source.read()
@@ -28,9 +28,9 @@ internal class SmsProgressInputStream(private val source: InputStream) : InputSt
  */
 internal object SmsArchivePrecheck {
     /**
-     * Some SAF ContentProvider streams incorrectly return 0 from a non-empty bulk read.
-     * Retrying that result in a tight copy loop can keep a small file in staging until the
-     * caller's timeout expires. Force forward progress with a one-byte read instead.
+     * Retry transient zero-byte bulk reads against the same caller-sized buffer.
+     * A provider that never makes progress fails explicitly after eight attempts rather
+     * than forcing a multi-megabyte workbook through millions of single-byte reads.
      *
      * Returns a positive byte count or -1 for EOF; it never returns 0 for a non-empty buffer.
      */
