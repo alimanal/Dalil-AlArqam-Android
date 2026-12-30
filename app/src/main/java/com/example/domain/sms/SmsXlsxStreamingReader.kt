@@ -536,6 +536,11 @@ internal class SmsXlsxStreamingReader(
                 val index = value.toIntOrNull()
                     ?: throw IOException("مؤشر السلسلة المشتركة في معاينة XLSX غير صالح.")
                 if (index < 0) throw IOException("مؤشر السلسلة المشتركة في معاينة XLSX سالب.")
+                if (index > MAX_PREVIEW_SHARED_STRING_INDEX_TO_SCAN) {
+                    throw IOException(
+                        "مؤشر السلسلة المشتركة $index يتجاوز حد المعاينة المحلي $MAX_PREVIEW_SHARED_STRING_INDEX_TO_SCAN."
+                    )
+                }
                 previewSharedStrings[index] ?: run {
                     if (index !in previewSharedStringIndexes &&
                         previewSharedStringIndexes.size >= MAX_PREVIEW_SHARED_STRING_INDEXES
@@ -682,6 +687,7 @@ private const val MAX_COLUMNS = 512
         private const val MAX_PREVIEW_SHARED_STRINGS_BYTES = 24L * 1024L * 1024L
         private const val MAX_PREVIEW_SHARED_STRING_CHARS = 16 * 1024
         private const val MAX_PREVIEW_SHARED_STRING_INDEXES = 400
+        private const val MAX_PREVIEW_SHARED_STRING_INDEX_TO_SCAN = 100_000
         private const val PREVIEW_HEADER_SCAN_ROWS = 200
         private const val PREVIEW_DATA_SAMPLE_ROWS = 5
         private const val MAX_PREVIEW_DATA_SAMPLE_ROWS = 5
