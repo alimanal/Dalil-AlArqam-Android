@@ -60,11 +60,13 @@ class DaleelViewModel(application: Application) : AndroidViewModel(application) 
 
     val stats: StateFlow<DatabaseStats> = combine(
         repo.observeStats(),
-        container.externalSqliteSources.observeAll()
-    ) { internalStats, externalSources ->
+        container.externalSqliteSources.observeAll(),
+        smsArchives.observeTotalMessageCount()
+    ) { internalStats, externalSources, archivedSmsCount ->
         val enabledSources = externalSources.filter { it.enabled }
         val readySources = enabledSources.filter { it.statisticsState == "READY" }
         internalStats.copy(
+            totalArchivedSmsCount = archivedSmsCount,
             externalSqliteSourcesCount = externalSources.size,
             externalSqlitePhoneCellsCount = readySources.sumOf { it.nonEmptyPhoneCount },
             externalSqliteStatisticsPendingCount = enabledSources.count {

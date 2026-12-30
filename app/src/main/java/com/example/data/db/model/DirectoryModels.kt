@@ -85,6 +85,7 @@ data class DatabaseStats(
     val totalRecords: Int = 0,
     val totalDistinctNames: Int = 0,
     val totalDistinctNumbers: Int = 0,
+    val totalArchivedSmsCount: Long = 0L,
     val numbersWithMultipleNames: Int = 0,
     val namesWithMultipleNumbers: Int = 0,
     val yemeniNumbersCount: Int = 0,
