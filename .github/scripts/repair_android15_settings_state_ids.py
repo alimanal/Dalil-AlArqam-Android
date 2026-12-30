@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import tempfile
 import xml.etree.ElementTree as ET
+import re
 from pathlib import Path
 
 LONG_MAX = (1 << 63) - 1
@@ -20,6 +21,77 @@ def local_name(tag: object) -> str:
     if not isinstance(tag, str):
         return ""
     return tag.rsplit("}", 1)[-1]
+
+
+def parse_document_stream(path: Path) -> tuple[ET.Element, bytes, bytes, bytes]:
+    """Parse a SettingsState XML stream that may contain sibling top-level elements.
+
+    Android SettingsState writes <settings> and <namespaceHashes> as sibling
+    document elements. That stream is accepted by Android's typed pull parser
+    and ABX tools, but is not a single-root XML document for ElementTree. Wrap
+    the bytes only for parsing; serialize the original sibling elements back
+    without the synthetic wrapper.
+    """
+    raw = path.read_bytes()
+    byte_order_mark = b""
+    if raw.startswith(b"\\xef\\xbb\\xbf"):
+        byte_order_mark = raw[:3]
+        raw = raw[3:]
+
+    leading_whitespace = raw[: len(raw) - len(raw.lstrip())]
+    content = raw[len(leading_whitespace):]
+    xml_declaration = b""
+    if content.startswith(b"<?xml"):
+        declaration_end = content.find(b"?>")
+        if declaration_end < 0:
+            raise ET.ParseError("unterminated XML declaration")
+        xml_declaration = content[: declaration_end + 2]
+        content = content[declaration_end + 2 :]
+
+    wrapped = (
+        b"<__settings_state_documents__>"
+        + content
+        + b"</__settings_state_documents__>"
+    )
+    root = ET.fromstring(wrapped)
+    if not list(root):
+        raise ET.ParseError("SettingsState stream contains no top-level elements")
+    if not xml_declaration:
+        xml_declaration = b'<?xml version="1.0" encoding="utf-8"?>'
+    return root, xml_declaration, byte_order_mark, leading_whitespace
+
+
+def serialize_document_stream(
+    root: ET.Element,
+    *,
+    xml_declaration: bytes,
+    byte_order_mark: bytes = b"",
+    leading_whitespace: bytes = b"",
+) -> bytes:
+    """Serialize sibling SettingsState elements, not the synthetic parse wrapper."""
+    documents = list(root)
+    if not documents:
+        raise ET.ParseError("SettingsState stream contains no top-level elements")
+
+    serialized_documents: list[bytes] = []
+    for document in documents:
+        original_tail = document.tail
+        document.tail = None
+        try:
+            serialized_documents.append(
+                ET.tostring(document, encoding="utf-8", short_empty_elements=True)
+            )
+        finally:
+            document.tail = original_tail
+
+    return (
+        byte_order_mark
+        + leading_whitespace
+        + xml_declaration
+        + b"\\n"
+        + b"\\n".join(serialized_documents)
+        + b"\\n"
+    )
 
 
 def inspect_or_repair(directory: Path, check_only: bool = False) -> int:
@@ -33,12 +105,10 @@ def inspect_or_repair(directory: Path, check_only: bool = False) -> int:
 
     for path in files:
         try:
-            tree = ET.parse(path)
+            root, xml_declaration, byte_order_mark, leading_whitespace = parse_document_stream(path)
         except (ET.ParseError, OSError) as exc:
             parse_errors.append(f"{path.name}: {exc}")
             continue
-
-        root = tree.getroot()
         setting_nodes = [node for node in root.iter() if local_name(node.tag) == "setting"]
         valid_ids: list[int] = []
         for node in setting_nodes:
@@ -92,7 +162,12 @@ def inspect_or_repair(directory: Path, check_only: bool = False) -> int:
         if file_repairs:
             total_repairs += file_repairs
             repaired_files.append(path.name)
-            ET.indent(tree, space="  ")
+            serialized = serialize_document_stream(
+                root,
+                xml_declaration=xml_declaration,
+                byte_order_mark=byte_order_mark,
+                leading_whitespace=leading_whitespace,
+            )
             with tempfile.NamedTemporaryFile(
                 mode="wb",
                 prefix=path.name + ".",
@@ -101,7 +176,7 @@ def inspect_or_repair(directory: Path, check_only: bool = False) -> int:
                 delete=False,
             ) as output:
                 temp_path = Path(output.name)
-                tree.write(output, encoding="utf-8", xml_declaration=True)
+                output.write(serialized)
                 output.flush()
 
             temp_path.replace(path)
@@ -139,15 +214,25 @@ def self_test() -> None:
             '<setting id="" name="blank" value="repair"/>'
             '<setting name="missing" value="repair"/>'
             '<setting id="1" name="duplicate" value="repair"/>'
-            '</settings>',
+            '</settings>'
+            '<namespaceHashes><namespaceHash namespace="test.namespace" bannedHash="preserve-me"/></namespaceHashes>',
             encoding="utf-8",
         )
         count = inspect_or_repair(directory)
         if count != 3:
             raise SystemExit(f"Self-test expected 3 repaired IDs, observed {count}.")
         inspect_or_repair(directory, check_only=True)
-        tree = ET.parse(sample)
-        nodes = [node for node in tree.getroot() if local_name(node.tag) == "setting"]
+        root, _, _, _ = parse_document_stream(sample)
+        documents = list(root)
+        if len(documents) != 2 or local_name(documents[0].tag) != "settings":
+            raise SystemExit("Self-test did not preserve the settings document boundary.")
+        namespace_hashes = documents[1]
+        if local_name(namespace_hashes.tag) != "namespaceHashes":
+            raise SystemExit("Self-test lost the namespaceHashes sibling document.")
+        namespace_hash = next(iter(namespace_hashes), None)
+        if namespace_hash is None or namespace_hash.get("bannedHash") != "preserve-me":
+            raise SystemExit("Self-test did not preserve namespaceHashes attributes.")
+        nodes = [node for node in documents[0].iter() if local_name(node.tag) == "setting"]
         ids = [node.get("id") for node in nodes]
         if len(ids) != 4 or len(set(ids)) != 4 or any(not value or not value.isdecimal() for value in ids):
             raise SystemExit(f"Self-test produced invalid IDs: {ids}")
