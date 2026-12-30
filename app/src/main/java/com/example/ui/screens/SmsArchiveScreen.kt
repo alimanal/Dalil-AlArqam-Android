@@ -783,7 +783,10 @@ fun SmsArchiveScreen(
                         )
                     }
                     item(key = "sms_archive_month_detail_header") {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().testTag("sms_archive_month_detail_header"),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             TextButton(onClick = onBackArchivePeriod, modifier = Modifier.testTag("sms_archive_back_to_months")) {
                                 Text("‹ ${state.archiveBrowseYear}")
                             }
