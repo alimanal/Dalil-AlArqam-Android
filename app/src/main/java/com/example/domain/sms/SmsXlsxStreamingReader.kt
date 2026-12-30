@@ -177,15 +177,13 @@ internal class SmsXlsxStreamingReader(
             // Reserve room for the approved laboratory template, but keep ordinary schemas
             // at five data rows. The strict header signature below is the only expansion gate.
             val maximumPreviewRow = PREVIEW_HEADER_SCAN_ROWS + maximumRequestedPreviewRows
+            // The preview reader is also the recovery path for nonstandard or
+            // relation-less packages. Read through the same 200-row header window as the
+            // local template inspector; resolving the shared-string table once below avoids
+            // repeatedly running the column detector over unresolved marker tokens.
             forEachRow(sheet) { row ->
                 if (row.rowNumber > maximumPreviewRow) return@forEachRow false
                 rawSample += row
-                val detection = SmsColumnDetector.detect(rawSample)
-                val headerRow = detection.headerRowNumber
-                if (detection.mapping != null && headerRow != null) {
-                    val dataRowsAfterHeader = rawSample.count { it.rowNumber > headerRow }
-                    if (dataRowsAfterHeader >= dataSampleLimit) return@forEachRow false
-                }
                 true
             }
             val resolved = resolvePreviewSharedStrings(rawSample)
@@ -684,7 +682,7 @@ private const val MAX_COLUMNS = 512
         private const val MAX_PREVIEW_SHARED_STRINGS_BYTES = 24L * 1024L * 1024L
         private const val MAX_PREVIEW_SHARED_STRING_CHARS = 16 * 1024
         private const val MAX_PREVIEW_SHARED_STRING_INDEXES = 400
-        private const val PREVIEW_HEADER_SCAN_ROWS = 60
+        private const val PREVIEW_HEADER_SCAN_ROWS = 200
         private const val PREVIEW_DATA_SAMPLE_ROWS = 5
         private const val MAX_PREVIEW_DATA_SAMPLE_ROWS = 5
         private const val MAX_PREVIEW_PHYSICAL_ROW = PREVIEW_HEADER_SCAN_ROWS + MAX_PREVIEW_DATA_SAMPLE_ROWS
