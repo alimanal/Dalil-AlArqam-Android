@@ -474,6 +474,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
 
     private val telemetryScanMs = AtomicLong(0L)
     private val telemetryPrecheckMs = AtomicLong(0L)
+    private val telemetryLocalInspectMs = AtomicLong(0L)
     private val telemetryCopyMs = AtomicLong(0L)
     private val telemetryStageOpenMs = AtomicLong(0L)
     private val telemetryStageQueueWaitMs = AtomicLong(0L)
@@ -488,6 +489,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     private fun resetSmsTelemetry() {
         telemetryScanMs.set(0L)
         telemetryPrecheckMs.set(0L)
+        telemetryLocalInspectMs.set(0L)
         telemetryCopyMs.set(0L)
         telemetryStageOpenMs.set(0L)
         telemetryStageQueueWaitMs.set(0L)
@@ -513,7 +515,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         val worker = telemetryWorkerMs.get().takeIf { it >= 0L }?.let { "${it}ms" } ?: "—"
         val total = telemetryArchiveTotalMs.get().takeIf { it >= 0L }?.let { "${it}ms" } ?: "—"
         val currentFile = telemetryCurrentFile.get()?.let { " | الجاري تحليله: $it" }.orEmpty()
-        val summary = "المسح ${telemetryScanMs.get()}ms | الفحص الأولي ${telemetryPrecheckMs.get()}ms | " +
+        val summary = "المسح ${telemetryScanMs.get()}ms | فحص metadata ${telemetryPrecheckMs.get()}ms | " +
+            "الفحص المحلي ${telemetryLocalInspectMs.get()}ms | " +
             "فتح مصدر SAF ${telemetryStageOpenMs.get()}ms | " +
             "انتظار طابور النسخ ${telemetryStageQueueWaitMs.get()}ms | " +
             "زمن النسخ الفعلي ${telemetryCopyMs.get()}ms | " +
@@ -2202,6 +2205,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             stagingOpenElapsedMs = copyResult.openElapsedMs
             stagingQueueWaitMs = copyResult.queueWaitMs
             stagedHash = copyResult.sha256
+            telemetryLocalInspectMs.addAndGet(localInspectionElapsedMs)
             telemetryStageOpenMs.addAndGet(stagingOpenElapsedMs)
             telemetryStageQueueWaitMs.addAndGet(stagingQueueWaitMs)
             telemetryCopyMs.addAndGet(stagingCopyElapsedMs)
