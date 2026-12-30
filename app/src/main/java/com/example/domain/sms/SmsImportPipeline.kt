@@ -23,6 +23,8 @@ data class SmsColumnMapping(
     val ownerName: String? = null,
     val receivedTimestampColumn: Int? = null,
     val sentTimestampColumn: Int? = null,
+    val receivedTimeColumn: Int? = null,
+    val sentTimeColumn: Int? = null,
     val ownerPhoneRequired: Boolean = false,
     val messageIdColumn: Int? = null,
     val serviceCenterColumn: Int? = null,
@@ -38,7 +40,7 @@ data class SmsColumnMapping(
         val direct = senderColumn != null && receiverColumn != null
         val handsetDump = peerPhoneColumn != null && directionColumn != null
         require(direct || handsetDump) { "حدد طرفي الرسالة أو رقم الطرف الآخر والاتجاه ورقم صاحب الهاتف." }
-        require(listOfNotNull(senderColumn, receiverColumn, senderNameColumn, receiverNameColumn, bodyColumn, dateColumn, timeColumn, peerPhoneColumn, directionColumn, peerNameColumn, receivedTimestampColumn, sentTimestampColumn, messageIdColumn, serviceCenterColumn).all { it >= 0 })
+        require(listOfNotNull(senderColumn, receiverColumn, senderNameColumn, receiverNameColumn, bodyColumn, dateColumn, timeColumn, peerPhoneColumn, directionColumn, peerNameColumn, receivedTimestampColumn, sentTimestampColumn, receivedTimeColumn, sentTimeColumn, messageIdColumn, serviceCenterColumn).all { it >= 0 })
     }
 }
 
@@ -76,7 +78,7 @@ object SmsImportPipeline {
             .trim()
 
         val body = cleanMessageBody(cell(mapping.bodyColumn))
-        if (body.isBlank()) return SmsRowImportResult(null, false, false, null, "نص الرسالة فارغ.")
+        if (body.isBlank()) return SmsRowImportResult(null, false, false, "EMPTY_BODY", "مضمون الرسالة فارغ في الصف " + row.rowNumber + ".")
         fun extractOnePhone(raw: String): String? =
             PhoneCellValueExtractor.extractDistinctValid(raw, "YE").singleOrNull()
         val ownerRaw = mapping.ownerPhone.orEmpty().trim()
@@ -101,8 +103,8 @@ object SmsImportPipeline {
             val normalized = ArabicNormalizer.normalize(raw).lowercase(Locale.ROOT)
                 .replace(DIRECTION_SEPARATOR_REGEX, "")
             return when (normalized) {
-                "inbox", "incoming", "received", "receive", "reciever", "receiver", "in", "وارد", "واردة", "وارده", "استلام" -> "IN"
-                "sent", "outbox", "outgoing", "send", "sender", "out", "صادر", "صادرة", "صادره", "ارسال" -> "OUT"
+                "inbox", "incoming", "received", "receive", "reciever", "receiver", "in", "وارد", "واردة", "وارده", "مستلمة", "مستلمه", "استلام" -> "IN"
+                "sent", "outbox", "outgoing", "send", "sender", "out", "صادر", "صادرة", "صادره", "مرسلة", "مرسله", "ارسال" -> "OUT"
                 else -> null
             }
         }
@@ -115,11 +117,13 @@ object SmsImportPipeline {
         var unverifiedPeerAddress: String? = null
         var unverifiedPeerIsSender = false
         var unverifiedPeerIsReceiver = false
+        var rowDirection: String? = null
         if (mapping.peerPhoneColumn != null && mapping.directionColumn != null) {
             val peerCell = cell(mapping.peerPhoneColumn)
             inferredPeerName = mapping.peerNameColumn?.let(::cell).orEmpty().ifBlank { extractEmbeddedName(peerCell) }
             val direction = directionKind(cell(mapping.directionColumn))
-                ?: return SmsRowImportResult(null, false, false, "UNKNOWN_MESSAGE_DIRECTION", "قيمة اتجاه الرسالة غير معروفة؛ لم يتم تخمين اتجاهها.")
+                ?: return SmsRowImportResult(null, false, false, "UNKNOWN_DIRECTION", "قيمة اتجاه الرسالة غير معروفة: " + cell(mapping.directionColumn))
+            rowDirection = direction
             val peerRaw = extractOnePhone(peerCell)
             val peerEndpoint = peerRaw ?: peerCell.trim().takeIf {
                 it.isNotBlank() && !isOwnerMarker(it)
@@ -174,6 +178,13 @@ object SmsImportPipeline {
             var resolvedSender = resolveEndpoint(senderCell)
             var resolvedReceiver = resolveEndpoint(receiverCell)
             val direction = mapping.directionColumn?.let { directionKind(cell(it)) }
+            rowDirection = direction ?: when {
+                senderIsOwner -> "OUT"
+                receiverIsOwner -> "IN"
+                senderCell.isBlank() && receiverCell.isNotBlank() -> "OUT"
+                receiverCell.isBlank() && senderCell.isNotBlank() -> "IN"
+                else -> null
+            }
             if (ownerHasVerifiedPhone) {
                 // When owner number is known, retain the existing endpoint resolution rules.
                 val senderMissing = senderCell.isBlank() || isOwnerMarker(senderCell)
@@ -244,10 +255,25 @@ object SmsImportPipeline {
                 else -> ""
             }
             if (mappedPeerName.isNotBlank()) inferredPeerName = mappedPeerName
+
+            // Preserve Cellebrite alpha sender IDs and short codes in REVIEW. The other
+            // endpoint is the handset owner when direction identifies the empty side.
+            val peerCell = when (rowDirection) {
+                "IN" -> senderCell.takeUnless { senderIsOwner }
+                "OUT" -> receiverCell.takeUnless { receiverIsOwner }
+                else -> null
+            }.orEmpty()
+            if (peerCell.isNotBlank() && extractOnePhone(peerCell) == null &&
+                isReviewableUnverifiedEndpoint(peerCell)
+            ) {
+                unverifiedPeerAddress = normalizeUnverifiedPeerAddress(peerCell)
+                unverifiedPeerIsSender = rowDirection == "IN"
+                unverifiedPeerIsReceiver = rowDirection == "OUT"
+            }
             sender = resolvedSender
             receiver = resolvedReceiver
         }
-        if (sender.isBlank() || receiver.isBlank()) return SmsRowImportResult(null, false, false, null, "رقم المرسل أو المستقبل فارغ.")
+        if (sender.isBlank() || receiver.isBlank()) return SmsRowImportResult(null, false, false, "MISSING_ENDPOINT", "رقم المرسل أو المستقبل مفقود في الصف " + row.rowNumber + ".")
         val senderPhone = PhoneNormalizer.normalize(sender, "YE")
         val receiverPhone = PhoneNormalizer.normalize(receiver, "YE")
         val hasUnknownOwnerEndpoint = unknownOwnerIsSender || unknownOwnerIsReceiver
@@ -292,8 +318,8 @@ object SmsImportPipeline {
         ) {
             return SmsRowImportResult(
                 null, false, decision.decision == SmsImportFilter.Decision.REVIEW,
-                decision.reason.name,
-                "تعذر التحقق من رقم جهة الاتصال. راجع عمود Phone وتأكد من رقم الدولة."
+                "INVALID_PHONE",
+                "رقم جهة الاتصال غير صالح: " + (if (!senderPhone.isValid && !unknownOwnerIsSender) sender else receiver) + "."
             )
         }
 
@@ -314,32 +340,44 @@ object SmsImportPipeline {
         }
 
         var timestampNeedsReview = false
-        val receivedColumn = mapping.receivedTimestampColumn
-        val sentColumn = mapping.sentTimestampColumn
-        val selectedDateValue = if (receivedColumn != null && sentColumn != null) {
-            val owner = ownerPhone
-            val senderNormalized = senderPhone
-            val receiverNormalized = receiverPhone
-            when {
-                owner.isValid && senderNormalized.isValid && senderNormalized.normalizedPhone == owner.normalizedPhone -> cell(sentColumn)
-                owner.isValid && receiverNormalized.isValid && receiverNormalized.normalizedPhone == owner.normalizedPhone -> cell(receivedColumn)
-                else -> {
+        val mainTimestamp = mapping.dateColumn to mapping.timeColumn
+        val receivedTimestamp = mapping.receivedTimestampColumn to
+            (mapping.receivedTimeColumn ?: mapping.timeColumn)
+        val sentTimestamp = mapping.sentTimestampColumn to
+            (mapping.sentTimeColumn ?: mapping.timeColumn)
+        val timestampCandidates = when (rowDirection) {
+            "IN" -> listOf(receivedTimestamp, mainTimestamp, sentTimestamp)
+            "OUT" -> listOf(sentTimestamp, mainTimestamp, receivedTimestamp)
+            else -> {
+                if (mapping.receivedTimestampColumn != null && mapping.sentTimestampColumn != null) {
                     timestampNeedsReview = true
-                    cell(receivedColumn)
                 }
+                listOf(mainTimestamp, receivedTimestamp, sentTimestamp)
             }
-        } else cell(mapping.dateColumn)
-        val timestamp = parseTimestamp(
-            dateValue = selectedDateValue,
-            timeValue = mapping.timeColumn?.let(::cell).orEmpty(),
-            timeZone = timeZone
-        ) ?: return SmsRowImportResult(
-            null,
-            false,
-            decision.decision == SmsImportFilter.Decision.REVIEW || timestampNeedsReview,
-            decision.reason.name,
-            "صيغة التاريخ أو الوقت غير مفهومة."
-        )
+        }.distinct().filter { it.first != null }
+
+        var timestamp: Long? = null
+        var selectedDateValue = ""
+        for ((dateColumn, timeColumn) in timestampCandidates) {
+            val candidateDate = dateColumn?.let(::cell).orEmpty()
+            if (candidateDate.isBlank()) continue
+            selectedDateValue = candidateDate
+            timestamp = SmsDateTimeParser.parseTimestamp(
+                dateValue = candidateDate,
+                timeValue = timeColumn?.let(::cell).orEmpty(),
+                timeZone = timeZone
+            )
+            if (timestamp != null) break
+        }
+        if (timestamp == null) {
+            return SmsRowImportResult(
+                null,
+                false,
+                decision.decision == SmsImportFilter.Decision.REVIEW || timestampNeedsReview,
+                "INVALID_TIMESTAMP",
+                "تاريخ غير صالح: " + selectedDateValue.take(80) + "."
+            )
+        }
 
         return SmsRowImportResult(
             message = SmsMessageEntity(
@@ -377,6 +415,14 @@ object SmsImportPipeline {
      * Stable, non-phone endpoint key. The raw source value remains in senderRaw/receiverRaw;
      * the prefix keeps opaque sender IDs distinct from E.164 phone numbers for deduplication.
      */
+    private fun isReviewableUnverifiedEndpoint(raw: String): Boolean {
+        val normalized = ArabicNormalizer.normalizeDigitsToAscii(raw).trim()
+        if (normalized.isBlank() || normalized.length > 120) return false
+        if (normalized.any(Char::isLetter)) return true
+        val digits = normalized.filter(Char::isDigit)
+        return digits.length in 3..8
+    }
+
     private fun normalizeUnverifiedPeerAddress(raw: String): String {
         val normalized = ArabicNormalizer.normalizeDigitsToAscii(raw)
             .replace("\u0000", "")
@@ -444,35 +490,7 @@ object SmsImportPipeline {
         dateValue: String,
         timeValue: String = "",
         timeZone: TimeZone = TimeZone.getDefault()
-    ): Long? {
-        val effectiveTimeZone = explicitUtcOffsetTimeZone(dateValue)
-            ?: explicitUtcOffsetTimeZone(timeValue)
-            ?: timeZone
-        // Do not retain arbitrarily large/untrusted spreadsheet cell values in the cache.
-        val cacheKey = if (dateValue.length <= 128 && timeValue.length <= 64) {
-            TimestampCacheKey(
-                dateValue = dateValue,
-                timeValue = timeValue,
-                timeZoneId = effectiveTimeZone.id,
-                rawOffset = effectiveTimeZone.rawOffset
-            )
-        } else null
-        val cache = parsedTimestampCache.get()
-        if (cacheKey != null) cache[cacheKey]?.let { return it }
-
-        val parsed = parseTimestampUncached(dateValue, timeValue, effectiveTimeZone)
-        if (cacheKey != null && parsed != null) {
-            cache[cacheKey] = parsed
-            if (cache.size > 128) {
-                val eldest = cache.entries.iterator()
-                if (eldest.hasNext()) {
-                    eldest.next()
-                    eldest.remove()
-                }
-            }
-        }
-        return parsed
-    }
+    ): Long? = SmsDateTimeParser.parseTimestamp(dateValue, timeValue, timeZone)
 
     private fun parseTimestampUncached(
         dateValue: String,

@@ -354,6 +354,9 @@ interface SmsArchiveDao {
         status: String
     )
 
+    @Query("UPDATE sms_archive_files SET rowReasonCountsJson = :rowReasonCountsJson WHERE id = :fileId")
+    suspend fun updateFileRowReasonCounts(fileId: Long, rowReasonCountsJson: String)
+
     @RawQuery
     fun findDuplicateCandidatesCursor(query: SupportSQLiteQuery): Cursor
 

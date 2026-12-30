@@ -49,6 +49,7 @@ import com.example.ui.viewmodel.SmsColumnRole
 import com.example.ui.viewmodel.SmsSheetMappingDraft
 import com.example.ui.viewmodel.SmsFolderBatchItemUi
 import com.example.domain.sms.SmsArchivePeriod
+import com.example.domain.sms.SmsImportFailureReasons
 import com.example.ui.components.DaleelSectionHeader
 import com.example.ui.components.DaleelLazyListScrollbar
 import com.example.ui.theme.DaleelShapes
@@ -1642,6 +1643,13 @@ private fun ArchiveFileRow(file: SmsArchiveFileEntity) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            SmsImportFailureReasons.formatSummary(file.rowReasonCountsJson)?.let { summary ->
+                Text(
+                    "تفاصيل الأسباب: " + summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             Text("الحالة: " + file.status, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
         }
     }

@@ -1,5 +1,6 @@
 package com.example.data.db.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -31,5 +32,6 @@ data class SmsArchiveFileEntity(
     val excludedRows: Long = 0,
     val invalidRows: Long = 0,
     val reviewRows: Long = 0,
+    @ColumnInfo(defaultValue = "'{}'") val rowReasonCountsJson: String = "{}",
     val status: String = "IMPORTED"
 )

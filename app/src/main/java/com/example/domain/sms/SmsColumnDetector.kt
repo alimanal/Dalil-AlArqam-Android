@@ -263,6 +263,7 @@ object SmsColumnDetector {
             sender: Int, receiver: Int, body: Int, date: Int,
             time: Int? = null, direction: Int? = null,
             receivedDate: Int? = null, sentDate: Int? = null,
+            receivedTime: Int? = null, sentTime: Int? = null,
             messageId: Int? = null, serviceCenter: Int? = null
         ): SmsColumnDetection {
             val missingEndpointWithoutOwnerMarker = dataRows.any { row ->
@@ -271,11 +272,12 @@ object SmsColumnDetector {
                 (from.isBlank() || to.isBlank()) && !isOwnerMarker(from) && !isOwnerMarker(to)
             }
             val ownerForDirection = direction == null && missingEndpointWithoutOwnerMarker
-            val ownerForTimestamp = receivedDate != null && sentDate != null
+            val ownerForTimestamp = direction == null && receivedDate != null && sentDate != null
             val mapping = SmsColumnMapping(
                 senderColumn = sender, receiverColumn = receiver, bodyColumn = body,
-                dateColumn = sentDate ?: date, timeColumn = time, directionColumn = direction,
+                dateColumn = date, timeColumn = time, directionColumn = direction,
                 receivedTimestampColumn = receivedDate, sentTimestampColumn = sentDate,
+                receivedTimeColumn = receivedTime, sentTimeColumn = sentTime,
                 ownerPhoneRequired = ownerForDirection || ownerForTimestamp,
                 messageIdColumn = messageId, serviceCenterColumn = serviceCenter
             )
@@ -299,9 +301,12 @@ object SmsColumnDetector {
         val arabicSender = exactIndex("من", "المرسل", "رقم المرسل", "Sender", "Sender From")
         val arabicReceiver = exactIndex("إلى", "الى", "المستقبل", "المستلم", "رقم المستلم", "Receiver", "Recipient")
         val arabicBody = exactIndex("المضمون", "الرسالة", "نص الرسالة", "Message", "Message Data")
-        val arabicSentDate = exactIndex("أرسل-التاريخ")
-        val arabicReadDate = exactIndex("مقروءة-التاريخ")
-        val arabicDate = exactIndex("الختم الزمني: التاريخ", "الختم الزمني-التاريخ", "التاريخ", "التاريخ والوقت", "Date", "Date Time", "Date/Time", "DateTime") ?: arabicSentDate
+        val arabicSentDate = exactIndex("أرسل-التاريخ", "أرسل التاريخ", "تاريخ الإرسال")
+        val arabicReadDate = exactIndex("مقروءة-التاريخ", "مقروءة التاريخ", "تاريخ القراءة")
+        val arabicSentTime = exactIndex("أرسل-الوقت", "أرسل الوقت", "وقت الإرسال")
+        val arabicReadTime = exactIndex("مقروءة-الوقت", "مقروءة الوقت", "وقت القراءة")
+        val arabicDate = exactIndex("الختم الزمني: التاريخ", "الختم الزمني-التاريخ", "التاريخ", "التاريخ والوقت", "Date", "Date Time", "Date/Time", "DateTime")
+            ?: arabicSentDate ?: arabicReadDate
         val arabicTime = exactIndex("الختم الزمني: الوقت", "الختم الزمني-الوقت")
         val messageFormat = exactIndex("نوع الرسالة", "Message Type")
         val explicitDirection = exactIndex("الاتجاه", "Direction")
@@ -332,11 +337,13 @@ object SmsColumnDetector {
             // Approved Cellebrite chat/message templates share the same message-column mapping.
             // Their required structure is enforced above; extra conversation metadata is optional.
             return directDetection(
-                arabicSender, arabicReceiver, arabicBody, arabicSentDate ?: arabicDate,
+                arabicSender, arabicReceiver, arabicBody, arabicDate,
                 time = arabicTime,
                 direction = resolveDirectDirection(arabicSender, arabicReceiver),
                 receivedDate = arabicReadDate,
-                sentDate = arabicSentDate
+                sentDate = arabicSentDate,
+                receivedTime = arabicReadTime,
+                sentTime = arabicSentTime
             )
         }
 
@@ -515,7 +522,8 @@ object SmsColumnDetector {
             val value = row.cells.getOrNull(column).orEmpty().trim()
             value.isNotEmpty() && isDirectionValue(value)
         }
-        return recognized.toDouble() / rows.size
+        val populated = rows.count { !it.cells.getOrNull(column).orEmpty().isBlank() }
+        return if (populated == 0) 0.0 else recognized.toDouble() / populated
     }
 
     private fun directionConsistency(
@@ -564,9 +572,10 @@ object SmsColumnDetector {
         return when (normalized) {
             "inbox", "incoming", "received", "receive", "reciever", "receiver", "in",
             normalizeHeader("وارد"), normalizeHeader("واردة"), normalizeHeader("وارده"),
-            normalizeHeader("استلام") -> "IN"
+            normalizeHeader("مستلمة"), normalizeHeader("مستلمه"), normalizeHeader("استلام") -> "IN"
             "outbox", "outgoing", "sent", "send", "sender", "out",
             normalizeHeader("صادر"), normalizeHeader("صادرة"), normalizeHeader("صادره"),
+            normalizeHeader("مرسلة"), normalizeHeader("مرسله"),
             normalizeHeader("إرسال"), normalizeHeader("ارسال") -> "OUT"
             else -> null
         }
