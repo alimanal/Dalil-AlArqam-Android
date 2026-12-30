@@ -11,7 +11,6 @@ from __future__ import annotations
 import argparse
 import tempfile
 import xml.etree.ElementTree as ET
-import re
 from pathlib import Path
 
 LONG_MAX = (1 << 63) - 1
@@ -34,7 +33,7 @@ def parse_document_stream(path: Path) -> tuple[ET.Element, bytes, bytes, bytes]:
     """
     raw = path.read_bytes()
     byte_order_mark = b""
-    if raw.startswith(b"\\xef\\xbb\\xbf"):
+    if raw.startswith(b"\xef\xbb\xbf"):
         byte_order_mark = raw[:3]
         raw = raw[3:]
 
@@ -88,9 +87,9 @@ def serialize_document_stream(
         byte_order_mark
         + leading_whitespace
         + xml_declaration
-        + b"\\n"
-        + b"\\n".join(serialized_documents)
-        + b"\\n"
+        + b"\n"
+        + b"\n".join(serialized_documents)
+        + b"\n"
     )
 
 
