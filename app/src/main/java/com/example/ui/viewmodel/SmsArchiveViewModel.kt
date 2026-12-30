@@ -2132,7 +2132,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             // One provider stream feeds the entire local staged file. The per-file copy
             // deadline starts after the semaphore permit and input stream are acquired;
             // waiting behind the two provider slots is measured separately as queue time.
-            val copyResult = SmsSafStagingCopy.copy(
+            val stagedResult = SmsSafStagingCopy.stageAndInspect(
                 semaphore = stagingSemaphore,
                 openInputStream = {
                     runInterruptible(Dispatchers.IO) {
@@ -2148,8 +2148,22 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         throw SmsArchiveStagingBudgetExceededException()
                     }
                     reservedStagingBytes += bytes
+                },
+                inspectStaged = { localFile ->
+                    val startedNanos = System.nanoTime()
+                    try {
+                        runInterruptible(Dispatchers.IO) {
+                            SmsTemplatePeek.inspectWithSnapshot(name, localFile)
+                        }
+                    } finally {
+                        precheckElapsedMs = (System.nanoTime() - startedNanos) / 1_000_000L
+                        telemetryPrecheckMs.addAndGet(precheckElapsedMs)
+                        publishSmsTelemetry()
+                    }
                 }
             )
+            val copyResult = stagedResult.copy
+            peekInspection = stagedResult.inspection
             stagingCopyElapsedMs = copyResult.copyElapsedMs
             stagingQueueWaitMs = copyResult.queueWaitMs
             stagedHash = copyResult.sha256
@@ -2158,15 +2172,6 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             publishSmsTelemetry()
 
             val hash = requireNotNull(stagedHash) { "تعذر حساب بصمة ملف SMS." }
-            // The source is now closed and the file is seekable. Inspect this local copy,
-            // not a second ContentResolver stream; MATCH also returns its reusable sample.
-            val precheckStartedNanos = System.nanoTime()
-            peekInspection = runInterruptible(Dispatchers.IO) {
-                SmsTemplatePeek.inspectWithSnapshot(name, staged)
-            }
-            precheckElapsedMs = (System.nanoTime() - precheckStartedNanos) / 1_000_000L
-            telemetryPrecheckMs.addAndGet(precheckElapsedMs)
-            publishSmsTelemetry()
 
             if (peekInspection?.result == com.example.domain.sms.SmsTemplatePeekResult.NO_MATCH) {
                 return null
