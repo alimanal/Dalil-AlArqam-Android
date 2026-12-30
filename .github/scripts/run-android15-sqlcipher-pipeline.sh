@@ -181,7 +181,7 @@ if ! timeout 20s adb -s "$emulator_serial" shell stop zygote; then
 fi
 zygote_stopped=false
 for attempt in $(seq 1 30); do
-  zygote_state="$(timeout 10s adb -s "$emulator_serial" shell getprop init.svc.zygote 2>/dev/null | tr -d '\\r' || true)"
+  zygote_state="$(timeout 10s adb -s "$emulator_serial" shell getprop init.svc.zygote 2>/dev/null | tr -d '\r' || true)"
   if [ "$zygote_state" = "stopped" ]; then
     zygote_stopped=true
     break
@@ -194,22 +194,22 @@ if [ "$zygote_stopped" != true ]; then
   exit 1
 fi
 
-remote_settings_files="$(timeout 20s adb -s "$emulator_serial" shell 'find /data/system/users/0 -maxdepth 1 -type f -name "settings_*.xml*" -print' 2>/dev/null | tr -d '\\r' || true)"
+remote_settings_files="$(timeout 20s adb -s "$emulator_serial" shell 'find /data/system/users/0 -maxdepth 1 -type f -name "settings_*.xml*" -print' 2>/dev/null | tr -d '\r' || true)"
 if [ -z "$remote_settings_files" ]; then
   echo "::error::No SettingsState XML files were found under /data/system/users/0 after stopping zygote."
   timeout 15s adb -s "$emulator_serial" shell ls -la /data/system/users/0 || true
   exit 1
 fi
-printf '%s\\n' "$remote_settings_files" | tee "$settings_repair_dir/remote-files.txt"
+printf '%s\n' "$remote_settings_files" | tee "$settings_repair_dir/remote-files.txt"
 while IFS= read -r remote_file; do
   [ -n "$remote_file" ] || continue
   file_name="${remote_file##*/}"
-  metadata="$(timeout 15s adb -s "$emulator_serial" shell stat -c '%u %g %a' "$remote_file" 2>/dev/null | tr -d '\\r' || true)"
+  metadata="$(timeout 15s adb -s "$emulator_serial" shell stat -c '%u %g %a' "$remote_file" 2>/dev/null | tr -d '\r' || true)"
   if [ -z "$metadata" ]; then
     echo "::error::Unable to read owner/mode for SettingsState file $remote_file."
     exit 1
   fi
-  printf '%s\\n' "$metadata" > "$settings_repair_dir/metadata/$file_name.stat"
+  printf '%s\n' "$metadata" > "$settings_repair_dir/metadata/$file_name.stat"
   if ! timeout 30s adb -s "$emulator_serial" pull "$remote_file" "$settings_repair_dir/$file_name"; then
     echo "::error::Unable to capture SettingsState file $remote_file before repair."
     exit 1
