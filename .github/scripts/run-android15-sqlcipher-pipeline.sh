@@ -372,14 +372,14 @@ fi
 # disposable CI emulator before installing the app; this does not disable, bypass,
 # or alter Daleel's encrypted backup implementation or any production-device setting.
 echo "Disabling Android platform Auto Backup on the disposable Android 15 CI emulator."
-bmgr_disable_output="$(timeout 30s adb -s "$emulator_serial" shell bmgr enable false 2>&1 | tr -d '\\r')"
+bmgr_disable_output="$(timeout 30s adb -s "$emulator_serial" shell bmgr enable false 2>&1 | tr -d '\r')"
 echo "$bmgr_disable_output"
 if [[ "$bmgr_disable_output" != *"Backup Manager now disabled"* ]]; then
   echo "::error::Android platform Backup Manager could not be disabled for this isolated CI emulator."
   timeout 15s adb -s "$emulator_serial" shell bmgr enabled || true
   exit 1
 fi
-bmgr_state="$(timeout 20s adb -s "$emulator_serial" shell bmgr enabled 2>&1 | tr -d '\\r')"
+bmgr_state="$(timeout 20s adb -s "$emulator_serial" shell bmgr enabled 2>&1 | tr -d '\r')"
 echo "$bmgr_state"
 if [[ "$bmgr_state" != *"Backup Manager currently disabled"* ]]; then
   echo "::error::Android platform Backup Manager is still enabled; refusing to run the unstable PS16K instrumentation environment."
