@@ -379,16 +379,18 @@ fun HomeDashboardScreen(
                 Modifier.fillMaxWidth().testTag("home_internal_number_total"),
                 supportingText = "يمني ${stats.yemeniNumbersCount} • دولي ${stats.internationalNumbersCount}", hazeState = dashboardHazeState)
         }
-        item {
-            DashboardStatTile(
-                "إجمالي الرسائل المؤرشفة",
-                "SMS: " + NumberFormat.getIntegerInstance(Locale.US).format(stats.totalArchivedSmsCount),
-                Icons.Filled.Sms,
-                Modifier.fillMaxWidth().testTag("home_sms_archive_message_total"),
-                supportingText = "رسائل محفوظة في أرشيف SMS",
-                onClick = { onNavigate(AppRoute.SmsArchives) },
-                hazeState = dashboardHazeState
-            )
+        if (isOwner) {
+            item {
+                DashboardStatTile(
+                    "إجمالي الرسائل المؤرشفة",
+                    "SMS: " + NumberFormat.getIntegerInstance(Locale.US).format(stats.totalArchivedSmsCount),
+                    Icons.Filled.Sms,
+                    Modifier.fillMaxWidth().testTag("home_sms_archive_message_total"),
+                    supportingText = "رسائل محفوظة في أرشيف SMS",
+                    onClick = { onNavigate(AppRoute.SmsArchives) },
+                    hazeState = dashboardHazeState
+                )
+            }
         }
         item {
             DashboardStatTile("مصادر البيانات",

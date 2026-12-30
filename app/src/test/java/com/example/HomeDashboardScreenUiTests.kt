@@ -397,7 +397,7 @@ class HomeDashboardScreenUiTests {
                     stats = DatabaseStats(totalArchivedSmsCount = 12_450L),
                     callerStatus = noCallerPermissions,
                     onNavigate = { destinations += it },
-                    isOwner = false
+                    isOwner = true
                 )
             }
         }
