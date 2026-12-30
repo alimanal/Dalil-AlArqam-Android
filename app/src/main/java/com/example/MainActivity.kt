@@ -762,7 +762,7 @@ fun DaleelRootApp(
                                     onNavigate = {
                                         if (isOwner || it == AppRoute.Home || it == AppRoute.Search ||
                                             it == AppRoute.SearchByName || it == AppRoute.SearchByPhone ||
-                                            it == AppRoute.SmsAssociationSearch || it == AppRoute.AppInfo ||
+                                            it == AppRoute.SmsAssociationSearch || it == AppRoute.SmsArchives || it == AppRoute.AppInfo ||
                                             it == AppRoute.ImportDatabase || it == AppRoute.ManageSources
                                         ) navigateTo(it)
                                     },
@@ -899,6 +899,35 @@ fun DaleelRootApp(
                                             title = "تأكيد إعادة تسمية أرشيف الرسائل",
                                             subtitle = "أدخل رمز المالك لحفظ الاسم الجديد"
                                         ) { smsVm.renameArchive(id, name) }
+                                    },
+                                    onRenameArchiveFolder = { year, month, name ->
+                                        pendingPinAction = PendingPinAction(
+                                            title = "تأكيد إعادة تسمية مجلد SMS",
+                                            subtitle = "أدخل رمز المالك لحفظ اسم المجلد الجديد"
+                                        ) { smsVm.renameArchiveFolder(year, month, name) }
+                                    },
+                                    onRequestDeleteArchiveFolder = { year, month ->
+                                        smsVm.requestDeleteArchiveFolder(year, month)
+                                    },
+                                    onDismissDeleteArchiveFolder = {
+                                        smsVm.dismissArchiveFolderDeletion()
+                                    },
+                                    onConfirmDeleteArchiveFolder = {
+                                        val summary = smsVm.state.value.pendingFolderDeletionSummary
+                                        if (summary != null) {
+                                            pendingPinAction = PendingPinAction(
+                                                title = "تأكيد حذف مجلد SMS ومحتوياته",
+                                                subtitle = "أدخل رمز المالك لحذف ${summary.folderCount} مجلد و${summary.archiveCount} أرشيف و${summary.messageCount} رسالة"
+                                            ) { smsVm.deleteArchiveFolder() }
+                                        }
+                                        smsVm.dismissArchiveFolderDeletion()
+                                    },
+                                    onMoveArchiveMonthFolder = { year, month, targetYear ->
+                                        val destination = targetYear?.let { "سنة $it" } ?: "الجذر Root"
+                                        pendingPinAction = PendingPinAction(
+                                            title = "تأكيد نقل مجلد SMS",
+                                            subtitle = "أدخل رمز المالك لنقل مجلد الشهر إلى $destination مع محتوياته"
+                                        ) { smsVm.moveArchiveMonthFolder(year, month, targetYear) }
                                     },
                                     onDeleteArchive = { id ->
                                         pendingPinAction = PendingPinAction(
