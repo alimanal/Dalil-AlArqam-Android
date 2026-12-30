@@ -349,7 +349,7 @@ internal object SmsTemplatePeek {
                     val relationshipTarget = sheetReference.relationshipId
                         .takeIf(String::isNotBlank)
                         ?.let(relationships::get)
-                    val sheetPath = resolveSmsXlsxWorksheetEntryPath(
+                    val sheetPath = SmsXlsxStreamingReader.resolveSmsXlsxWorksheetEntryPath(
                         zip = zip,
                         target = relationshipTarget,
                         fallbackIndex = index + 1
