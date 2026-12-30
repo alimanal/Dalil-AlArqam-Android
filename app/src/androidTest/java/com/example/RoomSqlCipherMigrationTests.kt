@@ -17,7 +17,7 @@ import java.io.File
 import java.security.SecureRandom
 
 /**
- * Verifies that a real encrypted Room database at schema version 21 upgrades to version 27.
+ * Verifies that a real encrypted Room database at schema version 21 upgrades to version 28.
  *
  * The test starts from the current Room schema, removes every SMS column and index introduced
  * in versions 22-27, resets user_version to 21, then opens the file through the production
@@ -130,7 +130,7 @@ class RoomSqlCipherMigrationTests {
                     check(cursor.moveToFirst()) { "Room did not return the database schema version." }
                     cursor.getInt(0)
                 }
-                assertEquals("Encrypted Room database must finish at schema version 27.", 27, schemaVersion)
+                assertEquals("Encrypted Room database must finish at schema version 28.", 28, schemaVersion)
                 assertEquals("Legacy archives stay unclassified after migration.", false, restored?.isPeriodContainer)
                 assertNull("Legacy archive year must remain null after migration.", restored?.archiveYear)
                 assertNull("Legacy archive month must remain null after migration.", restored?.archiveMonth)
@@ -145,6 +145,18 @@ class RoomSqlCipherMigrationTests {
                     cursor.getInt(0)
                 }
                 assertEquals("Migrations must create both collection/owner indexes.", 2, collectionIndexCount)
+
+                val fileColumns = mutableSetOf<String>()
+                migrated.openHelper.writableDatabase.query(
+                    "PRAGMA table_info(sms_archive_files)"
+                ).use { cursor ->
+                    val nameIndex = cursor.getColumnIndexOrThrow("name")
+                    while (cursor.moveToNext()) fileColumns += cursor.getString(nameIndex)
+                }
+                assertTrue(
+                    "Migration 27 -> 28 must persist per-row exclusion reasons for each source file.",
+                    "rowReasonCountsJson" in fileColumns
+                )
 
                 val messageColumns = mutableSetOf<String>()
                 migrated.openHelper.writableDatabase.query(
