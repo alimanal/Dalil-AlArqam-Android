@@ -283,9 +283,12 @@ private const val MAX_SMS_STAGED_FILE_BYTES = 4L * 1024L * 1024L * 1024L
 private const val MAX_SMS_LEGACY_XLS_BYTES = 15L * 1024L * 1024L
 
 internal fun isSmsFolderCandidateMetadataSupported(fileName: String, sizeBytes: Long): Boolean {
-    if (!SmsStreamingReaderFactory.isSupportedExtension(fileName)) return false
-    if (sizeBytes < -1L || sizeBytes == 0L || sizeBytes > MAX_SMS_STAGED_FILE_BYTES) return false
+    if (SmsImportFilter.isExcludedFileName(fileName) ||
+        SmsArchiveFilenameParser.isExcludedNonSmsFileName(fileName)
+    ) return false
     val extension = fileName.substringAfterLast('.', "").lowercase()
+    if (extension !in setOf("xlsx", "xlsm", "xls", "csv", "tsv")) return false
+    if (sizeBytes < -1L || sizeBytes == 0L || sizeBytes > MAX_SMS_STAGED_FILE_BYTES) return false
     return extension != "xls" || sizeBytes < 0L || sizeBytes <= MAX_SMS_LEGACY_XLS_BYTES
 }
 private const val MAX_SMS_STAGED_BATCH_BYTES = 4L * 1024L * 1024L * 1024L
@@ -2120,8 +2123,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         } else {
             MAX_SMS_STAGED_FILE_BYTES
         }
-        val metadataAccepted = !SmsImportFilter.isExcludedFileName(name) &&
-            isSmsFolderCandidateMetadataSupported(name, sourceSizeBytes)
+        val metadataAccepted = isSmsFolderCandidateMetadataSupported(name, sourceSizeBytes)
         val metadataRejectionReason = when {
             SmsArchiveFilenameParser.isExcludedNonSmsFileName(name) ->
                 "اسم الملف مستبعد مسبقاً من أرشيف SMS."
