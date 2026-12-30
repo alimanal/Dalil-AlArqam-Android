@@ -93,6 +93,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import java.text.NumberFormat
+import java.util.Locale
 import androidx.compose.ui.unit.sp
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -376,6 +378,17 @@ fun HomeDashboardScreen(
             DashboardStatTile("إجمالي الأرقام", stats.totalDistinctNumbers.toString(), Icons.Filled.Phone,
                 Modifier.fillMaxWidth().testTag("home_internal_number_total"),
                 supportingText = "يمني ${stats.yemeniNumbersCount} • دولي ${stats.internationalNumbersCount}", hazeState = dashboardHazeState)
+        }
+        item {
+            DashboardStatTile(
+                "إجمالي الرسائل المؤرشفة",
+                "SMS: " + NumberFormat.getIntegerInstance(Locale.US).format(stats.totalArchivedSmsCount),
+                Icons.Filled.Sms,
+                Modifier.fillMaxWidth().testTag("home_sms_archive_message_total"),
+                supportingText = "رسائل محفوظة في أرشيف SMS",
+                onClick = { onNavigate(AppRoute.SmsArchives) },
+                hazeState = dashboardHazeState
+            )
         }
         item {
             DashboardStatTile("مصادر البيانات",

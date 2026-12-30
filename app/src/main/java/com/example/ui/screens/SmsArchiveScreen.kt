@@ -32,6 +32,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -123,7 +126,12 @@ fun SmsArchiveScreen(
     onClearArchiveManagementSelection: () -> Unit = {},
     onToggleArchiveManagementSelection: (List<Long>) -> Unit = {},
     onMoveSelectedArchivesToYear: (Int) -> Unit = {},
-    onRetryPausedImport: () -> Unit = {}
+    onRetryPausedImport: () -> Unit = {},
+    onRenameArchiveFolder: (Int, Int?, String) -> Unit = { _, _, _ -> },
+    onMoveArchiveMonthFolder: (Int, Int, Int?) -> Unit = { _, _, _ -> },
+    onRequestDeleteArchiveFolder: (Int, Int?) -> Unit = { _, _ -> },
+    onConfirmDeleteArchiveFolder: () -> Unit = {},
+    onDismissDeleteArchiveFolder: () -> Unit = {}
 ) {
     var showCreateArchivePathDialog by rememberSaveable { mutableStateOf(false) }
     var showFilesPeriodDialog by rememberSaveable { mutableStateOf(false) }
@@ -140,6 +148,13 @@ fun SmsArchiveScreen(
     var manageNewCollectionName by remember { mutableStateOf("") }
     var showMoveSelectedYearDialog by rememberSaveable { mutableStateOf(false) }
     var selectedTargetYearText by rememberSaveable { mutableStateOf("2026") }
+    var folderRenameYear by rememberSaveable { mutableStateOf<Int?>(null) }
+    var folderRenameMonth by rememberSaveable { mutableStateOf<Int?>(null) }
+    var folderRenameName by rememberSaveable { mutableStateOf("") }
+    var folderMoveYear by rememberSaveable { mutableStateOf<Int?>(null) }
+    var folderMoveMonth by rememberSaveable { mutableStateOf<Int?>(null) }
+    var folderMoveTargetYearText by rememberSaveable { mutableStateOf("2026") }
+    var folderMoveToRoot by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(state.pendingCollectionFolderName, state.pendingFolderTargetCollectionName) {
         if (state.pendingCollectionFolderName != null) {
             manageNewCollectionName = state.pendingFolderTargetCollectionName
@@ -160,6 +175,12 @@ fun SmsArchiveScreen(
 
     val archiveHierarchy = remember(archivesInDateRange) {
         SmsArchiveHierarchyBuilder.build(archivesInDateRange)
+    }
+    var expandedMessageSearchArchiveIds by remember(state.messageSearchQuery) {
+        mutableStateOf<Set<Long>>(emptySet())
+    }
+    val groupedMessageSearchResults = remember(state.messageSearchResults) {
+        com.example.ui.viewmodel.SmsMessageSearchGrouping.group(state.messageSearchResults)
     }
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -602,7 +623,7 @@ fun SmsArchiveScreen(
                             if (state.isSearchingMessageText) {
                                 "جارٍ البحث في جميع الأرشيفات..."
                             } else {
-                                "عدد النتائج المعروضة: ${state.messageSearchResults.size}. تظهر الأحدث أولاً."
+                                "${state.messageSearchResults.size} نتيجة مطابقة داخل ${groupedMessageSearchResults.size} أرشيف."
                             }
                         )
                         if (state.isSearchingMessageText) {
@@ -611,16 +632,55 @@ fun SmsArchiveScreen(
                             EmptyArchiveCard("لا توجد نتائج مطابقة", "جرّب جزءاً آخر من النص أو عبارة موجودة داخل الرسالة.")
                         }
                     }
-                    itemsIndexed(state.messageSearchResults, key = { _, hit -> hit.messageId }) { index, hit ->
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text("${index + 1}.", style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                            Box(Modifier.weight(1f)) {
-                                SmsMessageSearchResultCard(hit) { onOpenMessageSearchConversation(hit) }
+                    groupedMessageSearchResults.forEach { group ->
+                        val expanded = group.archiveId in expandedMessageSearchArchiveIds
+                        item(key = "sms_search_archive_group_${group.archiveId}") {
+                            Card(
+                                modifier = Modifier.fillMaxWidth().testTag("sms_search_archive_group_${group.archiveId}"),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                            ) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Filled.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(group.archiveName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            "${group.matchCount} نتيجة مطابقة",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            expandedMessageSearchArchiveIds =
+                                                if (expanded) expandedMessageSearchArchiveIds - group.archiveId
+                                                else expandedMessageSearchArchiveIds + group.archiveId
+                                        },
+                                        modifier = Modifier.testTag("sms_search_group_toggle_${group.archiveId}")
+                                    ) {
+                                        Text(if (expanded) "−" else "+", style = MaterialTheme.typography.titleLarge)
+                                    }
+                                }
+                            }
+                        }
+                        if (expanded) {
+                            itemsIndexed(group.results, key = { _, hit -> "sms_search_hit_${hit.messageId}" }) { index, hit ->
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text("${index + 1}.", style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                    Box(Modifier.weight(1f)) {
+                                        SmsMessageSearchResultCard(hit, state.messageSearchQuery) {
+                                            onOpenMessageSearchConversation(hit)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
