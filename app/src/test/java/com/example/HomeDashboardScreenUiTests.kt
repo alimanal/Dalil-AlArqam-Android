@@ -402,8 +402,8 @@ class HomeDashboardScreenUiTests {
             }
         }
 
+        composeRule.onNodeWithTag("home_dashboard_list").performScrollToIndex(5)
         composeRule.onNodeWithTag("home_sms_archive_message_total")
-            .performScrollTo()
             .assertIsDisplayed()
             .performClick()
         composeRule.onNodeWithText("SMS: 12,450").assertIsDisplayed()

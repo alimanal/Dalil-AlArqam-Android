@@ -310,8 +310,11 @@ class SmsArchiveScreenUiTests {
         composeRule.onNodeWithTag("sms_archive_screen")
             .performScrollToNode(hasTestTag("sms_archive_month_2020_4"))
         composeRule.onNodeWithTag("sms_archive_month_2020_4").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("sms_archive_screen")
+            .performScrollToNode(hasTestTag("sms_month_import_folders"))
         composeRule.onNodeWithTag("sms_month_import_folders").assertIsDisplayed()
         composeRule.onNodeWithTag("sms_month_import_files").assertIsDisplayed()
+        composeRule.onNodeWithTag("sms_archive_screen").performScrollToNode(hasText("أحمد"))
         composeRule.onNodeWithText("أحمد").assertIsDisplayed()
     }
 
@@ -534,8 +537,9 @@ class SmsArchiveScreenUiTests {
                 )
             }
         }
-        composeRule.onNodeWithTag("sms_archive_screen").performScrollToNode(hasText("أرشيف الاختبار الخاص"))
+        composeRule.onNodeWithTag("sms_archive_screen").performScrollToNode(hasTestTag("sms_search_group_toggle_4"))
         composeRule.onNodeWithText("أرشيف الاختبار الخاص").assertIsDisplayed()
+        composeRule.onNodeWithTag("sms_search_group_toggle_4").assertTextEquals("+").performClick()
         composeRule.onNodeWithTag("sms_archive_screen").performScrollToNode(hasText("موعد الاجتماع غداً الساعة العاشرة"))
         composeRule.onNodeWithText("موعد الاجتماع غداً الساعة العاشرة").assertIsDisplayed()
         composeRule.onNodeWithText("فتح المحادثة").performScrollTo().performClick()
@@ -1115,6 +1119,8 @@ class SmsArchiveScreenUiTests {
             }
         }
 
+        composeRule.onNodeWithTag("sms_archive_screen")
+            .performScrollToNode(hasTestTag("sms_search_group_toggle_4"))
         composeRule.onAllNodesWithText("أرشيف الاختبار الخاص").assertCountEquals(1)
         composeRule.onNodeWithTag("sms_search_group_toggle_4").assertTextEquals("+")
         composeRule.onAllNodesWithText("موعد الاجتماع غداً الساعة العاشرة").assertCountEquals(0)
@@ -1122,6 +1128,8 @@ class SmsArchiveScreenUiTests {
         composeRule.onNodeWithTag("sms_search_group_toggle_4").performClick()
         composeRule.onNodeWithTag("sms_search_group_toggle_4").assertTextEquals("−")
         composeRule.onNodeWithText("2 نتيجة مطابقة").assertIsDisplayed()
+        composeRule.onNodeWithTag("sms_archive_screen")
+            .performScrollToNode(hasText("موعد الاجتماع غداً الساعة العاشرة"))
         composeRule.onNodeWithText("موعد الاجتماع غداً الساعة العاشرة").assertIsDisplayed()
 
         composeRule.onNodeWithTag("sms_search_group_toggle_4").performClick()
