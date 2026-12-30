@@ -2167,7 +2167,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
 
             // Metadata-only precheck above: no ZIP/XML reader receives a SAF stream.
             // Copy the URI exactly once, close it, then inspect the seekable local file.
-            val copyResult = SmsSafStagingCopy.copy(
+            val stageResult = SmsSafStagingCopy.stageAndInspect(
                 semaphore = stagingSemaphore,
                 openInputStream = {
                     runInterruptible(Dispatchers.IO) {
@@ -2183,8 +2183,21 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         throw SmsArchiveStagingBudgetExceededException()
                     }
                     reservedStagingBytes += bytes
+                },
+                inspectStaged = { localFile ->
+                    val inspectionStartedNanos = System.nanoTime()
+                    try {
+                        runInterruptible(Dispatchers.IO) {
+                            SmsTemplatePeek.inspectWithSnapshot(name, localFile)
+                        }
+                    } finally {
+                        localInspectionElapsedMs =
+                            (System.nanoTime() - inspectionStartedNanos) / 1_000_000L
+                    }
                 }
             )
+            val copyResult = stageResult.copy
+            peekInspection = stageResult.inspection
             stagingCopyElapsedMs = copyResult.copyElapsedMs
             stagingOpenElapsedMs = copyResult.openElapsedMs
             stagingQueueWaitMs = copyResult.queueWaitMs
@@ -2209,11 +2222,6 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             // The one content inspection now runs from the local seekable file and is
             // counted as part of Preview, never as a second SAF precheck pass.
             previewStartedNanos = System.nanoTime()
-            val localInspectionStartedNanos = System.nanoTime()
-            peekInspection = runInterruptible(Dispatchers.IO) {
-                SmsTemplatePeek.inspectWithSnapshot(name, staged)
-            }
-            localInspectionElapsedMs = (System.nanoTime() - localInspectionStartedNanos) / 1_000_000L
 
             if (peekInspection?.result == com.example.domain.sms.SmsTemplatePeekResult.NO_MATCH) {
                 throw SmsArchiveTemplateRejectedException(
