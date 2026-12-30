@@ -58,47 +58,99 @@ class SmsArchivePrecheckTests {
             zip.closeEntry()
         }
         val sourceBytes = compressed.toByteArray()
-        val zeroBulkSource = object : InputStream() {
+        val transientZeroBulkSource = object : InputStream() {
             private var position = 0
+            private var returnedTransientZero = false
 
             override fun read(): Int =
-                if (position >= sourceBytes.size) -1 else sourceBytes[position++].toInt() and 0xff
+                throw AssertionError("The SAF ZIP peek must not fall back to one-byte reads.")
 
-            override fun read(buffer: ByteArray, offset: Int, length: Int): Int = 0
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                if (!returnedTransientZero) {
+                    returnedTransientZero = true
+                    return 0
+                }
+                if (position >= sourceBytes.size) return -1
+                val count = minOf(length, sourceBytes.size - position)
+                sourceBytes.copyInto(buffer, offset, position, position + count)
+                position += count
+                return count
+            }
         }
 
-        ZipInputStream(SmsProgressInputStream(zeroBulkSource)).use { zip ->
+        ZipInputStream(SmsProgressInputStream(transientZeroBulkSource)).use { zip ->
             assertEquals("xl/worksheets/sheet1.xml", zip.nextEntry?.name)
             assertEquals(expected.toList(), zip.readBytes().toList())
         }
     }
 
     @Test
-    fun zeroLengthBulkReadsCannotTrapSafStagingInANoProgressLoop() {
+    fun transientZeroBulkReadsRetryTheFullBufferWithoutOneByteFallback() {
         val expected = "small SAF workbook".toByteArray(Charsets.UTF_8)
         val source = object : InputStream() {
             private var position = 0
+            var zeroBulkReads = 0
+            var singleByteReads = 0
 
-            override fun read(): Int =
-                if (position >= expected.size) -1 else expected[position++].toInt() and 0xff
+            override fun read(): Int {
+                singleByteReads++
+                return if (position >= expected.size) -1 else expected[position++].toInt() and 0xff
+            }
 
-            override fun read(buffer: ByteArray, offset: Int, length: Int): Int = 0
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                if (zeroBulkReads < 2) {
+                    zeroBulkReads++
+                    return 0
+                }
+                if (position >= expected.size) return -1
+                val count = minOf(length, expected.size - position)
+                expected.copyInto(buffer, offset, position, position + count)
+                position += count
+                return count
+            }
         }
         val output = ByteArrayOutputStream()
-        val buffer = ByteArray(8)
-        var iterations = 0
+        val buffer = ByteArray(64 * 1024)
 
         while (true) {
             val count = SmsArchivePrecheck.readChunkWithProgress(source, buffer)
             if (count < 0) break
             assertTrue("Every successful copy iteration must consume at least one byte.", count > 0)
             output.write(buffer, 0, count)
-            iterations++
-            assertTrue("A zero-length bulk read must not cause a retry loop.", iterations <= expected.size)
         }
 
         assertEquals(expected.toList(), output.toByteArray().toList())
-        assertEquals(expected.size, iterations)
+        assertEquals("Transient zero reads should be retried as full-buffer reads.", 2, source.zeroBulkReads)
+        assertEquals("A transient zero must never trigger a one-byte fallback.", 0, source.singleByteReads)
+    }
+
+    @Test
+    fun repeatedZeroBulkReadsFailFastInsteadOfCopyingOneByteAtATime() {
+        val source = object : InputStream() {
+            var zeroBulkReads = 0
+            var singleByteReads = 0
+
+            override fun read(): Int {
+                singleByteReads++
+                return 0x41
+            }
+
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                zeroBulkReads++
+                return 0
+            }
+        }
+
+        var failed = false
+        try {
+            SmsArchivePrecheck.readChunkWithProgress(source, ByteArray(64 * 1024))
+        } catch (_: IOException) {
+            failed = true
+        }
+
+        assertTrue("A broken SAF source must fail after a bounded number of full-buffer retries.", failed)
+        assertEquals(8, source.zeroBulkReads)
+        assertEquals("Persistent zero bulk reads must not degrade into repeated one-byte reads.", 0, source.singleByteReads)
     }
 
     @Test
