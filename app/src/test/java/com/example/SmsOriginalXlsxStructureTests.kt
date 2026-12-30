@@ -264,12 +264,19 @@ class SmsOriginalXlsxStructureTests {
             compatibilityWorkbook(strict = false, rootWorksheetPath = false, includeRelationships = true, includeEmptyFirstSheet = false),
             compatibilityWorkbook(strict = true, rootWorksheetPath = true, includeRelationships = true, includeEmptyFirstSheet = false),
             compatibilityWorkbook(strict = false, rootWorksheetPath = false, includeRelationships = false, includeEmptyFirstSheet = false),
-            compatibilityWorkbook(strict = false, rootWorksheetPath = true, includeRelationships = true, includeEmptyFirstSheet = true)
+            compatibilityWorkbook(strict = false, rootWorksheetPath = true, includeRelationships = true, includeEmptyFirstSheet = true),
+            compatibilityCsv()
         )
-        val names = listOf("standard.xlsx", "strict-رسائل-مخصصة.xlsx", "no-workbook-rels.xlsx", "multi-sheet-رسائل.xlsx")
+        val names = listOf(
+            "standard.xlsx",
+            "strict-رسائل-مخصصة.xlsx",
+            "no-workbook-rels.xlsx",
+            "multi-sheet-رسائل.xlsx",
+            "sms-export.csv"
+        )
         try {
             fixtures.forEachIndexed { index, bytes ->
-                val warmFile = File(directory, "warm-$index.xlsx").also { it.writeBytes(bytes) }
+                val warmFile = File(directory, "warm-$index." + names[index].substringAfterLast('.')).also { it.writeBytes(bytes) }
                 val warm = SmsTemplatePeek.inspectWithSnapshot(names[index], warmFile)
                 assertEquals(
                     "Compatibility fixture ${names[index]} should pass: ${warm.diagnosticSummary()}",
@@ -307,9 +314,12 @@ class SmsOriginalXlsxStructureTests {
 
             val metadataStarted = System.nanoTime()
             repeat(49) { index ->
-                val bytes = fixtures[index % fixtures.size]
+                val fixtureIndex = index % fixtures.size
                 assertTrue(
-                    isSmsFolderCandidateMetadataSupported("valid-$index.xlsx", bytes.size.toLong())
+                    isSmsFolderCandidateMetadataSupported(
+                        names[fixtureIndex],
+                        fixtures[fixtureIndex].size.toLong()
+                    )
                 )
             }
             val metadataPrecheckMs = (System.nanoTime() - metadataStarted) / 1_000_000L
@@ -405,6 +415,12 @@ class SmsOriginalXlsxStructureTests {
             directory.deleteRecursively()
         }
     }
+
+    private fun compatibilityCsv(): ByteArray =
+        (
+            "Sends,Receives,DateSend,DateReceive,Messages\n" +
+                "771234567,712345678,2022-04-03,2022-04-03,مرحبا SMS\n"
+        ).toByteArray(Charsets.UTF_8)
 
     private fun compatibilityWorkbook(
         strict: Boolean,
