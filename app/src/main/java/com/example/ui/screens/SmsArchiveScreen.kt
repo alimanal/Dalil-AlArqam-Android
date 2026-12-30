@@ -802,7 +802,10 @@ fun SmsArchiveScreen(
                     }
                     if (isOwner) {
                         item(key = "sms_archive_month_quick_import") {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().testTag("sms_archive_month_quick_import"),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 Button(
                                     onClick = onPickExcelFolder,
                                     enabled = !state.isImporting && !state.isInspectingFile,
