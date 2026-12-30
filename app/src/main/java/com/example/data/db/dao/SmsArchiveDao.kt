@@ -74,6 +74,14 @@ data class SmsMessageSearchHit(
     val peerNameRaw: String
 )
 
+data class SmsArchiveFolderDeletionSummary(
+    val year: Int,
+    val month: Int?,
+    val folderCount: Int,
+    val archiveCount: Int,
+    val messageCount: Long
+)
+
 data class SmsPhoneReferenceCandidate(
     val messageId: Long,
     val archiveId: Long,
@@ -238,6 +246,126 @@ interface SmsArchiveDao {
 
     @Query("SELECT * FROM sms_archives WHERE isPeriodContainer = 1 AND archiveYear = :year AND ((archiveMonth IS NULL AND :month IS NULL) OR archiveMonth = :month) ORDER BY id DESC LIMIT 1")
     suspend fun findPeriodContainer(year: Int, month: Int?): SmsArchiveEntity?
+
+    @Query("SELECT COUNT(*) FROM sms_archives WHERE archiveYear = :year AND (:month IS NULL OR archiveMonth = :month)")
+    suspend fun countFolderRows(year: Int, month: Int?): Int
+
+    @Query("SELECT COUNT(DISTINCT archiveMonth) FROM sms_archives WHERE archiveYear = :year AND archiveMonth IS NOT NULL")
+    suspend fun countMonthFolders(year: Int): Int
+
+    @Query("SELECT COUNT(*) FROM sms_archives WHERE archiveYear = :year AND (:month IS NULL OR archiveMonth = :month) AND isPeriodContainer = 0")
+    suspend fun countFolderArchives(year: Int, month: Int?): Int
+
+    @Query("""
+        SELECT COUNT(*) FROM sms_messages m
+        INNER JOIN sms_archives a ON a.id = m.archiveId
+        WHERE a.archiveYear = :year AND (:month IS NULL OR a.archiveMonth = :month)
+    """)
+    suspend fun countFolderMessages(year: Int, month: Int?): Long
+
+    @Transaction
+    suspend fun getArchiveFolderDeletionSummary(year: Int, month: Int?): SmsArchiveFolderDeletionSummary {
+        require(year in 1900..2200) { "السنة خارج النطاق المقبول." }
+        require(month == null || month in 1..12) { "الشهر يجب أن يكون بين 1 و12." }
+        val rows = countFolderRows(year, month)
+        val folders = if (month == null) {
+            (if (rows > 0) 1 else 0) + countMonthFolders(year)
+        } else {
+            if (rows > 0) 1 else 0
+        }
+        return SmsArchiveFolderDeletionSummary(
+            year = year,
+            month = month,
+            folderCount = folders,
+            archiveCount = countFolderArchives(year, month),
+            messageCount = countFolderMessages(year, month)
+        )
+    }
+
+    @Query("DELETE FROM sms_archives WHERE archiveYear = :year AND (:month IS NULL OR archiveMonth = :month)")
+    suspend fun deleteArchiveFolderRows(year: Int, month: Int?)
+
+    @Transaction
+    suspend fun deleteArchiveFolderRecursively(year: Int, month: Int?): SmsArchiveFolderDeletionSummary {
+        val summary = getArchiveFolderDeletionSummary(year, month)
+        deleteArchiveFolderRows(year, month)
+        return summary
+    }
+
+    @Query("""
+        UPDATE sms_archives
+        SET archiveYear = :targetYear, updatedAt = :updatedAt
+        WHERE archiveYear = :sourceYear AND archiveMonth = :month AND isPeriodContainer = 0
+    """)
+    suspend fun moveMonthArchiveMembersToYear(sourceYear: Int, month: Int, targetYear: Int, updatedAt: Long): Int
+
+    @Query("""
+        UPDATE sms_archives
+        SET archiveYear = NULL, archiveMonth = NULL, updatedAt = :updatedAt
+        WHERE archiveYear = :sourceYear AND archiveMonth = :month AND isPeriodContainer = 0
+    """)
+    suspend fun moveMonthArchiveMembersToRoot(sourceYear: Int, month: Int, updatedAt: Long): Int
+
+    @Transaction
+    suspend fun moveArchiveMonthFolder(sourceYear: Int, month: Int, targetYear: Int?): Int {
+        require(sourceYear in 1900..2200) { "السنة المصدر خارج النطاق المقبول." }
+        require(month in 1..12) { "حدد مجلداً شهرياً صالحاً للنقل." }
+        require(targetYear == null || targetYear in 1900..2200) { "السنة المستهدفة خارج النطاق المقبول." }
+        require(targetYear != sourceYear) { "لا يمكن نقل المجلد إلى نفسه أو إلى أحد فروعه." }
+
+        val now = System.currentTimeMillis()
+        val sourceMarker = findPeriodContainer(sourceYear, month)
+        val moved = if (targetYear == null) {
+            moveMonthArchiveMembersToRoot(sourceYear, month, now)
+        } else {
+            if (findPeriodContainer(targetYear, null) == null) {
+                insertArchiveIfAbsent(
+                    SmsArchiveEntity(
+                        name = "أرشيف عام $targetYear",
+                        createdAt = now,
+                        updatedAt = now,
+                        isPeriodContainer = true,
+                        archiveYear = targetYear,
+                        archiveMonth = null
+                    )
+                )
+            }
+            moveMonthArchiveMembersToYear(sourceYear, month, targetYear, now)
+        }
+
+        if (targetYear == null) {
+            sourceMarker?.let { deleteArchive(it.id) }
+            return moved
+        }
+
+        val destinationMarker = findPeriodContainer(targetYear, month)
+        if (sourceMarker != null) {
+            if (destinationMarker == null) {
+                updateArchivePeriod(
+                    archiveId = sourceMarker.id,
+                    year = targetYear,
+                    month = month,
+                    note = sourceMarker.archiveNote,
+                    isPeriodContainer = true,
+                    updatedAt = now
+                )
+            } else {
+                deleteArchive(sourceMarker.id)
+            }
+        } else if (destinationMarker == null) {
+            insertArchiveIfAbsent(
+                SmsArchiveEntity(
+                    name = String.format(java.util.Locale.ROOT, "%02d - شهر %02d", month, month),
+                    createdAt = now,
+                    updatedAt = now,
+                    isPeriodContainer = true,
+                    archiveYear = targetYear,
+                    archiveMonth = month
+                )
+            )
+        }
+        return moved
+    }
 
     @Query("UPDATE sms_archives SET archiveYear = :year, archiveMonth = :month, archiveNote = :note, isPeriodContainer = :isPeriodContainer, updatedAt = :updatedAt WHERE id = :archiveId")
     suspend fun updateArchivePeriod(archiveId: Long, year: Int?, month: Int?, note: String?, isPeriodContainer: Boolean, updatedAt: Long)
@@ -577,6 +705,9 @@ interface SmsArchiveDao {
 
     @Query("SELECT COUNT(*) FROM sms_archive_files")
     suspend fun countArchiveFiles(): Long
+
+    @Query("SELECT COUNT(*) FROM sms_messages")
+    fun observeAllMessageCount(): Flow<Long>
 
     @Query("SELECT COUNT(*) FROM sms_messages")
     suspend fun countAllMessages(): Long

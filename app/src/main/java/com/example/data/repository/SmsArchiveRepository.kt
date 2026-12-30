@@ -6,6 +6,7 @@ import com.example.data.db.dao.SmsArchiveOverview
 import com.example.data.db.dao.SmsConversationSummary
 import com.example.data.db.dao.SmsArchiveAssociation
 import com.example.data.db.dao.SmsMessageSearchHit
+import com.example.data.db.dao.SmsArchiveFolderDeletionSummary
 import com.example.data.db.dao.SmsPhoneReferenceCandidate
 import com.example.data.db.entity.SmsArchiveEntity
 import com.example.data.db.entity.SmsArchiveFileEntity
@@ -23,6 +24,8 @@ class SmsArchiveRepository(
     private val directoryDao: InternalDirectoryDao
 ) {
     fun observeArchives(): Flow<List<SmsArchiveOverview>> = smsDao.observeArchives()
+
+    fun observeTotalMessageCount(): Flow<Long> = smsDao.observeAllMessageCount()
 
     fun observeFiles(archiveId: Long) = smsDao.observeFiles(archiveId)
 
@@ -61,6 +64,36 @@ class SmsArchiveRepository(
     suspend fun moveArchivesToYear(archiveIds: List<Long>, targetYear: Int): Int {
         validateArchivePeriod(targetYear, null)
         return smsDao.moveArchivesToYear(archiveIds, targetYear)
+    }
+
+    suspend fun getArchiveFolderDeletionSummary(year: Int, month: Int?): SmsArchiveFolderDeletionSummary {
+        validateArchivePeriod(year, month)
+        return smsDao.getArchiveFolderDeletionSummary(year, month)
+    }
+
+    suspend fun renameArchiveFolder(year: Int, month: Int?, rawName: String) {
+        validateArchivePeriod(year, month)
+        val name = rawName.trim()
+        require(name.isNotEmpty()) { "اسم المجلد مطلوب." }
+        var marker = smsDao.findPeriodContainer(year, month)
+        if (marker == null) {
+            createArchivePath(year, month, null)
+            marker = smsDao.findPeriodContainer(year, month)
+        }
+        requireNotNull(marker) { "تعذر العثور على مجلد الأرشيف." }
+        smsDao.renameArchive(marker.id, name, System.currentTimeMillis())
+    }
+
+    suspend fun moveArchiveMonthFolder(sourceYear: Int, month: Int, targetYear: Int?): Int {
+        validateArchivePeriod(sourceYear, month)
+        require(targetYear == null || targetYear in 1900..2200) { "السنة المستهدفة خارج النطاق المقبول." }
+        require(targetYear != sourceYear) { "لا يمكن نقل المجلد إلى نفسه أو إلى أحد فروعه." }
+        return smsDao.moveArchiveMonthFolder(sourceYear, month, targetYear)
+    }
+
+    suspend fun deleteArchiveFolderRecursively(year: Int, month: Int?): SmsArchiveFolderDeletionSummary {
+        validateArchivePeriod(year, month)
+        return smsDao.deleteArchiveFolderRecursively(year, month)
     }
 
     companion object {
