@@ -583,6 +583,8 @@ internal object SmsTemplatePeek {
             }
             // Reaching the scan cap means the extra worksheet was not proven empty.
             bounded.limitReached
+        } catch (cancelled: java.util.concurrent.CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             // A truncated or malformed extra sheet is ambiguous; reject it conservatively.
             true

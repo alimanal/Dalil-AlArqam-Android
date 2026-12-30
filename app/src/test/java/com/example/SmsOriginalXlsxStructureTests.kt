@@ -504,7 +504,7 @@ class SmsOriginalXlsxStructureTests {
                 append("""<row r="$row">""")
                 append(inlineCell("A$row", "Export field $row"))
                 append(inlineCell("B$row", "Legacy report value $row"))
-                append(inlineCell("C$row", "Not a message column $row"))
+                append(inlineCell("C$row", "Miscellaneous item $row"))
                 append("</row>")
             }
             append("</sheetData></worksheet>")
