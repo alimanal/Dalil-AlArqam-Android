@@ -310,14 +310,20 @@ class SmsArchiveScreenUiTests {
         composeRule.onNodeWithTag("sms_archive_screen")
             .performScrollToNode(hasTestTag("sms_archive_month_2020_4"))
         composeRule.onNodeWithTag("sms_archive_month_2020_4").assertIsDisplayed().performClick()
-        composeRule.onNodeWithTag("sms_archive_screen")
-            .performScrollToNode(hasTestTag("sms_archive_month_detail_header"))
+        composeRule.waitForIdle()
+        assertEquals(2, screenState.value.archiveBrowseLevel)
+        assertEquals(2020, screenState.value.archiveBrowseYear)
+        assertEquals(4, screenState.value.archiveBrowseMonth)
+
+        // In the month-detail state the stable LazyColumn order is:
+        // screen header, message search, management toolbar, month header,
+        // quick-import actions, then the archived person.
+        composeRule.onNodeWithTag("sms_archive_screen").performScrollToIndex(3)
         composeRule.onNodeWithTag("sms_archive_month_detail_header").assertIsDisplayed()
-        composeRule.onNodeWithTag("sms_archive_screen")
-            .performScrollToNode(hasTestTag("sms_archive_month_quick_import"))
+        composeRule.onNodeWithTag("sms_archive_screen").performScrollToIndex(4)
         composeRule.onNodeWithTag("sms_month_import_folders").assertIsDisplayed()
         composeRule.onNodeWithTag("sms_month_import_files").assertIsDisplayed()
-        composeRule.onNodeWithTag("sms_archive_screen").performScrollToNode(hasText("أحمد"))
+        composeRule.onNodeWithTag("sms_archive_screen").performScrollToIndex(5)
         composeRule.onNodeWithText("أحمد").assertIsDisplayed()
     }
 
