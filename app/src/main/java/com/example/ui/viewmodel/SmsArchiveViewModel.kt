@@ -87,7 +87,7 @@ private class SmsArchiveAcceptedFileLimitException : Exception()
 private class SmsArchiveStagingBudgetExceededException : Exception(
     "تجاوزت الدفعة مساحة التخزين المؤقت المسموح بها أو مساحة التخزين المتاحة."
 )
-private class SmsArchiveFileInspectionTimeoutException(fileName: String) : Exception(
+private class SmsArchiveFileStagingTimeoutException(fileName: String) : Exception(
     "تجاوز نسخ الملف المرحلي مهلة 30 ثانية وتم تخطيه بأمان: $fileName"
 )
 
@@ -470,6 +470,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     private val telemetryPrecheckMs = AtomicLong(0L)
     private val telemetryProcFdFailures = AtomicInteger(0)
     private val telemetryCopyMs = AtomicLong(0L)
+    private val telemetryStageOpenMs = AtomicLong(0L)
     private val telemetryStageQueueWaitMs = AtomicLong(0L)
     private val telemetryPreviewMs = AtomicLong(0L)
     private val telemetryPreviewAcceptedFiles = AtomicInteger(0)
@@ -484,6 +485,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         telemetryPrecheckMs.set(0L)
         telemetryProcFdFailures.set(0)
         telemetryCopyMs.set(0L)
+        telemetryStageOpenMs.set(0L)
         telemetryStageQueueWaitMs.set(0L)
         telemetryPreviewMs.set(0L)
         telemetryPreviewAcceptedFiles.set(0)
@@ -508,7 +510,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         val total = telemetryArchiveTotalMs.get().takeIf { it >= 0L }?.let { "${it}ms" } ?: "—"
         val currentFile = telemetryCurrentFile.get()?.let { " | الجاري تحليله: $it" }.orEmpty()
         val summary = "المسح ${telemetryScanMs.get()}ms | الفحص الأولي ${telemetryPrecheckMs.get()}ms | " +
-            "فشل /proc/self/fd ${telemetryProcFdFailures.get()} | انتظار طابور النسخ ${telemetryStageQueueWaitMs.get()}ms | " +
+            "فشل /proc/self/fd ${telemetryProcFdFailures.get()} | فتح مصدر SAF ${telemetryStageOpenMs.get()}ms | " +
+            "انتظار طابور النسخ ${telemetryStageQueueWaitMs.get()}ms | " +
             "زمن النسخ الفعلي ${telemetryCopyMs.get()}ms | " +
             "Preview ${telemetryPreviewMs.get()}ms (قُبل ${telemetryPreviewAcceptedFiles.get()} من ${telemetryPreviewCandidateFiles.get()} ملفاً) | SQLCipher $sql | Worker $worker | إجمالي الأرشفة $total$currentFile"
         _state.update { it.copy(importTelemetrySummary = summary) }
@@ -1962,7 +1965,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                         )
                     } catch (timeout: TimeoutCancellationException) {
                         currentCoroutineContext().ensureActive()
-                        Result.failure(SmsArchiveFileInspectionTimeoutException(displayName))
+                        Result.failure(SmsArchiveFileStagingTimeoutException(displayName))
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (error: Exception) {
@@ -2113,6 +2116,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         var peekInspection: SmsTemplatePeekInspection? = null
         var precheckElapsedMs = 0L
         var stagingCopyElapsedMs = 0L
+        var stagingOpenElapsedMs = 0L
         var stagingQueueWaitMs = 0L
         var previewElapsedMs = 0L
         var previewStartedNanos = 0L
@@ -2165,8 +2169,10 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             val copyResult = stagedResult.copy
             peekInspection = stagedResult.inspection
             stagingCopyElapsedMs = copyResult.copyElapsedMs
+            stagingOpenElapsedMs = copyResult.openElapsedMs
             stagingQueueWaitMs = copyResult.queueWaitMs
             stagedHash = copyResult.sha256
+            telemetryStageOpenMs.addAndGet(stagingOpenElapsedMs)
             telemetryStageQueueWaitMs.addAndGet(stagingQueueWaitMs)
             telemetryCopyMs.addAndGet(stagingCopyElapsedMs)
             publishSmsTelemetry()
@@ -2309,7 +2315,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             Log.i(
                 "SmsArchiveImportMetrics",
                 "phase=file_inspection format=${name.substringAfterLast('.', "").lowercase()} " +
-                    "precheckMs=$precheckElapsedMs providerQueueWaitMs=$stagingQueueWaitMs " +
+                    "providerOpenMs=$stagingOpenElapsedMs providerQueueWaitMs=$stagingQueueWaitMs " +
+                    "precheckMs=$precheckElapsedMs " +
                     "stagingCopyMs=$stagingCopyElapsedMs stagedBytes=${stagedFile?.length() ?: 0L} " +
                     "precheckResult=${peekInspection?.result?.name ?: "NONE"} " +
                     "previewMode=$previewInspectionMode previewSampleRows=$previewSampleRows " +
