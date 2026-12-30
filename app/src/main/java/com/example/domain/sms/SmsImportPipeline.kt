@@ -23,6 +23,8 @@ data class SmsColumnMapping(
     val ownerName: String? = null,
     val receivedTimestampColumn: Int? = null,
     val sentTimestampColumn: Int? = null,
+    val receivedTimeColumn: Int? = null,
+    val sentTimeColumn: Int? = null,
     val ownerPhoneRequired: Boolean = false,
     val messageIdColumn: Int? = null,
     val serviceCenterColumn: Int? = null,
@@ -38,7 +40,7 @@ data class SmsColumnMapping(
         val direct = senderColumn != null && receiverColumn != null
         val handsetDump = peerPhoneColumn != null && directionColumn != null
         require(direct || handsetDump) { "حدد طرفي الرسالة أو رقم الطرف الآخر والاتجاه ورقم صاحب الهاتف." }
-        require(listOfNotNull(senderColumn, receiverColumn, senderNameColumn, receiverNameColumn, bodyColumn, dateColumn, timeColumn, peerPhoneColumn, directionColumn, peerNameColumn, receivedTimestampColumn, sentTimestampColumn, messageIdColumn, serviceCenterColumn).all { it >= 0 })
+        require(listOfNotNull(senderColumn, receiverColumn, senderNameColumn, receiverNameColumn, bodyColumn, dateColumn, timeColumn, peerPhoneColumn, directionColumn, peerNameColumn, receivedTimestampColumn, sentTimestampColumn, receivedTimeColumn, sentTimeColumn, messageIdColumn, serviceCenterColumn).all { it >= 0 })
     }
 }
 
