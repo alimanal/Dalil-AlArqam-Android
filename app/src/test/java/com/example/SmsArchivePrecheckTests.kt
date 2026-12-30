@@ -1069,7 +1069,7 @@ class SmsArchivePrecheckTests {
                 dispatcher = Dispatchers.IO
             ) { index ->
                 val staged = File(directory, "sms-$index.xlsx")
-                val copied = SmsSafStagingCopy.copy(
+                val stagedResult = SmsSafStagingCopy.stageAndInspect(
                     semaphore = semaphore,
                     openInputStream = {
                         val active = activeProviders.incrementAndGet()
@@ -1094,9 +1094,13 @@ class SmsArchivePrecheckTests {
                     openTimeoutMs = 2_000L,
                     // The maximum queue wait is intentionally much longer than this deadline.
                     // Every individual stream copy itself remains comfortably below 150 ms.
-                    copyTimeoutMs = 150L
+                    copyTimeoutMs = 150L,
+                    inspectStaged = { localFile ->
+                        SmsTemplatePeek.inspectWithSnapshot(localFile.name, localFile)
+                    }
                 )
-                val preview = SmsTemplatePeek.inspectWithSnapshot(staged.name, staged)
+                val copied = stagedResult.copy
+                val preview = stagedResult.inspection
                 assertEquals(
                     "Every staged file must be inspected locally and match the strict SMS template.",
                     SmsTemplatePeekResult.MATCH,
