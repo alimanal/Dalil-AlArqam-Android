@@ -73,6 +73,15 @@ internal class AndroidSmsSharedStringsDiskSpaceGuard(context: Context) : SmsShar
 }
 
 /** Reads XLSX worksheets one row at a time with shared strings held in memory. */
+private fun XmlPullParser.attributeValueByLocalName(localName: String): String? {
+    for (index in 0 until attributeCount) {
+        if (getAttributeName(index).substringAfterLast(':').equals(localName, ignoreCase = true)) {
+            return getAttributeValue(index)
+        }
+    }
+    return null
+}
+
 internal class SmsXlsxStreamingReader(
     private val file: File,
     private val cacheDirectory: File,
@@ -139,15 +148,9 @@ internal class SmsXlsxStreamingReader(
             var event = parser.eventType
             var fallbackIndex = 1
             while (event != XmlPullParser.END_DOCUMENT) {
-                if (event == XmlPullParser.START_TAG && parser.name == "sheet") {
-                    val name = parser.getAttributeValue(null, "name") ?: "ورقة $fallbackIndex"
-                    var relationshipId: String? = null
-                    for (i in 0 until parser.attributeCount) {
-                        if (parser.getAttributeName(i).endsWith("id")) {
-                            relationshipId = parser.getAttributeValue(i)
-                            break
-                        }
-                    }
+                if (event == XmlPullParser.START_TAG && parser.name.substringAfterLast(':') == "sheet") {
+                    val name = parser.attributeValueByLocalName("name") ?: "ورقة $fallbackIndex"
+                    val relationshipId = parser.attributeValueByLocalName("id")
                     val target = relationshipId?.let(relationships::get)
                     val entryPath = resolveSmsXlsxWorksheetEntryPath(zip, target, fallbackIndex)
                         ?: normalizeSheetTarget(target ?: "worksheets/sheet$fallbackIndex.xml")
@@ -575,9 +578,9 @@ internal class SmsXlsxStreamingReader(
             parser.setInput(input, "UTF-8")
             var event = parser.eventType
             while (event != XmlPullParser.END_DOCUMENT) {
-                if (event == XmlPullParser.START_TAG && parser.name == "Relationship") {
-                    val id = parser.getAttributeValue(null, "Id")
-                    val target = parser.getAttributeValue(null, "Target")
+                if (event == XmlPullParser.START_TAG && parser.name.substringAfterLast(':') == "Relationship") {
+                    val id = parser.attributeValueByLocalName("Id") ?: parser.attributeValueByLocalName("id")
+                    val target = parser.attributeValueByLocalName("Target")
                     if (!id.isNullOrBlank() && !target.isNullOrBlank()) result[id] = target
                 }
                 event = parser.next()
