@@ -1069,4 +1069,64 @@ class SmsArchiveScreenUiTests {
         composeRule.onNodeWithTag("sms_archive_remove_queued_1").assertIsDisplayed().performClick()
         assertEquals(listOf(active.stagedFilePath, queued.stagedFilePath), removedPaths)
     }
+    @Test
+    fun messageSearchResultsAreGroupedByArchiveAndCanCollapseAndExpand() {
+        val first = sampleTextSearchHit()
+        val hits = listOf(
+            first,
+            first.copy(messageId = 20L, body = "موعد الاجتماع المؤجل", timestampMs = first.timestampMs - 1_000L),
+            first.copy(
+                messageId = 21L,
+                archiveId = 8L,
+                archiveName = "أرشيف آخر",
+                body = "موعد الاجتماع في الأرشيف الآخر",
+                timestampMs = first.timestampMs - 2_000L
+            )
+        )
+        composeRule.setContent {
+            DaleelTheme {
+                SmsArchiveScreen(
+                    state = SmsArchiveUiState(
+                        messageSearchQuery = "موعد الاجتماع",
+                        messageSearchResults = hits
+                    ),
+                    isOwner = true,
+                    onPickArchiveFolder = {},
+                    onDeleteArchive = {},
+                    onRenameArchive = { _, _ -> },
+                    onSelectArchive = {},
+                    onPickExcel = {},
+                    onPickExcelFolder = {},
+                    onStartImport = {},
+                    onUpdateColumn = { _, _, _ -> },
+                    onOwnerIdentityChange = { _, _ -> },
+                    onIncludeSheet = { _, _ -> },
+                    onExcludeCarriersChange = {},
+                    onExcludeAdvertisementsChange = {},
+                    onExcludeMissedCallNotificationsChange = {},
+                    onAllowedSendersChange = {},
+                    onAllowedPhrasesChange = {},
+                    onSearchPhone = {},
+                    onOpenConversation = {},
+                    onLoadMoreMessages = {},
+                    onCloseConversation = {},
+                    onBackToArchives = {}
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithText("أرشيف الاختبار الخاص").assertCountEquals(1)
+        composeRule.onNodeWithTag("sms_search_group_toggle_4").assertTextEquals("+")
+        composeRule.onAllNodesWithText("موعد الاجتماع غداً الساعة العاشرة").assertCountEquals(0)
+
+        composeRule.onNodeWithTag("sms_search_group_toggle_4").performClick()
+        composeRule.onNodeWithTag("sms_search_group_toggle_4").assertTextEquals("−")
+        composeRule.onNodeWithText("2 نتيجة مطابقة").assertIsDisplayed()
+        composeRule.onNodeWithText("موعد الاجتماع غداً الساعة العاشرة").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("sms_search_group_toggle_4").performClick()
+        composeRule.onNodeWithTag("sms_search_group_toggle_4").assertTextEquals("+")
+        composeRule.onAllNodesWithText("موعد الاجتماع غداً الساعة العاشرة").assertCountEquals(0)
+    }
+
 }

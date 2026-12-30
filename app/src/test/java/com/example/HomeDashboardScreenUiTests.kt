@@ -388,4 +388,26 @@ class HomeDashboardScreenUiTests {
         composeRule.onAllNodesWithTag("daleel_stat_card").assertCountEquals(0)
     }
 
+    @Test
+    fun homeShowsLiveSmsTotalAndOpensSmsArchive() {
+        val destinations = mutableListOf<AppRoute>()
+        composeRule.setContent {
+            DaleelTheme {
+                HomeDashboardScreen(
+                    stats = DatabaseStats(totalArchivedSmsCount = 12_450L),
+                    callerStatus = noCallerPermissions,
+                    onNavigate = { destinations += it },
+                    isOwner = false
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("home_sms_archive_message_total")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.onNodeWithText("SMS: 12,450").assertIsDisplayed()
+        assertEquals(listOf(AppRoute.SmsArchives), destinations)
+    }
+
 }
