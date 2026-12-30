@@ -20,7 +20,7 @@ import java.security.SecureRandom
  * Verifies that a real encrypted Room database at schema version 21 upgrades to version 28.
  *
  * The test starts from the current Room schema, removes every SMS column and index introduced
- * in versions 22-27, resets user_version to 21, then opens the file through the production
+ * in versions 22-28, resets user_version to 21, then opens the file through the production
  * SQLCipher-backed migration chain. This keeps the fixture faithful as new migrations are added.
  */
 @RunWith(AndroidJUnit4::class)
@@ -76,6 +76,7 @@ class RoomSqlCipherMigrationTests {
                 legacy.execSQL("DROP INDEX IF EXISTS index_sms_archives_collectionName_ownerPhone")
                 legacy.execSQL("DROP INDEX IF EXISTS index_sms_archives_collectionId_ownerPhone")
                 legacy.execSQL("DROP INDEX IF EXISTS index_sms_archives_archiveYear_archiveMonth_isPeriodContainer")
+                legacy.execSQL("ALTER TABLE sms_archive_files DROP COLUMN rowReasonCountsJson")
                 legacy.execSQL("ALTER TABLE sms_archives DROP COLUMN archiveNote")
                 legacy.execSQL("ALTER TABLE sms_archives DROP COLUMN archiveMonth")
                 legacy.execSQL("ALTER TABLE sms_archives DROP COLUMN archiveYear")
