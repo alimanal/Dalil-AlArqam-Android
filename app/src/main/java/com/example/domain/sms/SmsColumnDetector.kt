@@ -390,19 +390,50 @@ object SmsColumnDetector {
             normalizedText.contains(normalizeHeader("تقرير تفريغ"))
     }
 
-    internal fun isSmsHeaderRow(cells: List<String>): Boolean {
-        val values = cells.map(::normalizeHeader)
-        val hasSender = values.any { matches(it, senderHeaders) }
-        val hasReceiver = values.any { matches(it, receiverHeaders) }
-        val hasPeerPhone = values.any { matches(it, peerPhoneHeaders) }
-        val hasDirection = values.any { matches(it, directionHeaders) }
-        val hasBody = values.any { matches(it, bodyHeaders) }
-        val hasDate = values.any {
-            matches(it, dateHeaders + receivedTimestampHeaders + sentTimestampHeaders)
-        }
-        return hasBody && hasDate && ((hasSender && hasReceiver) || (hasPeerPhone && hasDirection))
+    private val normalizedSmsSenderHeaders by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        senderHeaders.map(::normalizeHeader).filter(String::isNotBlank)
+    }
+    private val normalizedSmsReceiverHeaders by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        receiverHeaders.map(::normalizeHeader).filter(String::isNotBlank)
+    }
+    private val normalizedSmsPeerPhoneHeaders by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        peerPhoneHeaders.map(::normalizeHeader).filter(String::isNotBlank)
+    }
+    private val normalizedSmsDirectionHeaders by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        directionHeaders.map(::normalizeHeader).filter(String::isNotBlank)
+    }
+    private val normalizedSmsBodyHeaders by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        bodyHeaders.map(::normalizeHeader).filter(String::isNotBlank)
+    }
+    private val normalizedSmsDateHeaders by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        (dateHeaders + receivedTimestampHeaders + sentTimestampHeaders)
+            .map(::normalizeHeader)
+            .filter(String::isNotBlank)
+    }
+    private val normalizedSmsExactOnlyHeaders by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        setOf("من", "إلى", "الى", "to").map(::normalizeHeader).toSet()
     }
 
+    private fun matchesNormalizedSmsHeader(value: String, keywords: List<String>): Boolean =
+        keywords.any { key ->
+            if (key.isBlank()) false
+            else if (key in normalizedSmsExactOnlyHeaders) value == key
+            else value == key || value.contains(key)
+        }
+
+    internal fun isSmsHeaderRow(cells: List<String>): Boolean {
+        if (cells.isEmpty()) return false
+        // Normalize the row once and reuse the pre-normalized template aliases. The
+        // old path normalized every alias again for every cell of every data row.
+        val values = cells.map(::normalizeHeader)
+        val hasSender = values.any { matchesNormalizedSmsHeader(it, normalizedSmsSenderHeaders) }
+        val hasReceiver = values.any { matchesNormalizedSmsHeader(it, normalizedSmsReceiverHeaders) }
+        val hasPeerPhone = values.any { matchesNormalizedSmsHeader(it, normalizedSmsPeerPhoneHeaders) }
+        val hasDirection = values.any { matchesNormalizedSmsHeader(it, normalizedSmsDirectionHeaders) }
+        val hasBody = values.any { matchesNormalizedSmsHeader(it, normalizedSmsBodyHeaders) }
+        val hasDate = values.any { matchesNormalizedSmsHeader(it, normalizedSmsDateHeaders) }
+        return hasBody && hasDate && ((hasSender && hasReceiver) || (hasPeerPhone && hasDirection))
+    }
 
     fun isRepeatedHeaderRow(cells: List<String>): Boolean = isSmsHeaderRow(cells)
 

@@ -393,6 +393,12 @@ class SmsOriginalXlsxStructureTests {
 
     @Test
     fun fortyNineWorkbooksRejectFirstPopulatedNonSmsTabImmediatelyUnderTwoSeconds() {
+        data class InspectedFile(
+            val file: File,
+            val expectedMatch: Boolean,
+            val inspection: SmsTemplatePeekInspection
+        )
+
         val directory = java.nio.file.Files.createTempDirectory("sms-49-immediate-sheet-reject").toFile()
         val rejectedWorkbook = workbookWithPopulatedNonSmsFirstSheetAndHugeTrailingSheets()
         val acceptedWorkbook = compatibilityWorkbook(
@@ -425,39 +431,61 @@ class SmsOriginalXlsxStructureTests {
                 files += file to true
             }
 
-            val startedNanos = System.nanoTime()
-            var acceptedCount = 0
-            var rejectedCount = 0
-            files.forEach { (file, expectedMatch) ->
-                val inspection = SmsTemplatePeek.inspectWithSnapshot(file.name, file)
-                if (expectedMatch) {
-                    assertEquals(
-                        "Valid SMS workbook must pass: ${file.name}: ${inspection.diagnosticSummary()}",
-                        SmsTemplatePeekResult.MATCH,
-                        inspection.result
-                    )
-                    assertNotNull(SmsColumnDetector.detect(inspection.sampleRows).mapping)
-                    acceptedCount++
-                } else {
-                    assertEquals(
-                        "Populated first non-SMS tab must reject immediately: ${file.name}: ${inspection.diagnosticSummary()}",
-                        SmsTemplatePeekResult.NO_MATCH,
-                        inspection.result
-                    )
-                    assertEquals("Later tabs must not be inspected for ${file.name}", 1, inspection.sheetDiagnostics.size)
-                    assertEquals(3, inspection.declaredSheetCount)
-                    assertEquals(true, inspection.sheetDiagnostics.single().populated)
-                    assertEquals(null, inspection.sheetDiagnostics.single().firstHeaderRow)
-                    rejectedCount++
+            // Production inspects four SAF files concurrently; keep the regression
+            // benchmark at the same bound rather than serializing all 49 local peeks.
+            val executor = java.util.concurrent.Executors.newFixedThreadPool(4)
+            try {
+                val startedNanos = System.nanoTime()
+                val futures = executor.invokeAll(
+                    files.map { (file, expectedMatch) ->
+                        java.util.concurrent.Callable {
+                            InspectedFile(
+                                file = file,
+                                expectedMatch = expectedMatch,
+                                inspection = SmsTemplatePeek.inspectWithSnapshot(file.name, file)
+                            )
+                        }
+                    }
+                )
+                val results = futures.map { it.get() }
+                val elapsedMs = (System.nanoTime() - startedNanos) / 1_000_000L
+
+                var acceptedCount = 0
+                var rejectedCount = 0
+                results.forEach { result ->
+                    val file = result.file
+                    val inspection = result.inspection
+                    if (result.expectedMatch) {
+                        assertEquals(
+                            "Valid SMS workbook must pass: ${file.name}: ${inspection.diagnosticSummary()}",
+                            SmsTemplatePeekResult.MATCH,
+                            inspection.result
+                        )
+                        assertNotNull(SmsColumnDetector.detect(inspection.sampleRows).mapping)
+                        acceptedCount++
+                    } else {
+                        assertEquals(
+                            "Populated first non-SMS tab must reject immediately: ${file.name}: ${inspection.diagnosticSummary()}",
+                            SmsTemplatePeekResult.NO_MATCH,
+                            inspection.result
+                        )
+                        assertEquals("Later tabs must not be inspected for ${file.name}", 1, inspection.sheetDiagnostics.size)
+                        assertEquals(3, inspection.declaredSheetCount)
+                        assertEquals(true, inspection.sheetDiagnostics.single().populated)
+                        assertEquals(null, inspection.sheetDiagnostics.single().firstHeaderRow)
+                        rejectedCount++
+                    }
                 }
+
+                assertEquals(11, acceptedCount)
+                assertEquals(38, rejectedCount)
+                assertTrue(
+                    "The 49 local inspections (production parallelism=4) must finish below 2,000ms; actual ${elapsedMs}ms.",
+                    elapsedMs < 2_000L
+                )
+            } finally {
+                executor.shutdownNow()
             }
-            val elapsedMs = (System.nanoTime() - startedNanos) / 1_000_000L
-            assertEquals(11, acceptedCount)
-            assertEquals(38, rejectedCount)
-            assertTrue(
-                "The 49 local inspections must finish below 2,000ms; actual ${elapsedMs}ms.",
-                elapsedMs < 2_000L
-            )
         } finally {
             directory.deleteRecursively()
         }
