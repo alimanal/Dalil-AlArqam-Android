@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.domain.sms.SmsArchivePrecheck
+import com.example.domain.sms.SmsSafStagingCopy
 import com.example.domain.sms.SmsProgressInputStream
 import com.example.ui.viewmodel.SmsArchiveStagingByteBudget
 import com.example.ui.viewmodel.SmsArchiveAcceptedPreviewSlots
@@ -21,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Semaphore
 import org.robolectric.RuntimeEnvironment
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -1050,6 +1052,71 @@ class SmsArchivePrecheckTests {
         assertEquals((0 until 20).map { "file-$it" }, results)
         assertTrue("The pool should use more than one worker.", peak.get() > 1)
         assertTrue("The pool must never exceed four active inspections.", peak.get() <= 4)
+    }
+
+    @Test
+    fun fortyNineSafFilesStageAndPreviewWithoutChargingSemaphoreQueueTimeToCopyTimeout() = runBlocking {
+        val sourceBytes = workbookWithWorksheet(strictTemplateWorksheet())
+        val directory = java.nio.file.Files.createTempDirectory("sms-saf-49-copy").toFile()
+        val semaphore = Semaphore(2)
+        val activeProviders = AtomicInteger(0)
+        val peakProviders = AtomicInteger(0)
+        val startedNanos = System.nanoTime()
+        try {
+            val results = SmsArchivePrecheck.mapOrderedWithLimit(
+                items = (0 until 49).toList(),
+                maxParallelism = 49,
+                dispatcher = Dispatchers.IO
+            ) { index ->
+                val staged = File(directory, "sms-$index.xlsx")
+                val copied = SmsSafStagingCopy.copy(
+                    semaphore = semaphore,
+                    openInputStream = {
+                        val active = activeProviders.incrementAndGet()
+                        peakProviders.updateAndGet { previous -> maxOf(previous, active) }
+                        object : ByteArrayInputStream(sourceBytes) {
+                            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                                Thread.sleep(8L)
+                                return super.read(buffer, offset, length)
+                            }
+
+                            override fun close() {
+                                try {
+                                    super.close()
+                                } finally {
+                                    activeProviders.decrementAndGet()
+                                }
+                            }
+                        }
+                    },
+                    destination = staged,
+                    maxBytes = sourceBytes.size.toLong(),
+                    openTimeoutMs = 2_000L,
+                    // The maximum queue wait is intentionally much longer than this deadline.
+                    // Every individual stream copy itself remains comfortably below 150 ms.
+                    copyTimeoutMs = 150L
+                )
+                val preview = SmsTemplatePeek.inspectWithSnapshot(staged.name, staged)
+                assertEquals(
+                    "Every staged file must be inspected locally and match the strict SMS template.",
+                    SmsTemplatePeekResult.MATCH,
+                    preview.result
+                )
+                assertTrue(preview.sampleRows.isNotEmpty())
+                Triple(index, copied, preview)
+            }
+
+            val totalElapsedMs = (System.nanoTime() - startedNanos) / 1_000_000L
+            assertEquals("No one of the 49 valid files may be skipped.", 49, results.size)
+            assertEquals((0 until 49).toList(), results.map { it.first })
+            assertTrue("The provider semaphore must cap open SAF streams at two.", peakProviders.get() <= 2)
+            assertTrue("At least one file must wait behind the bounded provider queue.", results.any { it.second.queueWaitMs > 150L })
+            assertTrue("Each copy deadline measures only that file's actual copy.", results.all { it.second.copyElapsedMs < 150L })
+            assertTrue("All 49 staged copies and local previews should finish within a few seconds (elapsed=$totalElapsedMs ms).", totalElapsedMs < 5_000L)
+            assertEquals(0, activeProviders.get())
+        } finally {
+            directory.deleteRecursively()
+        }
     }
 
     @Test
