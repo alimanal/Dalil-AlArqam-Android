@@ -3,12 +3,15 @@ package com.example
 import com.example.domain.importer.SheetContentClassifier
 import com.example.domain.importer.SheetContentType
 import com.example.domain.sms.SmsArchivePrecheck
+import com.example.domain.sms.SmsSafStagingCopy
 import com.example.domain.sms.SmsColumnDetector
 import com.example.domain.sms.SmsTemplatePeek
 import com.example.domain.sms.SmsTemplatePeekResult
 import com.example.domain.sms.SmsTemplatePeekInspection
 import com.example.domain.sms.SmsRawSpreadsheetRow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -17,6 +20,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.io.ByteArrayInputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -250,6 +254,204 @@ class SmsOriginalXlsxStructureTests {
                 sheetName = "الخلايا"
             ).type
         )
+    }
+
+    @Test
+    fun fortyNineSafFilesWithStrictRootAndRelationlessWorkbooksStageAndInspectUnderThreeSeconds() = runBlocking {
+        val directory = java.nio.file.Files.createTempDirectory("sms-49-ooXML-compatibility").toFile()
+        val fixtures = listOf(
+            compatibilityWorkbook(strict = false, rootWorksheetPath = false, includeRelationships = true, includeEmptyFirstSheet = false),
+            compatibilityWorkbook(strict = true, rootWorksheetPath = true, includeRelationships = true, includeEmptyFirstSheet = false),
+            compatibilityWorkbook(strict = false, rootWorksheetPath = false, includeRelationships = false, includeEmptyFirstSheet = false),
+            compatibilityWorkbook(strict = false, rootWorksheetPath = true, includeRelationships = true, includeEmptyFirstSheet = true)
+        )
+        val names = listOf("standard.xlsx", "strict-رسائل-مخصصة.xlsx", "no-workbook-rels.xlsx", "multi-sheet-رسائل.xlsx")
+        try {
+            fixtures.forEachIndexed { index, bytes ->
+                val warmFile = File(directory, "warm-$index.xlsx").also { it.writeBytes(bytes) }
+                val warm = SmsTemplatePeek.inspectWithSnapshot(names[index], warmFile)
+                assertEquals(
+                    "Compatibility fixture ${names[index]} should pass: ${warm.diagnosticSummary()}",
+                    SmsTemplatePeekResult.MATCH,
+                    warm.result
+                )
+                assertNotNull(warm.sampleRows.firstOrNull())
+                assertNotNull(SmsColumnDetector.detect(warm.sampleRows).mapping)
+                warmFile.delete()
+            }
+
+            val metadataStarted = System.nanoTime()
+            repeat(49) { index ->
+                assertTrue(SmsStreamingReaderFactory.isSupportedExtension("valid-$index.xlsx"))
+            }
+            val metadataPrecheckMs = (System.nanoTime() - metadataStarted) / 1_000_000L
+
+            val semaphore = Semaphore(2)
+            val startNanos = System.nanoTime()
+            val accepted = SmsArchivePrecheck.mapOrderedWithLimit(
+                items = (0 until 49).toList(),
+                maxParallelism = 49,
+                dispatcher = Dispatchers.IO
+            ) { index ->
+                val fixtureIndex = index % fixtures.size
+                val bytes = fixtures[fixtureIndex]
+                val fileName = "batch-$index-" + names[fixtureIndex]
+                val staged = File(directory, fileName)
+                val result = SmsSafStagingCopy.stageAndInspect(
+                    semaphore = semaphore,
+                    openInputStream = { ByteArrayInputStream(bytes) },
+                    destination = staged,
+                    maxBytes = bytes.size.toLong(),
+                    openTimeoutMs = 2_000L,
+                    copyTimeoutMs = 2_000L,
+                    inspectStaged = { localFile ->
+                        SmsTemplatePeek.inspectWithSnapshot(localFile.name, localFile)
+                    }
+                )
+                assertEquals(
+                    "The entire fixture must pass for $fileName: ${result.inspection.diagnosticSummary()}",
+                    SmsTemplatePeekResult.MATCH,
+                    result.inspection.result
+                )
+                assertTrue(result.inspection.sampleRows.isNotEmpty())
+                assertNotNull(SmsColumnDetector.detect(result.inspection.sampleRows).mapping)
+                when (fixtureIndex) {
+                    1 -> {
+                        assertEquals("رسائل مخصصة", result.inspection.sheetName)
+                        assertEquals("worksheets/sheet1.xml", result.inspection.sheetEntryPath)
+                    }
+                    2 -> {
+                        assertTrue(
+                            result.inspection.diagnosticSummary().contains("workbook.rels") ||
+                                result.inspection.sheetDiagnostics.any { it.reason.contains("تقليدي") }
+                        )
+                    }
+                    3 -> {
+                        assertEquals("رسائل خاصة", result.inspection.sheetName)
+                        assertEquals("worksheets/sheet2.xml", result.inspection.sheetEntryPath)
+                        assertEquals(2, result.inspection.sheetDiagnostics.size)
+                        assertTrue(result.inspection.sheetDiagnostics.first().reason.contains("فارغة"))
+                    }
+                }
+                Triple(index, result.copy.bytesCopied, result.inspection)
+            }
+            val pipelineElapsedMs = (System.nanoTime() - startNanos) / 1_000_000L
+            val totalElapsedMs = metadataPrecheckMs + pipelineElapsedMs
+
+            assertEquals(49, accepted.size)
+            assertEquals((0 until 49).toList(), accepted.map { it.first })
+            assertTrue("Metadata-only precheck should be negligible (actual ${metadataPrecheckMs}ms).", metadataPrecheckMs < 50L)
+            assertTrue(
+                "All 49 SAF copies and local previews must finish under 3 seconds; metadata=${metadataPrecheckMs}ms pipeline=${pipelineElapsedMs}ms total=${totalElapsedMs}ms.",
+                totalElapsedMs < 3_000L
+            )
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun populatedNonSmsSecondSheetIsDiagnosedAndStillRejected() {
+        val directory = java.nio.file.Files.createTempDirectory("sms-cdr-extra-sheet").toFile()
+        try {
+            val file = File(directory, "sms-with-cdr.xlsx")
+            file.writeBytes(
+                compatibilityWorkbook(
+                    strict = false,
+                    rootWorksheetPath = false,
+                    includeRelationships = true,
+                    includeEmptyFirstSheet = false,
+                    includeCdrSecondSheet = true
+                )
+            )
+            val inspection = SmsTemplatePeek.inspectWithSnapshot(file.name, file)
+            assertEquals(SmsTemplatePeekResult.NO_MATCH, inspection.result)
+            assertTrue(inspection.diagnosticSummary().contains("سجل اتصالات"))
+            assertTrue(inspection.sheetDiagnostics.any { it.firstHeaderRow != null })
+            assertTrue(
+                inspection.sheetDiagnostics.any {
+                    it.reason.contains("لا يطابق") || it.reason.contains("لم يُعثر")
+                }
+            )
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    private fun compatibilityWorkbook(
+        strict: Boolean,
+        rootWorksheetPath: Boolean,
+        includeRelationships: Boolean,
+        includeEmptyFirstSheet: Boolean,
+        includeCdrSecondSheet: Boolean = false
+    ): ByteArray {
+        val standardMain = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+        val standardOfficeRel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        val standardPackageRel = "http://schemas.openxmlformats.org/package/2006/relationships"
+        val strictMain = "http://purl.oclc.org/ooxml/spreadsheetml/main"
+        val strictOfficeRel = "http://purl.oclc.org/ooxml/officeDocument/2006/relationships"
+        val strictPackageRel = "http://purl.oclc.org/ooxml/package/relationships"
+        val mainNamespace = if (strict) strictMain else standardMain
+        val officeRelNamespace = if (strict) strictOfficeRel else standardOfficeRel
+        val packageRelNamespace = if (strict) strictPackageRel else standardPackageRel
+        val smsSheetName = if (includeEmptyFirstSheet) "رسائل خاصة" else "رسائل مخصصة"
+        val relationshipId1 = if (includeRelationships) """ r:id="rId1"""" else ""
+        val relationshipId2 = if (includeRelationships) """ r:id="rId2"""" else ""
+        val workbookSheets = if (includeEmptyFirstSheet) {
+            """<sheet name="بيانات إضافية" sheetId="1"$relationshipId1/><sheet name="$smsSheetName" sheetId="2"$relationshipId2/>"""
+        } else if (includeCdrSecondSheet) {
+            """<sheet name="$smsSheetName" sheetId="1"$relationshipId1/><sheet name="سجل اتصالات" sheetId="2"$relationshipId2/>"""
+        } else {
+            """<sheet name="$smsSheetName" sheetId="1"$relationshipId1/>"""
+        }
+        val workbook = """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="$mainNamespace" xmlns:r="$officeRelNamespace"><sheets>$workbookSheets</sheets></workbook>"""
+        val rels = if (!includeRelationships) null else {
+            val first = """<Relationship Id="rId1" Type="$officeRelNamespace/worksheet" Target="worksheets/sheet1.xml"/>"""
+            val second = if (includeEmptyFirstSheet || includeCdrSecondSheet) {
+                """<Relationship Id="rId2" Type="$officeRelNamespace/worksheet" Target="worksheets/sheet2.xml"/>"""
+            } else ""
+            """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="$packageRelNamespace">$first$second</Relationships>"""
+        }
+        fun escape(value: String) = value
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+        fun inlineCell(reference: String, value: String) =
+            """<c r="$reference" t="inlineStr"><is><t>${escape(value)}</t></is></c>"""
+        fun smsWorksheet(): String {
+            val headers = listOf("Sends", "Receives", "DateSend", "DateReceive", "Messages")
+            val header = headers.mapIndexed { column, value ->
+                inlineCell("${('A'.code + column).toChar()}1", value)
+            }.joinToString("")
+            val data = listOf("771234567", "712345678", "2022-04-03", "2022-04-03", "مرحبا")
+                .mapIndexed { column, value -> inlineCell("${('A'.code + column).toChar()}2", value) }
+                .joinToString("")
+            return """<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="$mainNamespace"><sheetData><row r="1">$header</row><row r="2">$data</row></sheetData></worksheet>"""
+        }
+        val blankSheet = """<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="$mainNamespace"><sheetData/></worksheet>"""
+        val cdrSheet = """<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="$mainNamespace"><sheetData><row r="1">${inlineCell("A1", "Date")}${inlineCell("B1", "Calling Number")}${inlineCell("C1", "Called Number")}${inlineCell("D1", "Duration")}</row><row r="2">${inlineCell("A2", "2022-04-03")}${inlineCell("B2", "771234567")}${inlineCell("C2", "712345678")}${inlineCell("D2", "20")}</row></sheetData></worksheet>"""
+        val sheet1 = if (includeEmptyFirstSheet) blankSheet else smsWorksheet()
+        val sheet2 = when {
+            includeEmptyFirstSheet -> smsWorksheet()
+            includeCdrSecondSheet -> cdrSheet
+            else -> null
+        }
+        val firstEntryPath = if (rootWorksheetPath) "worksheets/sheet1.xml" else "xl/worksheets/sheet1.xml"
+        val secondEntryPath = if (rootWorksheetPath) "worksheets/sheet2.xml" else "xl/worksheets/sheet2.xml"
+        val output = java.io.ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip ->
+            fun add(path: String, value: String) {
+                zip.putNextEntry(ZipEntry(path))
+                zip.write(value.toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+            }
+            add("[Content_Types].xml", """<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>""")
+            add("xl/workbook.xml", workbook)
+            if (rels != null) add("xl/_rels/workbook.xml.rels", rels)
+            add(firstEntryPath, sheet1)
+            if (sheet2 != null) add(secondEntryPath, sheet2)
+        }
+        return output.toByteArray()
     }
 
     private fun writeSmsBackupWorkbook(
