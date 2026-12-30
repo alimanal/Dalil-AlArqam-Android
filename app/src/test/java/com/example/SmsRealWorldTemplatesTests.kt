@@ -338,6 +338,136 @@ class SmsRealWorldTemplatesTests {
     }
 
     @Test
+    fun mapsCellebriteArabicTwentyEightColumnsWithSplitTimestampsAndServiceIds() {
+        val headers = listOf(
+            "#", "من", "إلى", "نسخة", "نسخة مختفية", "الأولوية", "الاتجاه", "الموضوع",
+            "المضمون", "نوع الرسالة", "SMSC", "وصف الجهاز", "المجلد", "الموقع", "المصدر",
+            "الختم الزمني-التاريخ", "الختم الزمني-الوقت", "أرسل-التاريخ", "أرسل-الوقت",
+            "مقروءة-التاريخ", "مقروءة-الوقت", "محذوف", "التسمية", "ملاحظة علامة",
+            "معلومات الملف المصدر", "رسالة بنجمة", "مصور", "مشفر يدويًا"
+        )
+        assertEquals(28, headers.size)
+
+        fun cellebriteRow(
+            rowNumber: Long,
+            from: String,
+            to: String,
+            direction: String,
+            body: String,
+            timestampDate: String = "",
+            timestampTime: String = "",
+            sentDate: String = "",
+            sentTime: String = "",
+            readDate: String = "",
+            readTime: String = ""
+        ): SmsRawSpreadsheetRow {
+            val cells = MutableList(28) { "" }
+            cells[0] = rowNumber.toString()
+            cells[1] = from
+            cells[2] = to
+            cells[6] = direction
+            cells[8] = body
+            cells[9] = "SMS"
+            cells[15] = timestampDate
+            cells[16] = timestampTime
+            cells[17] = sentDate
+            cells[18] = sentTime
+            cells[19] = readDate
+            cells[20] = readTime
+            return row("Cellebrite", rowNumber, *cells.toTypedArray())
+        }
+
+        val dataRows = listOf(
+            cellebriteRow(
+                2, "+967771234567 (أحمد)", "", "وارد", "رسالة واردة بالأرقام المختلطة",
+                timestampDate = "2020-05-24", readDate = "24/05/2020", readTime = "10:30:00 ص"
+            ),
+            cellebriteRow(
+                3, "", "771234568 محمد", "صادر", "رسالة صادرة بالأرقام المختلطة",
+                sentDate = "2024-05-25", sentTime = "04:15:00 م"
+            ),
+            cellebriteRow(
+                4, "BankOTP", "", "مستلمة", "رسالة من معرّف خدمة نصي",
+                readDate = "45292", readTime = "0.5"
+            ),
+            cellebriteRow(
+                5, "", "54321", "مرسلة", "رسالة إلى كود قصير",
+                sentDate = "45292", sentTime = "0.5"
+            ),
+            cellebriteRow(
+                6, "+967771234569 (خالد)", "", "Incoming", "تاريخ صحيح ووقت تالف",
+                readDate = "2020-05-24", readTime = "وقت غير صالح"
+            ),
+            cellebriteRow(
+                7, "", "771234570 ناصر", "Outgoing", "تاريخ ISO ووقت فارغ",
+                sentDate = "2024-05-26", sentTime = ""
+            )
+        )
+        val rows = listOf(row("Cellebrite", 1, *headers.toTypedArray())) + dataRows
+        val detection = SmsColumnDetector.detect(rows)
+        val mapping = detection.mapping
+
+        assertEquals(SheetContentType.SMS, classify(rows).type)
+        assertNotNull(mapping)
+        assertEquals(1, mapping?.senderColumn)
+        assertEquals(2, mapping?.receiverColumn)
+        assertEquals(6, mapping?.directionColumn)
+        assertEquals(8, mapping?.bodyColumn)
+        assertEquals(15, mapping?.dateColumn)
+        assertEquals(16, mapping?.timeColumn)
+        assertEquals(17, mapping?.sentTimestampColumn)
+        assertEquals(18, mapping?.sentTimeColumn)
+        assertEquals(19, mapping?.receivedTimestampColumn)
+        assertEquals(20, mapping?.receivedTimeColumn)
+        assertFalse(detection.requiresOwnerPhoneForDirection)
+        assertFalse(detection.requiresOwnerPhoneForTimestampSelection)
+
+        val resolvedMapping = mapping!!.copy(
+            ownerPhone = "+967770000001",
+            ownerName = "صاحب الهاتف"
+        )
+        val settings = SmsImportFilter.Settings(
+            excludeKnownCarriers = false,
+            excludeAdvertisements = false,
+            excludeMissedCallNotifications = false
+        )
+        val results = dataRows.map { data ->
+            SmsImportPipeline.mapRow(
+                row = data,
+                mapping = resolvedMapping,
+                archiveId = 1L,
+                sourceFileId = 7L,
+                timeZone = TimeZone.getTimeZone("UTC"),
+                filterSettings = settings
+            )
+        }
+
+        assertEquals("Every Cellebrite row must become a persisted message, including service IDs in REVIEW.", 6, results.count { it.message != null })
+        assertTrue(results.all { it.message != null })
+        assertEquals("+967771234567", results[0].message?.senderNormalized)
+        assertEquals("+967770000001", results[0].message?.receiverNormalized)
+        assertEquals("أحمد", results[0].message?.peerNameRaw)
+        assertEquals("+967770000001", results[1].message?.senderNormalized)
+        assertEquals("+967771234568", results[1].message?.receiverNormalized)
+        assertEquals("محمد", results[1].message?.peerNameRaw)
+        assertEquals("REVIEW", results[2].message?.importDecision)
+        assertEquals("REVIEW", results[3].message?.importDecision)
+
+        fun utc(year: Int, month: Int, day: Int, hour: Int = 0, minute: Int = 0): Long =
+            Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+                clear()
+                set(year, month - 1, day, hour, minute, 0)
+            }.timeInMillis
+
+        assertEquals(utc(2020, 5, 24, 10, 30), results[0].message?.timestampMs)
+        assertEquals(utc(2024, 5, 25, 16, 15), results[1].message?.timestampMs)
+        assertEquals(utc(2024, 1, 1, 12, 0), results[2].message?.timestampMs)
+        assertEquals(utc(2024, 1, 1, 12, 0), results[3].message?.timestampMs)
+        assertEquals(utc(2020, 5, 24), results[4].message?.timestampMs)
+        assertEquals(utc(2024, 5, 26), results[5].message?.timestampMs)
+    }
+
+    @Test
     fun rejectsCompactMobileHeadersInContactsWithCreatedDate() {
         val result = SheetContentClassifier.classifySmsSheet(
             listOf(
