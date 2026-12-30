@@ -725,7 +725,7 @@ fun SmsArchiveScreen(
                             Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text("${index + 1}.", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                                 Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Text(SmsArchivePeriod.monthLabel(month.month), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                    Text(month.folderName?.takeIf(String::isNotBlank) ?: SmsArchivePeriod.monthLabel(month.month), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                                     Text(
                                         "${month.archiveCount} أرشيف شخص • ${month.messageCount} رسالة",
                                         style = MaterialTheme.typography.bodySmall,
@@ -734,6 +734,29 @@ fun SmsArchiveScreen(
                                     month.archiveNote?.takeIf(String::isNotBlank)?.let { note ->
                                         Text(note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                                     }
+                                }
+                                if (isOwner && month.month != null) {
+                                    IconButton(
+                                        onClick = {
+                                            folderRenameYear = month.year
+                                            folderRenameMonth = month.month
+                                            folderRenameName = month.folderName ?: SmsArchivePeriod.monthLabel(month.month)
+                                        },
+                                        modifier = Modifier.testTag("sms_archive_month_rename_${month.year}_${month.month}")
+                                    ) { Icon(Icons.Filled.Edit, contentDescription = "إعادة تسمية مجلد الشهر") }
+                                    IconButton(
+                                        onClick = {
+                                            folderMoveYear = month.year
+                                            folderMoveMonth = month.month
+                                            folderMoveTargetYearText = (month.year + 1).coerceAtMost(2200).toString()
+                                            folderMoveToRoot = false
+                                        },
+                                        modifier = Modifier.testTag("sms_archive_month_move_${month.year}_${month.month}")
+                                    ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "نقل مجلد الشهر") }
+                                    IconButton(
+                                        onClick = { onRequestDeleteArchiveFolder(month.year, month.month) },
+                                        modifier = Modifier.testTag("sms_archive_month_delete_${month.year}_${month.month}")
+                                    ) { Icon(Icons.Filled.Delete, contentDescription = "حذف مجلد الشهر", tint = MaterialTheme.colorScheme.error) }
                                 }
                                 if (state.isArchiveManagementMode) {
                                     Checkbox(
@@ -765,7 +788,8 @@ fun SmsArchiveScreen(
                                 Text("‹ ${state.archiveBrowseYear}")
                             }
                             Text(
-                                "${SmsArchivePeriod.monthLabel(state.archiveBrowseMonth)} ${state.archiveBrowseYear}",
+                                monthGroup?.folderName?.takeIf(String::isNotBlank)
+                                    ?: "${SmsArchivePeriod.monthLabel(state.archiveBrowseMonth)} ${state.archiveBrowseYear}",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold
                             )
@@ -858,12 +882,26 @@ fun SmsArchiveScreen(
                             Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text("${index + 1}.", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                                 Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Text(year.year.toString(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    Text(year.folderName?.takeIf(String::isNotBlank) ?: year.year.toString(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                     Text(
                                         "${year.archiveCount} أرشيف شخص • ${year.messageCount} رسالة • ${year.months.size} شهر",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                }
+                                if (isOwner) {
+                                    IconButton(
+                                        onClick = {
+                                            folderRenameYear = year.year
+                                            folderRenameMonth = null
+                                            folderRenameName = year.folderName ?: year.year.toString()
+                                        },
+                                        modifier = Modifier.testTag("sms_archive_year_rename_${year.year}")
+                                    ) { Icon(Icons.Filled.Edit, contentDescription = "إعادة تسمية مجلد السنة") }
+                                    IconButton(
+                                        onClick = { onRequestDeleteArchiveFolder(year.year, null) },
+                                        modifier = Modifier.testTag("sms_archive_year_delete_${year.year}")
+                                    ) { Icon(Icons.Filled.Delete, contentDescription = "حذف مجلد السنة", tint = MaterialTheme.colorScheme.error) }
                                 }
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "فتح السنة")
                             }
