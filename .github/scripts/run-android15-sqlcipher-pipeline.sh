@@ -165,7 +165,7 @@ fi
 # SettingsState id. SettingsState parses each id with Long.parseLong during
 # SettingsProvider startup, which kills system_server before PackageManager is
 # published. Inspect/fix only those malformed IDs before waiting for services.
-mkdir -p "$settings_repair_dir" "$settings_repair_dir/verify"
+mkdir -p "$settings_repair_dir" "$settings_repair_dir/verify" "$settings_repair_dir/metadata"
 echo "Restarting ADB as root to inspect Android 15 SettingsState before service readiness."
 if ! timeout 30s adb -s "$emulator_serial" root; then
   echo "::error::Unable to obtain root ADB for Android 15 SettingsState diagnostics."
@@ -209,7 +209,7 @@ while IFS= read -r remote_file; do
     echo "::error::Unable to read owner/mode for SettingsState file $remote_file."
     exit 1
   fi
-  printf '%s\\n' "$metadata" > "$settings_repair_dir/$file_name.stat"
+  printf '%s\\n' "$metadata" > "$settings_repair_dir/metadata/$file_name.stat"
   if ! timeout 30s adb -s "$emulator_serial" pull "$remote_file" "$settings_repair_dir/$file_name"; then
     echo "::error::Unable to capture SettingsState file $remote_file before repair."
     exit 1
@@ -223,7 +223,7 @@ if [ -s "$repaired_manifest" ]; then
   while IFS= read -r file_name; do
     [ -n "$file_name" ] || continue
     remote_file="/data/system/users/0/$file_name"
-    read -r owner_uid owner_gid owner_mode < "$settings_repair_dir/$file_name.stat"
+    read -r owner_uid owner_gid owner_mode < "$settings_repair_dir/metadata/$file_name.stat"
     if ! timeout 30s adb -s "$emulator_serial" push "$settings_repair_dir/$file_name" "$remote_file"; then
       echo "::error::Unable to restore repaired SettingsState file $remote_file."
       exit 1
