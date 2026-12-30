@@ -765,7 +765,12 @@ fun SmsArchiveScreen(
                                         modifier = Modifier.testTag("sms_archive_month_select_${month.year}_${month.month ?: 0}")
                                     )
                                 } else {
-                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "فتح الشهر")
+                                    IconButton(
+                                        onClick = { onOpenArchiveMonth(month.year, month.month) },
+                                        modifier = Modifier.testTag("sms_archive_month_open_${month.year}_${month.month ?: 0}")
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "فتح الشهر")
+                                    }
                                 }
                             }
                         }

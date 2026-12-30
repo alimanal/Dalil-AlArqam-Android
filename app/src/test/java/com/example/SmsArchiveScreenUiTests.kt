@@ -310,7 +310,7 @@ class SmsArchiveScreenUiTests {
         composeRule.onNodeWithTag("sms_archive_year_2020").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("sms_archive_screen")
             .performScrollToNode(hasTestTag("sms_archive_month_2020_4"))
-        composeRule.onNodeWithTag("sms_archive_month_2020_4").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("sms_archive_month_open_2020_4").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertEquals(2, screenState.value.archiveBrowseLevel)
         assertEquals(2020, screenState.value.archiveBrowseYear)
