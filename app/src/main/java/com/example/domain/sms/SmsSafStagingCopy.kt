@@ -57,17 +57,17 @@ internal object SmsSafStagingCopy {
             var totalBytes = 0L
             var copyStartedNanos = 0L
 
-            withTimeout(copyTimeoutMs) {
-                input.use { source ->
-                    destination.parentFile?.let { parent ->
-                        if (!parent.exists() && !parent.mkdirs()) {
-                            throw IOException("تعذر إنشاء مجلد الملفات المرحلية.")
-                        }
+            input.use { source ->
+                destination.parentFile?.let { parent ->
+                    if (!parent.exists() && !parent.mkdirs()) {
+                        throw IOException("تعذر إنشاء مجلد الملفات المرحلية.")
                     }
-                    FileOutputStream(destination).use { output ->
-                        // The copy deadline is created only after a provider permit, input
-                        // stream, and local output stream have all been acquired.
-                        copyStartedNanos = System.nanoTime()
+                }
+                FileOutputStream(destination).use { output ->
+                    // Start the per-file deadline only now: the queue, provider open,
+                    // and local output-file creation have all completed.
+                    copyStartedNanos = System.nanoTime()
+                    withTimeout(copyTimeoutMs) {
                         val buffer = ByteArray(BUFFER_SIZE_BYTES)
                         while (true) {
                             currentCoroutineContext().ensureActive()
