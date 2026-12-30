@@ -12,6 +12,7 @@ test -x "$emulator_bin"
 # separate API 35 port and address this device by serial for every ADB operation.
 emulator_port=5556
 emulator_serial="emulator-$emulator_port"
+settings_repair_dir="$RUNNER_TEMP/android15-settings-repair"
 
 # [مُعدل] Use the stable Android 15 API 35 16 KB image; API 37 repeatedly crashes in the emulator's SurfaceFlinger mapper.
 echo "no" | avdmanager create avd --force --name "$avd_name" --package "$system_image" --device "pixel_2" --path "$ANDROID_AVD_HOME/$avd_name.avd"
@@ -63,6 +64,9 @@ cleanup() {
   fi
   if [ -s "$RUNNER_TEMP/android15-emulator.log" ]; then
     cp "$RUNNER_TEMP/android15-emulator.log" "$diagnostics_dir/emulator.log"
+  fi
+  if [ -d "$settings_repair_dir" ]; then
+    cp -a "$settings_repair_dir" "$diagnostics_dir/settings-repair" || true
   fi
   if [ -s "$RUNNER_TEMP/android15-startup-test.log" ]; then
     cp "$RUNNER_TEMP/android15-startup-test.log" "$diagnostics_dir/startup-test.log"
@@ -154,6 +158,94 @@ if [ "$booted" != true ]; then
   timeout 15s adb -s "$emulator_serial" logcat -d -b all -t 5000 || true
   timeout 10s adb devices -l || true
   tail -n 300 "$RUNNER_TEMP/android15-emulator.log" || true
+  exit 1
+fi
+
+# The PS16K Google APIs image can provision a settings XML entry with an empty
+# SettingsState id. SettingsState parses each id with Long.parseLong during
+# SettingsProvider startup, which kills system_server before PackageManager is
+# published. Inspect/fix only those malformed IDs before waiting for services.
+mkdir -p "$settings_repair_dir" "$settings_repair_dir/verify"
+echo "Restarting ADB as root to inspect Android 15 SettingsState before service readiness."
+if ! timeout 30s adb -s "$emulator_serial" root; then
+  echo "::error::Unable to obtain root ADB for Android 15 SettingsState diagnostics."
+  exit 1
+fi
+if ! timeout 60s adb -s "$emulator_serial" wait-for-device; then
+  echo "::error::Root ADB did not reconnect before SettingsState inspection."
+  exit 1
+fi
+if ! timeout 20s adb -s "$emulator_serial" shell stop zygote; then
+  echo "::error::Unable to stop Android 15 zygote before repairing SettingsState XML."
+  exit 1
+fi
+zygote_stopped=false
+for attempt in $(seq 1 30); do
+  zygote_state="$(timeout 10s adb -s "$emulator_serial" shell getprop init.svc.zygote 2>/dev/null | tr -d '\\r' || true)"
+  if [ "$zygote_state" = "stopped" ]; then
+    zygote_stopped=true
+    break
+  fi
+  sleep 1
+done
+if [ "$zygote_stopped" != true ]; then
+  echo "::error::Android 15 zygote did not stop before SettingsState repair (state=$zygote_state)."
+  timeout 15s adb -s "$emulator_serial" shell getprop init.svc.zygote || true
+  exit 1
+fi
+
+remote_settings_files="$(timeout 20s adb -s "$emulator_serial" shell 'find /data/system/users/0 -maxdepth 1 -type f -name "settings_*.xml*" -print' 2>/dev/null | tr -d '\\r' || true)"
+if [ -z "$remote_settings_files" ]; then
+  echo "::error::No SettingsState XML files were found under /data/system/users/0 after stopping zygote."
+  timeout 15s adb -s "$emulator_serial" shell ls -la /data/system/users/0 || true
+  exit 1
+fi
+printf '%s\\n' "$remote_settings_files" | tee "$settings_repair_dir/remote-files.txt"
+while IFS= read -r remote_file; do
+  [ -n "$remote_file" ] || continue
+  file_name="${remote_file##*/}"
+  metadata="$(timeout 15s adb -s "$emulator_serial" shell stat -c '%u %g %a' "$remote_file" 2>/dev/null | tr -d '\\r' || true)"
+  if [ -z "$metadata" ]; then
+    echo "::error::Unable to read owner/mode for SettingsState file $remote_file."
+    exit 1
+  fi
+  printf '%s\\n' "$metadata" > "$settings_repair_dir/$file_name.stat"
+  if ! timeout 30s adb -s "$emulator_serial" pull "$remote_file" "$settings_repair_dir/$file_name"; then
+    echo "::error::Unable to capture SettingsState file $remote_file before repair."
+    exit 1
+  fi
+done <<< "$remote_settings_files"
+
+python3 .github/scripts/repair_android15_settings_state_ids.py --directory "$settings_repair_dir" \
+  | tee "$settings_repair_dir/repair-report.txt"
+repaired_manifest="$settings_repair_dir/repaired-settings-files.txt"
+if [ -s "$repaired_manifest" ]; then
+  while IFS= read -r file_name; do
+    [ -n "$file_name" ] || continue
+    remote_file="/data/system/users/0/$file_name"
+    read -r owner_uid owner_gid owner_mode < "$settings_repair_dir/$file_name.stat"
+    if ! timeout 30s adb -s "$emulator_serial" push "$settings_repair_dir/$file_name" "$remote_file"; then
+      echo "::error::Unable to restore repaired SettingsState file $remote_file."
+      exit 1
+    fi
+    timeout 15s adb -s "$emulator_serial" shell chown "$owner_uid:$owner_gid" "$remote_file"
+    timeout 15s adb -s "$emulator_serial" shell chmod "$owner_mode" "$remote_file"
+    timeout 15s adb -s "$emulator_serial" shell restorecon "$remote_file" || true
+    if ! timeout 20s adb -s "$emulator_serial" pull "$remote_file" "$settings_repair_dir/verify/$file_name"; then
+      echo "::error::Unable to verify repaired SettingsState file $remote_file."
+      exit 1
+    fi
+  done < "$repaired_manifest"
+  python3 .github/scripts/repair_android15_settings_state_ids.py \
+    --directory "$settings_repair_dir/verify" --check-only \
+    | tee "$settings_repair_dir/verify-report.txt"
+else
+  echo "No invalid SettingsState IDs were found in the captured XML files."
+fi
+
+echo "Starting Android 15 zygote after SettingsState inspection/repair."
+if ! timeout 30s adb -s "$emulator_serial" shell start zygote; then
+  echo "::error::Unable to restart Android 15 zygote after SettingsState repair."
   exit 1
 fi
 
