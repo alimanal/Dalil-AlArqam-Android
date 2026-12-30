@@ -226,7 +226,7 @@ data class SmsSheetMappingDraft(
 ) {
     val isComplete: Boolean
         get() {
-            val coreColumns = listOfNotNull(senderColumn, receiverColumn, senderNameColumn, receiverNameColumn, peerPhoneColumn, directionColumn, peerNameColumn, bodyColumn, dateColumn, timeColumn)
+            val coreColumns = listOfNotNull(senderColumn, receiverColumn, senderNameColumn, receiverNameColumn, peerPhoneColumn, directionColumn, peerNameColumn, bodyColumn, dateColumn, timeColumn, receivedTimestampColumn, sentTimestampColumn, receivedTimeColumn, sentTimeColumn)
             val allColumns = coreColumns + listOfNotNull(messageIdColumn, serviceCenterColumn)
             return bodyColumn != null && dateColumn != null &&
                 ((senderColumn != null && receiverColumn != null) || (peerPhoneColumn != null && directionColumn != null)) &&

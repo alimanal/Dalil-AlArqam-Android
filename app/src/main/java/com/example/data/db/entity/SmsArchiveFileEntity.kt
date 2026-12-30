@@ -31,5 +31,6 @@ data class SmsArchiveFileEntity(
     val excludedRows: Long = 0,
     val invalidRows: Long = 0,
     val reviewRows: Long = 0,
+    val rowReasonCountsJson: String = "{}",
     val status: String = "IMPORTED"
 )

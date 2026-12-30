@@ -275,7 +275,7 @@ object SmsColumnDetector {
             val ownerForTimestamp = direction == null && receivedDate != null && sentDate != null
             val mapping = SmsColumnMapping(
                 senderColumn = sender, receiverColumn = receiver, bodyColumn = body,
-                dateColumn = sentDate ?: date, timeColumn = time, directionColumn = direction,
+                dateColumn = date, timeColumn = time, directionColumn = direction,
                 receivedTimestampColumn = receivedDate, sentTimestampColumn = sentDate,
                 receivedTimeColumn = receivedTime, sentTimeColumn = sentTime,
                 ownerPhoneRequired = ownerForDirection || ownerForTimestamp,
@@ -337,7 +337,7 @@ object SmsColumnDetector {
             // Approved Cellebrite chat/message templates share the same message-column mapping.
             // Their required structure is enforced above; extra conversation metadata is optional.
             return directDetection(
-                arabicSender, arabicReceiver, arabicBody, arabicSentDate ?: arabicDate,
+                arabicSender, arabicReceiver, arabicBody, arabicDate,
                 time = arabicTime,
                 direction = resolveDirectDirection(arabicSender, arabicReceiver),
                 receivedDate = arabicReadDate,
