@@ -306,8 +306,12 @@ class SmsOriginalXlsxStructureTests {
                         1,
                         smsMatches.size
                     )
-                    assertEquals("رسائل خاصة".takeIf { index == 3 } ?: "رسائل مخصصة",
-                        smsMatches.single().first.name)
+                    val expectedSheetName = when (index) {
+                        3 -> "رسائل خاصة"
+                        4 -> warmFile.nameWithoutExtension
+                        else -> "رسائل مخصصة"
+                    }
+                    assertEquals(expectedSheetName, smsMatches.single().first.name)
                 }
                 warmFile.delete()
             }
