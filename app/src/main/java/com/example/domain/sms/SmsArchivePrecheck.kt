@@ -34,6 +34,8 @@ internal object SmsArchivePrecheck {
      *
      * Returns a positive byte count or -1 for EOF; it never returns 0 for a non-empty buffer.
      */
+    private const val MAX_CONSECUTIVE_ZERO_BULK_READS = 8
+
     fun readChunkWithProgress(
         input: InputStream,
         buffer: ByteArray,
@@ -44,13 +46,22 @@ internal object SmsArchivePrecheck {
             "نطاق مخزن نسخ SMS غير صالح."
         }
         if (length == 0) return 0
-        val count = input.read(buffer, offset, length)
-        if (count != 0) return count
 
-        val singleByte = input.read()
-        if (singleByte < 0) return -1
-        buffer[offset] = singleByte.toByte()
-        return 1
+        var zeroReadCount = 0
+        while (true) {
+            val count = input.read(buffer, offset, length)
+            if (count != 0) return count
+
+            zeroReadCount++
+            if (zeroReadCount >= MAX_CONSECUTIVE_ZERO_BULK_READS) {
+                throw java.io.IOException(
+                    "مصدر SAF لم يحرز تقدماً بعد $MAX_CONSECUTIVE_ZERO_BULK_READS قراءات كتلية متتالية."
+                )
+            }
+            // SAF providers occasionally report a transient zero for a non-empty read.
+            // Yield and retry the same full buffer; never degrade a whole file into byte reads.
+            Thread.yield()
+        }
     }
 
     /**
