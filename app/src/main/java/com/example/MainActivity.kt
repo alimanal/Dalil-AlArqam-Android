@@ -920,7 +920,6 @@ fun DaleelRootApp(
                                                 subtitle = "أدخل رمز المالك لحذف ${summary.folderCount} مجلد و${summary.archiveCount} أرشيف و${summary.messageCount} رسالة"
                                             ) { smsVm.deleteArchiveFolder() }
                                         }
-                                        smsVm.dismissArchiveFolderDeletion()
                                     },
                                     onMoveArchiveMonthFolder = { year, month, targetYear ->
                                         val destination = targetYear?.let { "سنة $it" } ?: "الجذر Root"
