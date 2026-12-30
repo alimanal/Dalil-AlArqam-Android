@@ -335,34 +335,38 @@ interface SmsArchiveDao {
 
         if (targetYear == null) {
             sourceMarker?.let { deleteArchive(it.id) }
-            return moved
+        } else {
+            val destinationMarker = findPeriodContainer(targetYear, month)
+            if (sourceMarker != null) {
+                if (destinationMarker == null) {
+                    updateArchivePeriod(
+                        archiveId = sourceMarker.id,
+                        year = targetYear,
+                        month = month,
+                        note = sourceMarker.archiveNote,
+                        isPeriodContainer = true,
+                        updatedAt = now
+                    )
+                } else {
+                    deleteArchive(sourceMarker.id)
+                }
+            } else if (destinationMarker == null) {
+                insertArchiveIfAbsent(
+                    SmsArchiveEntity(
+                        name = String.format(java.util.Locale.ROOT, "%02d - شهر %02d", month, month),
+                        createdAt = now,
+                        updatedAt = now,
+                        isPeriodContainer = true,
+                        archiveYear = targetYear,
+                        archiveMonth = month
+                    )
+                )
+            }
         }
 
-        val destinationMarker = findPeriodContainer(targetYear, month)
-        if (sourceMarker != null) {
-            if (destinationMarker == null) {
-                updateArchivePeriod(
-                    archiveId = sourceMarker.id,
-                    year = targetYear,
-                    month = month,
-                    note = sourceMarker.archiveNote,
-                    isPeriodContainer = true,
-                    updatedAt = now
-                )
-            } else {
-                deleteArchive(sourceMarker.id)
-            }
-        } else if (destinationMarker == null) {
-            insertArchiveIfAbsent(
-                SmsArchiveEntity(
-                    name = String.format(java.util.Locale.ROOT, "%02d - شهر %02d", month, month),
-                    createdAt = now,
-                    updatedAt = now,
-                    isPeriodContainer = true,
-                    archiveYear = targetYear,
-                    archiveMonth = month
-                )
-            )
+        // Do not leave an empty year container after its final month was moved away.
+        if (countFolderRows(sourceYear, null) <= 1) {
+            findPeriodContainer(sourceYear, null)?.let { deleteArchive(it.id) }
         }
         return moved
     }

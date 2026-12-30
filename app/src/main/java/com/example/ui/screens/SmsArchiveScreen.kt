@@ -2147,7 +2147,9 @@ private fun SmsMessageSearchResultCard(hit: SmsMessageSearchHit, query: String, 
 @Composable
 private fun SmsHighlightedSearchText(text: String, query: String, maxLines: Int) {
     val cleanQuery = query.trim()
-    val highlighted = remember(text, cleanQuery) {
+    val highlightBackground = MaterialTheme.colorScheme.tertiaryContainer
+    val highlightForeground = MaterialTheme.colorScheme.onTertiaryContainer
+    val highlighted = remember(text, cleanQuery, highlightBackground, highlightForeground) {
         buildAnnotatedString {
             if (cleanQuery.isEmpty()) {
                 append(text)
@@ -2162,8 +2164,8 @@ private fun SmsHighlightedSearchText(text: String, query: String, maxLines: Int)
                     if (match > cursor) append(text.substring(cursor, match))
                     withStyle(
                         SpanStyle(
-                            background = MaterialTheme.colorScheme.tertiaryContainer,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            background = highlightBackground,
+                            color = highlightForeground,
                             fontWeight = FontWeight.Bold
                         )
                     ) {

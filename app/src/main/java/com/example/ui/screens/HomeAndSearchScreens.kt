@@ -496,7 +496,7 @@ private fun DashboardStatTile(
     onClick: (() -> Unit)? = null,
     hazeState: HazeState? = null
 ) {
-    val displayValue = ArabicFormatters.formatMetricCount(value)
+    val displayValue = if (value.startsWith("SMS: ")) value else ArabicFormatters.formatMetricCount(value)
     val valueStyle = when {
         displayValue.length <= 6 -> MaterialTheme.typography.headlineSmall
         displayValue.length <= 10 -> MaterialTheme.typography.titleLarge
