@@ -67,14 +67,29 @@ internal object SmsTemplatePeek {
 
     /** Returns the bounded, already-classified sample so the preview does not parse it again. */
     fun inspectWithSnapshot(fileName: String, file: File): SmsTemplatePeekInspection {
-        if (!isExcelWorkbookName(fileName)) return SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
-        if (!file.isFile || file.length() <= 0L) return SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
+        if (!isSupportedStagedSmsFileName(fileName)) {
+            return SmsTemplatePeekInspection(
+                SmsTemplatePeekResult.NO_MATCH,
+                rejectionReason = "امتداد الملف أو اسمه غير مؤهل لفحص أرشيف SMS."
+            )
+        }
+        if (!file.isFile || file.length() <= 0L) {
+            return SmsTemplatePeekInspection(
+                SmsTemplatePeekResult.NO_MATCH,
+                rejectionReason = "الملف المرحلي فارغ أو غير موجود."
+            )
+        }
         return when (fileName.substringAfterLast('.', "").lowercase()) {
             "xlsx", "xlsm" -> inspectXlsx(fileName, file)
             "xls" -> inspectXls(fileName, file)
+            "csv", "tsv" -> inspectDelimitedFileWithSnapshot(fileName, file)
             else -> SmsTemplatePeekInspection(SmsTemplatePeekResult.NO_MATCH)
         }
     }
+
+    private fun isSupportedStagedSmsFileName(fileName: String): Boolean =
+        !SmsArchiveFilenameParser.isExcludedNonSmsFileName(fileName) &&
+            fileName.substringAfterLast('.', "").lowercase() in setOf("xlsx", "xlsm", "xls", "csv", "tsv")
 
     /**
      * Fast non-seekable Excel precheck. XLSX uses ZipInputStream, identifies a header only
@@ -906,6 +921,118 @@ internal object SmsTemplatePeek {
             rows.filter { it.rowNumber >= matchedHeaderRow }
         } else {
             rows
+        }
+    }
+
+    private fun inspectDelimitedFileWithSnapshot(
+        fileName: String,
+        file: File
+    ): SmsTemplatePeekInspection {
+        return try {
+            val output = ByteArrayOutputStream(MAX_DELIMITED_PEEK_BYTES)
+            val buffer = ByteArray(8 * 1024)
+            var reachedEof = false
+            FileInputStream(file).use { input ->
+                while (output.size() < MAX_DELIMITED_PEEK_BYTES) {
+                    val remaining = MAX_DELIMITED_PEEK_BYTES - output.size()
+                    val count = SmsArchivePrecheck.readChunkWithProgress(
+                        input,
+                        buffer,
+                        0,
+                        minOf(buffer.size, remaining)
+                    )
+                    if (count < 0) {
+                        reachedEof = true
+                        break
+                    }
+                    if (count == 0) throw IOException("توقف فحص CSV المحلي دون تقدم.")
+                    output.write(buffer, 0, count)
+                }
+            }
+
+            val delimiter = if (fileName.endsWith(".tsv", ignoreCase = true)) '\t' else ','
+            val rows = ArrayList<SmsRawSpreadsheetRow>(HEADER_SCAN_ROWS + VALID_DATA_ROWS_AFTER_HEADER)
+            val text = output.toString(StandardCharsets.UTF_8.name())
+            BufferedReader(StringReader(text)).use { reader ->
+                var physicalLine = 0L
+                var headerRow: Long? = null
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    physicalLine++
+                    if (physicalLine > HEADER_SCAN_ROWS + HEADER_DATA_LOOKAHEAD_ROWS) break
+                    val cells = splitDelimitedLine(
+                        if (physicalLine == 1L) line.removePrefix("\uFEFF") else line,
+                        delimiter
+                    )
+                    if (cells.any(String::isNotBlank)) {
+                        rows += SmsRawSpreadsheetRow(file.nameWithoutExtension, physicalLine, cells)
+                        if (headerRow == null && SmsColumnDetector.isSmsHeaderRow(cells)) {
+                            headerRow = SmsColumnDetector.detect(rows).headerRowNumber
+                        }
+                        val currentHeader = headerRow
+                        if (currentHeader != null &&
+                            rows.count { it.rowNumber > currentHeader } >= VALID_DATA_ROWS_AFTER_HEADER
+                        ) break
+                    }
+                }
+            }
+
+            val detection = SmsColumnDetector.detect(rows)
+            val firstHeaderRow = detection.headerRowNumber
+            val strictMatch = isStrictSmsTemplate(
+                fileName,
+                rows,
+                maximumHeaderRow = HEADER_SCAN_ROWS.toLong()
+            )
+            val sheetDiagnostic = SmsTemplateSheetDiagnostic(
+                sheetName = file.nameWithoutExtension,
+                entryPath = null,
+                rowCount = rows.size,
+                firstHeaderRow = firstHeaderRow,
+                populated = rows.isNotEmpty(),
+                reason = when {
+                    strictMatch -> "CSV محلي يطابق قالب SMS معتمداً."
+                    firstHeaderRow != null ->
+                        "صف الترويسة $firstHeaderRow لا يطابق أحد قوالب SMS السبعة المعتمدة."
+                    !reachedEof ->
+                        "لم يكتمل فحص أول 128 KiB؛ لم يُعثر على ترويسة مطابقة في النافذة المقروءة."
+                    else ->
+                        "لم يُعثر على ترويسة من قوالب SMS السبعة ضمن أول 200 سطر."
+                }
+            )
+            if (strictMatch && firstHeaderRow != null) {
+                val sample = rows.asSequence()
+                    .filter { it.rowNumber >= firstHeaderRow }
+                    .take(VALID_DATA_ROWS_AFTER_HEADER + 1)
+                    .toList()
+                SmsTemplatePeekInspection(
+                    result = SmsTemplatePeekResult.MATCH,
+                    sheetName = file.nameWithoutExtension,
+                    sampleRows = sample,
+                    sheetDiagnostics = listOf(sheetDiagnostic)
+                )
+            } else {
+                SmsTemplatePeekInspection(
+                    result = if (reachedEof) SmsTemplatePeekResult.NO_MATCH else SmsTemplatePeekResult.INDETERMINATE,
+                    sheetDiagnostics = listOf(sheetDiagnostic),
+                    rejectionReason = sheetDiagnostic.reason
+                )
+            }
+        } catch (error: Exception) {
+            SmsTemplatePeekInspection(
+                result = SmsTemplatePeekResult.INDETERMINATE,
+                rejectionReason = "تعذر تحليل CSV محلياً: ${error.message ?: error.javaClass.simpleName}.",
+                sheetDiagnostics = listOf(
+                    SmsTemplateSheetDiagnostic(
+                        sheetName = file.nameWithoutExtension,
+                        entryPath = null,
+                        rowCount = 0,
+                        firstHeaderRow = null,
+                        populated = null,
+                        reason = error.message ?: error.javaClass.simpleName
+                    )
+                )
+            )
         }
     }
 
