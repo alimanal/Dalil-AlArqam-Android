@@ -89,6 +89,9 @@ private class SmsArchiveFileStagingTimeoutException(fileName: String) : Exceptio
 private class SmsArchiveTemplateRejectedException(fileName: String, diagnostic: String) : Exception(
     "$fileName: $diagnostic"
 )
+private class SmsArchiveFileMetadataRejectedException(fileName: String, reason: String) : Exception(
+    "$fileName: $reason"
+)
 
 @OptIn(kotlinx.coroutines.InternalCoroutinesApi::class)
 internal suspend fun <T> withInputClosedOnCancellation(
@@ -301,6 +304,10 @@ internal fun calculateSmsStagingBudgetLimitBytes(allocatableBytes: Long): Long =
 private data class SmsFolderScanResult(
     val files: List<SmsFolderImportFile>,
     val issues: List<String>
+)
+private data class SmsDocumentMetadata(
+    val displayName: String?,
+    val sizeBytes: Long
 )
 
 data class SmsFolderImportFile(
@@ -1828,14 +1835,16 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 dispatcher = Dispatchers.IO
             ) { item ->
                 val key = item.value.toString()
+                val metadata = runCatching { queryDocumentMetadata(item.value) }
+                    .getOrDefault(SmsDocumentMetadata(null, -1L))
                 val displayName = displayNamesByUri[key]?.takeIf(String::isNotBlank)
-                    ?: runCatching { queryDisplayName(item.value) }.getOrNull()?.takeIf(String::isNotBlank)
+                    ?: metadata.displayName?.takeIf(String::isNotBlank)
                     ?: item.value.lastPathSegment?.substringAfterLast('/')?.takeIf(String::isNotBlank)
                     ?: "ملف ${item.index + 1}"
                 if (SmsImportFilter.isExcludedFileName(displayName)) {
                     null
                 } else {
-                    IndexedValue(item.index, item.value to displayName)
+                    IndexedValue(item.index, Triple(item.value, displayName, metadata.sizeBytes))
                 }
             }.filterNotNull()
             val discoveryElapsedMs = (System.nanoTime() - discoveryStartedNanos) / 1_000_000L
@@ -1920,6 +1929,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 ) { item ->
                     val uri = item.value.first
                     val displayName = item.value.second
+                    val sourceSizeBytes = item.value.third
                     val fileNumber = fileNumberBySourceIndex[item.index] ?: (completedCount.get() + 1)
                     val key = uri.toString()
                     val perUriCollectionName = if (collectionNamesByUri.containsKey(key)) collectionNamesByUri[key] else collectionName
@@ -1957,6 +1967,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                                 displayName,
                                 acceptedPreviewSlots,
                                 stagingByteBudget,
+                                sourceSizeBytes,
                                 safStagingSemaphore
                             )
                         )
@@ -2092,6 +2103,7 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         displayNameOverride: String? = null,
         acceptedPreviewSlots: SmsArchiveAcceptedPreviewSlots? = null,
         stagingByteBudget: SmsArchiveStagingByteBudget? = null,
+        sourceSizeBytes: Long = -1L,
         stagingSemaphore: Semaphore
     ): SmsArchiveImportPreview? {
         val name = displayNameOverride ?: queryDisplayName(uri) ?: "sms-export"
@@ -2103,12 +2115,27 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             MAX_SMS_STAGED_FILE_BYTES
         }
         val metadataAccepted = !SmsImportFilter.isExcludedFileName(name) &&
-            !SmsArchiveFilenameParser.isExcludedNonSmsFileName(name) &&
-            SmsStreamingReaderFactory.isSupportedExtension(name)
+            isSmsFolderCandidateMetadataSupported(name, sourceSizeBytes)
+        val metadataRejectionReason = when {
+            SmsArchiveFilenameParser.isExcludedNonSmsFileName(name) ->
+                "اسم الملف مستبعد مسبقاً من أرشيف SMS."
+            !SmsStreamingReaderFactory.isSupportedExtension(name) ->
+                "امتداد الملف غير مدعوم لأرشيف SMS."
+            sourceSizeBytes == 0L ->
+                "حجم الملف صفر بايت."
+            sourceSizeBytes > maxBytes ->
+                "حجم الملف المعلن ${sourceSizeBytes} بايت يتجاوز الحد ${maxBytes} بايت."
+            else -> null
+        }
         val precheckElapsedMs = (System.nanoTime() - metadataPrecheckStartedNanos) / 1_000_000L
         telemetryPrecheckMs.addAndGet(precheckElapsedMs)
         publishSmsTelemetry()
-        if (!metadataAccepted) return null
+        if (!metadataAccepted) {
+            throw SmsArchiveFileMetadataRejectedException(
+                name,
+                metadataRejectionReason ?: "فشل تحقق امتداد/حجم الملف."
+            )
+        }
 
         runCatching {
             app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -3720,10 +3747,29 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
             .forEach { path -> runCatching { File(path).delete() }.fold(onSuccess = {}, onFailure = {}) }
     }
 
+    private fun queryDocumentMetadata(uri: Uri): SmsDocumentMetadata =
+        app.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            if (!cursor.moveToFirst()) {
+                SmsDocumentMetadata(null, -1L)
+            } else {
+                val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+                val displayName = nameIndex.takeIf { it >= 0 && !cursor.isNull(it) }
+                    ?.let(cursor::getString)
+                val sizeBytes = sizeIndex.takeIf { it >= 0 && !cursor.isNull(it) }
+                    ?.let(cursor::getLong) ?: -1L
+                SmsDocumentMetadata(displayName, sizeBytes)
+            }
+        } ?: SmsDocumentMetadata(null, -1L)
+
     private fun queryDisplayName(uri: Uri): String? =
-        app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) cursor.getString(0) else null
-        }
+        queryDocumentMetadata(uri).displayName
 
     /**
      * Returns the number of bytes the app can safely allocate in its private data volume.
