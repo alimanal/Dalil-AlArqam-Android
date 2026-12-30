@@ -46,6 +46,7 @@ import com.example.domain.sms.SmsStreamingReaderFactory
 import com.example.domain.sms.SmsArchivePrecheck
 import com.example.domain.sms.SmsTemplatePeek
 import com.example.domain.sms.SmsTemplatePeekInspection
+import com.example.domain.sms.SmsTemplatePeekResult
 import com.example.domain.sms.SmsSafStagingCopy
 import com.example.security.OwnerPermission
 import kotlinx.coroutines.CancellationException
@@ -59,6 +60,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.runInterruptible
@@ -2192,9 +2194,14 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 inspectStaged = { localFile ->
                     val inspectionStartedNanos = System.nanoTime()
                     try {
-                        runInterruptible(Dispatchers.IO) {
-                            SmsTemplatePeek.inspectWithSnapshot(name, localFile)
-                        }
+                        withTimeoutOrNull(3_000L) {
+                            runInterruptible(Dispatchers.IO) {
+                                SmsTemplatePeek.inspectWithSnapshot(name, localFile)
+                            }
+                        } ?: SmsTemplatePeekInspection(
+                            result = SmsTemplatePeekResult.NO_MATCH,
+                            rejectionReason = "تجاوز الفحص المحلي مهلة 3 ثوانٍ؛ تم تخطي الملف بأمان."
+                        )
                     } finally {
                         localInspectionElapsedMs =
                             (System.nanoTime() - inspectionStartedNanos) / 1_000_000L

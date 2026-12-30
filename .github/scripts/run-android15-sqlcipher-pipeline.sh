@@ -165,7 +165,7 @@ fi
 # SettingsState id. SettingsState parses each id with Long.parseLong during
 # SettingsProvider startup, which kills system_server before PackageManager is
 # published. Inspect/fix only those malformed IDs before waiting for services.
-mkdir -p "$settings_repair_dir" "$settings_repair_dir/verify" "$settings_repair_dir/metadata"
+mkdir -p "$settings_repair_dir" "$settings_repair_dir/verify" "$settings_repair_dir/metadata" "$settings_repair_dir/original"
 echo "Restarting ADB as root to inspect Android 15 SettingsState before service readiness."
 if ! timeout 30s adb -s "$emulator_serial" root; then
   echo "::error::Unable to obtain root ADB for Android 15 SettingsState diagnostics."
@@ -200,6 +200,13 @@ if [ -z "$remote_settings_files" ]; then
   timeout 15s adb -s "$emulator_serial" shell ls -la /data/system/users/0 || true
   exit 1
 fi
+# Android 15 persists SettingsState as ABX (Android Binary XML), not plain XML.
+# Keep raw backups, convert binary files to text XML for host-side repair, then encode
+# modified files back to ABX before restoring them to /data/system/users/0.
+if ! timeout 15s adb -s "$emulator_serial" shell 'command -v abx2xml >/dev/null 2>&1 && command -v xml2abx >/dev/null 2>&1'; then
+  echo "::error::Android 15 image does not provide the required abx2xml/xml2abx converters."
+  exit 1
+fi
 printf '%s\n' "$remote_settings_files" | tee "$settings_repair_dir/remote-files.txt"
 while IFS= read -r remote_file; do
   [ -n "$remote_file" ] || continue
@@ -210,9 +217,20 @@ while IFS= read -r remote_file; do
     exit 1
   fi
   printf '%s\n' "$metadata" > "$settings_repair_dir/metadata/$file_name.stat"
-  if ! timeout 30s adb -s "$emulator_serial" pull "$remote_file" "$settings_repair_dir/$file_name"; then
+  raw_backup="$settings_repair_dir/original/$file_name.raw"
+  if ! timeout 30s adb -s "$emulator_serial" pull "$remote_file" "$raw_backup"; then
     echo "::error::Unable to capture SettingsState file $remote_file before repair."
     exit 1
+  fi
+  if python3 -c 'import pathlib,sys; sys.exit(0 if pathlib.Path(sys.argv[1]).read_bytes()[:3] == b"ABX" else 1)' "$raw_backup"; then
+    printf 'abx\n' > "$settings_repair_dir/metadata/$file_name.format"
+    if ! timeout 30s adb -s "$emulator_serial" shell -T "abx2xml '$remote_file' -" > "$settings_repair_dir/$file_name"; then
+      echo "::error::Unable to decode Android Binary XML SettingsState file $remote_file."
+      exit 1
+    fi
+  else
+    printf 'xml\n' > "$settings_repair_dir/metadata/$file_name.format"
+    cp "$raw_backup" "$settings_repair_dir/$file_name"
   fi
 done <<< "$remote_settings_files"
 
@@ -224,23 +242,50 @@ if [ -s "$repaired_manifest" ]; then
     [ -n "$file_name" ] || continue
     remote_file="/data/system/users/0/$file_name"
     read -r owner_uid owner_gid owner_mode < "$settings_repair_dir/metadata/$file_name.stat"
-    if ! timeout 30s adb -s "$emulator_serial" push "$settings_repair_dir/$file_name" "$remote_file"; then
-      echo "::error::Unable to restore repaired SettingsState file $remote_file."
-      exit 1
+    file_format="$(cat "$settings_repair_dir/metadata/$file_name.format")"
+    if [ "$file_format" = "abx" ]; then
+      xml_remote="/data/local/tmp/${file_name}.repair.xml"
+      abx_remote="/data/local/tmp/${file_name}.repair.abx"
+      if ! timeout 30s adb -s "$emulator_serial" push "$settings_repair_dir/$file_name" "$xml_remote"; then
+        echo "::error::Unable to stage repaired XML for SettingsState file $remote_file."
+        exit 1
+      fi
+      if ! timeout 30s adb -s "$emulator_serial" shell xml2abx "$xml_remote" "$abx_remote"; then
+        echo "::error::Unable to encode repaired Android Binary XML for $remote_file."
+        exit 1
+      fi
+      if ! timeout 20s adb -s "$emulator_serial" shell cp "$abx_remote" "$remote_file"; then
+        echo "::error::Unable to restore encoded SettingsState file $remote_file."
+        exit 1
+      fi
+      timeout 15s adb -s "$emulator_serial" shell rm -f "$xml_remote" "$abx_remote"
+    else
+      if ! timeout 30s adb -s "$emulator_serial" push "$settings_repair_dir/$file_name" "$remote_file"; then
+        echo "::error::Unable to restore repaired SettingsState file $remote_file."
+        exit 1
+      fi
     fi
     timeout 15s adb -s "$emulator_serial" shell chown "$owner_uid:$owner_gid" "$remote_file"
     timeout 15s adb -s "$emulator_serial" shell chmod "$owner_mode" "$remote_file"
     timeout 15s adb -s "$emulator_serial" shell restorecon "$remote_file" || true
-    if ! timeout 20s adb -s "$emulator_serial" pull "$remote_file" "$settings_repair_dir/verify/$file_name"; then
-      echo "::error::Unable to verify repaired SettingsState file $remote_file."
-      exit 1
+    verify_xml="$settings_repair_dir/verify/$file_name"
+    if [ "$file_format" = "abx" ]; then
+      if ! timeout 30s adb -s "$emulator_serial" shell -T "abx2xml '$remote_file' -" > "$verify_xml"; then
+        echo "::error::Unable to decode restored SettingsState file $remote_file for verification."
+        exit 1
+      fi
+    else
+      if ! timeout 30s adb -s "$emulator_serial" pull "$remote_file" "$verify_xml"; then
+        echo "::error::Unable to verify repaired SettingsState file $remote_file."
+        exit 1
+      fi
     fi
   done < "$repaired_manifest"
   python3 .github/scripts/repair_android15_settings_state_ids.py \
     --directory "$settings_repair_dir/verify" --check-only \
     | tee "$settings_repair_dir/verify-report.txt"
 else
-  echo "No invalid SettingsState IDs were found in the captured XML files."
+  echo "No invalid SettingsState IDs were found in the captured SettingsState XML/ABX files."
 fi
 
 echo "Starting Android 15 zygote after SettingsState inspection/repair."

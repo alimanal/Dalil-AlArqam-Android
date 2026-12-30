@@ -392,6 +392,78 @@ class SmsOriginalXlsxStructureTests {
     }
 
     @Test
+    fun fortyNineWorkbooksRejectFirstPopulatedNonSmsTabImmediatelyUnderTwoSeconds() {
+        val directory = java.nio.file.Files.createTempDirectory("sms-49-immediate-sheet-reject").toFile()
+        val rejectedWorkbook = workbookWithPopulatedNonSmsFirstSheetAndHugeTrailingSheets()
+        val acceptedWorkbook = compatibilityWorkbook(
+            strict = false,
+            rootWorksheetPath = false,
+            includeRelationships = true,
+            includeEmptyFirstSheet = false
+        )
+        try {
+            // Warm XML parser/JIT and verify the fixture intentions before measuring the batch.
+            val warmRejected = File(directory, "warm-rejected.xlsx").also { it.writeBytes(rejectedWorkbook) }
+            val warmAccepted = File(directory, "warm-accepted.xlsx").also { it.writeBytes(acceptedWorkbook) }
+            val warmRejectResult = SmsTemplatePeek.inspectWithSnapshot(warmRejected.name, warmRejected)
+            assertEquals(SmsTemplatePeekResult.NO_MATCH, warmRejectResult.result)
+            assertEquals(3, warmRejectResult.declaredSheetCount)
+            assertEquals(1, warmRejectResult.sheetDiagnostics.size)
+            assertEquals(true, warmRejectResult.sheetDiagnostics.single().populated)
+            assertEquals(null, warmRejectResult.sheetDiagnostics.single().firstHeaderRow)
+            assertEquals(SmsTemplatePeekResult.MATCH, SmsTemplatePeek.inspectWithSnapshot(warmAccepted.name, warmAccepted).result)
+            warmRejected.delete()
+            warmAccepted.delete()
+
+            val files = ArrayList<Pair<File, Boolean>>(49)
+            repeat(38) { index ->
+                val file = File(directory, "rejected-$index.xlsx").also { it.writeBytes(rejectedWorkbook) }
+                files += file to false
+            }
+            repeat(11) { index ->
+                val file = File(directory, "accepted-$index.xlsx").also { it.writeBytes(acceptedWorkbook) }
+                files += file to true
+            }
+
+            val startedNanos = System.nanoTime()
+            var acceptedCount = 0
+            var rejectedCount = 0
+            files.forEach { (file, expectedMatch) ->
+                val inspection = SmsTemplatePeek.inspectWithSnapshot(file.name, file)
+                if (expectedMatch) {
+                    assertEquals(
+                        "Valid SMS workbook must pass: ${file.name}: ${inspection.diagnosticSummary()}",
+                        SmsTemplatePeekResult.MATCH,
+                        inspection.result
+                    )
+                    assertNotNull(SmsColumnDetector.detect(inspection.sampleRows).mapping)
+                    acceptedCount++
+                } else {
+                    assertEquals(
+                        "Populated first non-SMS tab must reject immediately: ${file.name}: ${inspection.diagnosticSummary()}",
+                        SmsTemplatePeekResult.NO_MATCH,
+                        inspection.result
+                    )
+                    assertEquals("Later tabs must not be inspected for ${file.name}", 1, inspection.sheetDiagnostics.size)
+                    assertEquals(3, inspection.declaredSheetCount)
+                    assertEquals(true, inspection.sheetDiagnostics.single().populated)
+                    assertEquals(null, inspection.sheetDiagnostics.single().firstHeaderRow)
+                    rejectedCount++
+                }
+            }
+            val elapsedMs = (System.nanoTime() - startedNanos) / 1_000_000L
+            assertEquals(11, acceptedCount)
+            assertEquals(38, rejectedCount)
+            assertTrue(
+                "The 49 local inspections must finish below 2,000ms; actual ${elapsedMs}ms.",
+                elapsedMs < 2_000L
+            )
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun populatedNonSmsSecondSheetIsDiagnosedAndStillRejected() {
         val directory = java.nio.file.Files.createTempDirectory("sms-cdr-extra-sheet").toFile()
         try {
@@ -417,6 +489,58 @@ class SmsOriginalXlsxStructureTests {
         } finally {
             directory.deleteRecursively()
         }
+    }
+
+    private fun workbookWithPopulatedNonSmsFirstSheetAndHugeTrailingSheets(): ByteArray {
+        val mainNamespace = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+        val officeRelNamespace = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        val packageRelNamespace = "http://schemas.openxmlformats.org/package/2006/relationships"
+        fun inlineCell(reference: String, value: String): String =
+            """<c r="$reference" t="inlineStr"><is><t>$value</t></is></c>"""
+
+        val firstSheet = buildString {
+            append("""<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="$mainNamespace"><sheetData>""")
+            for (row in 1..205) {
+                append("""<row r="$row">""")
+                append(inlineCell("A$row", "Export field $row"))
+                append(inlineCell("B$row", "Legacy report value $row"))
+                append(inlineCell("C$row", "Not a message column $row"))
+                append("</row>")
+            }
+            append("</sheetData></worksheet>")
+        }
+        // Trailing tabs reference a high shared-string index. The former implementation
+        // decompressed this 100,001-entry table before classifying the populated first tab.
+        fun trailingSheet(): String = buildString {
+            append("""<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="$mainNamespace"><sheetData>""")
+            for (row in 1..205) {
+                append("""<row r="$row"><c r="A$row" t="s"><v>100000</v></c></row>""")
+            }
+            append("</sheetData></worksheet>")
+        }
+        val workbook = """<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="$mainNamespace" xmlns:r="$officeRelNamespace"><sheets><sheet name="Report 1" sheetId="1" r:id="rId1"/><sheet name="Report 2" sheetId="2" r:id="rId2"/><sheet name="Report 3" sheetId="3" r:id="rId3"/></sheets></workbook>"""
+        val relationships = """<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="$packageRelNamespace"><Relationship Id="rId1" Type="$officeRelNamespace/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="$officeRelNamespace/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Type="$officeRelNamespace/worksheet" Target="worksheets/sheet3.xml"/></Relationships>"""
+        val sharedStrings = buildString {
+            append("""<?xml version="1.0" encoding="UTF-8"?><sst xmlns="$mainNamespace" count="100001" uniqueCount="100001">""")
+            for (index in 0..100000) append("<si><t>trailing-shared-value-$index</t></si>")
+            append("</sst>")
+        }
+
+        val output = java.io.ByteArrayOutputStream()
+        ZipOutputStream(output.buffered()).use { zip ->
+            fun addEntry(path: String, value: String) {
+                zip.putNextEntry(ZipEntry(path))
+                zip.write(value.toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+            }
+            addEntry("xl/workbook.xml", workbook)
+            addEntry("xl/_rels/workbook.xml.rels", relationships)
+            addEntry("xl/worksheets/sheet1.xml", firstSheet)
+            addEntry("xl/worksheets/sheet2.xml", trailingSheet())
+            addEntry("xl/worksheets/sheet3.xml", trailingSheet())
+            addEntry("xl/sharedStrings.xml", sharedStrings)
+        }
+        return output.toByteArray()
     }
 
     private fun compatibilityCsv(): ByteArray =
