@@ -46,6 +46,7 @@ import com.example.domain.sms.SmsStreamingReaderFactory
 import com.example.domain.sms.SmsArchivePrecheck
 import com.example.domain.sms.SmsTemplatePeek
 import com.example.domain.sms.SmsTemplatePeekInspection
+import com.example.domain.sms.SmsSafStagingCopy
 import com.example.security.OwnerPermission
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -58,7 +59,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.currentCoroutineContext
@@ -67,9 +68,6 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.ArrayDeque
-import java.io.FileOutputStream
-import java.io.FileInputStream
-import java.security.MessageDigest
 import java.util.UUID
 import java.util.Calendar
 import java.util.TimeZone
@@ -85,8 +83,8 @@ private class SmsArchiveAcceptedFileLimitException : Exception()
 private class SmsArchiveStagingBudgetExceededException : Exception(
     "تجاوزت الدفعة مساحة التخزين المؤقت المسموح بها أو مساحة التخزين المتاحة."
 )
-private class SmsArchiveFileInspectionTimeoutException(fileName: String) : Exception(
-    "تجاوز فحص الملف مهلة 15 ثانية وتم تخطيه بأمان: $fileName"
+private class SmsArchiveFileStagingTimeoutException(fileName: String) : Exception(
+    "تجاوز نسخ الملف المرحلي مهلة 30 ثانية وتم تخطيه بأمان: $fileName"
 )
 
 @OptIn(kotlinx.coroutines.InternalCoroutinesApi::class)
@@ -466,8 +464,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
 
     private val telemetryScanMs = AtomicLong(0L)
     private val telemetryPrecheckMs = AtomicLong(0L)
-    private val telemetryProcFdFailures = AtomicInteger(0)
     private val telemetryCopyMs = AtomicLong(0L)
+    private val telemetryStageOpenMs = AtomicLong(0L)
+    private val telemetryStageQueueWaitMs = AtomicLong(0L)
     private val telemetryPreviewMs = AtomicLong(0L)
     private val telemetryPreviewAcceptedFiles = AtomicInteger(0)
     private val telemetryPreviewCandidateFiles = AtomicInteger(0)
@@ -479,8 +478,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
     private fun resetSmsTelemetry() {
         telemetryScanMs.set(0L)
         telemetryPrecheckMs.set(0L)
-        telemetryProcFdFailures.set(0)
         telemetryCopyMs.set(0L)
+        telemetryStageOpenMs.set(0L)
+        telemetryStageQueueWaitMs.set(0L)
         telemetryPreviewMs.set(0L)
         telemetryPreviewAcceptedFiles.set(0)
         telemetryPreviewCandidateFiles.set(0)
@@ -504,7 +504,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         val total = telemetryArchiveTotalMs.get().takeIf { it >= 0L }?.let { "${it}ms" } ?: "—"
         val currentFile = telemetryCurrentFile.get()?.let { " | الجاري تحليله: $it" }.orEmpty()
         val summary = "المسح ${telemetryScanMs.get()}ms | الفحص الأولي ${telemetryPrecheckMs.get()}ms | " +
-            "فشل /proc/self/fd ${telemetryProcFdFailures.get()} | النسخ ${telemetryCopyMs.get()}ms | " +
+            "فتح مصدر SAF ${telemetryStageOpenMs.get()}ms | " +
+            "انتظار طابور النسخ ${telemetryStageQueueWaitMs.get()}ms | " +
+            "زمن النسخ الفعلي ${telemetryCopyMs.get()}ms | " +
             "Preview ${telemetryPreviewMs.get()}ms (قُبل ${telemetryPreviewAcceptedFiles.get()} من ${telemetryPreviewCandidateFiles.get()} ملفاً) | SQLCipher $sql | Worker $worker | إجمالي الأرشفة $total$currentFile"
         _state.update { it.copy(importTelemetrySummary = summary) }
     }
@@ -1892,6 +1894,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 val stagingByteBudget = SmsArchiveStagingByteBudget(
                     calculateSmsStagingBudgetLimitBytes(allocatableStagingBytes)
                 )
+                // ContentResolver / DocumentsProvider is deliberately limited to two
+                // simultaneous stream copies. Preview parsing runs locally after the permit is released.
+                val safStagingSemaphore = Semaphore(2)
                 data class InspectionOutcome(
                     val displayName: String,
                     val attempt: Result<SmsArchiveImportPreview?>
@@ -1935,27 +1940,26 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
 
                     val attempt: Result<SmsArchiveImportPreview?> = try {
                         Result.success(
-                            withTimeout(15_000L) {
-                                stageAndInspect(
-                                    uri,
-                                    archiveId,
-                                    perUriCollectionName,
-                                    folderSegmentsByUri[key],
-                                    perUriCollectionId,
-                                    ownerOverridesByUri[key],
-                                    if (hasExplicitTargetPeriod) targetPeriod?.first else targetYearAtStart,
-                                    if (hasExplicitTargetPeriod) targetPeriod?.second else targetMonthAtStart,
-                                    batchFolderNumbersByUri[key]?.first,
-                                    batchFolderNumbersByUri[key]?.second,
-                                    displayName,
-                                    acceptedPreviewSlots,
-                                    stagingByteBudget
-                                )
-                            }
+                            stageAndInspect(
+                                uri,
+                                archiveId,
+                                perUriCollectionName,
+                                folderSegmentsByUri[key],
+                                perUriCollectionId,
+                                ownerOverridesByUri[key],
+                                if (hasExplicitTargetPeriod) targetPeriod?.first else targetYearAtStart,
+                                if (hasExplicitTargetPeriod) targetPeriod?.second else targetMonthAtStart,
+                                batchFolderNumbersByUri[key]?.first,
+                                batchFolderNumbersByUri[key]?.second,
+                                displayName,
+                                acceptedPreviewSlots,
+                                stagingByteBudget,
+                                safStagingSemaphore
+                            )
                         )
                     } catch (timeout: TimeoutCancellationException) {
                         currentCoroutineContext().ensureActive()
-                        Result.failure(SmsArchiveFileInspectionTimeoutException(displayName))
+                        Result.failure(SmsArchiveFileStagingTimeoutException(displayName))
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (error: Exception) {
@@ -2084,7 +2088,8 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         batchFolderCount: Int? = null,
         displayNameOverride: String? = null,
         acceptedPreviewSlots: SmsArchiveAcceptedPreviewSlots? = null,
-        stagingByteBudget: SmsArchiveStagingByteBudget? = null
+        stagingByteBudget: SmsArchiveStagingByteBudget? = null,
+        stagingSemaphore: Semaphore
     ): SmsArchiveImportPreview? {
         val name = displayNameOverride ?: queryDisplayName(uri) ?: "sms-export"
         val fileStartedNanos = System.nanoTime()
@@ -2102,299 +2107,197 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
         var retainedForWorker = false
         var reservedStagingBytes = 0L
         var acceptedSlotReserved = false
-        var peekDescriptor: android.os.ParcelFileDescriptor? = null
         var peekInspection: SmsTemplatePeekInspection? = null
         var precheckElapsedMs = 0L
         var stagingCopyElapsedMs = 0L
+        var stagingOpenElapsedMs = 0L
+        var stagingQueueWaitMs = 0L
         var previewElapsedMs = 0L
         var previewStartedNanos = 0L
         var previewInspectionMode = "not_started"
         var previewSampleRows = 0
+
         return try {
-            val inspectedPreview = SmsArchivePrecheck.stageIfAccepted(
-                peek = {
-                    val precheckStartedNanos = System.nanoTime()
+            val stagingDirectory = File(app.filesDir, "sms-archive-staging").apply { mkdirs() }
+            val staged = File(stagingDirectory, UUID.randomUUID().toString() + "-" + safeFileName(name))
+            stagedFile = staged
+            val maxBytes = if (name.endsWith(".xls", ignoreCase = true)) {
+                MAX_SMS_LEGACY_XLS_BYTES
+            } else {
+                MAX_SMS_STAGED_FILE_BYTES
+            }
+
+            // One provider stream feeds the entire local staged file. The per-file copy
+            // deadline starts after the semaphore permit and input stream are acquired;
+            // waiting behind the two provider slots is measured separately as queue time.
+            val stagedResult = SmsSafStagingCopy.stageAndInspect(
+                semaphore = stagingSemaphore,
+                openInputStream = {
+                    runInterruptible(Dispatchers.IO) {
+                        app.contentResolver.openInputStream(uri)
+                    }
+                },
+                destination = staged,
+                maxBytes = maxBytes,
+                openTimeoutMs = SmsSafStagingCopy.DEFAULT_OPEN_TIMEOUT_MS,
+                copyTimeoutMs = SmsSafStagingCopy.DEFAULT_COPY_TIMEOUT_MS,
+                reserveAdditionalBytes = { bytes ->
+                    if (stagingByteBudget != null && !stagingByteBudget.tryReserve(bytes)) {
+                        throw SmsArchiveStagingBudgetExceededException()
+                    }
+                    reservedStagingBytes += bytes
+                },
+                inspectStaged = { localFile ->
+                    val startedNanos = System.nanoTime()
                     try {
-                        suspend fun inspectSafStream(): SmsTemplatePeekInspection {
-                            val source = withTimeout(5L * 60L * 1_000L) {
-                                runInterruptible(Dispatchers.IO) {
-                                    app.contentResolver.openInputStream(uri)
-                                }
-                            } ?: return SmsTemplatePeekInspection(com.example.domain.sms.SmsTemplatePeekResult.NO_MATCH)
-                            return source.use { input ->
-                                withInputClosedOnCancellation(input) {
-                                    runInterruptible(Dispatchers.IO) {
-                                        SmsTemplatePeek.inspectWithSnapshot(name, input)
-                                    }
-                                }
-                            }
-                        }
-
-                        var descriptor: android.os.ParcelFileDescriptor? = null
-                        var useSafStream = false
-                        var descriptorResult: com.example.domain.sms.SmsTemplatePeekResult? = null
-                        try {
-                            descriptor = withTimeout(5L * 60L * 1_000L) {
-                                runInterruptible(Dispatchers.IO) {
-                                    app.contentResolver.openFileDescriptor(uri, "r")
-                                }
-                            }
-                            if (descriptor == null) {
-                                useSafStream = true
-                            } else {
-                                val descriptorFile = File("/proc/self/fd/${descriptor.fd}")
-                                if (!descriptorFile.isFile || descriptorFile.length() <= 0L) {
-                                    useSafStream = true
-                                } else {
-                                    peekDescriptor = descriptor
-                                    peekInspection = withTimeout(5L * 60L * 1_000L) {
-                                        runInterruptible(Dispatchers.IO) {
-                                            SmsTemplatePeek.inspectWithSnapshot(name, descriptorFile)
-                                        }
-                                    }
-                                    descriptorResult = requireNotNull(peekInspection).result
-                                    // ZipFile("/proc/self/fd/...") may fail for genuine SAF providers.
-                                    // Retry with the provider stream instead of copying an indeterminate file.
-                                    if (descriptorResult == com.example.domain.sms.SmsTemplatePeekResult.INDETERMINATE &&
-                                        name.substringAfterLast('.', "").lowercase() in setOf("xlsx", "xlsm", "xls")
-                                    ) {
-                                        useSafStream = true
-                                    }
-                                }
-                            }
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            useSafStream = true
-                        }
-
-                        if (useSafStream) {
-                            peekDescriptor = null
-                            runCatching { descriptor?.close() }.fold(onSuccess = {}, onFailure = {})
-                            telemetryProcFdFailures.incrementAndGet()
-                            peekInspection = inspectSafStream()
-                            peekInspection?.result ?: com.example.domain.sms.SmsTemplatePeekResult.NO_MATCH
-                        } else {
-                            requireNotNull(descriptorResult)
+                        runInterruptible(Dispatchers.IO) {
+                            SmsTemplatePeek.inspectWithSnapshot(name, localFile)
                         }
                     } finally {
-                        precheckElapsedMs = (System.nanoTime() - precheckStartedNanos) / 1_000_000L
+                        precheckElapsedMs = (System.nanoTime() - startedNanos) / 1_000_000L
                         telemetryPrecheckMs.addAndGet(precheckElapsedMs)
                         publishSmsTelemetry()
                     }
-                },
-                stage = {
-                    val stagingCopyStartedNanos = System.nanoTime()
-                    if (acceptedPreviewSlots != null) {
-                        if (!acceptedPreviewSlots.tryReserve()) {
-                            throw SmsArchiveAcceptedFileLimitException()
-                        }
-                        acceptedSlotReserved = true
-                    }
-                    val stagingDirectory = File(app.filesDir, "sms-archive-staging").apply { mkdirs() }
-                    val staged = File(stagingDirectory, UUID.randomUUID().toString() + "-" + safeFileName(name))
-                    stagedFile = staged
-                    val digest = MessageDigest.getInstance("SHA-256")
-                    val descriptorInput = peekDescriptor?.let { descriptor ->
-                        runCatching { FileInputStream(File("/proc/self/fd/${descriptor.fd}")) }
-                            .onFailure {
-                                telemetryProcFdFailures.incrementAndGet()
-                                publishSmsTelemetry()
-                            }
-                            .getOrNull()
-                    }
-                    val input = descriptorInput
-                        ?: withTimeout(5L * 60L * 1_000L) {
-                            runInterruptible(Dispatchers.IO) {
-                                app.contentResolver.openInputStream(uri)
-                            }
-                        }
-                        ?: throw IllegalArgumentException("تعذر فتح ملف Excel المحدد: " + name)
-                    withTimeout(5L * 60L * 1_000L) {
-                        input.use { source ->
-                            withInputClosedOnCancellation(source) {
-                                FileOutputStream(staged).use { output ->
-                                    val buffer = ByteArray(64 * 1024)
-                                    var totalBytes = 0L
-                                    val maxBytes = if (name.endsWith(".xls", ignoreCase = true)) {
-                                        15L * 1024L * 1024L
-                                    } else MAX_SMS_STAGED_FILE_BYTES
-                                    while (true) {
-                                        currentCoroutineContext().ensureActive()
-                                        val count = runInterruptible(Dispatchers.IO) {
-                                            SmsArchivePrecheck.readChunkWithProgress(source, buffer)
-                                        }
-                                        if (count < 0) break
-                                        check(count > 0) { "توقف نسخ ملف SMS دون قراءة أي بايت." }
-                                        totalBytes += count
-                                        if (totalBytes > maxBytes) {
-                                            if (name.endsWith(".xls", ignoreCase = true)) {
-                                                throw IllegalArgumentException("ملف XLS يتجاوز حد المعاينة الآمن البالغ 15 MiB.")
-                                            }
-                                            throw SmsArchiveStagingBudgetExceededException()
-                                        }
-                                        if (stagingByteBudget != null &&
-                                            !stagingByteBudget.tryReserve(count.toLong())
-                                        ) {
-                                            throw SmsArchiveStagingBudgetExceededException()
-                                        }
-                                        reservedStagingBytes += count
-                                        digest.update(buffer, 0, count)
-                                        output.write(buffer, 0, count)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    stagingCopyElapsedMs = (System.nanoTime() - stagingCopyStartedNanos) / 1_000_000L
-                    telemetryCopyMs.addAndGet(stagingCopyElapsedMs)
-                    publishSmsTelemetry()
-                    stagedHash = digest.digest().joinToString("") { byte ->
-                        (byte.toInt() and 0xff).toString(16).padStart(2, '0')
-                    }
-                    val hash = requireNotNull(stagedHash) { "تعذر حساب بصمة ملف SMS." }
-                    val fallbackDisplayName = SmsArchiveFilenameParser.fallbackDisplayName(name)
-                    val ownerSuggestion = if (ownerFolderSegments.isNullOrEmpty()) {
-                        SmsArchiveFilenameParser.parse(name)
-                    } else {
-                        SmsArchiveFilenameParser.mergeFolderIdentity(
-                            name,
-                            OwnerFolderNameResolver.resolveIdentity(ownerFolderSegments, name)
-                        )
-                    }
-                    val archive = archiveId?.let { repository.getArchive(it) }
-                    previewStartedNanos = System.nanoTime()
-                    val reusablePeekSample = SmsArchivePrecheck.matchedPreviewSample(peekInspection)
-                    // A usable SAF stream can return MATCH without a /proc/self/fd seekable handle.
-                    // Keep that already-classified sample. If the stream was INDETERMINATE, retry
-                    // the staged seekable XLS/XLSX snapshot once before using the general row reader.
-                    val stagedPeekInspection = if (
-                        reusablePeekSample == null &&
-                        name.substringAfterLast('.', "").lowercase() in setOf("xlsx", "xlsm", "xls")
-                    ) {
-                        runInterruptible(Dispatchers.IO) {
-                            SmsTemplatePeek.inspectWithSnapshot(name, staged)
-                        }
-                    } else {
-                        null
-                    }
-                    if (stagedPeekInspection != null) peekInspection = stagedPeekInspection
-                    val stagedPeekSample = SmsArchivePrecheck.matchedPreviewSample(stagedPeekInspection)
-                    val sampleData = reusablePeekSample ?: stagedPeekSample ?: if (
-                        stagedPeekInspection?.result == com.example.domain.sms.SmsTemplatePeekResult.NO_MATCH
-                    ) {
-                        null
-                    } else {
-                        SmsStreamingReaderFactory.open(staged, app.cacheDir, previewMode = true).use { reader ->
-                            // A non-seekable or temporarily indeterminate source is accepted only
-                            // after the staged workbook independently passes the same seven-template
-                            // allowlist and exactly-one-sheet rule. Never fall back to generic SMS classification.
-                            val sheet = reader.sheets().singleOrNull() ?: return@use null
-                            val stagedSample = reader.readSampleRows(sheet, 60)
-                            if (!SmsTemplatePeek.matchesStrictSmsTemplate(name, stagedSample)) {
-                                return@use null
-                            }
-                            Triple(
-                                sheet.name,
-                                sheet.entryPath.takeIf { name.substringAfterLast('.', "").lowercase() in setOf("xlsx", "xlsm", "xls") },
-                                stagedSample
-                            )
-                        }
-                    }
-                    previewInspectionMode = when {
-                        reusablePeekSample != null -> "saf_snapshot_reused"
-                        stagedPeekSample != null -> "staged_seekable_snapshot"
-                        sampleData != null -> "strict_staged_reader"
-                        else -> "no_matching_preview"
-                    }
-                    previewSampleRows = sampleData?.third?.size ?: 0
-                    val drafts = sampleData?.let { (sheetName, sheetEntryPath, sample) ->
-                        val classification = SheetContentClassifier.classifySmsSheet(
-                            sample.map { it.cells },
-                            fileName = name,
-                            sheetName = sheetName
-                        )
-                        if (classification.type != SheetContentType.SMS) return@let emptyList()
-                        val detected = SmsColumnDetector.detect(sample)
-                        val auto = detected.mapping ?: return@let emptyList()
-                        listOf(
-                            SmsSheetMappingDraft(
-                                sheetName = sheetName,
-                                sheetEntryPath = sheetEntryPath,
-                                headers = detected.headers,
-                                include = true,
-                                hasHeaderRow = detected.hasHeaderRow,
-                                headerRowNumber = detected.headerRowNumber ?: sample.firstOrNull()?.rowNumber ?: 1L,
-                                senderColumn = auto.senderColumn,
-                                receiverColumn = auto.receiverColumn,
-                                senderNameColumn = auto.senderNameColumn,
-                                receiverNameColumn = auto.receiverNameColumn,
-                                bodyColumn = auto.bodyColumn,
-                                dateColumn = auto.dateColumn,
-                                timeColumn = auto.timeColumn,
-                                peerPhoneColumn = auto.peerPhoneColumn,
-                                directionColumn = auto.directionColumn,
-                                peerNameColumn = auto.peerNameColumn,
-                                receivedTimestampColumn = auto.receivedTimestampColumn,
-                                sentTimestampColumn = auto.sentTimestampColumn,
-                                messageIdColumn = detected.messageIdCandidates.firstOrNull(),
-                                serviceCenterColumn = detected.serviceCenterCandidates.firstOrNull(),
-                                requiresOwnerPhone = detected.requiresOwnerPhone,
-                                requiresOwnerPhoneForDirection = detected.requiresOwnerPhoneForDirection,
-                                requiresOwnerPhoneForTimestampSelection = detected.requiresOwnerPhoneForTimestampSelection
-                            )
-                        )
-                    } ?: emptyList()
-                    previewElapsedMs = (System.nanoTime() - previewStartedNanos) / 1_000_000L
-                    if (drafts.isEmpty()) {
-                        null
-                    } else {
-                        val resolvedOwnerName = ownerOverride?.first?.trim()?.takeIf(String::isNotBlank)
-                            ?: ownerSuggestion.ownerName ?: archive?.ownerName ?: fallbackDisplayName
-                        val resolvedOwnerPhone = ownerOverride?.second?.takeIf(String::isNotBlank)
-                            ?: ownerSuggestion.ownerPhone ?: archive?.ownerPhone
-                        val ownerFolderKey = collectionName?.takeIf(String::isNotBlank)?.let {
-                            collectionId?.takeIf(String::isNotBlank)?.let { id ->
-                                OwnerFolderNameResolver.identityFolderKey(ownerFolderSegments.orEmpty(), id)
-                            }
-                        }
-                        val preview = SmsArchiveImportPreview(
-                            fileName = name,
-                            stagedFilePath = staged.absolutePath,
-                            contentHash = hash,
-                            sheets = drafts,
-                            ownerName = resolvedOwnerName,
-                            ownerPhone = resolvedOwnerPhone,
-                            ownerPhones = (ownerSuggestion.ownerPhones + listOfNotNull(archive?.ownerPhone)).distinct(),
-                            fallbackDisplayName = fallbackDisplayName,
-                            collectionName = collectionName?.takeIf(String::isNotBlank),
-                            collectionId = collectionId?.takeIf(String::isNotBlank),
-                            ownerFolderKey = ownerFolderKey,
-                            primaryPhoneFromFile = ownerSuggestion.primaryPhoneFromFile && ownerSuggestion.ownerPhone != null,
-                            allowNameOnlyReuse = ownerFolderKey == null,
-                            requiresOwnerName = false,
-                            resolveOwnerArchiveIndependently = archiveId == null && collectionName.isNullOrBlank(),
-                            archiveYear = archiveYear,
-                            archiveMonth = archiveMonth,
-                            batchFolderNumber = batchFolderNumber,
-                            batchFolderCount = batchFolderCount
-                        )
-                        retainedForWorker = true
-                        preview
-                    }
                 }
             )
-            if (inspectedPreview == null) {
-                val reason = when (peekInspection?.result) {
-                    com.example.domain.sms.SmsTemplatePeekResult.NO_MATCH ->
-                        "لم يطابق أيّاً من قوالب SMS السبعة المعتمدة ضمن أول 200 صف."
-                    com.example.domain.sms.SmsTemplatePeekResult.INDETERMINATE ->
-                        "تعذر حسم معاينة XLS بعد النسخ المرحلي؛ لم يُثبت تطابقه مع قالب SMS معتمد."
-                    else -> "لم تُنتج معاينة الملف تعييناً صالحاً لأعمدة رسائل SMS."
-                }
-                throw IllegalArgumentException("$name: $reason")
+            val copyResult = stagedResult.copy
+            peekInspection = stagedResult.inspection
+            stagingCopyElapsedMs = copyResult.copyElapsedMs
+            stagingOpenElapsedMs = copyResult.openElapsedMs
+            stagingQueueWaitMs = copyResult.queueWaitMs
+            stagedHash = copyResult.sha256
+            telemetryStageOpenMs.addAndGet(stagingOpenElapsedMs)
+            telemetryStageQueueWaitMs.addAndGet(stagingQueueWaitMs)
+            telemetryCopyMs.addAndGet(stagingCopyElapsedMs)
+            publishSmsTelemetry()
+
+            val hash = requireNotNull(stagedHash) { "تعذر حساب بصمة ملف SMS." }
+
+            if (peekInspection?.result == com.example.domain.sms.SmsTemplatePeekResult.NO_MATCH) {
+                return null
             }
-            inspectedPreview
+
+            if (acceptedPreviewSlots != null) {
+                if (!acceptedPreviewSlots.tryReserve()) {
+                    throw SmsArchiveAcceptedFileLimitException()
+                }
+                acceptedSlotReserved = true
+            }
+
+            val fallbackDisplayName = SmsArchiveFilenameParser.fallbackDisplayName(name)
+            val ownerSuggestion = if (ownerFolderSegments.isNullOrEmpty()) {
+                SmsArchiveFilenameParser.parse(name)
+            } else {
+                SmsArchiveFilenameParser.mergeFolderIdentity(
+                    name,
+                    OwnerFolderNameResolver.resolveIdentity(ownerFolderSegments, name)
+                )
+            }
+            val archive = archiveId?.let { repository.getArchive(it) }
+            val reusablePeekSample = SmsArchivePrecheck.matchedPreviewSample(peekInspection)
+            previewInspectionMode = if (reusablePeekSample != null) {
+                "staged_seekable_snapshot"
+            } else {
+                "strict_staged_reader"
+            }
+            previewStartedNanos = System.nanoTime()
+            val sampleData = reusablePeekSample ?: if (
+                peekInspection?.result == com.example.domain.sms.SmsTemplatePeekResult.NO_MATCH
+            ) {
+                null
+            } else {
+                SmsStreamingReaderFactory.open(staged, app.cacheDir, previewMode = true).use { reader ->
+                    // INDETERMINATE remains conservative: the full staged workbook must still
+                    // pass the exact seven-template allowlist and exactly-one-sheet check.
+                    val sheet = reader.sheets().singleOrNull() ?: return@use null
+                    val stagedSample = reader.readSampleRows(sheet, 60)
+                    if (!SmsTemplatePeek.matchesStrictSmsTemplate(name, stagedSample)) {
+                        return@use null
+                    }
+                    Triple(
+                        sheet.name,
+                        sheet.entryPath.takeIf {
+                            name.substringAfterLast('.', "").lowercase() in setOf("xlsx", "xlsm", "xls")
+                        },
+                        stagedSample
+                    )
+                }
+            }
+            previewSampleRows = sampleData?.third?.size ?: 0
+            val drafts = sampleData?.let { (sheetName, sheetEntryPath, sample) ->
+                val classification = SheetContentClassifier.classifySmsSheet(
+                    sample.map { it.cells },
+                    fileName = name,
+                    sheetName = sheetName
+                )
+                if (classification.type != SheetContentType.SMS) return@let emptyList()
+                val detected = SmsColumnDetector.detect(sample)
+                val auto = detected.mapping ?: return@let emptyList()
+                listOf(
+                    SmsSheetMappingDraft(
+                        sheetName = sheetName,
+                        sheetEntryPath = sheetEntryPath,
+                        headers = detected.headers,
+                        include = true,
+                        hasHeaderRow = detected.hasHeaderRow,
+                        headerRowNumber = detected.headerRowNumber ?: sample.firstOrNull()?.rowNumber ?: 1L,
+                        senderColumn = auto.senderColumn,
+                        receiverColumn = auto.receiverColumn,
+                        senderNameColumn = auto.senderNameColumn,
+                        receiverNameColumn = auto.receiverNameColumn,
+                        bodyColumn = auto.bodyColumn,
+                        dateColumn = auto.dateColumn,
+                        timeColumn = auto.timeColumn,
+                        peerPhoneColumn = auto.peerPhoneColumn,
+                        directionColumn = auto.directionColumn,
+                        peerNameColumn = auto.peerNameColumn,
+                        receivedTimestampColumn = auto.receivedTimestampColumn,
+                        sentTimestampColumn = auto.sentTimestampColumn,
+                        messageIdColumn = detected.messageIdCandidates.firstOrNull(),
+                        serviceCenterColumn = detected.serviceCenterCandidates.firstOrNull(),
+                        requiresOwnerPhone = detected.requiresOwnerPhone,
+                        requiresOwnerPhoneForDirection = detected.requiresOwnerPhoneForDirection,
+                        requiresOwnerPhoneForTimestampSelection = detected.requiresOwnerPhoneForTimestampSelection
+                    )
+                )
+            } ?: emptyList()
+            previewElapsedMs = (System.nanoTime() - previewStartedNanos) / 1_000_000L
+            if (drafts.isEmpty()) {
+                null
+            } else {
+                val resolvedOwnerName = ownerOverride?.first?.trim()?.takeIf(String::isNotBlank)
+                    ?: ownerSuggestion.ownerName ?: archive?.ownerName ?: fallbackDisplayName
+                val resolvedOwnerPhone = ownerOverride?.second?.takeIf(String::isNotBlank)
+                    ?: ownerSuggestion.ownerPhone ?: archive?.ownerPhone
+                val ownerFolderKey = collectionName?.takeIf(String::isNotBlank)?.let {
+                    collectionId?.takeIf(String::isNotBlank)?.let { id ->
+                        OwnerFolderNameResolver.identityFolderKey(ownerFolderSegments.orEmpty(), id)
+                    }
+                }
+                val preview = SmsArchiveImportPreview(
+                    fileName = name,
+                    stagedFilePath = staged.absolutePath,
+                    contentHash = hash,
+                    sheets = drafts,
+                    ownerName = resolvedOwnerName,
+                    ownerPhone = resolvedOwnerPhone,
+                    ownerPhones = (ownerSuggestion.ownerPhones + listOfNotNull(archive?.ownerPhone)).distinct(),
+                    fallbackDisplayName = fallbackDisplayName,
+                    collectionName = collectionName?.takeIf(String::isNotBlank),
+                    collectionId = collectionId?.takeIf(String::isNotBlank),
+                    ownerFolderKey = ownerFolderKey,
+                    primaryPhoneFromFile = ownerSuggestion.primaryPhoneFromFile && ownerSuggestion.ownerPhone != null,
+                    allowNameOnlyReuse = ownerFolderKey == null,
+                    requiresOwnerName = false,
+                    resolveOwnerArchiveIndependently = archiveId == null && collectionName.isNullOrBlank(),
+                    archiveYear = archiveYear,
+                    archiveMonth = archiveMonth,
+                    batchFolderNumber = batchFolderNumber,
+                    batchFolderCount = batchFolderCount
+                )
+                retainedForWorker = true
+                preview
+            }
         } finally {
             if (previewStartedNanos != 0L) {
                 if (previewElapsedMs == 0L) {
@@ -2403,16 +2306,13 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                 telemetryPreviewMs.addAndGet(previewElapsedMs)
             }
             publishSmsTelemetry()
-            try {
-                peekDescriptor?.close()
-            } catch (_: Exception) {
-                // The descriptor may already have been closed after a failed precheck.
-            }
             Log.i(
                 "SmsArchiveImportMetrics",
                 "phase=file_inspection format=${name.substringAfterLast('.', "").lowercase()} " +
-                    "precheckMs=$precheckElapsedMs precheckResult=${peekInspection?.result?.name ?: "NONE"} " +
-                    "stagingCopyAndHashMs=$stagingCopyElapsedMs stagedBytes=${stagedFile?.length() ?: 0L} " +
+                    "providerOpenMs=$stagingOpenElapsedMs providerQueueWaitMs=$stagingQueueWaitMs " +
+                    "precheckMs=$precheckElapsedMs " +
+                    "stagingCopyMs=$stagingCopyElapsedMs stagedBytes=${stagedFile?.length() ?: 0L} " +
+                    "precheckResult=${peekInspection?.result?.name ?: "NONE"} " +
                     "previewMode=$previewInspectionMode previewSampleRows=$previewSampleRows " +
                     "previewMs=$previewElapsedMs wallMs=${(System.nanoTime() - fileStartedNanos) / 1_000_000L}"
             )

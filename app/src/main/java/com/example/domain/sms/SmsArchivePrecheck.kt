@@ -10,9 +10,9 @@ import java.util.concurrent.atomic.AtomicInteger
 
 
 /**
- * Adapts SAF streams that violate InputStream's non-empty bulk-read progress contract.
- * It is deliberately placed beneath ZipInputStream so InflaterInputStream cannot spin when
- * its source repeatedly returns zero bytes.
+ * Adapts SAF streams that occasionally return zero from a non-empty bulk read.
+ * It retries the same full-size buffer with a thread yield and fails after a small bounded
+ * number of consecutive zero reads; it never degrades a large file into byte-at-a-time I/O.
  */
 internal class SmsProgressInputStream(private val source: InputStream) : InputStream() {
     override fun read(): Int = source.read()
@@ -28,12 +28,14 @@ internal class SmsProgressInputStream(private val source: InputStream) : InputSt
  */
 internal object SmsArchivePrecheck {
     /**
-     * Some SAF ContentProvider streams incorrectly return 0 from a non-empty bulk read.
-     * Retrying that result in a tight copy loop can keep a small file in staging until the
-     * caller's timeout expires. Force forward progress with a one-byte read instead.
+     * Retry transient zero-byte bulk reads against the same caller-sized buffer.
+     * A provider that never makes progress fails explicitly after eight attempts rather
+     * than forcing a multi-megabyte workbook through millions of single-byte reads.
      *
      * Returns a positive byte count or -1 for EOF; it never returns 0 for a non-empty buffer.
      */
+    private const val MAX_CONSECUTIVE_ZERO_BULK_READS = 8
+
     fun readChunkWithProgress(
         input: InputStream,
         buffer: ByteArray,
@@ -44,13 +46,22 @@ internal object SmsArchivePrecheck {
             "نطاق مخزن نسخ SMS غير صالح."
         }
         if (length == 0) return 0
-        val count = input.read(buffer, offset, length)
-        if (count != 0) return count
 
-        val singleByte = input.read()
-        if (singleByte < 0) return -1
-        buffer[offset] = singleByte.toByte()
-        return 1
+        var zeroReadCount = 0
+        while (true) {
+            val count = input.read(buffer, offset, length)
+            if (count != 0) return count
+
+            zeroReadCount++
+            if (zeroReadCount >= MAX_CONSECUTIVE_ZERO_BULK_READS) {
+                throw java.io.IOException(
+                    "مصدر SAF لم يحرز تقدماً بعد $MAX_CONSECUTIVE_ZERO_BULK_READS قراءات كتلية متتالية."
+                )
+            }
+            // SAF providers occasionally report a transient zero for a non-empty read.
+            // Yield and retry the same full buffer; never degrade a whole file into byte reads.
+            Thread.yield()
+        }
     }
 
     /**

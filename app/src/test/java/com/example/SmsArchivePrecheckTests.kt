@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.domain.sms.SmsArchivePrecheck
+import com.example.domain.sms.SmsSafStagingCopy
 import com.example.domain.sms.SmsProgressInputStream
 import com.example.ui.viewmodel.SmsArchiveStagingByteBudget
 import com.example.ui.viewmodel.SmsArchiveAcceptedPreviewSlots
@@ -21,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Semaphore
 import org.robolectric.RuntimeEnvironment
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -58,47 +60,99 @@ class SmsArchivePrecheckTests {
             zip.closeEntry()
         }
         val sourceBytes = compressed.toByteArray()
-        val zeroBulkSource = object : InputStream() {
+        val transientZeroBulkSource = object : InputStream() {
             private var position = 0
+            private var returnedTransientZero = false
 
             override fun read(): Int =
-                if (position >= sourceBytes.size) -1 else sourceBytes[position++].toInt() and 0xff
+                throw AssertionError("The SAF ZIP peek must not fall back to one-byte reads.")
 
-            override fun read(buffer: ByteArray, offset: Int, length: Int): Int = 0
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                if (!returnedTransientZero) {
+                    returnedTransientZero = true
+                    return 0
+                }
+                if (position >= sourceBytes.size) return -1
+                val count = minOf(length, sourceBytes.size - position)
+                sourceBytes.copyInto(buffer, offset, position, position + count)
+                position += count
+                return count
+            }
         }
 
-        ZipInputStream(SmsProgressInputStream(zeroBulkSource)).use { zip ->
+        ZipInputStream(SmsProgressInputStream(transientZeroBulkSource)).use { zip ->
             assertEquals("xl/worksheets/sheet1.xml", zip.nextEntry?.name)
             assertEquals(expected.toList(), zip.readBytes().toList())
         }
     }
 
     @Test
-    fun zeroLengthBulkReadsCannotTrapSafStagingInANoProgressLoop() {
+    fun transientZeroBulkReadsRetryTheFullBufferWithoutOneByteFallback() {
         val expected = "small SAF workbook".toByteArray(Charsets.UTF_8)
         val source = object : InputStream() {
             private var position = 0
+            var zeroBulkReads = 0
+            var singleByteReads = 0
 
-            override fun read(): Int =
-                if (position >= expected.size) -1 else expected[position++].toInt() and 0xff
+            override fun read(): Int {
+                singleByteReads++
+                return if (position >= expected.size) -1 else expected[position++].toInt() and 0xff
+            }
 
-            override fun read(buffer: ByteArray, offset: Int, length: Int): Int = 0
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                if (zeroBulkReads < 2) {
+                    zeroBulkReads++
+                    return 0
+                }
+                if (position >= expected.size) return -1
+                val count = minOf(length, expected.size - position)
+                expected.copyInto(buffer, offset, position, position + count)
+                position += count
+                return count
+            }
         }
         val output = ByteArrayOutputStream()
-        val buffer = ByteArray(8)
-        var iterations = 0
+        val buffer = ByteArray(64 * 1024)
 
         while (true) {
             val count = SmsArchivePrecheck.readChunkWithProgress(source, buffer)
             if (count < 0) break
             assertTrue("Every successful copy iteration must consume at least one byte.", count > 0)
             output.write(buffer, 0, count)
-            iterations++
-            assertTrue("A zero-length bulk read must not cause a retry loop.", iterations <= expected.size)
         }
 
         assertEquals(expected.toList(), output.toByteArray().toList())
-        assertEquals(expected.size, iterations)
+        assertEquals("Transient zero reads should be retried as full-buffer reads.", 2, source.zeroBulkReads)
+        assertEquals("A transient zero must never trigger a one-byte fallback.", 0, source.singleByteReads)
+    }
+
+    @Test
+    fun repeatedZeroBulkReadsFailFastInsteadOfCopyingOneByteAtATime() {
+        val source = object : InputStream() {
+            var zeroBulkReads = 0
+            var singleByteReads = 0
+
+            override fun read(): Int {
+                singleByteReads++
+                return 0x41
+            }
+
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                zeroBulkReads++
+                return 0
+            }
+        }
+
+        var failed = false
+        try {
+            SmsArchivePrecheck.readChunkWithProgress(source, ByteArray(64 * 1024))
+        } catch (_: IOException) {
+            failed = true
+        }
+
+        assertTrue("A broken SAF source must fail after a bounded number of full-buffer retries.", failed)
+        assertEquals(8, source.zeroBulkReads)
+        assertEquals("Persistent zero bulk reads must not degrade into repeated one-byte reads.", 0, source.singleByteReads)
     }
 
     @Test
@@ -998,6 +1052,75 @@ class SmsArchivePrecheckTests {
         assertEquals((0 until 20).map { "file-$it" }, results)
         assertTrue("The pool should use more than one worker.", peak.get() > 1)
         assertTrue("The pool must never exceed four active inspections.", peak.get() <= 4)
+    }
+
+    @Test
+    fun fortyNineSafFilesStageAndPreviewWithoutChargingSemaphoreQueueTimeToCopyTimeout() = runBlocking {
+        val sourceBytes = workbookWithWorksheet(strictTemplateWorksheet())
+        val directory = java.nio.file.Files.createTempDirectory("sms-saf-49-copy").toFile()
+        val semaphore = Semaphore(2)
+        val activeProviders = AtomicInteger(0)
+        val peakProviders = AtomicInteger(0)
+        val startedNanos = System.nanoTime()
+        try {
+            val results = SmsArchivePrecheck.mapOrderedWithLimit(
+                items = (0 until 49).toList(),
+                maxParallelism = 49,
+                dispatcher = Dispatchers.IO
+            ) { index ->
+                val staged = File(directory, "sms-$index.xlsx")
+                val stagedResult = SmsSafStagingCopy.stageAndInspect(
+                    semaphore = semaphore,
+                    openInputStream = {
+                        val active = activeProviders.incrementAndGet()
+                        peakProviders.updateAndGet { previous -> maxOf(previous, active) }
+                        object : ByteArrayInputStream(sourceBytes) {
+                            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                                Thread.sleep(8L)
+                                return super.read(buffer, offset, length)
+                            }
+
+                            override fun close() {
+                                try {
+                                    super.close()
+                                } finally {
+                                    activeProviders.decrementAndGet()
+                                }
+                            }
+                        }
+                    },
+                    destination = staged,
+                    maxBytes = sourceBytes.size.toLong(),
+                    openTimeoutMs = 2_000L,
+                    // The maximum queue wait is intentionally much longer than this deadline.
+                    // Every individual stream copy itself remains comfortably below 150 ms.
+                    copyTimeoutMs = 150L,
+                    inspectStaged = { localFile ->
+                        SmsTemplatePeek.inspectWithSnapshot(localFile.name, localFile)
+                    }
+                )
+                val copied = stagedResult.copy
+                val preview = stagedResult.inspection
+                assertEquals(
+                    "Every staged file must be inspected locally and match the strict SMS template.",
+                    SmsTemplatePeekResult.MATCH,
+                    preview.result
+                )
+                assertTrue(preview.sampleRows.isNotEmpty())
+                Triple(index, copied, preview)
+            }
+
+            val totalElapsedMs = (System.nanoTime() - startedNanos) / 1_000_000L
+            assertEquals("No one of the 49 valid files may be skipped.", 49, results.size)
+            assertEquals((0 until 49).toList(), results.map { it.first })
+            assertTrue("The provider semaphore must cap open SAF streams at two.", peakProviders.get() <= 2)
+            assertTrue("At least one file must wait behind the bounded provider queue.", results.any { it.second.queueWaitMs > 150L })
+            assertTrue("Each copy deadline measures only that file's actual copy.", results.all { it.second.copyElapsedMs < 150L })
+            assertTrue("All 49 staged copies and local previews should finish within a few seconds (elapsed=$totalElapsedMs ms).", totalElapsedMs < 5_000L)
+            assertEquals(0, activeProviders.get())
+        } finally {
+            directory.deleteRecursively()
+        }
     }
 
     @Test
