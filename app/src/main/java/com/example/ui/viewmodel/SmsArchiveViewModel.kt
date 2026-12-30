@@ -2027,6 +2027,9 @@ class SmsArchiveViewModel(application: Application) : AndroidViewModel(applicati
                             when (failure) {
                                 is SmsArchiveAcceptedFileLimitException -> acceptedLimitSkippedCount++
                                 is SmsArchiveStagingBudgetExceededException -> stagingBudgetSkippedCount++
+                                is SmsArchiveTemplateRejectedException,
+                                is SmsArchiveFileMetadataRejectedException ->
+                                    skippedIssues += failure.message ?: outcome.displayName
                                 else -> skippedIssues += "${outcome.displayName}: تعذر فتح الملف أو تحليله — ${failure.message ?: failure.javaClass.simpleName}"
                             }
                         }
