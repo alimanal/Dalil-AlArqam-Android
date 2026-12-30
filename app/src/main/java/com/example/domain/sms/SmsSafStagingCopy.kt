@@ -110,4 +110,39 @@ internal object SmsSafStagingCopy {
             )
         }
     }
+
+    data class StageAndInspection<T>(
+        val copy: Result,
+        val inspection: T
+    )
+
+    /**
+     * Shared production stage-and-inspect path. The permit is released by [copy]
+     * before [inspectStaged] runs, so ZIP/XML preview work never occupies a provider slot.
+     */
+    suspend fun <T> stageAndInspect(
+        semaphore: Semaphore,
+        openInputStream: suspend () -> InputStream?,
+        destination: File,
+        maxBytes: Long,
+        openTimeoutMs: Long = DEFAULT_OPEN_TIMEOUT_MS,
+        copyTimeoutMs: Long = DEFAULT_COPY_TIMEOUT_MS,
+        reserveAdditionalBytes: (Long) -> Unit = {},
+        inspectStaged: suspend (File) -> T
+    ): StageAndInspection<T> {
+        val copied = copy(
+            semaphore = semaphore,
+            openInputStream = openInputStream,
+            destination = destination,
+            maxBytes = maxBytes,
+            openTimeoutMs = openTimeoutMs,
+            copyTimeoutMs = copyTimeoutMs,
+            reserveAdditionalBytes = reserveAdditionalBytes
+        )
+        return StageAndInspection(
+            copy = copied,
+            inspection = inspectStaged(destination)
+        )
+    }
+
 }
