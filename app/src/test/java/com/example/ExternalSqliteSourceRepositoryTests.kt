@@ -5,8 +5,10 @@ import com.example.domain.importer.ImportEngine
 import com.example.domain.importer.SqliteMappingConfig
 import com.example.domain.importer.SqliteJoinMode
 import com.example.domain.importer.SqliteDbImporter
+import com.example.domain.importer.SqliteSourceFileStore
 import com.example.domain.importer.mapWithConcurrencyLimit
 import android.content.Context
+import android.net.Uri
 import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -17,6 +19,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.delay
 import java.util.concurrent.atomic.AtomicInteger
 import java.io.File
+import java.util.Collections
 import java.io.FileInputStream
 import java.security.MessageDigest
 import java.util.UUID
@@ -412,11 +415,11 @@ class ExternalSqliteSourceRepositoryTests {
     }
 
     @Test
-    fun registersEightExternalSqliteSourcesWithAtMostFourConcurrentWorkers() = runBlocking {
+    fun registersEightRarExternalSqliteSourcesWithAtMostFourConcurrentWorkers() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val sourceDirectory = File(context.cacheDir, "sqlite-sources").apply { mkdirs() }
+        val fixtureDirectory = File(context.cacheDir, "rar-source-fixtures").apply { mkdirs() }
         val sourceFiles = (1..8).map { index ->
-            File(sourceDirectory, "parallel-${UUID.randomUUID()}-$index.db").also { file ->
+            File(fixtureDirectory, "rar-source-$index.db").also { file ->
                 SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
                     db.execSQL("CREATE TABLE contacts(name TEXT NOT NULL, phone TEXT NOT NULL)")
                     db.execSQL("CREATE INDEX idx_contacts_phone ON contacts(phone)")
@@ -427,6 +430,12 @@ class ExternalSqliteSourceRepositoryTests {
                 }
             }
         }
+        val archiveUris = sourceFiles.mapIndexed { index, source ->
+            val archive = RarTestFixtures.rar4Stored("nested/parallel-$index.db", source.readBytes())
+            Uri.fromFile(File(fixtureDirectory, "parallel-rar-$index.bin").apply { writeBytes(archive) })
+        }
+        val store = SqliteSourceFileStore(context.contentResolver, context.cacheDir)
+        val stagedFiles = Collections.synchronizedList(mutableListOf<File>())
         val room = Room.inMemoryDatabaseBuilder(context, DaleelDatabase::class.java)
             .addCallback(DaleelDatabase.SEED_CALLBACK)
             .build()
@@ -440,21 +449,21 @@ class ExternalSqliteSourceRepositoryTests {
             val activeWorkers = AtomicInteger(0)
             val peakWorkers = AtomicInteger(0)
 
-            val registrations = sourceFiles.mapWithConcurrencyLimit(maxConcurrency = 4) { source ->
+            val registrations = archiveUris.mapWithConcurrencyLimit(maxConcurrency = 4) { uri ->
                 val active = activeWorkers.incrementAndGet()
                 peakWorkers.updateAndGet { previous -> maxOf(previous, active) }
                 try {
-                    // Hold the reader slot briefly so all four independent database preparations
-                    // overlap deterministically in Robolectric.
                     delay(40)
-                    val tables = SqliteDbImporter.inspectDatabase(source)
+                    val staged = store.stage(uri)
+                    stagedFiles += staged.file
+                    val tables = SqliteDbImporter.inspectDatabase(staged.file)
                     val mapping = requireNotNull(SqliteDbImporter.autoSuggestMapping(tables))
                     require(mapping.phoneColumns.isNotEmpty())
                     val registration = repository.registerStagedFile(
-                        stagedFile = source,
-                        contentHash = sha256(source),
-                        sizeBytes = source.length(),
-                        displayName = source.name,
+                        stagedFile = staged.file,
+                        contentHash = staged.sha256,
+                        sizeBytes = staged.sizeBytes,
+                        displayName = uri.lastPathSegment.orEmpty().removeSuffix(".bin") + ".rar",
                         tableName = mapping.namesTable,
                         nameColumn = mapping.nameColumn,
                         phoneColumn = mapping.phoneColumns.first(),
@@ -472,9 +481,12 @@ class ExternalSqliteSourceRepositoryTests {
             assertEquals(8, registrations.map { it.source.id }.distinct().size)
             assertEquals(4, peakWorkers.get())
             assertEquals(0, activeWorkers.get())
+            assertEquals(8, stagedFiles.size)
         } finally {
             room.close()
+            stagedFiles.forEach { store.delete(it) }
             sourceFiles.forEach { it.delete() }
+            fixtureDirectory.deleteRecursively()
         }
     }
 

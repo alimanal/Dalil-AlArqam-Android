@@ -156,6 +156,8 @@ dependencies {
   implementation(libs.sqlcipher.android)
   // Explicit provider: Android Conscrypt buffers large GCM updates; BC streams bounded updates.
   implementation(libs.bcprov.jdk18on)
+  // Pure-Java local archive reader; no network access or Android permissions are required.
+  implementation(libs.junrar)
   implementation(libs.libphonenumber)
   implementation(libs.jxl)
   implementation(libs.apache.poi)

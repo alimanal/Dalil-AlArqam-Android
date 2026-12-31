@@ -1642,9 +1642,6 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 var sourceId: Long? = null
                 var errorMessage: String? = null
                 try {
-                    require(isSupportedExternalSqliteName(fileName)) {
-                        "امتداد غير مدعوم: $fileName"
-                    }
                     val copyStartedAt = android.os.SystemClock.elapsedRealtime()
                     val sourceSize = app.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
                         runCatching { Os.fstat(descriptor.fileDescriptor).st_size }.getOrDefault(-1L)
@@ -1760,7 +1757,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 return@launch
             }
             if (files.isEmpty()) {
-                _dbState.value = DatabaseImportUiState(errorMessage = "لم يُعثر على ملفات .db أو .sqlite داخل المجلد المحدد.")
+                _dbState.value = DatabaseImportUiState(errorMessage = "لم يُعثر على ملفات .db أو .sqlite أو .sqlite3 أو .zip أو .rar داخل المجلد المحدد.")
                 return@launch
             }
             loadDatabaseUris(files)
@@ -1802,7 +1799,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun isSupportedExternalSqliteName(fileName: String): Boolean {
         val extension = fileName.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
-        return extension in setOf("db", "sqlite", "sqlite3")
+        return extension in setOf("db", "sqlite", "sqlite3", "zip", "rar")
     }
 
     fun loadDatabaseUri(uri: Uri, passphrase: String? = null) {
@@ -1829,8 +1826,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 val fileName = resolveFileName(uri) ?: "external.db"
                 val copyStartedAt = android.os.SystemClock.elapsedRealtime()
-                val isZipArchive = fileName.endsWith(".zip", ignoreCase = true)
-                val source = openSqliteSource(uri, isZipArchive)
+                val source = openSqliteSource(uri)
                 val copyElapsedMs = android.os.SystemClock.elapsedRealtime() - copyStartedAt
                 activeDbSource = source
                 val inspectionStartedAt = android.os.SystemClock.elapsedRealtime()
@@ -2173,27 +2169,20 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
      * Stage a private, seekable copy instead; SQLite and SQLCipher then receive a normal app-owned
      * path. The source document is opened read-only and is never modified.
      */
-    private suspend fun openSqliteSource(uri: Uri, isZipArchive: Boolean): OpenedSqliteSource {
-        val staged = if (isZipArchive) {
-            sqliteSourceFileStore.stageZip(uri) { extracted ->
-                _dbState.value = _dbState.value.copy(
-                    infoMessage = "استخراج قاعدة البيانات من ZIP: ${formatSize(extracted)}"
-                )
-            }
-        } else {
-            val sourceSize = app.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
-                runCatching { Os.fstat(descriptor.fileDescriptor).st_size }.getOrDefault(-1L)
-            } ?: throw IllegalStateException("تعذر فتح ملف قاعدة البيانات من منتقي الملفات")
-            sqliteSourceFileStore.stage(uri, expectedSizeBytes = sourceSize) { copied ->
-                _dbState.value = _dbState.value.copy(
-                    infoMessage = "تجهيز نسخة آمنة من قاعدة البيانات: ${formatSize(copied)}"
-                )
-            }
+    private suspend fun openSqliteSource(uri: Uri): OpenedSqliteSource {
+        // stage() detects SQLite, ZIP, RAR4 and RAR5 from content signatures.
+        // The compressed SAF source remains read-only; only the extracted DB is staged.
+        val sourceSize = app.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
+            runCatching { Os.fstat(descriptor.fileDescriptor).st_size }.getOrDefault(-1L)
+        } ?: throw IllegalStateException("تعذر فتح ملف قاعدة البيانات من منتقي الملفات")
+        val staged = sqliteSourceFileStore.stage(uri, expectedSizeBytes = sourceSize) { copied ->
+            _dbState.value = _dbState.value.copy(
+                infoMessage = "تجهيز قاعدة البيانات في مساحة داخلية آمنة: ${formatSize(copied)}"
+            )
         }
         stagedDbFile = staged.file
         return OpenedSqliteSource(staged.file, staged.sha256, staged.sizeBytes)
     }
-
     private fun formatSize(bytes: Long): String {
         if (bytes < 1024L) return "$bytes بايت"
         val gb = bytes / (1024.0 * 1024.0 * 1024.0)

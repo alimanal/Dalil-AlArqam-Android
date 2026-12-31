@@ -514,7 +514,16 @@ fun ManageSourcesScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(source.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                Text("${source.tableName} • ${source.phoneColumn} • ${source.fileSizeBytes / (1024L * 1024L)} MB", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                val archiveLabel = when (source.displayName.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)) {
+                                    "rar" -> " • مستخرج من RAR"
+                                    "zip" -> " • مستخرج من ZIP"
+                                    else -> ""
+                                }
+                                Text(
+                                    "${source.tableName} • ${source.phoneColumn} • ${source.fileSizeBytes / (1024L * 1024L)} MB$archiveLabel",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                             Switch(checked = source.enabled, onCheckedChange = { onToggleExternalSource(source.id, it) })
                         }
