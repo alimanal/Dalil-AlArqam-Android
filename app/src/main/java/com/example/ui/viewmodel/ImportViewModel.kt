@@ -1836,6 +1836,14 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 val inspectionStartedAt = android.os.SystemClock.elapsedRealtime()
                 val tables = SqliteDbImporter.inspectDatabase(source.file, passphrase)
                 val suggested = SqliteDbImporter.autoSuggestMapping(tables)
+                val estimatedRows = suggested?.let {
+                    SqliteDbImporter.estimateSourceRows(source.file, tables, it, passphrase)
+                } ?: -1L
+                val displayTables = tables.map { table ->
+                    if (suggested?.namesTable == table.name && estimatedRows >= 0L) {
+                        table.copy(estimatedRowCount = estimatedRows)
+                    } else table
+                }
                 val inspectionElapsedMs = android.os.SystemClock.elapsedRealtime() - inspectionStartedAt
                 // Use the bounded-memory path for every DB; skip a full preview pass.
                 val streaming = true
@@ -1849,7 +1857,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     isStreamingImport = streaming,
                     needsPassphrase = false,
                     encryptedDatabase = !passphrase.isNullOrEmpty(),
-                    tables = tables,
+                    tables = displayTables,
                     mappingConfig = suggested,
                     copyElapsedMs = copyElapsedMs,
                     inspectionElapsedMs = inspectionElapsedMs,
@@ -1888,13 +1896,21 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 val inspectionStartedAt = android.os.SystemClock.elapsedRealtime()
                 val tables = SqliteDbImporter.inspectDatabase(tempFile, passphrase)
                 val suggested = SqliteDbImporter.autoSuggestMapping(tables)
+                val estimatedRows = suggested?.let {
+                    SqliteDbImporter.estimateSourceRows(tempFile, tables, it, passphrase)
+                } ?: -1L
+                val displayTables = tables.map { table ->
+                    if (suggested?.namesTable == table.name && estimatedRows >= 0L) {
+                        table.copy(estimatedRowCount = estimatedRows)
+                    } else table
+                }
                 val inspectionElapsedMs = android.os.SystemClock.elapsedRealtime() - inspectionStartedAt
                 _dbState.value = current.copy(
                     isLoading = false,
                     isStreamingImport = true,
                     needsPassphrase = false,
                     encryptedDatabase = true,
-                    tables = tables,
+                    tables = displayTables,
                     mappingConfig = suggested,
                     inspectionElapsedMs = inspectionElapsedMs,
                     errorMessage = null,
