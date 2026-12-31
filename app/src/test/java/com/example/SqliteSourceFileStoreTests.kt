@@ -43,13 +43,15 @@ class SqliteSourceFileStoreTests {
         val root = createTempDirectory("sqlite-source-stage-").toFile()
         try {
             val app = RuntimeEnvironment.getApplication()
-            val uri = Uri.parse("content://test.provider/large-source.db")
-            // Synthetic source larger than the copy buffer's small-header edge case.
+            // A file URI supplies a fresh stream for magic inspection and the subsequent copy,
+            // matching SAF provider behaviour instead of reusing a consumed InputStream test double.
+            val sourceFile = File(root, "large-source.db")
             val sourceBytes = ByteArray(2 * 1024 * 1024 + 137) { index ->
                 ((index * 31 + 17) and 0xff).toByte()
             }
             byteArrayOf(83, 81, 76, 105, 116, 101, 32, 102, 111, 114, 109, 97, 116, 32, 51, 0).copyInto(sourceBytes)
-            shadowOf(app.contentResolver).registerInputStream(uri, ByteArrayInputStream(sourceBytes))
+            sourceFile.writeBytes(sourceBytes)
+            val uri = Uri.fromFile(sourceFile)
             val store = SqliteSourceFileStore(app.contentResolver, root)
             val progress = mutableListOf<Long>()
 
@@ -80,12 +82,13 @@ class SqliteSourceFileStoreTests {
         val root = createTempDirectory("sqlite-source-space-checks-").toFile()
         try {
             val app = RuntimeEnvironment.getApplication()
-            val uri = Uri.parse("content://test.provider/multi-chunk.db")
+            val sourceFile = File(root, "multi-chunk.db")
             val sourceBytes = ByteArray(3 * 1024 * 1024 + 17) { index ->
                 ((index * 13 + 7) and 0xff).toByte()
             }
             "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII).copyInto(sourceBytes)
-            shadowOf(app.contentResolver).registerInputStream(uri, ByteArrayInputStream(sourceBytes))
+            sourceFile.writeBytes(sourceBytes)
+            val uri = Uri.fromFile(sourceFile)
             val allocatableSpaceChecks = AtomicInteger()
             val store = SqliteSourceFileStore(
                 app.contentResolver,
@@ -198,7 +201,6 @@ class SqliteSourceFileStoreTests {
         }
     }
 
-    @Config(sdk = [24])
     @Test
     fun stageDetectsRar4ByMagicBytesWithArbitraryExtensionAndVerifiesSha256() = runBlocking {
         val root = createTempDirectory("sqlite-rar4-stage-").toFile()
