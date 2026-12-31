@@ -17,7 +17,7 @@ object NativeZipExtractor {
         if (method < 0) throw archiveError(method.toLong())
         return method
     }
-    internal fun firstRegularEntryCompressionMethodForTest(inputFd: Int): Int {
+    fun firstRegularEntryCompressionMethodForTest(inputFd: Int): Int {
         ensureAvailable()
         val method = nativeZipFirstRegularEntryCompressionMethod(inputFd)
         if (method < 0) throw archiveError(method.toLong())
@@ -25,7 +25,7 @@ object NativeZipExtractor {
     }
     fun extractDatabaseDeflate64(inputFd: Int, outputFd: Int, listener: ProgressListener) =
         extract(inputFd, outputFd, listener, true)
-    internal fun extractFirstFileForTest(
+    fun extractFirstFileForTest(
         inputFd: Int, outputFd: Int, listener: ProgressListener = ProgressListener { }
     ) = extract(inputFd, outputFd, listener, false)
     private fun extract(inputFd: Int, outputFd: Int, listener: ProgressListener, databaseOnly: Boolean): ExtractionResult {

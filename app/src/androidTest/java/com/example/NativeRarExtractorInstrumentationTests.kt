@@ -164,29 +164,49 @@ class NativeRarExtractorInstrumentationTests {
     }
 
 
+    /**
+     * Fixture: libarchive/libarchive test_read_format_zip_deflate64.zip.uu.
+     * Its regular entry is verified upstream as ZIP compression method 9 (Deflate64).
+     * Rename the regular entry in-place to .db (same byte length) to exercise stageZip().
+     */
     @Test
-    fun nativeZipEngineDecodesRealDeflate64Method9EntryAndVerifiesContentHash() {
+    fun stageZipExtractsRealDeflate64Method9DatabaseAndVerifiesContentHash() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val root = File(instrumentation.targetContext.cacheDir, "native-zip-deflate64-" + System.nanoTime()).apply { mkdirs() }
-        val archive = File(root, "method9-fixture.zip")
-        val output = File(root, "decoded-entry.bin")
+        val context = instrumentation.targetContext
+        val root = File(context.cacheDir, "native-zip-deflate64-" + System.nanoTime()).apply { mkdirs() }
+        val archive = File(root, "method9-database.zip")
+        val store = SqliteSourceFileStore(context.contentResolver, context.filesDir, context)
         try {
             val uu = instrumentation.context.assets.open("test_read_format_zip_deflate64.zip.uu")
                 .bufferedReader().use { it.readText() }
-            archive.writeBytes(decodeUu(uu))
-            val expected = "abcabcabcabcabcabcabcabcabcabc".toByteArray(Charsets.US_ASCII)
-            val result = ParcelFileDescriptor.open(archive, ParcelFileDescriptor.MODE_READ_ONLY).use { input ->
+            val bytes = decodeUu(uu)
+            val originalName = "abcabcabcabcabcabcabcabcabcabc.txt".toByteArray(Charsets.US_ASCII)
+            val databaseName = "abcabcabcabcabcabcabcabcabcabcx.db".toByteArray(Charsets.US_ASCII)
+            assertEquals(originalName.size, databaseName.size)
+            assertEquals(2, replaceExactBytes(bytes, originalName, databaseName))
+            archive.writeBytes(bytes)
+
+            ParcelFileDescriptor.open(archive, ParcelFileDescriptor.MODE_READ_ONLY).use { input ->
                 assertEquals(9, NativeZipExtractor.firstRegularEntryCompressionMethodForTest(input.fd))
-                ParcelFileDescriptor.open(output, ParcelFileDescriptor.MODE_READ_WRITE or
-                    ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE).use { target ->
-                    NativeZipExtractor.extractFirstFileForTest(input.fd, target.fd)
-                }
+                assertEquals(64, NativeZipExtractor.archiveSizeWidthBits())
             }
-            assertEquals(30L, result.sizeBytes)
-            assertEquals("ebae678bcd141cc9b9d532b264f854096b645af41490c787218299e1bbc6510e", result.sha256)
-            assertTrue(expected.contentEquals(output.readBytes()))
-            assertEquals(64, NativeZipExtractor.archiveSizeWidthBits())
-        } finally { root.deleteRecursively() }
+
+            val expected = "abcabcabcabcabcabcabcabcabcabc".toByteArray(Charsets.US_ASCII)
+            val staged = store.stage(Uri.fromFile(archive))
+            try {
+                assertEquals(30L, staged.sizeBytes)
+                assertEquals(
+                    "ebae678bcd141cc9b9d532b264f854096b645af41490c787218299e1bbc6510e",
+                    staged.sha256
+                )
+                assertTrue(expected.contentEquals(staged.file.readBytes()))
+            } finally {
+                store.delete(staged.file)
+            }
+        } finally {
+            archive.delete()
+            root.deleteRecursively()
+        }
     }
 
     @Test
@@ -217,6 +237,30 @@ class NativeRarExtractorInstrumentationTests {
         }
     }
 
+
+
+    private fun replaceExactBytes(source: ByteArray, old: ByteArray, replacement: ByteArray): Int {
+        require(old.isNotEmpty() && old.size == replacement.size)
+        var matches = 0
+        var index = 0
+        while (index <= source.size - old.size) {
+            var matched = true
+            for (offset in old.indices) {
+                if (source[index + offset] != old[offset]) {
+                    matched = false
+                    break
+                }
+            }
+            if (matched) {
+                replacement.copyInto(source, index)
+                matches++
+                index += old.size
+            } else {
+                index++
+            }
+        }
+        return matches
+    }
 
     private fun zip64Stored(entryName: String, payload: ByteArray): ByteArray {
         val name = entryName.toByteArray(Charsets.UTF_8)
