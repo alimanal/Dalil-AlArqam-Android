@@ -190,6 +190,11 @@ class SqliteSourceFileStore(
                 "حجم قاعدة البيانات المستخرجة من ZIP لا يطابق عدد البايتات."
             }
             require(streamedSha256.length == 64) { "لم يُرجع محرك ZIP بصمة SHA-256 كاملة." }
+            if (isPlaintextSqlite(partial)) {
+                require(partial.length() >= SQLITE_HEADER_BYTES) {
+                    "ترويسة SQLite في الملف المستخرج غير مكتملة."
+                }
+            }
             coroutineContext.ensureActive()
             check(partial.renameTo(completed)) { "تعذر تثبيت قاعدة البيانات المستخرجة من ZIP." }
             check(completed.length() == extracted) { "حجم قاعدة البيانات المستخرجة من ZIP غير مطابق." }
@@ -207,6 +212,14 @@ class SqliteSourceFileStore(
                 )
             }
         }
+    }
+
+    /**
+     * Identifies RAR4/RAR5 by the source signature before choosing the native UnRAR path.
+     */
+    suspend fun isRarArchive(uri: Uri): Boolean {
+        val format = detectSourceFormat(uri)
+        return format == SqliteSourceFormat.RAR4 || format == SqliteSourceFormat.RAR5
     }
 
     /**
