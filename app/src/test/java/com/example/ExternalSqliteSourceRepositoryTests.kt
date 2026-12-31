@@ -334,13 +334,15 @@ class ExternalSqliteSourceRepositoryTests {
     @Test
     fun actualExternalPreviewMapsOnlyTwoHundredRowsFromTenThousandRowDatabase() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val sourceFile = File(context.cacheDir, "external-preview-${UUID.randomUUID()}.db")
+        val sourceDirectory = File(context.cacheDir, "sqlite-sources").apply { mkdirs() }
+        val sourceFile = File(sourceDirectory, "external-preview-${UUID.randomUUID()}.db")
         val room = Room.inMemoryDatabaseBuilder(context, DaleelDatabase::class.java)
             .addCallback(DaleelDatabase.SEED_CALLBACK)
             .build()
         try {
             SQLiteDatabase.openOrCreateDatabase(sourceFile, null).use { db ->
                 db.execSQL("CREATE TABLE contacts(id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL)")
+                db.execSQL("CREATE INDEX idx_contacts_phone ON contacts(phone)")
                 db.beginTransaction()
                 try {
                     val insert = db.compileStatement(
@@ -373,12 +375,36 @@ class ExternalSqliteSourceRepositoryTests {
             )
 
             assertEquals(10_000L, preview.sourceRowsCount)
+            assertEquals(true, preview.isSampledPreview)
             assertEquals(
                 "The external preview must process only its bounded 200-row sample, not every source row.",
                 200,
                 preview.totalDetectedRecords
             )
             assertEquals(15, preview.sampleRows.size)
+
+            val repository = ExternalSqliteSourceRepository(
+                context.contentResolver, room, context, context.cacheDir
+            )
+            val registration = repository.registerStagedFile(
+                stagedFile = sourceFile,
+                contentHash = sha256(sourceFile),
+                sizeBytes = sourceFile.length(),
+                displayName = sourceFile.name,
+                tableName = mapping.namesTable,
+                nameColumn = mapping.nameColumn,
+                phoneColumn = mapping.phoneColumns.first(),
+                phoneColumns = mapping.phoneColumns
+            )
+            repository.saveMappingConfig(registration.source.id, mapping)
+            repository.prepareSource(registration.source.id)
+            val savedSource = room.externalSqliteSourceDao().getById(registration.source.id)!!
+            assertEquals(
+                "Registration and native-index verification must not run the full aggregate statistics scan.",
+                "PENDING",
+                savedSource.statisticsState
+            )
+            assertEquals(0L, savedSource.sourceRowCount)
         } finally {
             room.close()
             sourceFile.delete()
