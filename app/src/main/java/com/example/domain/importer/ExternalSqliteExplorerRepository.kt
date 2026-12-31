@@ -464,11 +464,9 @@ object ExternalSqliteExplorerRepository {
 
     private fun quote(identifier: String): String = "\"" + identifier.replace("\"", "\"\"") + "\""
 
-    companion object {
-        const val PAGE_SIZE = 100
-        const val SEARCH_LIMIT = 100
-        const val RELATED_LIMIT = 100
-        const val MAX_RELATED_RECORDS = 500
-        const val MAX_RELATED_DEPTH = 3
-    }
+    const val PAGE_SIZE = 100
+    const val SEARCH_LIMIT = 100
+    const val RELATED_LIMIT = 100
+    const val MAX_RELATED_RECORDS = 500
+    const val MAX_RELATED_DEPTH = 3
 }

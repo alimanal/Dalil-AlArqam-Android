@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cstdint>
 #include <limits>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -108,6 +109,8 @@ Java_com_example_domain_importer_NativeRarExtractor_nativeExtractSqlite(
     JNIEnv* env, jobject, jint inputFd, jint outputFd, jobject progressListener) {
     if (inputFd < 0 || outputFd < 0) return -1;
 
+    struct archive* reader = nullptr;
+    try {
     jclass listenerClass = progressListener == nullptr ? nullptr : env->GetObjectClass(progressListener);
     jmethodID progressMethod = listenerClass == nullptr ? nullptr :
         env->GetMethodID(listenerClass, "onProgress", "(J)V");
@@ -117,7 +120,7 @@ Java_com_example_domain_importer_NativeRarExtractor_nativeExtractSqlite(
     if (::lseek(outputFd, 0, SEEK_SET) < 0) return -2;
     if (::ftruncate(outputFd, 0) != 0) return -2;
 
-    struct archive* reader = archive_read_new();
+    reader = archive_read_new();
     if (reader == nullptr) return -2;
     archive_read_support_format_rar(reader);
     archive_read_support_format_rar5(reader);
@@ -192,6 +195,7 @@ Java_com_example_domain_importer_NativeRarExtractor_nativeExtractSqlite(
     }
 
     archive_read_free(reader);
+    reader = nullptr;
     if (env->ExceptionCheck()) return -6;
     if (!selected) return -9;
     if (::fsync(outputFd) != 0) return -8;
@@ -200,4 +204,11 @@ Java_com_example_domain_importer_NativeRarExtractor_nativeExtractSqlite(
         if (env->ExceptionCheck()) return -6;
     }
     return extracted;
+    } catch (const std::bad_alloc&) {
+        if (reader != nullptr) archive_read_free(reader);
+        return -10;
+    } catch (...) {
+        if (reader != nullptr) archive_read_free(reader);
+        return -11;
+    }
 }

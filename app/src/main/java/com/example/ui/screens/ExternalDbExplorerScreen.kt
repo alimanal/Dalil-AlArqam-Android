@@ -18,6 +18,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.db.entity.ExternalSqliteSourceEntity
 import com.example.domain.importer.ExternalSqliteExplorerRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -71,6 +73,30 @@ fun ExternalDbExplorerScreen(sources: List<ExternalSqliteSourceEntity>) {
         details = null
         runTask {
             schema = ExternalSqliteExplorerRepository.inspect(source, passphrase.takeIf { source.encrypted })
+        }
+    }
+
+    LaunchedEffect(searchText, selectedSource, schema, passphrase) {
+        val source = selectedSource
+        val currentSchema = schema
+        val query = searchText.trim()
+        if (source == null || currentSchema == null || query.isEmpty()) {
+            searchHits = emptyList()
+        } else {
+            // Debounced live lookup keeps typing responsive while all SQL executes off the UI thread.
+            delay(250L)
+            try {
+                searchHits = ExternalSqliteExplorerRepository.searchIndexed(
+                    source,
+                    currentSchema,
+                    query,
+                    passphrase.takeIf { source.encrypted }
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                error = failure.message ?: "تعذر البحث في قاعدة البيانات الخارجية."
+            }
         }
     }
 
@@ -147,7 +173,7 @@ fun ExternalDbExplorerScreen(sources: List<ExternalSqliteSourceEntity>) {
                     value = searchText,
                     onValueChange = { searchText = it },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("بحث في جميع الأعمدة المفهرسة") },
+                    label = { Text("بحث فوري في جميع الأعمدة المفهرسة") },
                     singleLine = true
                 )
                 Button(

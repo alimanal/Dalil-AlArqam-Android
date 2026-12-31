@@ -49,6 +49,12 @@ object NativeRarExtractor {
             extracted == -9L -> throw IllegalArgumentException(
                 "لم يُعثر داخل أرشيف RAR على ملف .db أو .sqlite أو .sqlite3."
             )
+            extracted == -10L -> throw OutOfMemoryError(
+                "نفدت الذاكرة الأصلية أثناء فك RAR؛ أُلغيت العملية قبل اعتماد قاعدة جزئية."
+            )
+            extracted == -11L -> throw IllegalStateException(
+                "توقف محرك فك ضغط RAR بسبب استثناء أصلي غير متوقع."
+            )
             else -> throw IllegalArgumentException(
                 "تعذر قراءة أرشيف RAR4/RAR5 (رمز المحرك: $extracted)."
             )
