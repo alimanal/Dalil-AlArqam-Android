@@ -39,7 +39,7 @@ bool isDb(const std::string&s){size_t slash=s.find_last_of("/\\");std::string ba
 bool isRegular(const std::string&n,uint32_t attr){uint16_t mode=uint16_t(attr>>16U),type=uint16_t(mode&0170000U);if(type)return type==0100000U;return !(attr&0x10U)&&(n.empty()||(n.back()!='/'&&n.back()!='\\'));}
 int locate(int fd,bool dbOnly,E&out){
  struct stat st{};
- if(fstat(fd,&st))return -2;
+ if(fstat(fd,&st)||!S_ISREG(st.st_mode)||st.st_size<0)return -2;
  if(st.st_size<22)return -30;
  uint64_t size=uint64_t(st.st_size);
  size_t tn=size_t(std::min<uint64_t>(size,65557));
