@@ -2207,8 +2207,9 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             request
         ).result.get()
 
-        val workInfo = withContext(Dispatchers.IO) {
-            while (true) {
+        var completedWorkInfo: WorkInfo? = null
+        withContext(Dispatchers.IO) {
+            while (completedWorkInfo == null) {
                 currentCoroutineContext().ensureActive()
                 // getWorkInfoById is part of WorkManager's stable base API. Query it on IO and
                 // poll at a relaxed interval rather than depending on newer KTX Flow extensions.
@@ -2218,12 +2219,13 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                     if (!stage.isNullOrBlank()) {
                         _dbState.value = _dbState.value.copy(infoMessage = stage)
                     }
-                    if (info.state.isFinished) return@withContext info
+                    if (info.state.isFinished) completedWorkInfo = info
                 }
-                delay(350L)
+                if (completedWorkInfo == null) delay(350L)
             }
-            throw IllegalStateException("تعذر استرجاع حالة مهمة استخراج RAR.")
         }
+        val workInfo = completedWorkInfo
+            ?: throw IllegalStateException("تعذر استرجاع حالة مهمة استخراج RAR.")
         if (workInfo.state != WorkInfo.State.SUCCEEDED) {
             throw IllegalStateException(
                 workInfo.outputData.getString(RarExtractionWorker.KEY_ERROR)
