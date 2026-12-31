@@ -38,7 +38,7 @@ internal object RarTestFixtures {
         writeUInt16(header, 26, nameBytes.size)
         writeUInt32(header, 28, 0x20L)
         nameBytes.copyInto(header, destinationOffset = 32)
-        writeUInt16(header, 0, crc32(header, start = 2).toLong() and 0xffffL)
+        writeUInt16(header, 0, (crc32(header, start = 2) and 0xffffL).toInt())
 
         return ByteArrayOutputStream(rar4ArchivePrefix.size + header.size + payload.size + endArchiveMarker.size)
             .apply {
