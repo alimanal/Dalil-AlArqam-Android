@@ -16,6 +16,9 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import android.os.ParcelFileDescriptor
 import java.security.MessageDigest
+import java.io.FileOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import java.util.zip.CRC32
 import java.util.zip.Deflater
 import java.util.zip.DeflaterOutputStream
@@ -213,6 +216,39 @@ class NativeRarExtractorInstrumentationTests {
     }
 
     @Test
+    fun stageZipFallsBackToLibarchiveWhenNativeEocdDetectionFails() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = File(context.cacheDir, "libarchive-eocd-fallback-" + System.nanoTime()).apply { mkdirs() }
+        val archive = File(root, "fallback.zip")
+        val expected = ByteArray(256 * 1024) { (it % 251).toByte() }
+        val store = SqliteSourceFileStore(context.contentResolver, context.filesDir, context)
+        try {
+            ZipOutputStream(archive.outputStream()).use { zip ->
+                zip.putNextEntry(ZipEntry("fallback.db"))
+                zip.write(expected)
+                zip.closeEntry()
+            }
+            // The strict manual parser rejects EOCD because the archive has trailing bytes.
+            // The first local header still identifies method 8; libarchive must read it.
+            FileOutputStream(archive, true).use { it.write(byteArrayOf(0x44, 0x41, 0x4c, 0x45)) }
+            ParcelFileDescriptor.open(archive, ParcelFileDescriptor.MODE_READ_ONLY).use { input ->
+                assertEquals(-31, NativeZipExtractor.centralDirectoryDatabaseCompressionMethodForTest(input.fd))
+                assertEquals(8, NativeZipExtractor.databaseCompressionMethod(input.fd))
+            }
+            val staged = store.stage(Uri.fromFile(archive))
+            try {
+                assertEquals(expected.size.toLong(), staged.sizeBytes)
+                assertEquals(sha256(expected), staged.sha256)
+                assertTrue(expected.contentEquals(staged.file.readBytes()))
+            } finally {
+                store.delete(staged.file)
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun extractsZip64StoredSqliteDatabaseThroughNativeArchiveReader() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val root = File(context.cacheDir, "native-zip64-" + System.nanoTime()).apply { mkdirs() }
@@ -278,6 +314,16 @@ class NativeRarExtractorInstrumentationTests {
             createSchemaPreviewDatabase(database)
             val originalBytes = database.readBytes()
             archive.writeBytes(zip64Deflate64("nested/logsdb.db", originalBytes))
+
+            // Exercise full Method 9 extraction with totalDisks=0 before the bounded-prefix path.
+            val fullStage = store.stage(Uri.fromFile(archive))
+            try {
+                assertEquals(originalBytes.size.toLong(), fullStage.sizeBytes)
+                assertEquals(sha256(originalBytes), fullStage.sha256)
+                assertTrue(originalBytes.contentEquals(fullStage.file.readBytes()))
+            } finally {
+                store.delete(fullStage.file)
+            }
 
             ParcelFileDescriptor.open(archive, ParcelFileDescriptor.MODE_READ_ONLY).use { input ->
                 assertEquals(9, NativeZipExtractor.databaseCompressionMethod(input.fd))
@@ -409,7 +455,7 @@ class NativeRarExtractorInstrumentationTests {
         out.writeLe32(0L); out.writeLe32(0L); out.writeLe64(1L); out.writeLe64(1L)
         out.writeLe64(centralSize); out.writeLe64(centralOffset)
         out.writeLe32(0x07064b50L); out.writeLe32(0L)
-        out.writeLe64(zip64EndOffset); out.writeLe32(1L)
+        out.writeLe64(zip64EndOffset); out.writeLe32(0L)
         out.writeLe32(0x06054b50L); out.writeLe16(0); out.writeLe16(0)
         out.writeLe16(0xffff); out.writeLe16(0xffff)
         out.writeLe32(0xffffffffL); out.writeLe32(0xffffffffL); out.writeLe16(0)

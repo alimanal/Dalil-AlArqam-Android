@@ -31,6 +31,7 @@ import com.example.domain.importer.SheetColumnMapping
 import com.example.domain.importer.SpreadsheetImporter
 import com.example.domain.importer.SqliteDbImporter
 import com.example.domain.importer.SqliteSourceFileStore
+import com.example.domain.importer.ExternalSqliteExplorerRepository
 import com.example.domain.importer.RarExtractionWorker
 import com.example.domain.importer.SqliteDbInspectionException
 import com.example.domain.importer.SqliteMappingConfig
@@ -1812,6 +1813,89 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     private fun isSupportedExternalSqliteName(fileName: String): Boolean {
         val extension = fileName.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
         return extension in setOf("db", "sqlite", "sqlite3", "zip", "rar")
+    }
+
+    /**
+     * Reads only the SQLite pages required for schema metadata. ZIP/RAR payloads are
+     * prefix-decoded to a bounded temporary file; table rows are never materialized.
+     */
+    fun generateDatabaseSchemaReport(uri: Uri, onReportReady: (String) -> Unit) {
+        if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_EXTERNAL_DATABASE)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            var prefixFile: File? = null
+            _dbState.value = _dbState.value.copy(
+                isLoading = true,
+                errorMessage = null,
+                infoMessage = "قراءة صفحات مخطط SQLite الأولى فقط..."
+            )
+            try {
+                val prefix = sqliteSourceFileStore.extractDatabasePrefix(uri)
+                prefixFile = prefix.file
+                val schema = ExternalSqliteExplorerRepository.inspectSchemaPrefix(prefix.file)
+                val fileName = resolveFileName(uri) ?: uri.lastPathSegment ?: "database"
+                val report = buildString {
+                    appendLine("تقرير هيكل قاعدة SQLite")
+                    appendLine("الملف: $fileName")
+                    appendLine("عدد الجداول: ${schema.tables.size}")
+                    appendLine("البادئة المقروءة: ${prefix.prefixBytes} بايت")
+                    appendLine("الحجم المنطقي للقاعدة: ${prefix.logicalDatabaseSizeBytes} بايت")
+                    schema.tables.forEachIndexed { index, table ->
+                        appendLine()
+                        appendLine("${index + 1}. ${table.name}")
+                        appendLine("الأعمدة (${table.columns.size}):")
+                        table.columns.forEach { column ->
+                            val properties = buildList {
+                                if (column.notNull) add("NOT NULL")
+                                if (column.primaryKeyOrder > 0) add("PK#${column.primaryKeyOrder}")
+                            }
+                            append("  • ").append(column.name)
+                            append(" : ").append(column.type.ifBlank { "UNSPECIFIED" })
+                            if (properties.isNotEmpty()) {
+                                append(" [").append(properties.joinToString(", ")).append("]")
+                            }
+                            appendLine()
+                        }
+                        if (table.indexes.isNotEmpty()) {
+                            appendLine("الفهارس (${table.indexes.size}):")
+                            table.indexes.forEach { indexInfo ->
+                                append("  • ").append(indexInfo.name)
+                                append(" (").append(indexInfo.columns.joinToString(", ")).append(")")
+                                if (indexInfo.unique) append(" UNIQUE")
+                                if (indexInfo.partial) append(" PARTIAL")
+                                appendLine()
+                            }
+                        }
+                        val relations = schema.relationships.filter { it.childTable == table.name }
+                        if (relations.isNotEmpty()) {
+                            appendLine("العلاقات:")
+                            relations.forEach { relation ->
+                                appendLine("  • ${relation.childColumn} → ${relation.parentTable}.${relation.parentColumn}")
+                            }
+                        }
+                    }
+                    appendLine()
+                    appendLine("إجمالي العلاقات: ${schema.relationships.size}")
+                    appendLine("ملاحظة: هذا تقرير بنية فقط؛ لم تُقرأ سجلات الجداول.")
+                }
+                withContext(Dispatchers.Main.immediate) {
+                    _dbState.value = _dbState.value.copy(
+                        isLoading = false,
+                        errorMessage = null,
+                        infoMessage = "اكتمل تقرير الهيكل من بادئة محدودة دون فك القاعدة كاملة."
+                    )
+                    onReportReady(report)
+                }
+            } catch (error: Exception) {
+                withContext(Dispatchers.Main.immediate) {
+                    _dbState.value = _dbState.value.copy(
+                        isLoading = false,
+                        errorMessage = "تعذر إعداد تقرير هيكل SQLite: ${error.message ?: error.javaClass.simpleName}"
+                    )
+                }
+            } finally {
+                prefixFile?.delete()
+            }
+        }
     }
 
     fun loadDatabaseUri(uri: Uri, passphrase: String? = null) {

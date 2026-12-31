@@ -57,20 +57,34 @@ int locate(int fd,bool dbOnly,E&out){
  if(r16(e+4)||r16(e+6))return -32;
  uint64_t count=r16(e+10),cs=r32(e+12),co=r32(e+16);
  bool z64=count==0xffffULL||r16(e+8)==0xffffU||cs==0xffffffffULL||co==0xffffffffULL;
- uint64_t zip64Offset=0;
+ uint64_t zip64Offset=0,locatorOffset=0;
  if(z64){
-  if(eo<20)return -33;
-  unsigned char l[20];
-  if(!readAt(fd,l,20,eo-20))return -2;
-  if(r32(l)!=LOC64||r32(l+4)||r32(l+16)!=1)return -33;
-  zip64Offset=r64(l+8);
-  const uint64_t locatorOffset=eo-20ULL;
-  if(zip64Offset>locatorOffset||locatorOffset-zip64Offset<56ULL)return -34;
-  unsigned char h[56];
-  if(!readAt(fd,h,56,zip64Offset))return -2;
-  uint64_t recordSize=r64(h+4);
-  if(r32(h)!=EOCD64||recordSize<44||r32(h+16)||r32(h+20))return -34;
-  if(recordSize!=locatorOffset-zip64Offset-12ULL)return -34;
+  // The locator is normally adjacent to EOCD. Search backwards in the bounded
+  // tail if that exact position is not used, and validate the pointed ZIP64 EOCD.
+  int64_t locatorIndex=-1;
+  unsigned char h[56]{};
+  const int64_t firstLocator=int64_t(ei)-20;
+  for(int64_t i=firstLocator;i>=0;--i){
+   const unsigned char* candidate=tail.data()+i;
+   if(r32(candidate)!=LOC64)continue;
+   if(uint64_t(i)+20ULL>uint64_t(ei))continue;
+   const uint32_t totalDisks=r32(candidate+16);
+   if(r32(candidate+4)!=0U||totalDisks>1U)continue;
+   const uint64_t candidateOffset=r64(candidate+8);
+   const uint64_t candidateLocatorOffset=to+uint64_t(i);
+   if(candidateOffset>candidateLocatorOffset||candidateLocatorOffset-candidateOffset<56ULL)continue;
+   if(!readAt(fd,h,56,candidateOffset))continue;
+   const uint64_t candidateRecordSize=r64(h+4);
+   if(r32(h)!=EOCD64||candidateRecordSize<44ULL||r32(h+16)||r32(h+20))continue;
+   if(candidateRecordSize!=candidateLocatorOffset-candidateOffset-12ULL)continue;
+   locatorIndex=i;
+   locatorOffset=candidateLocatorOffset;
+   zip64Offset=candidateOffset;
+   break;
+  }
+  if(locatorIndex<0)return -33;
+  const uint64_t recordSize=r64(h+4);
+  if(recordSize<44ULL)return -34;
   uint64_t diskCount=r64(h+24);
   count=r64(h+32);
   if(diskCount!=count)return -35;
@@ -140,7 +154,33 @@ int locate(int fd,bool dbOnly,E&out){
  if(out.usize>uint64_t(INT64_MAX)||out.csize>uint64_t(INT64_MAX)||out.offset>size)return -8;
  return 0;
 }
-int getMethod(int fd,bool db){E e;int s=locate(fd,db,e);return s? s:int(e.method);}
+int forwardLocalHeaderMethod(int fd,bool db){
+ struct stat st{};
+ if(fstat(fd,&st)||!S_ISREG(st.st_mode)||st.st_size<30)return -31;
+ unsigned char h[30];
+ if(!readAt(fd,h,30,0))return -2;
+ if(r32(h)!=LOC)return -31;
+ const uint16_t flags=r16(h+6),method=r16(h+8),nameLength=r16(h+26),extraLength=r16(h+28);
+ if(flags&(1U|0x40U|0x2000U))return -5;
+ const uint64_t headerSize=30ULL+nameLength+extraLength;
+ if(headerSize>uint64_t(st.st_size))return -42;
+ std::vector<unsigned char>nameBytes(nameLength);
+ if(nameLength&&!readAt(fd,nameBytes.data(),nameLength,30ULL))return -2;
+ std::string name;
+ if(nameLength)name.assign((const char*)nameBytes.data(),nameLength);
+ if(db&&(!safeName(name)||!isRegular(name,0U)||!isDb(name)))return -9;
+ return int(method);
+}
+int getMethod(int fd,bool db){
+ E e;
+ int s=locate(fd,db,e);
+ if(!s)return int(e.method);
+ // Preserve the manual central-directory parser as authoritative, but allow
+ // libarchive to handle standard ZIPs when the trailing EOCD/ZIP64 form varies.
+ int fallback=forwardLocalHeaderMethod(fd,db);
+ return fallback>=0?fallback:s;
+}
+int getCentralDirectoryMethodForTest(int fd,bool db){E e;int s=locate(fd,db,e);return s?s:int(e.method);}
 struct Guard{inflatelib_stream s{};bool ok=false;~Guard(){if(ok)inflatelib_destroy(&s);}};
 int decode(JNIEnv*env,int in,int out,jobject listener,bool db,jbyteArray digest,jlong*result,uint64_t maxOutputBytes=0){
  if(in<0||out<0||!digest||env->GetArrayLength(digest)<SHA256_DIGEST_SIZE)return -1;E e;int s=locate(in,db,e);if(s)return s;if(e.method!=9)return -14;
@@ -161,6 +201,7 @@ int decode(JNIEnv*env,int in,int out,jobject listener,bool db,jbyteArray digest,
 }
 }
 extern "C" JNIEXPORT jint JNICALL Java_com_example_domain_importer_NativeZipExtractor_nativeZipDatabaseCompressionMethod(JNIEnv*,jobject,jint fd){return getMethod(fd,true);}
+extern "C" JNIEXPORT jint JNICALL Java_com_example_domain_importer_NativeZipExtractor_nativeZipDatabaseCentralDirectoryCompressionMethodForTest(JNIEnv*,jobject,jint fd){return getCentralDirectoryMethodForTest(fd,true);}
 extern "C" JNIEXPORT jint JNICALL Java_com_example_domain_importer_NativeZipExtractor_nativeZipFirstRegularEntryCompressionMethod(JNIEnv*,jobject,jint fd){return getMethod(fd,false);}
 extern "C" JNIEXPORT jlong JNICALL Java_com_example_domain_importer_NativeZipExtractor_nativeExtractDeflate64(JNIEnv*e,jobject,jint in,jint out,jobject l,jboolean db,jbyteArray d,jlong maxBytes){jlong n=0;if(maxBytes<0)return -1;int s=decode(e,in,out,l,db==JNI_TRUE,d,&n,uint64_t(maxBytes));return s?jlong(s):n;}
 extern "C" JNIEXPORT jint JNICALL Java_com_example_domain_importer_NativeZipExtractor_nativeArchiveSizeWidthBits(JNIEnv*,jobject){return jint(sizeof(off_t)*8U);}

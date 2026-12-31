@@ -800,6 +800,8 @@ jobs:
               "extractsActuallyCompressedRar5EntryWithUnrarStreamingCallback",
               "parsesRar5HeaderWithoutFallingBackToJunrarAndRecognizesLargeLengthWidth",
           "stageZipExtractsRealDeflate64Method9DatabaseAndVerifiesContentHash",
+          "stageZipFallsBackToLibarchiveWhenNativeEocdDetectionFails",
+          "previewsFullSqliteSchemaFromZip64Deflate64WithoutInflatingTheDatabaseTail",
           "extractsZip64StoredSqliteDatabaseThroughNativeArchiveReader",
           )
           missing_methods = [

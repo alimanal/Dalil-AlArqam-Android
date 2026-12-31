@@ -161,33 +161,71 @@ class SqliteSourceFileStore(
                 ?: throw IllegalStateException("تعذر فتح ملف ZIP المحدد.")
             input.use { source ->
                 // Read ZIP central directory values as 64-bit from the actual archive bytes.
-                val method = NativeZipExtractor.databaseCompressionMethod(source.fd)
+                val method = try {
+                    NativeZipExtractor.databaseCompressionMethod(source.fd)
+                } catch (_: Exception) {
+                    // A strict EOCD/ZIP64 diagnostic must not stop libarchive from
+                    // reading a conventional ZIP archive.
+                    null
+                }
                 FileOutputStream(partial).use { output ->
+                    var reportedProgressBytes = 0L
                     val progress = NativeZipExtractor.ProgressListener { bytes ->
                         coroutineContext.ensureActive()
-                        require(bytes >= extracted) { "تقدّم استخراج ZIP غير متزايد." }
-                        extracted = bytes
+                        if (bytes > reportedProgressBytes) {
+                            reportedProgressBytes = bytes
+                            onProgress(bytes)
+                        }
                         if (bytes >= nextSpaceCheckBytes) {
                             check(availableBytes(context, directory) >= MIN_FREE_SPACE_AFTER_STAGING_BYTES) {
                                 "نفدت مساحة التخزين الآمنة أثناء استخراج ZIP."
                             }
                             nextSpaceCheckBytes = nextStorageCheck(bytes)
                         }
-                        onProgress(bytes)
                     }
-                    if (method == NativeZipExtractor.DEFLATE64_METHOD) {
+                    fun resetPartialOutput() {
+                        output.channel.truncate(0L)
+                        output.channel.position(0L)
+                        extracted = 0L
+                        streamedSha256 = ""
+                    }
+                    var usedNativeFallback = false
+                    val libarchiveResult = try {
+                        extractZipWithLibarchive(source.fd, output, progress)
+                    } catch (error: Exception) {
+                        if (error is CancellationException) throw error
+                        val fallbackMethod = method ?: try {
+                            NativeZipExtractor.databaseCompressionMethod(source.fd)
+                        } catch (_: Exception) {
+                            null
+                        }
+                        if (fallbackMethod != NativeZipExtractor.DEFLATE64_METHOD &&
+                            !isDeflate64Unsupported(error)
+                        ) {
+                            throw error
+                        }
+                        resetPartialOutput()
+                        usedNativeFallback = true
                         ParcelFileDescriptor.dup(output.fd).use { target ->
-                            val result = NativeZipExtractor.extractDatabaseDeflate64(
-                                source.fd, target.fd, progress
-                            )
-                            extracted = result.sizeBytes
-                            streamedSha256 = result.sha256
+                            NativeZipExtractor.extractDatabaseDeflate64(source.fd, target.fd, progress)
+                        }
+                    }
+                    val result = if (
+                        !usedNativeFallback &&
+                        method == NativeZipExtractor.DEFLATE64_METHOD &&
+                        libarchiveResult.sizeBytes < MIN_SQLITE_FILE_BYTES
+                    ) {
+                        resetPartialOutput()
+                        usedNativeFallback = true
+                        ParcelFileDescriptor.dup(output.fd).use { target ->
+                            NativeZipExtractor.extractDatabaseDeflate64(source.fd, target.fd, progress)
                         }
                     } else {
-                        val result = extractZipWithLibarchive(source.fd, output, progress)
-                        extracted = result.sizeBytes
-                        streamedSha256 = result.sha256
+                        libarchiveResult
                     }
+                    extracted = result.sizeBytes
+                    streamedSha256 = result.sha256
+                    if (extracted > reportedProgressBytes) progress.onProgress(extracted)
                     output.fd.sync()
                 }
             }
@@ -255,15 +293,49 @@ class SqliteSourceFileStore(
                         ?: throw IllegalStateException("تعذر فتح أرشيف ZIP لمعاينة المخطط.")
                     input.use { source ->
                         FileOutputStream(partial).use { output ->
-                            val method = NativeZipExtractor.databaseCompressionMethod(source.fd)
-                            val result = if (method == NativeZipExtractor.DEFLATE64_METHOD) {
+                            val method = try {
+                                NativeZipExtractor.databaseCompressionMethod(source.fd)
+                            } catch (_: Exception) {
+                                null
+                            }
+                            var usedNativeFallback = false
+                            val libarchiveResult = try {
+                                extractZipPrefixWithLibarchive(source.fd, output, maxPrefixBytes)
+                            } catch (error: Exception) {
+                                if (error is CancellationException) throw error
+                                val fallbackMethod = method ?: try {
+                                    NativeZipExtractor.databaseCompressionMethod(source.fd)
+                                } catch (_: Exception) {
+                                    null
+                                }
+                                if (fallbackMethod != NativeZipExtractor.DEFLATE64_METHOD &&
+                                    !isDeflate64Unsupported(error)
+                                ) {
+                                    throw error
+                                }
+                                output.channel.truncate(0L)
+                                output.channel.position(0L)
+                                usedNativeFallback = true
+                                ParcelFileDescriptor.dup(output.fd).use { target ->
+                                    NativeZipExtractor.extractDatabaseDeflate64Prefix(
+                                        source.fd, target.fd, maxPrefixBytes
+                                    )
+                                }
+                            }
+                            val result = if (
+                                !usedNativeFallback &&
+                                method == NativeZipExtractor.DEFLATE64_METHOD &&
+                                libarchiveResult.sizeBytes < minOf(maxPrefixBytes, SQLITE_HEADER_BYTES)
+                            ) {
+                                output.channel.truncate(0L)
+                                output.channel.position(0L)
                                 ParcelFileDescriptor.dup(output.fd).use { target ->
                                     NativeZipExtractor.extractDatabaseDeflate64Prefix(
                                         source.fd, target.fd, maxPrefixBytes
                                     )
                                 }
                             } else {
-                                extractZipPrefixWithLibarchive(source.fd, output, maxPrefixBytes)
+                                libarchiveResult
                             }
                             prefixBytes = result.sizeBytes
                             sha256 = result.sha256
@@ -377,6 +449,16 @@ class SqliteSourceFileStore(
         }
         return pageCount * pageSize
     }
+
+    private fun isDeflate64Unsupported(error: Throwable): Boolean =
+        generateSequence(error) { it.cause }
+            .take(6)
+            .any { cause ->
+                val message = cause.message?.lowercase(java.util.Locale.ROOT).orEmpty()
+                message.contains("deflate64") ||
+                    message.contains("method 9") ||
+                    (message.contains("compression method") && message.contains("9"))
+            }
 
     private fun extractZipPrefixWithLibarchive(
         inputFd: Int,

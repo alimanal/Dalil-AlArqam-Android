@@ -6,6 +6,10 @@ import com.example.ui.components.rememberKeyboardDismissActions
 
 import com.example.ui.theme.DaleelShapes
 import android.net.Uri
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -61,6 +65,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -723,7 +728,8 @@ fun ImportDatabaseScreen(
     onReset: () -> Unit,
     externalOnly: Boolean = false,
     onPickDatabases: (List<Uri>) -> Unit = {},
-    onPickDatabaseFolder: (Uri) -> Unit = {}
+    onPickDatabaseFolder: (Uri) -> Unit = {},
+    onGenerateSchemaReport: (Uri, (String) -> Unit) -> Unit = { _, _ -> }
 ) {
     // Keep Compose state declarations before callbacks that capture them.
     var dbPassphrase by remember { mutableStateOf("") }
@@ -731,6 +737,23 @@ fun ImportDatabaseScreen(
     var applyMod by remember { mutableStateOf(true) }
     var applyDel by remember { mutableStateOf(false) }
     var rememberExternalPassphrase by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+
+    val schemaReportPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onGenerateSchemaReport(uri) { report ->
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                if (clipboard != null) {
+                    clipboard.setPrimaryClip(ClipData.newPlainText("SQLite schema report", report))
+                    Toast.makeText(context, "تم نسخ تقرير هيكل قاعدة البيانات", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "تعذر الوصول إلى الحافظة لنسخ التقرير.", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
 
     val pickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -855,6 +878,15 @@ fun ImportDatabaseScreen(
                             Spacer(Modifier.size(4.dp))
                             Text("مجلد قواعد")
                         }
+                    }
+                    OutlinedButton(
+                        onClick = { schemaReportPickerLauncher.launch(arrayOf("*/*")) },
+                        enabled = !state.isLoading,
+                        modifier = Modifier.fillMaxWidth().testTag("sqlite_schema_report_copy_button")
+                    ) {
+                        Icon(Icons.Filled.Dataset, contentDescription = null)
+                        Spacer(Modifier.size(6.dp))
+                        Text("تقرير هيكل القاعدة (بدون فك الضغط الكامل)")
                     }
                 }
             }

@@ -13,6 +13,11 @@ object NativeZipExtractor {
 
     fun ensureAvailable() { check(isNativeAvailable()) { "محرك ZIP الأصلي غير متاح على هذه البنية." } }
     fun archiveSizeWidthBits(): Int { ensureAvailable(); return nativeArchiveSizeWidthBits() }
+    fun centralDirectoryDatabaseCompressionMethodForTest(inputFd: Int): Int {
+        ensureAvailable()
+        return nativeZipDatabaseCentralDirectoryCompressionMethodForTest(inputFd)
+    }
+
     fun databaseCompressionMethod(inputFd: Int): Int {
         ensureAvailable()
         val method = nativeZipDatabaseCompressionMethod(inputFd)
@@ -86,6 +91,7 @@ object NativeZipExtractor {
         -14L -> IllegalArgumentException("المدخل المحدد ليس Deflate64 (Method 9).")
         else -> IllegalArgumentException("تعذر فك ZIP عبر المحرك الأصلي (الرمز: $code).")
     }
+    private external fun nativeZipDatabaseCentralDirectoryCompressionMethodForTest(inputFd: Int): Int
     private external fun nativeZipDatabaseCompressionMethod(inputFd: Int): Int
     private external fun nativeZipFirstRegularEntryCompressionMethod(inputFd: Int): Int
     private external fun nativeExtractDeflate64(
