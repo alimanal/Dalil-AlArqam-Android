@@ -17,7 +17,6 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
-import androidx.work.getWorkInfoByIdFlow
 import androidx.work.workDataOf
 import com.example.DaleelApplication
 import com.example.data.db.entity.DirectoryEntryEntity
@@ -57,6 +56,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
@@ -2207,15 +2207,23 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             request
         ).result.get()
 
-        val workInfo = workManager.getWorkInfoByIdFlow(request.id).first { info ->
-            if (info != null) {
-                val stage = info.progress.getString(RarExtractionWorker.KEY_STAGE)
-                if (!stage.isNullOrBlank()) {
-                    _dbState.value = _dbState.value.copy(infoMessage = stage)
+        val workInfo = withContext(Dispatchers.IO) {
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                // getWorkInfoById is part of WorkManager's stable base API. Query it on IO and
+                // poll at a relaxed interval rather than depending on newer KTX Flow extensions.
+                val info = workManager.getWorkInfoById(request.id).get()
+                if (info != null) {
+                    val stage = info.progress.getString(RarExtractionWorker.KEY_STAGE)
+                    if (!stage.isNullOrBlank()) {
+                        _dbState.value = _dbState.value.copy(infoMessage = stage)
+                    }
+                    if (info.state.isFinished) return@withContext info
                 }
+                delay(350L)
             }
-            info?.state?.isFinished == true
-        } ?: throw IllegalStateException("تعذر استرجاع حالة مهمة استخراج RAR.")
+            throw IllegalStateException("تعذر استرجاع حالة مهمة استخراج RAR.")
+        }
         if (workInfo.state != WorkInfo.State.SUCCEEDED) {
             throw IllegalStateException(
                 workInfo.outputData.getString(RarExtractionWorker.KEY_ERROR)

@@ -65,6 +65,32 @@ class NativeRarExtractorInstrumentationTests {
     }
 
     @Test
+    fun extractsRar5StoredDatabaseEntryThroughTheNativeFileDescriptorPath() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = File(context.cacheDir, "native-rar5-db-" + System.nanoTime()).apply { mkdirs() }
+        val archiveFile = File(root, "rar5-sqlite-entry.rar")
+        val encoded = "UmFyIRoHAQAzkrXlCgEFBgAFAQGAgAB2cxqXLAIDC50ABJ0ApIMCtEOglYAAAQ5o" +
+            "ZWxsbzEyMzQ1Ni5kYgoDE34Oq1tW6Q4aaGVsbG8gbGliYXJjaGl2ZSB0ZXN0IHN1" +
+            "aXRlIQodd1ZRAwUEAA=="
+        val expected = "hello libarchive test suite!\n".toByteArray(Charsets.US_ASCII)
+        val store = SqliteSourceFileStore(context.contentResolver, context.filesDir, context)
+        try {
+            archiveFile.writeBytes(android.util.Base64.decode(encoded, android.util.Base64.DEFAULT))
+            val staged = store.stageRar(Uri.fromFile(archiveFile))
+            try {
+                assertEquals(expected.size.toLong(), staged.sizeBytes)
+                assertEquals(sha256(expected), staged.sha256)
+                assertTrue(staged.file.readBytes().contentEquals(expected))
+                assertEquals(64, NativeRarExtractor.archiveSizeWidthBits())
+            } finally {
+                store.delete(staged.file)
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun parsesRar5HeaderWithoutFallingBackToJunrarAndRecognizesLargeLengthWidth() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val root = File(context.cacheDir, "native-rar5-" + System.nanoTime()).apply { mkdirs() }
