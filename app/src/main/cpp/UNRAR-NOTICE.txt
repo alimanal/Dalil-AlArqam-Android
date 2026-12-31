@@ -6,10 +6,12 @@ Official RARLAB URL: https://www.rarlab.com/rar/unrarsrc-7.3.3.tar.gz
 Pinned source archive SHA-256:
 d4221a218c58be33154e0aba4249b6f5eb022e9f72fa7ba3d61906f63be8c970
 
-The CMake build fetches the official archive and checks its pinned SHA-256.
-A small integration-only change makes UCM_PROCESSDATA the sole output sink
-for extraction. The UnRAR decompression and RAR format implementation remain
-upstream source.
+The exact RARLAB source files are vendored in this directory. The upstream
+release archive SHA-256 below is recorded in unrar/upstream.json together
+with the upstream per-file hashes. The only integration patch is in
+unrar/dll.cpp: it enables UnRAR's test-mode sink while retaining
+UCM_PROCESSDATA callbacks, so decompressed data streams directly to the
+app-owned output descriptor. The RAR decoder itself remains upstream source.
 
  ******    *****   ******   UnRAR - free utility for RAR archives
  **   **  **   **  **   **  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

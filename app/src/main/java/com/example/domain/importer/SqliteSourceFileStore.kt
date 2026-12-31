@@ -322,8 +322,10 @@ class SqliteSourceFileStore(
             check(completed.length() == extracted) {
                 "حجم قاعدة البيانات المستخرجة من RAR لا يطابق عدد البايتات؛ أُلغيت عملية التسجيل."
             }
-            val hash = digest.digest().joinToString("") { "%02x".format(it) }
-            StagedSource(completed, uri.toString(), extracted, hash)
+            check(streamedSha256.length == 64) {
+                "لم يُرجع محرك UnRAR بصمة SHA-256 كاملة."
+            }
+            StagedSource(completed, uri.toString(), extracted, streamedSha256)
         } catch (error: Throwable) {
             partial.delete()
             completed.delete()

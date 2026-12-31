@@ -25,7 +25,7 @@ class NativeRarExtractorInstrumentationTests {
         val capabilities = NativeRarExtractor.formatCapabilities()
         assertTrue("RAR4 reader must be linked into the native engine.", capabilities and 1 != 0)
         assertTrue("RAR5 reader must be linked into the native engine.", capabilities and 2 != 0)
-        assertEquals("Archive entry lengths must use a 64-bit libarchive type.", 64, NativeRarExtractor.archiveSizeWidthBits())
+        assertEquals("UnRAR must be built with 64-bit file offsets on Android.", 64, NativeRarExtractor.archiveSizeWidthBits())
     }
 
     @Test

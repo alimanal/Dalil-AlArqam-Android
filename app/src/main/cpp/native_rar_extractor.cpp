@@ -9,6 +9,7 @@
  * words, is included in license, or in documentation if license
  * is not available, and in source code comments of resulting package.
 #include <jni.h>
+#include "rar.hpp"
 #include "dll.hpp"
 #include "sha256.hpp"
 
@@ -53,25 +54,38 @@ bool writeFully(int fd, const unsigned char* data, size_t length) {
     return true;
 }
 
-bool notifyProgress(ExtractContext* context) {
-    if (context->listener == nullptr || context->progressMethod == nullptr) return true;
+int notifyProgress(ExtractContext* context) {
+    if (context->listener == nullptr || context->progressMethod == nullptr) return 0;
 
     JNIEnv* env = nullptr;
     bool attached = false;
     const jint state = context->vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
     if (state == JNI_EDETACHED) {
-        if (context->vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return false;
+        if (context->vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return -13;
         attached = true;
     } else if (state != JNI_OK) {
-        return false;
+        return -13;
     }
 
     env->CallVoidMethod(context->listener, context->progressMethod,
                         static_cast<jlong>(context->extracted));
-    const bool failed = env->ExceptionCheck();
-    if (failed) env->ExceptionClear();
+    int result = 0;
+    if (env->ExceptionCheck()) {
+        jthrowable thrown = env->ExceptionOccurred();
+        env->ExceptionClear();
+        jclass cancellationClass = env->FindClass("java/util/concurrent/CancellationException");
+        if (cancellationClass != nullptr && thrown != nullptr &&
+            env->IsInstanceOf(thrown, cancellationClass)) {
+            result = -6;
+        } else {
+            result = -13;
+        }
+        if (cancellationClass != nullptr) env->DeleteLocalRef(cancellationClass);
+        if (thrown != nullptr) env->DeleteLocalRef(thrown);
+        if (env->ExceptionCheck()) env->ExceptionClear();
+    }
     if (attached) context->vm->DetachCurrentThread();
-    return !failed;
+    return result;
 }
 
 int unrarCallback(UINT message, LPARAM userData, LPARAM p1, LPARAM p2) {
@@ -121,8 +135,9 @@ int unrarCallback(UINT message, LPARAM userData, LPARAM p1, LPARAM p2) {
             context->extracted > std::numeric_limits<uint64_t>::max() - kCallbackChunkLimit
                 ? std::numeric_limits<uint64_t>::max()
                 : context->extracted + kCallbackChunkLimit;
-        if (!notifyProgress(context)) {
-            context->error = -13;
+        const int progressResult = notifyProgress(context);
+        if (progressResult != 0) {
+            context->error = progressResult;
             return -1;
         }
     }
@@ -276,7 +291,10 @@ jlong extractArchive(JNIEnv* env, jint inputFd, jint outputFd, jobject listener,
 
     const int closeStatus = RARCloseArchive(archive);
     if (context.error != 0) result = context.error;
-    if (result >= 0 && context.extracted > 0U && !notifyProgress(&context)) result = -13;
+    if (result >= 0 && context.extracted > 0U) {
+        const int progressResult = notifyProgress(&context);
+        if (progressResult != 0) result = progressResult;
+    }
     if (context.listener != nullptr) env->DeleteGlobalRef(context.listener);
     if (!selected && result == -9) return -9;
     if (result < 0) return result;

@@ -1,5 +1,7 @@
 package com.example.domain.importer
 
+import java.util.concurrent.CancellationException
+
 /**
  * JNI bridge to the pinned official RARLAB UnRAR source.
  *
@@ -69,7 +71,7 @@ object NativeRarExtractor {
                 -5L -> IllegalArgumentException(
                     "أرشيف RAR مشفر بكلمة مرور أو يتطلب كلمة مرور غير متاحة."
                 )
-                -6L -> IllegalStateException("أُوقفت عملية استخراج RAR.")
+                -6L -> CancellationException("أُوقفت عملية استخراج RAR.")
                 -7L -> IllegalArgumentException("حجم الملف المستخرج تجاوز حدود 64-bit الآمنة.")
                 -8L -> IllegalStateException("تعذرت الكتابة إلى مساحة التخزين أثناء استخراج RAR.")
                 -9L -> IllegalArgumentException(
