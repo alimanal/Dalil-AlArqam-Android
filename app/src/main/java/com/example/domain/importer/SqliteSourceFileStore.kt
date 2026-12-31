@@ -20,7 +20,8 @@ import java.util.zip.ZipInputStream
 class SqliteSourceFileStore(
     private val contentResolver: ContentResolver,
     private val filesDir: File,
-    private val context: Context? = null
+    private val context: Context? = null,
+    private val availableBytes: (Context?, File) -> Long = StorageSpace::availableBytes
 ) {
     data class StagedSource(
         val file: File,
@@ -39,7 +40,7 @@ class SqliteSourceFileStore(
             "تعذر إنشاء مساحة تخزين قاعدة البيانات."
         }
         val reserve = MIN_FREE_SPACE_AFTER_STAGING_BYTES
-        val initialFree = StorageSpace.availableBytes(context, directory)
+        val initialFree = availableBytes(context, directory)
         if (expectedSizeBytes > 0L && expectedSizeBytes + reserve > initialFree) {
             throw IllegalStateException(
                 "مساحة التخزين غير كافية لنسخ قاعدة البيانات بأمان. " +
@@ -51,6 +52,7 @@ class SqliteSourceFileStore(
         val partial = File(directory, "$id.db.part")
         val completed = File(directory, "$id.db")
         var copied = 0L
+        var nextSpaceCheckBytes = SPACE_CHECK_INTERVAL_BYTES
         val digest = MessageDigest.getInstance("SHA-256")
         try {
             val input = contentResolver.openInputStream(uri)
@@ -63,14 +65,24 @@ class SqliteSourceFileStore(
                         val count = source.read(buffer)
                         if (count < 0) break
                         if (count == 0) continue
-                        if (StorageSpace.availableBytes(context, directory) < count.toLong() + reserve) {
-                            throw IllegalStateException(
-                                "نفدت مساحة التخزين الآمنة أثناء النسخ؛ أُوقف النسخ وحُذفت النسخة الجزئية."
-                            )
-                        }
                         output.write(buffer, 0, count)
                         digest.update(buffer, 0, count)
                         copied += count
+                        if (copied >= nextSpaceCheckBytes) {
+                            // StorageManager.getAllocatableBytes() is comparatively expensive.
+                            // Re-check at a coarse interval; write failures still abort and clean
+                            // the partial file immediately if storage is exhausted between checks.
+                            if (availableBytes(context, directory) < reserve) {
+                                throw IllegalStateException(
+                                    "نفدت مساحة التخزين الآمنة أثناء النسخ؛ أُوقف النسخ وحُذفت النسخة الجزئية."
+                                )
+                            }
+                            nextSpaceCheckBytes = if (copied > Long.MAX_VALUE - SPACE_CHECK_INTERVAL_BYTES) {
+                                Long.MAX_VALUE
+                            } else {
+                                copied + SPACE_CHECK_INTERVAL_BYTES
+                            }
+                        }
                         onProgress(copied)
                     }
                     output.fd.sync()
@@ -249,6 +261,7 @@ class SqliteSourceFileStore(
 
         private const val SOURCE_DIRECTORY = "sqlite-sources"
         private const val COPY_BUFFER_BYTES = 1024 * 1024
+        private const val SPACE_CHECK_INTERVAL_BYTES = 64L * 1024L * 1024L
         private const val MIN_SQLITE_FILE_BYTES = 16L
         private const val SQLITE_HEADER_BYTES = 100L
         private const val MIN_FREE_SPACE_AFTER_STAGING_BYTES = 64L * 1024L * 1024L
