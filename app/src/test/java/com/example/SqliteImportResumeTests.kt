@@ -421,4 +421,66 @@ class SqliteImportResumeTests {
         }
     }
 
+    @Test
+    fun boundedExternalPreviewStopsAtTwoHundredRowsAndUsesFastRowIdEstimate() = runBlocking {
+        val directory = Files.createTempDirectory("daleel-sqlite-fast-preview").toFile()
+        try {
+            val source = File(directory, "large-source.db")
+            SQLiteDatabase.openOrCreateDatabase(source, null).use { db ->
+                db.execSQL(
+                    "CREATE TABLE contacts (id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL)"
+                )
+                db.beginTransaction()
+                try {
+                    val insert = db.compileStatement(
+                        "INSERT INTO contacts(id, name, phone) VALUES (?, ?, ?)"
+                    )
+                    try {
+                        for (id in 1..10_000) {
+                            insert.clearBindings()
+                            insert.bindLong(1, id.toLong())
+                            insert.bindString(2, "Name-$id")
+                            insert.bindString(3, "777" + id.toString().padStart(6, '0'))
+                            insert.executeInsert()
+                        }
+                    } finally {
+                        insert.close()
+                    }
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
+            }
+
+            val tables = SqliteDbImporter.inspectDatabase(source)
+            val mapping = com.example.domain.importer.SqliteMappingConfig(
+                joinMode = com.example.domain.importer.SqliteJoinMode.SINGLE_TABLE,
+                namesTable = "contacts",
+                nameColumn = "name",
+                phoneColumns = listOf("phone")
+            )
+            assertEquals(10_000L, SqliteDbImporter.estimateSourceRows(source, tables, mapping))
+
+            var scannedRows = 0L
+            val previewCandidates = mutableListOf<String>()
+            SqliteDbImporter.forEachCandidateBatch(
+                file = source,
+                tables = tables,
+                config = mapping,
+                batchSize = 100,
+                maxSourceRows = 200,
+                onRowsScanned = { scannedRows = it }
+            ) { batch ->
+                previewCandidates += batch.map { it.rawPhone }
+            }
+
+            assertEquals("Preview must not walk all ten thousand source rows.", 200L, scannedRows)
+            assertEquals(200, previewCandidates.size)
+            assertEquals("777000001", previewCandidates.first())
+            assertEquals("777000200", previewCandidates.last())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
 }
