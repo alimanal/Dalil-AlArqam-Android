@@ -84,7 +84,7 @@ int locate(int fd,bool dbOnly,E&out){
   }
   if(locatorIndex<0)return -33;
   const uint64_t recordSize=r64(h+4);
-  if(recordSize<44ULL)return -34;
+  if(zip64Offset>locatorOffset||locatorOffset-zip64Offset<56ULL||recordSize<44ULL)return -34;
   uint64_t diskCount=r64(h+24);
   count=r64(h+32);
   if(diskCount!=count)return -35;
