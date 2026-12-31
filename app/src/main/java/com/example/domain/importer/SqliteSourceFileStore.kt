@@ -353,16 +353,25 @@ class SqliteSourceFileStore(
         require(header.copyOfRange(0, SQLITE_MAGIC.size).contentEquals(SQLITE_MAGIC)) {
             "المعاينة المحدودة تتطلب قاعدة SQLite قياسية غير مشفرة."
         }
-        val rawPageSize = (header[16].toInt() and 0xff) or
-            ((header[17].toInt() and 0xff) shl 8)
+        // SQLite stores multi-byte database-header integers in big-endian order.
+        fun readU32(offset: Int): Long =
+            ((header[offset].toLong() and 0xffL) shl 24) or
+                ((header[offset + 1].toLong() and 0xffL) shl 16) or
+                ((header[offset + 2].toLong() and 0xffL) shl 8) or
+                (header[offset + 3].toLong() and 0xffL)
+
+        val rawPageSize = ((header[16].toInt() and 0xff) shl 8) or
+            (header[17].toInt() and 0xff)
         val pageSize = if (rawPageSize == 1) 65_536L else rawPageSize.toLong()
         require(pageSize in 512L..65_536L && (pageSize and (pageSize - 1L)) == 0L) {
             "حجم صفحة SQLite في الترويسة غير صالح."
         }
-        val pageCount = (header[28].toLong() and 0xffL) or
-            ((header[29].toLong() and 0xffL) shl 8) or
-            ((header[30].toLong() and 0xffL) shl 16) or
-            ((header[31].toLong() and 0xffL) shl 24)
+        val changeCounter = readU32(24)
+        val pageCount = readU32(28)
+        val versionValidFor = readU32(92)
+        require(changeCounter == versionValidFor) {
+            "حقل عدد صفحات SQLite غير موثوق لأن change-counter لا يطابق version-valid-for."
+        }
         require(pageCount > 0L && pageCount <= Long.MAX_VALUE / pageSize) {
             "عدد صفحات SQLite غير موجود أو يتجاوز مجال 64-bit."
         }
