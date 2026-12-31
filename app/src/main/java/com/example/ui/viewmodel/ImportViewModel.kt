@@ -1611,10 +1611,6 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         if (!userAccounts.isAllowed(com.example.security.OwnerPermission.IMPORT_EXTERNAL_DATABASE)) return
         val uniqueUris = uris.distinct()
         if (uniqueUris.isEmpty()) return
-        if (uniqueUris.size == 1) {
-            loadDatabaseUri(uniqueUris.single())
-            return
-        }
         viewModelScope.launch(Dispatchers.IO) {
             val activeWork = runCatching {
                 workManager.getWorkInfosForUniqueWork(ImportWorker.SQLITE_UNIQUE_WORK_NAME).get()
@@ -1627,6 +1623,8 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 return@launch
             }
 
+            activeDbSource = null
+            activeDbPassphrase = null
             val startedAt = android.os.SystemClock.elapsedRealtime()
             val progressLock = Any()
             _dbState.value = DatabaseImportUiState(
