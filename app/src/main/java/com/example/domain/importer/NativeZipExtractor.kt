@@ -39,7 +39,7 @@ object NativeZipExtractor {
             (it.toInt() and 0xff).toString(16).padStart(2, '0')
         })
     }
-    private fun archiveError(code: Long): RuntimeException = when (code) {
+    private fun archiveError(code: Long): Throwable = when (code) {
         -2L -> IllegalStateException("موفر SAF لم يوفّر واصف ZIP قابلاً للبحث العشوائي.")
         -3L -> IllegalArgumentException("ترويسة ZIP أو الدليل المركزي/ZIP64 تالف أو غير صالح.")
         -4L -> IllegalArgumentException("مسار ZIP غير آمن أو مدخل قاعدة البيانات ليس ملفاً عادياً.")
