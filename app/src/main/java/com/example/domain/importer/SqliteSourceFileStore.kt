@@ -13,7 +13,9 @@ import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.concurrent.CancellationException
 import java.util.UUID
-import java.util.zip.ZipInputStream
+import java.nio.ByteBuffer
+import me.zhanghai.android.libarchive.Archive
+import me.zhanghai.android.libarchive.ArchiveEntry
 
 private enum class SqliteSourceFormat { SQLITE, ZIP, RAR4, RAR5 }
 
@@ -135,105 +137,144 @@ class SqliteSourceFileStore(
         onProgress: (extractedBytes: Long) -> Unit = {}
     ): StagedSource = withContext(Dispatchers.IO) {
         val directory = File(filesDir, SOURCE_DIRECTORY)
-        check(directory.exists() || directory.mkdirs()) {
-            "تعذر إنشاء مساحة تخزين قاعدة البيانات."
-        }
-        val initialFree = availableBytes(context, directory)
-        check(initialFree > MIN_FREE_SPACE_AFTER_STAGING_BYTES) {
+        check(directory.exists() || directory.mkdirs()) { "تعذر إنشاء مساحة تخزين قاعدة البيانات." }
+        check(availableBytes(context, directory) > MIN_FREE_SPACE_AFTER_STAGING_BYTES) {
             "مساحة التخزين غير كافية لبدء استخراج قاعدة البيانات."
         }
-
         val id = UUID.randomUUID().toString()
         val partial = File(directory, "$id.db.part")
         val completed = File(directory, "$id.db")
         var extracted = 0L
         var nextSpaceCheckBytes = SPACE_CHECK_INTERVAL_BYTES
-        var databaseEntryFound = false
-        val digest = MessageDigest.getInstance("SHA-256")
+        var streamedSha256 = ""
+        val coroutineContext = currentCoroutineContext()
         try {
-            val input = contentResolver.openInputStream(uri)
+            val input = contentResolver.openFileDescriptor(uri, "r")
                 ?: throw IllegalStateException("تعذر فتح ملف ZIP المحدد.")
-            ZipInputStream(input).use { zip ->
-                val buffer = ByteArray(COPY_BUFFER_BYTES)
-                while (true) {
-                    currentCoroutineContext().ensureActive()
-                    val entry = zip.nextEntry ?: break
-                    require(isSafeZipEntryName(entry.name)) {
-                        "يحتوي الأرشيف على مسار غير آمن: ${entry.name}"
-                    }
-                    val isDatabase = !entry.isDirectory && isArchiveDatabaseName(entry.name)
-                    if (isDatabase) {
-                        require(!databaseEntryFound) {
-                            "يحتوي الأرشيف على أكثر من ملف قاعدة بيانات .db؛ اختر أرشيفًا يحتوي قاعدة واحدة."
-                        }
-                        databaseEntryFound = true
-                        FileOutputStream(partial).use { output ->
-                            while (true) {
-                                currentCoroutineContext().ensureActive()
-                                val count = zip.read(buffer)
-                                if (count < 0) break
-                                if (count == 0) continue
-                                output.write(buffer, 0, count)
-                                digest.update(buffer, 0, count)
-                                extracted += count
-                                if (extracted >= nextSpaceCheckBytes) {
-                                    if (availableBytes(context, directory) < MIN_FREE_SPACE_AFTER_STAGING_BYTES) {
-                                        throw IllegalStateException(
-                                            "نفدت مساحة التخزين الآمنة أثناء استخراج القاعدة؛ أُلغيت العملية."
-                                        )
-                                    }
-                                    nextSpaceCheckBytes = nextStorageCheck(extracted)
-                                }
-                                onProgress(extracted)
+            input.use { source ->
+                // Read ZIP central directory values as 64-bit from the actual archive bytes.
+                val method = NativeZipExtractor.databaseCompressionMethod(source.fd)
+                FileOutputStream(partial).use { output ->
+                    val progress = NativeZipExtractor.ProgressListener { bytes ->
+                        coroutineContext.ensureActive()
+                        require(bytes >= extracted) { "تقدّم استخراج ZIP غير متزايد." }
+                        extracted = bytes
+                        if (bytes >= nextSpaceCheckBytes) {
+                            check(availableBytes(context, directory) >= MIN_FREE_SPACE_AFTER_STAGING_BYTES) {
+                                "نفدت مساحة التخزين الآمنة أثناء استخراج ZIP."
                             }
-                            output.fd.sync()
+                            nextSpaceCheckBytes = nextStorageCheck(bytes)
+                        }
+                        onProgress(bytes)
+                    }
+                    if (method == NativeZipExtractor.DEFLATE64_METHOD) {
+                        ParcelFileDescriptor.dup(output.fd).use { target ->
+                            val result = NativeZipExtractor.extractDatabaseDeflate64(
+                                source.fd, target.fd, progress
+                            )
+                            extracted = result.sizeBytes
+                            streamedSha256 = result.sha256
                         }
                     } else {
-                        while (true) {
-                            currentCoroutineContext().ensureActive()
-                            val count = zip.read(buffer)
-                            if (count < 0) break
-                        }
+                        val result = extractZipWithLibarchive(source.fd, output, progress)
+                        extracted = result.sizeBytes
+                        streamedSha256 = result.sha256
                     }
-                    zip.closeEntry()
+                    output.fd.sync()
                 }
-            }
-            require(databaseEntryFound) {
-                "لم يُعثر داخل الأرشيف على ملف بامتداد .db."
             }
             require(extracted >= MIN_SQLITE_FILE_BYTES) {
-                "ملف قاعدة البيانات المستخرج أقصر من أن يكون صالحًا."
+                "ملف قاعدة البيانات داخل أرشيف ZIP أقصر من أن يكون صالحاً."
             }
-            if (isPlaintextSqlite(partial)) {
-                require(partial.length() >= SQLITE_HEADER_BYTES) {
-                    "ترويسة SQLite في الملف المستخرج غير مكتملة."
-                }
+            require(partial.isFile && partial.length() == extracted) {
+                "حجم قاعدة البيانات المستخرجة من ZIP لا يطابق عدد البايتات."
             }
-            currentCoroutineContext().ensureActive()
-            check(partial.renameTo(completed)) {
-                "تعذر تثبيت نسخة قاعدة البيانات المستخرجة في التخزين الداخلي."
-            }
-            // For ZIP imports, compare against the extracted .db entry size (not ZIP size).
-            check(completed.length() == extracted) {
-                "حجم قاعدة البيانات المستخرجة لا يطابق عدد البايتات المستخرجة؛ أُلغيت عملية التسجيل."
-            }
-            val hash = digest.digest().joinToString("") { "%02x".format(it) }
-            StagedSource(completed, uri.toString(), extracted, hash)
+            require(streamedSha256.length == 64) { "لم يُرجع محرك ZIP بصمة SHA-256 كاملة." }
+            coroutineContext.ensureActive()
+            check(partial.renameTo(completed)) { "تعذر تثبيت قاعدة البيانات المستخرجة من ZIP." }
+            check(completed.length() == extracted) { "حجم قاعدة البيانات المستخرجة من ZIP غير مطابق." }
+            StagedSource(completed, uri.toString(), extracted, streamedSha256)
         } catch (error: Throwable) {
             partial.delete()
             completed.delete()
-            throw error
+            when (error) {
+                is CancellationException -> throw error
+                is IllegalArgumentException -> throw error
+                is IllegalStateException -> throw error
+                else -> throw IllegalArgumentException(
+                    "تعذر قراءة أرشيف ZIP الأصلي؛ تحقق من سلامة الأرشيف أو طريقة الضغط أو التشفير.",
+                    error
+                )
+            }
         }
     }
 
-
     /**
-     * Streams the first .db/.sqlite/.sqlite3 entry from a RAR4 or RAR5 archive.
-     * Archive entry names are validated but never used as output paths.
+     * libarchive handles ZIP Store/Deflate/LZMA/BZip2/Zstd/ZIP64. Method 9 is
+     * decoded separately by InflateLib so it is never sent to the unsupported stable path.
      */
-    suspend fun isRarArchive(uri: Uri): Boolean {
-        val format = detectSourceFormat(uri)
-        return format == SqliteSourceFormat.RAR4 || format == SqliteSourceFormat.RAR5
+    private fun extractZipWithLibarchive(
+        inputFd: Int,
+        output: FileOutputStream,
+        progress: NativeZipExtractor.ProgressListener
+    ): NativeZipExtractor.ExtractionResult {
+        var archive = 0L
+        var opened = false
+        var foundDatabase = false
+        var extracted = 0L
+        val digest = MessageDigest.getInstance("SHA-256")
+        try {
+            archive = Archive.readNew()
+            Archive.readSupportFormatZipSeekable(archive)
+            Archive.readOpenFileName(
+                archive,
+                "/proc/self/fd/$inputFd".toByteArray(Charsets.US_ASCII),
+                COPY_BUFFER_BYTES.toLong()
+            )
+            opened = true
+            val buffer = ByteBuffer.allocateDirect(COPY_BUFFER_BYTES)
+            while (true) {
+                val entry = Archive.readNextHeader(archive)
+                if (entry == 0L) break
+                val name = ArchiveEntry.pathnameUtf8(entry)
+                    ?: throw IllegalArgumentException("يحتوي الأرشيف على اسم ملف غير صالح.")
+                require(isSafeZipEntryName(name)) { "يحتوي الأرشيف على مسار غير آمن: $name" }
+                if (!isArchiveDatabaseName(name)) {
+                    Archive.readDataSkip(archive)
+                    continue
+                }
+                require(!foundDatabase) { "يحتوي الأرشيف على أكثر من ملف قاعدة بيانات." }
+                foundDatabase = true
+                require(ArchiveEntry.filetype(entry) == ZIP_REGULAR_FILE_TYPE) {
+                    "مدخل قاعدة البيانات ليس ملفاً عادياً؛ رُفض الرابط أو المجلد."
+                }
+                require(!ArchiveEntry.isEncrypted(entry)) {
+                    "ملف قاعدة البيانات داخل ZIP مشفر أو يتطلب كلمة مرور."
+                }
+                while (true) {
+                    buffer.clear()
+                    Archive.readData(archive, buffer)
+                    val count = buffer.position()
+                    if (count == 0) break
+                    buffer.flip()
+                    digest.update(buffer.asReadOnlyBuffer())
+                    while (buffer.hasRemaining()) {
+                        check(output.channel.write(buffer) > 0) { "توقفت الكتابة أثناء استخراج ZIP." }
+                    }
+                    extracted += count.toLong()
+                    progress.onProgress(extracted)
+                }
+            }
+            require(foundDatabase) { "لم يُعثر داخل أرشيف ZIP على ملف .db أو .sqlite أو .sqlite3." }
+            return NativeZipExtractor.ExtractionResult(
+                extracted, digest.digest().joinToString("") { "%02x".format(it) }
+            )
+        } finally {
+            if (archive != 0L) {
+                if (opened) runCatching { Archive.readClose(archive) }
+                runCatching { Archive.readFree(archive) }
+            }
+        }
     }
 
     suspend fun stageRar(
@@ -441,6 +482,7 @@ class SqliteSourceFileStore(
         private val RAR4_MAGIC = byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x00)
         private val RAR5_MAGIC = byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x01, 0x00)
         private const val COPY_BUFFER_BYTES = 1024 * 1024
+        private const val ZIP_REGULAR_FILE_TYPE = 0x8000
         private const val SPACE_CHECK_INTERVAL_BYTES = 64L * 1024L * 1024L
         private const val MIN_SQLITE_FILE_BYTES = 16L
         private const val SQLITE_HEADER_BYTES = 100L

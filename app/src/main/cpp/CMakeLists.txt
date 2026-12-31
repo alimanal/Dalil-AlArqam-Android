@@ -38,10 +38,21 @@ target_compile_options(unrar_core PRIVATE
 )
 target_link_libraries(unrar_core PUBLIC Threads::Threads)
 
-add_library(rar_native SHARED native_rar_extractor.cpp)
+
+# Microsoft InflateLib v1.0.0 (MIT): native Deflate64 decoder.
+set(INFLATELIB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/inflatelib")
+add_library(inflatelib STATIC "${INFLATELIB_DIR}/lib/bitstream.c" "${INFLATELIB_DIR}/lib/huffman_tree.c" "${INFLATELIB_DIR}/lib/inflate.c" "${INFLATELIB_DIR}/lib/window.c")
+target_include_directories(inflatelib PUBLIC "${INFLATELIB_DIR}/include")
+target_include_directories(inflatelib PRIVATE "${INFLATELIB_DIR}/lib")
+target_compile_features(inflatelib PUBLIC c_std_11)
+set_target_properties(inflatelib PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_compile_options(inflatelib PRIVATE -Wall -Wextra)
+
+add_library(rar_native SHARED native_rar_extractor.cpp native_zip_extractor.cpp)
 target_include_directories(rar_native PRIVATE "${UNRAR_DIR}")
 target_compile_features(rar_native PRIVATE cxx_std_17)
 target_compile_definitions(rar_native PRIVATE _FILE_OFFSET_BITS=64 _LARGEFILE_SOURCE)
 target_compile_options(rar_native PRIVATE -Wall -Wextra -Wno-unused-parameter -Werror=return-type)
 find_library(log-lib log)
-target_link_libraries(rar_native PRIVATE unrar_core ${log-lib} Threads::Threads)
+find_library(z-lib z)
+target_link_libraries(rar_native PRIVATE unrar_core inflatelib ${log-lib} ${z-lib} Threads::Threads)

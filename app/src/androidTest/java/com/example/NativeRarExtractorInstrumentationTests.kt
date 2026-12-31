@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.domain.importer.NativeRarExtractor
+import com.example.domain.importer.NativeZipExtractor
 import com.example.domain.importer.SqliteSourceFileStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -160,6 +161,98 @@ class NativeRarExtractorInstrumentationTests {
         } finally {
             root.deleteRecursively()
         }
+    }
+
+
+    @Test
+    fun nativeZipEngineDecodesRealDeflate64Method9EntryAndVerifiesContentHash() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val root = File(instrumentation.targetContext.cacheDir, "native-zip-deflate64-" + System.nanoTime()).apply { mkdirs() }
+        val archive = File(root, "method9-fixture.zip")
+        val output = File(root, "decoded-entry.bin")
+        try {
+            val uu = instrumentation.context.assets.open("test_read_format_zip_deflate64.zip.uu")
+                .bufferedReader().use { it.readText() }
+            archive.writeBytes(decodeUu(uu))
+            val expected = "abcabcabcabcabcabcabcabcabcabc".toByteArray(Charsets.US_ASCII)
+            val result = ParcelFileDescriptor.open(archive, ParcelFileDescriptor.MODE_READ_ONLY).use { input ->
+                assertEquals(9, NativeZipExtractor.firstRegularEntryCompressionMethodForTest(input.fd))
+                ParcelFileDescriptor.open(output, ParcelFileDescriptor.MODE_READ_WRITE or
+                    ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE).use { target ->
+                    NativeZipExtractor.extractFirstFileForTest(input.fd, target.fd)
+                }
+            }
+            assertEquals(30L, result.sizeBytes)
+            assertEquals("ebae678bcd141cc9b9d532b264f854096b645af41490c787218299e1bbc6510e", result.sha256)
+            assertTrue(expected.contentEquals(output.readBytes()))
+            assertEquals(64, NativeZipExtractor.archiveSizeWidthBits())
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test
+    fun extractsZip64StoredSqliteDatabaseThroughNativeArchiveReader() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = File(context.cacheDir, "native-zip64-" + System.nanoTime()).apply { mkdirs() }
+        val database = File(root, "source.db")
+        val archive = File(root, "source.zip")
+        val store = SqliteSourceFileStore(context.contentResolver, context.filesDir, context)
+        try {
+            SQLiteDatabase.openOrCreateDatabase(database, null).use { db ->
+                db.execSQL("CREATE TABLE zip64_probe(value TEXT NOT NULL)")
+                db.execSQL("INSERT INTO zip64_probe(value) VALUES('ZIP64 verified')")
+            }
+            val expected = database.readBytes()
+            archive.writeBytes(zip64Stored("nested/zip64_probe.db", expected))
+            val staged = store.stage(Uri.fromFile(archive))
+            try {
+                assertEquals(expected.size.toLong(), staged.sizeBytes)
+                assertEquals(sha256(expected), staged.sha256)
+                assertTrue(expected.contentEquals(staged.file.readBytes()))
+                assertEquals(64, NativeZipExtractor.archiveSizeWidthBits())
+            } finally { store.delete(staged.file) }
+        } finally {
+            database.delete()
+            archive.delete()
+            root.deleteRecursively()
+        }
+    }
+
+
+    private fun zip64Stored(entryName: String, payload: ByteArray): ByteArray {
+        val name = entryName.toByteArray(Charsets.UTF_8)
+        val crc = CRC32().also { it.update(payload) }.value
+        val out = ByteArrayOutputStream()
+        out.writeLe32(0x04034b50L); out.writeLe16(45); out.writeLe16(0); out.writeLe16(0)
+        out.writeLe16(0); out.writeLe16(0); out.writeLe32(crc)
+        out.writeLe32(0xffffffffL); out.writeLe32(0xffffffffL); out.writeLe16(name.size); out.writeLe16(20)
+        out.write(name); out.writeLe16(1); out.writeLe16(16)
+        out.writeLe64(payload.size.toLong()); out.writeLe64(payload.size.toLong()); out.write(payload)
+        val cdOffset = out.size().toLong()
+        val cd = ByteArrayOutputStream()
+        cd.writeLe32(0x02014b50L); cd.writeLe16(0x031e); cd.writeLe16(45); cd.writeLe16(0)
+        cd.writeLe16(0); cd.writeLe16(0); cd.writeLe16(0); cd.writeLe32(crc)
+        cd.writeLe32(0xffffffffL); cd.writeLe32(0xffffffffL); cd.writeLe16(name.size); cd.writeLe16(28)
+        cd.writeLe16(0); cd.writeLe16(0); cd.writeLe16(0); cd.writeLe32(0x81a40000L)
+        cd.writeLe32(0xffffffffL); cd.write(name); cd.writeLe16(1); cd.writeLe16(24)
+        cd.writeLe64(payload.size.toLong()); cd.writeLe64(payload.size.toLong()); cd.writeLe64(0L)
+        val central = cd.toByteArray(); out.write(central)
+        val cdSize = central.size.toLong(); val zip64End = out.size().toLong()
+        out.writeLe32(0x06064b50L); out.writeLe64(44L); out.writeLe16(45); out.writeLe16(45)
+        out.writeLe32(0L); out.writeLe32(0L); out.writeLe64(1L); out.writeLe64(1L)
+        out.writeLe64(cdSize); out.writeLe64(cdOffset)
+        out.writeLe32(0x07064b50L); out.writeLe32(0L); out.writeLe64(zip64End); out.writeLe32(1L)
+        out.writeLe32(0x06054b50L); out.writeLe16(0); out.writeLe16(0); out.writeLe16(0xffff)
+        out.writeLe16(0xffff); out.writeLe32(0xffffffffL); out.writeLe32(0xffffffffL); out.writeLe16(0)
+        return out.toByteArray()
+    }
+    private fun ByteArrayOutputStream.writeLe16(v: Int) {
+        write(v and 0xff); write((v ushr 8) and 0xff)
+    }
+    private fun ByteArrayOutputStream.writeLe32(v: Long) {
+        for (i in 0 until 4) write(((v ushr (8 * i)) and 0xff).toInt())
+    }
+    private fun ByteArrayOutputStream.writeLe64(v: Long) {
+        for (i in 0 until 8) write(((v ushr (8 * i)) and 0xff).toInt())
     }
 
     private fun rar4Stored(entryName: String, payload: ByteArray): ByteArray {

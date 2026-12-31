@@ -166,6 +166,7 @@ dependencies {
   implementation(libs.androidx.room.runtime)
   implementation(libs.androidx.sqlite.ktx)
   implementation(libs.sqlcipher.android)
+  implementation("me.zhanghai.android.libarchive:library:1.1.7")
   // Explicit provider: Android Conscrypt buffers large GCM updates; BC streams bounded updates.
   implementation(libs.bcprov.jdk18on)
   implementation(libs.libphonenumber)
