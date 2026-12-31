@@ -1,7 +1,10 @@
 package com.example
 
 import android.net.Uri
+import android.database.sqlite.SQLiteDatabase
+import android.util.Base64
 import com.example.domain.importer.SqliteSourceFileStore
+import com.example.domain.importer.SqliteDbImporter
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -195,6 +198,121 @@ class SqliteSourceFileStoreTests {
         }
     }
 
+    @Config(sdk = [24])
+    @Test
+    fun stageDetectsRar4ByMagicBytesWithArbitraryExtensionAndVerifiesSha256() = runBlocking {
+        val root = createTempDirectory("sqlite-rar4-stage-").toFile()
+        try {
+            val app = RuntimeEnvironment.getApplication()
+            val databaseFile = File(root, "source.db")
+            SQLiteDatabase.openOrCreateDatabase(databaseFile, null).use { db ->
+                db.execSQL("CREATE TABLE contacts(name TEXT NOT NULL, phone TEXT NOT NULL)")
+                db.execSQL("CREATE INDEX idx_contacts_phone ON contacts(phone)")
+                db.execSQL("INSERT INTO contacts(name, phone) VALUES(?, ?)", arrayOf("RAR Contact", "777123456"))
+            }
+            val databaseBytes = databaseFile.readBytes()
+            val archiveBytes = RarTestFixtures.rar4Stored("nested/contacts.sqlite3", databaseBytes)
+            val archiveFile = File(root, "opaque-source.bin").apply { writeBytes(archiveBytes) }
+            val uri = Uri.fromFile(archiveFile)
+            val store = SqliteSourceFileStore(app.contentResolver, root)
+
+            // stage() must use the RAR4 signature, not the misleading .bin extension.
+            val staged = store.stage(uri)
+            val expectedHash = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(databaseBytes)
+                .joinToString("") { "%02x".format(it) }
+
+            assertTrue(staged.file.exists())
+            assertTrue(staged.file.parentFile == File(root, "sqlite-sources"))
+            assertTrue(staged.file.readBytes().contentEquals(databaseBytes))
+            assertEquals(databaseBytes.size.toLong(), staged.sizeBytes)
+            assertEquals(expectedHash, staged.sha256)
+            assertEquals("contacts", SqliteDbImporter.inspectDatabase(staged.file).single { it.name == "contacts" }.name)
+            assertEquals(1, store.listStagedSources().size)
+            assertTrue(store.delete(staged.file))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun stageRejectsRarWithoutDatabaseAndCleansPartialFiles() = runBlocking {
+        val root = createTempDirectory("sqlite-rar-empty-").toFile()
+        try {
+            val app = RuntimeEnvironment.getApplication()
+            val archive = RarTestFixtures.rar4Stored("readme.txt", "not a database".toByteArray())
+            val uri = Uri.fromFile(File(root, "no-database.rar").apply { writeBytes(archive) })
+            val store = SqliteSourceFileStore(app.contentResolver, root)
+
+            val error = runCatching { store.stage(uri) }.exceptionOrNull()
+            assertTrue(error?.message.orEmpty().contains("لم يُعثر"))
+            assertTrue(store.listStagedSources().isEmpty())
+            assertTrue(File(root, "sqlite-sources").listFiles().orEmpty().isEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun stageRejectsRarTraversalEntryWithoutCreatingOutsideFiles() = runBlocking {
+        val root = createTempDirectory("sqlite-rar-traversal-").toFile()
+        try {
+            val app = RuntimeEnvironment.getApplication()
+            val archive = RarTestFixtures.rar4Stored("../escape.db", sqliteHeaderBytes())
+            val uri = Uri.fromFile(File(root, "traversal.rar").apply { writeBytes(archive) })
+            val store = SqliteSourceFileStore(app.contentResolver, root)
+
+            val error = runCatching { store.stage(uri) }.exceptionOrNull()
+            assertTrue(error?.message.orEmpty().contains("مسار غير آمن"))
+            assertFalse(File(root, "escape.db").exists())
+            assertTrue(store.listStagedSources().isEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun stageRejectsPasswordProtectedRarWithArabicMessage() = runBlocking {
+        val root = createTempDirectory("sqlite-rar-protected-").toFile()
+        try {
+            val app = RuntimeEnvironment.getApplication()
+            val archive = RarTestFixtures.rar4Stored(
+                "protected.db",
+                sqliteHeaderBytes(),
+                passwordProtected = true
+            )
+            val uri = Uri.fromFile(File(root, "protected.rar").apply { writeBytes(archive) })
+            val store = SqliteSourceFileStore(app.contentResolver, root)
+
+            val error = runCatching { store.stage(uri) }.exceptionOrNull()
+            assertTrue(error?.message.orEmpty().contains("أرشيف RAR محمي بكلمة مرور"))
+            assertTrue(store.listStagedSources().isEmpty())
+            assertTrue(File(root, "sqlite-sources").listFiles().orEmpty().isEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun validRar5IsParsedInsteadOfBeingMisclassifiedAsUnsupported() = runBlocking {
+        val root = createTempDirectory("sqlite-rar5-supported-").toFile()
+        try {
+            val app = RuntimeEnvironment.getApplication()
+            val encodedArchive = "UmFyIRoHAQDz4YLrCwEFBwAGAQGAgIAATS800SUCAwuHAASHACC6fRl6gAAA" +
+                "CUZJTEUxLlRYVAoDAgDwWYPlessBZmlsZTENCqOo3u8lAgMLhwAEhwAg48Nf" +
+                "eIAAAAlGSUxFMi5UWFQKAwIAd+2G5XrLAWZpbGUyDQodd1ZRAwUEAA=="
+            val archive = Base64.decode(encodedArchive, Base64.DEFAULT)
+            val uri = Uri.fromFile(File(root, "rar5-no-database.data").apply { writeBytes(archive) })
+            val store = SqliteSourceFileStore(app.contentResolver, root)
+
+            val error = runCatching { store.stage(uri) }.exceptionOrNull()
+            assertTrue(error?.message.orEmpty().contains("لم يُعثر داخل أرشيف RAR"))
+            assertFalse(error?.message.orEmpty().contains("RAR5 غير مدعوم"))
+            assertTrue(store.listStagedSources().isEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
     private fun sqliteHeaderBytes(): ByteArray =
         ByteArray(100).also { bytes ->
             "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII).copyInto(bytes)
