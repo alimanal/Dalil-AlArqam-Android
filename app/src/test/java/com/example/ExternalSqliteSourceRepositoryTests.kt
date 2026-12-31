@@ -435,6 +435,7 @@ class ExternalSqliteSourceRepositoryTests {
                         phoneColumns = mapping.phoneColumns
                     )
                     repository.saveMappingConfig(registration.source.id, mapping)
+                    repository.prepareSource(registration.source.id)
                     registration
                 } finally {
                     activeWorkers.decrementAndGet()
