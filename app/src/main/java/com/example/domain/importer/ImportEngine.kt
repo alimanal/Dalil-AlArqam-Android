@@ -368,7 +368,8 @@ class ImportEngine(
             duplicateRecordsCount = -1,
             sampleRows = samples,
             existingSourceIdForReimport = null,
-            sourceRowsCount = sourceRowsCount
+            sourceRowsCount = sourceRowsCount,
+            isSampledPreview = true
         )
     }
 
