@@ -780,6 +780,7 @@ jobs:
               "BackupStreamingSafetyTests",
               "RoomSqlCipherMigrationTests",
               "SmsArchiveParallelPipelineSqlCipherTests",
+              "NativeRarExtractorInstrumentationTests",
           )
           missing = [
               name for name in required_classes
@@ -793,6 +794,11 @@ jobs:
 
           required_methods = (
               "threeSharedStringXlsxFiles29_626_5004PreviewAndArchiveAllRowsInSqlCipher",
+              "nativeEngineRegistersRar4Rar5And64BitArchiveSizes",
+              "extractsRar4SqliteDirectlyFromTheFileDescriptorWithStreamingHash",
+              "extractsRar5StoredDatabaseEntryThroughTheNativeFileDescriptorPath",
+              "extractsActuallyCompressedRar5EntryWithUnrarStreamingCallback",
+              "parsesRar5HeaderWithoutFallingBackToJunrarAndRecognizesLargeLengthWidth",
           )
           missing_methods = [
               name for name in required_methods
@@ -815,18 +821,25 @@ jobs:
           if not summaries:
               raise SystemExit("AndroidJUnitRunner completion summary is missing from logcat.")
           tests, failures, ignored = summaries[-1]
-          if tests < 8:
-              raise SystemExit(f"Expected at least 8 instrumentation tests, but runner reported {tests}.")
+          if tests < 13:
+              raise SystemExit(
+                  f"Expected at least 13 instrumentation tests including the five native RAR tests, but runner reported {tests}."
+              )
           if failures or ignored:
               raise SystemExit(
                   f"Instrumentation tests are not clean: tests={tests}, failures={failures}, ignored={ignored}"
               )
           print(
-              "Verified SQLCipher instrumentation suites: "
+              "Verified Android instrumentation suites: "
               f"{', '.join(required_classes)}; tests={tests}, failures=0, ignored=0."
           )
+          print(
+              "Verified native UnRAR methods: "
+              + ", ".join(required_methods[1:])
+              + "."
+          )
           PY
-          echo "SQLCipher external-source instrumentation tests completed successfully."
+          echo "SQLCipher and native UnRAR instrumentation tests completed successfully."
 
 
       - name: Validate Android 15 emulator script syntax
