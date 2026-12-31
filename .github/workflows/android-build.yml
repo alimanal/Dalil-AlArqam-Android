@@ -799,6 +799,8 @@ jobs:
               "extractsRar5StoredDatabaseEntryThroughTheNativeFileDescriptorPath",
               "extractsActuallyCompressedRar5EntryWithUnrarStreamingCallback",
               "parsesRar5HeaderWithoutFallingBackToJunrarAndRecognizesLargeLengthWidth",
+          "stageZipExtractsRealDeflate64Method9DatabaseAndVerifiesContentHash",
+          "extractsZip64StoredSqliteDatabaseThroughNativeArchiveReader",
           )
           missing_methods = [
               name for name in required_methods
@@ -806,7 +808,7 @@ jobs:
           ]
           if missing_methods:
               raise SystemExit(
-                  "Required six-column XLSX instrumentation methods did not execute: "
+                  "Required XLSX, native RAR, and native ZIP instrumentation methods did not execute: "
                   + ", ".join(missing_methods)
               )
 
@@ -834,7 +836,7 @@ jobs:
               f"{', '.join(required_classes)}; tests={tests}, failures=0, ignored=0."
           )
           print(
-              "Verified native UnRAR methods: "
+              "Verified native archive methods: "
               + ", ".join(required_methods[1:])
               + "."
           )
