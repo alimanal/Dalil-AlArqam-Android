@@ -1337,7 +1337,13 @@ fun ImportPreviewCard(summary: ImportPreviewSummary) {
             HorizontalDivider()
             PreviewRow("الملف", summary.fileName)
             PreviewRow("الأوراق / الجداول", summary.sheetOrTableCount.toString())
-            PreviewRow("إجمالي السجلات المكتشفة", summary.totalDetectedRecords.toString())
+            PreviewRow(
+                if (summary.isSampledPreview) "سجلات مفحوصة في العينة" else "إجمالي السجلات المكتشفة",
+                summary.totalDetectedRecords.toString()
+            )
+            if (summary.isSampledPreview && summary.sourceRowsCount >= 0L) {
+                PreviewRow("إجمالي صفوف المصدر (تقديري)", summary.sourceRowsCount.toString())
+            }
             PreviewRow("عدد الأسماء", summary.namesCount.toString())
             PreviewRow("عدد الأرقام (الإجمالي)", summary.phoneNumbersCount.toString())
             PreviewRow("الأرقام الصالحة", summary.validNumbersCount.toString())
